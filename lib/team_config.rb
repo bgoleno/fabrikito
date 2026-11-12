@@ -1218,7 +1218,7 @@ class TeamConfig
     off = roles.keys.reject { |r| gate_on_stop?(r) }
     who = off.empty? ? 'no seat gets' : "#{off.join(', ')} #{off.size == 1 ? 'gets' : 'get'}"
     "disableAllHooks is true in #{path}, so #{who} no session-start note and no SendMessage logging " \
-      '(a gated seat turns hooks back on for its gate)'
+      'from the next up (a gated seat turns hooks back on for its gate)'
   end
 
   # The seat's Claude Code settings, written to <state>/settings/<id>.json and passed with

@@ -126,15 +126,15 @@ nostop < $T/state/settings/em.json && TEAM_STATE_DIR=$T/state ruby $SRC/lib/team
 # Every seat gets one SessionStart hook (#5), for every start source (no matcher: startup, resume,
 # clear and compact), that shows it its progress note, branch and recent commits.
 sshook() { ruby -rjson -e 'j = JSON.parse(STDIN.read); a = (j["hooks"] || {})["SessionStart"] || []; h = (a[0] || {}).fetch("hooks", [])[0] || {}
-  puts [a.size, (a[0] || {}).key?("matcher"), h["type"], h["command"], *h["args"], h["timeout"], j["disableAllHooks"].inspect].join(" | ")' 2>&1; }
+  puts [a.size, (a[0] || {}).key?("matcher"), h["type"], h["command"], *h["args"], h["timeout"]].join(" | ")' 2>&1; }
 ss_em=$(sshook < $T/state/settings/em.json); ss_w1=$(sshook < $T/state/settings/w1.json); ss_w2=$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/team.yaml settings w2 | sshook)
-# disableAllHooks: false for every seat, gated or not: --settings outranks the settings files of a
-# seat's folder, so one there (the seat's own, or one a branch tracks) cannot switch the note and
-# the message log off. The user's own choice is the one exception, pinned further down.
-[ "$ss_em" = "1 | false | command | $RSRC/lib/session_start.sh | $T/state | em | $T/proj | 10 | false" ] \
-  && [ "$ss_w1" = "1 | false | command | $RSRC/lib/session_start.sh | $T/state | w1 | $VOL/$ROOT/team-w1 | 10 | false" ] \
-  && [ "$ss_w2" = "1 | false | command | $RSRC/lib/session_start.sh | $T/state | w2 | $VOL/$ROOT/team-w2 | 10 | false" ] \
-  && ok "every seat (em, w1, w2): one SessionStart hook running session_start.sh with state, role, workdir; a settings file in the seat's folder cannot switch its hooks off (disableAllHooks false for each)" || { bad "SessionStart hook"; echo "$ss_em"; echo "$ss_w1"; echo "$ss_w2"; }
+# The disableAllHooks key is not compared here: for a seat without a gate it follows the settings file
+# of whoever runs this, which the settings `up` wrote above were made under. The cases further down
+# compare it with a config folder of the run's own named.
+[ "$ss_em" = "1 | false | command | $RSRC/lib/session_start.sh | $T/state | em | $T/proj | 10" ] \
+  && [ "$ss_w1" = "1 | false | command | $RSRC/lib/session_start.sh | $T/state | w1 | $VOL/$ROOT/team-w1 | 10" ] \
+  && [ "$ss_w2" = "1 | false | command | $RSRC/lib/session_start.sh | $T/state | w2 | $VOL/$ROOT/team-w2 | 10" ] \
+  && ok "every seat (em, w1, w2): one SessionStart hook running session_start.sh with state, role, workdir" || { bad "SessionStart hook"; echo "$ss_em"; echo "$ss_w1"; echo "$ss_w2"; }
 # Every seat logs its SendMessage traffic to messages.log (#39): a PostToolUse hook for a message that
 # went out and a PostToolUseFailure hook for one that failed, both on SendMessage only, with the log,
 # the sender's role and the roster's session-to-role map as arguments.
@@ -431,14 +431,20 @@ tmux kill-session -t '=ts-sec' 2>/dev/null; git -C $T/repo worktree remove --for
 # note: check says which. Throwaway config folders, so the owner's own settings play no part.
 mkdir -p $T/cfgoff $T/cfgon && echo '{"disableAllHooks": true}' > $T/cfgoff/settings.json && echo '{}' > $T/cfgon/settings.json
 hk=$(CLAUDE_CONFIG_DIR=$T/cfgoff $S -c $T/team.yaml check 2>&1 | grep "^hooks ")
-[ "$hk" = "hooks     : disableAllHooks is true in $T/cfgoff/settings.json, so em, w2 get no session-start note and no SendMessage logging (a gated seat turns hooks back on for its gate)" ] \
+[ "$hk" = "hooks     : disableAllHooks is true in $T/cfgoff/settings.json, so em, w2 get no session-start note and no SendMessage logging from the next up (a gated seat turns hooks back on for its gate)" ] \
   && ! CLAUDE_CONFIG_DIR=$T/cfgon $S -c $T/team.yaml check 2>&1 | grep -q "^hooks " && ! CLAUDE_CONFIG_DIR=$T/no-such-cfg $S -c $T/team.yaml check 2>&1 | grep -q "^hooks " \
   && ok "check: a hooks line naming the ungated seats when the user's settings disable all hooks, none otherwise" || { bad "check: hooks line"; echo "$hk"; }
-# The settings follow what check says: with the user's hooks switched off, a seat without a gate
-# keeps that choice (no key), and a gated seat still turns hooks on for its gate.
+# The key in each seat's settings, with a config folder of the run's own named each time, so that no
+# case reads the settings file of whoever runs this. With the user's hooks on (or no settings file),
+# every seat pins disableAllHooks: false: --settings outranks the settings files of a seat's folder,
+# so one there (the seat's own, or one a branch tracks) cannot switch the note and the message log off.
 dah() { CLAUDE_CONFIG_DIR=$1 TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/team.yaml settings $2 | ruby -rjson -e 'puts JSON.parse(STDIN.read)["disableAllHooks"].inspect'; }
-[ "$(dah $T/cfgoff em)" = nil ] && [ "$(dah $T/cfgoff w2)" = nil ] && [ "$(dah $T/cfgoff w1)" = false ] && [ "$(dah $T/cfgon em)" = false ] && [ "$(dah $T/no-such-cfg w2)" = false ] \
-  && ok "settings: the user's own switch-off of all hooks is kept for seats without a gate (em, w2), a gated seat (w1) turns hooks on, and with hooks on every seat pins them on" || { bad "settings: disableAllHooks against the user's own setting"; for x in em w1 w2; do echo "$x off=$(dah $T/cfgoff $x) on=$(dah $T/cfgon $x)"; done; }
+[ "$(dah $T/cfgon em)" = false ] && [ "$(dah $T/cfgon w1)" = false ] && [ "$(dah $T/cfgon w2)" = false ] && [ "$(dah $T/no-such-cfg em)" = false ] && [ "$(dah $T/no-such-cfg w2)" = false ] \
+  && ok "settings: a settings file in a seat's folder cannot switch its hooks off (disableAllHooks false for em, w1 and w2 when the user's own settings leave hooks on)" || { bad "settings: disableAllHooks with the user's hooks on"; for x in em w1 w2; do echo "$x on=$(dah $T/cfgon $x) none=$(dah $T/no-such-cfg $x)"; done; }
+# With the user's hooks switched off, the settings follow what check says: a seat without a gate keeps
+# that choice (no key), and a gated seat still turns hooks on for its gate.
+[ "$(dah $T/cfgoff em)" = nil ] && [ "$(dah $T/cfgoff w2)" = nil ] && [ "$(dah $T/cfgoff w1)" = false ] \
+  && ok "settings: the user's own switch-off of all hooks is kept for seats without a gate (em, w2), and a gated seat (w1) turns hooks on" || { bad "settings: disableAllHooks against the user's own setting"; for x in em w1 w2; do echo "$x off=$(dah $T/cfgoff $x)"; done; }
 [ -d $T/state/notes ] && ok "up makes the notes folder under the state folder" || bad "no $T/state/notes after up"
 grep -qF "$RT/state/notes/em.md" $T/state/prompts/em.md && ok "the rendered prompt names the seat's own note by its real path (#264)" || bad "the prompt does not name $RT/state/notes/em.md"
 # The allow covers Edit (and Write), not a Bash redirect, which prompts outside bypass (qa, live on #90).

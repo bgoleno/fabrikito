@@ -317,7 +317,7 @@ roles:
       - "fabrikito:verify-behavior": to verify a PR at its exact head and post one result
       - "superpowers:verification-before-completion": before reporting a result
       - "superpowers:systematic-debugging": when a behaviour is not what the issue says
-      - "run": to start the app and see a change working
+      - "run": to start the app and see a change working, from your own branch; for a PR, from an export of its head outside your worktree (fabrikito:verify-behavior step 3), never from the head checked out in it
     permissions:
       deny:
         - Bash(gh pr merge *)
