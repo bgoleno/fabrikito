@@ -244,7 +244,8 @@ nx=$(TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml up --no-view w21 w20 2>&1); rc=$
 [ $rc -ne 0 ] && echo "$nx" | grep -F "REFUSE w20: $rw20 is the working folder of a running process" | grep -qE "\(pid ([0-9]+ )*$hp( [0-9]+)*\)" && echo "$nx" | grep -qF "run up from another folder" && no_seat w20 w21 \
   && ok "up starts no seat while a process works in the existing worktree of one of the roles: it names the role, the folder and the pid, and starts none of them" || { bad "up with a process at work in a worktree (rc=$rc, holder pid $hp)"; echo "$nx" | tail -4; }
 # A short PATH (a script's /usr/bin:/bin) holds no lsof on macOS, which has it in /usr/sbin: up finds it there.
-mkdir -p $T/shortp && ln -sf "$(command -v tmux)" $T/shortp/tmux
+# up needs tmux and claude before it gets there, so the stand-in folder holds those two and nothing else.
+mkdir -p $T/shortp && ln -sf "$(command -v tmux)" $T/shortp/tmux && ln -sf "$(command -v claude)" $T/shortp/claude
 nx=$(PATH=$T/shortp:/usr/bin:/bin TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml up --no-view w20 2>&1); rc=$?
 [ $rc -ne 0 ] && echo "$nx" | grep -F "REFUSE w20: $rw20 is the working folder of a running process" | grep -qE "\(pid ([0-9]+ )*$hp( [0-9]+)*\)" && no_seat w20 \
   && ok "up with a PATH that holds no lsof takes /usr/sbin/lsof, and still finds the process at work in the worktree" || { bad "up with a short PATH and a process at work in a worktree (rc=$rc, holder pid $hp)"; echo "$nx" | tail -4; }
