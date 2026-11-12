@@ -196,10 +196,11 @@ tdo "a tmpdir that holds another role's tmpdir" "$TD/tv/w2/em" "$(tdo_w2 "projec
   "roles.w2.tmpdir ($TD/tv/w2) is, holds or sits inside roles.em.tmpdir ($TD/tv/w2/em)"
 tdo "two roles that name one folder as their tmpdir" "$TD/tv/em/w2" "$(tdo_w2 "project, path: $T/proj" "$TD/tv/em/w2")" "" \
   "roles.w2.tmpdir ($TD/tv/em/w2) is, holds or sits inside roles.em.tmpdir ($TD/tv/em/w2)"
-tdo "a tmpdir that holds the state folder (TEAM_STATE_DIR)" "$TD/tv/em" "" "" \
-  "roles.em.tmpdir ($TD/tv/em) is, holds or sits inside this team's state folder ($TD/tv/em/state, from TEAM_STATE_DIR in the environment)" -- TEAM_STATE_DIR=$TD/tv/em/state
-# The state folder of this one is beside the worktree folder, not in it: a state: inside it is refused for that.
+# The state folder of these is beside the worktree folder, not in it: a state folder inside it is refused for
+# that, whether the key or TEAM_STATE_DIR names it.
 TS=$VOL/_teamtest-state-$$
+tdo "a tmpdir that holds the state folder (TEAM_STATE_DIR)" "$TS/tv/em" "" "" \
+  "roles.em.tmpdir ($TS/tv/em) is, holds or sits inside this team's state folder ($TS/tv/em/state, from TEAM_STATE_DIR in the environment)" -- TEAM_STATE_DIR=$TS/tv/em/state
 tdo "a tmpdir inside the state folder (state: in the team file)" "$TS/tv/em" "" "s#^roles:#state: $TS\\
 roles:#" \
   "roles.em.tmpdir ($TS/tv/em) is, holds or sits inside this team's state folder ($TS, from state: in the team file)" -- -u TEAM_STATE_DIR
@@ -218,8 +219,9 @@ tdo "a tmpdir that holds the worktree folder" "$TD/tv/em" "$(tdo_w2 worktree)" "
 tdo "a tmpdir that is the worktree folder" "$TD/tv/em" "" "s#^storage: .*#storage: { volume: $VOL, root: $ROOT/tmp/tv/em }#" \
   "roles.em.tmpdir ($TD/tv/em) is or holds this team's worktree folder ($TD/tv/em)"
 # Still accepted, beside the cases above this section (which pass unchanged): the tmpdirs of two roles side
-# by side inside the worktree folder, one of them a worktree seat's, with the state folder on the volume too.
+# by side inside the worktree folder, one of them a worktree seat's, with the state folder on the volume too
+# (beside the worktree folder: inside it, TEAM_STATE_DIR is refused as the key is).
 mk "" "" ", tmpdir: \"$TD/tv/em\""; tdo_w2 worktree "$TD/tv/w2" >> $T/v.yaml
-out=$(TEAM_STATE_DIR=$TW/tdo-state $S -c $T/v.yaml check 2>&1); rc=$?
-[ $rc -eq 0 ] && [ ! -e $TD ] && [ ! -e $TW/tdo-state ] && ok "accepts two roles' tmpdirs side by side inside the worktree folder, beside a worktree and a state folder on the volume, and check makes none of them" || { bad "tmpdirs side by side (rc=$rc)"; echo "$out" | tail -2; }
+out=$(TEAM_STATE_DIR=$TS/tdo-state $S -c $T/v.yaml check 2>&1); rc=$?
+[ $rc -eq 0 ] && [ ! -e $TD ] && [ ! -e $TS ] && ok "accepts two roles' tmpdirs side by side inside the worktree folder, beside a worktree and a state folder on the volume, and check makes none of them" || { bad "tmpdirs side by side (rc=$rc)"; echo "$out" | tail -2; }
 e2e_end=tmpdir # the last line: test/e2e.sh checks that the file ran to here
