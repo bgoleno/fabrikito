@@ -281,7 +281,7 @@ done
 kill $hp 2>/dev/null; wait $hp 2>/dev/null
 nx=$(TEAM_STATE_DIR=$T/state-e $S -c $T/v-e.yaml up --no-view w20 2>&1); rc=$?
 [ $rc -eq 0 ] && tmux has-session -t '=tv-w20' 2>/dev/null && ok "up starts the seat in a worktree whose path has non-ASCII characters once no process works there" || { bad "up in a free non-ASCII worktree path (rc=$rc)"; echo "$nx" | tail -4; }
-TEAM_STATE_DIR=$T/state-e $S -c $T/v-e.yaml down --yes w20 >/dev/null 2>&1; git -C $T/repo worktree remove --force "$EW" 2>/dev/null
+TEAM_STATE_DIR=$T/state-e $S -c $T/v-e.yaml down --yes w20 >/dev/null 2>&1; git -C $T/repo worktree remove --force "$EW" 2>/dev/null; rmdir "$VOL/$EROOT" 2>/dev/null
 # TERM, INT or HUP during git worktree add itself (#198, qa's forcing on #196): a git stand-in slows only
 # that command. up's trap is on before the worktree exists, so once git returns it removes the new
 # worktree by its exact path and starts no seat, with a setup (repo.bootstrap) and without one.
