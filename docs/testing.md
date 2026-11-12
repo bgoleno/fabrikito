@@ -14,11 +14,14 @@ test/live-env.sh run "$d" ./fabrikito -c /path/to/throwaway.yaml up
 test/live-env.sh run "$d" tmux ls                          any command, with TMUX_TMPDIR=$d/tmux and
                                                            TEAM_STATE_DIR=$d/state (absolute), TEAM_VIEW=0,
                                                            TEAM_ROLE=live-test (the driver label), and TMUX
-                                                           and a seat's TEAM_CONFIG and TEAM_SCRIPT unset (so
-                                                           fabrikito without -c never finds the seat's real
-                                                           team)
+                                                           and a seat's TEAM_CONFIG and TEAM_SCRIPT unset
 test/live-env.sh down "$d"                                 stop its tmux server, remove the folder
 ```
+
+Always name the throwaway team file with `-c`. The helper drops a seat's `TEAM_CONFIG`, but without `-c`
+the launcher would still fall back to `teams/team.yaml` next to it, which is where a real team's file
+usually is. So `up`, `down` and `migrate` refuse to run without `-c` in the helper's environment, and in
+a seat's ([Which team file](commands.md#which-team-file)).
 
 Each call checks the folder on its own (made by `new`, its tmux folder not `/tmp`), so it works from a fresh
 shell each time. Setting `TMUX_TMPDIR` by hand is easy to get wrong: tmux 3.7 follows `$TMUX` when it is set,

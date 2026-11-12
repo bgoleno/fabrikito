@@ -89,7 +89,10 @@ TEAM_STATE_DIR=$T/state7 $S -c $T/v.yaml down --yes w6 >/dev/null 2>&1; git -C $
 # started, removes the new worktree and starts no seat, so the next up sets it up again.
 # It leaves a file in the worktree first, as an install stopped midway does: the KILL case below then
 # starts from a new worktree that is no longer clean, and up must still set it up before the seat starts.
-printf '#!/bin/sh\necho hanging-out\necho half > half-installed\ntouch %s/boot-started\nsleep 60\n' $T > $T/bin/boot-hang; chmod +x $T/bin/boot-hang
+# It waits as one process that carries the script's path (exec), not as a child sleep: the cases below
+# stop it with pkill -f on that path, and a child left behind would still be at work in the worktree,
+# where up now starts no seat.
+printf '#!/bin/sh\necho hanging-out\necho half > half-installed\ntouch %s/boot-started\nexec perl -e "sleep 60" "$0"\n' $T > $T/bin/boot-hang; chmod +x $T/bin/boot-hang
 # The signal must land once the bootstrap runs. On a loaded machine up took over 10 s to get there,
 # and a TERM sent before then killed it before its trap was set (#196). So wait up to 60 s, and stop
 # waiting if up exits first.
@@ -179,6 +182,54 @@ git clone -q $T/local/origin.git "$VOL/$ROOT/team-w18"; nx=$(rr_up w18); rc=$?
 ! rr_ran w18 && rr_said w18 "$nx" && echo "$nx" | grep -qF "is not a worktree of $T/repo" &&
   ok "an unmarked folder that is a clone of its own, not a worktree of the team's repository, is not set up" || { bad "unmarked separate clone at the worktree path (rc=$rc)"; echo "$nx" | tail -4; grep "^w18 " $T/boot.log; }
 TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml down --yes w18 >/dev/null 2>&1; rm -rf "$VOL/$ROOT/team-w18"
+# up starts no seat in an existing worktree where a process is already at work. `alive` asks only the tmux
+# server up reaches, so a seat of the same team on another server looks down, and up would start a second
+# session in its worktree. One lsof call answers for every role this up would start, before anything is
+# made or started; none is made for a role that is up or works in a project folder. A stand-in lsof logs
+# each call and, by $T/lsof/mode: gives no answer (none), hangs (hang), or adds a process in w20's
+# worktree to the real answer the first time only (once), as a seat that was just stopped and is going.
+mk "wrapper: $T/bin/wrap"; for r in w20 w21; do echo "  $r: { title: R, workdir: { type: worktree }, prompt_text: \"p\" }" >> $T/v.yaml; done
+echo "  p20: { title: P, workdir: { type: project, path: $T/proj }, prompt_text: \"p\" }" >> $T/v.yaml
+rr_wt w20; rr_wt w21; rw20=$(cd "$VOL/$ROOT/team-w20" && pwd -P)
+mkdir -p $T/lsof; reallsof=$(command -v lsof)
+cat > $T/lsof/lsof <<L
+#!/bin/sh
+# Only the question about working folders is this stand-in's: up asks lsof other things too (the
+# executable of a running seat), and those go to the real one, unlogged.
+case " \$* " in *" cwd "*) ;; *) exec $reallsof "\$@" ;; esac
+echo "\$*" >> $T/lsof/calls
+case \$(cat $T/lsof/mode 2>/dev/null) in
+  none) exit 0 ;;
+  hang) exec sleep 3131 ;;
+  once) if [ ! -e $T/lsof/seen ]; then touch $T/lsof/seen; $reallsof "\$@"; printf 'p999999\nn%s\n' "$rw20"; exit 0; fi ;;
+esac
+exec $reallsof "\$@"
+L
+chmod +x $T/lsof/lsof
+ls_up() { rm -f $T/lsof/calls $T/lsof/seen; echo "$1" > $T/lsof/mode; shift; nx=$(PATH=$T/lsof:$PATH TEAM_STATE_DIR=$T/state-rr "$@" $S -c $T/v.yaml up --no-view $LS_ROLES 2>&1); rc=$?; ls_calls=$(cat $T/lsof/calls 2>/dev/null | wc -l | tr -d ' '); }
+no_seat() { local r; for r in "$@"; do if tmux has-session -t "=tv-$r" 2>/dev/null; then return 1; fi; done; }
+# A real process in w20's worktree, and the real lsof: w21, which is free and comes first, is not started either.
+(cd "$VOL/$ROOT/team-w20" && exec sleep 300) & hp=$!
+nx=$(TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml up --no-view w21 w20 2>&1); rc=$?
+[ $rc -ne 0 ] && echo "$nx" | grep -F "REFUSE w20: $rw20 is the working folder of a running process" | grep -qE "\(pid ([0-9]+ )*$hp( [0-9]+)*\)" && echo "$nx" | grep -qF "run up from another folder" && no_seat w20 w21 \
+  && ok "up starts no seat while a process works in the existing worktree of one of the roles: it names the role, the folder and the pid, and starts none of them" || { bad "up with a process at work in a worktree (rc=$rc, holder pid $hp)"; echo "$nx" | tail -4; }
+kill $hp 2>/dev/null; wait $hp 2>/dev/null
+LS_ROLES=w20 ls_up none env
+[ $rc -ne 0 ] && [ "$ls_calls" = 1 ] && echo "$nx" | grep -F "lsof -w -d cwd -F pn" | grep -qF "gave no answer" && no_seat w20 \
+  && ok "up starts no seat when lsof gives no answer about the worktree, and prints the command it ran" || { bad "up with an lsof that gives no answer (rc=$rc, lsof calls=$ls_calls)"; echo "$nx" | tail -3; }
+LS_ROLES=w20 ls_up hang env TEAM_LSOF_TIMEOUT=2
+[ $rc -ne 0 ] && echo "$nx" | grep -F "lsof -w -d cwd -F pn" | grep -qF "no answer within 2s" && no_seat w20 && ! pgrep -f "sleep 3131" >/dev/null \
+  && ok "up gives a hanging lsof a time limit: past it there is no answer, no seat starts, and the lsof is stopped" || { bad "up with an lsof that hangs (rc=$rc)"; echo "$nx" | tail -3; pgrep -fl "sleep 3131"; pkill -f "sleep 3131"; }
+# The documented restart is down, then up at once, and a session's processes take a moment to go.
+LS_ROLES=w20 ls_up once env
+[ $rc -eq 0 ] && [ "$ls_calls" = 2 ] && tmux has-session -t '=tv-w20' 2>/dev/null \
+  && ok "up looks again a moment later before it refuses: a process that is gone by then does not stop the start" || { bad "up with a process that is gone at the second look (rc=$rc, lsof calls=$ls_calls)"; echo "$nx" | tail -3; }
+# Not asked for a role that is up (w20 now) or for a project folder (p20): with an lsof that would give no answer, up goes ahead.
+LS_ROLES="w20 p20" ls_up none env
+[ $rc -eq 0 ] && [ "${ls_calls:-0}" = 0 ] && tmux has-session -t '=tv-p20' 2>/dev/null \
+  && ok "up does not ask about a running seat's worktree or a project folder: lsof is not called for them" || { bad "up asked lsof about roles it does not start in a worktree (rc=$rc, lsof calls=$ls_calls)"; echo "$nx" | tail -3; }
+TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml down --yes w20 w21 p20 >/dev/null 2>&1
+git -C $T/repo worktree remove --force "$VOL/$ROOT/team-w20" 2>/dev/null; git -C $T/repo worktree remove --force "$VOL/$ROOT/team-w21" 2>/dev/null
 # TERM, INT or HUP during git worktree add itself (#198, qa's forcing on #196): a git stand-in slows only
 # that command. up's trap is on before the worktree exists, so once git returns it removes the new
 # worktree by its exact path and starts no seat, with a setup (repo.bootstrap) and without one.

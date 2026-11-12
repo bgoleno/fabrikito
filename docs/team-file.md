@@ -24,7 +24,10 @@ the reference for each key, and the file to copy.
   `check`, `say`, the hooks and every seat read it from the team file, so a team run from a pinned
   release needs no link in each release ([Running a team from a pinned release](pinned-release.md)).
   Precedence: `TEAM_STATE_DIR` (throwaway teams and tests), then `state`, then the default; `check`
-  prints the folder and which of the three it is. The key moves nothing, so a team that adds it to an
+  prints the folder and which of the three it is, and `up` prints it before it writes anything. The
+  folder `TEAM_STATE_DIR` names is held to the same refusals as the key's (below), by every command,
+  and an empty or relative value is refused: an empty one would mean the folder the command runs in
+  ([The state folder from the environment](commands.md#the-state-folder-from-the-environment)). The key moves nothing, so a team that adds it to an
   existing state folder moves that folder first; `check` warns when the default folder is still there
   and is a different one. Running seats keep the state folder they started with until they restart.
   `check` refuses a relative path, the home folder or a folder holding it, a folder inside the
