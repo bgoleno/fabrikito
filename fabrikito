@@ -258,13 +258,27 @@ other_worktrees_named() {
 # Create the worktree detached at the base ref, but never reuse or alter one that exists: it
 # may hold a seat's unfinished work.
 ensure_worktree() {
-  local id=$1 dir url legacy p
+  local id=$1 dir url legacy p why byhand copy t
   dir=$(workdir "$id")
   if [ -d "$dir" ]; then
     git -C "$dir" rev-parse --git-dir >/dev/null 2>&1 || die "$dir exists but is not a git worktree"
     if setup_wanted && ! setup_done "$id" "$dir"; then
-      echo "  $id: $dir is not marked set up (a start was stopped, or repo.copy or repo.bootstrap came later); setting it up now"
-      bootstrap_worktree "$id" "$dir" existing
+      if why=$(setup_refusal "$id" "$dir"); then
+        # The seat still starts: an engineer's worktree with work in progress is this case by design, and
+        # a bootstrap added to the team file later must not cost every such seat its start. The line
+        # gives the whole setup: the command, quoted so it can be pasted, and what it leaves out.
+        byhand="There is no repo.bootstrap to run."
+        if [ -n "$BOOTSTRAP" ]; then
+          t=$(cfg role "$id" tmpdir)
+          byhand="Once you have looked at the tree, run the bootstrap by hand: cd $(printf '%q' "$dir") && TEAM_ROLE=$id TEAM_REPO=$(printf '%q' "$REPO")${t:+ TMPDIR=$(printf '%q' "$t")} bash -c $(printf '%q' "$BOOTSTRAP")"
+        fi
+        copy=$(printf '%s' "$COPY_PATHS" | paste -sd ',' - | sed 's/,/, /g')
+        [ -z "$copy" ] || byhand="$byhand That leaves out repo.copy ($copy): copy those from $REPO yourself."
+        echo "  $id: $dir is not marked set up, and $why, so repo.copy and repo.bootstrap did not run there: they act on what the tree holds, and only a tree that is clean at a commit of $BASE is set up again. The seat starts in it as it is. $byhand"
+      else
+        echo "  $id: $dir is not marked set up (a start was stopped, or repo.copy or repo.bootstrap came later); setting it up now"
+        bootstrap_worktree "$id" "$dir" existing
+      fi
     fi
     return 0
   fi
@@ -311,6 +325,56 @@ BOOT_DIR="" BOOT_PID="" BOOT_NEW=""
 setup_wanted() { [ -n "$BOOTSTRAP" ] || [ -n "$COPY_PATHS" ]; }
 setup_mark() { echo "$STATE/setup/$1"; }
 setup_done() { [ "$(cat "$(setup_mark "$1")" 2>/dev/null)" = "$(cd "$2" && pwd -P)" ]; }
+# A setup that has begun and not finished: the worktree's real path and the full commit it began at,
+# written before the copy and the bootstrap and removed with the mark's writing. See setup_refusal.
+setup_pending() { echo "$STATE/setup/$1.pending"; }
+# Write lines $2... to file $1 whole: to a temporary file beside it, then a rename, so a start that is
+# killed meanwhile leaves the old file or the new one, never half of one.
+write_whole() {
+  local f=$1 t
+  shift
+  t=$(mktemp "$f.XXXXXX") && printf '%s\n' "$@" >"$t" && mv -f "$t" "$f"
+}
+
+# Why up must not redo the setup in the existing, unmarked worktree $2 of role $1 (status 0, the reason
+# printed), or status 1 when it may. The copy and the bootstrap act on what the tree holds, with the
+# variables of the shell that runs up and outside every rule a seat has, so they run again only where
+# the tree is the team repository's own content: a worktree of repo.path (not just any git folder: a
+# clone of its own has an origin and a base of its own), whose origin is the repository repo.github
+# names (as for a new worktree), with HEAD at a commit the base contains and no changed or new files.
+# The third test migrate has, no branch checked out, is not one of these: a branch at a commit of the
+# base holds nothing the base does not.
+# One exception, for the guarantee that no seat starts in a half set-up worktree: a setup that began
+# and never finished may have left files behind (an install that rewrote a lock file, then was killed).
+# While HEAD is still the commit that setup began at, its record stands in for the clean tree. up drops
+# the record when it starts a seat in the worktree, since from then on the files may be anyone's.
+setup_refusal() {
+  local id=$1 dir=$2 real_dir top common repo_common c url head st
+  real_dir=$(cd "$dir" && pwd -P)
+  top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) && top=$(cd "$top" 2>/dev/null && pwd -P) || top=""
+  common=$(cd "$dir" && c=$(git rev-parse --git-common-dir 2>/dev/null) && cd "$c" 2>/dev/null && pwd -P) || common=""
+  repo_common=$(cd "$REPO" && c=$(git rev-parse --git-common-dir 2>/dev/null) && cd "$c" 2>/dev/null && pwd -P) || repo_common=""
+  if [ "$top" != "$real_dir" ] || [ -z "$common" ] || [ "$common" != "$repo_common" ]; then
+    echo "it is not a worktree of $REPO"
+    return 0
+  fi
+  url=$(git -C "$REPO" remote get-url origin 2>/dev/null) || url=""
+  case $url in
+    *"$GITHUB"*) ;;
+    *) echo "origin of $REPO is '$url', which does not contain '$GITHUB'"; return 0 ;;
+  esac
+  head=$(git -C "$dir" rev-parse --verify -q HEAD 2>/dev/null) || head=""
+  if [ -z "$head" ] || ! git -C "$dir" merge-base --is-ancestor "$head" "$BASE" 2>/dev/null; then
+    echo "its HEAD (${head:-none}) is not contained in $BASE"
+    return 0
+  fi
+  [ "$(cat "$(setup_pending "$id")" 2>/dev/null)" != "$real_dir"$'\n'"$head" ] || return 1
+  if ! st=$(git -C "$dir" status --porcelain 2>/dev/null) || [ -n "$st" ]; then
+    echo "it has changed or new files"
+    return 0
+  fi
+  return 1
+}
 
 bootstrap_worktree() {
   local id=$1 dir=$2 p rc real_repo real_dir
@@ -318,6 +382,8 @@ bootstrap_worktree() {
   trap 'boot_interrupted' INT TERM HUP
   rm -f "$(setup_mark "$id")"
   real_repo=$(cd "$REPO" && pwd -P); real_dir=$(cd "$dir" && pwd -P)
+  write_whole "$(setup_pending "$id")" "$real_dir" "$(git -C "$dir" rev-parse --verify -q HEAD 2>/dev/null)" ||
+    setup_failed "could not record in $(setup_pending "$id") that the setup of $dir has begun"
   while IFS= read -r p; do
     [ -n "$p" ] || continue
     # Neither side may lead the copy outside (sec and qa2, PR #106): a symlinked folder in the main
@@ -375,7 +441,8 @@ bootstrap_worktree() {
     [ "$rc" -eq 0 ] || setup_failed "repo.bootstrap failed (exit $rc) in $dir"
   fi
   trap - INT TERM HUP
-  printf '%s\n' "$real_dir" >"$(setup_mark "$id")"
+  write_whole "$(setup_mark "$id")" "$real_dir" || die "could not mark the setup of $dir done in $(setup_mark "$id")"
+  rm -f "$(setup_pending "$id")"
   BOOT_DIR="" BOOT_NEW=""
 }
 
@@ -613,6 +680,9 @@ cmd_up() {
     } >"$launch"
     chmod +x "$launch"
 
+    # The record of a setup that never finished stops counting here, whatever led to this start: once
+    # a seat has worked in the tree, files in it are no longer that setup's leftovers (setup_refusal).
+    rm -f "$(setup_pending "$r")"
     # TEAM_STATE_DIR only when up had it in its environment (a throwaway team, a test): the seat's
     # say then reads the same folder up did (#264). Without it the team file names the state, for
     # up and for the seat alike. Not always set: a seat that ran another team file would otherwise

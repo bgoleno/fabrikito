@@ -87,7 +87,9 @@ env CLAUDE_CODE_MESSAGING_TOKEN=e2e-token CLAUDE_CODE_MESSAGING_SOCKET=$T/none.s
 TEAM_STATE_DIR=$T/state7 $S -c $T/v.yaml down --yes w6 >/dev/null 2>&1; git -C $T/repo worktree remove --force $VOL/$ROOT/team-w6 2>/dev/null
 # An up interrupted during a hung bootstrap (tl, PR #106) stops the bootstrap and everything it
 # started, removes the new worktree and starts no seat, so the next up sets it up again.
-printf '#!/bin/sh\necho hanging-out\ntouch %s/boot-started\nsleep 60\n' $T > $T/bin/boot-hang; chmod +x $T/bin/boot-hang
+# It leaves a file in the worktree first, as an install stopped midway does: the KILL case below then
+# starts from a new worktree that is no longer clean, and up must still set it up before the seat starts.
+printf '#!/bin/sh\necho hanging-out\necho half > half-installed\ntouch %s/boot-started\nsleep 60\n' $T > $T/bin/boot-hang; chmod +x $T/bin/boot-hang
 # The signal must land once the bootstrap runs. On a loaded machine up took over 10 s to get there,
 # and a TERM sent before then killed it before its trap was set (#196). So wait up to 60 s, and stop
 # waiting if up exits first.
@@ -118,6 +120,65 @@ nx=$(TEAM_STATE_DIR=$T/state8 $S -c $T/v.yaml up --no-view w5 2>&1); rc=$?
 [ -e $T/boot-started ] && [ $rc -eq 0 ] && echo "$nx" | grep -qF "is not marked set up" && [ "$(grep -c '^w5 ' $T/boot.log)" = 2 ] && tmux has-session -t '=tv-w5' 2>/dev/null &&
   ok "after a KILL mid-bootstrap, the next up finds the worktree unmarked and sets it up before it starts the seat" || { bad "up after a KILL (rc=$rc)"; echo "$nx" | tail -4; cat $T/boot.log; }
 TEAM_STATE_DIR=$T/state8 $S -c $T/v.yaml down --yes w5 >/dev/null 2>&1; git -C $T/repo worktree remove --force $VOL/$ROOT/team-w5 2>/dev/null
+# up sets up an existing, unmarked worktree again only when its tree is clean at a commit of the base: the
+# copy and the bootstrap act on what the tree holds, and run with the variables of the shell that runs up.
+# A tree at any other commit, or with changed or new files, is left as it is: no copy, no bootstrap, one
+# line that names the worktree and the command to run by hand, and the seat still starts (a seat with
+# work in progress must not lose its start to a bootstrap that came later). The exception is a setup that
+# never finished: its own leftovers do not stop the next try, as long as HEAD is where that setup began.
+rr_wt() { git -C $T/repo worktree add -q --detach "$VOL/$ROOT/team-$1" origin/main; } # an existing worktree, not made by up
+rr_up() { TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml up --no-view $1 2>&1; }
+rr_end() { TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml down --yes $1 >/dev/null 2>&1; git -C $T/repo worktree remove --force "$VOL/$ROOT/team-$1" 2>/dev/null; }
+rr_ran() { grep -q "^$1 " $T/boot.log || [ -e "$VOL/$ROOT/team-$1/.env.local" ]; } # the bootstrap or the copy ran for role $1
+rr_said() { echo "$2" | grep -F "$VOL/$ROOT/team-$1 " | grep -F "did not run there" | grep -qF "by hand: cd $VOL/$ROOT/team-$1 && TEAM_ROLE=$1 TEAM_REPO=$T/repo bash -c $T/bin/boot"; }
+rr_commit() { git -C "$VOL/$ROOT/team-$1" -c user.name=e2e -c user.email=e2e@example.invalid commit -q --allow-empty -m "a commit the base does not have"; }
+REPO_EXTRA="bootstrap: \"$T/bin/boot\", copy: [.env.local]" mk "wrapper: $T/bin/wrap"
+for r in w13 w14 w15 w16 w17 w18 w19; do echo "  $r: { title: R, workdir: { type: worktree }, prompt_text: \"p\" }" >> $T/v.yaml; done
+rr_wt w13; rr_commit w13; nx=$(rr_up w13); rc=$?
+! rr_ran w13 && rr_said w13 "$nx" && echo "$nx" | grep -qF "is not contained in origin/main" &&
+  ok "an unmarked worktree at a commit the base does not contain: up runs neither the copy nor the bootstrap there, and says so with the command to run by hand" || { bad "unmarked worktree at a commit outside the base (rc=$rc)"; echo "$nx" | tail -4; grep "^w13 " $T/boot.log; }
+[ $rc -eq 0 ] && tmux has-session -t '=tv-w13' 2>/dev/null && ok "the seat of an unmarked worktree at a commit outside the base still starts, without the setup" || { bad "seat of an unmarked worktree at a commit outside the base (rc=$rc)"; echo "$nx" | tail -4; }
+rr_end w13
+rr_wt w14; echo new > "$VOL/$ROOT/team-w14/new-file.txt"; nx=$(rr_up w14); rc=$?
+[ $rc -eq 0 ] && ! rr_ran w14 && rr_said w14 "$nx" && echo "$nx" | grep -qF "changed or new files" && tmux has-session -t '=tv-w14' 2>/dev/null &&
+  ok "an unmarked worktree with a new file at a commit of the base: no copy, no bootstrap, the line with the command, and the seat starts" || { bad "unmarked worktree with a new file (rc=$rc)"; echo "$nx" | tail -4; grep "^w14 " $T/boot.log; }
+rr_end w14
+# Clean at a commit of the base, with a branch checked out there (an engineer between two tasks): set up as before.
+rr_wt w15; git -C "$VOL/$ROOT/team-w15" switch -q -c e2e-merged-work; nx=$(rr_up w15); rc=$?
+[ $rc -eq 0 ] && echo "$nx" | grep -qF "is not marked set up" && [ "$(grep -c '^w15 ' $T/boot.log)" = 1 ] && [ -e "$VOL/$ROOT/team-w15/.env.local" ] && tmux has-session -t '=tv-w15' 2>/dev/null &&
+  ok "an unmarked worktree that is clean on a branch at a commit of the base is set up (copy, bootstrap) before its seat starts, as before" || { bad "unmarked clean worktree on a branch at the base (rc=$rc)"; echo "$nx" | tail -4; cat $T/boot.log; }
+rr_end w15
+# A setup that failed midway and left a file behind is tried again by the next up (docs/team-file.md), and
+# no seat starts in the half set-up tree; once HEAD has moved off the commit that setup began at, it is not.
+# (The copy came before the bootstrap that failed, so in these cases only the bootstrap's log tells.)
+printf '#!/bin/sh\necho half > half-installed\nexit 3\n' > $T/bin/boot-half; chmod +x $T/bin/boot-half
+rr_half() { sed -i '' "s#bootstrap: \"$T/bin/boot\"#bootstrap: \"$T/bin/boot-half\"#" $T/v.yaml; nx=$(rr_up $1); rc=$?; sed -i '' "s#bootstrap: \"$T/bin/boot-half\"#bootstrap: \"$T/bin/boot\"#" $T/v.yaml; [ $rc -ne 0 ] && [ -e "$VOL/$ROOT/team-$1/half-installed" ] && ! tmux has-session -t "=tv-$1" 2>/dev/null; }
+rr_wt w16; rr_half w16 || { bad "test setup: the failing bootstrap of w16 did not stop up with its file left (rc=$rc)"; echo "$nx" | tail -3; }
+nx=$(rr_up w16); rc=$?
+[ $rc -eq 0 ] && echo "$nx" | grep -qF "is not marked set up" && [ "$(grep -c '^w16 ' $T/boot.log)" = 1 ] && tmux has-session -t '=tv-w16' 2>/dev/null &&
+  ok "after a setup that failed midway and left a file in an existing worktree, the next up sets it up again before it starts the seat" || { bad "up after a setup that failed midway (rc=$rc)"; echo "$nx" | tail -4; cat $T/boot.log; }
+rr_end w16
+rr_wt w17; rr_half w17 || { bad "test setup: the failing bootstrap of w17 did not stop up with its file left (rc=$rc)"; echo "$nx" | tail -3; }
+rr_commit w17; nx=$(rr_up w17); rc=$?
+[ $rc -eq 0 ] && ! grep -q "^w17 " $T/boot.log && rr_said w17 "$nx" && tmux has-session -t '=tv-w17' 2>/dev/null &&
+  ok "after a setup that failed midway, a worktree whose HEAD has since moved to a commit outside the base is not set up again" || { bad "unfinished setup, then a commit outside the base (rc=$rc)"; echo "$nx" | tail -4; grep "^w17 " $T/boot.log; }
+rr_end w17
+# Nor once a seat has been started in the worktree since: here by an up of a team file with no setup at
+# all, which starts the seat in the tree as it is. From then on the files there may be the seat's.
+rr_wt w19; rr_half w19 || { bad "test setup: the failing bootstrap of w19 did not stop up with its file left (rc=$rc)"; echo "$nx" | tail -3; }
+cp $T/v.yaml $T/v-rr.yaml; mk "wrapper: $T/bin/wrap"; echo "  w19: { title: R, workdir: { type: worktree }, prompt_text: \"p\" }" >> $T/v.yaml
+nx=$(rr_up w19); rc=$?; tmux has-session -t '=tv-w19' 2>/dev/null || { bad "test setup: w19 did not start under a team file with no setup (rc=$rc)"; echo "$nx" | tail -3; }
+TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml down --yes w19 >/dev/null 2>&1; cp $T/v-rr.yaml $T/v.yaml
+nx=$(rr_up w19); rc=$?
+[ $rc -eq 0 ] && ! grep -q "^w19 " $T/boot.log && rr_said w19 "$nx" && echo "$nx" | grep -qF "changed or new files" && tmux has-session -t '=tv-w19' 2>/dev/null &&
+  ok "after a setup that failed midway, a worktree in which a seat has been started since is not set up again over the files it holds" || { bad "unfinished setup, then a seat started in the worktree (rc=$rc)"; echo "$nx" | tail -4; grep "^w19 " $T/boot.log; }
+rr_end w19
+# The base is the team repository's: a folder at the worktree's path that is a git folder of its own (a
+# separate clone, whose origin/main is whatever its own origin has) is not set up either.
+git clone -q $T/local/origin.git "$VOL/$ROOT/team-w18"; nx=$(rr_up w18); rc=$?
+! rr_ran w18 && rr_said w18 "$nx" && echo "$nx" | grep -qF "is not a worktree of $T/repo" &&
+  ok "an unmarked folder that is a clone of its own, not a worktree of the team's repository, is not set up" || { bad "unmarked separate clone at the worktree path (rc=$rc)"; echo "$nx" | tail -4; grep "^w18 " $T/boot.log; }
+TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml down --yes w18 >/dev/null 2>&1; rm -rf "$VOL/$ROOT/team-w18"
 # TERM, INT or HUP during git worktree add itself (#198, qa's forcing on #196): a git stand-in slows only
 # that command. up's trap is on before the worktree exists, so once git returns it removes the new
 # worktree by its exact path and starts no seat, with a setup (repo.bootstrap) and without one.
