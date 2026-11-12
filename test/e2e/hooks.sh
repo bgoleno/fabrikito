@@ -43,7 +43,7 @@ t0=$(date +%s); PATH=$T/slowgit:$PATH sst $T/s; t1=$(date +%s)
 printf 'Task: secret\n' > $T/sstate/notes/w9.md && chmod 000 $T/sstate/notes/w9.md
 sst $T/s; chmod 600 $T/sstate/notes/w9.md
 [ $rc = 0 ] && echo "$out" | grep -qF "(could not read $T/sstate/notes/w9.md)" && ok "a note that cannot be read: says so, exit 0" || { bad "unreadable note (rc=$rc)"; echo "$out"; }
-rm -f $T/sstate/notes/w9.md; sst $T/no-such-dir; [ $rc = 0 ] && echo "$out" | grep -qF "does not exist" && ok "no note and a missing workdir: exit 0, says the folder does not exist" || { bad "no note, missing workdir (rc=$rc)"; echo "$out"; }
+rm -f "$T/sstate/notes/w9.md"; sst $T/no-such-dir; [ $rc = 0 ] && echo "$out" | grep -qF "does not exist" && ok "no note and a missing workdir: exit 0, says the folder does not exist" || { bad "no note, missing workdir (rc=$rc)"; echo "$out"; }
 [ "$ssts" -ge 13 ] && [ -z "$nostart" ] && ok "every session-start run ($ssts, early paths included) says to name the task and next step, follow the kickoff, and trust the repository over the note" \
   || { bad "session-start runs without the start instructions (run:workdir$nostart; $ssts runs)"; echo "$out"; }
 echo "--- SendMessage log hook (lib/log_message.sh, run directly with hook input on stdin)"

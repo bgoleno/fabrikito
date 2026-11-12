@@ -20,7 +20,7 @@ echo "$em_screen" | grep -qF "[from w1] unset role inside w1" && [ "$(tail -1 $T
 # subshell exits at once, and the inner job, re-parented to launchd by the time its second of sleep is
 # over, runs say with no tmux server above it, as from the owner's own terminal. (No $BASHPID: macOS
 # bash 3.2 has none.)
-n=$(wc -l < $T/state/messages.log); rm -f $T/detached.rc
+n=$(wc -l < $T/state/messages.log); rm -f "$T/detached.rc"
 ( ( sleep 1; env -u TEAM_ROLE $S -c $T/team.yaml say w1 "unset role outside every seat" >/dev/null 2>&1; echo $? > $T/detached.rc ) & )
 for i in $(seq 1 40); do [ -s $T/detached.rc ] && break; sleep 0.25; done; sleep 1
 tmux capture-pane -p -t '=tt-w1:' | grep -qF "[from owner] unset role outside every seat" && [ "$(tail -n +$((n + 1)) $T/state/messages.log | cut -f2-4)" = "owner	w1	delivered" ] &&
@@ -151,7 +151,7 @@ waitfile $XLOG "$n"; sleep 1
 # TMUX_TMPDIR unset, and a stand-in tmux first on PATH that records every call and runs none. The team
 # file here is a throwaway one, which say refuses on the default server anyway (#105), so
 # --default-socket lets say past that guard to show that live-test is refused on its own.
-mkdir -p $T/rec && printf '#!/bin/sh\necho "tmux $*" >> %s/rec.log\nexit 1\n' "$T" > $T/rec/tmux && chmod +x $T/rec/tmux; rm -f $T/rec.log
+mkdir -p $T/rec && printf '#!/bin/sh\necho "tmux $*" >> %s/rec.log\nexit 1\n' "$T" > $T/rec/tmux && chmod +x $T/rec/tmux; rm -f "$T/rec.log"
 n=$(wc -l < $T/state/messages.log)
 out=$(env -u TMUX -u TMUX_TMPDIR PATH="$T/rec:$PATH" TEAM_ROLE=live-test $S -c $T/team.yaml say --default-socket w1 "live-test to the default server" 2>&1); rc=$?
 [ $rc -ne 0 ] && [ ! -e $T/rec.log ] && lastlog live-test w1 'live-test to the default server' && echo "$out" | grep -q "default tmux server" &&

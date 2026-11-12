@@ -25,7 +25,7 @@ out=$($S run-exclusive -- 'echo not a shell' 2>&1); rc=$?
 [ $rc = 127 ] && ok "run-exclusive runs an argument list, never a shell string" || { bad "run-exclusive ran a shell string (rc=$rc)"; echo "$out" | tail -2; }
 
 # Two runs wait while a third holds the lock; each says who holds it and since when; none overlaps.
-m=$rx/marks; rm -f $rx/go
+m=$rx/marks; rm -f "$rx/go"
 TEAM_ROLE=hx $S run-exclusive -- $rx/hold H $m $rx/go 2>$rx/h.err &
 h=$!
 rx_until "grep -q 'H start' $m 2>/dev/null"
@@ -44,7 +44,7 @@ grep -q "held by hx[^(]* (pid [0-9]*, in .*), holding since [0-9-]*T[0-9:]*: $rx
   && ok "run-exclusive: a waiting run says who holds the lock, since when, and when it got it" || { bad "run-exclusive: the waiting message"; cat $rx/W1.err; }
 
 # A killed holder: TERM ends its command too, and releases the lock.
-rm -f $rx/go $rx/k.pid
+rm -f "$rx/go" "$rx/k.pid"
 $S run-exclusive -- sh -c 'echo $$ > "$0"; while :; do sleep 0.2; done' $rx/k.pid 2>/dev/null &
 h=$!
 rx_until "[ -s $rx/k.pid ]"
@@ -57,7 +57,7 @@ rx_until "! kill -0 $(cat $rx/k.pid) 2>/dev/null"; gone=$?
   && ok "run-exclusive: TERM to the holder ends its command and releases the lock to the waiting run" || { bad "run-exclusive: TERM to the holder (waiting=$waiting h=$hrc w=$wrc gone=$gone)"; cat $rx/k.err; }
 # SIGKILL to the run alone: the kernel drops the lock, so the waiting run starts. (The killed run's
 # command is orphaned and may still run: documented. It is ended here by hand.)
-rm -f $rx/k.pid $rx/k.ran
+rm -f "$rx/k.pid" "$rx/k.ran"
 $S run-exclusive -- sh -c 'echo $$ > "$0"; while :; do sleep 0.2; done' $rx/k.pid 2>/dev/null &
 h=$!
 rx_until "[ -s $rx/k.pid ]"
@@ -71,7 +71,7 @@ kill $(cat $rx/k.pid) 2>/dev/null
 # A kill of the caller's process group, as the stop gate's time limit does: TERM, then KILL. The command
 # ignores TERM. It must die with the run: in a group of its own it would run on without the lock, and
 # the next run's start would fall between its start and its end (tl on #240).
-rm -f $rx/g.pid $rx/g.marks $rx/g.go
+rm -f "$rx/g.pid" "$rx/g.marks" "$rx/g.go"
 perl -e 'setpgrp(0, 0); exec @ARGV' $S run-exclusive -- sh -c 'trap "" TERM; echo $$ > "$0"; echo "A start" >> "$1"; until [ -e "$2" ]; do sleep 0.1; done; echo "A end" >> "$1"' $rx/g.pid $rx/g.marks $rx/g.go 2>/dev/null &
 g=$!
 rx_until "[ -s $rx/g.pid ]"
@@ -89,7 +89,7 @@ marks=$(tr '\n' ' ' < $rx/g.marks)
 # lock stays held for the whole host (qa on #240: a background job that touched the terminal). The command
 # handles TERM, as git does: on this system a stopped command with the default action dies of TERM anyway,
 # so one without a handler would pass this case with or without the CONT.
-rm -f $rx/st.pid
+rm -f "$rx/st.pid"
 $S run-exclusive -- sh -c 'trap "exit 7" TERM; echo $$ > "$0"; kill -STOP $$; sleep 60' $rx/st.pid >/dev/null 2>&1 &
 h=$!
 rx_until '[ -s $rx/st.pid ] && ps -o stat= -p "$(cat $rx/st.pid)" | grep -q T'; stopped=$?
@@ -126,7 +126,7 @@ tmux kill-session -t "=rx-ttybg:" 2>/dev/null
 [ $stopped = 0 ] && [ $gone = 0 ] && [ -n "$rp" ] && ok "run-exclusive: TERM then CONT to a background run stopped on the terminal ends it and its command" || bad "run-exclusive: a background run stopped on the terminal (stopped=$stopped gone=$gone run=$rp)"
 
 # A holder record whose pid is gone (a SIGKILLed run leaves its record) names no one.
-rm -f $rx/go
+rm -f "$rx/go"
 $S run-exclusive -- $rx/hold U $rx/u.marks $rx/go 2>/dev/null &
 h=$!
 rx_until "grep -q 'U start' $rx/u.marks 2>/dev/null"
@@ -140,7 +140,7 @@ grep -q 'held by an unknown holder' $rx/u.err && ! grep -q 'gone' $rx/u.err \
   && ok "run-exclusive: a holder record whose pid is gone shows an unknown holder" || { bad "run-exclusive: a dead holder record"; cat $rx/u.err; }
 # The record's fields come from another run: control characters are shown escaped, never sent to the
 # terminal that reads the waiting message (sec on #240).
-rm -f $rx/go
+rm -f "$rx/go"
 $S run-exclusive -- $rx/hold C $rx/c.marks $rx/go 2>/dev/null &
 h=$!
 rx_until "grep -q 'C start' $rx/c.marks 2>/dev/null"
@@ -156,7 +156,7 @@ grep -qF 'a\x1B[31mb' $rx/c.err && ! LC_ALL=C grep -q "$(printf '\033')" $rx/c.e
 out=$(rx_bound $S run-exclusive -- $S run-exclusive -- sh -c 'echo nested' 2>&1); rc=$?
 [ $rc = 0 ] && [ "$out" = nested ] && ok "run-exclusive inside run-exclusive runs at once (no wait for itself)" || { bad "nested run-exclusive (rc=$rc)"; echo "$out" | tail -2; }
 # A stale variable (left in a tmux server started under the lock) whose pid is gone still waits.
-rm -f $rx/go $rx/s.ran
+rm -f "$rx/go" "$rx/s.ran"
 $S run-exclusive -- $rx/hold S $rx/s.marks $rx/go 2>/dev/null &
 h=$!
 rx_until "grep -q 'S start' $rx/s.marks 2>/dev/null"
@@ -168,7 +168,7 @@ touch $rx/go; rx_wait $h; rx_wait $w
 [ $waiting = 0 ] && [ -z "$early" ] && [ "$(cat $rx/s.ran 2>/dev/null)" = ran ] \
   && ok "run-exclusive: a stale FACTORY_RUN_EXCLUSIVE_HELD whose holder is gone does not skip the lock" || { bad "run-exclusive: stale held variable (waiting=$waiting early=$early)"; cat $rx/s.err; }
 # The same, when the record names the same dead pid as the variable: only the pid's being alive tells.
-rm -f $rx/go $rx/d.ran
+rm -f "$rx/go" "$rx/d.ran"
 $S run-exclusive -- $rx/hold D $rx/d.marks $rx/go 2>/dev/null &
 h=$!
 rx_until "grep -q 'D start' $rx/d.marks 2>/dev/null"
@@ -185,7 +185,7 @@ touch $rx/go; rx_wait $h; rx_wait $w
 mkdir -p $rx/nr/lock.holder
 out=$(rx_bound env FACTORY_RUN_LOCK=$rx/nr/lock $S run-exclusive -- $S run-exclusive -- sh -c 'echo SHOULD-NOT-RUN' 2>&1); rc=$?
 left=$(ls -A $rx/nr | grep -v -x -e lock -e lock.holder)
-rmdir $rx/nr/lock.holder
+rmdir "$rx/nr/lock.holder"
 after=$(rx_bound env FACTORY_RUN_LOCK=$rx/nr/lock $S run-exclusive -- sh -c 'echo ran' 2>&1); arc=$?
 [ $rc = 1 ] && echo "$out" | grep -q 'could not write the holder record' && ! echo "$out" | grep -q SHOULD-NOT-RUN && [ -z "$left" ] && [ $arc = 0 ] && [ "$after" = ran ] \
   && ok "run-exclusive: a holder record it cannot write runs nothing, leaves no temporary file and frees the lock" || { bad "run-exclusive: an unwritable holder record (rc=$rc left=$left after=$arc)"; echo "$out" | tail -2; }
@@ -196,7 +196,7 @@ out=$(rx_bound $S run-exclusive -- sh -c 'echo ran' "$(printf '\377')" 2>&1); rc
 out=$(FACTORY_RUN_EXCLUSIVE_HELD="$(printf '\377'):1" rx_bound $S run-exclusive -- sh -c 'echo ran' 2>&1); rc=$?
 [ $rc = 0 ] && [ "$out" = ran ] && ok "run-exclusive takes the lock when the held variable is not valid UTF-8" || { bad "run-exclusive: a held variable that is not valid UTF-8 (rc=$rc)"; echo "$out" | tail -2; }
 # Under LC_ALL=C, in a folder and with a lock whose names are not ASCII: a run, a nested run and a waiter.
-rb=$rx/$(printf 'd\303\251'); mkdir -p $rb/w; rm -f $rx/go
+rb=$rx/$(printf 'd\303\251'); mkdir -p $rb/w; rm -f "$rx/go"
 out=$(cd $rb/w && LC_ALL=C FACTORY_RUN_LOCK=$rb/lock rx_bound $S run-exclusive -- $S run-exclusive -- sh -c 'echo nested' 2>&1); rc=$?
 [ $rc = 0 ] && [ "$out" = nested ] && ok "run-exclusive under LC_ALL=C runs and nests in a folder whose name is not ASCII" || { bad "run-exclusive: LC_ALL=C and a name that is not ASCII (rc=$rc)"; echo "$out" | tail -2; }
 (cd $rb/w && exec env FACTORY_RUN_LOCK=$rb/lock $S run-exclusive -- $rx/hold E $rx/e.marks $rx/go) 2>/dev/null &
@@ -229,7 +229,7 @@ out=$(cd $rx && FACTORY_RUN_LOCK=rel/lock $S run-exclusive -- sh -c 'echo SHOULD
 # Waiting runs get the lock in the order they arrived (#283). D holds it; W1..W4 start one after the other,
 # each only once the one before it is waiting (a run's place is taken before it says it waits), and they
 # must run in that order. Checked from the marks the commands record, never from timing.
-qd=$FACTORY_RUN_LOCK.queue; rm -f $rx/go $rx/ord.marks
+qd=$FACTORY_RUN_LOCK.queue; rm -f "$rx/go" "$rx/ord.marks"
 $S run-exclusive -- $rx/hold D $rx/ord.d $rx/go 2>/dev/null &
 h=$!
 rx_until "grep -q 'D start' $rx/ord.d 2>/dev/null"
@@ -248,7 +248,7 @@ grep -q '2 earlier runs are waiting ahead of this one' $rx/ord-W3.err && ! grep 
 # A waiter that is killed gives up its place: TERM at once (its own exit removes the ticket), SIGKILL as soon as
 # the next poll finds the ticket's lock dropped. The others still run in order, nothing blocks a later run,
 # and no ticket is left. W1 (first in line) gets TERM, W2 SIGKILL; W3 and W4 must run, in that order.
-rm -f $rx/go $rx/kq.marks
+rm -f "$rx/go" "$rx/kq.marks"
 $S run-exclusive -- $rx/hold D $rx/kq.d $rx/go 2>/dev/null &
 h=$!
 rx_until "grep -q 'D start' $rx/kq.d 2>/dev/null"
@@ -270,7 +270,7 @@ after=$(rx_bound $S run-exclusive -- sh -c 'echo ran' 2>&1); arc=$?
 # #284): each waiting run touches its ticket every poll, and one untouched for TICKET_STALE seconds is dropped.
 # W1 is stopped at the front while D holds; D ends; W2 must run without W1 being continued. Then W1 is
 # continued: it finds its ticket gone, takes a new place, and runs.
-rm -f $rx/go $rx/st.marks
+rm -f "$rx/go" "$rx/st.marks"
 $S run-exclusive -- $rx/hold D $rx/st.d $rx/go 2>/dev/null &
 h=$!
 rx_until "grep -q 'D start' $rx/st.d 2>/dev/null"
@@ -294,7 +294,7 @@ before=$(cat $rx/ord.marks | wc -l)
 out=$(rx_bound $S run-exclusive -- sh -c 'echo ran' 2>&1); rc=$?
 [ $rc = 0 ] && [ "$out" = ran ] && [ ! -e $qd/00000000000000000001-1 ] && [ ! -e $qd/.tmp-99 ] && [ ! -L $qd/00000000000000000002-2 ] && [ -d $qd/00000000000000000003-3 ] && [ "$(cat $rx/ord.marks | wc -l)" = "$before" ] \
   && ok "run-exclusive: a stale ticket is not waited for and is removed, and a link or folder in the queue is never followed" || { bad "run-exclusive: stale tickets (rc=$rc)"; echo "$out" | tail -2; ls -A $qd; }
-rmdir $qd/00000000000000000003-3; rmdir $qd 2>/dev/null
+rmdir "$qd/00000000000000000003-3"; rmdir "$qd" 2>/dev/null
 # Only a guard for a machine that has no real folder yet: where one exists, as after this is merged and
 # used, this cannot fail, since it cannot tell a folder the e2e made from one that was there.
 { [ $real_was = 1 ] || [ ! -e "$real" ]; } && ok "the e2e never made the real lock's folder ($real)" || bad "the e2e made the real lock's folder $real"

@@ -32,6 +32,11 @@ makes, or a command it runs makes, gets through only to a socket inside `$d`, wh
 changes `PATH`, and the seats of a team started in the environment, whose panes run a login shell that
 builds `PATH` again.
 
+The helper refuses to work without the guard first. From a checkout whose path holds a colon, every command
+is refused before anything is made: the guard's folder would go into `PATH` as two entries. And `run` and
+`down` stop when the `tmux` a command finds is not the guard once it is on `PATH`, as it is when the shell
+that calls the helper exported a function named `tmux`.
+
 ## The end-to-end test
 
 `TEST_VOLUME=/Volumes/YourDrive test/e2e.sh` runs the launcher against a throwaway repo with a stand-in
@@ -52,6 +57,28 @@ A `TMPDIR` can be at most 65 characters, in the spelling you give and as its rea
 three digits: tmux refuses a socket path over 103 characters, and the run adds 38. A longer one is refused
 at once, with the limit for your user id, and makes nothing. Folders outside `TMPDIR` are `TEST_VOLUME`'s
 throwaway folder, and `test/live-env.sh`'s own under `/tmp`; the run removes both.
+
+### The paths it takes, and its repositories
+
+The run takes three paths from outside: `TEST_VOLUME`, `TMPDIR` and the checkout it is started from. It uses
+them in commands, puts the last two into `PATH`, and writes all three into the scripts and the team file it
+makes. So it refuses, before it makes anything, a path that holds whitespace, a glob character
+(`* ? [ ]`), a colon, or a character a shell reads as syntax (`` $ ` " ' \ ; & | < > ( ) ``): for
+`TMPDIR` in the spelling you give and as its real path. Give it paths without those characters: a volume
+named `Backup 1` cannot be the test volume.
+
+Its git commands act on the two throwaway repositories in its scratch folder and nowhere else. Every
+`GIT_*` variable the run inherits is cleared at the start, with the launcher's own variables: started from
+a git hook, a bisect or rebase step or an alias, a run would otherwise commit and push in the repository
+those variables name. The setup's git commands name their repository with `-C`, the run stops when
+`git init`, `git clone` or the first commit fails, and it stops when the repository it made keeps its git
+folder outside the scratch folder. The areas' `rm` and `rmdir` quote every path they take.
+
+`test/e2e-entry.sh` checks all of this, and the run includes it as one case. Like
+`test/e2e-exit-trap.sh` it runs `test/e2e.sh` from a scratch tree with stub areas and stand-ins that
+record: for `mktemp`, `mkdir`, `rm`, `rmdir`, `ln`, `chmod`, `cc` and `git`. Its stand-in `git` acts only
+inside the test's own folders, so it can run alone and against another copy of the file:
+`test/e2e-entry.sh /path/to/an/older/e2e.sh`.
 
 ### Where the cases live
 

@@ -55,7 +55,7 @@ txsay bl "BOXSENT bl"; txsay bl "BOXSENT bl"
 [ "$(stat -f %Lp $T/state/say)" = 700 ] && [ "$(stat -f %Lp $T/state/say/box-n1)" = 600 ] && ! grep -qiE '^hash=|hash=[0-9a-f]{16}' $T/state/messages.log $RL \
   && ok "the refusal records are mode 600 in a mode 700 folder, and the hash is in no log" || { bad "the refusal records are private"; ls -l $T/state/say | head; }
 # A link put at a record's name is replaced, never written through.
-echo keep > $T/linktarget; rm -f $T/state/say/box-n3; ln -s $T/linktarget $T/state/say/box-n3
+echo keep > $T/linktarget; rm -f "$T/state/say/box-n3"; ln -s $T/linktarget $T/state/say/box-n3
 txsay n3 "BOXSENT n3"
 [ "$(cat $T/linktarget)" = keep ] && [ ! -L $T/state/say/box-n3 ] && ok "a link at a refusal record's name is replaced by the record, not written through" || { bad "a link at the record's name"; cat $T/linktarget; }
 # The records go when the box is seen empty: the resend after the remedy is not blocked (tl on #212).
@@ -93,7 +93,7 @@ flushed f4
 [ $frc -ne 0 ] && echo "$fo" | grep -qF "not touched" && tmux capture-pane -p -t '=tx-f4:' | grep -qF "my own words, typed by someone" \
   && [ "$(wc -c < $T/keys-f4.log)" = "$kk" ] && tail -1 $T/state/messages.log | grep -q "	f4	NOT-FLUSHED	\[flush\]$" \
   && ok "flush refuses text someone typed: the box is unchanged, no key reached the seat, and the line says NOT-FLUSHED" || { bad "flush of typed text (rc=$frc)"; echo "$fo"; }
-rm -f $T/state/say/paste-f5; tmux send-keys -t '=tx-f5:' -l "[from qa] qa verdict PR"; sleep 0.4
+rm -f "$T/state/say/paste-f5"; tmux send-keys -t '=tx-f5:' -l "[from qa] qa verdict PR"; sleep 0.4
 flushed f5
 [ $frc -ne 0 ] && echo "$fo" | grep -qF "no record" && tmux capture-pane -p -t '=tx-f5:' | grep -qF "[from qa] qa verdict PR" && [ "$(wc -c < $T/keys-f5.log)" = "$kk" ] \
   && ok "flush refuses a box say has no record of leaving text in, and touches nothing" || { bad "flush without a record (rc=$frc)"; echo "$fo"; }
@@ -105,7 +105,7 @@ tmux kill-session -t '=tx-fsh' 2>/dev/null
 # The box changes between flush's check and its Enter: a tmux stand-in changes the box on the second read.
 frag f5 "[from qa]" "[from qa] " "qa verdict PR"
 mkdir -p $T/fshim && printf '#!/bin/sh\nn=$(cat %s/fshim.n 2>/dev/null || echo 0)\nif [ "$1" = capture-pane ]; then n=$((n+1)); echo $n > %s/fshim.n; [ $n = 2 ] && %s send-keys -t "=tx-f5:" -l " typed in between"; fi\nexec %s "$@"\n' $T $T "$(command -v tmux)" "$(command -v tmux)" > $T/fshim/tmux && chmod +x $T/fshim/tmux
-rm -f $T/fshim.n; touch $T/keys-f5.log; kk=$(wc -c < $T/keys-f5.log)
+rm -f "$T/fshim.n"; touch $T/keys-f5.log; kk=$(wc -c < $T/keys-f5.log)
 fo=$(PATH=$T/fshim:$PATH TEAM_ROLE=em $S -c $T/tx.yaml flush f5 2>&1); frc=$?; sleep 0.5
 [ $frc -ne 0 ] && echo "$fo" | grep -qF "changed between" && ! tail -c +$((kk + 1)) $T/keys-f5.log | LC_ALL=C grep -q $'\r' \
   && ok "flush sends no Enter when the box changed between its check and the Enter" || { bad "flush with the box changing (rc=$frc)"; echo "$fo"; tail -c +$((kk + 1)) $T/keys-f5.log | od -c | head -3; }
@@ -119,11 +119,11 @@ txsayas em n1 "ALTERNATE text A"; txsayas em n1 "ALTERNATE text B"; txsayas em n
 [ $rc -ne 0 ] && echo "$out" | grep -qF "exact text" && [ "$(tail -1 $RL | cut -f4)" = "box-text-repeat" ] \
   && ok "a resend is refused as a repeat when one sender alternates two texts" || { bad "alternating texts (rc=$rc)"; echo "$out"; tail -3 $RL; }
 # A link to a folder at a record's name: nothing is moved into the folder, and the refusal goes out as before.
-mkdir -p $T/linkdir; rm -rf $T/state/say/box-n3; ln -s $T/linkdir $T/state/say/box-n3
+mkdir -p $T/linkdir; rm -rf "$T/state/say/box-n3"; ln -s $T/linkdir $T/state/say/box-n3
 txsayas em n3 "FOLDERLINK text"
 [ $rc -ne 0 ] && echo "$out" | grep -qF "input box" && [ -z "$(ls -A $T/linkdir)" ] && [ -z "$(find $T/state/say -name '.put.*')" ] \
   && ok "a link to a folder at a record's name receives nothing, leaves no temporary file, and the refusal goes out as before" || { bad "a link to a folder at a record's name (rc=$rc)"; echo "$out"; ls -A $T/linkdir; ls -a $T/state/say; }
-rm -f $T/state/say/box-n3
+rm -f "$T/state/say/box-n3"
 # A message to or from sec leaves no body and no hash in say's state (sec on #292): the box holds text, the
 # say is refused, and neither the record nor the box state holds the sentinel or a hash of it.
 echo prefill > $T/fake-sec-mode.txt

@@ -109,7 +109,7 @@ nx=$(TEAM_STATE_DIR=$T/state8 $S -c $T/v.yaml up --no-view w5 2>&1); rc=$?
 [ $rc -eq 0 ] && [ "$(grep -c '^w5 ' $T/boot.log)" = 1 ] && tmux has-session -t '=tv-w5' 2>/dev/null && ok "after a TERM, the next up sets the worktree up again before it starts the seat" || { bad "up after a TERM (rc=$rc)"; echo "$nx" | tail -4; }
 TEAM_STATE_DIR=$T/state8 $S -c $T/v.yaml down --yes w5 >/dev/null 2>&1; git -C $T/repo worktree remove --force $VOL/$ROOT/team-w5 2>/dev/null
 # A KILL cannot be trapped: the worktree stays, unmarked, and the next up sets it up before the seat.
-rm -f $T/boot-started; sed -i '' "s#bootstrap: \"$T/bin/boot\"#bootstrap: \"$T/bin/boot-hang\"#" $T/v.yaml
+rm -f "$T/boot-started"; sed -i '' "s#bootstrap: \"$T/bin/boot\"#bootstrap: \"$T/bin/boot-hang\"#" $T/v.yaml
 TEAM_STATE_DIR=$T/state8 $S -c $T/v.yaml up --no-view w5 > $T/hang2.out 2>&1 & upid=$!
 boot_started $upid || { bad "KILL mid-bootstrap: the bootstrap never started (up exited, or 60 s passed), so the KILL below is not during it"; cat $T/hang2.out; }
 kill -KILL $upid 2>/dev/null; wait $upid 2>/dev/null; pkill -f "$T/bin/boot-hang" 2>/dev/null; sleep 1
@@ -131,7 +131,7 @@ exec $realgit "\$@"
 G
 chmod +x $T/slowgit/git
 wt_add_signal() { # wt_add_signal <role> <signal>: up for <role> with the slowed git, the signal during the add
-  rm -f $T/wt-add-started; local upid i
+  rm -f "$T/wt-add-started"; local upid i
   PATH=$T/slowgit:$PATH TEAM_STATE_DIR=$T/state-wa $S -c $T/v.yaml up --no-view $1 > $T/wa-$1.out 2>&1 & upid=$!
   for i in $(seq 1 600); do [ -e $T/wt-add-started ] && break; kill -0 $upid 2>/dev/null || break; sleep 0.1; done
   [ -e $T/wt-add-started ] || { echo "the add never started"; kill -TERM $upid 2>/dev/null; wait $upid 2>/dev/null; return 1; }
@@ -150,10 +150,10 @@ wt_add_signal w12 HUP && wt_add_clean w12 && ok "HUP during git worktree add: th
 git -C $T/repo worktree remove --force $VOL/$ROOT/team-w12 2>/dev/null
 # INT is not sent: a background job of a script starts with INT ignored, and an ignored signal cannot be trapped.
 # With no signal, the slowed add finishes, the trap is gone, and the seat starts as before.
-rm -f $T/wt-add-started; nx=$(PATH=$T/slowgit:$PATH TEAM_STATE_DIR=$T/state-wa $S -c $T/v.yaml up --no-view w12 2>&1); rc=$?
+rm -f "$T/wt-add-started"; nx=$(PATH=$T/slowgit:$PATH TEAM_STATE_DIR=$T/state-wa $S -c $T/v.yaml up --no-view w12 2>&1); rc=$?
 [ $rc -eq 0 ] && [ -d $VOL/$ROOT/team-w12 ] && tmux has-session -t '=tv-w12' 2>/dev/null && ok "up with a slowed git worktree add and no signal still creates the worktree and starts the seat" || { bad "up with a slowed git worktree add (rc=$rc)"; echo "$nx" | tail -4; }
 TEAM_STATE_DIR=$T/state-wa $S -c $T/v.yaml down --yes w12 >/dev/null 2>&1; git -C $T/repo worktree remove --force $VOL/$ROOT/team-w12 2>/dev/null
-rm -rf $T/slowgit
+rm -rf "$T/slowgit"
 reject "a non-boolean sessions.claude.auto_memory" "sessions.claude.auto_memory must be true or false" "auto_memory: maybe"
 reject "a non-boolean roles.<id>.auto_memory" "roles.em.auto_memory must be true or false" "" "" ", auto_memory: 1"
 mk "auto_memory: true" "" ", auto_memory: false"
