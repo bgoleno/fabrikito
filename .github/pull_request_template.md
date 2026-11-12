@@ -12,11 +12,12 @@ gh pr view <pr> --json closingIssuesReferences -->
 
 ## How it was tested
 <!-- The commands you ran and what they printed. This repository's gate is all three of:
-bash -c 'rc=0; for f in "$@"; do bash -n "$f" || rc=1; done; exit $rc' gate fabrikito factory.sh lib/*.sh test/*.sh test/e2e/*.sh
+bash -c 'rc=0; for f in "$@"; do bash -n "$f" || rc=1; done; exit $rc' gate fabrikito factory.sh lib/*.sh test/*.sh test/e2e/*.sh test/guard/tmux
 bash -c 'rc=0; for f in "$@"; do ruby -c "$f" || rc=1; done; exit $rc' gate lib/*.rb
 env -u TMUX TEST_VOLUME=/Volumes/<a mounted, writable volume> test/e2e.sh   (all assertions must pass)
 The first two run one check for each file: "bash -n a b" and "ruby -c a b" check only a.
 Run the e2e with TMUX unset, as CLAUDE.md requires, so it never touches the tmux server you work in.
+It takes the host's run lock itself and waits for its turn: no run-exclusive in front is needed.
 This text is public: write commands and log paths with placeholders (/Volumes/YourDrive, $TMPDIR/gate.log),
 never with a local path, a drive name or a user name. -->
 

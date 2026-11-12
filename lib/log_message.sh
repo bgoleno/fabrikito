@@ -2,7 +2,7 @@
 #
 # PostToolUse and PostToolUseFailure hook on SendMessage that fabrikito puts in every seat's
 # generated settings (#39). It appends one line per native message to the team's messages.log in
-# say's format (README, "The message log"): time, sender role, recipient, outcome, message.
+# say's format (docs/messaging.md, "The message log"): time, sender role, recipient, outcome, message.
 #
 #   log_message.sh <log file> <sender role> [<session>=<role> ...]
 #
@@ -117,10 +117,11 @@ ruby --disable-gems -rjson -e '
   # link at the log, or into anything there but a regular file (#194, as say): NOFOLLOW makes the
   # open fail on a symlink, NONBLOCK keeps it from waiting on a FIFO, and what was opened must be a
   # regular file with one link: a hard link passes the other two (tl and sec on #206). A refused
-  # open raises, which costs the line, as any other failure here does.
+  # open raises, which costs the line, as any other failure here does. A log this creates is for the
+  # owner only (0600, whatever the umask), as the one say creates is: it holds every message.
   def append(log, fields)
     return unless File.directory?(File.dirname(log))
-    File.open(log, File::WRONLY | File::APPEND | File::CREAT | File::NOFOLLOW | File::NONBLOCK, 0o666) do |f|
+    File.open(log, File::WRONLY | File::APPEND | File::CREAT | File::NOFOLLOW | File::NONBLOCK, 0o600) do |f|
       st = f.stat
       f.write(fields.join("\t") + "\n") if st.file? && st.nlink == 1
     end
@@ -157,7 +158,7 @@ ruby --disable-gems -rjson -e '
   # (the observer role, a copy kept elsewhere). The line keeps time, sender, recipient and outcome, so
   # the delivery checks read it as before. The test is on the resolved recipient and the sender, both
   # role ids, so a session name, a "[ref]" or a uds: address that resolves to sec is caught too. The
-  # id is TRIAGE_WRITER in lib/team_config.rb. A message to "all" (say) is not one to sec: see the README.
+  # id is TRIAGE_WRITER in lib/team_config.rb. A message to "all" (say) is not one to sec: see docs/messaging.md, "The message log".
   msg = "[body not logged: sec]" if (rcpt == "sec" || from == "sec") && !watch
   # Fail closed (sec on #227): a uds: address that did not resolve to a roster seat (the 2s lookup ran
   # out on a loaded host, or the sender is outside a roster pane) may still be one for sec, and replying to a

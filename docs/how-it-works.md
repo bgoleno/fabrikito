@@ -26,6 +26,7 @@ This page shows how the parts fit together. Each section links to the page with 
 | `.state/<team>/` | Everything generated for a team (settings, launch scripts, prompts, the team's copy of claude), plus the message log, progress notes and the gate's state. Git-ignored. The team file's `state:` key moves it, and so does `TEAM_STATE_DIR`, which wins. |
 | `test/e2e.sh`, `test/live-env.sh` | The end-to-end test's entry point (the shared setup, the count and the cleanup), and the helper that runs a live test on a private tmux server. |
 | `test/e2e/` | The end-to-end cases, one file per area, which `test/e2e.sh` sources in the order of its `AREAS` list; `lib.sh` holds the helpers more than one area uses, and `fake-claude.c` is the stand-in for `claude`. |
+| `test/guard/tmux` | The tmux guard: the `tmux` first on the `PATH` of an end-to-end run and of `test/live-env.sh run`, which passes a call on only to a socket inside the run's own folders ([The tmux guard](testing.md#the-tmux-guard)). |
 
 ## What `up` does
 
@@ -76,8 +77,9 @@ session names, unknown placeholders and invalid UTF-8 stop the command before an
      path before they are written, so a symlink a seat put at one is replaced, never written
      through ([#194](../../../issues/194)).
    - **Starts a tmux session** named for the seat, in the seat's folder, with `TEAM_ROLE`,
-     `TEAM_CONFIG` and `TEAM_SCRIPT` set, gives it its title, and types the launch script's path
-     into its shell.
+     `TEAM_CONFIG` and `TEAM_SCRIPT` set, and with the two values that say whose session it is
+     (`TEAM_STATE_REAL` and `TEAM_GITHUB`: see `sessions` in [the team file](team-file.md)), gives
+     it its title, and types the launch script's path into its shell.
 5. **Reports seats that need a human.** A seat started in a folder Claude Code has not seen stops at
    a trust dialog until someone answers it once; `up` prints an `ATTENTION` line for each seat whose
    screen is not its input box.
