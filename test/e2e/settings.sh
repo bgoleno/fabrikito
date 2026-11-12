@@ -472,7 +472,7 @@ for sd in notes settings; do
   tmux kill-session -t '=ts-sec' 2>/dev/null
   rm "$T/secstate/$sd" && mv $T/secstate/$sd.real $T/secstate/$sd
 done
-tmux kill-session -t '=ts-sec' 2>/dev/null; git -C $T/repo worktree remove --force $VOL/$ROOT/team-sec 2>/dev/null
+tmux kill-session -t '=ts-sec' 2>/dev/null; git -C $T/repo worktree remove --force "$VOL/$ROOT/team-sec" 2>/dev/null
 # A user who switched every hook off keeps that choice in seats without a gate, which then get no
 # note: check says which. Throwaway config folders, so the owner's own settings play no part.
 mkdir -p $T/cfgoff $T/cfgon && echo '{"disableAllHooks": true}' > $T/cfgoff/settings.json && echo '{}' > $T/cfgon/settings.json

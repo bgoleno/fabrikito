@@ -20,9 +20,16 @@ e2e_plain() { # e2e_plain <what the path is> <the path>
     echo "this test uses that path in commands, in PATH and in the scripts it writes (see docs/testing.md): give it one without those characters" >&2
     exit 64 ;;
   esac; }
+# And each must be absolute. A relative one is spelled by the folder the run happens to be in, which no
+# check here reads: with TMPDIR=. the scratch folder's path would run through that folder's own, odd
+# characters and all (tl on the change). The checkout's path is absolute as the shell gives it; it is
+# read as given and by its real path, as TMPDIR is below, since test/live-env.sh goes by the real one.
+e2e_abs() { case $2 in /*) ;; *) echo "$1 must be an absolute path, not $2: a relative one would mean another folder wherever a step of this test changes folder" >&2; exit 64 ;; esac; }
+e2e_abs TEST_VOLUME "$TEST_VOLUME"
 e2e_plain TEST_VOLUME "$TEST_VOLUME"
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 e2e_plain "this checkout's path" "$SRC"
+e2e_plain "this checkout's path, by its real path," "$(cd -P -- "$SRC" && pwd -P)"
 S=$SRC/fabrikito
 # The tmux guard (#307, below): without it this run makes nothing and starts nothing.
 E2E_GUARD=$SRC/test/guard
@@ -36,6 +43,7 @@ E2E_GUARD=$SRC/test/guard
 # over 103 characters (File name too long, measured), which shows up as failures deep in the run. So a
 # TMPDIR too long for it, in either of its own spellings, is refused here, before anything is made.
 e2e_tmp=${TMPDIR:-/tmp}; e2e_tmp=${e2e_tmp%/}
+e2e_abs TMPDIR "$e2e_tmp"
 e2e_plain TMPDIR "$e2e_tmp"
 e2e_sock=/team-e2e.XXXX/l/tmux/tmux-$(id -u)/default; e2e_max=$((103 - ${#e2e_sock}))
 e2e_real=$(cd "$e2e_tmp" && pwd -P) || { echo "TMPDIR ($e2e_tmp) is not a folder this test can enter" >&2; exit 64; }
@@ -102,6 +110,12 @@ fi
 T_TOP=$(mktemp -d "$e2e_tmp/team-e2e.XXXX") || { echo "cannot make a scratch folder under $e2e_tmp" >&2; exit 2; }
 mkdir "$T_TOP/r" && ln -s r "$T_TOP/l" && T=$(cd "$T_TOP/l" && pwd) || { echo "cannot make the scratch link under $T_TOP" >&2; exit 2; }
 T_TOP=${T%/l}
+# From here on git looks for a repository no higher than the scratch folder. The areas make more
+# repositories in it, some in a chain whose next line runs whether or not the repository was made: a git
+# command there finds nothing then, and not a repository that TMPDIR happens to be inside. The real path,
+# because that is what git compares. It also goes into the check of the first repository's git folder below.
+e2e_top_real=$(cd -P -- "$T_TOP" && pwd -P) && [ -n "$e2e_top_real" ] || { echo "cannot tell the real path of the scratch folder $T_TOP" >&2; rm -rf "$T_TOP"; exit 2; }
+export GIT_CEILING_DIRECTORIES=$e2e_top_real
 # $T/tmux is the folder TMUX_TMPDIR names below. A run that could not make it would export a name for
 # nothing, the state in which tmux takes /tmp (#307), so it stops here, before its first tmux call.
 mkdir -p "$T/bin" "$T/tmux" "$T/local" || { echo "cannot make $T/bin, $T/tmux and $T/local" >&2; rm -rf "$T_TOP"; exit 2; }
@@ -230,7 +244,7 @@ done
 git init -q --bare "$T/local/origin.git" || { echo "git init failed for $T/local/origin.git: the run stops here" >&2; exit 2; }
 git clone -q "$T/local/origin.git" "$T/repo" 2>/dev/null || { echo "git clone failed for $T/repo: the run stops here" >&2; exit 2; }
 e2e_git=$(git -C "$T/repo" rev-parse --absolute-git-dir 2>/dev/null) && e2e_git=$(cd -P -- "$e2e_git" 2>/dev/null && pwd -P) || e2e_git=
-case $e2e_git/ in "$(cd -P -- "$T_TOP" && pwd -P)"/*) ;;
+case $e2e_git/ in "$e2e_top_real"/*) ;;
   *) echo "the repository this run made at $T/repo keeps its git folder at ${e2e_git:-a place git does not tell}, which is not inside the run's scratch folder $T_TOP: the run stops here, before it commits anything" >&2; exit 2 ;;
 esac
 git -C "$T/repo" commit -q --allow-empty -m init && git -C "$T/repo" branch -M main && git -C "$T/repo" push -q origin main \

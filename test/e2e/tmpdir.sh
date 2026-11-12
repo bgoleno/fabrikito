@@ -136,12 +136,12 @@ echo "  w10: { title: N, workdir: { type: worktree }, prompt_text: \"p\" }" >> $
 out=$(env TMPDIR=$T/calltmp TEAM_STATE_DIR=$T/state-bt $S -c $T/v.yaml up --no-view w9 2>&1); rc=$?
 [ $rc -eq 0 ] && [ "$(cat $T/boot-tmp.log 2>/dev/null)" = "tmpdir=$TD/tv/w9" ] && [ -e $TD/tv/w9/boot-made ] && [ ! -e $T/calltmp/boot-made ] \
   && ok "repo.bootstrap of a role with tmpdir runs with that folder as TMPDIR, and its temp file lands there" || { bad "bootstrap TMPDIR for a role with tmpdir (rc=$rc)"; cat $T/boot-tmp.log 2>&1; echo "$out" | tail -3; }
-TEAM_STATE_DIR=$T/state-bt $S -c $T/v.yaml down --yes w9 >/dev/null 2>&1; git -C $T/repo worktree remove --force $VOL/$ROOT/team-w9 2>/dev/null
+TEAM_STATE_DIR=$T/state-bt $S -c $T/v.yaml down --yes w9 >/dev/null 2>&1; git -C $T/repo worktree remove --force "$VOL/$ROOT/team-w9" 2>/dev/null
 rm -f "$T/boot-tmp.log"
 out=$(env TMPDIR=$T/calltmp TEAM_STATE_DIR=$T/state-bt $S -c $T/v.yaml up --no-view w10 2>&1); rc=$?
 [ $rc -eq 0 ] && [ "$(cat $T/boot-tmp.log 2>/dev/null)" = "tmpdir=$T/calltmp" ] && [ -e $T/calltmp/boot-made ] \
   && ok "repo.bootstrap of a role without tmpdir still runs with the caller's TMPDIR" || { bad "bootstrap TMPDIR for a role without tmpdir (rc=$rc)"; cat $T/boot-tmp.log 2>&1; echo "$out" | tail -3; }
-TEAM_STATE_DIR=$T/state-bt $S -c $T/v.yaml down --yes w10 >/dev/null 2>&1; git -C $T/repo worktree remove --force $VOL/$ROOT/team-w10 2>/dev/null
+TEAM_STATE_DIR=$T/state-bt $S -c $T/v.yaml down --yes w10 >/dev/null 2>&1; git -C $T/repo worktree remove --force "$VOL/$ROOT/team-w10" 2>/dev/null
 rm -rf "$TD" "$T/calltmp"; ! tmux has-session -t '=tv-w9' 2>/dev/null || tmux kill-session -t '=tv-w9'; ! tmux has-session -t '=tv-w10' 2>/dev/null || tmux kill-session -t '=tv-w10'
 
 echo "--- temp folders: the rest of the issue"

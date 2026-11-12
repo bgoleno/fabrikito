@@ -96,15 +96,20 @@ The run takes three paths from outside: `TEST_VOLUME`, `TMPDIR` and the checkout
 them in commands, puts the last two into `PATH`, and writes all three into the scripts and the team file it
 makes. So it refuses, before it makes anything, a path that holds whitespace, a glob character
 (`* ? [ ]`), a colon, or a character a shell reads as syntax (`` $ ` " ' \ ; & | < > ( ) ``): for
-`TMPDIR` in the spelling you give and as its real path. Give it paths without those characters: a volume
-named `Backup 1` cannot be the test volume.
+`TMPDIR` and the checkout in the spelling you give and as the real path. `TEST_VOLUME` and `TMPDIR` must
+also be absolute. A volume named `Backup 1` cannot be the test volume. The surest paths hold only
+letters, digits and `. _ - /`: the refusal lets a comma or a brace through, and those cut a value in
+the team file the run writes.
 
-Its git commands act on the two throwaway repositories in its scratch folder and nowhere else. Every
-`GIT_*` variable the run inherits is cleared at the start, with the launcher's own variables: started from
-a git hook, a bisect or rebase step or an alias, a run would otherwise commit and push in the repository
+Its git commands act on the repositories it makes in its scratch folder and nowhere else. Every
+`GIT_*` variable the run inherits is cleared at the start, before its first git command: started from a
+git hook, a bisect or rebase step or an alias, a run would otherwise commit and push in the repository
 those variables name. The setup's git commands name their repository with `-C`, the run stops when
 `git init`, `git clone` or the first commit fails, and it stops when the repository it made keeps its git
-folder outside the scratch folder. The areas' `rm` and `rmdir` quote every path they take.
+folder outside the scratch folder. Once the scratch folder exists, git's search for a repository stops
+there (`GIT_CEILING_DIRECTORIES`), so a command in a folder where no repository was made finds none, and
+not one that `TMPDIR` is inside. The areas' `rm`, `rmdir` and `git worktree remove` quote every path
+they take.
 
 `test/e2e-entry.sh` checks all of this, and the run includes it as one case. Like
 `test/e2e-exit-trap.sh` it runs `test/e2e.sh` from a scratch tree with stub areas and stand-ins that

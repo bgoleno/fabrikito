@@ -24,6 +24,11 @@
 # own, and it stops git's search for a repository at those folders: whatever the file under test does,
 # no git command here can act on a repository that is not the test's own.
 set -u
+# This test is about the git variables a run inherits, and it makes git calls of its own in this shell
+# (the scratch repository further down). So it clears every GIT_* name it was started with before
+# anything else, as test/e2e.sh does: started from a git hook or a rebase step, those calls would land in
+# the repository the variables name. test/e2e/live.sh starts it that way and looks.
+for xn_v in $(compgen -e); do case $xn_v in GIT_*) unset "$xn_v" ;; esac; done
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 UNDER=${1:-$SRC/test/e2e.sh}
 [ $# -le 1 ] && [ -f "$UNDER" ] || { echo "usage: test/e2e-entry.sh [e2e.sh]   ($UNDER is not a file)" >&2; exit 64; }
@@ -36,6 +41,22 @@ xn_tmp=$(cd -P -- "$xn_tmp" && pwd -P) || { echo "TMPDIR ($xn_tmp) is not a fold
 case $xn_tmp in *[!A-Za-z0-9._/+@%=,-]*) echo "refusing to run: this test needs a TMPDIR of plain characters, not $xn_tmp" >&2; exit 2 ;; esac
 X=$(mktemp -d "$xn_tmp/e2e-entry.XXXXXX") || { echo "cannot make a scratch folder under $xn_tmp" >&2; exit 2; }
 LOG=$X/calls.log; SYS=$PATH; tok=${X##*.}; tok=${tok%???}
+# What this test makes beside its scratch folder, in the temp folder: a few folders and links with the odd
+# names it is about. Each is recorded by its exact path when this test has made it (mkdir and ln -s fail
+# on a name that is there already, so nothing that was there before is ever recorded), and removed by that
+# path: after its case, and when the test is stopped early. Only the shell that started the test cleans
+# up: bash 3.2 runs an EXIT trap in a child too (see test/e2e.sh, e2e_top).
+xn_mine=()
+xn_mk() { mkdir "$1" && xn_mine+=("$1"); }
+xn_ln() { ln -s "$1" "$2" && xn_mine+=("$2"); }
+xn_rm() {
+  local d
+  for d in ${xn_mine[@]+"${xn_mine[@]}"}; do if [ -L "$d" ]; then rm -f "$d"; elif [ -d "$d" ]; then rm -rf "$d"; fi; done
+  xn_mine=()
+}
+xn_top() { [ "$(exec /bin/sh -c 'echo "$PPID"')" = "$$" ]; }
+xn_clean() { local rc=$?; xn_top || return 0; trap '' TERM INT; xn_rm; rm -rf "$X"; exit "$rc"; }
+trap xn_clean EXIT; trap 'exit 143' TERM INT
 printf '%s\n' "$SYS" > "$X/syspath"
 mkdir -p "$X/bin" "$X/tree/test/e2e" "$X/tree/test/guard" "$X/vol" "$X/cwd" || exit 2
 cp "$UNDER" "$X/tree/test/e2e.sh" && cp "$SRC/test/e2e/fake-claude.c" "$X/tree/test/e2e/fake-claude.c" || exit 2
@@ -114,8 +135,6 @@ if [ "\${1-}" = run-exclusive ] && [ "\${2-}" = -- ]; then shift 2; exec "\$@"; 
 EOF
 printf '#!/bin/sh\nprintf "live-env\\t%%s\\n" "$*" >> "%s"\n' "$LOG" > "$X/tree/test/live-env.sh"
 chmod +x "$X"/bin/* "$X/tree/fabrikito" "$X/tree/test/live-env.sh"
-# The caller's own GIT_* variables stay out of every nested run but the one that is about them.
-xn_nogit=$(env | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/-u \1/p' | tr '\n' ' ')
 # Nothing below runs unless the tools a nested run finds are the stand-ins, and they record.
 xn_path=$X/bin:$PATH
 for tool in mktemp mkdir rm rmdir ln chmod cc git tmux; do
@@ -123,7 +142,7 @@ for tool in mktemp mkdir rm rmdir ln chmod cc git tmux; do
   [ "$got" = "$X/bin/$tool" ] || { echo "refusing to run: $tool would be '$got', not the stand-in $X/bin/$tool" >&2; rm -rf "$X"; exit 2; }
 done
 : > "$X/pass"; echo record > "$X/gitmode"
-(cd "$X/cwd" && env $xn_nogit PATH="$xn_path" rm -rf "$X/self-test"; env $xn_nogit PATH="$xn_path" GIT_SELF_TEST=1 git -C "$X/self-test" status) >/dev/null 2>&1
+(cd "$X/cwd" && env PATH="$xn_path" rm -rf "$X/self-test"; env PATH="$xn_path" GIT_SELF_TEST=1 git -C "$X/self-test" status) >/dev/null 2>&1
 want="rm	$X/cwd	-rf $X/self-test
 git	$X/cwd	GIT=[GIT_SELF_TEST]	ceil=no	sub=status	-C $X/self-test status"
 [ "$(cat "$LOG" 2>/dev/null)" = "$want" ] || { echo "refusing to run: the stand-ins did not record their calls in $LOG" >&2; rm -rf "$X"; exit 2; }
@@ -144,7 +163,7 @@ run() {
   : > "$LOG"; rm -f "$X/made"; echo "$gitmode" > "$X/gitmode"; f0=$f
   if [ "$tools" = pass ]; then printf '%s\n' mktemp mkdir rm rmdir ln chmod cc > "$X/pass"; else : > "$X/pass"; fi
   before=$(seen)
-  out=$(cd "$xn_cwd" && env -u LIVE_D -u TD $xn_nogit PATH="$xn_path" TEST_VOLUME="$X/vol" TMPDIR="$xn_tmp" ${1+"$@"} "$BASH" "$script" 2>&1); rc=$?
+  out=$(cd "$xn_cwd" && env -u LIVE_D -u TD PATH="$xn_path" TEST_VOLUME="$X/vol" TMPDIR="$xn_tmp" ${1+"$@"} "$BASH" "$script" 2>&1); rc=$?
   after=$(seen); made=$(head -1 "$X/made" 2>/dev/null)
 }
 calls() { grep -c "^$1	" "$LOG"; }
@@ -187,11 +206,11 @@ while IFS='=' read -r what ch; do
   xn_i=$((xn_i+1)); ch=$(printf "$ch"; echo .); ch=${ch%.}
   echo "--- $what"
   v="$X/v${xn_i}${ch}y"; t="$xn_tmp/n$tok${ch}"; c="$X/c${xn_i}${ch}y"
-  mkdir "$v" "$t" && ln -s "$X/tree" "$c" || { check "$what: the test could make a folder with it" 1; continue; }
+  mkdir "$v" && xn_mk "$t" && ln -s "$X/tree" "$c" || { check "$what: the test could make a folder with it" 1; xn_rm; continue; }
   refused TEST_VOLUME "$what" "$v" "$X/tree/test/e2e.sh" TEST_VOLUME="$v"
   refused TMPDIR "$what" "$t" "$X/tree/test/e2e.sh" TMPDIR="$t"
   refused "this checkout's path" "$what" "$c" "$c/test/e2e.sh"
-  rm -rf "$t"
+  xn_rm
 done <<'CHARS'
 a space=\040
 a tab=\t
@@ -222,10 +241,10 @@ CHARS
 # through test/live-env.sh).
 echo "--- an odd character in the real path only"
 t="$xn_tmp/n$tok "; l="$xn_tmp/m$tok"
-if mkdir "$t" && ln -s "$t" "$l"; then
+if xn_mk "$t" && xn_ln "$t" "$l"; then
   refused "TMPDIR, by its real path," "a space behind a link with a plain name" "$t" "$X/tree/test/e2e.sh" TMPDIR="$l"
 else check "the test could make a temp folder with a space and a link to it" 1; fi
-rm -f "$l"; rm -rf "$t"
+xn_rm
 if mkdir "$X/r x" && cp -R "$X/tree" "$X/r x/tree" && ln -s "$X/r x/tree" "$X/plain"; then
   refused "this checkout's path, by its real path," "a space behind a link with a plain name" "$X/r x/tree" "$X/plain/test/e2e.sh"
 else check "the test could make a checkout under a folder with a space and a link to it" 1; fi
@@ -246,13 +265,13 @@ notabs() {
 # must not be too long for tmux's socket, or the run under test would refuse it for that.
 echo "--- a path that is not absolute"
 o="$xn_tmp/o$tok"; k="$xn_tmp/p$tok x"
-if mkdir "$o" && ln -s "$o" "$k"; then
+if xn_mk "$o" && xn_ln "$o" "$k"; then
   xn_cwd=$k
   notabs TMPDIR . TMPDIR=.
   notabs TEST_VOLUME ../vol TEST_VOLUME=../vol
   xn_cwd=$X/cwd
 else check "the test could make a folder and a link with a space to it, to start a run in" 1; fi
-rm -f "$k"; rm -rf "$o"
+xn_rm
 
 echo "--- git variables of the caller: none reaches a git command of the run"
 git init -q "$X/victim" && git -C "$X/victim" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m "the victim's own commit" || { echo "cannot make the scratch repository" >&2; rm -rf "$X"; exit 2; }
