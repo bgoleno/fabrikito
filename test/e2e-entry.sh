@@ -234,6 +234,68 @@ stops failinit "git init fails" "git init" clone
 stops failclone "git clone fails" "git clone" commit
 stops elsewhere "the new repository's git folder is outside the run's scratch folder" "is not inside" commit
 
+# The refusal at entry is what protects; this is the second line. A remove whose argument is an expansion
+# without quotes takes whatever that expansion is cut or globbed into, so no rm or rmdir of the run has one:
+# in the file under test, and in the area files beside it when it is this tree's own. The reader below
+# splits a line into words as a shell would, as far as that needs: quotes, $'...', $(...) and comments.
+echo "--- the run's removes: no rm or rmdir takes an expansion without quotes"
+xn_files=("$UNDER"); [ "$UNDER" -ef "$SRC/test/e2e.sh" ] && xn_files+=("$SRC"/test/e2e/*.sh)
+cat > "$X/loose.rb" <<'RUBY'
+def words(line)
+  out = []; i = 0; n = line.length; q = nil; start = nil; unq = false
+  push = lambda { |e| out << [line[start...e], unq] if start; start = nil; unq = false }
+  while i < n
+    c = line[i]
+    if q == "'" then q = nil if c == "'"; i += 1; next end
+    if q == '"'
+      if c == '\\' && i + 1 < n then i += 2; next end
+      q = nil if c == '"'; i += 1; next
+    end
+    if c == '\\' && i + 1 < n then start ||= i; i += 2; next end
+    if c == "'" || c == '"' then start ||= i; q = c; i += 1; next end
+    break if c == '#' && start.nil?
+    if c == '$'
+      start ||= i
+      if line[i, 2] == "$'"
+        j = i + 2; j += (line[j] == '\\' ? 2 : 1) while j < n && line[j] != "'"
+        i = j + 1; next
+      end
+      if line[i, 2] == '$('
+        depth = 0; j = i + 1
+        while j < n
+          depth += 1 if line[j] == '('
+          if line[j] == ')' then depth -= 1; break if depth.zero? end
+          j += 1
+        end
+        unq = true; i = j + 1; next
+      end
+      unq = true; i += 1; next
+    end
+    if c == ' ' || c == "\t" then push.call(i); i += 1; next end
+    if ';&|(){}<>'.include?(c) then push.call(i); out << [c, nil]; i += 1; next end
+    start ||= i; i += 1
+  end
+  push.call(n); out
+end
+ARGV.each do |f|
+  File.read(f, encoding: 'UTF-8').each_line.with_index(1) do |line, ln|
+    cmd = nil; atcmd = true
+    words(line.chomp).each do |w, u|
+      if u.nil? then next if w == '<' || w == '>'; cmd = nil; atcmd = true; next end
+      if atcmd
+        next if w =~ /\A[A-Za-z_][A-Za-z0-9_]*=/ || %w[if then else elif do ! while until env command exec].include?(w)
+        cmd = %w[rm rmdir].include?(w) ? w : nil; atcmd = false; next
+      end
+      puts "#{f.sub(%r{\A.*/test/}, 'test/')}:#{ln}: #{cmd} #{w}" if cmd && u && !w.start_with?('-')
+    end
+  end
+end
+RUBY
+xn_loose=$(ruby "$X/loose.rb" "${xn_files[@]}" 2>&1)
+xn_n=$(printf '%s' "$xn_loose" | grep -c .)
+[ "$xn_n" = 0 ]; check "no rm or rmdir in test/e2e.sh or an area file takes an expansion without quotes ($xn_n do)" $?
+[ "$xn_n" = 0 ] || printf '%s\n' "$xn_loose" | head -8 | sed 's/^/  /'
+
 rm -rf "$X"
 echo "e2e-entry: $n checks, $f failed"
 [ "$f" -eq 0 ]
