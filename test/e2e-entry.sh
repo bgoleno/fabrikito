@@ -8,14 +8,16 @@
 # into commands, into PATH and into the scripts the run writes, so a path with whitespace, a glob
 # character, a colon or a character a shell reads as syntax is refused before the run makes anything.
 # And the run's git commands act on its own throwaway repositories only: no GIT_* variable of the caller
-# reaches them, each names its repository with -C and none depends on the folder the shell is in, and
+# reaches them, from the first one the run makes (in its lock step, before anything else is cleared), each
+# names its repository with -C and none depends on the folder the shell is in, and
 # the run stops when a step of the setup fails or the repository it made is not inside its scratch folder.
 #
 # It runs the file under test as it is, from a scratch tree where every area is a stub, as
 # test/e2e-exit-trap.sh does, and it is safe on any machine, on the old code too:
 #   git show <base>:test/e2e.sh > "$TMPDIR/old-e2e.sh" && test/e2e-entry.sh "$TMPDIR/old-e2e.sh"
 # Stand-ins come first on the PATH of every nested run and record each call: mktemp, mkdir, rm, rmdir, ln,
-# chmod, cc and git (and a tmux, a fabrikito and a test/live-env.sh that do nothing else). In a run that
+# chmod, cc and git (and a tmux and a test/live-env.sh that do nothing else, and a fabrikito that does
+# nothing but run the command of the run's own `run-exclusive --`, with no lock). In a run that
 # must be refused they do nothing but record, so a file under test that goes on makes and removes nothing.
 # In a run that goes on they pass the call to the real tool. The stand-in git passes a call on only when it
 # carries no GIT_* variable and its repository is inside this test's scratch folder or the nested run's
@@ -66,7 +68,8 @@ EOF
 cat > "$X/bin/git" <<EOF
 #!/bin/sh
 X="$X"; mode=\$(cat "\$X/gitmode" 2>/dev/null)
-names=\$(env | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p' | sort | tr '\n' ' ')
+# GIT_OPTIONAL_LOCKS=0 is the run's own, set on the calls that only read a tree's state: not counted.
+names=\$(env | grep -v '^GIT_OPTIONAL_LOCKS=0\$' | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p' | sort | tr '\n' ' ')
 at=\$(pwd -P); repo=\$at; [ "\${1-}" = -C ] && repo=\$2
 sub=; skip=; for a in "\$@"; do
   if [ -n "\$skip" ]; then skip=; continue; fi
@@ -97,7 +100,14 @@ cat > "$X/bin/tmux" <<EOF
 printf 'tmux\t%s\t%s\n' "\$(pwd -P)" "\$*" >> "$LOG"
 exit 1
 EOF
-printf '#!/bin/sh\nprintf "fabrikito\\t%%s\\n" "$*" >> "%s"\n' "$LOG" > "$X/tree/fabrikito"
+# fabrikito: test/e2e.sh starts itself again under `fabrikito run-exclusive -- <command>` (#309). The
+# stand-in records the call and, for that one, runs the command in its own place, as run-exclusive does
+# for a nested call: no lock is taken, and the run goes through its lock step as it is.
+cat > "$X/tree/fabrikito" <<EOF
+#!/bin/sh
+printf 'fabrikito\t%s\n' "\$*" >> "$LOG"
+if [ "\${1-}" = run-exclusive ] && [ "\${2-}" = -- ]; then shift 2; exec "\$@"; fi
+EOF
 printf '#!/bin/sh\nprintf "live-env\\t%%s\\n" "$*" >> "%s"\n' "$LOG" > "$X/tree/test/live-env.sh"
 chmod +x "$X"/bin/* "$X/tree/fabrikito" "$X/tree/test/live-env.sh"
 # The caller's own GIT_* variables stay out of every nested run but the one that is about them.
@@ -214,9 +224,10 @@ finish
 
 echo "--- the setup's git commands name their repository, and none depends on the folder the shell is in"
 run "$X/tree/test/e2e.sh" pass real
-ng=$(calls git); nc=$(grep '^git	' "$LOG" | grep -c -v "^git	$X/cwd	"); nn=$(grep '^git	' "$LOG" | grep -v -E '	sub=(init|clone)	' | grep -c -v -E '	-C /')
+# hash-object --stdin, in the lock step, names no repository and writes to none: it only hashes its input.
+ng=$(calls git); nc=$(grep '^git	' "$LOG" | grep -c -v "^git	$X/cwd	"); nn=$(grep '^git	' "$LOG" | grep -v -E '	sub=(init|clone|hash-object)	' | grep -c -v -E '	-C /')
 [ "$ng" -ge 4 ] && [ "$nc" = 0 ]; check "every git command runs in the folder the run was started in ($nc of $ng do not)" $?
-[ "$ng" -ge 4 ] && [ "$nn" = 0 ]; check "every git command but init and clone names its repository with -C and an absolute path ($nn do not)" $?
+[ "$ng" -ge 4 ] && [ "$nn" = 0 ]; check "every git command but init, clone and hash-object --stdin names its repository with -C and an absolute path ($nn do not)" $?
 finish
 
 # stops <git mode> <what fails> <what the message names> <a sub-command that must not run after it>
