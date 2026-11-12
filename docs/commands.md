@@ -42,8 +42,11 @@ Options:
   for a `project` folder, where your own editor normally works), before it makes or starts anything.
   When a process works in one, it looks again a few times, a second apart (a seat that was just stopped
   takes a moment to go, and `down` followed by `up` is how a seat is restarted), then stops with the
-  role, the folder and the pids, and starts none of the roles. It also stops when `lsof` gives no answer.
-  There is no flag for it: stop the process, or run `up` from another folder if it is your own shell.
+  role, the folder and the pids, and starts none of the roles. It also stops when `lsof` gives no answer,
+  when there is none (it takes `lsof` from `PATH`, or `/usr/sbin/lsof` when `PATH` has none), and for a
+  worktree path it cannot match in what `lsof` prints (one with a backslash or a control character).
+  There is no flag for it: stop the process (a seat started from another tmux server, a live test's or
+  a dev server left running in the worktree), or run `up` from another folder if it is your own shell.
 - `attach` with no role attaches to the first role in the team file. Run from inside tmux, it switches
   your tmux client to the seat instead of attaching.
 - `--default-socket` (on `up`, `down`, `say`, `flush`, `attach`, `view` and `titles`) lets a team file

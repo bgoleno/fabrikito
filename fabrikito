@@ -122,6 +122,15 @@ GITHUB=$(cfg get repo.github)
 PROJECT_NAME=$(cfg get project.name)
 PROJECT_URL=$(cfg get project.url)
 BASE=$(cfg get repo.base)
+# The base as a full ref, for every git command that acts on it (a new worktree's start, the is-it-pushed
+# tests). A short name such as origin/main is looked up under refs/remotes/ first: git takes refs/heads/
+# before refs/remotes/ for a short name and only warns that it is ambiguous, so a local branch named
+# origin/main would stand in for the base. A full ref, a tag or a commit is used as it is. Messages keep
+# showing $BASE as the team file names it.
+base_ref() {
+  case $BASE in refs/*) echo "$BASE"; return ;; esac
+  if git -C "$REPO" rev-parse --verify -q "refs/remotes/$BASE^{commit}" >/dev/null 2>&1; then echo "refs/remotes/$BASE"; else echo "$BASE"; fi
+}
 BOOTSTRAP=$(cfg get repo.bootstrap)
 COPY_PATHS=$(cfg get repo.copy)
 VOLUME=$(cfg get storage.volume)
@@ -390,7 +399,10 @@ ensure_worktree() {
         byhand="There is no repo.bootstrap to run."
         if [ -n "$BOOTSTRAP" ]; then
           t=$(cfg role "$id" tmpdir)
-          byhand="Once you have looked at the tree, run the bootstrap by hand: cd $(printf '%q' "$dir") && TEAM_ROLE=$id TEAM_REPO=$(printf '%q' "$REPO")${t:+ TMPDIR=$(printf '%q' "$t")} bash -c $(printf '%q' "$BOOTSTRAP")"
+          # Run as up runs it (bootstrap_worktree): without the messaging and tmux variables, which a seat's
+          # shell that this is pasted into holds (its messaging token must not reach an install), and with
+          # no terminal input. The names are listed when it runs, so one a later Claude Code adds is dropped too.
+          byhand="Once you have looked at the tree, run the bootstrap by hand: cd $(printf '%q' "$dir") && env \$(env | sed -n 's/^\\(CLAUDE_CODE_MESSAGING_[^=]*\\)=.*/-u \\1/p') -u CLAUDECODE -u TMUX -u TMUX_PANE TEAM_ROLE=$id TEAM_REPO=$(printf '%q' "$REPO")${t:+ TMPDIR=$(printf '%q' "$t")} bash -c $(printf '%q' "$BOOTSTRAP") </dev/null"
         fi
         copy=$(printf '%s' "$COPY_PATHS" | paste -sd ',' - | sed 's/,/, /g')
         [ -z "$copy" ] || byhand="$byhand That leaves out repo.copy ($copy): copy those from $REPO yourself."
@@ -421,7 +433,7 @@ ensure_worktree() {
   # setup_failed removes only when BOOT_NEW is new. Without a setup, the trap is cleared after the add.
   BOOT_DIR=$dir BOOT_NEW=new
   trap 'boot_interrupted' INT TERM HUP
-  git -C "$REPO" worktree add --detach "$dir" "$BASE" >/dev/null
+  git -C "$REPO" worktree add --detach "$dir" "$(base_ref)" >/dev/null
   echo "  created worktree $dir"
   if setup_wanted; then
     bootstrap_worktree "$id" "$dir" new
@@ -484,12 +496,12 @@ setup_refusal() {
     *) echo "origin of $REPO is '$url', which does not contain '$GITHUB'"; return 0 ;;
   esac
   head=$(git -C "$dir" rev-parse --verify -q HEAD 2>/dev/null) || head=""
-  if [ -z "$head" ] || ! git -C "$dir" merge-base --is-ancestor "$head" "$BASE" 2>/dev/null; then
+  if [ -z "$head" ] || ! git -C "$dir" merge-base --is-ancestor "$head" "$(base_ref)" 2>/dev/null; then
     echo "its HEAD (${head:-none}) is not contained in $BASE"
     return 0
   fi
   [ "$(cat "$(setup_pending "$id")" 2>/dev/null)" != "$real_dir"$'\n'"$head" ] || return 1
-  if ! st=$(git -C "$dir" status --porcelain 2>/dev/null) || [ -n "$st" ]; then
+  if ! st=$(git -C "$dir" status --porcelain --untracked-files=all --ignore-submodules=none 2>/dev/null) || [ -n "$st" ]; then
     echo "it has changed or new files"
     return 0
   fi
@@ -2118,62 +2130,90 @@ cmd_attach() {
 
 # The pids of the processes whose working folder is folder $1 or inside it, one line, from lsof
 # (macOS prints every process's cwd, physically resolved, in about half a second). Returns 2 when
-# lsof cannot answer: it lists itself at least, so an empty list means it failed. Returns 3 for a
-# path lsof would not print as it is: lsof escapes a backslash as two and, depending on the locale,
-# a tab as backslash-t, so such a path would never match and the process would be missed. A path
-# of printable ASCII without a backslash is printed unchanged, and so is that prefix of any folder
-# inside it, whatever that folder is named.
+# lsof cannot answer: it lists itself at least, so an empty list means it failed; 4 when no lsof is
+# found (cwd_lsof). Returns 3 for a path that cannot be matched in what lsof prints (see cwd_path).
 cwd_users() {
   local p out rc=0
   p=$(cwd_path "$1") || rc=$?
   [ "$rc" -eq 0 ] || return "$rc"
-  out=$(cwd_snapshot) || return 2
+  rc=0; out=$(cwd_snapshot) || rc=$?
+  [ "$rc" -eq 0 ] || return "$rc"
   printf '%s\n' "$out" | cwd_filter "$p"
 }
 
 # Folder $1 as lsof prints a working folder (physically resolved), or status 2 when it cannot be
-# entered, or 3 when lsof would not print it as it is (see cwd_users).
+# entered, or 3 when it cannot be matched in what lsof prints. lsof writes a backslash as two, an ASCII
+# control as ^X or backslash-letter, a newline as backslash-n, and a byte that is not valid UTF-8 as
+# \xNN, all of which a folder name of their own could also hold, so a path with any of them is not
+# matched at all. Any other character is matched in both the forms lsof uses (cwd_filter).
 cwd_path() {
   local p
   p=$(CDPATH= cd -- "$1" 2>/dev/null && pwd -P) || return 2
-  # A newline too: grep reads lines, so it would never see one (lsof prints it as backslash-n).
+  # A newline too: grep reads lines, so it would never see one.
   case $p in *\\* | *$'\n'*) return 3 ;; esac
   # A here-string, not a pipe: under pipefail, grep -q stopping early could fail the printf.
-  if LC_ALL=C grep -q '[^ -~]' <<<"$p"; then return 3; fi
+  if LC_ALL=C grep -q '[[:cntrl:]]' <<<"$p"; then return 3; fi
+  if LC_ALL=C grep -q '[^ -~]' <<<"$p" && ! ruby -e 'exit(ARGV[0].dup.force_encoding("UTF-8").valid_encoding?)' "$p"; then return 3; fi
   printf '%s\n' "$p"
 }
 
-# Every process's working folder, as lsof lists them (CWD_CMD), or status 2 when it gives no answer: it
-# lists itself at least, so an empty list means it failed. One call answers for any number of folders.
-# It runs with a time limit (TEAM_LSOF_TIMEOUT seconds, default 20; it takes about half a second), in a
-# process group of its own that is killed at the limit: up asks before it starts anything, and an lsof
-# that hangs (an unreachable network mount) must not hang up. Past the limit there is no answer.
-CWD_CMD="lsof -w -d cwd -F pn"
+# lsof from PATH, or /usr/sbin/lsof, where macOS has it, when PATH has none (a script's PATH of
+# /usr/bin:/bin holds none). Status 1 when there is neither.
+cwd_lsof() {
+  local l
+  if l=$(command -v lsof 2>/dev/null) && [ -n "$l" ]; then printf '%s\n' "$l"; return 0; fi
+  if [ -x /usr/sbin/lsof ]; then echo /usr/sbin/lsof; return 0; fi
+  return 1
+}
+
+# Every process's working folder, as lsof lists them (lsof $CWD_ARGS), or status 2 when it gives no
+# answer: it lists itself at least, so an empty list means it failed; 4 when there is no lsof. One call
+# answers for any number of folders. It runs with a time limit (TEAM_LSOF_TIMEOUT seconds, default 20;
+# it takes about half a second), in a process group of its own that is killed at the limit: up asks
+# before it starts anything, and an lsof that hangs (an unreachable network mount) must not hang up.
+# Past the limit there is no answer. The wait after the KILL is bounded too: an lsof stuck in the
+# kernel (uninterruptible, on a dead mount) is left behind rather than waited for.
+CWD_ARGS="-w -d cwd -F pn"
 cwd_limit() { case ${TEAM_LSOF_TIMEOUT:-} in '' | *[!0-9]*) echo 20 ;; *) echo "$TEAM_LSOF_TIMEOUT" ;; esac; }
+cwd_cmd() { printf '%s %s\n' "$(cwd_lsof || echo lsof)" "$CWD_ARGS"; }
 cwd_snapshot() {
-  local out
-  # shellcheck disable=SC2086 # CWD_CMD is a fixed command line, split on purpose
+  local out l
+  l=$(cwd_lsof) || return 4
+  # shellcheck disable=SC2086 # CWD_ARGS is a fixed list of arguments, split on purpose
   out=$(ruby -e 'limit = Float(ARGV.shift); r, w = IO.pipe
     pid = spawn(*ARGV, out: w, err: File::NULL, pgroup: true); w.close
     out = +""; t = Thread.new { out << r.read }
     unless t.join(limit)
       begin; Process.kill("KILL", -pid); rescue SystemCallError; end
-      Process.wait(pid); exit 124
+      Thread.new { Process.wait(pid) }.join(2); exit! 124
     end
-    Process.wait(pid); print out' "$(cwd_limit)" $CWD_CMD 2>/dev/null) || true
+    Process.wait(pid); print out' "$(cwd_limit)" "$l" $CWD_ARGS 2>/dev/null) || true
   [ -n "$out" ] || return 2
   printf '%s\n' "$out"
 }
 
 # From lsof's list on stdin, the pids whose working folder is $1 (as cwd_path gives it) or inside it.
+# lsof prints a character it takes as printable in its locale as it is, and any other as its bytes,
+# each written \xNN: é comes out as it is under a UTF-8 locale and as \xc3\xa9 under C, and a bidi
+# override as its bytes under both, so one path can come out in both forms at once. Each character
+# that is not ASCII is matched in either form; cwd_path has refused a path with a backslash of its own,
+# so a \x in lsof's line can only be such an escape.
 cwd_filter() {
-  # The path goes in through the environment: awk -v would read escapes in it ("\t" as a tab), and a
-  # path that no longer matches would hide the process.
-  P=$1 awk '
-    BEGIN { p = ENVIRON["P"] }
-    /^p/ { pid = substr($0, 2) }
-    /^n/ { n = substr($0, 2); if (n == p || index(n, p "/") == 1) printf "%s%s", (c++ ? " " : ""), pid }
-    END { if (c) print "" }'
+  # The path goes in through the environment, as bytes: an argument or awk -v would read escapes in it.
+  P=$1 ruby -e '
+    pat = ENV["P"].dup.force_encoding("UTF-8").each_char.map do |c|
+      next Regexp.escape(c.b) if c.ascii_only?
+      "(?:" + Regexp.escape(c.b) + "|" + c.bytes.map { |b| format("\\\\x(?i:%02x)", b) }.join + ")"
+    end.join
+    re = Regexp.new("\\An" + pat + "(?:/|\\z)".b, Regexp::FIXEDENCODING)
+    pids = []; pid = nil
+    STDIN.binmode.each_line do |l|
+      l = l.chomp
+      if l.start_with?("p") then pid = l[1..-1]
+      elsif l.start_with?("n") && re.match?(l) then pids << pid
+      end
+    end
+    puts pids.join(" ") unless pids.empty?'
 }
 
 # up starts no seat in an existing worktree where a process is already at work (the test migrate has
@@ -2199,17 +2239,19 @@ refuse_busy_worktrees() {
     [ -d "$dir" ] || continue
     rc=0
     p=$(cwd_path "$dir") || rc=$?
-    [ "$rc" -eq 0 ] || die "cannot tell whether a running process works in $(log_field "$dir"), the worktree of $r: lsof would not print that path as it is (a backslash, a control or non-ASCII character in it), or it cannot be entered. No seat was started."
+    [ "$rc" -eq 0 ] || die "cannot tell whether a running process works in $(log_field "$dir"), the worktree of $r: that path cannot be matched in what lsof prints (a backslash, a control character or bytes that are not UTF-8 in it), or it cannot be entered. No seat was started."
     ask+=("$r")
     paths+=("$p")
   done
   [ "${#ask[@]}" -gt 0 ] || return 0
   while :; do
-    snap=$(cwd_snapshot) || die "cannot tell whether a running process works in the worktree of ${ask[*]}: '$CWD_CMD' gave no answer within $(cwd_limit)s. No seat was started. Run that command by hand to see why, then run up again."
+    rc=0; snap=$(cwd_snapshot) || rc=$?
+    [ "$rc" -ne 4 ] || die "cannot tell whether a running process works in the worktree of ${ask[*]}: lsof was found neither on PATH nor at /usr/sbin/lsof. No seat was started. Put lsof on PATH, then run up again."
+    [ "$rc" -eq 0 ] || die "cannot tell whether a running process works in the worktree of ${ask[*]}: '$(cwd_cmd)' gave no answer within $(cwd_limit)s. No seat was started. Run that command by hand to see why, then run up again."
     busy=""
     for i in "${!ask[@]}"; do
       users=$(printf '%s\n' "$snap" | cwd_filter "${paths[$i]}")
-      [ -z "$users" ] || busy="$busy${busy:+$'\n'}REFUSE ${ask[$i]}: ${paths[$i]} is the working folder of a running process (pid $users): a seat, or another session, may be at work in it"
+      [ -z "$users" ] || busy="$busy${busy:+$'\n'}REFUSE ${ask[$i]}: $(log_field "${paths[$i]}") is the working folder of a running process (pid $users): a seat, or another session, may be at work in it"
     done
     [ -n "$busy" ] || return 0
     tries=$((tries + 1))
@@ -2217,7 +2259,7 @@ refuse_busy_worktrees() {
     sleep 1
   done
   printf '%s\n' "$busy" >&2
-  die "no seat was started: up starts none in a worktree where a process is already at work (looked $tries times, a second apart, since a seat that was just stopped takes a moment to go). Stop that process first. If it is the shell you run up from, run up from another folder."
+  die "no seat was started: up starts none in a worktree where a process is already at work (looked $tries times, a second apart, since a seat that was just stopped takes a moment to go). Stop that process first. It may be a seat of this team started from another tmux server, a live test's or a dev server left running in the worktree, or the shell you run up from: then run up from another folder."
 }
 
 # Remove worktrees that are registered under a team role's folder name but are not at the
@@ -2255,19 +2297,20 @@ cmd_migrate() {
       s=$(log_field "$p")
       if alive "$r"; then echo "skip   $r: seat is up; stop it first ($SELF down --yes $r)"; continue; fi
       if [ ! -d "$p" ]; then echo "skip   $r: $s is registered but missing (run: git -C $REPO worktree prune)"; continue; fi
-      if [ -n "$(git -C "$p" status --porcelain)" ]; then echo "REFUSE $r: $s has uncommitted or untracked files"; continue; fi
+      if [ -n "$(git -C "$p" status --porcelain --untracked-files=all --ignore-submodules=none)" ]; then echo "REFUSE $r: $s has uncommitted or untracked files"; continue; fi
       # The branch name is shown escaped too: git refuses ESC and a newline in a ref name, but takes a
       # C1 control or a bidi override, which would reorder the line on a terminal. set -e: a failing
       # assignment would end the script, so a git that cannot read the branch gives "" as the old test
       # did, and the HEAD check below then refuses.
       b=$(git -C "$p" branch --show-current) || b=""
       if [ -n "$b" ]; then echo "REFUSE $r: $s has branch '$(log_field "$b")' checked out; move that work by hand"; continue; fi
-      if ! git -C "$p" merge-base --is-ancestor HEAD "$BASE"; then echo "REFUSE $r: $s HEAD is not contained in $BASE (unpushed commits)"; continue; fi
+      if ! git -C "$p" merge-base --is-ancestor HEAD "$(base_ref)"; then echo "REFUSE $r: $s HEAD is not contained in $BASE (unpushed commits)"; continue; fi
       # set -e: a failing $(...) assignment would end the script, so its status is caught here.
       cu=0; users=$(cwd_users "$p") || cu=$?
       case $cu in
         0) ;;
-        3) echo "REFUSE $r: cannot tell whether a running process works in $s: lsof escapes characters in its path (a backslash, a control or non-ASCII character); remove it by hand"; continue ;;
+        3) echo "REFUSE $r: cannot tell whether a running process works in $s: lsof escapes characters in its path (a backslash, a control character or bytes that are not UTF-8); remove it by hand"; continue ;;
+        4) echo "REFUSE $r: cannot tell whether a running process works in $s: lsof was found neither on PATH nor at /usr/sbin/lsof"; continue ;;
         *) echo "REFUSE $r: cannot tell whether a running process works in $s (lsof gave no answer)"; continue ;;
       esac
       if [ -n "$users" ]; then echo "REFUSE $r: $s is the working folder of a running process (pid $users); stop it first"; continue; fi

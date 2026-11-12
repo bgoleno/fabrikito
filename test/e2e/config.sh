@@ -133,7 +133,7 @@ rr_wt() { git -C $T/repo worktree add -q --detach "$VOL/$ROOT/team-$1" origin/ma
 rr_up() { TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml up --no-view $1 2>&1; }
 rr_end() { TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml down --yes $1 >/dev/null 2>&1; git -C $T/repo worktree remove --force "$VOL/$ROOT/team-$1" 2>/dev/null; }
 rr_ran() { grep -q "^$1 " $T/boot.log || [ -e "$VOL/$ROOT/team-$1/.env.local" ]; } # the bootstrap or the copy ran for role $1
-rr_said() { echo "$2" | grep -F "$VOL/$ROOT/team-$1 " | grep -F "did not run there" | grep -qF "by hand: cd $VOL/$ROOT/team-$1 && TEAM_ROLE=$1 TEAM_REPO=$T/repo bash -c $T/bin/boot"; }
+rr_said() { echo "$2" | grep -F "$VOL/$ROOT/team-$1 " | grep -F "did not run there" | grep -F "by hand: cd $VOL/$ROOT/team-$1 && env " | grep -qF " -u CLAUDECODE -u TMUX -u TMUX_PANE TEAM_ROLE=$1 TEAM_REPO=$T/repo bash -c $T/bin/boot </dev/null"; }
 rr_commit() { git -C "$VOL/$ROOT/team-$1" -c user.name=e2e -c user.email=e2e@example.invalid commit -q --allow-empty -m "a commit the base does not have"; }
 REPO_EXTRA="bootstrap: \"$T/bin/boot\", copy: [.env.local]" mk "wrapper: $T/bin/wrap"
 for r in w13 w14 w15 w16 w17 w18 w19; do echo "  $r: { title: R, workdir: { type: worktree }, prompt_text: \"p\" }" >> $T/v.yaml; done
@@ -142,9 +142,25 @@ rr_wt w13; rr_commit w13; nx=$(rr_up w13); rc=$?
   ok "an unmarked worktree at a commit the base does not contain: up runs neither the copy nor the bootstrap there, and says so with the command to run by hand" || { bad "unmarked worktree at a commit outside the base (rc=$rc)"; echo "$nx" | tail -4; grep "^w13 " $T/boot.log; }
 [ $rc -eq 0 ] && tmux has-session -t '=tv-w13' 2>/dev/null && ok "the seat of an unmarked worktree at a commit outside the base still starts, without the setup" || { bad "seat of an unmarked worktree at a commit outside the base (rc=$rc)"; echo "$nx" | tail -4; }
 rr_end w13
+# The command it prints runs the bootstrap as up does: pasted into a seat's shell, it passes on none of the
+# seat's messaging or tmux variables (sec, PR #106), whatever their names. Run here as printed, in bash.
+sed "s#bootstrap: \"$T/bin/boot\"#bootstrap: \"$T/bin/boot-env $T/byhand-env.log\"#" $T/v.yaml > $T/v-bh.yaml
+rr_wt w13; rr_commit w13; nx=$(TEAM_STATE_DIR=$T/state-rr $S -c $T/v-bh.yaml up --no-view w13 2>&1); rc=$?
+bh=$(echo "$nx" | sed -n 's/.*run the bootstrap by hand: \(.*\) That leaves out repo\.copy.*/\1/p')
+[ -n "$bh" ] && env CLAUDE_CODE_MESSAGING_TOKEN=e2e-token 'CLAUDE_CODE_MESSAGING_A-B=e2e-ab' CLAUDECODE=1 TMUX=$T/none,1,0 TMUX_PANE=%9 bash -c "$bh" >/dev/null 2>&1
+[ "$(cat $T/byhand-env.log 2>/dev/null)" = "messaging=[] claudecode=unset role=w13" ] &&
+  ok "the bootstrap command printed to run by hand drops the messaging variables (any name) and CLAUDECODE, as up does" || { bad "the printed by-hand bootstrap command (rc=$rc)"; echo "$bh"; cat $T/byhand-env.log 2>/dev/null; }
+TEAM_STATE_DIR=$T/state-rr $S -c $T/v-bh.yaml down --yes w13 >/dev/null 2>&1; rr_end w13
 rr_wt w14; echo new > "$VOL/$ROOT/team-w14/new-file.txt"; nx=$(rr_up w14); rc=$?
 [ $rc -eq 0 ] && ! rr_ran w14 && rr_said w14 "$nx" && echo "$nx" | grep -qF "changed or new files" && tmux has-session -t '=tv-w14' 2>/dev/null &&
   ok "an unmarked worktree with a new file at a commit of the base: no copy, no bootstrap, the line with the command, and the seat starts" || { bad "unmarked worktree with a new file (rc=$rc)"; echo "$nx" | tail -4; grep "^w14 " $T/boot.log; }
+rr_end w14
+# The same with status.showUntrackedFiles=no in the repository's config, which hides new files from a
+# plain `git status`: the test asks for them whatever the user's config says.
+rr_wt w14; git -C $T/repo config status.showUntrackedFiles no; echo new > "$VOL/$ROOT/team-w14/new-file.txt"; nx=$(rr_up w14); rc=$?
+git -C $T/repo config --unset status.showUntrackedFiles
+[ $rc -eq 0 ] && ! rr_ran w14 && rr_said w14 "$nx" && echo "$nx" | grep -qF "changed or new files" &&
+  ok "a new file counts as one even with status.showUntrackedFiles=no in git's config: no copy, no bootstrap" || { bad "unmarked worktree with a new file under status.showUntrackedFiles=no (rc=$rc)"; echo "$nx" | tail -4; grep "^w14 " $T/boot.log; }
 rr_end w14
 # Clean at a commit of the base, with a branch checked out there (an engineer between two tasks): set up as before.
 rr_wt w15; git -C "$VOL/$ROOT/team-w15" switch -q -c e2e-merged-work; nx=$(rr_up w15); rc=$?
@@ -182,6 +198,19 @@ git clone -q $T/local/origin.git "$VOL/$ROOT/team-w18"; nx=$(rr_up w18); rc=$?
 ! rr_ran w18 && rr_said w18 "$nx" && echo "$nx" | grep -qF "is not a worktree of $T/repo" &&
   ok "an unmarked folder that is a clone of its own, not a worktree of the team's repository, is not set up" || { bad "unmarked separate clone at the worktree path (rc=$rc)"; echo "$nx" | tail -4; grep "^w18 " $T/boot.log; }
 TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml down --yes w18 >/dev/null 2>&1; rm -rf "$VOL/$ROOT/team-w18"
+# The base is the remote branch: a local branch named like it (refs/heads/origin/main) does not stand in
+# for it. git takes refs/heads/ before refs/remotes/ for a short name and only warns that it is ambiguous,
+# so such a branch would pass a commit the base does not have as one of the base, and a new worktree would
+# start at that branch. The branch is the repository's, seen by every worktree: it is deleted right after.
+for r in w22 w23; do echo "  $r: { title: R, workdir: { type: worktree }, prompt_text: \"p\" }" >> $T/v.yaml; done
+rr_wt w22; rr_commit w22; git -C $T/repo branch -q origin/main "$(git -C "$VOL/$ROOT/team-w22" rev-parse HEAD)"
+nx=$(rr_up w22); rc=$?
+[ $rc -eq 0 ] && ! rr_ran w22 && rr_said w22 "$nx" && echo "$nx" | grep -qF "is not contained in origin/main" &&
+  ok "a local branch named like the base does not make a commit outside the remote base count as one of it: the unmarked worktree is not set up" || { bad "unmarked worktree with a local branch named like the base (rc=$rc)"; echo "$nx" | tail -4; grep "^w22 " $T/boot.log; }
+nx=$(rr_up w23); rc=$?
+[ $rc -eq 0 ] && [ "$(git -C "$VOL/$ROOT/team-w23" rev-parse HEAD 2>/dev/null)" = "$(git -C $T/repo rev-parse refs/remotes/origin/main)" ] &&
+  ok "a new worktree starts at the remote base, not at a local branch named like it" || { bad "new worktree with a local branch named like the base (rc=$rc)"; echo "$nx" | tail -4; }
+git -C $T/repo branch -q -D origin/main; rr_end w22; rr_end w23
 # up starts no seat in an existing worktree where a process is already at work. `alive` asks only the tmux
 # server up reaches, so a seat of the same team on another server looks down, and up would start a second
 # session in its worktree. One lsof call answers for every role this up would start, before anything is
@@ -206,13 +235,18 @@ esac
 exec $reallsof "\$@"
 L
 chmod +x $T/lsof/lsof
-ls_up() { rm -f $T/lsof/calls $T/lsof/seen; echo "$1" > $T/lsof/mode; shift; nx=$(PATH=$T/lsof:$PATH TEAM_STATE_DIR=$T/state-rr "$@" $S -c $T/v.yaml up --no-view $LS_ROLES 2>&1); rc=$?; ls_calls=$(cat $T/lsof/calls 2>/dev/null | wc -l | tr -d ' '); }
+ls_up() { rm -f "$T/lsof/calls" "$T/lsof/seen"; echo "$1" > $T/lsof/mode; shift; nx=$(PATH=$T/lsof:$PATH TEAM_STATE_DIR=$T/state-rr "$@" $S -c $T/v.yaml up --no-view $LS_ROLES 2>&1); rc=$?; ls_calls=$(cat $T/lsof/calls 2>/dev/null | wc -l | tr -d ' '); }
 no_seat() { local r; for r in "$@"; do if tmux has-session -t "=tv-$r" 2>/dev/null; then return 1; fi; done; }
 # A real process in w20's worktree, and the real lsof: w21, which is free and comes first, is not started either.
 (cd "$VOL/$ROOT/team-w20" && exec sleep 300) & hp=$!
 nx=$(TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml up --no-view w21 w20 2>&1); rc=$?
 [ $rc -ne 0 ] && echo "$nx" | grep -F "REFUSE w20: $rw20 is the working folder of a running process" | grep -qE "\(pid ([0-9]+ )*$hp( [0-9]+)*\)" && echo "$nx" | grep -qF "run up from another folder" && no_seat w20 w21 \
   && ok "up starts no seat while a process works in the existing worktree of one of the roles: it names the role, the folder and the pid, and starts none of them" || { bad "up with a process at work in a worktree (rc=$rc, holder pid $hp)"; echo "$nx" | tail -4; }
+# A short PATH (a script's /usr/bin:/bin) holds no lsof on macOS, which has it in /usr/sbin: up finds it there.
+mkdir -p $T/shortp && ln -sf "$(command -v tmux)" $T/shortp/tmux
+nx=$(PATH=$T/shortp:/usr/bin:/bin TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml up --no-view w20 2>&1); rc=$?
+[ $rc -ne 0 ] && echo "$nx" | grep -F "REFUSE w20: $rw20 is the working folder of a running process" | grep -qE "\(pid ([0-9]+ )*$hp( [0-9]+)*\)" && no_seat w20 \
+  && ok "up with a PATH that holds no lsof takes /usr/sbin/lsof, and still finds the process at work in the worktree" || { bad "up with a short PATH and a process at work in a worktree (rc=$rc, holder pid $hp)"; echo "$nx" | tail -4; }
 kill $hp 2>/dev/null; wait $hp 2>/dev/null
 LS_ROLES=w20 ls_up none env
 [ $rc -ne 0 ] && [ "$ls_calls" = 1 ] && echo "$nx" | grep -F "lsof -w -d cwd -F pn" | grep -qF "gave no answer" && no_seat w20 \
@@ -230,6 +264,23 @@ LS_ROLES="w20 p20" ls_up none env
   && ok "up does not ask about a running seat's worktree or a project folder: lsof is not called for them" || { bad "up asked lsof about roles it does not start in a worktree (rc=$rc, lsof calls=$ls_calls)"; echo "$nx" | tail -3; }
 TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml down --yes w20 w21 p20 >/dev/null 2>&1
 git -C $T/repo worktree remove --force "$VOL/$ROOT/team-w20" 2>/dev/null; git -C $T/repo worktree remove --force "$VOL/$ROOT/team-w21" 2>/dev/null
+# A worktree path with non-ASCII characters in it. lsof prints a character it takes as printable in its
+# locale as it is (é under a UTF-8 locale), and any other as its bytes, each written \xNN (é under C, a
+# bidi override under any locale): one path can come out in both forms at once. up matches either form,
+# character by character, under both locales.
+EROOT="$ROOT/caf"$'\xc3\xa9'"-"$'\xe2\x80\xae'"x"; EW="$VOL/$EROOT/team-w20"
+sed "s#root: $ROOT }#root: \"$EROOT\" }#" $T/v.yaml > $T/v-e.yaml
+git -C $T/repo worktree add -q --detach "$EW" origin/main
+(cd "$EW" && exec sleep 300) & hp=$!
+for loc in C.UTF-8 C; do
+  nx=$(LC_ALL=$loc TEAM_STATE_DIR=$T/state-e $S -c $T/v-e.yaml up --no-view w20 2>&1); rc=$?
+  [ $rc -ne 0 ] && echo "$nx" | grep -F "REFUSE w20:" | grep -F "/caf"$'\xc3\xa9'"-\xE2\x80\xAEx/team-w20 is the working folder of a running process" | grep -qE "\(pid ([0-9]+ )*$hp( [0-9]+)*\)" && ! echo "$nx" | grep -qF $'\xe2\x80\xae' && no_seat w20 \
+    && ok "up under LC_ALL=$loc finds the process at work in a worktree whose path has non-ASCII characters (é and a bidi override), names the folder with the override escaped, and starts no seat" || { bad "up under LC_ALL=$loc with a process at work in a non-ASCII worktree path (rc=$rc, holder pid $hp)"; echo "$nx" | tail -4; }
+done
+kill $hp 2>/dev/null; wait $hp 2>/dev/null
+nx=$(TEAM_STATE_DIR=$T/state-e $S -c $T/v-e.yaml up --no-view w20 2>&1); rc=$?
+[ $rc -eq 0 ] && tmux has-session -t '=tv-w20' 2>/dev/null && ok "up starts the seat in a worktree whose path has non-ASCII characters once no process works there" || { bad "up in a free non-ASCII worktree path (rc=$rc)"; echo "$nx" | tail -4; }
+TEAM_STATE_DIR=$T/state-e $S -c $T/v-e.yaml down --yes w20 >/dev/null 2>&1; git -C $T/repo worktree remove --force "$EW" 2>/dev/null
 # TERM, INT or HUP during git worktree add itself (#198, qa's forcing on #196): a git stand-in slows only
 # that command. up's trap is on before the worktree exists, so once git returns it removes the new
 # worktree by its exact path and starts no seat, with a setup (repo.bootstrap) and without one.

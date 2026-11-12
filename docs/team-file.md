@@ -172,14 +172,17 @@ shows them.
 That later setup acts on the tree as it is then, which is the tree the seat left, and the bootstrap
 runs what it holds with the variables of the shell that runs `up`. So `up` redoes it only in a
 worktree of `repo.path` whose tree is clean (no changed or new files) at a commit that `repo.base`
-contains, with `origin` still the repository `repo.github` names. In any other unmarked worktree (a
+contains (the remote branch: a local branch named like it does not count), with `origin` still the repository `repo.github` names. In any other unmarked worktree (a
 task branch with work in progress, a branch fetched from elsewhere, uncommitted files) `up` runs
 neither the copy nor the bootstrap. It says so in one line, with the command to run the bootstrap by
 hand once you have looked at the tree and the `repo.copy` paths to copy yourself, and starts the seat
 in the tree as it is; it says so again at each `up` until the tree is clean at the base, and then sets
 it up. One exception keeps a half set-up worktree from getting a seat: `up` records the commit a setup
 began at (`<state>/setup/<role>.pending`), and a setup that never finished is redone, whatever files
-it left, while HEAD is still at that commit and no seat has been started there since.
+it left, while HEAD is still at that commit and no seat has been started there since. A KILL of `up`
+cannot be caught, so a bootstrap it had started may still be running: the next `up` then finds a
+process at work in the worktree and starts neither the seat nor a second bootstrap there, naming the
+pid; stop it, or let it end, and run `up` again.
 
 An interrupt (Ctrl-C, TERM, HUP) while git is still adding a new worktree is handled the same way, with
 or without a setup: once git returns, `up` removes that worktree by its exact path and starts no seat
