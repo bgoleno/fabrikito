@@ -418,7 +418,7 @@ ensure_worktree() {
   legacy=""
   while IFS= read -r -d '' p; do legacy="$legacy${legacy:+, }$(log_field "$p")"; done < <(other_worktrees_named "$(cfg role "$id" worktree_name)" "$dir")
   if [ -n "$legacy" ]; then
-    die "'$id' already has a worktree elsewhere ($legacy). Stop the seat and run: $SELF migrate $id"
+    die "'$id' already has a worktree elsewhere ($legacy). Stop the seat and run: $SELF -c $CONFIG migrate $id"
   fi
   require_volume
   url=$(git -C "$REPO" remote get-url origin)
@@ -431,7 +431,7 @@ ensure_worktree() {
   # foreground command returns, so a TERM, INT or HUP during the add is handled once git is done, and
   # the new worktree is then removed by its exact path, like one whose setup fails, and no seat starts.
   # setup_failed removes only when BOOT_NEW is new. Without a setup, the trap is cleared after the add.
-  BOOT_DIR=$dir BOOT_NEW=new
+  BOOT_DIR=$dir BOOT_NEW=new BOOT_ID=$id
   trap 'boot_interrupted' INT TERM HUP
   git -C "$REPO" worktree add --detach "$dir" "$(base_ref)" >/dev/null
   echo "  created worktree $dir"
@@ -453,12 +453,15 @@ ensure_worktree() {
 # made is then removed by its exact path, and an existing one (it may hold work) is left as it is.
 # For a new worktree that holds from before git worktree add (ensure_worktree installs the trap there,
 # #198); a KILL, which no trap catches, is covered by the missing mark.
-BOOT_DIR="" BOOT_PID="" BOOT_NEW=""
+BOOT_DIR="" BOOT_PID="" BOOT_NEW="" BOOT_ID=""
 setup_wanted() { [ -n "$BOOTSTRAP" ] || [ -n "$COPY_PATHS" ]; }
 setup_mark() { echo "$STATE/setup/$1"; }
 setup_done() { [ "$(cat "$(setup_mark "$1")" 2>/dev/null)" = "$(cd "$2" && pwd -P)" ]; }
 # A setup that has begun and not finished: the worktree's real path and the full commit it began at,
-# written before the copy and the bootstrap and removed with the mark's writing. See setup_refusal.
+# written before the copy and the bootstrap and removed with the mark's writing, or with the new
+# worktree when its setup fails. It is dropped too at the start of any seat (cmd_up), but only by an
+# up with the same state folder: one with another (TEAM_STATE_DIR) sees neither it nor the mark.
+# See setup_refusal.
 setup_pending() { echo "$STATE/setup/$1.pending"; }
 # Write lines $2... to file $1 whole: to a temporary file beside it, then a rename, so a start that is
 # killed meanwhile leaves the old file or the new one, never half of one.
@@ -510,7 +513,7 @@ setup_refusal() {
 
 bootstrap_worktree() {
   local id=$1 dir=$2 p rc real_repo real_dir
-  BOOT_DIR=$dir BOOT_NEW=$3
+  BOOT_DIR=$dir BOOT_NEW=$3 BOOT_ID=$id
   trap 'boot_interrupted' INT TERM HUP
   rm -f "$(setup_mark "$id")"
   real_repo=$(cd "$REPO" && pwd -P); real_dir=$(cd "$dir" && pwd -P)
@@ -598,6 +601,7 @@ setup_failed() {
   trap - INT TERM HUP
   if [ "$BOOT_NEW" = new ]; then
     git -C "$REPO" worktree remove --force "$BOOT_DIR" >/dev/null 2>&1 || echo "  warning: could not remove $BOOT_DIR; remove it before the next up" >&2
+    [ -z "$BOOT_ID" ] || rm -f "$(setup_pending "$BOOT_ID")"
     die "$1; the new worktree was removed, so the next up sets it up again"
   fi
   die "$1; the worktree was left as it is (it may hold work) and is not marked set up, so the next up tries again"
@@ -707,7 +711,7 @@ cmd_up() {
   # from the environment is unusual enough for a line of its own.
   echo "state     : $STATE ($(cfg get state.source))"
   if [ -n "${TEAM_STATE_DIR+set}" ] && config_in_teams; then
-    echo "ATTENTION the state folder comes from TEAM_STATE_DIR in the environment, not from the team file $CONFIG, which is in $HERE/teams/ (where real teams are kept): settings, prompts, notes and the message log go there, and the seats' rules are computed from it. If that is not meant, stop now (Ctrl-C), stop any seat this up has started, and unset TEAM_STATE_DIR."
+    echo "ATTENTION the state folder comes from TEAM_STATE_DIR in the environment, not from the team file $CONFIG, which is in $HERE/teams/ (where real teams are kept): settings, prompts, notes and the message log go there, and the seats' rules are computed from it. If that is not meant: stop the seats this up starts ($SELF -c $CONFIG down --yes, from this same shell and with the same flags), unset TEAM_STATE_DIR, and run up again."
   fi
   roles=${args:-$ROLES}
   command -v tmux >/dev/null || die "tmux not found"
@@ -782,7 +786,7 @@ cmd_up() {
     if alive "$r"; then
       echo "skip   $r: session $sess already exists (left alone)"
       if [ "$(seat_exe "$r")" = REPLACED ]; then
-        echo "ATTENTION $r runs a claude executable that has been replaced under it; restart it: $SELF down --yes $r, then $SELF up $r"
+        echo "ATTENTION $r runs a claude executable that has been replaced under it; restart it: $SELF -c $CONFIG down --yes $r, then $SELF -c $CONFIG up $r"
       fi
       continue
     fi
@@ -1040,7 +1044,7 @@ cmd_view() {
       a=$(foreign_session "$r"); [ -z "$a" ] || die "refusing to open a view of the seats: $a"
     done
   fi
-  [ -n "$list" ] || die "no seats are running; start them with: $SELF up"
+  [ -n "$list" ] || die "no seats are running; start them with: $SELF -c $CONFIG up"
   # Seats started before titles existed get theirs now (print mode touches nothing).
   if [ $print -eq 0 ]; then for r in $list; do apply_title "$r"; done; fi
   ordered=""
@@ -2295,7 +2299,7 @@ cmd_migrate() {
     while IFS= read -r -d '' p; do
       [ -n "$p" ] || continue
       s=$(log_field "$p")
-      if alive "$r"; then echo "skip   $r: seat is up; stop it first ($SELF down --yes $r)"; continue; fi
+      if alive "$r"; then echo "skip   $r: seat is up; stop it first ($SELF -c $CONFIG down --yes $r)"; continue; fi
       if [ ! -d "$p" ]; then echo "skip   $r: $s is registered but missing (run: git -C $REPO worktree prune)"; continue; fi
       if [ -n "$(git -C "$p" status --porcelain --untracked-files=all --ignore-submodules=none)" ]; then echo "REFUSE $r: $s has uncommitted or untracked files"; continue; fi
       # The branch name is shown escaped too: git refuses ESC and a newline in a ref name, but takes a
@@ -2315,7 +2319,7 @@ cmd_migrate() {
       esac
       if [ -n "$users" ]; then echo "REFUSE $r: $s is the working folder of a running process (pid $users); stop it first"; continue; fi
       git -C "$REPO" worktree remove "$p"
-      echo "moved  $r: removed $s; '$SELF up $r' recreates it at $dir"
+      echo "moved  $r: removed $s; '$SELF -c $CONFIG up $r' recreates it at $dir"
       moved=$((moved + 1))
     done < <(other_worktrees_named "$name" "$dir")
   done

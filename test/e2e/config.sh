@@ -51,6 +51,7 @@ REPO_EXTRA="bootstrap: \"$T/bin/boot-fail\"" mk "wrapper: $T/bin/wrap"; echo "  
 bf=$(TEAM_STATE_DIR=$T/state5 $S -c $T/v.yaml up --no-view w8 2>&1); rc=$?
 [ $rc -ne 0 ] && echo "$bf" | grep -qF "boom-out" && echo "$bf" | grep -qF "boom-err" && echo "$bf" | grep -qF "repo.bootstrap failed (exit 3)" && [ ! -e $VOL/$ROOT/team-w8 ] && ! git -C $T/repo worktree list | grep -q "team-w8" && ! tmux has-session -t '=tv-w8' 2>/dev/null &&
   ok "a failing repo.bootstrap stops the start with its output, removes the new worktree and starts no seat" || { bad "failing repo.bootstrap (rc=$rc)"; echo "$bf" | tail -6; git -C $T/repo worktree list; }
+[ -d $T/state5/setup ] && [ ! -e $T/state5/setup/w8.pending ] && ok "the removed new worktree leaves no record of a setup begun there" || { bad "a setup record left for a removed new worktree"; ls -la $T/state5/setup 2>&1 | tail -3; }
 # repo.copy never writes or reads through a symlinked folder that leads outside (sec, PR #106). The
 # branch `symlinked` tracks cfglink -> $T/outside, so a fresh worktree of it has that link; the
 # main checkout (on main) has a real cfglink/ to copy from, and an untracked srclink -> outside.

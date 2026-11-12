@@ -996,16 +996,25 @@ class TeamConfig
   # folder, and none for the folder where the team's triage records, notes and message log really are.
   # So that folder is denied to every seat as another team's is, in both spellings: Read on its triage
   # records, notes, message log and say records, Edit on all of it. No seat is excepted: one started
-  # under another folder has no work there. Nothing when one folder holds the other, since a deny on
-  # the outer one would also deny the folder in use (a deny beats the allow on a seat's own note).
+  # under another folder has no work there. Nothing for a folder when one of the two holds the other,
+  # since a deny on the outer one would also deny the folder in use (a deny beats the allow on a seat's
+  # own note). With a `state:` key, the default folder too, when it still holds a team's state: a key
+  # that names a new folder leaves the records made before it in the default one.
   def own_state_rules
-    own = own_state_dir
-    return [] if fold_path(own) == fold_path(state_dir) || path_overlap?(own, state_dir)
-
-    [File.expand_path(own), real_path(own)].uniq.flat_map do |sp|
-      e = glob_escape(sp)
-      ["Read(/#{e}/triage/**)", "Edit(/#{e}/**)", "Read(/#{e}/messages.log)", "Read(/#{e}/notes/**)", "Read(/#{e}/say/**)"]
+    own_state_folders.flat_map do |own|
+      [File.expand_path(own), real_path(own)].uniq.flat_map do |sp|
+        e = glob_escape(sp)
+        ["Read(/#{e}/triage/**)", "Edit(/#{e}/**)", "Read(/#{e}/messages.log)", "Read(/#{e}/notes/**)", "Read(/#{e}/say/**)"]
+      end
     end
+  end
+
+  # The folders own_state_rules denies: the team file's own state folder, and with a key the default
+  # one when it holds a team's state, each unless it is, holds or sits inside the folder in use.
+  def own_state_folders
+    owns = [own_state_dir]
+    owns << File.expand_path(default_state_dir) if @c.key?('state') && team_state?(default_state_dir)
+    owns.uniq { |o| fold_path(o) }.reject { |o| fold_path(o) == fold_path(state_dir) || path_overlap?(o, state_dir) }
   end
 
   # The Read deny on messages.log for a seat other than LOG_READER, in both spellings.
@@ -1405,7 +1414,7 @@ class TeamConfig
                 ", Read and Edit deny on #{other_teams.size} other teams' state folders" +
                   (watched.empty? ? '' : " (observer of #{watched.join(', ')}: may read its log and notes)")
               end
-      ownst = own_state_rules.empty? ? '' : ", Read and Edit deny on the team file's own state folder (#{own_state_dir}), which is not the one in use"
+      ownst = own_state_rules.empty? ? '' : ", Read and Edit deny on the team file's own state folder (#{own_state_folders.join(', ')}), which is not the one in use"
       out << "    added: Edit deny on #{added} protected paths#{asks.positive? ? ", ask on #{asks} push-to-#{base_branch} patterns" : ''}#{kill}#{note}#{tmp}#{memo}#{log}#{triage}#{teams}#{ownst}"
       out << '    note : allow rules have no effect in bypassPermissions' if mode.start_with?('bypassPermissions') && !(merged['allow'] - factory).empty?
       out << '    note : ask rules are refused in dontAsk mode, not asked' if mode == 'dontAsk' && !merged['ask'].empty?

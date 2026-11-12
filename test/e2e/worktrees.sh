@@ -32,6 +32,7 @@ mig=$($S -c $T/team.yaml migrate w1 2>&1)
 kill $seatpid 2>/dev/null; wait $seatpid 2>/dev/null
 mig=$($S -c $T/team.yaml migrate w1 2>&1)
 [ ! -e $LW ] && echo "$mig" | grep -qE "moved  w1: removed .*/worktrees/team-w1;" && ok "the same worktree, idle once the process is gone, is migrated" || { bad "idle worktree not migrated"; echo "$mig" | head -4; }
+echo "$mig" | grep -qF "; '$S -c $T/team.yaml up w1' recreates it at" && ok "migrate's hint to recreate the worktree names the team file (-c), which up needs when run from a seat" || { bad "migrate's hint without -c"; echo "$mig" | grep moved; }
 # A backslash in the path must not hide the process working there: lsof prints it escaped, so the
 # path cannot be matched, and migrate refuses the worktree rather than guess.
 BW="$T/back\\tslash/team-w1"; mkdir -p "$T/back\\tslash" && git -C $T/repo worktree add -q --detach "$BW" origin/main
