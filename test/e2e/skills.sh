@@ -87,9 +87,11 @@ sk_has "$p_qa" "from an export of the PR's head outside your worktree" && ! sk_h
   && ok "the QA prompt starts a throwaway instance from an export of the head outside its worktree" || bad "the QA prompt still starts an instance from the PR branch in its worktree"
 sk_has "$p_sec" '`security-review`: for the pending changes of a branch you may check out (your own); never on a PR' \
   && ok "the example team's security seat is told to run security-review on its own branch only, never on a PR's head" || bad "the example team's security-review note does not keep a PR's head out of the seat's worktree"
-sk_has "$rp" 'a `cd` does not last to your next command' && sk_has "$rp" 'A review that stopped before step 10 leaves its folder registered.' && sk_has "$rp" 'git worktree remove --force <that path>' \
-  && sk_has "$rp" 'then `<dir>/pr.diff` if step 5 saved one, then the empty `<dir>`, each by its path' \
-  && ok "review-pr: each command names the review folder itself, a folder an earlier review left is removed, and the last step removes the diff file before the folder" || bad "review-pr: the review folder's clean-up is incomplete"
+sk_has "$rp" 'a `cd` does not last to your next command' && sk_has "$rp" 'then `<dir>/pr.diff` if step 5 saved one, then the empty `<dir>`, each by its path' \
+  && ok "review-pr: each command names the review folder itself, and the last step removes the diff file before the folder" || bad "review-pr: the review folder's clean-up is incomplete"
+sk_has "$rp" 'a review folder under your own temp folder that a review of yours made, by its path (`git worktree remove --force <that path>`' \
+  && sk_has "$rp" 'never remove a folder that is not under your own temp folder, and never run `git worktree prune`' && ! sk_has "$rp" 'or with `git worktree prune`' \
+  && ok "review-pr: a reviewer removes only a review folder of its own that an earlier review left, by its path, never another seat's and never by pruning" || bad "review-pr: the sentence about a leftover review folder can remove another reviewer's folder or prune a seat's worktree"
 sk_has "$p_qa" '`run`: to start the app and see a change working, from your own branch; for a PR, from an export of its head outside your worktree' \
   && ok "the example team's QA seat is told to run a PR's app from an export of its head, never from the head checked out in its worktree" || bad "the example team's run note does not keep a PR's head out of the QA seat's worktree"
 # A fork's PR: nothing of it is fetched, not only nothing run.

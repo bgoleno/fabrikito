@@ -72,10 +72,14 @@ differ, the role prompt wins.
      command on the head names that folder itself (`git -C <dir>/head ...`, or
      `cd <dir>/head && ...` inside the one command: a `cd` does not last to your next command),
      and `git -C <dir>/head rev-parse HEAD` must equal `headRefOid`.
-   - A review that stopped before step 10 leaves its folder registered. If `git worktree list`
-     shows a review folder of an earlier review, remove it by its path
-     (`git worktree remove --force <that path>`), or with `git worktree prune` when the folder
-     itself is gone.
+   - A review of yours that stopped before step 10 left its folder registered. Remove it, and
+     only it: a review folder under your own temp folder that a review of yours made, by its path
+     (`git worktree remove --force <that path>`, which also works when the folder itself is
+     gone). `git worktree list` shows every seat's worktree and every other reviewer's review
+     folder too, and you cannot tell a review that stopped from one that is running: never
+     remove a folder that is not under your own temp folder, and never run `git worktree prune`,
+     which unregisters every worktree whose folder is away just then (a seat's on a volume that
+     is not mounted).
    - If the head does not contain the current base
      (`git merge-base --is-ancestor origin/<base> <headRefOid>` fails), also review and gate a
      local merge with it (`git -C <dir>/head merge --no-edit origin/<base>` on the detached head,
