@@ -43,6 +43,14 @@ e2e_plain "TMPDIR, by its real path," "$e2e_real"
 for e2e_p in "$e2e_tmp" "$e2e_real"; do
   [ ${#e2e_p} -le $e2e_max ] || { echo "TMPDIR is too long: $e2e_p has ${#e2e_p} characters and this test takes at most $e2e_max, because tmux's socket goes $e2e_sock below it (see docs/testing.md)" >&2; exit 64; }
 done
+# No git command of this run acts for a GIT_* variable it inherited (test/e2e-entry.sh). A run started
+# from a git child process (a hook, a bisect or rebase step, an alias) inherits the variables that name
+# that process's repository, and an absolute GIT_DIR wins over both cd and -C: every commit, push and
+# worktree of the run would land there and not in its throwaway repositories. All of them go, GIT_DIR and
+# whatever else git reads now or later. They go here, apart from the launcher's variables further down:
+# the run's first git commands are in the lock step below (e2e_tree), and the second start, which
+# run-exclusive hands this environment to, must not have them either.
+for v in $(compgen -e); do case $v in GIT_*) unset "$v" ;; esac; done
 # One heavy run at a time on the host (#309): the run starts itself again under fabrikito run-exclusive,
 # whoever started it and from wherever, so two runs never overlap and nobody has to remember the lock. It
 # waits its turn there, and run-exclusive says who holds the lock. Started under run-exclusive already,
@@ -107,12 +115,8 @@ ROOT="Projects/_teamtest-$$"; VOL=${TEST_VOLUME:-}
 # FACTORY_*: run under run-exclusive (#214), the run inherits its lock's variables; nothing in it may
 # take or skip the real lock, so the run has a lock of its own in $T. E2E_LOCK_PID, E2E_LOCK_TREE and
 # E2E_NO_LOCK (#309, above): a test/e2e.sh that a case starts must not skip its lock step because this
-# run did, nor be held to this run's tree.
-# GIT_*: a run started from a git child process (a hook, a bisect or rebase step, an alias) inherits the
-# variables that name that process's repository, and an absolute GIT_DIR wins over both cd and -C: every
-# commit, push and worktree of the run would land there and not in its throwaway repositories. All of
-# them go, GIT_DIR and whatever else git reads now or later (test/e2e-entry.sh).
-for v in $(compgen -e); do case $v in DISABLE_AUTOUPDATER|TEAM_*|CLAUDE*|TMUX*|FACTORY_*|E2E_LOCK_PID|E2E_LOCK_TREE|E2E_NO_LOCK|GIT_*) unset "$v" ;; esac; done
+# run did, nor be held to this run's tree. (GIT_* is not in this list: it was cleared before the lock step.)
+for v in $(compgen -e); do case $v in DISABLE_AUTOUPDATER|TEAM_*|CLAUDE*|TMUX*|FACTORY_*|E2E_LOCK_PID|E2E_LOCK_TREE|E2E_NO_LOCK) unset "$v" ;; esac; done
 export TMUX_TMPDIR=$T/tmux TEAM_STATE_DIR=$T/state FACTORY_RUN_LOCK=$T/rx-lock/run-exclusive.lock
 # No run may drive iTerm (#93). A stand-in osascript first on PATH records every call and does
 # nothing, and the run fails at the end if it was called: `up` opens a real iTerm window unless told
