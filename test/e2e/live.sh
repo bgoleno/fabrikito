@@ -181,7 +181,14 @@ out=$($SRC/test/e2e-exit-trap.sh 2>&1); rc=$?
 # What test/e2e.sh refuses at entry and which repositories its setup may act on, by test/e2e-entry.sh: nested
 # runs again, with stand-ins that record what a run makes, removes and hands to git, and a stand-in git that
 # acts only inside the test's own folders. A script of its own for the same reason.
-out=$("$SRC/test/e2e-entry.sh" 2>&1); rc=$?
+# It is started here with git variables that name a repository made for this case, as a run from a git
+# hook would start it: the script makes git calls of its own, in its own shell, and they must not land
+# there (tl on the change). This run cleared its own GIT_* variables long ago, so they are set for this call.
+git init -q "$T/entry-git"; eg0=$(git -C "$T/entry-git" for-each-ref; cat "$T/entry-git/.git/HEAD" "$T/entry-git/.git/config"; ls "$T/entry-git/.git/objects" | wc -l)
+out=$(GIT_DIR="$T/entry-git/.git" GIT_WORK_TREE="$T/entry-git" "$SRC/test/e2e-entry.sh" 2>&1); rc=$?
+eg1=$(git -C "$T/entry-git" for-each-ref; cat "$T/entry-git/.git/HEAD" "$T/entry-git/.git/config"; ls "$T/entry-git/.git/objects" | wc -l)
+[ -d "$T/entry-git/.git" ] && [ "$eg1" = "$eg0" ] && ! git -C "$T/entry-git" rev-parse -q --verify HEAD >/dev/null 2>&1 \
+  && ok "test/e2e-entry.sh started with git variables that name another repository leaves it as it was: no commit, no ref, the same config" || { bad "test/e2e-entry.sh wrote to the repository its caller's git variables name"; git -C "$T/entry-git" log --oneline -3 2>&1 | head -3; }
 [ $rc = 0 ] && echo "$out" | grep -qE '^e2e-entry: [1-9][0-9]* checks, 0 failed$' \
   && ok "test/e2e-entry.sh: test/e2e.sh refuses an odd volume, temp or checkout path before it makes anything, and its git commands act on its own repositories only" || { bad "test/e2e-entry.sh (rc=$rc)"; echo "$out"; }
 e2e_end=live # the last line: test/e2e.sh checks that the file ran to here

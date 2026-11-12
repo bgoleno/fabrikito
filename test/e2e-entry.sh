@@ -69,13 +69,17 @@ cat > "$X/bin/git" <<EOF
 #!/bin/sh
 X="$X"; mode=\$(cat "\$X/gitmode" 2>/dev/null)
 # GIT_OPTIONAL_LOCKS=0 is the run's own, set on the calls that only read a tree's state: not counted.
-names=\$(env | grep -v '^GIT_OPTIONAL_LOCKS=0\$' | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p' | sort | tr '\n' ' ')
+# So is GIT_CEILING_DIRECTORIES when it names the nested run's own scratch folder, which the run sets for
+# itself: that one is recorded as ceil=yes, and any other value counts as a variable of the caller.
+ceil=no; cv=\${GIT_CEILING_DIRECTORIES-}
+if [ -n "\$cv" ] && grep -qxF -- "\$cv" "\$X/made" 2>/dev/null; then ceil=yes; fi
+names=\$(env | grep -v '^GIT_OPTIONAL_LOCKS=0\$' | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p' | { if [ \$ceil = yes ]; then grep -v '^GIT_CEILING_DIRECTORIES\$'; else cat; fi; } | sort | tr '\n' ' ')
 at=\$(pwd -P); repo=\$at; [ "\${1-}" = -C ] && repo=\$2
 sub=; skip=; for a in "\$@"; do
   if [ -n "\$skip" ]; then skip=; continue; fi
   case \$a in -C|-c) skip=1 ;; -*) ;; *) sub=\$a; break ;; esac
 done
-printf 'git\t%s\tGIT=[%s]\tsub=%s\t%s\n' "\$at" "\${names% }" "\$sub" "\$*" >> "$LOG"
+printf 'git\t%s\tGIT=[%s]\tceil=%s\tsub=%s\t%s\n' "\$at" "\${names% }" "\$ceil" "\$sub" "\$*" >> "$LOG"
 [ "\$mode" = record ] && exit 1
 [ -z "\$names" ] || { printf 'git-not-run\tit carries %s\n' "\$names" >> "$LOG"; exit 1; }
 # Its own to make: the repository the call names, or the folder it runs in, and every absolute path among
@@ -121,7 +125,7 @@ done
 : > "$X/pass"; echo record > "$X/gitmode"
 (cd "$X/cwd" && env $xn_nogit PATH="$xn_path" rm -rf "$X/self-test"; env $xn_nogit PATH="$xn_path" GIT_SELF_TEST=1 git -C "$X/self-test" status) >/dev/null 2>&1
 want="rm	$X/cwd	-rf $X/self-test
-git	$X/cwd	GIT=[GIT_SELF_TEST]	sub=status	-C $X/self-test status"
+git	$X/cwd	GIT=[GIT_SELF_TEST]	ceil=no	sub=status	-C $X/self-test status"
 [ "$(cat "$LOG" 2>/dev/null)" = "$want" ] || { echo "refusing to run: the stand-ins did not record their calls in $LOG" >&2; rm -rf "$X"; exit 2; }
 
 n=0; f=0
@@ -130,16 +134,17 @@ n=0; f=0
 check() { n=$((n+1)); if [ "$2" = 0 ]; then echo "ok   $1"; else f=$((f+1)); echo "FAIL $1"; fi; }
 # What exists where a refused run could have written: the folder it is started in, the volume folders and
 # the temp folders this test made for it. A run that is refused at entry leaves all of it as it was.
-seen() { find "$X/cwd" "$X/vol" "$X"/v[0-9]* "$xn_tmp/n$tok"* 2>/dev/null | LC_ALL=C sort; }
+seen() { find "$X/cwd" "$X/vol" "$X"/v[0-9]* "$xn_tmp/n$tok"* "$xn_tmp/o$tok" 2>/dev/null | LC_ALL=C sort; }
 # run <e2e.sh> <stand-ins: record | pass> <git mode> [NAME=value ...]: one nested run, started in $X/cwd,
-# with TEST_VOLUME=$X/vol and this test's own TMPDIR unless given. Sets out, rc, before and after (what
+# or in $xn_cwd when a case sets that, with TEST_VOLUME=$X/vol and this test's own TMPDIR unless given. Sets out, rc, before and after (what
 # seen saw), and made: the scratch folder the run made, if it got that far.
+xn_cwd=$X/cwd
 run() {
   local script=$1 tools=$2 gitmode=$3; shift 3
   : > "$LOG"; rm -f "$X/made"; echo "$gitmode" > "$X/gitmode"; f0=$f
   if [ "$tools" = pass ]; then printf '%s\n' mktemp mkdir rm rmdir ln chmod cc > "$X/pass"; else : > "$X/pass"; fi
   before=$(seen)
-  out=$(cd "$X/cwd" && env -u LIVE_D -u TD $xn_nogit PATH="$xn_path" TEST_VOLUME="$X/vol" TMPDIR="$xn_tmp" ${1+"$@"} "$BASH" "$script" 2>&1); rc=$?
+  out=$(cd "$xn_cwd" && env -u LIVE_D -u TD $xn_nogit PATH="$xn_path" TEST_VOLUME="$X/vol" TMPDIR="$xn_tmp" ${1+"$@"} "$BASH" "$script" 2>&1); rc=$?
   after=$(seen); made=$(head -1 "$X/made" 2>/dev/null)
 }
 calls() { grep -c "^$1	" "$LOG"; }
@@ -211,11 +216,49 @@ a parenthesis=(
 a closing parenthesis=)
 CHARS
 
+# The refusal reads TMPDIR as given and by its real path, and the checkout the same two ways: a link with a
+# plain name to a folder with an odd one passes the first reading, and the run would then work under the
+# second (the scratch folder's real path goes into the rules the cases check, the checkout's into PATH
+# through test/live-env.sh).
+echo "--- an odd character in the real path only"
+t="$xn_tmp/n$tok "; l="$xn_tmp/m$tok"
+if mkdir "$t" && ln -s "$t" "$l"; then
+  refused "TMPDIR, by its real path," "a space behind a link with a plain name" "$t" "$X/tree/test/e2e.sh" TMPDIR="$l"
+else check "the test could make a temp folder with a space and a link to it" 1; fi
+rm -f "$l"; rm -rf "$t"
+if mkdir "$X/r x" && cp -R "$X/tree" "$X/r x/tree" && ln -s "$X/r x/tree" "$X/plain"; then
+  refused "this checkout's path, by its real path," "a space behind a link with a plain name" "$X/r x/tree" "$X/plain/test/e2e.sh"
+else check "the test could make a checkout under a folder with a space and a link to it" 1; fi
+
+# A path that is not absolute is spelled by the folder the run happens to be in, which the refusal above
+# never saw: with TMPDIR=. the scratch folder is named through that folder's own path, odd characters and
+# all. So TMPDIR and TEST_VOLUME must be absolute. Here the run is started through a link with a space.
+# notabs <which> <the value> [NAME=value ...]
+notabs() {
+  local which=$1 value=$2; shift 2
+  run "$X/tree/test/e2e.sh" record record ${1+"$@"}
+  [ "$rc" = 64 ] && printf '%s\n' "$out" | grep -qF -- "$which must be an absolute path"; check "$which that is not absolute ($value), from a folder reached through a link with a space: refused at entry (exit $rc)" $?
+  nc=$(wc -l < "$LOG" | tr -d ' ')
+  [ "$nc" = 0 ] && [ "$before" = "$after" ]; check "$which that is not absolute: nothing was made or removed, and no git command ran ($nc call(s) recorded)" $?
+  finish
+}
+# The folder and the link sit beside this test's scratch folder, with short names: as TMPDIR, the folder
+# must not be too long for tmux's socket, or the run under test would refuse it for that.
+echo "--- a path that is not absolute"
+o="$xn_tmp/o$tok"; k="$xn_tmp/p$tok x"
+if mkdir "$o" && ln -s "$o" "$k"; then
+  xn_cwd=$k
+  notabs TMPDIR . TMPDIR=.
+  notabs TEST_VOLUME ../vol TEST_VOLUME=../vol
+  xn_cwd=$X/cwd
+else check "the test could make a folder and a link with a space to it, to start a run in" 1; fi
+rm -f "$k"; rm -rf "$o"
+
 echo "--- git variables of the caller: none reaches a git command of the run"
 git init -q "$X/victim" && git -C "$X/victim" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m "the victim's own commit" || { echo "cannot make the scratch repository" >&2; rm -rf "$X"; exit 2; }
 snap() { git -C "$X/victim" rev-parse HEAD; git -C "$X/victim" for-each-ref; cat "$X/victim/.git/config" "$X/victim/.git/HEAD"; git -C "$X/victim" worktree list; git -C "$X/victim" status --porcelain; }
 s0=$(snap)
-run "$X/tree/test/e2e.sh" pass real GIT_DIR="$X/victim/.git" GIT_WORK_TREE="$X/victim" GIT_INDEX_FILE="$X/victim/.git/index" GIT_OBJECT_DIRECTORY="$X/victim/.git/objects" GIT_NAMESPACE=xn GIT_SOME_LATER_NAME=1
+run "$X/tree/test/e2e.sh" pass real GIT_DIR="$X/victim/.git" GIT_WORK_TREE="$X/victim" GIT_INDEX_FILE="$X/victim/.git/index" GIT_OBJECT_DIRECTORY="$X/victim/.git/objects" GIT_NAMESPACE=xn GIT_SOME_LATER_NAME=1 GIT_CEILING_DIRECTORIES=/
 ng=$(calls git); nc=$(grep '^git	' "$LOG" | grep -c -v '	GIT=\[\]	')
 [ "$ng" -ge 4 ] && [ "$nc" = 0 ]; check "no git command of the run carries a GIT_* variable of the caller ($nc of $ng do)" $?
 [ "$(snap)" = "$s0" ]; check "the repository those variables name is as it was: HEAD, refs, config, worktrees, status" $?
@@ -228,6 +271,11 @@ run "$X/tree/test/e2e.sh" pass real
 ng=$(calls git); nc=$(grep '^git	' "$LOG" | grep -c -v "^git	$X/cwd	"); nn=$(grep '^git	' "$LOG" | grep -v -E '	sub=(init|clone|hash-object)	' | grep -c -v -E '	-C /')
 [ "$ng" -ge 4 ] && [ "$nc" = 0 ]; check "every git command runs in the folder the run was started in ($nc of $ng do not)" $?
 [ "$ng" -ge 4 ] && [ "$nn" = 0 ]; check "every git command but init, clone and hash-object --stdin names its repository with -C and an absolute path ($nn do not)" $?
+# The areas make more repositories in the scratch folder, some in a chain whose next line runs whether or not
+# the repository was made. A git command there must not find a repository further up instead: the run puts
+# git's ceiling at its scratch folder as soon as that exists, and every later git command has it.
+nq=$(awk -F'\t' '$1 == "mktemp" { m = 1 } m && $1 == "git" && $4 != "ceil=yes" { n++ } END { print n + 0 }' "$LOG")
+[ "$ng" -ge 4 ] && [ "$nq" = 0 ]; check "every git command after the scratch folder is made runs with git's ceiling at that folder ($nq do not)" $?
 finish
 
 # stops <git mode> <what fails> <what the message names> <a sub-command that must not run after it>
@@ -246,10 +294,11 @@ stops failclone "git clone fails" "git clone" commit
 stops elsewhere "the new repository's git folder is outside the run's scratch folder" "is not inside" commit
 
 # The refusal at entry is what protects; this is the second line. A remove whose argument is an expansion
-# without quotes takes whatever that expansion is cut or globbed into, so no rm or rmdir of the run has one:
+# without quotes takes whatever that expansion is cut or globbed into, so no rm, rmdir or git worktree
+# remove of the run has one:
 # in the file under test, and in the area files beside it when it is this tree's own. The reader below
 # splits a line into words as a shell would, as far as that needs: quotes, $'...', $(...) and comments.
-echo "--- the run's removes: no rm or rmdir takes an expansion without quotes"
+echo "--- the run's removes: no rm, rmdir or git worktree remove takes an expansion without quotes"
 xn_files=("$UNDER"); [ "$UNDER" -ef "$SRC/test/e2e.sh" ] && xn_files+=("$SRC"/test/e2e/*.sh)
 cat > "$X/loose.rb" <<'RUBY'
 def words(line)
@@ -290,13 +339,15 @@ def words(line)
 end
 ARGV.each do |f|
   File.read(f, encoding: 'UTF-8').each_line.with_index(1) do |line, ln|
-    cmd = nil; atcmd = true
+    cmd = nil; atcmd = true; prev = nil
     words(line.chomp).each do |w, u|
       if u.nil? then next if w == '<' || w == '>'; cmd = nil; atcmd = true; next end
       if atcmd
         next if w =~ /\A[A-Za-z_][A-Za-z0-9_]*=/ || %w[if then else elif do ! while until env command exec].include?(w)
-        cmd = %w[rm rmdir].include?(w) ? w : nil; atcmd = false; next
+        cmd = %w[rm rmdir].include?(w) ? w : (w == 'git' ? :git : nil); prev = nil; atcmd = false; next
       end
+      # git ... worktree remove <path>: from `remove` on, its arguments are removes too
+      if cmd == :git then cmd = 'git worktree remove' if prev == 'worktree' && w == 'remove'; prev = w; next end
       puts "#{f.sub(%r{\A.*/test/}, 'test/')}:#{ln}: #{cmd} #{w}" if cmd && u && !w.start_with?('-')
     end
   end
@@ -304,7 +355,7 @@ end
 RUBY
 xn_loose=$(ruby "$X/loose.rb" "${xn_files[@]}" 2>&1)
 xn_n=$(printf '%s' "$xn_loose" | grep -c .)
-[ "$xn_n" = 0 ]; check "no rm or rmdir in test/e2e.sh or an area file takes an expansion without quotes ($xn_n do)" $?
+[ "$xn_n" = 0 ]; check "no rm, rmdir or git worktree remove in test/e2e.sh or an area file takes an expansion without quotes ($xn_n do)" $?
 [ "$xn_n" = 0 ] || printf '%s\n' "$xn_loose" | head -8 | sed 's/^/  /'
 
 rm -rf "$X"
