@@ -37,6 +37,10 @@ is refused before anything is made: the guard's folder would go into `PATH` as t
 `down` stop when the `tmux` a command finds is not the guard once it is on `PATH`, as it is when the shell
 that calls the helper exported a function named `tmux`.
 
+A `tmux kill-server` or `tmux kill-session` that a seat types is denied by a permission rule, with or
+without `-S`, `-L` and `-t` ([Safety](safety.md)). `test/live-env.sh down` is how a test server is stopped,
+and `test/live-env.sh run "$d" tmux kill-session -t <name>` ends one session on it.
+
 ## The end-to-end test
 
 `TEST_VOLUME=/Volumes/YourDrive test/e2e.sh` runs the launcher against a throwaway repo with a stand-in
