@@ -1495,7 +1495,10 @@ class TeamConfig
   def volume_mounted?(vol)
     return true if File.symlink?(vol) && !File.realpath(vol).start_with?('/Volumes/')
 
-    IO.popen(['mount'], err: File::NULL, &:read).to_s.include?(" on #{vol} (")
+    # By its full path where it is there: a command run with a short PATH (/usr/bin:/bin, as an e2e case
+    # and some schedulers give) has no /sbin, and the folder TEAM_STATE_DIR names is checked by every
+    # command, so a missing `mount` would read as an unmounted volume.
+    IO.popen([File.executable?('/sbin/mount') ? '/sbin/mount' : 'mount'], err: File::NULL, &:read).to_s.include?(" on #{vol} (")
   rescue SystemCallError
     false
   end
