@@ -43,6 +43,13 @@ MARK=.live-env
 die() { echo "live-env: $*" >&2; exit 1; }
 usage() { sed -n '7,11p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
 
+# The folder this script is in holds the tmux guard, and goes into PATH (guard_on). PATH is a list
+# separated by colons and nothing escapes one, so a colon in that folder's path would split it into two
+# entries, the second one relative: the guard would not be first, and a live test would run without it and
+# without a word. A checkout with such a path is refused here, whatever the command, before anything is made.
+LE_DIR=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P) || die "cannot find the folder this script is in"
+case $LE_DIR in *:*) die "the path of this checkout holds a colon ($LE_DIR), so the tmux guard next to this script could not be first on PATH: run it from a checkout whose path has none" ;; esac
+
 # Print environment $1's folder, resolved once and physically (cd -P: as the kernel and rm see it, so
 # <link>/.. is the parent of where the link leads), or stop with the reason it is not a private one.
 # Only that path is used from here on: its mark, its tmux/ and, in down, rm -rf. Below it nothing may
@@ -83,11 +90,14 @@ own_socket_dir() {
 # here on a tmux call gets through only to a socket inside that folder, whatever TMUX, TMUX_TMPDIR, -L
 # or -S it comes with, and any other call fails with a message that names it. TMUX_GUARD_ROOTS is set, not
 # added to: the folders of a guarded run around this one are not this environment's.
+# Then it checks, as test/e2e.sh does, that the tmux a command finds here is the guard and nothing else.
+# A function named tmux that the caller exported is one thing that is not: this shell (down's kill-server)
+# and every bash script started from here would call it in the guard's place.
 guard_on() {
-  local g
-  g=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/guard
+  local g=$LE_DIR/guard
   [ -f "$g/tmux" ] && [ -x "$g/tmux" ] || die "the tmux guard is missing: $g/tmux"
   export PATH=$g:$PATH TMUX_GUARD_ROOTS=$1
+  [ "$(command -v tmux)" = "$g/tmux" ] || die "tmux here is '$(command -v tmux)', not the guard $g/tmux (a function or an alias named tmux, or a PATH that does not start with the guard's folder): refusing to go on without the guard"
 }
 
 case ${1:-} in
