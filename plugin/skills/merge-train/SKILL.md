@@ -126,6 +126,8 @@ nothing outside its scratch clone. Use it to see what a real run would do.
      - what defines the gate, and the test entry point it starts: the file that lists the checks
        (the contribution guide, `CLAUDE.md` or `AGENTS.md`) and the script they begin with (for
        this launcher: `test/e2e.sh`);
+     - the definitions of the agents a reviewer uses (this plugin's `plugin/agents/`, and a
+       project's `.claude/agents/`): their tool list is a stop;
      - the team's own safety rules (the owner's decision): the prompt every seat shares, with its
        hard rules (`roles/common.md` in the factory), the security role's prompt (`roles/sec.md`),
        and the `review-pr`, `security-triage` and `verify-behavior` skills (the last defines the

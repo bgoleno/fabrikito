@@ -127,6 +127,8 @@ sk_has "$p_tl" 'did every check the base defines still run (a check the PR remov
 # list the PR changed stops the train.
 sk_has "$mt" "the project's security policy and the pages it hands a decision to" && sk_has "$mt" 'what defines the gate, and the test entry point it starts' \
   && ok "merge-train: a change to the security policy or to what defines the gate needs the security review" || bad "merge-train: the security-sensitive list names neither the policy nor the gate's definition"
+sk_has "$mt" "the definitions of the agents a reviewer uses (this plugin's \`plugin/agents/\`, and a project's \`.claude/agents/\`): their tool list is a stop" \
+  && ok "merge-train: a change to the definition of an agent a reviewer uses needs the security review" || bad "merge-train: the security-sensitive list does not name the agents' definitions"
 sk_has "$mt" "The checks are the base's, as step 2 found them at \`B0\`" && sk_has "$mt" "if its list of checks differs from the base's" && sk_has "$mt" 'stop and report the difference. Never run a list the PR made shorter.' \
   && ok "merge-train: the stacked gate runs the base's checks and stops on a gate list the PR changed and the owner did not name" || bad "merge-train: step 6 does not stop on a changed gate list"
 sk_has "$(sk_flat $SRC/plugin/skills/assign/SKILL.md)" "always when it touches a file on \`fabrikito:merge-train\`'s list of security-sensitive changes" \
