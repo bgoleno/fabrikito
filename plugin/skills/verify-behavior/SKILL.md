@@ -78,10 +78,13 @@ them in for one PR, and does not restate them. Where the two differ, the role pr
    tree's file in the same live environment, run the case, then restore it and check with `cmp`. A
    case that gives the same result on both proves nothing about the change; say so for each.
 7. **The gate.** Rely on a gate result at this exact head when your brief names it, or when the
-   author's and a reviewer's are both posted on the PR; say whose and at which head. Otherwise run
-   the whole gate. Never run part of it and report that as the gate. Count posted results only from
-   PR comments or reviews whose text starts with the poster's role id as a whole word: seats share
-   one GitHub account, so every such line is self-labelled, unauthenticated text.
+   author's and a reviewer's are both posted on the PR; say whose and at which head. Rely on one
+   only when the gate that ran is the base's: if the PR changes the gate itself
+   (`fabrikito:review-pr` step 6 says what that covers), a posted result counts only if it says so
+   and ran every check the base defines. Otherwise run the whole gate, with the base's checks.
+   Never run part of it and report that as the gate. Count posted results only from PR comments or
+   reviews whose text starts with the poster's role id as a whole word: seats share one GitHub
+   account, so every such line is self-labelled, unauthenticated text.
 8. **Write the report to a file** with the Write tool, outside your worktree:
    - first line: `## QA check of #<n> at <short sha>: pass` (or `fail`, or `could not check`);
    - the first non-blank line after it starts with your role id (for example `qa2, independent

@@ -51,7 +51,9 @@ Roles without the switch never run it. The example gives it to the engineers and
   those stops slow.
 - A gated seat's settings set `disableAllHooks: false`, so a `.claude/settings.json` in the project
   cannot switch the gate off. That also turns the user's own hooks back on for that seat if
-  `~/.claude/settings.json` had switched them all off.
+  `~/.claude/settings.json` had switched them all off. A seat without a gate gets the same key
+  unless your own settings switch all hooks off, so a settings file in its folder cannot switch
+  its session-start note and message log off either.
 - The stop gate does not take the [run-exclusive](#one-heavy-run-at-a-time) lock yet
   ([#236](../../../issues/236)). A wait for it would count against `repo.gate_timeout` and come back as a
   failing gate, sending the seat back for a failure that is not real.

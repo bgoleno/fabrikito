@@ -121,6 +121,11 @@ nothing outside its scratch clone. Use it to see what a real run would do.
      - merge or push steps (this skill, and the merge rules in a role prompt);
      - credential or secret handling;
      - code that deletes files;
+     - the project's security policy and the pages it hands a decision to (for this launcher:
+       `SECURITY.md` and `docs/safety.md`): a change there changes what counts as a finding;
+     - what defines the gate, and the test entry point it starts: the file that lists the checks
+       (the contribution guide, `CLAUDE.md` or `AGENTS.md`) and the script they begin with (for
+       this launcher: `test/e2e.sh`);
      - the team's own safety rules (the owner's decision): the prompt every seat shares, with its
        hard rules (`roles/common.md` in the factory), the security role's prompt (`roles/sec.md`),
        and the `review-pr`, `security-triage` and `verify-behavior` skills (the last defines the
@@ -207,7 +212,10 @@ nothing outside its scratch clone. Use it to see what a real run would do.
    - `git fetch origin pull/<n>/head`; `git rev-parse FETCH_HEAD` must equal `H`.
    - `git merge --no-ff --no-edit FETCH_HEAD` onto the stack. A conflict stops the train.
    - Run the whole gate on that result, one check after another, and keep each command and its
-     result line.
+     result line. The checks are the base's, as step 2 found them at `B0`. Read the gate's
+     definition again in the merged tree: if its list of checks differs from the base's (a check
+     removed, narrowed, replaced or added) and the owner did not name that change when asking for
+     this train, stop and report the difference. Never run a list the PR made shorter.
    - A failure is classified before anything else. Rerun only for a failure the repository
      documents as a known flake, matched by its exact message, and say so. Any other failure stops
      the train: a green rerun is not evidence.
