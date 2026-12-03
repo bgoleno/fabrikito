@@ -23,6 +23,7 @@
 # default would put worktrees on the wrong disk.
 require 'yaml'
 require 'json'
+require_relative 'platform'
 
 def die(msg)
   warn "team config error: #{msg}"
@@ -767,11 +768,11 @@ class TeamConfig
   # Neither may be, hold or sit inside this team's own state folder (real paths), nor this team's own
   # work: an Edit deny there would stop the seats working. A listed folder that does not exist yet
   # passes the state-folder test below, so this one must also catch a future worktree (qa on #200).
-  # macOS disks are normally case-insensitive and normalization-insensitive, and File.realpath keeps
-  # the path as typed, so paths compare in NFC lower case there (tl and sec on #200); erring this way
-  # refuses more.
+  # macOS disks are normally case-insensitive and normalization-insensitive, as an exFAT or vfat drive is
+  # on Linux, and File.realpath keeps the path as typed, so paths compare in NFC lower case (tl and sec on
+  # #200), on both platforms (Platform.fold, #378); erring this way refuses more.
   def path_overlap?(a, b)
-    fold = RUBY_PLATFORM.include?('darwin') ? ->(x) { x.unicode_normalize(:nfc).downcase } : ->(x) { x }
+    fold = ->(x) { Platform.fold(x) }
     x = fold.call(real_path(a))
     y = fold.call(real_path(b))
     within = ->(i, o) { i == o || i.start_with?(o.end_with?('/') ? o : "#{o}/") }
@@ -789,7 +790,7 @@ class TeamConfig
   # state root is exempt from "sits inside" it: the other teams' folders are there. So is a listed
   # folder that is a team's state folder in a fabrikito checkout's .state (listed_team_state?, #205).
   def own_work_overlap(path, listed: false)
-    fold = RUBY_PLATFORM.include?('darwin') ? ->(x) { x.unicode_normalize(:nfc).downcase } : ->(x) { x }
+    fold = ->(x) { Platform.fold(x) }
     within = ->(i, o) { i == o || i.start_with?(o.end_with?('/') ? o : "#{o}/") }
     r = fold.call(real_path(path))
     root = fold.call(real_path(File.dirname(state_dir)))
@@ -1409,10 +1410,9 @@ class TeamConfig
   end
 
   # --- the `state:` key (#264) ---------------------------------------------------------------------
-  # Paths compare as other_teams' do: real paths, in NFC lower case on macOS (case-insensitive disks).
+  # Paths compare as other_teams' do: real paths, in NFC lower case (Platform.fold: case-insensitive disks).
   def fold_path(path)
-    r = real_path(path)
-    RUBY_PLATFORM.include?('darwin') ? r.unicode_normalize(:nfc).downcase : r
+    Platform.fold(real_path(path))
   end
 
   def path_within?(inner, outer)
@@ -1421,25 +1421,17 @@ class TeamConfig
     i == o || i.start_with?(o.end_with?('/') ? o : "#{o}/")
   end
 
-  # Whether /Volumes/<name> is a mounted volume (the mount table, as fabrikito proves storage.volume),
-  # or a link to the boot volume, which the mount table does not list. A path under an unmounted
-  # /Volumes/<name> would be made on the internal disk by mkdir -p.
-  def volume_mounted?(vol)
-    return true if File.symlink?(vol) && !File.realpath(vol).start_with?('/Volumes/')
-
-    IO.popen(['mount'], err: File::NULL, &:read).to_s.include?(" on #{vol} (")
-  rescue SystemCallError
-    false
-  end
-
   # The refusals for `state:` that need only the key and the other_teams entries: validate runs this
   # before other_teams_listed, which would otherwise refuse the same overlap naming other_teams.
   def validate_state_key
     return unless @c.key?('state')
 
     p = state_key_path
-    if (m = p.match(%r{\A(/Volumes/[^/]+)}))
-      die "state: #{p} is on #{m[1]}, which is not mounted: refusing to make the state folder on another disk" unless volume_mounted?(m[1])
+    # A path under a removable drive's mount point (/Volumes/<name> on macOS; /media/<user>/<name>,
+    # /run/media/<user>/<name> or /mnt/<name> on Linux) that is not mounted would be made on the disk
+    # below it by mkdir -p (#378). Mounted is the mount table, as fabrikito proves storage.volume.
+    if (root = Platform.removable_root(p)) && !Platform.mounted?(root)
+      die "state: #{p} is on #{root}, which is not mounted: refusing to make the state folder on another disk"
     end
     die "state: #{p} is a file, not a folder" if File.exist?(p) && !File.directory?(p)
     die "state: #{p} is or holds the home folder (#{home_utf8}), or is the filesystem root: name a folder for this team's state" if path_within?(home_utf8, p)
@@ -1523,7 +1515,7 @@ class TeamConfig
     pat = "#{pat[0...-3]}/**/*" if pat.end_with?('/**')
     # DOTMATCH: gitignore-style rules match dot folders, and the default note sits under .state/ (tl on #270).
     flags = File::FNM_PATHNAME | File::FNM_EXTGLOB | File::FNM_DOTMATCH
-    flags |= File::FNM_CASEFOLD if RUBY_PLATFORM.include?('darwin') # a miss would only lose the warning
+    flags |= File::FNM_CASEFOLD # paths are folded on both platforms (Platform.fold); a miss would only lose the warning
     File.fnmatch(pat, path, flags)
   end
 
@@ -1601,7 +1593,7 @@ class TeamConfig
     die "repo.path is not a directory: #{repo_path}" unless File.directory?(repo_path)
     validate_state_key
     other_teams_listed
-    die 'storage.volume is required (an absolute path such as /Volumes/MyDrive)' unless storage['volume'].to_s.start_with?('/', '~')
+    die "storage.volume is required (an absolute path such as #{Platform.volume_example})" unless storage['volume'].to_s.start_with?('/', '~')
     die 'storage.root is required and must be relative to the volume' if storage['root'].to_s.empty? || storage['root'].to_s.start_with?('/')
     die 'storage.root must not contain ..' if storage['root'].to_s.split('/').include?('..')
     die "sessions.prefix must match #{PREFIX_RE.source}" unless prefix =~ PREFIX_RE
@@ -1759,6 +1751,8 @@ when 'kickoff' then puts cfg.kickoff(args.fetch(0) { die 'kickoff needs a role i
 when 'settings' then puts JSON.pretty_generate(cfg.settings(args.fetch(0) { die 'settings needs a role id' }))
 when 'permissions_report' then puts cfg.permissions_report
 when 'warnings' then puts cfg.warnings
+# Whether a path is a mount point of this host (#378): the launcher proves storage.volume with it.
+when 'mounted' then exit(Platform.mounted?(args.fetch(0) { die 'mounted needs a path' }) ? 0 : 1)
 when 'matching_rules' then puts cfg.matching_rules(args.fetch(0) { die 'matching_rules needs a role id' }, args.fetch(1) { die 'matching_rules needs a command' })
 else die "unknown command '#{cmd}'"
 end

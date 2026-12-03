@@ -222,19 +222,51 @@ mkdir -p "$NA/key$E/c$E"; nf "$NA/held$E/c$E"
 nsame "state: a folder with a non-ASCII name that holds one" "$NA/key.yaml" "validate: status 0"
 nsame "state: a folder with a non-ASCII name that holds a team's state is refused, naming both" "$NA/held.yaml" "validate: status 1
 state: $NA/held$E holds another team's state folder ($NA/held$E/c$E)"
+# These read a stand-in `mount` in the BSD format, which only macOS asks (#378). On Linux the table is
+# /proc/self/mountinfo, read directly: the platform area checks its parsing, with a name that is not valid UTF-8.
+if [ "$FAB_OS" = macos ]; then
 # state: on a volume is looked up in the mount table. The stand-in prints $NA/mounts: volumes no machine has.
 mkdir -p "$NA/bin"; printf '#!/bin/sh\ncat "%s"\n' "$NA/mounts" > "$NA/bin/mount"; chmod +x "$NA/bin/mount"
-{ printf 'state: "%s"\n' "/Volumes/e2e-V$E/st"; cat "$NT"; } > "$NA/vol.yaml"
-printf '/dev/disk9s1 on /Volumes/e2e-V\303\251 (apfs, local)\n' > "$NA/mounts"
+{ printf 'state: "%s"\n' "/Volumes/e2e-V$E/st"; cat "$NT"; } > "$NA/vol.yaml" # portable-ok: macOS only, the BSD mount table
+printf '/dev/disk9s1 on /Volumes/e2e-V\303\251 (apfs, local)\n' > "$NA/mounts" # portable-ok: macOS only, the BSD mount table
 nsame "state: on a mounted volume with a non-ASCII name" "$NA/vol.yaml" "validate: status 0" PATH="$NA/bin:$PATH"
 # A name that is not valid UTF-8 (tl on #360) is read as under a UTF-8 locale too, so the result is that
 # locale's. In the mount table: a volume listed beside it is still found, and one not listed is still
 # not mounted.
-printf '/dev/disk8s1 on /Volumes/e2e-\377 (apfs, local)\n/dev/disk9s1 on /Volumes/e2e-V\303\251 (apfs, local)\n' > "$NA/mounts"
+printf '/dev/disk8s1 on /Volumes/e2e-\377 (apfs, local)\n/dev/disk9s1 on /Volumes/e2e-V\303\251 (apfs, local)\n' > "$NA/mounts" # portable-ok: macOS only, the BSD mount table
 nsame "state: the volume is found in a mount table that holds a name that is not valid UTF-8" "$NA/vol.yaml" "validate: status 0" PATH="$NA/bin:$PATH"
-printf '/dev/disk8s1 on /Volumes/e2e-\377 (apfs, local)\n' > "$NA/mounts"
+printf '/dev/disk8s1 on /Volumes/e2e-\377 (apfs, local)\n' > "$NA/mounts" # portable-ok: macOS only, the BSD mount table
 nsame "state: a volume missing from a mount table that holds a name that is not valid UTF-8 is not mounted" "$NA/vol.yaml" "validate: status 1
-state: /Volumes/e2e-V$E/st is on /Volumes/e2e-V$E, which is not mounted" PATH="$NA/bin:$PATH"
+state: /Volumes/e2e-V$E/st is on /Volumes/e2e-V$E, which is not mounted" PATH="$NA/bin:$PATH" # portable-ok: macOS only, the BSD mount table
+else
+  skip "state: on a mounted volume with a non-ASCII name (C)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks"
+  skip "state: on a mounted volume with a non-ASCII name (none)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks"
+  skip "state: the volume is found in a mount table that holds a name that is not valid UTF-8 (C)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks"
+  skip "state: the volume is found in a mount table that holds a name that is not valid UTF-8 (none)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks"
+  skip "state: a volume missing from a mount table that holds a name that is not valid UTF-8 is not mounted (C)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks"
+  skip "state: a volume missing from a mount table that holds a name that is not valid UTF-8 is not mounted (none)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks"
+fi
+# Platform.fold with no locale at all (#378), as on a minimal Linux host where LANG is unset: a path the
+# locale tags US-ASCII (a command-line argument), one tagged binary, and one that is not valid UTF-8 (a
+# name listed on a Linux disk) are folded like any other path (NFC, lower case), and none raises. An
+# invalid byte is kept as it is, and the text around it is still folded.
+cat > $T/fold.rb <<'R'
+require ARGV[0]
+want = "/t/\u00e9x".b
+nfd = "/T/E\u0301x".b
+bad_in = "/T/\xFF".b + nfd[2..-1]
+bad_want = "/t/\xFF".b + want[2..-1]
+res = { 'no locale' => Encoding.default_external == Encoding::US_ASCII && ARGV[1].encoding != Encoding::UTF_8 }
+{ 'argument' => [ARGV[1], want], 'us-ascii' => [nfd.dup.force_encoding('US-ASCII'), want], 'binary' => [nfd.dup, want],
+  'invalid' => [bad_in.dup.force_encoding('UTF-8'), bad_want], 'invalid binary' => [bad_in.dup, bad_want] }.each do |k, (i, w)|
+  res[k] = (Platform.fold(i).b == w rescue false)
+end
+puts res.reject { |_, v| v }.keys.join(', ')
+exit(res.values.all? ? 0 : 1)
+R
+out=$(env -i PATH="$PATH" ruby $T/fold.rb $SRC/lib/platform.rb "$(printf '/T/E\314\201x')" 2>&1); rc=$?
+[ $rc = 0 ] && [ -z "$out" ] && ok "Platform.fold with no locale folds a US-ASCII, a binary and an invalid UTF-8 path, and raises for none" \
+  || { bad "Platform.fold with no locale (rc=$rc; failed: $out)"; }
 # In a listing: a folder with such a name that holds a team's state, beside the team's own. APFS and most
 # disks refuse the name, and then there is nothing to list; where a disk takes it, the outcome only has
 # to be the UTF-8 locale's, whatever that is (NSANY: a Ruby error there is compared, not refused).

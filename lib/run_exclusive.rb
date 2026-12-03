@@ -9,7 +9,8 @@
 # lock. Ctrl-C or TERM while waiting exits 130 or 143 without running the command.
 #
 # The lock is a flock on one file per user, outside every team's state folder and checkout:
-# <home>/Library/Application Support/fabrikito/run-exclusive.lock, home from the user database,
+# <lock folder>/run-exclusive.lock under the home folder from the user database (Platform.lock_dir, #378:
+# <home>/Library/Application Support/fabrikito on macOS, <home>/.local/state/fabrikito on Linux),
 # not $HOME, so every seat, team and checkout of this user finds the same file. Not the per-user T/
 # folder: macOS removes files there that have not been used for some days, and a lock whose name is
 # removed while a run holds it no longer makes the next run wait (tl on #214). FABRIKITO_RUN_LOCK names
@@ -21,7 +22,8 @@
 # and writes the old holder record and variable, so that a checkout that still has the old names
 # excludes this one, and the other way round, and nests with it. It takes the old lock through the old
 # lock's own queue, after the new one, so no run of either version is passed there. Remove the
-# fallback, and the old folder with it, after that release (docs/gate.md).
+# fallback, and the old folder with it, after that release (docs/gate.md). The old folder is macOS's only
+# (Platform.legacy_lock_dir): no Linux host ever had a lock there (#378).
 #
 # Waiting runs get the lock in the order they arrived (#283). Each takes a ticket, a file named by its
 # arrival time in <lock>.queue/, flocked for as long as the run waits; only the earliest live ticket
@@ -31,6 +33,8 @@
 # System ruby 2.6: no gems, no endless methods.
 require "json"
 require "etc"
+require "fileutils"
+require_relative "platform"
 
 LOCK_POLL = 2       # seconds between tries while the lock is busy
 TICKET_STALE = 10   # seconds: a waiting run touches its ticket every poll; one untouched this long is not waiting (#283)
@@ -61,15 +65,16 @@ lock = ENV[lock_var].to_s
 # A relative path would name a different lock in each caller's folder (tl on #240).
 die("#{lock_var} must be an absolute path, not #{lock}", 64) unless lock.empty? || lock.start_with?("/")
 legacy = nil
-if lock.empty?
+default_lock = lock.empty?
+if default_lock
   home = (Etc.getpwuid(Process.uid).dir rescue nil).to_s
   die("cannot find this user's home folder in the user database, so there is no place for the lock") if home.empty?
-  support = File.join(home, "Library", "Application Support")
-  lock = File.join(support, "fabrikito", "run-exclusive.lock")
+  lock = File.join(Platform.lock_dir(home), "run-exclusive.lock")
   # Its normal path, like the new lock's below and like an older checkout's own name for it: the nesting
   # check compares the two as strings, and a home folder given with a "." or a doubled slash inside
   # would otherwise make an old-name run inside this one wait for its parent for good (tl on #361).
-  legacy = utf8(File.expand_path(File.join(support, "software-factory", "run-exclusive.lock")))
+  old = Platform.legacy_lock_dir(home)
+  legacy = utf8(File.expand_path(File.join(old, "run-exclusive.lock"))) if old
 end
 lock = utf8(File.expand_path(lock))
 holder = "#{lock}.holder"
@@ -132,7 +137,16 @@ end
 
 # The folder is made owner-only. Neither it nor the lock may be a link, or anything but a folder and a
 # regular file with one name: the lock would then be taken on some other file (#194's checks).
-def lock_dir!(dir)
+# parents: the folders on the way to it are made too, owner-only, for the default lock only (#378): a
+# Linux home has no .local/state until something makes it. A lock named by the variable is not: a
+# mistyped folder there would make a lock that no other run finds.
+# Each folder is made with an explicit mode, which a umask can only narrow (Ubuntu's 0002 included).
+def lock_dir!(dir, parents = false)
+  begin
+    FileUtils.mkdir_p(File.dirname(dir), mode: 0o700) if parents
+  rescue SystemCallError => e
+    die("cannot make #{File.dirname(dir)}: #{e.message}")
+  end
   begin
     Dir.mkdir(dir, 0o700)
   rescue Errno::EEXIST
@@ -143,7 +157,7 @@ def lock_dir!(dir)
   st = File.lstat(dir)
   die("#{dir} is a symlink or not a folder, and the lock is never taken through one: remove that exact path") if st.symlink? || !st.directory?
 end
-lock_dir!(File.dirname(lock))
+lock_dir!(File.dirname(lock), default_lock)
 
 def unsafe?(path)
   st = File.lstat(path)
@@ -393,7 +407,7 @@ write_record.call(holder)
 # run of this version gets past it, and that includes a run stopped here (Ctrl-Z), which a waiter
 # elsewhere in a queue would not hold up (docs/gate.md).
 if legacy
-  lock_dir!(File.dirname(legacy))
+  lock_dir!(File.dirname(legacy), true)
   legacy_f, legacy_waited = wait_for(legacy, legacy_holder, started, true)
   waited ||= legacy_waited
   write_record.call(legacy_holder)

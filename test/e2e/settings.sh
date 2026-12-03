@@ -20,7 +20,7 @@ allow=Bash(npm test) | Bash(make *)
 disable=disable'
 [ "$(perms $T/state/settings/em.json)" = "$want_em" ] && ok "em.json: the team rules only" || { bad "em.json rules"; perms $T/state/settings/em.json; }
 [ "$(perms $T/state/settings/w1.json)" = "$want_w1" ] && ok "w1.json: team + role merged, duplicate dropped, team ask shadowed by the role deny dropped, bypass disabled for a non-bypass mode" || { bad "w1.json rules"; perms $T/state/settings/w1.json; }
-[ "$(stat -f %Lp $T/state/settings/em.json)" = 444 ] && ok "settings file is read-only (0444)" || bad "settings file mode $(stat -f %Lp $T/state/settings/em.json)"
+[ "$(fs_mode $T/state/settings/em.json)" = 444 ] && ok "settings file is read-only (0444)" || bad "settings file mode $(fs_mode $T/state/settings/em.json)"
 # Edit denies the launcher adds for files that change a seat's next start or its live rules. Paths
 # are real paths: $T runs through a link that test/e2e.sh makes, so its real path $RT always differs (#249).
 RT=$(cd $T && pwd -P); RSRC=$(cd $SRC && pwd -P); RW1=$(cd $VOL/$ROOT/team-w1 && pwd -P); RHC=$(cd ~/.claude && pwd -P); RH=$(cd ~ && pwd -P)
@@ -127,7 +127,7 @@ tk_caught 'env TMUX_TMPDIR=/tmp/x tmux -L y kill-session -t z' 'env * tmux * kil
 for c in 'grep -rn "tmux kill-server" docs test' 'git log --grep "tmux kill-session"' 'git commit -m "docs: tmux kill-server is denied for a seat"' \
   '# tmux kill-server' 'echo "tmux kill-session -t a"' 'tmux ls' 'tmux has-session -t =tt-em' 'env -u TMUX tmux -L y ls' \
   'test/live-env.sh down /tmp/sf-live.abc' 'test/live-env.sh run /tmp/sf-live.abc tmux kill-session -t =lt-em' './fabrikito -c /tmp/t.yaml down --yes' \
-  'env -u TMUX TEST_VOLUME=/Volumes/x test/e2e.sh'; do
+  'env -u TMUX TEST_VOLUME=/Volumes/x test/e2e.sh'; do # portable-ok: a command line as text, matched against the rules
   [ -z "$(tk "$c")" ] && ok "not caught by a tmux kill deny: $c" || { bad "caught by a rule: $c"; tk "$c"; }
 done
 # A team's own ask or allow on one of these patterns would do nothing under the deny, so it is refused,
@@ -433,7 +433,7 @@ uchk=$(TEAM_STATE_DIR=$T/uroot/u $S -c $T/sec.yaml check 2>&1); rc=$?; chmod 700
 # is started; its session and worktree are removed afterwards.
 sed 's/^  prefix: tt$/  prefix: ts/' $T/sec.yaml > $T/sec2.yaml
 (umask 022; TEAM_STATE_DIR=$T/secstate $S -c $T/sec2.yaml up --no-view sec >/dev/null 2>&1)
-[ -d $T/secstate/triage ] && [ "$(stat -f %Lp $T/secstate/triage)" = 700 ] && ok "up makes the triage folder (mode 700) for a team with a sec role" || { bad "up: triage folder"; ls -la $T/secstate; }
+[ -d $T/secstate/triage ] && [ "$(fs_mode $T/secstate/triage)" = 700 ] && ok "up makes the triage folder (mode 700) for a team with a sec role" || { bad "up: triage folder"; ls -la $T/secstate; }
 # State files are created for the owner only, whatever the umask (022 for the up above and the say here):
 # the state folder, the notes folder and every generated folder are 700, and the message log, which the
 # first say makes, is 600. The say is one that is refused (an empty message), so no seat is typed into.
@@ -441,7 +441,7 @@ sed 's/^  prefix: tt$/  prefix: ts/' $T/sec.yaml > $T/sec2.yaml
 # loose_state <state folder>: each of those paths that has a group or other permission bit, or is missing.
 loose_state() { local p m a
   for p in "$1" "$1/notes" $(for a in $(TEAM_STATE_DIR=$1 ruby $SRC/lib/team_config.rb $T/sec2.yaml get state.generated_dirs); do echo "$1/$a"; done) "$1/messages.log"; do
-    m=$(stat -f %Lp "$p" 2>/dev/null); case $m in [0-7]00) ;; *) printf ' %s:%s' "${p#$1}" "${m:-missing}" ;; esac
+    m=$(fs_mode "$p"); case $m in [0-7]00) ;; *) printf ' %s:%s' "${p#$1}" "${m:-missing}" ;; esac
   done; }
 loose=$(loose_state $T/secstate)
 [ -d $T/secstate/settings ] && [ -z "$loose" ] && ok "up and say under umask 022 make the state folder, notes, the generated folders and messages.log with no group or other permission" || bad "state paths open to group or other (path:mode):$loose"
@@ -450,7 +450,7 @@ loose=$(loose_state $T/secstate)
 chmod 755 $T/secstate/triage; echo record > $T/secstate/triage/pr-1.md
 chmod 755 $T/secstate $T/secstate/notes $T/secstate/settings; chmod 644 $T/secstate/messages.log; cp $T/secstate/messages.log $T/secstate-log.want
 TEAM_STATE_DIR=$T/secstate $S -c $T/sec2.yaml up --no-view sec >/dev/null 2>&1
-[ "$(stat -f %Lp $T/secstate/triage)" = 700 ] && [ "$(cat $T/secstate/triage/pr-1.md 2>/dev/null)" = record ] \
+[ "$(fs_mode $T/secstate/triage)" = 700 ] && [ "$(cat $T/secstate/triage/pr-1.md 2>/dev/null)" = record ] \
   && ok "up gives an existing triage folder mode 700 and leaves its records" || { bad "up: existing triage folder"; ls -la $T/secstate/triage; }
 loose=$(loose_state $T/secstate)
 [ -z "$loose" ] && cmp -s $T/secstate/messages.log $T/secstate-log.want && ok "up takes group and other permission off a state folder, its folders and a message log that were there already, and leaves the log's lines" || bad "existing state paths left open to group or other (path:mode):$loose"
@@ -462,7 +462,7 @@ loose=$(loose_state $T/secstate)
 # contents must come out unchanged. A folder that was not there (gate, which a gated seat's hook
 # makes) is linked all the same, and the link is removed afterwards.
 # snap <dir>: each entry's path, mode, size and mtime, then each file's checksum.
-snap() { (cd "$1" && find . -exec stat -f '%N %Lp %z %m' {} + | sort && find . -type f -exec shasum {} + | sort); }
+snap() { (cd "$1" && find . -exec perl -e 'for (@ARGV) { my @s = lstat; printf "%s %o %d %d\n", $_, $s[2] & 0777, $s[7], $s[9] }' {} + | sort && find . -type f -exec perl -MDigest::SHA -e 'print Digest::SHA->new(256)->addfile($_)->hexdigest, "  $_\n" for @ARGV' {} + | sort); }
 tmux kill-session -t '=ts-sec' 2>/dev/null
 cpd=$(cd $T/secstate && ls -d bin/claude-*/ 2>/dev/null | head -1); cpd=${cpd%/}
 [ -n "$cpd" ] || bad "no claude copy folder under $T/secstate/bin to test"
@@ -509,7 +509,7 @@ echo "$chk" | grep -qF "make check (timeout 120s; a seat may stop after 2 failed
 # Each start rewrites the file: a stale or edited one is replaced, not reused.
 chmod u+w $T/state/settings/em.json && echo '{"permissions":{}}' > $T/state/settings/em.json && chmod 444 $T/state/settings/em.json
 $S -c $T/team.yaml down --yes em >/dev/null; TEAM_VIEW=0 $S -c $T/team.yaml up --no-view em >/dev/null 2>&1
-[ "$(perms $T/state/settings/em.json)" = "$want_em" ] && [ "$(stat -f %Lp $T/state/settings/em.json)" = 444 ] && ok "up rewrites a stale settings file" || { bad "up rewrites settings"; perms $T/state/settings/em.json; }
+[ "$(perms $T/state/settings/em.json)" = "$want_em" ] && [ "$(fs_mode $T/state/settings/em.json)" = 444 ] && ok "up rewrites a stale settings file" || { bad "up rewrites settings"; perms $T/state/settings/em.json; }
 [ "$(cat $T/state/notes/em.md 2>&1)" = "Task: survive a restart" ] && ok "a seat's progress note survives down and up" || { bad "progress note after down/up"; ls -la $T/state/notes 2>&1; }
 echo "--- state: key (#264)"
 # The team file names the state folder: check, up, say and the prompts agree, with no link and no
@@ -540,7 +540,36 @@ reject "state: the filesystem root" "state: / is or holds the home folder" "" "s
 reject "state: the home folder" "state: $HOME is or holds the home folder" "" "state: \"~\""
 reject "state: a folder holding the home folder" "state: $(dirname $HOME) is or holds the home folder" "" "state: $(dirname $HOME)"
 reject "state: a file" "state: $T/ksfile is a file, not a folder" "" "state: $T/ksfile"
-reject "state: a volume that is not mounted" "state: /Volumes/NoSuchVolume-e2e/st is on /Volumes/NoSuchVolume-e2e, which is not mounted" "" "state: /Volumes/NoSuchVolume-e2e/st"
+# A removable volume's mount point that is not mounted (#378, Platform.removable_root): /Volumes/<name> on
+# macOS, /mnt/<name> on Linux. Then one that is, on platforms where the test volume is under such a folder.
+[ "$FAB_OS" = macos ] && nv=/Volumes/NoSuchVolume-e2e || nv=/mnt/NoSuchVolume-e2e # portable-ok: each platform's own removable root
+reject "state: a volume that is not mounted" "state: $nv/st is on $nv, which is not mounted" "" "state: $nv/st"
+if vr=$(ruby $SRC/lib/platform.rb removable-root "$VOL"); then
+  accept "state: on the test volume ($vr), a mounted removable volume" "" "state: $VOL/e2e-ks-$$"
+  rmdir "$VOL/e2e-ks-$$" 2>/dev/null
+else
+  skip "accepts state: on the test volume, a mounted removable volume" "the test volume $VOL is not under a removable root"
+fi
+# Two paths that differ only in case are one folder on a case-insensitive drive (APFS by default, exFAT or vfat
+# on Linux), so state: and other_teams compare them folded on both platforms (#378): the overlap is refused.
+mk "" "state: $T/far/KSX/sub
+other_teams: [{ state: $T/far/ksx }]"; ko=$($S -c $T/v.yaml check 2>&1); rc=$?
+[ $rc != 0 ] && echo "$ko" | grep -qF "state: $T/far/KSX/sub is, holds or sits inside the state folder of another team (other_teams: $T/far/ksx)" \
+  && ok "rejects state: inside another team's listed state folder whose name differs only in case" || { bad "rejects state: inside a listed state, differing in case (rc=$rc)"; echo "$ko" | tail -2; }
+mkdir -p $T/ksc; mk "" "other_teams: [{ state: $T/KSC }]"; ko=$(TEAM_STATE_DIR=$T/ksc $S -c $T/v.yaml check 2>&1); rc=$?
+[ $rc != 0 ] && echo "$ko" | grep -qF "other_teams: $T/KSC is this team's own state folder, holds it or sits inside it" \
+  && ok "rejects an other_teams entry that is this team's own state folder spelt in another case" || { bad "rejects other_teams: own state in another case (rc=$rc)"; echo "$ko" | tail -2; }
+# storage.volume's example names a mount point of this platform (#378).
+[ "$FAB_OS" = macos ] && vx="such as /Volumes/MyDrive" || vx="such as /mnt/data" # portable-ok: each platform's own example
+mk; sed 's|volume: [^,]*,|volume: "",|' $T/v.yaml > $T/novol.yaml
+ko=$(nos ruby $SRC/lib/team_config.rb $T/novol.yaml validate 2>&1); rc=$?
+[ $rc = 1 ] && echo "$ko" | grep -qF "storage.volume is required (an absolute path $vx)" \
+  && ok "storage.volume missing: the message's example is a mount point of this platform" || { bad "storage.volume example (rc=$rc)"; echo "$ko"; }
+# cfg mounted <path> (#378): the launcher's question, through Platform.mounted?. The test volume is mounted;
+# a folder inside it, and a path that is not there, are not mount points.
+nos $TC mounted "$VOL"; r1=$?; nos $TC mounted "$T"; r2=$?; nos $TC mounted "$T/no-such-folder"; r3=$?; out=$(nos $TC mounted 2>&1); r4=$?
+[ $r1 = 0 ] && [ $r2 = 1 ] && [ $r3 = 1 ] && [ $r4 = 1 ] && echo "$out" | grep -qF "mounted needs a path" \
+  && ok "team_config mounted: 0 for the test volume, 1 for a folder and a missing path, and an error with no path" || { bad "team_config mounted (rc $r1 $r2 $r3 $r4)"; echo "$out"; }
 reject "state: inside the repository" "state: $T/repo/st is, holds or sits inside this team's repository (repo.path)" "" "state: $T/repo/st"
 reject "state: inside the repository by a link" "state: $T/kslink/st is, holds or sits inside this team's repository (repo.path)" "" "state: $T/kslink/st"
 reject "state: a seat's working directory itself" "state: $T/proj is, holds or sits inside seat em's working directory" "" "state: $T/proj"
