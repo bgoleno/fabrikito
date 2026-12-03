@@ -16,12 +16,12 @@
 # another file instead (the e2e uses its own).
 #
 # The old names (#273): before the rename the folder was software-factory/ and the variables
-# FACTORY_RUN_LOCK and FACTORY_RUN_EXCLUSIVE_HELD. For one release the old variables are still read
+# FACTORY_RUN_LOCK and FACTORY_RUN_EXCLUSIVE_HELD. In 0.4.0 the old variables are still read
 # (the new one wins when both are set), and a run on the default lock also holds the old default lock
 # and writes the old holder record and variable, so that a checkout that still has the old names
 # excludes this one, and the other way round, and nests with it. It takes the old lock through the old
 # lock's own queue, after the new one, so no run of either version is passed there. Remove the
-# fallback, and the old folder with it, after that release (docs/gate.md).
+# fallback, and the old folder with it, in the release after 0.4.0 (docs/gate.md).
 #
 # Waiting runs get the lock in the order they arrived (#283). Each takes a ticket, a file named by its
 # arrival time in <lock>.queue/, flocked for as long as the run waits; only the earliest live ticket
@@ -379,12 +379,12 @@ end
 at_exit { recorded.each { |h| File.unlink(h) rescue nil } }
 write_record.call(holder)
 
-# For one release (#273) a run on the default lock also holds the old default lock, taken after the
-# new one, so that a checkout with the old names, which knows only the old file, waits for this run and
-# this run waits for it. The old file has a queue of its own, the older checkout's (#283), and this run
-# takes a place in it like any run of that checkout: it passes none of them, and those that come later
-# wait behind it. Its place dates from now, not from its arrival: runs of an older checkout that came
-# in while it waited for the new lock go first.
+# In 0.4.0 (#273; the release after 0.4.0 is to remove it) a run on the default lock also holds the old
+# default lock, taken after the new one, so that a checkout with the old names, which knows only the old
+# file, waits for this run and this run waits for it. The old file has a queue of its own, the older
+# checkout's (#283), and this run takes a place in it like any run of that checkout: it passes none of
+# them, and those that come later wait behind it. Its place dates from now, not from its arrival: runs
+# of an older checkout that came in while it waited for the new lock go first.
 # The place in the old queue is taken only once the new lock is held, never before (tl on #273). A run
 # with a place in the old queue while it still waited for the new lock could stand there ahead of the
 # run that holds the new lock: each would wait for the other for good, with every run on the host

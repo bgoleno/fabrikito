@@ -1366,7 +1366,7 @@ seat_unlock() { exec 9>&-; }
 #                 only the label.
 #   <state>/say-refusals.log   time, sender, receiver and class of each refusal, with no text and no
 #                 hash: one write per line, appended
-SAY_RESEND_WINDOW=${FABRIKITO_SAY_RESEND_WINDOW:-${FACTORY_SAY_RESEND_WINDOW:-300}}   # seconds a refused text stays refused while the box still holds text (FACTORY_SAY_*, the old names, are read for one release: #273)
+SAY_RESEND_WINDOW=${FABRIKITO_SAY_RESEND_WINDOW:-${FACTORY_SAY_RESEND_WINDOW:-300}}   # seconds a refused text stays refused while the box still holds text (FACTORY_SAY_*, the old names, are read in 0.4.0 only: #273)
 SAY_NOTICE_COUNT=${FABRIKITO_SAY_NOTICE_COUNT:-${FACTORY_SAY_NOTICE_COUNT:-3}}   # refusals to one seat before status shows a notice
 SAY_SEEN_MAX=8                                         # refused texts remembered per seat
 # A value that is not a whole number would make every comparison below fail quietly and turn the feature
