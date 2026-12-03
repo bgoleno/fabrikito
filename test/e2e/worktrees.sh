@@ -107,4 +107,21 @@ git -C $T/repo config status.showUntrackedFiles no; mig=$($S -c $T/team.yaml mig
 [ -f $UW/new.txt ] && echo "$mig" | grep -qF "untr/team-w1 has uncommitted or untracked files" &&
   ok "migrate keeps a worktree with a new file even with status.showUntrackedFiles=no in git's config" || { bad "migrate with a new file under status.showUntrackedFiles=no"; echo "$mig" | head -4; }
 git -C $T/repo worktree remove --force "$UW" 2>/dev/null
+# The same for migrate (tl and sec2, reviews at 7266d2f): under a UTF-8 locale, a process in a folder with é
+# in its name elsewhere must not cost migrate its answer about a worktree with an ASCII path: busy, it is
+# kept and the holder named by its pid; idle, it is moved.
+AW=$T/asc/team-w1; git -C $T/repo worktree add -q --detach "$AW" origin/main
+AF="$T/caf"$'\xc3\xa9'; mkdir -p "$AF"; (cd "$AF" && exec sleep 600) & bp=$!
+(cd "$AW" && exec sleep 600) & seatpid=$!
+sleep 1
+raw=$(LC_ALL=C.UTF-8 lsof -w -d cwd -F n 2>/dev/null | grep -cxF "n$(cd "$AF" && pwd -P)")
+mig=$(LC_ALL=C.UTF-8 $S -c $T/team.yaml migrate w1 2>&1)
+[ "$raw" -ge 1 ] && [ -d "$AW" ] && echo "$mig" | grep -E "REFUSE w1: .*/asc/team-w1 is the working folder of a running process" | grep -qE "\(pid ([0-9]+ )*$seatpid( [0-9]+)*\)" && ! echo "$mig" | grep -F "REFUSE w1:" | grep -qE "[( ]$bp[ )]" &&
+  ok "migrate under a UTF-8 locale keeps a busy ASCII worktree, naming its holder's pid, while another process works in a folder with é in its name" || { bad "migrate with a busy ASCII worktree and a process in a non-ASCII folder elsewhere (holder $seatpid, bystander $bp, raw lines $raw)"; echo "$mig" | head -4; }
+kill $seatpid 2>/dev/null; wait $seatpid 2>/dev/null
+mig=$(LC_ALL=C.UTF-8 $S -c $T/team.yaml migrate w1 2>&1)
+[ "$raw" -ge 1 ] && [ ! -e "$AW" ] && echo "$mig" | grep -qE "moved  w1: removed .*/asc/team-w1;" &&
+  ok "migrate under a UTF-8 locale moves an idle ASCII worktree while another process works in a folder with é in its name" || { bad "migrate with an idle ASCII worktree and a process in a non-ASCII folder elsewhere (raw lines $raw)"; echo "$mig" | head -4; }
+kill $bp 2>/dev/null; wait $bp 2>/dev/null
+git -C $T/repo worktree remove --force "$AW" 2>/dev/null; rmdir "$AF" 2>/dev/null
 e2e_end=worktrees # the last line: test/e2e.sh checks that the file ran to here

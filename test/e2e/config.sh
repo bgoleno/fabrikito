@@ -410,4 +410,21 @@ kill $hp 2>/dev/null; wait $hp 2>/dev/null
 nx=$(TEAM_STATE_DIR=$T/state-e $S -c $T/v-e.yaml up --no-view w20 2>&1); rc=$?
 [ $rc -eq 0 ] && tmux has-session -t '=tv-w20' 2>/dev/null && ok "up starts the seat in a worktree whose path has non-ASCII characters once no process works there" || { bad "up in a free non-ASCII worktree path (rc=$rc)"; echo "$nx" | tail -4; }
 TEAM_STATE_DIR=$T/state-e $S -c $T/v-e.yaml down --yes w20 >/dev/null 2>&1; git -C $T/repo worktree remove --force "$EW" 2>/dev/null; rmdir "$VOL/$EROOT" 2>/dev/null
+# A process in a folder with é in its name, outside the worktree (tl and sec2, reviews at 7266d2f): under a
+# UTF-8 locale lsof prints é as it is, and that line of another process must not stop up matching an ASCII
+# worktree path: the holder in the worktree is still found by its pid, the bystander is not named, and the
+# seat starts once the holder is gone. The precondition checks that lsof does print that folder raw.
+AF="$T/caf"$'\xc3\xa9'; mkdir -p "$AF"; rr_wt w20
+(cd "$AF" && exec sleep 300) & bp=$!
+(cd "$VOL/$ROOT/team-w20" && exec sleep 300) & hp=$!
+sleep 1
+raw=$(LC_ALL=C.UTF-8 lsof -w -d cwd -F n 2>/dev/null | grep -cxF "n$(cd "$AF" && pwd -P)")
+nx=$(LC_ALL=C.UTF-8 TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml up --no-view w20 2>&1); rc=$?
+[ "$raw" -ge 1 ] && [ $rc -ne 0 ] && echo "$nx" | grep -F "REFUSE w20: $rw20 is the working folder of a running process" | grep -qE "\(pid ([0-9]+ )*$hp( [0-9]+)*\)" && ! echo "$nx" | grep -F "REFUSE w20:" | grep -qE "[( ]$bp[ )]" && no_seat w20 \
+  && ok "up under a UTF-8 locale finds the process at work in an ASCII worktree by its pid while another process works in a folder with é in its name, and starts no seat" || { bad "up in a busy ASCII worktree with a process in a non-ASCII folder elsewhere (rc=$rc, holder $hp, bystander $bp, raw lines $raw)"; echo "$nx" | tail -4; }
+kill $hp 2>/dev/null; wait $hp 2>/dev/null
+nx=$(LC_ALL=C.UTF-8 TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml up --no-view w20 2>&1); rc=$?
+[ "$raw" -ge 1 ] && [ $rc -eq 0 ] && tmux has-session -t '=tv-w20' 2>/dev/null && ! echo "$nx" | grep -qF "Error" \
+  && ok "up under a UTF-8 locale starts the seat in a free ASCII worktree while another process works in a folder with é in its name" || { bad "up in a free ASCII worktree with a process in a non-ASCII folder elsewhere (rc=$rc, raw lines $raw)"; echo "$nx" | tail -4; }
+kill $bp 2>/dev/null; wait $bp 2>/dev/null; rr_end w20; rmdir "$AF" 2>/dev/null
 e2e_end=config # the last line: test/e2e.sh checks that the file ran to here

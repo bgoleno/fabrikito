@@ -2214,7 +2214,10 @@ cwd_filter() {
       next Regexp.escape(c.b) if c.ascii_only?
       "(?:" + Regexp.escape(c.b) + "|" + c.bytes.map { |b| format("\\\\x(?i:%02x)", b) }.join + ")"
     end.join
-    re = Regexp.new("\\An" + pat + "(?:/|\\z)".b, Regexp::FIXEDENCODING)
+    # Built as bytes whole: the literals here are in the locale encoding, so a path of ASCII only would
+    # otherwise give a UTF-8 regexp under a UTF-8 locale, and matching it against a binary line that holds
+    # the raw non-ASCII working folder of another process would raise.
+    re = Regexp.new(("\\An" + pat + "(?:/|\\z)").b, Regexp::FIXEDENCODING)
     pids = []; pid = nil
     STDIN.binmode.each_line do |l|
       l = l.chomp
