@@ -200,10 +200,12 @@ mk "args: [--plugin-dir, $T/other-plugin, --plugin-dir=rel/plug.zip]"
 pdeny=$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/v.yaml settings em | ruby -rjson -e 'puts JSON.parse(STDIN.read)["permissions"]["deny"]')
 echo "$pdeny" | grep -qxF "Edit(/$RT/other-plugin/**)" && echo "$pdeny" | grep -qxF "Edit(/$RT/proj/rel/plug.zip)" && ok "a team's own --plugin-dir (folder, or .zip relative to the seat) is Edit-protected" || { bad "own plugin dir deny"; echo "$pdeny" | grep -i plug; }
 # An install with no plugin/ folder: refused at load time while the plugin is on, fine when off.
-mkdir -p $T/inst/lib && cp $SRC/lib/team_config.rb $T/inst/lib/
-mk; out=$(TEAM_STATE_DIR=$T/state ruby $T/inst/lib/team_config.rb $T/v.yaml validate 2>&1); rc=$?
+# Its own folder, not $T/inst (#376): live.sh links $SRC/lib at $T/inst/lib, and a real folder already
+# there would take the link inside it, leaving live's copied fabrikito without lib/platform.sh.
+mkdir -p $T/noplug/lib && cp $SRC/lib/team_config.rb $T/noplug/lib/
+mk; out=$(TEAM_STATE_DIR=$T/state ruby $T/noplug/lib/team_config.rb $T/v.yaml validate 2>&1); rc=$?
 [ $rc != 0 ] && echo "$out" | grep -qF "plugin.json is missing" && ok "rejects plugin on with no plugin manifest in the install" || { bad "missing plugin manifest (rc=$rc)"; echo "$out"; }
-mk "plugin: false"; TEAM_STATE_DIR=$T/state ruby $T/inst/lib/team_config.rb $T/v.yaml validate >/dev/null 2>&1 && ok "accepts plugin: false with no plugin manifest in the install" || bad "plugin: false with no manifest"
+mk "plugin: false"; TEAM_STATE_DIR=$T/state ruby $T/noplug/lib/team_config.rb $T/v.yaml validate >/dev/null 2>&1 && ok "accepts plugin: false with no plugin manifest in the install" || bad "plugin: false with no manifest"
 # repo.docs_repos (#226): documentation repositories a writer may also change. Validated like repo.github,
 # shown by check, and rendered as the one-line @@DOCS_REPOS@@ in every seat's prompt (the writer's uses it).
 dwmk() { mk "" "prompts: { common: $SRC/roles/common.md }"; echo "  dw: { title: Technical Writer, workdir: { type: worktree }, prompt: $SRC/roles/writer.md }" >> $T/v.yaml; }

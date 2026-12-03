@@ -162,7 +162,7 @@ on_exit() {
   [ -n "${LIVE_D:-}" ] && $SRC/test/live-env.sh down "$LIVE_D" 2>/dev/null
   for w in "$VOL/$ROOT"/*; do [ -d "$w" ] && git -C $T/repo worktree remove --force "$w" 2>/dev/null; done
   [ -n "${TD:-}" ] && rm -rf "$TD"; rmdir "$VOL/$ROOT" 2>/dev/null; rm -rf "$T_TOP"
-  echo "ABORTED before the end (exit $rc): pass=${pass:-0} fail=${fail:-0}" >&2
+  echo "ABORTED before the end (exit $rc): pass=${pass:-0} fail=${fail:-0} skip=${skipn:-0}" >&2
   [ "$rc" -eq 0 ] && rc=1; exit "$rc"
 }
 trap on_exit EXIT
@@ -176,11 +176,15 @@ trap 'trap "" TERM INT; exit 143' TERM INT
 # ok or bad call (BASH_SOURCE and BASH_LINENO, one level up). It is not kept: the check after the last
 # assertion would miss an empty one anyway, as $(...) drops the empty line uniq -d prints.
 # ok and bad still return 0, so "cond && ok x || bad x" never runs both.
-pass=0; fail=0; e2e_names=
+pass=0; fail=0; skipn=0; e2e_names=
 e2e_blank(){ case $1 in *[![:space:]]*) return 1 ;; esac
   echo "FAIL an assertion at ${BASH_SOURCE[2]#"$SRC"/}:${BASH_LINENO[1]} has an empty name: give it one"; fail=$((fail+1)); }
 ok(){ echo "PASS $1"; pass=$((pass+1)); e2e_blank "$1" || e2e_names="$e2e_names$1"$'\n'; }
 bad(){ echo "FAIL $1"; fail=$((fail+1)); e2e_blank "$1" || e2e_names="$e2e_names$1"$'\n'; }
+# A case that does not run on this platform (#376): skip <name> "<platform> only: <why>". It prints its
+# reason and is counted, so a run whose cases were all skipped cannot read as a pass. Its name is kept
+# with the others, so it too may be printed only once.
+skip(){ echo "skip: $1 ($2)"; skipn=$((skipn+1)); e2e_blank "$1" || e2e_names="$e2e_names$1"$'\n'; }
 # The area files (#70) are sourced in the order of AREAS, in this shell, so they share the setup above,
 # the count and the exit trap. Each holds a run of sections and relies on the state the areas before it
 # leave. A file not listed here would never run, and sourcing a file with a syntax error runs part of it
@@ -190,7 +194,7 @@ bad(){ echo "FAIL $1"; fail=$((fail+1)); e2e_blank "$1" || e2e_names="$e2e_names
 # return, continue or break ends the file (continue and break also act on the loop that sources it).
 # So each file's last line is e2e_end=<its name>, checked after it is sourced, and the list of files
 # that got there is checked after the loop, which catches the continue and break that skip the check.
-AREAS="launch settings say say-sender guard worktrees tmpdir view delivery boxtext config skills warnings gate hooks claude-copy prompts audit exclusive live"
+AREAS="platform launch settings say say-sender guard worktrees tmpdir view delivery boxtext config skills warnings gate hooks claude-copy prompts audit exclusive live"
 E2E_DIR=$SRC/test/e2e
 for e2e_f in "$E2E_DIR"/*.sh; do e2e_a=${e2e_f##*/}; e2e_a=${e2e_a%.sh}; [ "$e2e_a" = lib ] && continue
   case " $AREAS " in *" $e2e_a "*) ;; *) echo "test/e2e/$e2e_a.sh is not in AREAS in test/e2e.sh: add it there, or it never runs" >&2; exit 2 ;; esac
@@ -290,5 +294,7 @@ if [ -n "$e2e_dup" ]; then
   printf '%s\n' "$e2e_dup" | sed 's/^/FAIL two or more assertions print this name (give each its own, or a PASS-line diff cannot tell them apart): /'
   fail=$((fail + $(printf '%s\n' "$e2e_dup" | wc -l)))
 fi
-echo "RESULT pass=$pass fail=$fail"
+# The skip count is printed when there is one, so a run with no skip keeps the line that
+# test/e2e-exit-trap.sh and the exclusive area match (`fail=0` at its end); every whole run has some.
+echo "RESULT pass=$pass fail=$fail$([ "$skipn" -gt 0 ] && echo " skip=$skipn")"
 finished=1; [ "$fail" -eq 0 ] && [ "$pass" -gt 0 ]

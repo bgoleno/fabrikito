@@ -1,5 +1,8 @@
 # Sourced by test/e2e.sh, in its shell and in the order of AREAS there (#70); not run alone.
 # Helpers that more than one area uses. A helper one area uses stays in that area.
+# The platform layer (#376): the cases call its helpers (fs_links, sed_inplace and the rest) instead of
+# writing a platform's own form, and read FAB_OS. It stops the run on a platform fabrikito does not run on.
+. "$SRC/lib/platform.sh" || { echo "cannot load lib/platform.sh" >&2; exit 2; }
 enc() { printf '%s' "$1" | sed 's/[^A-Za-z0-9]/-/g'; }
 am() { ruby -rjson -e 's = JSON.parse(STDIN.read); puts [s["autoMemoryEnabled"].inspect, s.dig("env", "CLAUDE_CODE_DISABLE_AUTO_MEMORY").inspect].join(" ")'; }
 # A minimal valid team file; $1 is the sessions.claude body, $2 extra top-level lines, $3 extra keys for role em.
