@@ -379,12 +379,12 @@ end
 at_exit { recorded.each { |h| File.unlink(h) rescue nil } }
 write_record.call(holder)
 
-# For one release (#273) a run on the default lock also holds the old default lock, taken after the
-# new one, so that a checkout with the old names, which knows only the old file, waits for this run and
-# this run waits for it. The old file has a queue of its own, the older checkout's (#283), and this run
-# takes a place in it like any run of that checkout: it passes none of them, and those that come later
-# wait behind it. Its place dates from now, not from its arrival: runs of an older checkout that came
-# in while it waited for the new lock go first.
+# In 0.4.0 (#273; the release after 0.4.0 is to remove it) a run on the default lock also holds the old
+# default lock, taken after the new one, so that a checkout with the old names, which knows only the old
+# file, waits for this run and this run waits for it. The old file has a queue of its own, the older
+# checkout's (#283), and this run takes a place in it like any run of that checkout: it passes none of
+# them, and those that come later wait behind it. Its place dates from now, not from its arrival: runs
+# of an older checkout that came in while it waited for the new lock go first.
 # The place in the old queue is taken only once the new lock is held, never before (tl on #273). A run
 # with a place in the old queue while it still waited for the new lock could stand there ahead of the
 # run that holds the new lock: each would wait for the other for good, with every run on the host

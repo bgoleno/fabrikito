@@ -302,7 +302,7 @@ n=$(wc -l < $SECLOG)
 TEAM_STATE_DIR=$T/secstate TEAM_ROLE=em $S -c $T/team-sec.yaml say w2 "plain SENTINEL-227-w2" >/dev/null 2>&1
 [ "$(tail -n +$((n + 1)) $SECLOG | cut -f2,3,4,5)" = "em	w2	NOT-DELIVERED	plain SENTINEL-227-w2" ] && ok "say log: a say between two other seats is logged in full, status as before" || { bad "say log: say between other seats"; tail -n +$((n + 1)) $SECLOG; }
 # The settings that tune the repeat window and the notice count (#273): FABRIKITO_SAY_*, and the old FACTORY_SAY_*
-# still read for one release; the new name wins when both are set.
+# still read in 0.4.0 (the release after 0.4.0 is to remove them); the new name wins when both are set.
 say_set() { env -u FABRIKITO_SAY_RESEND_WINDOW -u FACTORY_SAY_RESEND_WINDOW -u FABRIKITO_SAY_NOTICE_COUNT -u FACTORY_SAY_NOTICE_COUNT "$@" bash -c "$(grep -E '^SAY_(RESEND_WINDOW|NOTICE_COUNT)=' $S)
 echo \$SAY_RESEND_WINDOW \$SAY_NOTICE_COUNT"; }
 [ "$(say_set)" = "300 3" ] && [ "$(say_set FABRIKITO_SAY_RESEND_WINDOW=11 FABRIKITO_SAY_NOTICE_COUNT=5)" = "11 5" ] \
