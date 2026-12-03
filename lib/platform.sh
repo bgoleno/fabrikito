@@ -27,7 +27,8 @@ FAB_PLATFORM_RB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/platform.rb"
 pf_out() { [[ $2 =~ ^($1)$ ]] || return 1; printf '%s\n' "$2"; }
 
 # fs_links, fs_size, fs_mode, fs_dev_ino <file>: the number of names (hard links) of a file, its size in
-# bytes, its permission bits in octal (as `chmod` takes them), and "<device> <inode>", both in decimal.
+# bytes, its permission bits in octal (the low nine bits only: BSD %Lp leaves out the setuid, setgid and
+# sticky bits, so GNU %a's fourth digit is dropped to match), and "<device> <inode>", both in decimal.
 # None follows a symbolic link at <file>, as `stat` without -L does not.
 fs_stat() { # <BSD format> <GNU format> <pattern> <file>
   local v
@@ -38,7 +39,12 @@ fs_stat() { # <BSD format> <GNU format> <pattern> <file>
 }
 fs_links() { fs_stat %l %h '[0-9]+' "${1:-}"; }
 fs_size() { fs_stat %z %s '[0-9]+' "${1:-}"; }
-fs_mode() { fs_stat %Lp %a '[0-7]+' "${1:-}"; }
+fs_mode() {
+  local v
+  v=$(fs_stat %Lp %a '[0-7]{1,4}' "${1:-}") || return 1
+  [ ${#v} -le 3 ] || v=${v#?}
+  printf '%s\n' "$v"
+}
 fs_dev_ino() { fs_stat '%d %i' '%d %i' '[0-9]+ [0-9]+' "${1:-}"; }
 
 # epoch_time <seconds>: that moment in local time, as 2026-12-02T09:30:00. Only digits are taken: BSD
@@ -60,13 +66,18 @@ sha256_hex() {
 }
 
 # sed_inplace <script> <file>: edit the file in place with sed, leaving no backup. BSD and GNU sed both
-# take a suffix written as part of -i (`sed -i.bak`), so the one form works on both; the backup is
-# removed after a successful edit. A file that is not there is refused before sed runs, so nothing is
-# made. The file is replaced by a new one, as sed -i does: a link at <file> becomes a plain file.
+# take a suffix written as part of -i (`sed -i<suffix>`, the -i.bak form decided on #373), so the one
+# form works on both; the backup is removed after the edit. Its suffix is the helper's own (.fab-sed.<pid>),
+# not .bak, so a <file>.bak the caller keeps is never overwritten or removed; if a file with that name is
+# there, the helper refuses. The file is replaced by a new one, as sed -i does. Refused before sed runs,
+# so nothing is made or changed: a file that is not there, and a link (BSD sed refuses one, GNU sed
+# would put a plain file in its place, so the two platforms would differ).
 sed_inplace() {
-  [ $# -eq 2 ] && [ -f "$2" ] || return 1
-  sed -i.bak -e "$1" -- "$2" 2>/dev/null || { rm -f -- "$2.bak"; return 1; }
-  rm -f -- "$2.bak"
+  local bak=.fab-sed.$$
+  [ $# -eq 2 ] && [ -f "$2" ] && [ ! -L "$2" ] || return 1
+  [ ! -e "$2$bak" ] && [ ! -L "$2$bak" ] || return 1
+  sed -i"$bak" -e "$1" -- "$2" 2>/dev/null || { rm -f -- "$2$bak"; return 1; }
+  rm -f -- "$2$bak"
 }
 
 # clone_copy <src> <dst>: copy a file, sharing its blocks where the file system can (an APFS clone, a
@@ -94,8 +105,11 @@ exe_of_pid() {
   [[ ${1:-} =~ ^[0-9]+$ ]] || return 1
   if [ "$FAB_OS" = macos ]; then
     # The first text file lsof lists for a process is its executable: "<device, hex> <inode> <path>".
+    # awk reads to the end and prints in END: an exit at the first record would leave lsof writing to a
+    # closed pipe, and under pipefail (as fabrikito runs) its SIGPIPE would fail the lookup.
     line=$(lsof -a -p "$1" -d txt -FDin 2>/dev/null |
-      awk '/^D/ { d = substr($0, 2) } /^i/ { i = substr($0, 2) } /^n/ { print d " " i " " substr($0, 2); exit }') || return 1
+      awk '!r && /^D/ { d = substr($0, 2) } !r && /^i/ { i = substr($0, 2) } !r && /^n/ { r = d " " i " " substr($0, 2) }
+        END { if (r != "") print r }') || return 1
     pf_out "0x[0-9a-fA-F]+ [0-9]+ /.*" "$line" >/dev/null || return 1
     dev=$(printf '%d' "${line%% *}" 2>/dev/null) || return 1
     line=${line#* }; ino=${line%% *}; path=${line#* }

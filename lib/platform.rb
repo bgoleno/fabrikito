@@ -63,12 +63,14 @@ module Platform
 
   # Whether <path> is a mount point of this host. macOS: in the mount table as written, or a
   # /Volumes/<name> that links to the boot volume, which the table does not list (as team_config.rb has
-  # done). Linux: in the table as written or as its real path.
+  # done). That rule is for a link at /Volumes/<name> whose real path is / only (docs/design-linux.md
+  # section 2): any other link (/tmp, a link to a home folder) is judged by the table.
+  # Linux: in the table as written or as its real path.
   def mounted?(path)
     p = path.to_s.b
     points = mount_points
     if os == :macos
-      return true if File.symlink?(path) && !File.realpath(path).start_with?('/Volumes/')
+      return true if p.match?(%r{\A/Volumes/[^/]+\z}n) && File.symlink?(path) && File.realpath(path) == '/'
 
       points.include?(p)
     else

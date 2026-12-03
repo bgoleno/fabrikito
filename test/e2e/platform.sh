@@ -33,6 +33,10 @@ pf_same "fs_dev_ino prints what stat -c '%d %i' prints (Linux)" linux "$(fs_dev_
 pf_same "epoch_time prints what date -d @N prints (Linux)" linux "$(epoch_time 0) $(epoch_time 1700000000)" "$(date -d @0 '+%Y-%m-%dT%H:%M:%S' 2>&1) $(date -d @1700000000 '+%Y-%m-%dT%H:%M:%S' 2>&1)" # portable-ok: the raw form
 pf_same "sha256_hex prints the hash sha256sum prints (Linux)" linux "$(printf 'a b\nc\303\251' | sha256_hex)" "$(printf 'a b\nc\303\251' | sha256sum 2>&1 | cut -c1-64)" # portable-ok: the raw form
 [ "$(fs_links $pf_f)" = 2 ] && [ "$(fs_size $pf_f)" = 12 ] && [ "$(fs_mode $pf_f)" = 640 ] && ok "fs_links, fs_size and fs_mode give a file's links, bytes and octal mode" || bad "fs_links, fs_size, fs_mode: $(fs_links $pf_f) $(fs_size $pf_f) $(fs_mode $pf_f)"
+# The permission bits only, on both platforms: BSD %Lp leaves out the sticky, setuid and setgid bits,
+# GNU %a does not.
+mkdir -p $PF/sticky; chmod 1777 $PF/sticky
+[ "$(fs_mode $PF/sticky)" = 777 ] && ok "fs_mode gives the permission bits only (777 for a 1777 folder)" || bad "fs_mode of a 1777 folder: '$(fs_mode $PF/sticky)'"
 [ "$(printf x | sha256_hex)" = 2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881 ] && ok "sha256_hex prints the 64 hex digits of the hash and nothing else" || bad "sha256_hex of x: '$(printf x | sha256_hex)'"
 
 # Failure: nothing on standard output (nor on standard error), and a non-zero exit.
@@ -71,6 +75,20 @@ sed_inplace 's/alpha/gamma/' $PF/sed.txt; rc=$?
 [ -z "$(ls -A $PF | grep -F sed.txt. )" ] && ok "sed_inplace leaves no backup file beside the file ($FAB_OS sed)" || bad "sed_inplace left: $(ls -A $PF | grep -F sed.txt.)"
 pf_quiet "sed_inplace: a file that is not there fails, printing nothing" sed_inplace 's/a/b/' $pf_none
 [ -z "$(ls -A $PF | grep -F not-there)" ] && ok "sed_inplace: a file that is not there creates nothing (no file, no backup)" || bad "sed_inplace created: $(ls -A $PF | grep -F not-there)"
+# A link is refused on both platforms: BSD sed refuses it, GNU sed would put a plain file in its place.
+ln -s sed.txt $PF/sed.lnk
+out=$(sed_inplace 's/gamma/delta/' $PF/sed.lnk 2>&1); rc=$?
+[ $rc -ne 0 ] && [ -z "$out" ] && [ -L $PF/sed.lnk ] && [ "$(cat $PF/sed.txt)" = "gamma"$'\n'"beta" ] && [ -z "$(ls -A $PF | grep -F sed.lnk.)" ] && ok "sed_inplace refuses a link, printing nothing and changing neither the link nor its file" || bad "sed_inplace on a link (rc=$rc, out '$out', link $([ -L $PF/sed.lnk ] && echo kept || echo gone)): $(cat $PF/sed.txt)"
+# The same with a sed that edits as GNU sed does (a new file put at the path, link or not), so the
+# helper's own refusal is what is checked on either platform.
+mkdir -p $PF/gnused; pf_sed=$(command -v sed)
+printf '#!/bin/bash\n# stand-in: sed -i<suffix> -e <script> -- <file>, GNU style\nf=$5; "%s" -e "$3" < "$f" > "$f.new" && cp "$f" "$f${1#-i}" && mv -f "$f.new" "$f"\n' "$pf_sed" > $PF/gnused/sed; chmod +x $PF/gnused/sed
+out=$(PATH=$PF/gnused:$PATH; sed_inplace 's/gamma/delta/' $PF/sed.lnk 2>&1); rc=$?
+[ $rc -ne 0 ] && [ -z "$out" ] && [ -L $PF/sed.lnk ] && ok "sed_inplace refuses a link with a sed that would replace it (GNU's way)" || bad "sed_inplace on a link, GNU-style sed (rc=$rc, link $([ -L $PF/sed.lnk ] && echo kept || echo replaced))"
+# A <file>.bak the caller keeps is not touched: the helper's own backup has another name.
+printf 'KEEP-ME\n' > $PF/sed.txt.bak
+sed_inplace 's/beta/epsilon/' $PF/sed.txt; rc=$?
+[ $rc = 0 ] && [ "$(cat $PF/sed.txt.bak 2>&1)" = KEEP-ME ] && [ "$(ls -A $PF | grep -F sed.txt. | tr '\n' ' ')" = "sed.txt.bak " ] && ok "sed_inplace keeps a <file>.bak that was there, and leaves no backup of its own" || bad "sed_inplace and an existing .bak (rc=$rc): '$(cat $PF/sed.txt.bak 2>&1)', beside: $(ls -A $PF | grep -F sed.txt.)"
 
 # clone_copy: the same bytes, and it says how.
 out=$(clone_copy $pf_f $PF/copy 2>&1); rc=$?
@@ -80,13 +98,31 @@ case "$FAB_OS:$out" in macos:clone | macos:copy | linux:copy) pf_how=ok ;; *) pf
 # exe_of_pid: the path a process runs, then REPLACED once another file is put at that path.
 # A program built here, not a copy of sleep: macOS kills a copy of a system binary run from another
 # folder (signal 9), so there would be no process to ask about.
-echo '#include <unistd.h>
-int main(void) { sleep(30); return 0; }' > $PF/slp.c
+# It makes the file named by its argument once main() runs, and the case waits for that file: macOS
+# kills a process whose binary is replaced while it is still being loaded (signal 9, nearly every time
+# when replaced at once), and then there is no process to ask about either.
+echo '#include <fcntl.h>
+#include <unistd.h>
+int main(int c, char **v) { if (c > 1) close(open(v[1], O_CREAT | O_WRONLY, 0600)); sleep(30); return 0; }' > $PF/slp.c
 cc -o $PF/slp $PF/slp.c
-$PF/slp & pf_pid=$!
+$PF/slp $PF/slp.up & pf_pid=$!
+for pf_i in $(seq 1 100); do [ -e $PF/slp.up ] && break; sleep 0.1; done
+[ -e $PF/slp.up ] || echo "the sleeper did not start in 10 s"
 pf_real=$(cd $PF && pwd -P)/slp
 pf_seen=; for pf_i in 1 2 3 4 5 6 7 8 9 10; do pf_seen=$(exe_of_pid $pf_pid 2>/dev/null) && [ -n "$pf_seen" ] && break; sleep 0.2; done
 [ "$pf_seen" = "$pf_real" ] && ok "exe_of_pid prints the real path of the executable a process runs" || bad "exe_of_pid: '$pf_seen', not '$pf_real'"
+# Under pipefail, as fabrikito runs: an lsof that has more to write after the executable's record than a
+# pipe holds (64 KB) must not fail the helper.
+if [ "$FAB_OS" = macos ]; then
+  mkdir -p $PF/biglsof
+  lsof -a -p $pf_pid -d txt -FDin > $PF/biglsof/rec 2>/dev/null # portable-ok: the raw form, for the stand-in
+  awk 'BEGIN { for (i = 0; i < 4000; i++) printf "f%060d\n", i }' > $PF/biglsof/more
+  printf '#!/bin/sh\ncat "%s" "%s"\n' $PF/biglsof/rec $PF/biglsof/more > $PF/biglsof/lsof; chmod +x $PF/biglsof/lsof
+  out=$(set -o pipefail; PATH=$PF/biglsof:$PATH; exe_of_pid $pf_pid 2>&1); rc=$?
+  [ $rc = 0 ] && [ "$out" = "$pf_real" ] && ok "exe_of_pid answers under pipefail when lsof writes more than a pipe holds" || bad "exe_of_pid under pipefail (rc=$rc): '$out'"
+else
+  pf_skip "exe_of_pid answers under pipefail when lsof writes more than a pipe holds" "macOS only: Linux reads /proc, not lsof"
+fi
 rm -f $PF/slp; cc -o $PF/slp $PF/slp.c
 [ "$(exe_of_pid $pf_pid 2>/dev/null)" = REPLACED ] && ok "exe_of_pid prints REPLACED when another file is at the path the process runs" || bad "exe_of_pid after a replacement: '$(exe_of_pid $pf_pid 2>&1)'"
 kill $pf_pid 2>/dev/null; wait $pf_pid 2>/dev/null
@@ -106,6 +142,15 @@ kill $pf_pid 2>/dev/null; wait $pf_pid 2>/dev/null
 volume_mounted "$VOL" && ok "volume_mounted: the test volume is mounted" || bad "volume_mounted $VOL"
 volume_mounted / && ok "volume_mounted: / is mounted" || bad "volume_mounted /"
 ! volume_mounted $PF && ok "volume_mounted: a folder that is not a mount point is not mounted" || bad "volume_mounted took $PF for a mount point"
+# macOS's rule for a /Volumes/<name> that links to the boot volume is for /Volumes/<name> only: another
+# link to a folder that is not a mount point (/usr) is not mounted.
+ln -s /usr $PF/vlnk
+! volume_mounted $PF/vlnk && ok "volume_mounted: a link to a folder that is not a mount point is not mounted" || bad "volume_mounted took a link to /usr for a mount point"
+if [ "$FAB_OS" = macos ]; then
+  ! volume_mounted /tmp && ok "volume_mounted: /tmp, a link to /private/tmp, is not mounted" || bad "volume_mounted took /tmp for a mount point"
+else
+  pf_skip "volume_mounted: /tmp, a link to /private/tmp, is not mounted" "macOS only: /tmp is a link there, and may be a mount point on Linux"
+fi
 $PFRB mount-points 2>/dev/null | grep -qx / && $PFRB mount-points 2>/dev/null | grep -qxF "$VOL" && ok "Platform.mount_points lists / and the test volume" || bad "Platform.mount_points: $($PFRB mount-points 2>&1 | head -3)"
 
 # parse-mountinfo: field 5, with the kernel's octal escapes decoded to bytes.
@@ -142,9 +187,14 @@ out=$(PATH=$PF/uname-FreeBSD:$PATH $S -c $PF/no-team.yaml check 2>&1); rc=$?
 [ $rc = 1 ] && [ "$out" = "error: unsupported platform: FreeBSD (fabrikito runs on macOS and Linux)" ] && ok "fabrikito check on FreeBSD exits 1 with unsupported platform, before looking for the team file" || bad "fabrikito check on FreeBSD (rc=$rc): $out"
 out=$(PATH=$PF/uname-FreeBSD:$PATH $S -c $T/team.yaml check 2>&1); rc=$?
 [ $rc = 1 ] && [ "$out" = "error: unsupported platform: FreeBSD (fabrikito runs on macOS and Linux)" ] && ok "fabrikito check on FreeBSD with a valid team file prints only the refusal" || bad "fabrikito check on FreeBSD with a team file (rc=$rc): $(echo "$out" | head -3)"
-out=$($S -c $T/team.yaml check 2>&1); rc=$?
-out2=$(PATH=$PF/uname-Darwin:$PATH $S -c $T/team.yaml check 2>&1); rc2=$?
-[ $rc = $rc2 ] && [ "$out" = "$out2" ] && [ -n "$out" ] && ok "fabrikito check with a uname that prints Darwin prints what it prints on this host (rc=$rc)" || { bad "fabrikito check with Darwin differs (rc $rc, $rc2)"; diff <(echo "$out") <(echo "$out2") | head -5; }
+# Darwin on macOS only: on Linux the stand-in would make bash say macos while Ruby says linux.
+if [ "$FAB_OS" = macos ]; then
+  out=$($S -c $T/team.yaml check 2>&1); rc=$?
+  out2=$(PATH=$PF/uname-Darwin:$PATH $S -c $T/team.yaml check 2>&1); rc2=$?
+  [ $rc = $rc2 ] && [ "$out" = "$out2" ] && [ -n "$out" ] && ok "fabrikito check with a uname that prints Darwin prints what it prints on this host (rc=$rc)" || { bad "fabrikito check with Darwin differs (rc $rc, $rc2)"; diff <(echo "$out") <(echo "$out2") | head -5; }
+else
+  pf_skip "fabrikito check with a uname that prints Darwin prints what it prints on this host" "macOS only: a Darwin uname on Linux mixes the two platforms"
+fi
 
 # The skips above: each printed its reason, and each was counted.
 pf_n=$((skipn - pf_skips0))
