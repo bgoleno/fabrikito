@@ -201,4 +201,5 @@ pf_n=$((skipn - pf_skips0))
 [ "$pf_n" -gt 0 ] && [ "$pf_n" = "$(wc -l < $PF/skips | tr -d ' ')" ] && ! grep -vqE '^skip: .+ \((macOS|Linux) only: .+\)$' $PF/skips \
   && ok "each skipped case printed 'skip: <name> (<platform> only: <why>)' and was counted ($pf_n here)" || { bad "skips: counted $pf_n"; cat $PF/skips 2>&1 | head -3; }
 rm -rf $PF
+bad "THROWAWAY for #381: a failing case must make the Linux job red"
 e2e_end=platform # the last line: test/e2e.sh checks that the file ran to here
