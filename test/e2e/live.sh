@@ -164,6 +164,10 @@ lt $roleenv $S -c $T/sf.yaml down --yes
 state_refused && ok "down --yes under a role's environment refuses the same team file and variable" || { bad "down --yes with a real team's file under another TEAM_STATE_DIR (rc=$rc, tmux calls=$calls)"; echo "$out" | tail -3; }
 lt $roleenv $S -c $T/sf.yaml migrate
 state_refused && ok "migrate under a role's environment refuses the same team file and variable" || { bad "migrate with a real team's file under another TEAM_STATE_DIR (rc=$rc, tmux calls=$calls)"; echo "$out" | tail -3; }
+# Either variable is enough, as for the -c refusal above: a script that clears TEAM_ROLE alone still carries
+# the real team in TEAM_CONFIG.
+lt TMUX_TMPDIR=$T/tmux TEAM_CONFIG=$T/lt.yaml TEAM_STATE_DIR=$T/sfenv $S -c $T/sf.yaml up --no-view
+state_refused && ok "up with TEAM_CONFIG set and TEAM_ROLE unset refuses the same team file and variable, before any tmux call" || { bad "up with TEAM_CONFIG and no TEAM_ROLE, a real team's file under another TEAM_STATE_DIR (rc=$rc, tmux calls=$calls)"; echo "$out" | tail -3; }
 lt $roleenv $S -c $T/sf.yaml down --yes --state-from-env
 [ $rc -eq 0 ] && [ "$calls" -gt 0 ] && ok "down --yes --state-from-env goes ahead with the variable's folder" || { bad "down --yes --state-from-env (rc=$rc, tmux calls=$calls)"; echo "$out" | tail -3; }
 lt $roleenv $S -c $T/sf.yaml migrate --state-from-env

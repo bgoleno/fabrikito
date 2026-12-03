@@ -96,12 +96,13 @@ the command it runs, and `up` hands it to the seats of a team that was started w
 file run from such a shell would have its settings, prompts, notes and message log written to that
 other folder, and every seat's rules computed from it. So:
 
-- `up`, `down` and `migrate`, in a shell that carries a role (`TEAM_ROLE` set: a seat's, or a live
-  test's), refuse a team file whose own state folder (its `state` key, else the default) holds a team's
-  state while `TEAM_STATE_DIR` names another folder. The message names both folders. Pass
-  `--state-from-env` when the variable is meant; otherwise unset it, or name the team file you meant.
+- `up`, `down` and `migrate`, in a shell that carries a team's variables (`TEAM_ROLE` or `TEAM_CONFIG`
+  set: a seat's, or a live test's), refuse a team file whose own state folder (its `state` key, else
+  the default) holds a team's state while `TEAM_STATE_DIR` names another folder. The message names
+  both folders. Pass `--state-from-env` when the variable is meant; otherwise unset it, or name the
+  team file you meant.
   A throwaway team file passes without the flag, because its own folder holds no team's state. Your
-  own shell carries no role and is not refused.
+  own shell carries neither and is not refused.
 - Not covered by that: a real team that was never started has no state folder yet. The second line
   there is `up`'s check for a process at work in an existing worktree (above).
 - `up` prints the state folder and where its name came from before it writes anything, and adds a line

@@ -30,8 +30,8 @@
 # server, where the real team runs: it looks like a throwaway copy. Run it on a private server
 # (test/live-env.sh), or pass --default-socket (say and attach: as the first argument) for a team
 # meant to run there.
-# up, down and migrate refuse, from a seat's or a live test's shell (TEAM_ROLE set), a team file whose own
-# state folder holds a team's state while TEAM_STATE_DIR names another one; --state-from-env overrides it.
+# up, down and migrate refuse, in a shell with TEAM_ROLE or TEAM_CONFIG set (a seat's, a live test's), a
+# team file whose own state folder holds a team's state while TEAM_STATE_DIR names another: --state-from-env.
 #
 # The team file is -c, else $TEAM_CONFIG, else teams/team.yaml next to this script. up, down and migrate
 # take it from -c alone in a shell that has TEAM_ROLE or TEAM_CONFIG set (a seat's, or a live test's).
@@ -98,9 +98,13 @@ die() { echo "error: $*" >&2; exit 1; }
 # the real team in TEAM_CONFIG. The owner's shell sets neither, and keeps the fallback. Here, before the
 # team file is read or any tmux call is made. The commands a seat runs all day (say, flush, status,
 # check, attach, view, titles) keep the fallback: a seat's say has no other way to find its team.
+# Whether this shell carries a team's variables, before TEAM_CONFIG is set for the children below:
+# refuse_state_mismatch keys on it too.
+team_shell=""
+{ [ -n "${TEAM_ROLE:-}" ] || [ -n "${TEAM_CONFIG:-}" ]; } && team_shell=1
 case ${1:-} in
   up | down | migrate)
-    if [ -z "$config_named" ] && { [ -n "${TEAM_ROLE:-}" ] || [ -n "${TEAM_CONFIG:-}" ]; }; then
+    if [ -z "$config_named" ] && [ -n "$team_shell" ]; then
       die "$1 needs its team file named here: pass -c <team file>. This shell carries a team's variables ($([ -n "${TEAM_ROLE:-}" ] && printf 'TEAM_ROLE ')$([ -n "${TEAM_CONFIG:-}" ] && printf 'TEAM_CONFIG ')set: a seat's shell, or a live test's), and without -c the team file would be $CONFIG, so $1 would act on that whole team from here, on whichever tmux server this shell reaches. If that team is meant: $SELF -c $CONFIG $1. For a live test, name the throwaway file: d=\$($HERE/test/live-env.sh new); $HERE/test/live-env.sh run \"\$d\" $SELF -c <throwaway.yaml> $1"
     fi
     ;;
@@ -287,7 +291,8 @@ config_in_teams() {
 # started with it. A real team's file run from such a shell would have its settings, prompts, notes and
 # log written to that other folder and every seat's rules computed from it, and on a private tmux server
 # (where no real seat looks alive) up would start a second session per seat that way. So up, down and
-# migrate refuse, in a shell that carries a role (a seat's, or a live test's), a team file whose own
+# migrate refuse, in a shell that carries a team's variables (TEAM_ROLE or TEAM_CONFIG: a seat's, or a
+# live test's; either is enough, as for -c above), a team file whose own
 # state folder (its key, else the default) is another folder than the variable's and holds a team's
 # state: what up makes there, so a throwaway file with a name of its own passes and needs no flag. Not
 # covered: a real team that was never started has no such folder yet (and no seats or work either); up's
@@ -296,11 +301,11 @@ config_in_teams() {
 # Usage: refuse_state_mismatch <command> <1 when --state-from-env was given>.
 refuse_state_mismatch() {
   local cmd=$1 own
-  [ -n "${TEAM_ROLE:-}" ] || return 0
+  [ -n "$team_shell" ] || return 0
   [ "$2" != 1 ] || return 0
   own=$(cfg get state.conflict)
   [ -n "$own" ] || return 0
-  die "refusing to $cmd for $CONFIG with the state folder $STATE: that comes from TEAM_STATE_DIR in this shell (a seat's or a live test's: TEAM_ROLE is set), while the team file's own state folder is $own ($(cfg get state.own_source)), another folder, which holds a team's state. $cmd would act for that team with the wrong settings, notes and message log. If the variable is not meant, unset TEAM_STATE_DIR, or name the team file you meant with -c. If it is, pass $cmd --state-from-env."
+  die "refusing to $cmd for $CONFIG with the state folder $STATE: that comes from TEAM_STATE_DIR in this shell (a seat's or a live test's: TEAM_ROLE or TEAM_CONFIG is set), while the team file's own state folder is $own ($(cfg get state.own_source)), another folder, which holds a team's state. $cmd would act for that team with the wrong settings, notes and message log. If the variable is not meant, unset TEAM_STATE_DIR, or name the team file you meant with -c. If it is, pass $cmd --state-from-env."
 }
 
 # The mount point of the volume folder $1 is on. df follows links, so this is where the path really leads.
