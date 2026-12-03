@@ -94,6 +94,37 @@ sed_inplace 's/beta/epsilon/' $PF/sed.txt; rc=$?
 out=$(clone_copy $pf_f $PF/copy 2>&1); rc=$?
 case "$FAB_OS:$out" in macos:clone | macos:copy | linux:copy) pf_how=ok ;; *) pf_how= ;; esac
 [ $rc = 0 ] && [ -n "$pf_how" ] && cmp -s $pf_f $PF/copy && ok "clone_copy copies the bytes and prints how ($out)" || bad "clone_copy (rc=$rc): '$out'"
+# A link or a folder at <dst> is refused, printing nothing, on both platforms (sec on #384): GNU cp writes
+# through a link, macOS cp -c replaces it, and either copies into a folder.
+printf 'sentinel\n' > $PF/cc-target; ln -s cc-target $PF/cc-lnk; ln -s cc-gone $PF/cc-dangle; mkdir $PF/cc-dir
+for d in cc-lnk cc-dangle cc-dir; do
+  out=$(clone_copy $pf_f $PF/$d 2>&1); rc=$?
+  [ $rc -ne 0 ] && [ -z "$out" ] && [ "$(cat $PF/cc-target)" = sentinel ] && [ ! -e $PF/cc-gone ] && [ -z "$(ls -A $PF/cc-dir)" ] \
+    && { [ -d $PF/$d ] || [ -L $PF/$d ]; } && ok "clone_copy refuses $d at the destination, printing nothing and writing nowhere" \
+    || bad "clone_copy onto $d (rc=$rc, out '$out'): target '$(cat $PF/cc-target)', $(ls -A $PF/cc-dir) $(ls $PF/cc-gone 2>&1)"
+done
+# sed_inplace when sed fails: a sed that moved the file to the backup's name and then failed (as GNU sed
+# can between its renames) must not cost the file; one that failed with the file in place leaves no backup.
+printf 'one\ntwo\n' > $PF/sedf.txt; cp $PF/sedf.txt $PF/sedf.want
+mkdir -p $PF/sedfail; printf '#!/bin/bash\n# stand-in: sed -i<suffix> -e <script> -- <file>: moves the file to the backup name, then fails\nmv "$5" "$5${1#-i}"; exit 4\n' > $PF/sedfail/sed; chmod +x $PF/sedfail/sed
+out=$(PATH=$PF/sedfail:$PATH; sed_inplace 's/one/uno/' $PF/sedf.txt 2>&1); rc=$?
+[ $rc -ne 0 ] && [ -z "$out" ] && cmp -s $PF/sedf.txt $PF/sedf.want && [ -z "$(ls -A $PF | grep -F sedf.txt.)" ] \
+  && ok "sed_inplace: a sed that fails after moving the file to the backup's name leaves the file at its path, unchanged" || bad "sed_inplace after a failed sed (rc=$rc, out '$out'): $(ls -A $PF | grep -F sedf.txt)"
+printf 'one\ntwo\n' > $PF/sedf.txt; rm -f $PF/sedf.txt.fab-sed.*
+mkdir -p $PF/sedfail2; printf '#!/bin/bash\n# stand-in: copies the file to the backup name, then fails\ncp "$5" "$5${1#-i}"; exit 4\n' > $PF/sedfail2/sed; chmod +x $PF/sedfail2/sed
+out=$(PATH=$PF/sedfail2:$PATH; sed_inplace 's/one/uno/' $PF/sedf.txt 2>&1); rc=$?
+[ $rc -ne 0 ] && [ -z "$out" ] && cmp -s $PF/sedf.txt $PF/sedf.want && [ -z "$(ls -A $PF | grep -F sedf.txt.)" ] \
+  && ok "sed_inplace: a sed that fails with the file in place leaves no backup" || bad "sed_inplace, failed sed with the file in place (rc=$rc): $(ls -A $PF | grep -F sedf.txt)"
+
+# run_osa: osascript with a time limit, from the layer. A stand-in osascript, so no iTerm is touched; the
+# run's own stand-in counts calls, and the run checks that nothing called it.
+mkdir -p $PF/osa; printf '#!/bin/sh\necho "osa args: $*"\nexit 3\n' > $PF/osa/osascript; chmod +x $PF/osa/osascript
+out=$(PATH=$PF/osa:$PATH; run_osa -e 'x y' 2>&1); rc=$?
+if [ "$FAB_OS" = macos ]; then
+  [ $rc = 3 ] && [ "$out" = "osa args: -e x y" ] && ok "run_osa runs osascript and passes on its output and exit status (macOS)" || bad "run_osa (rc=$rc): '$out'"
+else
+  [ $rc -ne 0 ] && echo "$out" | grep -qF "macOS only" && ! echo "$out" | grep -qF "osa args" && ok "run_osa fails with 'macOS only' and runs no osascript (Linux)" || bad "run_osa on Linux (rc=$rc): '$out'"
+fi
 
 # exe_of_pid: the path a process runs, then REPLACED once another file is put at that path.
 # A program built here, not a copy of sleep: macOS kills a copy of a system binary run from another

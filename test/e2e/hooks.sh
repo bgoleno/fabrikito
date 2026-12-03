@@ -136,7 +136,7 @@ o3=$(printf '{"hook_event_name":"PostToolUse","tool_name":"SendMessage","tool_in
 # A log that is not there yet is created for the owner only, whatever the umask: the hook can be the first to
 # write it (a seat that sends a message before any say).
 (umask 022; printf '{"hook_event_name":"PostToolUse","tool_name":"SendMessage","tool_input":{"to":"tt-w2","message":"first line of a new log"},"tool_response":{"success":true}}' | $SRC/lib/log_message.sh $T/lstate/new.log w9 tt-w2=w2 >/dev/null 2>&1)
-[ "$(wc -l < $T/lstate/new.log 2>/dev/null | tr -d ' ')" = 1 ] && [ "$(stat -f %Lp $T/lstate/new.log)" = 600 ] \
+[ "$(wc -l < $T/lstate/new.log 2>/dev/null | tr -d ' ')" = 1 ] && [ "$(fs_mode $T/lstate/new.log)" = 600 ] \
   && ok "SendMessage log: a log the hook creates has no group or other permission (umask 022)" || { bad "SendMessage log: mode of a log the hook creates"; ls -l $T/lstate/new.log 2>&1; }
 # A link at messages.log (#194): the hook appends to the same log as say, so it must not write
 # through one either. The link points at a sentinel, which must come out byte for byte as it went in.
