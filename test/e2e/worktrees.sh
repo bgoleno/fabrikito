@@ -83,6 +83,13 @@ mig=$($S -c $T/team.yaml migrate w1 2>&1)
 [ -d $T/bidi/team-w1 ] && echo "$mig" | grep -qF "has branch 'bidi\xE2\x80\xAEtxt' checked out" && ! echo "$mig" | grep -qF "$BR" &&
   ok "migrate shows a worktree's branch name escaped (a bidi override), and keeps the worktree" || { bad "branch name with a bidi override"; echo "$mig"; }
 git -C $T/repo worktree remove --force "$T/bidi/team-w1" 2>/dev/null; git -C $T/repo branch -q -D "$BR" 2>/dev/null
+echo "--- unmounted volume"
+sed "s#volume: $VOL#volume: /Volumes/NotMounted#" $T/team.yaml > $T/team2.yaml
+$S -c $T/team.yaml down --yes w2 >/dev/null
+echo '  w3: { title: Worker Three, workdir: { type: worktree }, prompt_text: "w3 prompt" }' >> $T/team2.yaml
+rm_out=$($S -c $T/team2.yaml up --no-view w3 2>&1); echo "$rm_out" | grep -E "error|skip" | cut -c1-150 | head -2
+echo "$rm_out" | grep -q "is not mounted; refusing" && ok "unmounted volume refused with a clear error" || { bad "unmounted volume refused"; echo "<<<$rm_out>>>"; }
+[ ! -e /Volumes/NotMounted ] && ok "nothing created at the missing volume" || bad "nothing created at the missing volume"
 # The base is the remote branch: a local branch named like it (refs/heads/origin/main, which git takes
 # first for the short name) must not make a commit the base does not have look pushed, or migrate would
 # remove the only copy of it. The branch is the repository's, seen by every worktree: deleted right after.
@@ -100,11 +107,4 @@ git -C $T/repo config status.showUntrackedFiles no; mig=$($S -c $T/team.yaml mig
 [ -f $UW/new.txt ] && echo "$mig" | grep -qF "untr/team-w1 has uncommitted or untracked files" &&
   ok "migrate keeps a worktree with a new file even with status.showUntrackedFiles=no in git's config" || { bad "migrate with a new file under status.showUntrackedFiles=no"; echo "$mig" | head -4; }
 git -C $T/repo worktree remove --force "$UW" 2>/dev/null
-echo "--- unmounted volume"
-sed "s#volume: $VOL#volume: /Volumes/NotMounted#" $T/team.yaml > $T/team2.yaml
-$S -c $T/team.yaml down --yes w2 >/dev/null
-echo '  w3: { title: Worker Three, workdir: { type: worktree }, prompt_text: "w3 prompt" }' >> $T/team2.yaml
-rm_out=$($S -c $T/team2.yaml up --no-view w3 2>&1); echo "$rm_out" | grep -E "error|skip" | cut -c1-150 | head -2
-echo "$rm_out" | grep -q "is not mounted; refusing" && ok "unmounted volume refused with a clear error" || { bad "unmounted volume refused"; echo "<<<$rm_out>>>"; }
-[ ! -e /Volumes/NotMounted ] && ok "nothing created at the missing volume" || bad "nothing created at the missing volume"
 e2e_end=worktrees # the last line: test/e2e.sh checks that the file ran to here
