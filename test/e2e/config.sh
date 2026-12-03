@@ -113,7 +113,7 @@ fi
 sed -i '' "s#bootstrap: \"$T/bin/boot-hang\"#bootstrap: \"$T/bin/boot\"#" $T/v.yaml
 nx=$(TEAM_STATE_DIR=$T/state8 $S -c $T/v.yaml up --no-view w5 2>&1); rc=$?
 [ $rc -eq 0 ] && [ "$(grep -c '^w5 ' $T/boot.log)" = 1 ] && tmux has-session -t '=tv-w5' 2>/dev/null && ok "after a TERM, the next up sets the worktree up again before it starts the seat" || { bad "up after a TERM (rc=$rc)"; echo "$nx" | tail -4; }
-TEAM_STATE_DIR=$T/state8 $S -c $T/v.yaml down --yes w5 >/dev/null 2>&1; git -C $T/repo worktree remove --force $VOL/$ROOT/team-w5 2>/dev/null
+TEAM_STATE_DIR=$T/state8 $S -c $T/v.yaml down --yes w5 >/dev/null 2>&1; git -C $T/repo worktree remove --force "$VOL/$ROOT/team-w5" 2>/dev/null
 # A KILL cannot be trapped: the worktree stays, unmarked, and the next up sets it up before the seat.
 rm -f $T/boot-started; sed -i '' "s#bootstrap: \"$T/bin/boot\"#bootstrap: \"$T/bin/boot-hang\"#" $T/v.yaml
 TEAM_STATE_DIR=$T/state8 $S -c $T/v.yaml up --no-view w5 > $T/hang2.out 2>&1 & upid=$!
@@ -123,7 +123,7 @@ sed -i '' "s#bootstrap: \"$T/bin/boot-hang\"#bootstrap: \"$T/bin/boot\"#" $T/v.y
 nx=$(TEAM_STATE_DIR=$T/state8 $S -c $T/v.yaml up --no-view w5 2>&1); rc=$?
 [ -e $T/boot-started ] && [ $rc -eq 0 ] && echo "$nx" | grep -qF "is not marked set up" && [ "$(grep -c '^w5 ' $T/boot.log)" = 2 ] && tmux has-session -t '=tv-w5' 2>/dev/null &&
   ok "after a KILL mid-bootstrap, the next up finds the worktree unmarked and sets it up before it starts the seat" || { bad "up after a KILL (rc=$rc)"; echo "$nx" | tail -4; cat $T/boot.log; }
-TEAM_STATE_DIR=$T/state8 $S -c $T/v.yaml down --yes w5 >/dev/null 2>&1; git -C $T/repo worktree remove --force $VOL/$ROOT/team-w5 2>/dev/null
+TEAM_STATE_DIR=$T/state8 $S -c $T/v.yaml down --yes w5 >/dev/null 2>&1; git -C $T/repo worktree remove --force "$VOL/$ROOT/team-w5" 2>/dev/null
 # up sets up an existing, unmarked worktree again only when its tree is clean at a commit of the base: the
 # copy and the bootstrap act on what the tree holds, and run with the variables of the shell that runs up.
 # A tree at any other commit, or with changed or new files, is left as it is: no copy, no bootstrap, one

@@ -82,7 +82,7 @@ BR="bidi"$'\xe2\x80\xae'"txt"; git -C $T/repo worktree add -q -b "$BR" $T/bidi/t
 mig=$($S -c $T/team.yaml migrate w1 2>&1)
 [ -d $T/bidi/team-w1 ] && echo "$mig" | grep -qF "has branch 'bidi\xE2\x80\xAEtxt' checked out" && ! echo "$mig" | grep -qF "$BR" &&
   ok "migrate shows a worktree's branch name escaped (a bidi override), and keeps the worktree" || { bad "branch name with a bidi override"; echo "$mig"; }
-git -C $T/repo worktree remove --force $T/bidi/team-w1 2>/dev/null; git -C $T/repo branch -q -D "$BR" 2>/dev/null
+git -C $T/repo worktree remove --force "$T/bidi/team-w1" 2>/dev/null; git -C $T/repo branch -q -D "$BR" 2>/dev/null
 # The base is the remote branch: a local branch named like it (refs/heads/origin/main, which git takes
 # first for the short name) must not make a commit the base does not have look pushed, or migrate would
 # remove the only copy of it. The branch is the repository's, seen by every worktree: deleted right after.
@@ -93,13 +93,13 @@ mig=$($S -c $T/team.yaml migrate w1 2>&1)
 git -C $T/repo branch -q -D origin/main
 [ -d $BB ] && echo "$mig" | grep -qF "basebr/team-w1 HEAD is not contained in origin/main" && echo "$mig" | grep -qF "removed 0 worktree(s)" &&
   ok "migrate keeps a worktree with a commit outside the remote base, even with a local branch named like the base that holds it" || { bad "migrate with a local branch named like the base"; echo "$mig" | head -4; }
-git -C $T/repo worktree remove --force $BB 2>/dev/null
+git -C $T/repo worktree remove --force "$BB" 2>/dev/null
 # status.showUntrackedFiles=no in git's config hides new files from a plain `git status`: migrate asks for them.
 UW=$T/untr/team-w1; git -C $T/repo worktree add -q --detach $UW origin/main && echo scratch > $UW/new.txt
 git -C $T/repo config status.showUntrackedFiles no; mig=$($S -c $T/team.yaml migrate w1 2>&1); git -C $T/repo config --unset status.showUntrackedFiles
 [ -f $UW/new.txt ] && echo "$mig" | grep -qF "untr/team-w1 has uncommitted or untracked files" &&
   ok "migrate keeps a worktree with a new file even with status.showUntrackedFiles=no in git's config" || { bad "migrate with a new file under status.showUntrackedFiles=no"; echo "$mig" | head -4; }
-git -C $T/repo worktree remove --force $UW 2>/dev/null
+git -C $T/repo worktree remove --force "$UW" 2>/dev/null
 echo "--- unmounted volume"
 sed "s#volume: $VOL#volume: /Volumes/NotMounted#" $T/team.yaml > $T/team2.yaml
 $S -c $T/team.yaml down --yes w2 >/dev/null

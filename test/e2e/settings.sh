@@ -613,7 +613,7 @@ if [ ! -e $SRC/.state/tv ]; then
   mk "" "state: $T/ks"; od=$(nos $TC settings em | sdeny)
   owndeny "$od" $SRC/.state/tv $rsrc/.state/tv && ! echo "$od" | grep -qF "/ks/notes/**)" \
     && ok "settings deny the default state folder when it holds a team's state and the key names another folder, the one in use" || { bad "denies for a default state folder left behind by a key"; echo "$od" | grep -F "/.state/tv" | head -5; }
-  rmdir $SRC/.state/tv/settings $SRC/.state/tv/launch $SRC/.state/tv/prompts $SRC/.state/tv
+  rmdir "$SRC/.state/tv/settings" "$SRC/.state/tv/launch" "$SRC/.state/tv/prompts" "$SRC/.state/tv"
 else bad "test setup: $SRC/.state/tv exists already"; fi
 mk "" "state: $T/ks"; od=$(TEAM_STATE_DIR=$RT/ks $TC settings em | sdeny); on=$(nos $TC settings em | sdeny)
 ! echo "$od" | grep -qF "/ks/notes/**)" && ! echo "$od" | grep -qxF "Edit(/$T/ks/**)" && ! echo "$od" | grep -qxF "Edit(/$RT/ks/**)" && ! echo "$on" | grep -qF "/ks/notes/**)" \
