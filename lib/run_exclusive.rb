@@ -16,12 +16,12 @@
 # another file instead (the e2e uses its own).
 #
 # The old names (#273): before the rename the folder was software-factory/ and the variables
-# FACTORY_RUN_LOCK and FACTORY_RUN_EXCLUSIVE_HELD. For one release the old variables are still read
+# FACTORY_RUN_LOCK and FACTORY_RUN_EXCLUSIVE_HELD. In 0.4.0 the old variables are still read
 # (the new one wins when both are set), and a run on the default lock also holds the old default lock
 # and writes the old holder record and variable, so that a checkout that still has the old names
 # excludes this one, and the other way round, and nests with it. It takes the old lock through the old
 # lock's own queue, after the new one, so no run of either version is passed there. Remove the
-# fallback, and the old folder with it, after that release (docs/gate.md).
+# fallback, and the old folder with it, in the release after 0.4.0 (docs/gate.md).
 #
 # Waiting runs get the lock in the order they arrived (#283). Each takes a ticket, a file named by its
 # arrival time in <lock>.queue/, flocked for as long as the run waits; only the earliest live ticket
