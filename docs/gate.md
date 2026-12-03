@@ -141,7 +141,10 @@ does not wait a second time.
     both do. An older checkout does not read `FABRIKITO_RUN_LOCK`: with only that one set it stays on
     the old default lock, and the two versions no longer exclude each other. While checkouts of both
     ages are in use, set both variables to the same path.
-  - **Migration:** nothing to do. The first run creates `fabrikito/` beside the old folder. The old
-    folder `~/Library/Application Support/software-factory/` is made again by every run of this version
-    on the default lock for as long as the fallback exists, so deleting it has to wait for the release
-    after 0.4.0, which is also to remove the old variables, the old file and this paragraph.
+  - **Migration:** nothing to do on the default lock. A lock named by a variable needs both names while
+    checkouts of both ages are in use (the bullet above;
+    [Release notes: 0.4.0](release-0.4.0.md#when-you-upgrade)). The first run creates `fabrikito/`
+    beside the old folder. The old folder `~/Library/Application Support/software-factory/` is made
+    again by every run of this version on the default lock for as long as the fallback exists, so
+    deleting it has to wait for the release after 0.4.0, which is also to remove the old variables, the
+    old file and this paragraph.
