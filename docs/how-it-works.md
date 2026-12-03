@@ -16,6 +16,8 @@ This page shows how the parts fit together. Each section links to the page with 
 | `fabrikito` | The launcher. Every command (`check`, `up`, `view`, `titles`, `status`, `say`, `flush`, `attach`, `migrate`, `down`) is a function in it. `run-exclusive` hands over to `lib/run_exclusive.rb` before any team file is read. |
 | `lib/run_exclusive.rb` | `fabrikito run-exclusive`: runs one heavy command at a time on the host. See [One heavy run at a time](gate.md#one-heavy-run-at-a-time). |
 | `lib/team_config.rb` | Reads and validates the team file, and generates what each seat is started with: its prompt, kickoff, settings (permission rules and hooks) and claude flags. `fabrikito` calls it for every value. |
+| `lib/platform.sh` | The platform layer: sets `FAB_OS` (`macos` or `linux`) and holds a function for each operation whose form differs between macOS and Linux (`stat`, `date`, the SHA-256 tool, in-place `sed`, copies, a process's executable and working folder). `fabrikito` loads it first and refuses any other platform. |
+| `lib/platform.rb` | The platform layer's Ruby half: the platform, the mount table, whether a path is mounted, the removable-volume roots, path folding and the run lock's folder. |
 | `lib/session_start.sh` | A `SessionStart` hook: shows a seat its progress note and the state of its working directory. |
 | `lib/log_message.sh` | A `PostToolUse` and `PostToolUseFailure` hook on `SendMessage`: writes each message a seat sends to the message log. |
 | `lib/stop_gate.sh` | A `Stop` hook: runs the repository's gate when a seat ends a turn with uncommitted work. |
