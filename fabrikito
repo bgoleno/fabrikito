@@ -60,6 +60,9 @@ while [ -L "$src" ]; do
   case $src in /*) ;; *) src=$d/$src ;; esac
 done
 HERE=$(cd "$(dirname "$src")" && pwd)
+# The platform layer (#376): FAB_OS, and the helpers for what differs between macOS and Linux. On any
+# other platform it prints the refusal, and nothing else runs: no team file is looked for or read.
+. "$HERE/lib/platform.sh" || exit 1
 SELF="$HERE/fabrikito"
 RB="$HERE/lib/team_config.rb"
 
