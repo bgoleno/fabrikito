@@ -24,8 +24,8 @@ exists, a team on a pinned release has none of it, and 0.3.0 is the latest relea
    `run-exclusive` takes the old lock too, and makes its folder again if it is gone. Delete it once no
    checkout from before 0.4.0 is in use and you run a release that no longer has the fallback.
 
-Nothing else needs a step. `FACTORY_RUN_EXCLUSIVE_HELD` is set by `run-exclusive` for the command it
-runs, not by you.
+Nothing else needs a step. The third old variable, `FACTORY_RUN_EXCLUSIVE_HELD`, is set by
+`run-exclusive` for the command it runs, as the new `FABRIKITO_RUN_EXCLUSIVE_HELD` is, not by you.
 
 ## Changed
 
