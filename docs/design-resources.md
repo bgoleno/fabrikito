@@ -313,8 +313,9 @@ On Linux the kernel can enforce the limits, through cgroup v2.
 - Host pressure is read from `/proc/pressure/memory` (PSI) and `MemAvailable` in `/proc/meminfo`.
 - Without a systemd user session (a container, or a host where the memory controller is not delegated to
   the user), `up` says so in one line and the watcher alone enforces the limits, as on macOS.
-- These calls belong in the platform layer proposed in `docs/design-linux.md` (#371). Issue H follows
-  that design's issue A.
+- These calls belong in the platform layer of `docs/design-linux.md` (#371): `lib/platform.sh` for the
+  launch line, `lib/platform.rb` for the watcher's reads. Issue H follows that design's issues A to D,
+  and its Linux CI job (its issue F), which H's last criterion needs.
 
 Whether Ubuntu 24.04 delegates the memory controller to a user's systemd instance by default was not
 checked.
@@ -382,7 +383,7 @@ G); new code goes into new files where it can, to keep those edits small.
 | 4 | D. Detached jobs and `max_age` | F | `lib/resources.rb`; `test/e2e/resources.sh` |
 | 4 | F. The hold and the run lock | D | `lib/run_exclusive.rb`; `test/e2e/exclusive.sh`; `lib/resources.rb` (writes the hold file: after D, or D and F agree on the one function) |
 | 5 | G. Scrollback in the view | (alone on `fabrikito`) | `fabrikito` (`cmd_up`: `history-limit` and the Dynamic Profile; `cmd_view`; `cmd_check` warning); `test/e2e/view.sh`; `docs/commands.md` |
-| 6 | H. Linux: cgroup scopes | (after #371's issues A to D) | `lib/platform.sh`; `lib/resources.rb`; `fabrikito` (launch line); `test/e2e/resources.sh` |
+| 6 | H. Linux: cgroup scopes | (after `docs/design-linux.md`'s issues A to D, and its CI job, F) | `lib/platform.sh`; `lib/platform.rb`; `lib/resources.rb`; `fabrikito` (launch line); `test/e2e/resources.sh` |
 
 D and F both touch `lib/resources.rb`. If they run at the same time, F only adds a function to it, and
 D's engineer reviews that diff, or they run one after the other. The docs (`docs/how-it-works.md`,
