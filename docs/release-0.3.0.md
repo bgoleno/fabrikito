@@ -130,7 +130,8 @@ still there as a shim that prints a notice.
 
 **Hardening**
 
-Six hardening fixes, in these areas:
+Six hardening fixes, in these areas (security advisory
+[GHSA-6g42-gf7q-2wwp](https://github.com/bgoleno/fabrikito/security/advisories/GHSA-6g42-gf7q-2wwp)):
 
 - which tmux sessions a command treats as its team's: `up` stores the team's state folder and
   repository in each session it starts, and `up`, `down`, `say`, `flush`, `attach`, `view` and

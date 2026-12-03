@@ -350,7 +350,8 @@ out=$(rx_bound $S run-exclusive -- sh -c 'echo ran' 2>&1); rc=$?
   && ok "run-exclusive: a stale ticket is not waited for and is removed, and a link or folder in the queue is never followed" || { bad "run-exclusive: stale tickets (rc=$rc)"; echo "$out" | tail -2; ls -A $qd; }
 rmdir $qd/00000000000000000003-3; rmdir $qd 2>/dev/null
 # The old names (#273): FACTORY_RUN_LOCK and FACTORY_RUN_EXCLUSIVE_HELD, and the folder software-factory/,
-# still work for one release, so a checkout from before the rename and this one exclude each other and nest.
+# still work in 0.4.0 (the release after 0.4.0 is to remove them), so a checkout from before the rename
+# and this one exclude each other and nest.
 # The old variables name the same file the new ones do.
 echo "--- run-exclusive: the old names, for one release (#273)"
 rm -f $rx/go; mkdir -p $rx/ol
