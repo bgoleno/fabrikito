@@ -71,21 +71,31 @@ sha256_hex() {
 # not .bak, so a <file>.bak the caller keeps is never overwritten or removed; if a file with that name is
 # there, the helper refuses. The file is replaced by a new one, as sed -i does. Refused before sed runs,
 # so nothing is made or changed: a file that is not there, and a link (BSD sed refuses one, GNU sed
-# would put a plain file in its place, so the two platforms would differ).
+# would put a plain file in its place, so the two platforms would differ). When sed fails, the backup is
+# removed only while the file is still at its path: a sed that failed between its renames (GNU sed can)
+# may have left the file only under the backup's name, and it is moved back (sec on #384).
 sed_inplace() {
   local bak=.fab-sed.$$
   [ $# -eq 2 ] && [ -f "$2" ] && [ ! -L "$2" ] || return 1
   [ ! -e "$2$bak" ] && [ ! -L "$2$bak" ] || return 1
-  sed -i"$bak" -e "$1" -- "$2" 2>/dev/null || { rm -f -- "$2$bak"; return 1; }
+  if ! sed -i"$bak" -e "$1" -- "$2" 2>/dev/null; then
+    if [ -e "$2" ] || [ -L "$2" ]; then rm -f -- "$2$bak"
+    elif [ -f "$2$bak" ] && [ ! -L "$2$bak" ]; then mv -- "$2$bak" "$2" 2>/dev/null
+    fi
+    return 1
+  fi
   rm -f -- "$2$bak"
 }
 
 # clone_copy <src> <dst>: copy a file, sharing its blocks where the file system can (an APFS clone, a
 # reflink), and print how: clone or copy. Linux prints copy either way: `cp --reflink=auto` does not say
 # which it did. A failed clone attempt's partial file is removed before the plain copy; on failure the
-# caller removes <dst>, as it does today.
+# caller removes <dst>, as it does today. Anything at <dst> that is a link (dangling or not) or a folder
+# is refused before cp runs (sec on #384): GNU cp writes through a link where macOS cp -c replaces it, and
+# both copy into a folder, so the two platforms would differ and neither would write <dst> itself.
 clone_copy() {
   [ $# -eq 2 ] && [ -f "$1" ] || return 1
+  [ ! -L "$2" ] && [ ! -d "$2" ] || return 1
   if [ "$FAB_OS" = macos ]; then
     if cp -c -- "$1" "$2" 2>/dev/null; then echo clone; return 0; fi
     rm -f -- "$2"
@@ -123,6 +133,32 @@ exe_of_pid() {
     [[ $path == /* ]] || return 1
   fi
   if [ "$(fs_dev_ino "$path" 2>/dev/null)" = "$dev $ino" ]; then printf '%s\n' "$path"; else echo REPLACED; fi
+}
+
+# run_osa <osascript arguments>: osascript with a time limit of 30 seconds, printing what it printed
+# (standard output and error) and returning its status. A macOS Automation permission prompt would
+# otherwise leave it waiting forever, and `up` with it. On Linux there is no osascript: it fails, saying
+# so on standard error, and runs nothing.
+run_osa() {
+  local out p i rc=0
+  if [ "$FAB_OS" != macos ]; then echo "osascript is macOS only (the iTerm view needs macOS)" >&2; return 1; fi
+  out=$(mktemp "${TMPDIR:-/tmp}/fabrikito-osa.XXXXXX") || return 1
+  osascript "$@" >"$out" 2>&1 &
+  p=$!
+  for i in $(seq 1 60); do
+    kill -0 "$p" 2>/dev/null || break
+    sleep 0.5
+  done
+  if kill -0 "$p" 2>/dev/null; then
+    kill "$p" 2>/dev/null
+    rm -f "$out"
+    echo "osascript timed out after 30s (is a macOS Automation permission prompt waiting for iTerm?)" >&2
+    return 1
+  fi
+  wait "$p" || rc=$?
+  cat "$out"
+  rm -f "$out"
+  return "$rc"
 }
 
 # cwd_pids <dir>: the pids, on one line, of the processes whose working folder is <dir> (its physical
