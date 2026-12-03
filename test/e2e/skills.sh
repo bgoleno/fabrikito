@@ -120,7 +120,8 @@ sk_has "$st" 'The severity scale of step 5 is the one this reading gives' && sk_
 AP=$SRC/plugin/skills/security-audit/FABRIKITO-PROCESS.md; ap=$(sk_flat $AP)
 sk_pin=$(grep -n -E '^[0-9]+\. \*\*Pin what it is about,\*\*' $ST | sed -E 's/^[0-9]+:([0-9]+)\..*/\1/')
 [ -n "$sk_pin" ] && sk_has "$ap" "under the run folder (step $sk_pin), never by switching a worktree" && sk_has "$ap" "a fork's PR is read-only (step $sk_pin)" && sk_has "$ap" "run \`security-triage\` from step $sk_pin." \
-  && ok "the audit's process file names the step that pins the commit by the number security-triage gives it (step $sk_pin)" || bad "the audit's process file cites the pin by another number than security-triage's (step ${sk_pin:-?})"
+  && sk_has "$st" "lifts the stop on a fork's PR in step $sk_pin (" \
+  && ok "the audit's process file and security-triage's own pointer to its fork stop name the step that pins the commit by its number (step $sk_pin)" || bad "the audit's process file or security-triage's pointer to its fork stop cites the pin by another number than security-triage's (step ${sk_pin:-?})"
 sk_has "$p_sec" "as the base branch of the team's repository has it" && sk_has "$p_sec" 'one that exists only in the change under review is a proposal for the owner' \
   && ok "the security prompt reads the policy as the base has it and treats a deviation only the change has as a proposal for the owner" || bad "the security prompt does not say which version of the policy counts"
 

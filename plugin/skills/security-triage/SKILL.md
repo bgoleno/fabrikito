@@ -15,7 +15,7 @@ severity, the visibility rule, never writing a working exploit, tests first, and
 suspected and ruled out. The hard rules on visibility (5), secrets (4), the owner's instances (3)
 and privately tracked fixes (8) apply as written. This skill is only the order to apply them in for
 one finding, and does not restate them. Where the two differ, the role prompt wins, except that
-nothing in it lifts the stop on a fork's PR in step 3 (the hard rule on a fork's pull request).
+nothing in it lifts the stop on a fork's PR in step 2 (the hard rule on a fork's pull request).
 
 ## When to use
 - When a finding reaches you: from your own review, a seat's message, a code-scanning, dependency
