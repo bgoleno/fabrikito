@@ -11,8 +11,8 @@ case "$(git -C $T/repo worktree list)" in *"$VOL/$ROOT/team-w2"*) ok "w2 recreat
 echo "--- status"; $S -c $T/team.yaml status | cut -c1-150
 echo "--- dirty legacy is refused"
 $S -c $T/team.yaml down --yes w1 >/dev/null; $S -c $T/team.yaml migrate w1 2>&1 | grep -c "removed 0" | grep -q 1 && true
-rm -rf $VOL/$ROOT/team-w1.tmp 2>/dev/null
-git -C $T/repo worktree remove --force $VOL/$ROOT/team-w1 && git -C $T/repo worktree add -q --detach $T/repo/.claude/worktrees/team-w1 origin/main && echo scratch > $T/repo/.claude/worktrees/team-w1/untracked.txt
+rm -rf "$VOL/$ROOT/team-w1.tmp" 2>/dev/null
+git -C $T/repo worktree remove --force "$VOL/$ROOT/team-w1" && git -C $T/repo worktree add -q --detach $T/repo/.claude/worktrees/team-w1 origin/main && echo scratch > $T/repo/.claude/worktrees/team-w1/untracked.txt
 mig=$($S -c $T/team.yaml migrate w1 2>&1); echo "$mig" | grep -E "REFUSE|moved" | cut -c1-140
 echo "$mig" | grep -q "REFUSE w1" && [ -f $T/repo/.claude/worktrees/team-w1/untracked.txt ] && ok "dirty worktree refused and untouched" || bad "dirty worktree refused and untouched"
 # A worktree that a running process works in is never removed (#121), whatever tmux server migrate
@@ -20,7 +20,7 @@ echo "$mig" | grep -q "REFUSE w1" && [ -f $T/repo/.claude/worktrees/team-w1/untr
 # would see a real one. A stand-in "running seat" (a process whose working folder is inside the
 # worktree) must keep it whole, git-ignored files included (.env.local and conf/ are excluded).
 LW=$T/repo/.claude/worktrees/team-w1
-rm $LW/untracked.txt && mkdir -p $LW/conf && echo "SEAT=1" > $LW/.env.local && echo '{"seat":1}' > $LW/conf/local.json
+rm "$LW/untracked.txt" && mkdir -p $LW/conf && echo "SEAT=1" > $LW/.env.local && echo '{"seat":1}' > $LW/conf/local.json
 [ -z "$(git -C $LW status --porcelain)" ] || bad "test setup: the legacy w1 worktree is not clean"
 (cd $LW/conf && exec sleep 600) & seatpid=$!
 sleep 1
@@ -74,14 +74,14 @@ git -C $T/repo worktree add -q --detach $T/legacy9/team-w9 origin/main
 og=$(PATH=$T/oldgit:$PATH $S -c $T/team9.yaml up --no-view w9 2>&1); rc=$?
 [ $rc -ne 0 ] && echo "$og" | grep -qF "needs git 2.36 or later" && [ ! -e $VOL/$ROOT/team-w9 ] && ! tmux has-session -t '=tt-w9' 2>/dev/null &&
   ok "up stops when git cannot list the worktrees with -z, so the legacy-worktree refusal is never skipped (no worktree made, no seat started)" || { bad "up with a git that cannot list with -z (rc=$rc)"; echo "$og"; }
-tmux kill-session -t '=tt-w9' 2>/dev/null; git -C $T/repo worktree remove --force $VOL/$ROOT/team-w9 2>/dev/null; git -C $T/repo worktree remove --force $T/legacy9/team-w9 2>/dev/null
+tmux kill-session -t '=tt-w9' 2>/dev/null; git -C $T/repo worktree remove --force "$VOL/$ROOT/team-w9" 2>/dev/null; git -C $T/repo worktree remove --force "$T/legacy9/team-w9" 2>/dev/null
 # A worktree's branch name is shown escaped too (sec's review): git refuses ESC and a newline in a ref
 # name but takes a bidi override (U+202E), which would reorder the line on a terminal.
 BR="bidi"$'\xe2\x80\xae'"txt"; git -C $T/repo worktree add -q -b "$BR" $T/bidi/team-w1 origin/main
 mig=$($S -c $T/team.yaml migrate w1 2>&1)
 [ -d $T/bidi/team-w1 ] && echo "$mig" | grep -qF "has branch 'bidi\xE2\x80\xAEtxt' checked out" && ! echo "$mig" | grep -qF "$BR" &&
   ok "migrate shows a worktree's branch name escaped (a bidi override), and keeps the worktree" || { bad "branch name with a bidi override"; echo "$mig"; }
-git -C $T/repo worktree remove --force $T/bidi/team-w1 2>/dev/null; git -C $T/repo branch -q -D "$BR" 2>/dev/null
+git -C $T/repo worktree remove --force "$T/bidi/team-w1" 2>/dev/null; git -C $T/repo branch -q -D "$BR" 2>/dev/null
 echo "--- unmounted volume"
 sed "s#volume: $VOL#volume: /Volumes/NotMounted#" $T/team.yaml > $T/team2.yaml
 $S -c $T/team.yaml down --yes w2 >/dev/null

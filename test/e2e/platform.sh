@@ -123,7 +123,7 @@ if [ "$FAB_OS" = macos ]; then
 else
   pf_skip "exe_of_pid answers under pipefail when lsof writes more than a pipe holds" "macOS only: Linux reads /proc, not lsof"
 fi
-rm -f $PF/slp; cc -o $PF/slp $PF/slp.c
+rm -f "$PF/slp"; cc -o $PF/slp $PF/slp.c
 [ "$(exe_of_pid $pf_pid 2>/dev/null)" = REPLACED ] && ok "exe_of_pid prints REPLACED when another file is at the path the process runs" || bad "exe_of_pid after a replacement: '$(exe_of_pid $pf_pid 2>&1)'"
 kill $pf_pid 2>/dev/null; wait $pf_pid 2>/dev/null
 
@@ -200,5 +200,5 @@ fi
 pf_n=$((skipn - pf_skips0))
 [ "$pf_n" -gt 0 ] && [ "$pf_n" = "$(wc -l < $PF/skips | tr -d ' ')" ] && ! grep -vqE '^skip: .+ \((macOS|Linux) only: .+\)$' $PF/skips \
   && ok "each skipped case printed 'skip: <name> (<platform> only: <why>)' and was counted ($pf_n here)" || { bad "skips: counted $pf_n"; cat $PF/skips 2>&1 | head -3; }
-rm -rf $PF
+rm -rf "$PF"
 e2e_end=platform # the last line: test/e2e.sh checks that the file ran to here

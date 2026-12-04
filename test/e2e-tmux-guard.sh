@@ -274,6 +274,60 @@ else
   check "live-env new makes a folder for the live-env checks" 1
 fi
 
+# The guard is first on PATH only if the folder it is in goes into PATH as one entry, and it is the tmux a
+# command finds only if nothing stands before PATH. A colon in the checkout's path splits the entry in two
+# (the second one relative), and a shell function named tmux that the caller exported is what a bash
+# script calls, down's own kill-server included. In both the live test would run without the guard and
+# without a word, so live-env.sh refuses: for a colon at entry, whatever the command, before anything is
+# made; for a tmux that is not the guard once the guard is on PATH.
+echo "--- test/live-env.sh: no guard first on PATH, no live test"
+LEC=$X/s:c/test/live-env.sh
+mkdir -p "$X/s:c/test/guard" && cp "$UNDER" "$X/s:c/test/guard/tmux" && cp "$UNDER_LE" "$LEC" && chmod +x "$X/s:c/test/guard/tmux" "$LEC" || exit 2
+# lec <live-env arguments>: live-env.sh in the tree whose path holds a colon; sets rc, err, rec and call
+lec() { call="$*"; : > "$LOG"; limited env -i PATH="$X/bin:$sys" HOME="$HOME" "$LEC" "$@"; rec=$(cat "$LOG"); allerr="$allerr$err"$'\n'; }
+colon() { [ "$rc" != 0 ] && [ -z "$rec" ] && case $err in *"holds a colon"*"$X/s:c/test"*) true ;; *) false ;; esac; }
+d=$(env -i PATH="$X/bin:$sys" HOME="$HOME" "$LE" new 2>&1); dp=$(cd -P -- "$d" 2>/dev/null && pwd -P)
+case $dp in */sf-live.??????) ;; *) dp= ;; esac
+if [ -n "$dp" ]; then
+  les=$dp/tmux/tmux-$uid/default
+  lec run "$d" tmux ls; colon; check "refused, live-env run from a checkout whose path holds a colon: no command runs, and the message names the path" $?
+  lec run "$d" /bin/sh -c 'echo ran'; colon; check "refused there for a command that is not tmux too: nothing runs without the guard first on PATH" $?
+  lec down "$d"; colon && [ -d "$dp" ]; check "refused, live-env down from such a checkout: no tmux call, and the folder is left as it is" $?
+  lec new; made=$(printf '%s\n' "$err" | grep -E '^/.*/sf-live\.[A-Za-z0-9]{6}$' | head -1)
+  colon && [ -z "$made" ]; check "refused, live-env new from such a checkout: no folder is made" $?
+  # A file under test that did make one: it is removed here, by the helper whose path has no colon.
+  if [ -n "$made" ] && [ -d "$made" ]; then env -i PATH="$X/bin:$sys" HOME="$HOME" "$LE" down "$made" >/dev/null 2>&1; fi
+  case $dp in */sf-live.??????) if [ -d "$dp" ]; then rm -rf "$dp"; fi ;; esac
+else
+  check "live-env new makes a folder for the checks with a colon" 1
+fi
+# A function named tmux, exported by the bash that starts live-env.sh (the same bash, found the same way, so
+# that its way of exporting a function is the one live-env.sh's bash reads). It records and does nothing.
+# lef <live-env arguments>
+lef() {
+  call="$*"; : > "$LOG"; rm -f "$X/fn.log"
+  limited env -i PATH="$X/bin:$sys" HOME="$HOME" XG_FN="$X/fn.log" XG_LE="$LE" /usr/bin/env bash -c 'tmux() { echo "the function: tmux $*" >> "$XG_FN"; }; export -f tmux; exec "$XG_LE" "$@"' bash "$@"
+  rec=$(cat "$LOG"); allerr="$allerr$err"$'\n'
+}
+notguard() { [ "$rc" != 0 ] && [ -z "$rec" ] && [ ! -e "$X/fn.log" ] && case $err in *"not the guard"*) true ;; *) false ;; esac; }
+d=$(env -i PATH="$X/bin:$sys" HOME="$HOME" "$LE" new 2>&1); dp=$(cd -P -- "$d" 2>/dev/null && pwd -P)
+case $dp in */sf-live.??????) ;; *) dp= ;; esac
+if [ -n "$dp" ]; then
+  les=$dp/tmux/tmux-$uid/default
+  lef run "$d" /usr/bin/env bash -c 'tmux ls'; notguard; check "refused, live-env run with a function named tmux exported to it: a bash script would call the function, not the guard" $?
+  mkdir -m 700 "${les%/*}" 2>/dev/null; xt_socket "$les"
+  lef down "$d"; notguard && [ -S "$les" ]; check "refused, live-env down with such a function: its kill-server would be the function's, and the folder is left as it is" $?
+  if [ -S "$les" ]; then
+    le "TMUX_GUARD_ROOTS=$R" "TMUX_GUARD_REAL=$X/bin/tmux" "PATH=$X/g:$X/bin:$sys" -- down "$d"
+    [ ! -e "$dp" ] && passed "live-env down without the function: the environment is removed after all" -S "$les" kill-server || check "live-env down after the refusals" 1
+  else
+    check "the environment is still there after the refusals, to be removed without the function" 1
+  fi
+  case $dp in */sf-live.??????) if [ -d "$dp" ]; then rm -rf "$dp"; fi ;; esac
+else
+  check "live-env new makes a folder for the checks with a function named tmux" 1
+fi
+
 def_after=absent; [ -e "/tmp/tmux-$uid" ] && def_after=there
 call=; rc=; err=; rec=; [ "$def_after" = "$def_before" ]; check "the guard made no /tmp/tmux-<uid>: it is as it was before these checks ($def_before)" $?
 rm -rf "$X"

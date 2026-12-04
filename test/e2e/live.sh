@@ -121,7 +121,7 @@ got=$($LE run "$le" tmux new-session -d -s le-probe 2>&1 && $LE run "$le" tmux d
 leprobe() { $LE run "$le" tmux has-session -t '=le-probe' 2>/dev/null; }
 lepid=$($LE run "$le" tmux display-message -p -t '=le-probe:' '#{pid}' 2>/dev/null)
 # refusals: the command must not run at all
-leref() { rm -f $T/le-ran; out=$($LE run "$1" touch $T/le-ran 2>&1); rc=$?; [ $rc -ne 0 ] && [ ! -e $T/le-ran ] && echo "$out" | grep -qF -- "$2"; }
+leref() { rm -f "$T/le-ran"; out=$($LE run "$1" touch $T/le-ran 2>&1); rc=$?; [ $rc -ne 0 ] && [ ! -e $T/le-ran ] && echo "$out" | grep -qF -- "$2"; }
 leref $T/le-missing "does not exist" && ok "live-env run refuses a folder that does not exist" || { bad "live-env missing folder (rc=$rc)"; echo "$out"; }
 mkdir -p $T/le-plain/tmux $T/le-plain/state
 leref $T/le-plain "not made by" && ok "live-env run refuses a folder that live-env new did not make" || { bad "live-env plain folder (rc=$rc)"; echo "$out"; }
@@ -157,7 +157,7 @@ le4=$(env -u TMUX $LE new 2>/dev/null); [ -d "$le4/tmux" ] || { le4=$T/le4-none;
 ln -s "$le4/tmux" $T/le4link
 out=$($LE down "$T/le4link/.." 2>&1); rc=$?
 [ $rc = 0 ] && [ ! -e "$le4" ] && [ -d $T ] && [ -L $T/le4link ] && ok "live-env down resolves <link>/.. physically: it removes the folder the link leads into, and nothing else" || { bad "live-env down with <link>/.. (rc=$rc)"; echo "$out"; }
-rm -f $T/le4link; [ -e "$le4" ] && $LE down "$le4" >/dev/null 2>&1
+rm -f "$T/le4link"; [ -e "$le4" ] && $LE down "$le4" >/dev/null 2>&1
 case $lepid in ""|*[!0-9]*) lepid=; bad "test setup: the pid of the live-env server is not known" ;; esac
 leprobe || bad "test setup: the live-env server is not running before live-env down"
 out=$($LE down "$le" 2>&1); rc=$?
@@ -178,4 +178,17 @@ out=$(PATH=$T/nomktemp:$PATH TMPDIR=$E2L TEST_VOLUME=$VOL $SRC/test/e2e.sh 2>&1)
 out=$($SRC/test/e2e-exit-trap.sh 2>&1); rc=$?
 [ $rc = 0 ] && echo "$out" | grep -qE '^e2e-exit-trap: [1-9][0-9]* checks, 0 failed$' \
   && ok "test/e2e-exit-trap.sh: the exit trap and the cleanup of test/e2e.sh reach no tmux server but the run's own, and a child that exits early cleans up nothing" || { bad "test/e2e-exit-trap.sh (rc=$rc)"; echo "$out"; }
+# What test/e2e.sh refuses at entry and which repositories its setup may act on, by test/e2e-entry.sh: nested
+# runs again, with stand-ins that record what a run makes, removes and hands to git, and a stand-in git that
+# acts only inside the test's own folders. A script of its own for the same reason.
+# It is started here with git variables that name a repository made for this case, as a run from a git
+# hook would start it: the script makes git calls of its own, in its own shell, and they must not land
+# there (tl on the change). This run cleared its own GIT_* variables long ago, so they are set for this call.
+git init -q "$T/entry-git"; eg0=$(git -C "$T/entry-git" for-each-ref; cat "$T/entry-git/.git/HEAD" "$T/entry-git/.git/config"; ls "$T/entry-git/.git/objects" | wc -l)
+out=$(GIT_DIR="$T/entry-git/.git" GIT_WORK_TREE="$T/entry-git" "$SRC/test/e2e-entry.sh" 2>&1); rc=$?
+eg1=$(git -C "$T/entry-git" for-each-ref; cat "$T/entry-git/.git/HEAD" "$T/entry-git/.git/config"; ls "$T/entry-git/.git/objects" | wc -l)
+[ -d "$T/entry-git/.git" ] && [ "$eg1" = "$eg0" ] && ! git -C "$T/entry-git" rev-parse -q --verify HEAD >/dev/null 2>&1 \
+  && ok "test/e2e-entry.sh started with git variables that name another repository leaves it as it was: no commit, no ref, the same config" || { bad "test/e2e-entry.sh wrote to the repository its caller's git variables name"; git -C "$T/entry-git" log --oneline -3 2>&1 | head -3; }
+[ $rc = 0 ] && echo "$out" | grep -qE '^e2e-entry: [1-9][0-9]* checks, 0 failed$' \
+  && ok "test/e2e-entry.sh: test/e2e.sh refuses an odd volume, temp or checkout path before it makes anything, and its git commands act on its own repositories only" || { bad "test/e2e-entry.sh (rc=$rc)"; echo "$out"; }
 e2e_end=live # the last line: test/e2e.sh checks that the file ran to here

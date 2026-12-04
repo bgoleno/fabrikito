@@ -393,7 +393,7 @@ reject "other_teams: a folder whose only entry is a link named .DS_Store" "other
 # An empty folder inside this team's own work is still refused, as a missing one is (tl on #204).
 mkdir -p $T/repo/emptyst
 reject "other_teams: an empty folder in the repo" "other_teams: $T/repo/emptyst is, holds or sits inside this team's repository (repo.path)" "" "other_teams: [{ state: $T/repo/emptyst }]"
-rmdir $T/repo/emptyst
+rmdir "$T/repo/emptyst"
 # A team pinned to a release whose repo.path is the fabrikito checkout lists the checkout's
 # <repo>/.state/<team> (#205): a real team state folder whose real parent is named .state is exempt
 # from "sits inside" the repository, and gets every rule. Spelled through a link, the real path
@@ -423,7 +423,7 @@ reject "other_teams: a team folder under .State on disk, listed as .state" "othe
 reject "other_teams: the repo's .state root" "other_teams: $T/repo/.state is, holds or sits inside this team's repository (repo.path)" "" "other_teams: [{ state: $T/repo/.state }]"
 reject "other_teams: the repo, for a pinned team" "other_teams: $T/repo is, holds or sits inside this team's repository (repo.path)" "" "other_teams: [{ state: $T/repo }]"
 export TEAM_STATE_DIR=$T/state
-rm $T/repo/alias $T/repo/lnk/.state && rmdir $T/repo/lnk && rm -r "$T/repo/.state" "$T/repo/srclike" "$T/repo/realdir" "$T/repo/mc" "$T/pinst"
+rm "$T/repo/alias" "$T/repo/lnk/.state" && rmdir "$T/repo/lnk" && rm -r "$T/repo/.state" "$T/repo/srclike" "$T/repo/realdir" "$T/repo/mc" "$T/pinst"
 # A state root that cannot be listed finds no other teams, without a stack trace, and check says so.
 mkdir -p $T/uroot/u/settings $T/uroot/u/launch $T/uroot/u/prompts && chmod 300 $T/uroot
 uchk=$(TEAM_STATE_DIR=$T/uroot/u $S -c $T/sec.yaml check 2>&1); rc=$?; chmod 700 $T/uroot
@@ -476,7 +476,7 @@ for sd in triage notes settings launch prompts bin setup gate $cpd; do
     && [ "$(snap $sn)" = "$before" ] && [ -L $T/secstate/$sd ] && ! tmux has-session -t '=ts-sec' 2>/dev/null \
     && ok "up refuses a symlink at <state>/$sd, naming it, leaves the folder it points at unchanged and starts no seat" || { bad "up: symlink at <state>/$sd (rc=$src)"; echo "$sout" | tail -3; diff <(echo "$before") <(snap $sn); }
   tmux kill-session -t '=ts-sec' 2>/dev/null
-  rm $T/secstate/$sd; [ -z "$had" ] || mv $T/secstate/$sd.real $T/secstate/$sd
+  rm "$T/secstate/$sd"; [ -z "$had" ] || mv $T/secstate/$sd.real $T/secstate/$sd
 done
 # A plain file at the name is refused the same way, and left as it was.
 for sd in notes settings; do
@@ -485,9 +485,9 @@ for sd in notes settings; do
   [ $src != 0 ] && echo "$sout" | grep -qxF "error: $T/secstate/$sd is not a real folder (a symlink, or not a folder): remove it, then run up again" && [ "$(cat $T/secstate/$sd)" = plain ] \
     && ! tmux has-session -t '=ts-sec' 2>/dev/null && ok "up refuses a plain file at <state>/$sd, naming it, and starts no seat" || { bad "up: plain file at <state>/$sd (rc=$src)"; echo "$sout" | tail -3; }
   tmux kill-session -t '=ts-sec' 2>/dev/null
-  rm $T/secstate/$sd && mv $T/secstate/$sd.real $T/secstate/$sd
+  rm "$T/secstate/$sd" && mv $T/secstate/$sd.real $T/secstate/$sd
 done
-tmux kill-session -t '=ts-sec' 2>/dev/null; git -C $T/repo worktree remove --force $VOL/$ROOT/team-sec 2>/dev/null
+tmux kill-session -t '=ts-sec' 2>/dev/null; git -C $T/repo worktree remove --force "$VOL/$ROOT/team-sec" 2>/dev/null
 # A user who switched every hook off keeps that choice in seats without a gate, which then get no
 # note: check says which. Throwaway config folders, so the owner's own settings play no part.
 mkdir -p $T/cfgoff $T/cfgon && echo '{"disableAllHooks": true}' > $T/cfgoff/settings.json && echo '{}' > $T/cfgon/settings.json
@@ -586,15 +586,15 @@ IN=$T/kinst; mkdir -p $IN && cp -R $SRC/lib $SRC/roles $IN/ && IC="ruby $IN/lib/
 mk "plugin: false" "state: $T/ks"; mkdir -p $IN/.state/tv/notes && echo old > $IN/.state/tv/notes/em.md
 dw=$(nos $IC warnings 2>&1)
 echo "$dw" | grep -qF "warning: the state folder is $T/ks (from state: in the team file), but the default $RT/kinst/.state/tv also exists (a folder with content) and is a different folder." && ok "state: warns when the key points away from a default folder that has content" || { bad "state: a fresh start next to old state"; echo "$dw" | grep -E "^(warning|error)" | cut -c1-200; }
-rm -r $IN/.state/tv; ln -s $T/ks $IN/.state/tv; dw=$(nos $IC warnings 2>&1)
+rm -r "$IN/.state/tv"; ln -s $T/ks $IN/.state/tv; dw=$(nos $IC warnings 2>&1)
 echo "$dw" | grep -qF "note: $RT/kinst/.state/tv is a link to the state folder ($T/ks); state: in the team file wins, so the link is unused and can be removed." && ok "state: a default link to the same folder is named as unused" || { bad "state: unused link"; echo "$dw" | grep -E "^(note|error)" | cut -c1-200; }
-rm $IN/.state/tv; dw=$(nos $IC warnings 2>&1)
+rm "$IN/.state/tv"; dw=$(nos $IC warnings 2>&1)
 ! echo "$dw" | grep -qE "default .* also exists|is a link to the state folder" && ok "state: no state warning when the default folder is absent" || bad "state: warning without a default folder"
 # The .state exemption holds for a fabrikito checkout whose .state is a real folder, and not when it is a link into the checkout (sec on #270).
 : > $IN/fabrikito; mk "plugin: false" "state: $IN/.state/e2e-ks"; ivc=$(nos ruby $IN/lib/team_config.rb $T/v.yaml validate 2>&1); irc=$?
-mkdir -p $IN/src; rmdir $IN/.state; ln -s src $IN/.state; mk "plugin: false" "state: $IN/.state/e2e-ks"; ilc=$(nos ruby $IN/lib/team_config.rb $T/v.yaml validate 2>&1); ilrc=$?
+mkdir -p $IN/src; rmdir "$IN/.state"; ln -s src $IN/.state; mk "plugin: false" "state: $IN/.state/e2e-ks"; ilc=$(nos ruby $IN/lib/team_config.rb $T/v.yaml validate 2>&1); ilrc=$?
 [ $irc = 0 ] && [ $ilrc != 0 ] && echo "$ilc" | grep -qF "is, holds or sits inside this fabrikito checkout" && ok "state: .state of a fabrikito checkout is allowed, and not when .state is a link" || { bad "state: .state link in a fabrikito checkout (real=$irc link=$ilrc)"; echo "$ivc$ilc" | tail -2; }
-rm $IN/.state
+rm "$IN/.state"
 # up and the seats: no link, no TEAM_STATE_DIR in the seat, one folder for up and for the seat's say.
 mk "wrapper: $T/bin/wrap" "state: $T/ks3
 prompts: { common: $SRC/roles/common.md }"; sed -e 's/^team: tv/team: tk/' -e 's/prefix: tv/prefix: tk/' $T/v.yaml > $T/k.yaml

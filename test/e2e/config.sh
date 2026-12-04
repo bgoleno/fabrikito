@@ -84,7 +84,7 @@ REPO_EXTRA="bootstrap: \"$T/bin/boot-env $T/boot-env.log\"" mk "wrapper: $T/bin/
 env CLAUDE_CODE_MESSAGING_TOKEN=e2e-token CLAUDE_CODE_MESSAGING_SOCKET=$T/none.sock CLAUDE_CODE_MESSAGING_X=e2e-x 'CLAUDE_CODE_MESSAGING_A-B=e2e-ab' CLAUDECODE=1 \
   TEAM_STATE_DIR=$T/state7 $S -c $T/v.yaml up --no-view w6 >/dev/null 2>&1
 [ "$(cat $T/boot-env.log 2>/dev/null)" = "messaging=[] claudecode=unset role=w6" ] && ok "repo.bootstrap sees no CLAUDE_CODE_MESSAGING_* variable (token, socket, an unknown _X, a name bash cannot unset) and no CLAUDECODE" || { bad "bootstrap environment"; cat $T/boot-env.log 2>&1; }
-TEAM_STATE_DIR=$T/state7 $S -c $T/v.yaml down --yes w6 >/dev/null 2>&1; git -C $T/repo worktree remove --force $VOL/$ROOT/team-w6 2>/dev/null
+TEAM_STATE_DIR=$T/state7 $S -c $T/v.yaml down --yes w6 >/dev/null 2>&1; git -C $T/repo worktree remove --force "$VOL/$ROOT/team-w6" 2>/dev/null
 # An up interrupted during a hung bootstrap (tl, PR #106) stops the bootstrap and everything it
 # started, removes the new worktree and starts no seat, so the next up sets it up again.
 printf '#!/bin/sh\necho hanging-out\ntouch %s/boot-started\nsleep 60\n' $T > $T/bin/boot-hang; chmod +x $T/bin/boot-hang
@@ -107,9 +107,9 @@ fi
 sed -i '' "s#bootstrap: \"$T/bin/boot-hang\"#bootstrap: \"$T/bin/boot\"#" $T/v.yaml
 nx=$(TEAM_STATE_DIR=$T/state8 $S -c $T/v.yaml up --no-view w5 2>&1); rc=$?
 [ $rc -eq 0 ] && [ "$(grep -c '^w5 ' $T/boot.log)" = 1 ] && tmux has-session -t '=tv-w5' 2>/dev/null && ok "after a TERM, the next up sets the worktree up again before it starts the seat" || { bad "up after a TERM (rc=$rc)"; echo "$nx" | tail -4; }
-TEAM_STATE_DIR=$T/state8 $S -c $T/v.yaml down --yes w5 >/dev/null 2>&1; git -C $T/repo worktree remove --force $VOL/$ROOT/team-w5 2>/dev/null
+TEAM_STATE_DIR=$T/state8 $S -c $T/v.yaml down --yes w5 >/dev/null 2>&1; git -C $T/repo worktree remove --force "$VOL/$ROOT/team-w5" 2>/dev/null
 # A KILL cannot be trapped: the worktree stays, unmarked, and the next up sets it up before the seat.
-rm -f $T/boot-started; sed -i '' "s#bootstrap: \"$T/bin/boot\"#bootstrap: \"$T/bin/boot-hang\"#" $T/v.yaml
+rm -f "$T/boot-started"; sed -i '' "s#bootstrap: \"$T/bin/boot\"#bootstrap: \"$T/bin/boot-hang\"#" $T/v.yaml
 TEAM_STATE_DIR=$T/state8 $S -c $T/v.yaml up --no-view w5 > $T/hang2.out 2>&1 & upid=$!
 boot_started $upid || { bad "KILL mid-bootstrap: the bootstrap never started (up exited, or 60 s passed), so the KILL below is not during it"; cat $T/hang2.out; }
 kill -KILL $upid 2>/dev/null; wait $upid 2>/dev/null; pkill -f "$T/bin/boot-hang" 2>/dev/null; sleep 1
@@ -117,7 +117,7 @@ sed -i '' "s#bootstrap: \"$T/bin/boot-hang\"#bootstrap: \"$T/bin/boot\"#" $T/v.y
 nx=$(TEAM_STATE_DIR=$T/state8 $S -c $T/v.yaml up --no-view w5 2>&1); rc=$?
 [ -e $T/boot-started ] && [ $rc -eq 0 ] && echo "$nx" | grep -qF "is not marked set up" && [ "$(grep -c '^w5 ' $T/boot.log)" = 2 ] && tmux has-session -t '=tv-w5' 2>/dev/null &&
   ok "after a KILL mid-bootstrap, the next up finds the worktree unmarked and sets it up before it starts the seat" || { bad "up after a KILL (rc=$rc)"; echo "$nx" | tail -4; cat $T/boot.log; }
-TEAM_STATE_DIR=$T/state8 $S -c $T/v.yaml down --yes w5 >/dev/null 2>&1; git -C $T/repo worktree remove --force $VOL/$ROOT/team-w5 2>/dev/null
+TEAM_STATE_DIR=$T/state8 $S -c $T/v.yaml down --yes w5 >/dev/null 2>&1; git -C $T/repo worktree remove --force "$VOL/$ROOT/team-w5" 2>/dev/null
 # TERM, INT or HUP during git worktree add itself (#198, qa's forcing on #196): a git stand-in slows only
 # that command. up's trap is on before the worktree exists, so once git returns it removes the new
 # worktree by its exact path and starts no seat, with a setup (repo.bootstrap) and without one.
@@ -131,7 +131,7 @@ exec $realgit "\$@"
 G
 chmod +x $T/slowgit/git
 wt_add_signal() { # wt_add_signal <role> <signal>: up for <role> with the slowed git, the signal during the add
-  rm -f $T/wt-add-started; local upid i
+  rm -f "$T/wt-add-started"; local upid i
   PATH=$T/slowgit:$PATH TEAM_STATE_DIR=$T/state-wa $S -c $T/v.yaml up --no-view $1 > $T/wa-$1.out 2>&1 & upid=$!
   for i in $(seq 1 600); do [ -e $T/wt-add-started ] && break; kill -0 $upid 2>/dev/null || break; sleep 0.1; done
   [ -e $T/wt-add-started ] || { echo "the add never started"; kill -TERM $upid 2>/dev/null; wait $upid 2>/dev/null; return 1; }
@@ -142,18 +142,18 @@ wt_add_clean() { # no folder, no registered worktree, no seat, and the message
 }
 REPO_EXTRA="bootstrap: \"$T/bin/boot\"" mk "wrapper: $T/bin/wrap"; echo "  w11: { title: A, workdir: { type: worktree }, prompt_text: \"p\" }" >> $T/v.yaml
 wt_add_signal w11 TERM && wt_add_clean w11 && ok "TERM during git worktree add (with a setup): the new worktree is removed by its path, up says it was interrupted, no seat starts" || { bad "TERM during git worktree add, with a setup (rc=${wa_rc:-?})"; cat $T/wa-w11.out; git -C $T/repo worktree list; }
-git -C $T/repo worktree remove --force $VOL/$ROOT/team-w11 2>/dev/null
+git -C $T/repo worktree remove --force "$VOL/$ROOT/team-w11" 2>/dev/null
 mk "wrapper: $T/bin/wrap"; echo "  w12: { title: B, workdir: { type: worktree }, prompt_text: \"p\" }" >> $T/v.yaml
 wt_add_signal w12 TERM && wt_add_clean w12 && ok "TERM during git worktree add (no setup configured): the new worktree is removed by its path, up says it was interrupted, no seat starts" || { bad "TERM during git worktree add, no setup (rc=${wa_rc:-?})"; cat $T/wa-w12.out; git -C $T/repo worktree list; }
-git -C $T/repo worktree remove --force $VOL/$ROOT/team-w12 2>/dev/null
+git -C $T/repo worktree remove --force "$VOL/$ROOT/team-w12" 2>/dev/null
 wt_add_signal w12 HUP && wt_add_clean w12 && ok "HUP during git worktree add: the new worktree is removed, no seat starts" || { bad "HUP during git worktree add (rc=${wa_rc:-?})"; cat $T/wa-w12.out; git -C $T/repo worktree list; }
-git -C $T/repo worktree remove --force $VOL/$ROOT/team-w12 2>/dev/null
+git -C $T/repo worktree remove --force "$VOL/$ROOT/team-w12" 2>/dev/null
 # INT is not sent: a background job of a script starts with INT ignored, and an ignored signal cannot be trapped.
 # With no signal, the slowed add finishes, the trap is gone, and the seat starts as before.
-rm -f $T/wt-add-started; nx=$(PATH=$T/slowgit:$PATH TEAM_STATE_DIR=$T/state-wa $S -c $T/v.yaml up --no-view w12 2>&1); rc=$?
+rm -f "$T/wt-add-started"; nx=$(PATH=$T/slowgit:$PATH TEAM_STATE_DIR=$T/state-wa $S -c $T/v.yaml up --no-view w12 2>&1); rc=$?
 [ $rc -eq 0 ] && [ -d $VOL/$ROOT/team-w12 ] && tmux has-session -t '=tv-w12' 2>/dev/null && ok "up with a slowed git worktree add and no signal still creates the worktree and starts the seat" || { bad "up with a slowed git worktree add (rc=$rc)"; echo "$nx" | tail -4; }
-TEAM_STATE_DIR=$T/state-wa $S -c $T/v.yaml down --yes w12 >/dev/null 2>&1; git -C $T/repo worktree remove --force $VOL/$ROOT/team-w12 2>/dev/null
-rm -rf $T/slowgit
+TEAM_STATE_DIR=$T/state-wa $S -c $T/v.yaml down --yes w12 >/dev/null 2>&1; git -C $T/repo worktree remove --force "$VOL/$ROOT/team-w12" 2>/dev/null
+rm -rf "$T/slowgit"
 reject "a non-boolean sessions.claude.auto_memory" "sessions.claude.auto_memory must be true or false" "auto_memory: maybe"
 reject "a non-boolean roles.<id>.auto_memory" "roles.em.auto_memory must be true or false" "" "" ", auto_memory: 1"
 mk "auto_memory: true" "" ", auto_memory: false"
