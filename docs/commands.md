@@ -9,6 +9,7 @@ macOS or Ubuntu 24.04 LTS, `tmux`, `claude` (Claude Code), `git` 2.36 or later (
 `git worktree list -z`), `gh`, and `ruby` (it parses the YAML: the system ruby on macOS, which ships
 with it; Ubuntu's `ruby` package on Linux). Optional: a wrapper program that runs claude (see
 `sessions.claude.wrapper`). A C compiler is needed only for `test/e2e.sh`.
+<!-- every Linux requirement in this paragraph needs B to F (#377 to #381) -->
 
 `fabrikito` finds out which platform it is on from `uname -s`, with no setting to change it, and stops
 on any other platform before it reads a team file: `error: unsupported platform: <name> (fabrikito runs
@@ -16,12 +17,14 @@ on macOS and Linux)`.
 
 ### Linux
 
-Ubuntu 24.04 LTS is the only Linux that is tested. Install its packages:
+Ubuntu 24.04 LTS is the only Linux that is tested. Install its packages: <!-- "tested": needs F #381 (the CI job) -->
 
 ```
 sudo apt install tmux git ruby
+sudo apt install lsof                 # for migrate, for now
 sudo apt install build-essential      # only to run test/e2e.sh
 ```
+<!-- lsof: until #377 is complete (migrate's part comes after PR #387) -->
 
 and `gh` and Claude Code as their own instructions say. The versions tested are those of the 24.04
 archive: git 2.43.0, tmux 3.4, bash 5.2.21, ruby 3.2.3. Ubuntu 22.04 is not supported (its git, 2.34.1,
@@ -45,7 +48,8 @@ What differs from macOS:
   there, but the others are: every seat runs one known version, and `status` can tell when a seat's
   file was replaced ([Updating Claude Code](updating-claude-code.md)). On Linux it is a copy
   (`cp --reflink=auto`, a clone where the file system can make one), and `status` finds the running
-  file through `/proc/<pid>/exe`, so `lsof` is not needed. <!-- needs B #377 -->
+  file through `/proc/<pid>/exe`, so `status` does not need `lsof`. <!-- needs B #377 --> `migrate` still
+  uses `lsof` to find the processes working in a worktree, which is why it is in the packages above.
 - **Not checked yet on a Linux host:** cross-session messaging between seats, `say` against a real
   Claude Code, and the seats' hooks. The end-to-end test runs on Linux with a stand-in `claude`
   ([Testing](testing.md#on-linux)); the check with a real one is still to come

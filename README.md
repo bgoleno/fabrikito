@@ -10,8 +10,9 @@ nothing keeps two sessions out of each other's files or stops one from pushing s
 
 `fabrikito` sets that up from one YAML file. Each role becomes a persistent Claude Code session in a tmux
 session of its own, in a git worktree of its own, told what its role is and who else is on the team. The
-seats message each other, and on macOS one iTerm tab shows them all. It runs on macOS and on Ubuntu 24.04
-LTS. <!-- the Linux clause needs B to F (#377 to #381) -->
+seats message each other, and on macOS one iTerm tab shows them all. It runs on macOS. On Ubuntu 24.04
+LTS it passes the end-to-end test; a check with a real Claude Code is still to come (issue #382).
+<!-- the Linux sentence needs B to F (#377 to #381), and stays qualified until the live check of #382 -->
 
 ## What makes it different
 
@@ -97,7 +98,7 @@ can change any prompt.
 
 **You need** macOS or Ubuntu 24.04 LTS, `tmux`, `claude` (Claude Code), `git` 2.36 or later, `gh` and
 `ruby`, iTerm2 for `view` (macOS only), and a mounted volume for the seats' worktrees (the launcher never
-falls back to another disk). On Ubuntu: `sudo apt install tmux git ruby`. See
+falls back to another disk). On Ubuntu: `sudo apt install tmux git ruby lsof`. See
 [Requirements](docs/commands.md#requirements) and [Linux](docs/commands.md#linux). <!-- needs B to F (#377 to #381) -->
 
 ```

@@ -29,7 +29,7 @@ Source: [How it works](how-it-works.md), first paragraph; the [README](../README
 | Runs one heavy command at a time across every team on the host, in arrival order (`run-exclusive`). | [One heavy run at a time](gate.md#one-heavy-run-at-a-time) |
 | Loads a plugin of skills into every seat: procedures such as assigning an issue, starting a task, reviewing a pull request, verifying behaviour and merging a reviewed stack. | [The fabrikito plugin](plugin.md); the folders under `plugin/skills/` |
 | Runs every seat on the team's own copy of the `claude` executable, so an update elsewhere does not replace the file under a running seat. | [Updating Claude Code](updating-claude-code.md) |
-| On macOS, shows every running seat in one iTerm tab, one pane per seat. There is no view on Linux. | [The iTerm view](commands.md#the-iterm-view); [Linux](commands.md#linux) |
+| On macOS, shows every running seat in one iTerm tab, one pane per seat. There is no view on Linux. <!-- needs D #379 --> | [The iTerm view](commands.md#the-iterm-view); [Linux](commands.md#linux) |
 | Can run a team from a checkout fixed at a release, with its state folder kept outside that checkout. | [Pinned releases](pinned-release.md) |
 
 The commands are `check`, `up`, `status`, `view`, `titles`, `say`, `flush`, `attach`, `migrate`, `down`
@@ -106,8 +106,8 @@ Say these as the docs say them. Do not strengthen them.
 
 ## Known limits
 
-- **macOS and Ubuntu 24.04 only.** Every other platform, WSL 2 and other Linux distributions included,
-  is refused or untested. Linux has no view of all seats. Source: [Requirements](commands.md#requirements);
+- **macOS and Ubuntu 24.04 only.** Every other platform is refused; WSL 2 and other Linux distributions
+  report `Linux`, so they are not refused, and are untested. Linux has no view of all seats. Source: [Requirements](commands.md#requirements);
   [Linux](commands.md#linux). <!-- needs B to F (#377 to #381) -->
 - **On Linux, nothing has run with a real Claude Code yet.** Cross-session messaging between seats, `say`
   against Claude Code's input box and the seats' hooks are checked on macOS; on Linux the end-to-end

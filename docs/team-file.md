@@ -145,7 +145,7 @@ included: run `check` with the new version before a restart ([#300](../../../iss
 
 `up` makes the folder and its `claude/`, owner-only, before it starts anything, for each seat it is about
 to start. It refuses if the volume is not mounted, the same as for a worktree, and creates nothing: `mkdir`
-under an unmounted `/Volumes` path (or `/mnt/<name>` on Linux) would land on the internal disk. It also refuses a symlink at either
+under an unmounted `/Volumes` path (or `/mnt/<name>` on Linux) <!-- needs C #378, D #379 --> would land on the internal disk. It also refuses a symlink at either
 folder. A running seat keeps what it started with and picks up a change at its next start.
 
 Owner-only (mode 700) guards against other OS users, and only on a volume that honours ownership. It
