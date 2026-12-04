@@ -41,6 +41,27 @@ and `test/live-env.sh run "$d" tmux kill-session -t <name>` ends one session on 
 `env -u TMUX TEST_VOLUME=/Volumes/YourDrive test/e2e.sh` runs the launcher against a throwaway repo with a
 stand-in `claude` on a private tmux server. That is the one command, for a seat and for anyone else.
 
+### On Linux
+
+The same suite runs on both platforms. A case that can run on one platform only prints
+`skip: <name> (<platform> only: <why>)` on the other and is counted in the result line
+([Its result](#its-result)). <!-- "runs on both": passes on Linux once B to E (#377 to #380) land; the counted skips are on main (A #376) -->
+
+`TEST_VOLUME` on Linux names a real mount point you can write to, mounted with `exec`, as on macOS it
+names a mounted volume. A tmpfs does, and is what the CI job uses: <!-- the mount proof on Linux: needs C #378, D #379; the CI job: F #381 -->
+
+```
+sudo mkdir -p /mnt/fab-e2e
+sudo mount -t tmpfs -o "size=2g,exec,mode=0755,uid=$(id -u),gid=$(id -g)" fab-e2e /mnt/fab-e2e
+env -u TMUX TEST_VOLUME=/mnt/fab-e2e test/e2e.sh
+```
+
+The run takes the host's run lock as it does on macOS, in `~/.local/state/fabrikito/`. <!-- needs C #378 (the lock folder on Linux) -->
+
+A GitHub Actions job (`.github/workflows/linux.yml`) runs the syntax checks and the whole end-to-end
+test on `ubuntu-24.04` when started by hand (`gh workflow run linux.yml --ref <branch>`). It is not a
+required check. <!-- needs F #381 (PR #385); E #380 adds the pull_request and push-to-main triggers and removes E2E_NO_LOCK=1 from the job -->
+
 ### One run at a time
 
 The run takes the host's run lock itself ([#309](../../../issues/309)): after its first checks it starts

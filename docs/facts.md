@@ -29,7 +29,7 @@ Source: [How it works](how-it-works.md), first paragraph; the [README](../README
 | Runs one heavy command at a time across every team on the host, in arrival order (`run-exclusive`). | [One heavy run at a time](gate.md#one-heavy-run-at-a-time) |
 | Loads a plugin of skills into every seat: procedures such as assigning an issue, starting a task, reviewing a pull request, verifying behaviour and merging a reviewed stack. | [The fabrikito plugin](plugin.md); the folders under `plugin/skills/` |
 | Runs every seat on the team's own copy of the `claude` executable, so an update elsewhere does not replace the file under a running seat. | [Updating Claude Code](updating-claude-code.md) |
-| Shows every running seat in one iTerm tab, one pane per seat. | [The iTerm view](commands.md#the-iterm-view) |
+| On macOS, shows every running seat in one iTerm tab, one pane per seat. There is no view on Linux. <!-- needs D #379 --> | [The iTerm view](commands.md#the-iterm-view); [Linux](commands.md#linux) |
 | Can run a team from a checkout fixed at a release, with its state folder kept outside that checkout. | [Pinned releases](pinned-release.md) |
 
 The commands are `check`, `up`, `status`, `view`, `titles`, `say`, `flush`, `attach`, `migrate`, `down`
@@ -37,9 +37,12 @@ and `run-exclusive`. Source: [Commands](commands.md); the `case` at the end of `
 
 ## What it needs
 
-- macOS, `tmux`, `claude` (Claude Code), `git` 2.36 or later, `gh`, and the system `ruby` (no gems).
-  Source: [Requirements](commands.md#requirements).
-- iTerm is optional. It is used only for the view of all seats: `up --no-view`, or `display.iterm:
+- macOS or Ubuntu 24.04 LTS, `tmux`, `claude` (Claude Code), `git` 2.36 or later, `gh`, and `ruby` (no
+  gems: the system ruby on macOS, Ubuntu's `ruby` package on Linux). Ubuntu 24.04 is the only Linux
+  tested; 22.04 is not supported (its git is too old). Any other platform is refused before a team file
+  is read. Source: [Requirements](commands.md#requirements); [Linux](commands.md#linux); the `case` at
+  the top of `lib/platform.sh`. <!-- needs B to F (#377 to #381) -->
+- iTerm is optional, and macOS only. It is used only for the view of all seats: `up --no-view`, or `display.iterm:
   false` in the team file, runs a team without it, and `attach` works in any terminal. Source:
   [The iTerm view](commands.md#the-iterm-view); `cmd_view` in `fabrikito`.
 - Every seat is a separate Claude Code session with its own context, so token use grows with the
@@ -103,8 +106,13 @@ Say these as the docs say them. Do not strengthen them.
 
 ## Known limits
 
-- **macOS only.** The requirements name macOS, and parts of the launcher use macOS tools (the iTerm
-  view runs `osascript`). Source: [Requirements](commands.md#requirements).
+- **macOS and Ubuntu 24.04 only.** Every other platform is refused; WSL 2 and other Linux distributions
+  report `Linux`, so they are not refused, and are untested. Linux has no view of all seats. Source: [Requirements](commands.md#requirements);
+  [Linux](commands.md#linux). <!-- needs B to F (#377 to #381) -->
+- **On Linux, nothing has run with a real Claude Code yet.** Cross-session messaging between seats, `say`
+  against Claude Code's input box and the seats' hooks are checked on macOS; on Linux the end-to-end
+  test runs them with a stand-in `claude` only. Source: [Linux](commands.md#linux);
+  [#382](../../../issues/382). <!-- until the live check of #382 -->
 - **One machine, one OS user.** Every seat of every team on a machine runs as the same user, shares
   the tmux server and the GitHub credential, and can be typed into by any process of that user.
   Source: [Safety](safety.md).
@@ -163,6 +171,7 @@ These read well and are not true of the code on `main`:
 - That a seat cannot merge, push to the base branch or change its own rules. The rules make these an
   accident a seat is stopped or asked at, not something it cannot do.
 - That messages are authenticated, or that the message log proves who sent what.
-- That it runs on Linux or Windows, or without tmux.
+- That it runs on Windows, WSL 2 or a Linux other than Ubuntu 24.04, or without tmux.
+- That it has been run on Linux with a real Claude Code, or that seats message each other there. <!-- until the live check of #382 -->
 - That more seats mean faster work or lower cost. [Right-sizing a team](right-sizing.md) says token
   use grows with the seats that are working, and that a team of three to five is a good start.
