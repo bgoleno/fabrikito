@@ -121,8 +121,9 @@ does not wait a second time.
   earlier run keeps its variable, and that alone does not skip the lock.
 - **The old names** ([#273](../../../issues/273)). Before the rename to fabrikito the lock folder was
   `~/Library/Application Support/software-factory/` and the variables were `FACTORY_RUN_LOCK` and
-  `FACTORY_RUN_EXCLUSIVE_HELD`. For one release both still work, so that a checkout that has not been
-  updated and one that has still exclude each other and nest:
+  `FACTORY_RUN_EXCLUSIVE_HELD`. In 0.4.0, the first release with the new names, the old ones still work,
+  so that a checkout that has not been updated and one that has still exclude each other and nest. The
+  release after 0.4.0 is to remove them:
   - The old variables are read when the new ones are not set (the new one wins when both are). The old
     `FACTORY_RUN_EXCLUSIVE_HELD` of a parent run is accepted as the new one is.
   - On the default lock, a run also takes the old file (`software-factory/run-exclusive.lock`) once it has
@@ -143,4 +144,4 @@ does not wait a second time.
   - **Migration:** nothing to do. The first run creates `fabrikito/` beside the old folder. The old
     folder `~/Library/Application Support/software-factory/` is made again by every run of this version
     on the default lock for as long as the fallback exists, so deleting it has to wait for the release
-    after this one, which also removes the old variables, the old file and this paragraph.
+    after 0.4.0, which is also to remove the old variables, the old file and this paragraph.
