@@ -111,9 +111,12 @@ stand-in `claude`.
 ### Its result
 
 The exit code is authoritative: `test/e2e.sh` exits 0 only when it reaches the end with every
-assertion passed (`RESULT pass=<n> fail=0`), and non-zero when any assertion fails or the run stops
-early (a setup error, a signal). A run that stops early still removes what it made and says
-`ABORTED` on stderr. That makes it safe as a `repo.gate` command, which is judged by its exit code.
+assertion passed (`RESULT pass=<n> fail=0 skip=<n>`), and non-zero when any assertion fails or the run
+stops early (a setup error, a signal). A skip is a case that cannot run on this platform, such as a
+macOS-only case on Linux: it prints `skip:` with its reason and is counted, so a run whose cases were
+all skipped cannot read as a pass. `skip=<n>` is left out of the line when nothing was skipped. A run
+that stops early still removes what it made and says `ABORTED` on stderr. That makes it safe as a
+`repo.gate` command, which is judged by its exit code.
 
 ### Its own tmux server, and no other
 
