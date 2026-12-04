@@ -789,26 +789,38 @@ class TeamConfig
   # working on fabrikito keeps .state/ in its own checkout, tl on #200), a folder inside that
   # state root is exempt from "sits inside" it: the other teams' folders are there. So is a listed
   # folder that is a team's state folder in a fabrikito checkout's .state (listed_team_state?, #205).
-  # The refusals compare folded paths, which errs toward refusing; the exemption compares the real paths
-  # as spelt, so that a folder whose name differs from the state root's only in case, another folder on
-  # a case-sensitive disk, is not exempt (tl on #388). On a case-insensitive disk such a spelling is
-  # refused rather than exempted, the same direction.
+  # The refusals compare folded paths, which errs toward refusing. The exemption asks the disk instead
+  # (tl and qa on #388): two spellings that fold the same are one folder on a case-insensitive disk
+  # (macOS, an exFAT drive) and two on a case-sensitive one, so a folder whose name differs from the
+  # state root's only in case is exempt only where it is the state root's own folder, and a repository
+  # spelt in another case than the state root still holds it where the disk says so.
   def own_work_overlap(path, listed: false)
     fold = ->(x) { Platform.fold(x) }
     within = ->(i, o) { i == o || i.start_with?(o.end_with?('/') ? o : "#{o}/") }
-    # As spelt, but tagged UTF-8 as fold tags it, so two paths read under different locales still compare.
-    spelt = ->(x) { real_path(x).dup.force_encoding(Encoding::UTF_8) }
-    rp = spelt.call(path)
+    # Whether real path inner is outer or inside it on the disk: the folded paths say so, and the folder
+    # on inner's path that folds to outer is outer itself, spelt the same or, both existing, the same
+    # folder (File.identical?). Tagged UTF-8 as fold tags them, so paths read under different locales compare.
+    inside = lambda do |inner, outer|
+      i = inner.dup.force_encoding(Encoding::UTF_8)
+      o = outer.dup.force_encoding(Encoding::UTF_8)
+      fo = fold.call(o)
+      next false unless within.call(fold.call(i), fo)
+
+      i = File.dirname(i) until fold.call(i) == fo || i == File.dirname(i)
+      fold.call(i) == fo && (i == o || File.identical?(i, o))
+    end
+    rp = real_path(path)
     r = fold.call(rp)
-    root = spelt.call(File.dirname(state_dir))
+    rroot = real_path(File.dirname(state_dir))
+    root = fold.call(rroot)
     holds = ->(dir) { within.call(fold.call(real_path(dir)), r) }
-    in_root = rp != root && within.call(rp, root)
+    in_root = r != root && inside.call(rp, rroot)
     team_dir = listed && listed_team_state?(path)
     meets = lambda do |dir|
-      d = spelt.call(dir)
+      rd = real_path(dir)
       # Only a repository or workdir that holds the state root strictly: one that IS the state root
       # would exempt all of itself (sec on #200).
-      team_dir || (in_root && root != d && within.call(root, d)) ? holds.call(dir) : path_overlap?(path, dir)
+      team_dir || (in_root && root != fold.call(rd) && inside.call(rroot, rd)) ? holds.call(dir) : path_overlap?(path, dir)
     end
     return "is, holds or sits inside this team's repository (repo.path)" if meets.call(repo_path)
     return "is, holds or sits inside this team's worktree folder (#{worktree_root})" if meets.call(worktree_root)
