@@ -97,8 +97,20 @@ module Platform
   # A path as the overlap checks compare it: NFC, lower case, on both platforms. A case-insensitive
   # drive (APFS by default, and exFAT or vfat on Linux) would let two spellings of one folder pass as
   # different; folding errs toward refusing two folders whose names differ only in case.
+  # The path is read as UTF-8 whatever it is tagged (#378): with LANG unset, as on a minimal Linux host, an
+  # argument comes in US-ASCII or binary, and unicode_normalize raises on both or leaves the first as it
+  # is. A path that is not valid UTF-8 (a name a Linux disk holds) is folded around its invalid bytes,
+  # which stay as they are: unicode_normalize and downcase raise on such a string as a whole.
   def fold(path)
-    path.unicode_normalize(:nfc).downcase
+    s = path.to_s.dup.force_encoding(Encoding::UTF_8)
+    return s.unicode_normalize(:nfc).downcase if s.valid_encoding?
+
+    s.chars.chunk(&:valid_encoding?).map { |ok, cs| ok ? cs.join.unicode_normalize(:nfc).downcase : cs.join }.join
+  end
+
+  # An example of a storage volume on this platform, for messages: a removable drive's mount point.
+  def volume_example(on = os)
+    on == :macos ? '/Volumes/MyDrive' : '/mnt/data'
   end
 
   # The folder of the host's run lock (lib/run_exclusive.rb) under a home folder.
@@ -108,6 +120,12 @@ module Platform
     else
       File.join(home, '.local', 'state', 'fabrikito')
     end
+  end
+
+  # The run lock's folder before the rename (#273), which lib/run_exclusive.rb also holds for one release,
+  # or nil: macOS only, since no Linux host ever had a lock there (#378).
+  def legacy_lock_dir(home, on = os)
+    on == :macos ? File.join(home, 'Library', 'Application Support', 'software-factory') : nil
   end
 end
 
