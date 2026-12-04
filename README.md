@@ -10,7 +10,8 @@ nothing keeps two sessions out of each other's files or stops one from pushing s
 
 `fabrikito` sets that up from one YAML file. Each role becomes a persistent Claude Code session in a tmux
 session of its own, in a git worktree of its own, told what its role is and who else is on the team. The
-seats message each other, and one iTerm tab shows them all.
+seats message each other, and on macOS one iTerm tab shows them all. It runs on macOS and on Ubuntu 24.04
+LTS. <!-- the Linux clause needs B to F (#377 to #381) -->
 
 ## What makes it different
 
@@ -47,7 +48,7 @@ seats message each other, and one iTerm tab shows them all.
 
 ## What using it looks like
 
-You write a team file for your project and run `./fabrikito up`. A new iTerm tab opens with the manager's
+You write a team file for your project and run `./fabrikito up`. On macOS, a new iTerm tab opens with the manager's
 seat on the left at full height, since it is the one you talk to, and the other seats in rows beside it.
 You tell the manager what you want. It turns the request into issues with acceptance criteria and hands
 each to a seat as a written brief. The engineers work in their own worktrees and open pull requests, the
@@ -94,17 +95,18 @@ can change any prompt.
 
 ## Quick start
 
-**You need** macOS, `tmux`, `claude` (Claude Code), `git` 2.36 or later, `gh` and the system `ruby`, iTerm2
-for `view`, and a mounted volume for the seats' worktrees (the launcher never falls back to another disk).
-See [Requirements](docs/commands.md#requirements).
+**You need** macOS or Ubuntu 24.04 LTS, `tmux`, `claude` (Claude Code), `git` 2.36 or later, `gh` and
+`ruby`, iTerm2 for `view` (macOS only), and a mounted volume for the seats' worktrees (the launcher never
+falls back to another disk). On Ubuntu: `sudo apt install tmux git ruby`. See
+[Requirements](docs/commands.md#requirements) and [Linux](docs/commands.md#linux). <!-- needs B to F (#377 to #381) -->
 
 ```
 git clone https://github.com/bgoleno/fabrikito.git
 cd fabrikito
 cp teams/example.yaml teams/team.yaml     # edit it: repo.path, repo.github, storage, project, the roles
 ./fabrikito check                        # validate the team file and show where everything lives
-./fabrikito up                           # start the team (and open the iTerm tab)
-./fabrikito view                         # open the iTerm tab again, any time
+./fabrikito up                           # start the team (and, on macOS, open the iTerm tab)
+./fabrikito view                         # open the iTerm tab again, any time (macOS only)
 ./fabrikito say em "What is the plan for today?"
 ./fabrikito down --yes                   # stop the seats (worktrees are kept)
 ```

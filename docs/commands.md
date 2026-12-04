@@ -1,13 +1,55 @@
 # Commands
 
-What fabrikito needs, every `fabrikito` command and its options, which team file a command
-uses, and the iTerm view. For what `up` does step by step, see [How it works](how-it-works.md).
+What fabrikito needs, on macOS and on Linux, every `fabrikito` command and its options, which team file
+a command uses, and the iTerm view. For what `up` does step by step, see [How it works](how-it-works.md).
 
 ## Requirements
 
-macOS, `tmux`, `claude` (Claude Code), `git` 2.36 or later (for `git worktree list -z`), `gh`, and the
-system `ruby` (it parses the YAML; it ships with macOS). Optional: a wrapper program that runs claude (see
+macOS or Ubuntu 24.04 LTS, `tmux`, `claude` (Claude Code), `git` 2.36 or later (for
+`git worktree list -z`), `gh`, and `ruby` (it parses the YAML: the system ruby on macOS, which ships
+with it; Ubuntu's `ruby` package on Linux). Optional: a wrapper program that runs claude (see
 `sessions.claude.wrapper`). A C compiler is needed only for `test/e2e.sh`.
+
+`fabrikito` finds out which platform it is on from `uname -s`, with no setting to change it, and stops
+on any other platform before it reads a team file: `error: unsupported platform: <name> (fabrikito runs
+on macOS and Linux)`.
+
+### Linux
+
+Ubuntu 24.04 LTS is the only Linux that is tested. Install its packages:
+
+```
+sudo apt install tmux git ruby
+sudo apt install build-essential      # only to run test/e2e.sh
+```
+
+and `gh` and Claude Code as their own instructions say. The versions tested are those of the 24.04
+archive: git 2.43.0, tmux 3.4, bash 5.2.21, ruby 3.2.3. Ubuntu 22.04 is not supported (its git, 2.34.1,
+is older than 2.36), nor is any other distribution or WSL 2.
+<!-- the tested versions: needs E #380 (host block) and F #381 (CI) -->
+
+What differs from macOS:
+
+- **No view.** There is no iTerm on Linux, so there is no view of all seats: `up` starts the seats,
+  prints one line saying there is no view and how to attach, and exits 0; `view` exits 1 and prints the
+  `attach` command for each running seat. `view --print` prints the layout on both platforms, and
+  `display.iterm` is ignored on Linux, so one team file works on either. Use `./fabrikito attach <role>`,
+  or arrange the seats in your own terminal. `titles` works as on macOS. <!-- needs D #379 -->
+- **The storage volume** is any mount point in the kernel's mount table: a second disk under `/mnt`
+  (on a server, mount it through `/etc/fstab`), a drive under `/media/<user>`, or `/home` or `/` on a
+  host with one disk. See [Storage on Linux](team-file.md#storage-on-linux). <!-- needs C #378, D #379 -->
+- **The wrapper** (`sessions.claude.wrapper`) is used as on macOS when it is set. Linux has no privacy
+  grants for it to hold, so a team does not need one; it is still a way to run claude through another
+  program (`nice`, for example).
+- **The team's own copy of `claude`** is kept on Linux too. macOS's privacy grants are not a reason
+  there, but the others are: every seat runs one known version, and `status` can tell when a seat's
+  file was replaced ([Updating Claude Code](updating-claude-code.md)). On Linux it is a copy
+  (`cp --reflink=auto`, a clone where the file system can make one), and `status` finds the running
+  file through `/proc/<pid>/exe`, so `lsof` is not needed. <!-- needs B #377 -->
+- **Not checked yet on a Linux host:** cross-session messaging between seats, `say` against a real
+  Claude Code, and the seats' hooks. The end-to-end test runs on Linux with a stand-in `claude`
+  ([Testing](testing.md#on-linux)); the check with a real one is still to come
+  ([#382](../../../issues/382)).
 
 ## The commands
 
@@ -71,6 +113,8 @@ acted on under its full path and shown escaped, never split in two ([#134](../..
 one. Put it in a temporary folder and run it on a private server.
 
 ## The iTerm view
+
+The view is macOS only: on Linux there is none ([Linux](#linux)).
 
 `up` opens a new iTerm tab showing every running seat, unless `--no-view` is given or `display.iterm`
 is `false`; `view` opens it any time. The primary seat (`display.primary`, default the first role) is
