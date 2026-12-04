@@ -770,13 +770,45 @@ class TeamConfig
   # passes the state-folder test below, so this one must also catch a future worktree (qa on #200).
   # macOS disks are normally case-insensitive and normalization-insensitive, as an exFAT or vfat drive is
   # on Linux, and File.realpath keeps the path as typed, so paths compare in NFC lower case (tl and sec on
-  # #200), on both platforms (Platform.fold, #378); erring this way refuses more.
+  # #200), on both platforms (Platform.fold, #378). This serves the refusals (a listed folder, state:),
+  # where erring this way refuses more. It must not serve a decision to skip a found folder, where an
+  # overlap means no denies: that asks the disk (disk_overlap?, sec and tl on #388).
   def path_overlap?(a, b)
     fold = ->(x) { Platform.fold(x) }
     x = fold.call(real_path(a))
     y = fold.call(real_path(b))
-    within = ->(i, o) { i == o || i.start_with?(o.end_with?('/') ? o : "#{o}/") }
-    within.call(x, y) || within.call(y, x)
+    folded_within?(x, y) || folded_within?(y, x)
+  end
+
+  # Whether folded path i is o or inside it.
+  def folded_within?(i, o)
+    i == o || i.start_with?(o.end_with?('/') ? o : "#{o}/")
+  end
+
+  # Whether real path inner is outer or inside it on the disk (tl and qa on #388): the folded paths say
+  # so, and the folder on inner's path that folds to outer is outer itself, spelt the same or, both
+  # existing, the same folder (File.identical?: device and inode). On a case-insensitive disk (macOS, an
+  # exFAT drive) two spellings that fold the same are one folder; on a case-sensitive one they are two.
+  # A part that does not exist yet compares by spelling. Tagged UTF-8 as fold tags them, so paths read
+  # under different locales compare.
+  def inside_on_disk?(inner, outer)
+    fold = ->(x) { Platform.fold(x) }
+    i = inner.dup.force_encoding(Encoding::UTF_8)
+    o = outer.dup.force_encoding(Encoding::UTF_8)
+    fo = fold.call(o)
+    return false unless folded_within?(fold.call(i), fo)
+
+    i = File.dirname(i) until fold.call(i) == fo || i == File.dirname(i)
+    fold.call(i) == fo && (i == o || File.identical?(i, o))
+  end
+
+  # path_overlap? as the disk says. It serves only the decision to skip a found team folder, where an
+  # overlap means check writes no denies for it: folding there would err toward fewer denies, skipping
+  # another team's <root>/ME beside this team's <root>/me on a case-sensitive disk (sec on #388).
+  def disk_overlap?(a, b)
+    x = real_path(a)
+    y = real_path(b)
+    inside_on_disk?(x, y) || inside_on_disk?(y, x)
   end
 
   def overlaps_own_state?(path)
@@ -794,33 +826,29 @@ class TeamConfig
   # (macOS, an exFAT drive) and two on a case-sensitive one, so a folder whose name differs from the
   # state root's only in case is exempt only where it is the state root's own folder, and a repository
   # spelt in another case than the state root still holds it where the disk says so.
-  def own_work_overlap(path, listed: false)
+  # With found: true (a team folder found in the state root, which an overlap skips with no denies) the
+  # overlaps ask the disk too, since folding there errs toward fewer denies (sec and tl on #388). A listed
+  # folder, which an overlap refuses, keeps the folded tests.
+  def own_work_overlap(path, listed: false, found: false)
     fold = ->(x) { Platform.fold(x) }
-    within = ->(i, o) { i == o || i.start_with?(o.end_with?('/') ? o : "#{o}/") }
-    # Whether real path inner is outer or inside it on the disk: the folded paths say so, and the folder
-    # on inner's path that folds to outer is outer itself, spelt the same or, both existing, the same
-    # folder (File.identical?). Tagged UTF-8 as fold tags them, so paths read under different locales compare.
-    inside = lambda do |inner, outer|
-      i = inner.dup.force_encoding(Encoding::UTF_8)
-      o = outer.dup.force_encoding(Encoding::UTF_8)
-      fo = fold.call(o)
-      next false unless within.call(fold.call(i), fo)
-
-      i = File.dirname(i) until fold.call(i) == fo || i == File.dirname(i)
-      fold.call(i) == fo && (i == o || File.identical?(i, o))
-    end
     rp = real_path(path)
     r = fold.call(rp)
     rroot = real_path(File.dirname(state_dir))
     root = fold.call(rroot)
-    holds = ->(dir) { within.call(fold.call(real_path(dir)), r) }
-    in_root = r != root && inside.call(rp, rroot)
+    holds = lambda do |dir|
+      found ? inside_on_disk?(real_path(dir), rp) : folded_within?(fold.call(real_path(dir)), r)
+    end
+    in_root = r != root && inside_on_disk?(rp, rroot)
     team_dir = listed && listed_team_state?(path)
     meets = lambda do |dir|
       rd = real_path(dir)
       # Only a repository or workdir that holds the state root strictly: one that IS the state root
       # would exempt all of itself (sec on #200).
-      team_dir || (in_root && root != fold.call(rd) && inside.call(rroot, rd)) ? holds.call(dir) : path_overlap?(path, dir)
+      if team_dir || (in_root && root != fold.call(rd) && inside_on_disk?(rroot, rd))
+        holds.call(dir)
+      else
+        found ? disk_overlap?(path, dir) : path_overlap?(path, dir)
+      end
     end
     return "is, holds or sits inside this team's repository (repo.path)" if meets.call(repo_path)
     return "is, holds or sits inside this team's worktree folder (#{worktree_root})" if meets.call(worktree_root)
@@ -887,9 +915,10 @@ class TeamConfig
             skipped << [p, "a symlink: list it under other_teams if it is another team's state folder"]
           end
         elsif File.directory?(p) && team_state?(p)
-          if overlaps_own_state?(p)
+          # Skipped means no denies, so these ask the disk, not the folded spellings (sec on #388).
+          if disk_overlap?(p, state_dir)
             skipped << [p, "it is this team's own state folder, holds it or sits inside it"]
-          elsif (what = own_work_overlap(p))
+          elsif (what = own_work_overlap(p, found: true))
             skipped << [p, "it #{what}"]
           else
             found << { 'path' => p, 'observers' => [], 'how' => 'found' }

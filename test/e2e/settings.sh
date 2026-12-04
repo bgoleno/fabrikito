@@ -342,14 +342,17 @@ printf '%s\n' "$idn" | grep -qxF "Edit(/$T/repo/.state/other/**)" && printf '%s\
   && ok "other teams: a state root inside the repository still finds and lists the teams there" || { bad "other teams: state root inside the repository"; echo "$idn" | grep -F ".state/" | head -4; echo "$ichk" | grep -E "^(other teams|skipped|error)"; }
 # The exemption asks the disk (tl and qa on #388), where the refusals fold. On a case-sensitive disk
 # <repo>/.State/x is another folder than <repo>/.state/x, inside the repository, so it is refused; on
-# a case-insensitive one it is the state root's own folder, exempt as before.
+# a case-insensitive one it is the state root's own folder, exempt as before, so it is accepted (tl on #388).
+printf 'other_teams:\n  - { state: %s/repo/.State/x }\n' $T | cat $T/sec.yaml - > $T/incase.yaml
+cout=$(TEAM_STATE_DIR=$T/repo/.state/me $S -c $T/incase.yaml check 2>&1); rc=$?
 if [ -d "$T/repo/.State" ]; then
   skip "other teams: a listed folder in the repository whose name differs from the state root's only in case is not exempt" "case-insensitive disk: <repo>/.State is the state root itself"
+  [ $rc = 0 ] && echo "$cout" | grep -qxF "other teams: $T/repo/.state/other (found), $T/repo/.State/x (listed; not found yet)" \
+    && ok "other teams: a listed folder in the state root spelt in another case keeps the exemption where the disk is case-insensitive" || { bad "other teams: miscased state root, case-insensitive disk (rc=$rc)"; echo "$cout" | grep -E "^(other teams|skipped|error)|other_teams:" | head -3; }
 else
-  printf 'other_teams:\n  - { state: %s/repo/.State/x }\n' $T | cat $T/sec.yaml - > $T/incase.yaml
-  cout=$(TEAM_STATE_DIR=$T/repo/.state/me $S -c $T/incase.yaml check 2>&1); rc=$?
   [ $rc != 0 ] && echo "$cout" | grep -qF "other_teams: $T/repo/.State/x is, holds or sits inside this team's repository (repo.path)" \
     && ok "other teams: a listed folder in the repository whose name differs from the state root's only in case is not exempt" || { bad "other teams: miscased state root in the repository (rc=$rc)"; echo "$cout" | tail -2; }
+  skip "other teams: a listed folder in the state root spelt in another case keeps the exemption where the disk is case-insensitive" "case-sensitive disk: <repo>/.State is another folder"
 fi
 # A repo.path spelt in another case than the state root (qa on #388) still holds it where the disk is
 # case-insensitive, so the teams there keep the exemption. On a case-sensitive disk that spelling is
@@ -363,6 +366,31 @@ else
   skip "other teams: a repo.path spelt in another case than the state root keeps the exemption" "case-sensitive disk: $T/REPO is not the repository"
 fi
 rm -r "$T/repo/.state"
+# A found folder is skipped, with no denies, when it is, holds or sits inside this team's own state or
+# work, and that skip asks the disk, not the folded spellings (sec and tl on #388): on a case-sensitive
+# disk <root>/ME and <root>/WD beside this team's <root>/me and its seat's <root>/wd are other teams'
+# folders, and get their denies. On a case-insensitive disk they are this team's own, and are skipped.
+mkdir -p "$T/csroot/me" "$T/csroot/wd"
+sed "s#path: $T/proj }#path: $T/csroot/wd }#" $T/sec.yaml > $T/csfound.yaml
+if [ -d "$T/csroot/ME" ]; then
+  skip "other teams: a found folder whose name differs from this team's own state folder or a seat's working directory only in case gets its denies" "case-insensitive disk: the spellings are one folder, this team's own"
+else
+  for d in ME WD; do mkdir -p "$T/csroot/$d/settings" "$T/csroot/$d/launch" "$T/csroot/$d/prompts"; done
+  cdn=$(TEAM_STATE_DIR=$T/csroot/me ruby $SRC/lib/team_config.rb $T/csfound.yaml settings w1 2>&1 | ruby -rjson -e 'puts JSON.parse(STDIN.read)["permissions"]["deny"]' 2>&1)
+  cchk=$(TEAM_STATE_DIR=$T/csroot/me $S -c $T/csfound.yaml check 2>&1)
+  grep -qF "path: $T/csroot/wd }" $T/csfound.yaml && printf '%s\n' "$cdn" | grep -qxF "Edit(/$T/csroot/ME/**)" && printf '%s\n' "$cdn" | grep -qxF "Edit(/$T/csroot/WD/**)" \
+    && echo "$cchk" | grep -qxF "other teams: $T/csroot/ME (found), $T/csroot/WD (found)" && ! echo "$cchk" | grep -qF "skipped   : $T/csroot/" \
+    && ok "other teams: a found folder whose name differs from this team's own state folder or a seat's working directory only in case gets its denies" || { bad "other teams: found folder differing only in case"; printf '%s\n' "$cdn" | grep -F csroot; echo "$cchk" | grep -E "^(other teams|skipped|error)"; }
+fi
+# A listed folder that differs only in case from this team's own work is refused on both platforms,
+# even where that work is not made yet (here a worktree folder): the refusals fold, erring toward
+# refusing (tl on #388). Asking the disk would pass it, as a missing folder compares by spelling.
+sed "s#root: $ROOT }#root: $ROOT-cs }#" $T/sec.yaml > $T/cslisted.yaml
+printf 'other_teams:\n  - { state: %s/%s-CS/st }\n' "$VOL" "$ROOT" >> $T/cslisted.yaml
+lout=$(TEAM_STATE_DIR=$T/csroot/me $S -c $T/cslisted.yaml check 2>&1); rc=$?
+grep -qF "root: $ROOT-cs }" $T/cslisted.yaml && [ ! -e "$VOL/$ROOT-cs" ] && [ $rc != 0 ] \
+  && echo "$lout" | grep -qF "other_teams: $VOL/$ROOT-CS/st is, holds or sits inside this team's worktree folder ($VOL/$ROOT-cs)" \
+  && ok "other teams: a listed folder that differs only in case from this team's worktree folder, not yet made, is refused" || { bad "other teams: listed folder differing in case from own work (rc=$rc)"; echo "$lout" | tail -2; }
 # A state root that is the repository itself exempts nothing (sec on #200): a folder there is inside the repository.
 mkdir -p $T/repo/me
 rout=$(TEAM_STATE_DIR=$T/repo/me $S -c $T/inrepo.yaml check 2>&1); rc=$?
