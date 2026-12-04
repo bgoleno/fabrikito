@@ -1245,17 +1245,24 @@ class TeamConfig
       'timeout' => 5 }
   end
 
+  # The user's own settings file when it switches every hook off, else nil (hooks on, or the file
+  # is missing or unreadable).
+  def user_hooks_off
+    path = File.join(claude_config_paths[0], 'settings.json')
+    j = JSON.parse(File.read(path)) rescue nil
+    j.is_a?(Hash) && j['disableAllHooks'] == true ? path : nil
+  end
+
   # A line for check when the user's own settings switch every hook off: seats without a gate then
   # get no session-start note. nil when hooks are on, or the file is missing or unreadable.
   def hooks_note
-    path = File.join(claude_config_paths[0], 'settings.json')
-    j = JSON.parse(File.read(path)) rescue nil
-    return nil unless j.is_a?(Hash) && j['disableAllHooks'] == true
+    path = user_hooks_off
+    return nil unless path
 
     off = roles.keys.reject { |r| gate_on_stop?(r) }
     who = off.empty? ? 'no seat gets' : "#{off.join(', ')} #{off.size == 1 ? 'gets' : 'get'}"
     "disableAllHooks is true in #{path}, so #{who} no session-start note and no SendMessage logging " \
-      '(a gated seat turns hooks back on for its gate)'
+      'from the next up (a gated seat turns hooks back on for its gate)'
   end
 
   # The seat's Claude Code settings, written to <state>/settings/<id>.json and passed with
@@ -1280,15 +1287,14 @@ class TeamConfig
     end
     out['hooks'] = { 'SessionStart' => [{ 'hooks' => [session_start_hook(id)] }] }
     %w[PostToolUse PostToolUseFailure].each { |e| out['hooks'][e] = [{ 'matcher' => 'SendMessage', 'hooks' => [log_message_hook(id)] }] }
-    if gate_on_stop?(id)
-      out['hooks']['Stop'] = [{ 'hooks' => [stop_gate_hook(id)] }]
-      # --settings outranks project and local settings, so a disableAllHooks: true written in the
-      # seat's .claude/ cannot switch the gate off. It also turns on the user's own hooks for this
-      # seat if they had switched them all off in ~/.claude/settings.json. Only the gate, a safety
-      # control, justifies that: the session-start note is a convenience, so a seat without a gate
-      # keeps the owner's choice and goes without the note (check says so, see hooks_note).
-      out['disableAllHooks'] = false
-    end
+    out['hooks']['Stop'] = [{ 'hooks' => [stop_gate_hook(id)] }] if gate_on_stop?(id)
+    # --settings outranks project and local settings, so a disableAllHooks: true in a settings file
+    # of the seat's folder (one the seat wrote, or one a branch tracks) cannot switch off the hooks
+    # above: the note, the message log, the gate. For a gated seat this also turns on the user's
+    # own hooks if they had switched them all off in ~/.claude/settings.json. Only the gate, a
+    # safety control, justifies that: a seat without a gate keeps the owner's choice, read when the
+    # settings are written, and goes without the note and the log (check says so, see hooks_note).
+    out['disableAllHooks'] = false if gate_on_stop?(id) || !user_hooks_off
     out
   end
 

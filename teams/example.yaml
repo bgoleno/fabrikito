@@ -245,7 +245,7 @@ roles:
     skills:
       - "fabrikito:handoff": before /clear, /compact, a restart or the end of a session
       - "fabrikito:review-pr": to review a PR at its exact head and post one verdict
-      - "code-review": to review a PR's diff for correctness bugs
+      - "code-review": to review the diff of a PR that the team's own account wrote; for any other, the read-only second reader of fabrikito:review-pr step 5
       - "superpowers:writing-plans": to turn an agreed design into steps an engineer can follow
     permissions:
       deny:
@@ -319,7 +319,7 @@ roles:
       - "fabrikito:verify-behavior": to verify a PR at its exact head and post one result
       - "superpowers:verification-before-completion": before reporting a result
       - "superpowers:systematic-debugging": when a behaviour is not what the issue says
-      - "run": to start the app and see a change working
+      - "run": to start the app and see a change working, from your own branch; for a PR, from an export of its head outside your worktree (fabrikito:verify-behavior step 3), never from the head checked out in it
     permissions:
       deny:
         - Bash(gh pr merge *)
@@ -340,7 +340,7 @@ roles:
       - "fabrikito:handoff": before /clear, /compact, a restart or the end of a session
       - "fabrikito:review-pr": to review a PR at its exact head and post one verdict
       - "fabrikito:security-triage": when a finding, alert or report reaches you, before it is written anywhere
-      - "security-review": to review a branch's pending changes for security issues
+      - "security-review": for the pending changes of a branch you may check out (your own); never on a PR's head, which is not checked out in your worktree (fabrikito:review-pr step 4)
       - "fabrikito:security-audit": for security guidance or a focused vulnerability review of a codebase; it runs a full audit (writes report files) only when the owner asks for one, with the report kept in the team's triage folder outside the repository, never in the repo, an issue or a PR
     permissions:
       deny:
