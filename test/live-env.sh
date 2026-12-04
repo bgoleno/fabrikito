@@ -114,8 +114,9 @@ case ${1:-} in
     r=$(env_dir "$d")
     # Absolute, resolved folders: a relative one would point elsewhere once the command changes
     # directory, and tmux would then fall back to /tmp. A seat's own TEAM_CONFIG is dropped too, or
-    # fabrikito without -c would start the seat's real team (on this private server). A seat's own
-    # role gives way to the driver label (see the top).
+    # fabrikito without -c would name the seat's real team. That does not cover the launcher's other
+    # fallback, teams/team.yaml next to it: fabrikito itself refuses up, down and migrate without -c
+    # where TEAM_ROLE is set, as it is below. A seat's own role gives way to the driver label (see the top).
     s=$(cd -P -- "$r/state" && pwd -P) || die "$r/state does not exist"
     unset TMUX TEAM_CONFIG TEAM_SCRIPT
     export TMUX_TMPDIR=$r/tmux TEAM_STATE_DIR=$s TEAM_VIEW=0 TEAM_ROLE=live-test

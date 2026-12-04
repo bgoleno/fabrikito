@@ -3,7 +3,8 @@
 #
 #   ./fabrikito check                     validate the file and show where everything will live
 #   ./fabrikito up                        start the team
-#   ./fabrikito -c path/to/other.yaml up  use a different file (or set TEAM_CONFIG)
+#   ./fabrikito -c path/to/other.yaml up  use a different file (TEAM_CONFIG names one too, but with it
+#                                         set, up, down and migrate still want -c)
 #
 # To change the team dynamics: add, remove or reorder roles, change the prompts, models or
 # storage. Unknown keys are errors, so a typo cannot silently fall back to a default.

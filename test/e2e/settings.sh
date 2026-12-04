@@ -5,9 +5,11 @@
 echo "--- generated settings"
 # The user's rules, in team-then-role order, without duplicates. Rules the launcher adds itself
 # (Edit denies on its own files, the Read rules on the log, say's records (#212) and the triage folder, the Read denies
-# on the log, triage records and notes of secstate, the e2e's other team beside $T/state, #197, and the
-# Bash denies on tmux kill-server and kill-session, #308) are checked separately, so they are left out of these lists.
-perms() { ruby -rjson -e 'p = JSON.parse(File.read(ARGV[0]))["permissions"] || {}; %w[deny ask allow].each { |k| l = (p[k] || []).reject { |r| r.start_with?("Edit(//", "Bash(git push ", "Bash(tmux ", "Bash(env ") || r =~ %r{\ARead\(//.*/state/(messages\.log|(triage|say)/\*\*)\)\z} || r =~ %r{\ARead\(//.*/secstate/(messages\.log|triage/\*\*|notes/\*\*)\)\z} }; puts "#{k}=#{l.join(" | ")}" }; puts "disable=#{p["disableBypassPermissionsMode"]}"' "$1" 2>&1; }
+# on the log, triage records and notes of secstate, the e2e's other team beside $T/state, #197, the
+# Bash denies on tmux kill-server and kill-session, #308, and the Read denies on the team file's own default
+# folder <install>/.state/tt, which is not the folder in use: this run names its state folder in TEAM_STATE_DIR)
+# are checked separately, so they are left out of these lists.
+perms() { ruby -rjson -e 'p = JSON.parse(File.read(ARGV[0]))["permissions"] || {}; %w[deny ask allow].each { |k| l = (p[k] || []).reject { |r| r.start_with?("Edit(//", "Bash(git push ", "Bash(tmux ", "Bash(env ") || r =~ %r{\ARead\(//.*/state/(messages\.log|(triage|say)/\*\*)\)\z} || r =~ %r{\ARead\(//.*/secstate/(messages\.log|triage/\*\*|notes/\*\*)\)\z} || r =~ %r{\ARead\(//.*/\.state/tt/(messages\.log|(triage|notes|say)/\*\*)\)\z} }; puts "#{k}=#{l.join(" | ")}" }; puts "disable=#{p["disableBypassPermissionsMode"]}"' "$1" 2>&1; }
 # rules <file> <deny|ask|allow>: one rule per line
 rules() { ruby -rjson -e 'puts((JSON.parse(File.read(ARGV[0]))["permissions"] || {})[ARGV[1]] || [])' "$1" "$2"; }
 want_em='deny=Read(//**/.env) | Bash(touch tt-deny*)
@@ -211,9 +213,10 @@ done
 [ -z "$sd" ] && ok "say's record folder: Read denied to w1 and w2 (both spellings), readable by em" || { bad "say record read rules:$sd"; }
 # check names the Read deny for the seats that have it, and keeps it out of the protected-path count.
 # w1's team and role denies hold no Edit rule, so its protected paths are its Edit denies but the notes
-# and the auto-memory folder (#112) and the triage folder (#138), which check names on their own.
+# and the auto-memory folder (#112) and the triage folder (#138), which check names on their own, and the one
+# on the team file's own default state folder (.state/tt under the install), which check names too.
 nw1=$(sect w1 | sed -n 's/.*added: Edit deny on \([0-9]*\) protected paths.*/\1/p')
-ew1=$(rules $T/state/settings/w1.json deny | grep '^Edit(' | grep -v -e '/state/notes/' -e '/memory/\*\*' -e '/state/triage/\*\*' | wc -l | tr -d ' ')
+ew1=$(rules $T/state/settings/w1.json deny | grep '^Edit(' | grep -v -e '/state/notes/' -e '/memory/\*\*' -e '/state/triage/\*\*' -e '/\.state/tt/\*\*' | wc -l | tr -d ' ')
 sect w1 | grep -F "added: " | grep -qF ", Read deny on the message log" && ! sect em | grep -qF "Read deny on the message log" && [ -n "$nw1" ] && [ "$nw1" = "$ew1" ] \
   && ok "check: w1's added line names the message log Read deny (not counted among its $nw1 protected paths), em's does not" || { bad "check: message log Read deny line (counted $nw1, Edit denies $ew1)"; sect w1; sect em; }
 # A seat may write its own note without a prompt (it is outside its working directory), and only its
@@ -334,14 +337,17 @@ echo "$xchk" | grep -qxF "other teams: $X/xb (found), $T/far/xc (listed; observe
 # A state root inside the team's own repository (a team working on fabrikito keeps .state/ in
 # its checkout, tl on #200): a team found there, or listed there before it exists, is not "inside the
 # repository", so it still gets its denies.
-mkdir -p $T/repo/.state/me $T/repo/.state/other/settings $T/repo/.state/other/launch $T/repo/.state/other/prompts
+# The folder TEAM_STATE_DIR names is held to the key's rule now: inside a repository only under the .state of a
+# fabrikito checkout. So the repository here gets the two files a checkout is known by, for this case only.
+mkdir -p $T/repo/.state/me $T/repo/.state/other/settings $T/repo/.state/other/launch $T/repo/.state/other/prompts $T/repo/lib
+: > $T/repo/fabrikito; : > $T/repo/lib/team_config.rb
 printf 'other_teams:\n  - { state: %s/repo/.state/later }\n' $T | cat $T/sec.yaml - > $T/inrepo.yaml
 idn=$(TEAM_STATE_DIR=$T/repo/.state/me ruby $SRC/lib/team_config.rb $T/inrepo.yaml settings w1 2>&1 | ruby -rjson -e 'puts JSON.parse(STDIN.read)["permissions"]["deny"]' 2>&1)
 ichk=$(TEAM_STATE_DIR=$T/repo/.state/me $S -c $T/inrepo.yaml check 2>&1)
 printf '%s\n' "$idn" | grep -qxF "Edit(/$T/repo/.state/other/**)" && printf '%s\n' "$idn" | grep -qxF "Read(/$T/repo/.state/other/triage/**)" && printf '%s\n' "$idn" | grep -qxF "Edit(/$T/repo/.state/later/**)" \
   && echo "$ichk" | grep -qxF "other teams: $T/repo/.state/other (found), $T/repo/.state/later (listed; not found yet)" \
   && ok "other teams: a state root inside the repository still finds and lists the teams there" || { bad "other teams: state root inside the repository"; echo "$idn" | grep -F ".state/" | head -4; echo "$ichk" | grep -E "^(other teams|skipped|error)"; }
-rm -r "$T/repo/.state"
+rm -r "$T/repo/.state"; rm "$T/repo/fabrikito" "$T/repo/lib/team_config.rb"; rmdir "$T/repo/lib"
 # A state root that is the repository itself exempts nothing (sec on #200): a folder there is inside the repository.
 mkdir -p $T/repo/me
 rout=$(TEAM_STATE_DIR=$T/repo/me $S -c $T/inrepo.yaml check 2>&1); rc=$?
@@ -568,6 +574,62 @@ other_teams: [{ state: $T/far/ksx }]"; ko=$($S -c $T/v.yaml check 2>&1); rc=$?
 [ $rc != 0 ] && echo "$ko" | grep -qF "state: $T/far is, holds or sits inside the state folder of another team (other_teams: $T/far/ksx)" && ok "rejects state: a folder holding another team's listed state" || { bad "rejects state: holding a listed state (rc=$rc)"; echo "$ko" | tail -2; }
 reject "state: inside a team's state folder that is not listed" "state: $T/ks2/other/mine sits inside a team's state folder ($RT/ks2/other)" "" "state: $T/ks2/other/mine"
 reject "state: a folder holding a team's state folder" "state: $T/ks2 holds another team's state folder ($T/ks2/other)" "" "state: $T/ks2"
+# The same refusals hold for the folder in use when TEAM_STATE_DIR names it (it wins over the key): the
+# launcher writes settings, prompts, notes and the log there, and computes every seat's rules from it,
+# whichever way it was named. Each names the variable. An empty value is refused too: it would make the
+# folder the command runs in the state folder.
+rejenv() { # rejenv <what> <expected message> <value>
+  local what=$1 msg=$2 out rc; mk ""
+  out=$(TEAM_STATE_DIR="$3" $S -c $T/v.yaml check 2>&1); rc=$?
+  if [ $rc -ne 0 ] && echo "$out" | grep -qF -- "$msg"; then ok "rejects $what"; else bad "rejects $what (rc=$rc)"; echo "$out" | tail -2; fi
+}
+rejenv "TEAM_STATE_DIR: the empty string" "TEAM_STATE_DIR is set but empty" ""
+rejenv "TEAM_STATE_DIR: a relative path" "TEAM_STATE_DIR must be an absolute path" "rel/st"
+rejenv "TEAM_STATE_DIR: a path with .." "TEAM_STATE_DIR must not contain .." "$T/ks/../x"
+rejenv "TEAM_STATE_DIR: the filesystem root" "TEAM_STATE_DIR: / is or holds the home folder" "/"
+rejenv "TEAM_STATE_DIR: the home folder" "TEAM_STATE_DIR: $HOME is or holds the home folder" "$HOME"
+rejenv "TEAM_STATE_DIR: a file" "TEAM_STATE_DIR: $T/ksfile is a file, not a folder" "$T/ksfile"
+rejenv "TEAM_STATE_DIR: a volume that is not mounted" "TEAM_STATE_DIR: /Volumes/NoSuchVolume-e2e/st is on /Volumes/NoSuchVolume-e2e, which is not mounted" "/Volumes/NoSuchVolume-e2e/st"
+rejenv "TEAM_STATE_DIR: inside the repository" "TEAM_STATE_DIR: $T/repo/st is, holds or sits inside this team's repository (repo.path)" "$T/repo/st"
+rejenv "TEAM_STATE_DIR: inside a seat's working directory" "TEAM_STATE_DIR: $T/proj/st is, holds or sits inside seat em's working directory" "$T/proj/st"
+rejenv "TEAM_STATE_DIR: inside the worktree folder" "TEAM_STATE_DIR: $VOL/$ROOT/st is, holds or sits inside this team's worktree folder" "$VOL/$ROOT/st"
+rejenv "TEAM_STATE_DIR: inside the fabrikito checkout" "TEAM_STATE_DIR: $SRC/lib/st is, holds or sits inside this fabrikito checkout" "$SRC/lib/st"
+rejenv "TEAM_STATE_DIR: inside a team's state folder" "TEAM_STATE_DIR: $T/ks2/other/mine sits inside a team's state folder ($RT/ks2/other)" "$T/ks2/other/mine"
+rejenv "TEAM_STATE_DIR: a folder holding a team's state folder" "TEAM_STATE_DIR: $T/ks2 holds another team's state folder ($T/ks2/other)" "$T/ks2"
+mk ""; TEAM_STATE_DIR=$SRC/.state/e2e-ks-$$ $S -c $T/v.yaml check >/dev/null 2>&1 && TEAM_STATE_DIR=$T/envst $S -c $T/v.yaml check >/dev/null 2>&1 \
+  && ok "accepts TEAM_STATE_DIR: a folder under <checkout>/.state/, and a folder outside every checkout" || bad "accepts TEAM_STATE_DIR in a well-formed place"
+# The key is still checked when the variable wins, and the other commands refuse a bad variable as check does.
+mk "" "state: rel/st"; out=$(TEAM_STATE_DIR=$T/envst $S -c $T/v.yaml check 2>&1); rc=$?
+[ $rc -ne 0 ] && echo "$out" | grep -qF "state must be an absolute path" && ok "state: a bad key is refused even while TEAM_STATE_DIR names the folder in use" || { bad "a bad key under TEAM_STATE_DIR (rc=$rc)"; echo "$out" | tail -2; }
+mk ""; out=$(TEAM_STATE_DIR= TEAM_ROLE=em $S -c $T/v.yaml say em "must-not-be-sent" 2>&1); rc=$?
+[ $rc -ne 0 ] && echo "$out" | grep -qF "TEAM_STATE_DIR is set but empty" && ok "say refuses an empty TEAM_STATE_DIR instead of logging into the folder it runs in" || { bad "say with an empty TEAM_STATE_DIR (rc=$rc)"; echo "$out" | tail -2; }
+# A seat started while TEAM_STATE_DIR names another folder than the team file's own (its key, else the
+# default) has rules computed from the folder in use. Its settings also deny the team file's own folder,
+# in both spellings, as another team's is denied: the triage records, notes, message log and say records
+# there are the real team's, and a seat started under a wrong variable must not reach them by accident.
+sdeny() { ruby -rjson -e 'puts JSON.parse(STDIN.read)["permissions"]["deny"]'; }
+owndeny() { # owndeny <deny list> <folder as configured> <its real path>
+  local sp r
+  for sp in "$2" "$3"; do for r in "Read(/$sp/triage/**)" "Edit(/$sp/**)" "Read(/$sp/messages.log)" "Read(/$sp/notes/**)" "Read(/$sp/say/**)"; do
+    echo "$1" | grep -qxF "$r" || { echo "  missing: $r"; return 1; }
+  done; done
+}
+mk "" "state: $T/ks"; od=$(TEAM_STATE_DIR=$T/envst $TC settings em | sdeny)
+owndeny "$od" $T/ks $RT/ks && ok "settings under a TEAM_STATE_DIR that is not the key's folder also deny the key's folder: triage, notes, log, say records and every edit, in both spellings" || { bad "denies for the key's own folder under another TEAM_STATE_DIR"; echo "$od" | grep -F "/ks/" | head -5; }
+mk ""; od=$(TEAM_STATE_DIR=$T/envst $TC settings em | sdeny); rsrc=$(cd $SRC && pwd -P)
+owndeny "$od" $SRC/.state/tv $rsrc/.state/tv && ok "settings under a TEAM_STATE_DIR also deny the team's default state folder when the team file has no key" || { bad "denies for the default state folder under TEAM_STATE_DIR"; echo "$od" | grep -F "/.state/tv" | head -5; }
+# With a key that names a new folder, the default one can still hold the records made before it (a
+# team's state there: settings/, launch/, prompts/), and is denied too. Made here, removed by its paths.
+if [ ! -e $SRC/.state/tv ]; then
+  mkdir -p $SRC/.state/tv/settings $SRC/.state/tv/launch $SRC/.state/tv/prompts
+  mk "" "state: $T/ks"; od=$(nos $TC settings em | sdeny)
+  owndeny "$od" $SRC/.state/tv $rsrc/.state/tv && ! echo "$od" | grep -qF "/ks/notes/**)" \
+    && ok "settings deny the default state folder when it holds a team's state and the key names another folder, the one in use" || { bad "denies for a default state folder left behind by a key"; echo "$od" | grep -F "/.state/tv" | head -5; }
+  rmdir "$SRC/.state/tv/settings" "$SRC/.state/tv/launch" "$SRC/.state/tv/prompts" "$SRC/.state/tv"
+else bad "test setup: $SRC/.state/tv exists already"; fi
+mk "" "state: $T/ks"; od=$(TEAM_STATE_DIR=$RT/ks $TC settings em | sdeny); on=$(nos $TC settings em | sdeny)
+! echo "$od" | grep -qF "/ks/notes/**)" && ! echo "$od" | grep -qxF "Edit(/$T/ks/**)" && ! echo "$od" | grep -qxF "Edit(/$RT/ks/**)" && ! echo "$on" | grep -qF "/ks/notes/**)" \
+  && ok "settings add no deny on the team's own state folder when it is the folder in use (TEAM_STATE_DIR naming it by its real path, or no variable)" || { bad "own-folder denies when the folder in use is the team's own"; echo "$od" | grep -F "/ks/" | head -5; }
 # check warns when a deny covers a seat's own note (the allow cannot win), and says nothing otherwise.
 mk "" "state: $T/ks
 $(rule deny "\"Edit(/$RT/ks/**)\"")"; dw=$(nos $S -c $T/v.yaml check 2>&1)

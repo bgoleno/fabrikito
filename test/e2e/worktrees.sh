@@ -32,6 +32,7 @@ mig=$($S -c $T/team.yaml migrate w1 2>&1)
 kill $seatpid 2>/dev/null; wait $seatpid 2>/dev/null
 mig=$($S -c $T/team.yaml migrate w1 2>&1)
 [ ! -e $LW ] && echo "$mig" | grep -qE "moved  w1: removed .*/worktrees/team-w1;" && ok "the same worktree, idle once the process is gone, is migrated" || { bad "idle worktree not migrated"; echo "$mig" | head -4; }
+echo "$mig" | grep -qF "; '$S -c $T/team.yaml up w1' recreates it at" && ok "migrate's hint to recreate the worktree names the team file (-c), which up needs when run from a seat" || { bad "migrate's hint without -c"; echo "$mig" | grep moved; }
 # A backslash in the path must not hide the process working there: lsof prints it escaped, so the
 # path cannot be matched, and migrate refuses the worktree rather than guess.
 BW="$T/back\\tslash/team-w1"; mkdir -p "$T/back\\tslash" && git -C $T/repo worktree add -q --detach "$BW" origin/main
@@ -89,4 +90,38 @@ echo '  w3: { title: Worker Three, workdir: { type: worktree }, prompt_text: "w3
 rm_out=$($S -c $T/team2.yaml up --no-view w3 2>&1); echo "$rm_out" | grep -E "error|skip" | cut -c1-150 | head -2
 echo "$rm_out" | grep -q "is not mounted; refusing" && ok "unmounted volume refused with a clear error" || { bad "unmounted volume refused"; echo "<<<$rm_out>>>"; }
 [ ! -e /Volumes/NotMounted ] && ok "nothing created at the missing volume" || bad "nothing created at the missing volume"
+# The base is the remote branch: a local branch named like it (refs/heads/origin/main, which git takes
+# first for the short name) must not make a commit the base does not have look pushed, or migrate would
+# remove the only copy of it. The branch is the repository's, seen by every worktree: deleted right after.
+BB=$T/basebr/team-w1; git -C $T/repo worktree add -q --detach $BB origin/main
+git -C $BB -c user.name=e2e -c user.email=e2e@example.invalid commit -q --allow-empty -m "a commit the base does not have"
+git -C $T/repo branch -q origin/main "$(git -C $BB rev-parse HEAD)"
+mig=$($S -c $T/team.yaml migrate w1 2>&1)
+git -C $T/repo branch -q -D origin/main
+[ -d $BB ] && echo "$mig" | grep -qF "basebr/team-w1 HEAD is not contained in origin/main" && echo "$mig" | grep -qF "removed 0 worktree(s)" &&
+  ok "migrate keeps a worktree with a commit outside the remote base, even with a local branch named like the base that holds it" || { bad "migrate with a local branch named like the base"; echo "$mig" | head -4; }
+git -C $T/repo worktree remove --force "$BB" 2>/dev/null
+# status.showUntrackedFiles=no in git's config hides new files from a plain `git status`: migrate asks for them.
+UW=$T/untr/team-w1; git -C $T/repo worktree add -q --detach $UW origin/main && echo scratch > $UW/new.txt
+git -C $T/repo config status.showUntrackedFiles no; mig=$($S -c $T/team.yaml migrate w1 2>&1); git -C $T/repo config --unset status.showUntrackedFiles
+[ -f $UW/new.txt ] && echo "$mig" | grep -qF "untr/team-w1 has uncommitted or untracked files" &&
+  ok "migrate keeps a worktree with a new file even with status.showUntrackedFiles=no in git's config" || { bad "migrate with a new file under status.showUntrackedFiles=no"; echo "$mig" | head -4; }
+git -C $T/repo worktree remove --force "$UW" 2>/dev/null
+# The same for migrate (tl and sec2, reviews at 7266d2f): under a UTF-8 locale, a process in a folder with é
+# in its name elsewhere must not cost migrate its answer about a worktree with an ASCII path: busy, it is
+# kept and the holder named by its pid; idle, it is moved.
+AW=$T/asc/team-w1; git -C $T/repo worktree add -q --detach "$AW" origin/main
+AF="$T/caf"$'\xc3\xa9'; mkdir -p "$AF"; (cd "$AF" && exec sleep 600) & bp=$!
+(cd "$AW" && exec sleep 600) & seatpid=$!
+sleep 1
+raw=$(LC_ALL=C.UTF-8 lsof -w -d cwd -F n 2>/dev/null | grep -cxF "n$(cd "$AF" && pwd -P)")
+mig=$(LC_ALL=C.UTF-8 $S -c $T/team.yaml migrate w1 2>&1)
+[ "$raw" -ge 1 ] && [ -d "$AW" ] && echo "$mig" | grep -E "REFUSE w1: .*/asc/team-w1 is the working folder of a running process" | grep -qE "\(pid ([0-9]+ )*$seatpid( [0-9]+)*\)" && ! echo "$mig" | grep -F "REFUSE w1:" | grep -qE "[( ]$bp[ )]" &&
+  ok "migrate under a UTF-8 locale keeps a busy ASCII worktree, naming its holder's pid, while another process works in a folder with é in its name" || { bad "migrate with a busy ASCII worktree and a process in a non-ASCII folder elsewhere (holder $seatpid, bystander $bp, raw lines $raw)"; echo "$mig" | head -4; }
+kill $seatpid 2>/dev/null; wait $seatpid 2>/dev/null
+mig=$(LC_ALL=C.UTF-8 $S -c $T/team.yaml migrate w1 2>&1)
+[ "$raw" -ge 1 ] && [ ! -e "$AW" ] && echo "$mig" | grep -qE "moved  w1: removed .*/asc/team-w1;" &&
+  ok "migrate under a UTF-8 locale moves an idle ASCII worktree while another process works in a folder with é in its name" || { bad "migrate with an idle ASCII worktree and a process in a non-ASCII folder elsewhere (raw lines $raw)"; echo "$mig" | head -4; }
+kill $bp 2>/dev/null; wait $bp 2>/dev/null
+git -C $T/repo worktree remove --force "$AW" 2>/dev/null; rmdir "$AF" 2>/dev/null
 e2e_end=worktrees # the last line: test/e2e.sh checks that the file ran to here
