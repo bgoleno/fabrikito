@@ -789,16 +789,23 @@ class TeamConfig
   # working on fabrikito keeps .state/ in its own checkout, tl on #200), a folder inside that
   # state root is exempt from "sits inside" it: the other teams' folders are there. So is a listed
   # folder that is a team's state folder in a fabrikito checkout's .state (listed_team_state?, #205).
+  # The refusals compare folded paths, which errs toward refusing; the exemption compares the real paths
+  # as spelt, so that a folder whose name differs from the state root's only in case, another folder on
+  # a case-sensitive disk, is not exempt (tl on #388). On a case-insensitive disk such a spelling is
+  # refused rather than exempted, the same direction.
   def own_work_overlap(path, listed: false)
     fold = ->(x) { Platform.fold(x) }
     within = ->(i, o) { i == o || i.start_with?(o.end_with?('/') ? o : "#{o}/") }
-    r = fold.call(real_path(path))
-    root = fold.call(real_path(File.dirname(state_dir)))
+    # As spelt, but tagged UTF-8 as fold tags it, so two paths read under different locales still compare.
+    spelt = ->(x) { real_path(x).dup.force_encoding(Encoding::UTF_8) }
+    rp = spelt.call(path)
+    r = fold.call(rp)
+    root = spelt.call(File.dirname(state_dir))
     holds = ->(dir) { within.call(fold.call(real_path(dir)), r) }
-    in_root = r != root && within.call(r, root)
+    in_root = rp != root && within.call(rp, root)
     team_dir = listed && listed_team_state?(path)
     meets = lambda do |dir|
-      d = fold.call(real_path(dir))
+      d = spelt.call(dir)
       # Only a repository or workdir that holds the state root strictly: one that IS the state root
       # would exempt all of itself (sec on #200).
       team_dir || (in_root && root != d && within.call(root, d)) ? holds.call(dir) : path_overlap?(path, dir)
@@ -1515,7 +1522,10 @@ class TeamConfig
     pat = "#{pat[0...-3]}/**/*" if pat.end_with?('/**')
     # DOTMATCH: gitignore-style rules match dot folders, and the default note sits under .state/ (tl on #270).
     flags = File::FNM_PATHNAME | File::FNM_EXTGLOB | File::FNM_DOTMATCH
-    flags |= File::FNM_CASEFOLD # paths are folded on both platforms (Platform.fold); a miss would only lose the warning
+    # Case-insensitive on both platforms, like Platform.fold. Whether Claude Code's own matcher folds case
+    # on Linux is not known here (tl on #388): if it does not, a deny spelt in another case gets a warning
+    # it does not deserve; the other way round a deny would be missed. Only check's warning depends on it.
+    flags |= File::FNM_CASEFOLD
     File.fnmatch(pat, path, flags)
   end
 

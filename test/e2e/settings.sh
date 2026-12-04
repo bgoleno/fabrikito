@@ -340,6 +340,13 @@ ichk=$(TEAM_STATE_DIR=$T/repo/.state/me $S -c $T/inrepo.yaml check 2>&1)
 printf '%s\n' "$idn" | grep -qxF "Edit(/$T/repo/.state/other/**)" && printf '%s\n' "$idn" | grep -qxF "Read(/$T/repo/.state/other/triage/**)" && printf '%s\n' "$idn" | grep -qxF "Edit(/$T/repo/.state/later/**)" \
   && echo "$ichk" | grep -qxF "other teams: $T/repo/.state/other (found), $T/repo/.state/later (listed; not found yet)" \
   && ok "other teams: a state root inside the repository still finds and lists the teams there" || { bad "other teams: state root inside the repository"; echo "$idn" | grep -F ".state/" | head -4; echo "$ichk" | grep -E "^(other teams|skipped|error)"; }
+# That exemption goes by the paths as spelt, not folded (tl on #388): <repo>/.State/x is another folder
+# than <repo>/.state/x on a case-sensitive disk, inside the repository, so it is refused; on a
+# case-insensitive disk it is refused too, which errs toward refusing. Both platforms.
+printf 'other_teams:\n  - { state: %s/repo/.State/x }\n' $T | cat $T/sec.yaml - > $T/incase.yaml
+cout=$(TEAM_STATE_DIR=$T/repo/.state/me $S -c $T/incase.yaml check 2>&1); rc=$?
+[ $rc != 0 ] && echo "$cout" | grep -qF "other_teams: $T/repo/.State/x is, holds or sits inside this team's repository (repo.path)" \
+  && ok "other teams: a listed folder in the repository whose name differs from the state root's only in case is not exempt" || { bad "other teams: miscased state root in the repository (rc=$rc)"; echo "$cout" | tail -2; }
 rm -r "$T/repo/.state"
 # A state root that is the repository itself exempts nothing (sec on #200): a folder there is inside the repository.
 mkdir -p $T/repo/me
