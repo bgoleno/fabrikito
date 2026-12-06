@@ -709,6 +709,19 @@ else bad "test setup: $SRC/.state/tv exists already"; fi
 mk "" "state: $T/ks"; od=$(TEAM_STATE_DIR=$RT/ks $TC settings em | sdeny); on=$(nos $TC settings em | sdeny)
 ! echo "$od" | grep -qF "/ks/notes/**)" && ! echo "$od" | grep -qxF "Edit(/$T/ks/**)" && ! echo "$od" | grep -qxF "Edit(/$RT/ks/**)" && ! echo "$on" | grep -qF "/ks/notes/**)" \
   && ok "settings add no deny on the team's own state folder when it is the folder in use (TEAM_STATE_DIR naming it by its real path, or no variable)" || { bad "own-folder denies when the folder in use is the team's own"; echo "$od" | grep -F "/ks/" | head -5; }
+# A TEAM_STATE_DIR that differs from the team file's own folder only in case (here in a parent folder's
+# name, so the two are not side by side) is that folder or another one as the disk says (sec on #388).
+mkdir -p "$T/kc/own/settings" "$T/kc/own/launch" "$T/kc/own/prompts"; mk "" "state: $T/kc/own"
+od=$(TEAM_STATE_DIR=$T/KC/own $TC settings em | sdeny); kw=$(TEAM_STATE_DIR=$T/KC/own $TC warnings 2>&1)
+if [ -d "$T/KC" ]; then
+  ! echo "$od" | grep -qF "/kc/own/" && ! echo "$kw" | grep -qF "holds a team's state and is a different folder" \
+    && ok "a TEAM_STATE_DIR that differs from the team file's own folder only in case is that folder on a case-insensitive disk" || { bad "TEAM_STATE_DIR in another case, case-insensitive disk"; echo "$od" | grep -F "/kc/own/" | head -3; echo "$kw" | grep -F "different folder"; }
+  skip "a TEAM_STATE_DIR that differs from the team file's own folder only in case is another folder on a case-sensitive disk" "case-insensitive disk: $T/KC is $T/kc"
+else
+  owndeny "$od" $T/kc/own $RT/kc/own && echo "$kw" | grep -qF "warning: the state folder is $T/KC/own (from TEAM_STATE_DIR in the environment), but the team file's own state folder ($T/kc/own, from state: in the team file) holds a team's state and is a different folder." \
+    && ok "a TEAM_STATE_DIR that differs from the team file's own folder only in case is another folder on a case-sensitive disk" || { bad "TEAM_STATE_DIR in another case, case-sensitive disk"; echo "$od" | grep -F "/kc/own/" | head -3; echo "$kw" | grep -E "^warning" | cut -c1-200; }
+  skip "a TEAM_STATE_DIR that differs from the team file's own folder only in case is that folder on a case-insensitive disk" "case-sensitive disk: $T/KC is another folder"
+fi
 # check warns when a deny covers a seat's own note (the allow cannot win), and says nothing otherwise.
 mk "" "state: $T/ks
 $(rule deny "\"Edit(/$RT/ks/**)\"")"; dw=$(nos $S -c $T/v.yaml check 2>&1)
@@ -729,6 +742,18 @@ dw=$(nos $IC warnings 2>&1)
 echo "$dw" | grep -qF "warning: the state folder is $T/ks (from state: in the team file), but the default $RT/kinst/.state/tv also exists (a folder with content) and is a different folder." && ok "state: warns when the key points away from a default folder that has content" || { bad "state: a fresh start next to old state"; echo "$dw" | grep -E "^(warning|error)" | cut -c1-200; }
 rm -r "$IN/.state/tv"; ln -s $T/ks $IN/.state/tv; dw=$(nos $IC warnings 2>&1)
 echo "$dw" | grep -qF "note: $RT/kinst/.state/tv is a link to the state folder ($T/ks); state: in the team file wins, so the link is unused and can be removed." && ok "state: a default link to the same folder is named as unused" || { bad "state: unused link"; echo "$dw" | grep -E "^(note|error)" | cut -c1-200; }
+# A key spelt in another case than the link's folder: the same folder on a case-insensitive disk, another
+# on a case-sensitive one, as the disk says (sec on #388).
+mk "plugin: false" "state: $T/KS"; dw=$(nos $IC warnings 2>&1)
+if [ -d "$T/KS" ]; then
+  echo "$dw" | grep -qF "note: $RT/kinst/.state/tv is a link to the state folder ($T/KS);" && ok "state: a default link to the key's folder spelt in another case is named as unused on a case-insensitive disk" || { bad "state: link to the key's folder in another case, case-insensitive disk"; echo "$dw" | grep -E "^(note|warning|error)" | cut -c1-200; }
+  skip "state: a default link to a folder whose name differs from the key's only in case is another folder on a case-sensitive disk" "case-insensitive disk: $T/KS is $T/ks"
+else
+  echo "$dw" | grep -qF "warning: the state folder is $T/KS (from state: in the team file), but the default $RT/kinst/.state/tv also exists (a link to $RT/ks) and is a different folder." \
+    && ok "state: a default link to a folder whose name differs from the key's only in case is another folder on a case-sensitive disk" || { bad "state: link to another folder differing in case"; echo "$dw" | grep -E "^(note|warning|error)" | cut -c1-200; }
+  skip "state: a default link to the key's folder spelt in another case is named as unused on a case-insensitive disk" "case-sensitive disk: $T/KS is another folder"
+fi
+mk "plugin: false" "state: $T/ks"
 rm "$IN/.state/tv"; dw=$(nos $IC warnings 2>&1)
 ! echo "$dw" | grep -qE "default .* also exists|is a link to the state folder" && ok "state: no state warning when the default folder is absent" || bad "state: warning without a default folder"
 # The .state exemption holds for a fabrikito checkout whose .state is a real folder, and not when it is a link into the checkout (sec on #270).
@@ -736,6 +761,18 @@ rm "$IN/.state/tv"; dw=$(nos $IC warnings 2>&1)
 mkdir -p $IN/src; rmdir "$IN/.state"; ln -s src $IN/.state; mk "plugin: false" "state: $IN/.state/e2e-ks"; ilc=$(nos ruby $IN/lib/team_config.rb $T/v.yaml validate 2>&1); ilrc=$?
 [ $irc = 0 ] && [ $ilrc != 0 ] && echo "$ilc" | grep -qF "is, holds or sits inside this fabrikito checkout" && ok "state: .state of a fabrikito checkout is allowed, and not when .state is a link" || { bad "state: .state link in a fabrikito checkout (real=$irc link=$ilrc)"; echo "$ivc$ilc" | tail -2; }
 rm "$IN/.state"
+# The .state exemption asks the disk (sec on #388): <checkout>/.State is the checkout's .state on a
+# case-insensitive disk, and another folder in the checkout on a case-sensitive one.
+mkdir "$IN/.state"; mk "plugin: false" "state: $IN/.State/e2e-ks"; icc=$(nos ruby $IN/lib/team_config.rb $T/v.yaml validate 2>&1); icrc=$?
+if [ -d "$IN/.State" ]; then
+  [ $icrc = 0 ] && ok "state: <checkout>/.State is the checkout's .state on a case-insensitive disk, and allowed" || { bad "state: <checkout>/.State, case-insensitive disk (rc=$icrc)"; echo "$icc" | tail -2; }
+  skip "state: <checkout>/.State is another folder than the checkout's .state on a case-sensitive disk, and refused" "case-insensitive disk: <checkout>/.State is .state itself"
+else
+  [ $icrc != 0 ] && echo "$icc" | grep -qF "state: $IN/.State/e2e-ks is, holds or sits inside this fabrikito checkout" \
+    && ok "state: <checkout>/.State is another folder than the checkout's .state on a case-sensitive disk, and refused" || { bad "state: <checkout>/.State, case-sensitive disk (rc=$icrc)"; echo "$icc" | tail -2; }
+  skip "state: <checkout>/.State is the checkout's .state on a case-insensitive disk, and allowed" "case-sensitive disk: <checkout>/.State is another folder"
+fi
+rmdir "$IN/.state"
 # up and the seats: no link, no TEAM_STATE_DIR in the seat, one folder for up and for the seat's say.
 mk "wrapper: $T/bin/wrap" "state: $T/ks3
 prompts: { common: $SRC/roles/common.md }"; sed -e 's/^team: tv/team: tk/' -e 's/prefix: tv/prefix: tk/' $T/v.yaml > $T/k.yaml

@@ -453,7 +453,7 @@ class TeamConfig
   # own_work_overlap is not used here: it refuses "sits inside the worktree folder".
   # validate runs this once every role's tmpdir has passed validate_tmpdir. Paths compare as for
   # `state:` and other_teams (path_overlap?: real paths as far as they exist, so an unmounted volume
-  # is compared as written and stops nothing here).
+  # is compared as written and stops nothing here). All of these are refusals, so they fold, erring toward refusing.
   def validate_tmpdir_overlap
     with = roles.keys.select { |id| role(id).key?('tmpdir') }
     with.each_with_index do |id, i|
@@ -725,7 +725,8 @@ class TeamConfig
     return nil unless ENV.key?('TEAM_STATE_DIR')
 
     own = own_state_dir
-    return nil if fold_path(own) == fold_path(state_dir)
+    # One folder as the disk says (same_on_disk?), not by folded spelling (sec on #388).
+    return nil if same_on_disk?(own, state_dir)
 
     team_state?(own) ? own : nil
   end
@@ -852,13 +853,23 @@ class TeamConfig
     fold.call(i) == fo && (i == o || File.identical?(i, o))
   end
 
-  # path_overlap? as the disk says. It serves only the decision to skip a found team folder, where an
-  # overlap means check writes no denies for it: folding there would err toward fewer denies, skipping
-  # another team's <root>/ME beside this team's <root>/me on a case-sensitive disk (sec on #388).
+  # path_overlap? as the disk says. It serves the decisions where an overlap means fewer rules, not a
+  # refusal: skipping a found team folder (no denies for it) and dropping a folder from own_state_folders.
+  # Folding there would err toward fewer denies, skipping another team's <root>/ME beside this team's
+  # <root>/me on a case-sensitive disk (sec on #388).
   def disk_overlap?(a, b)
     x = real_path(a)
     y = real_path(b)
     inside_on_disk?(x, y) || inside_on_disk?(y, x)
+  end
+
+  # Whether a and b are one folder as the disk says: each is inside the other (inside_on_disk?), on real
+  # paths. Two spellings that differ only in case or Unicode form are one folder where the disk is
+  # case-insensitive and two where it is case-sensitive. A part that does not exist yet compares by spelling.
+  def same_on_disk?(a, b)
+    x = real_path(a)
+    y = real_path(b)
+    inside_on_disk?(x, y) && inside_on_disk?(y, x)
   end
 
   def overlaps_own_state?(path)
@@ -893,7 +904,8 @@ class TeamConfig
     meets = lambda do |dir|
       rd = real_path(dir)
       # Only a repository or workdir that holds the state root strictly: one that IS the state root
-      # would exempt all of itself (sec on #200).
+      # would exempt all of itself (sec on #200). The folded "is" tests here and in in_root only withhold
+      # the exemption, so they err toward the overlap test below, never toward exempting.
       if team_dir || (in_root && root != fold.call(rd) && inside_on_disk?(rroot, rd))
         holds.call(dir)
       else
@@ -1060,10 +1072,15 @@ class TeamConfig
 
   # The folders own_state_rules denies: the team file's own state folder, and with a key the default
   # one when it holds a team's state, each unless it is, holds or sits inside the folder in use.
+  # "Is" and "overlaps" are as the disk says (same_on_disk?, disk_overlap?), not by folded spelling, since
+  # either drops a folder's rules (sec on #388). up makes the folder in use before it writes settings, so
+  # on a case-insensitive disk a spelling of it in another case is that folder, and gets no rules.
   def own_state_folders
-    owns = [own_state_dir]
-    owns << File.expand_path(default_state_dir) if @c.key?('state') && team_state?(default_state_dir)
-    owns.uniq { |o| fold_path(o) }.reject { |o| fold_path(o) == fold_path(state_dir) || path_overlap?(o, state_dir) }
+    owns = []
+    [own_state_dir, (File.expand_path(default_state_dir) if @c.key?('state') && team_state?(default_state_dir))].compact.each do |o|
+      owns << o unless owns.any? { |k| same_on_disk?(k, o) }
+    end
+    owns.reject { |o| disk_overlap?(o, state_dir) }
   end
 
   # The Read deny on messages.log for a seat other than LOG_READER, in both spellings.
@@ -1546,6 +1563,8 @@ class TeamConfig
     Platform.fold(real_path(path))
   end
 
+  # Folded, so it serves refusals only (a temp folder holding the worktree folder, state: holding the home
+  # folder), where folding errs toward refusing. The <checkout>/.state exemption asks the disk instead.
   def path_within?(inner, outer)
     i = fold_path(inner)
     o = fold_path(outer)
@@ -1613,7 +1632,9 @@ class TeamConfig
       # repository may not, and git clean in a seat's worktree would delete state kept there (tl on #270).
       fab_checkout = File.file?(File.join(dir, 'fabrikito')) && File.file?(File.join(dir, 'lib', 'team_config.rb'))
       # .state must itself be a real folder (or missing): a link there leads anywhere in the checkout (sec on #270).
-      next if fab_checkout && !File.symlink?(ds) && path_within?(p, ds) && fold_path(p) != fold_path(ds) && path_within?(p, dir)
+      # Inside .state and not .state itself as the disk says (inside_on_disk?, same_on_disk?), not by folded
+      # spelling, since this exempts p from the refusal below (sec on #388).
+      next if fab_checkout && !File.symlink?(ds) && inside_on_disk?(real_path(p), real_path(ds)) && !same_on_disk?(p, ds) && inside_on_disk?(real_path(p), real_path(dir))
 
       die "#{name}: #{p} is, holds or sits inside #{what}: a state folder inside a checkout is tracked or is a seat's own work. " \
           "Use a folder outside every checkout, or one under <checkout>/.state/"
@@ -1636,7 +1657,8 @@ class TeamConfig
     return out if File.expand_path(here) == File.expand_path(d)
 
     from = state_source
-    if File.symlink?(d) && fold_path(d) == fold_path(here)
+    # One folder as the disk says: folded spelling would skip the warning below for another folder.
+    if File.symlink?(d) && same_on_disk?(d, here)
       out << "note: #{d} is a link to the state folder (#{here}); #{from} wins, so the link is unused and can be removed."
     elsif File.symlink?(d) || (File.directory?(d) && !empty_dir?(d))
       what = File.symlink?(d) ? "a link to #{real_path(d)}" : 'a folder with content'
