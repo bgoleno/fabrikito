@@ -210,12 +210,15 @@ if [ "$FAB_OS" = linux ]; then
   # A process in / whose folder cannot be read, and whose parent chain cannot be read either (a cat that
   # fails on /proc/<pid>/stat): it may descend from the team's tmux server, so migrate keeps the worktree.
   mkdir -p "$T/catstat"; printf '#!/bin/sh\ncase "$1" in /proc/*/stat) exit 1 ;; esac\nexec %s "$@"\n' "$(command -v cat)" > "$T/catstat/cat"; chmod +x "$T/catstat/cat"
+  # A session of its own keeps the run's tmux server up, so migrate has a server to ask.
+  tmux new-session -d -s tt-unread -c / "exec sleep 600"
   (cd / && exec sleep 600) & opid=$!
   sleep 0.3
   mig=$(PATH=$T/rlfail:$T/catstat:$PATH E2E_FAILPID=$opid $S -c $T/team.yaml migrate w1 2>&1)
   [ -d "$YW" ] && echo "$mig" | grep -qF "the working folder of process $opid, which may descend from this team's tmux server (its parent chain could not be read), could not be read" && echo "$mig" | grep -qF "removed 0 worktree(s)" &&
     ok "${UNR[5]}" || { bad "${UNR[5]} (pid $opid)"; echo "$mig" | head -4; }
   kill $opid 2>/dev/null; wait $opid 2>/dev/null
+  tmux kill-session -t '=tt-unread' 2>/dev/null
   git -C $T/repo worktree remove --force "$YW" 2>/dev/null
 else
   for u in "${UNR[@]}"; do skip "$u" "Linux only: macOS reads every folder of this user's through lsof"; done

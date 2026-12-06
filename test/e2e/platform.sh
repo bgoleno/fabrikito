@@ -269,8 +269,22 @@ if [ "$FAB_OS" = linux ]; then
       *) ok "cwd_list does not name a zombie of this user's as a process whose folder cannot be read" ;; esac
   else bad "zombie stand-in: pid '$pf_z' is not a zombie"; fi
   kill "$pf_zh" 2>/dev/null; wait "$pf_zh" 2>/dev/null
+  # A process whose main thread has exited (pthread_exit) while another thread runs shows State: Z
+  # too, but it is running: it is not skipped as a zombie. Its folder is named by cwd_unread, or
+  # counted by cwd_pids where the kernel still shows it.
+  printf '#include <pthread.h>\n#include <unistd.h>\nstatic void *run(void *a) { (void)a; sleep(30); return 0; }\nint main(int c, char **v) { pthread_t t; if (c < 2 || chdir(v[1])) return 1; if (pthread_create(&t, 0, run, 0)) return 1; pthread_exit(0); }\n' > "$PF/mt.c"
+  if cc -pthread -o "$PF/mt" "$PF/mt.c" 2>/dev/null; then
+    "$PF/mt" "$PF/cw2" & pf_mt=$!
+    sleep 0.5
+    if grep -q '^State:[[:space:]]*Z' "/proc/$pf_mt/status" 2>/dev/null; then
+      out=$(cwd_list | cwd_unread); pf_ans=$(cwd_pids "$PF/cw2")
+      case " $out $pf_ans " in *" $pf_mt "*) ok "cwd_list does not skip as a zombie a process whose main thread has exited while another thread runs" ;;
+        *) bad "a process with an exited main thread ($pf_mt) is neither named by cwd_unread ('$out') nor counted by cwd_pids ('$pf_ans')" ;; esac
+    else bad "thread stand-in $pf_mt does not show State: Z"; fi
+    kill $pf_mt 2>/dev/null; wait $pf_mt 2>/dev/null
+  else bad "cc could not build the thread stand-in"; fi
 else
-  for pf_x in "cwd_list names this user's process whose folder cannot be read (u<pid>), and cwd_pids still answers without it" "a real non-dumpable process of this user is named by cwd_unread and not counted by cwd_pids" "cwd_list with a readlink that fails for every pid is no answer (2), and so is cwd_pids" "cwd_list does not name a zombie of this user's as a process whose folder cannot be read"; do
+  for pf_x in "cwd_list names this user's process whose folder cannot be read (u<pid>), and cwd_pids still answers without it" "a real non-dumpable process of this user is named by cwd_unread and not counted by cwd_pids" "cwd_list with a readlink that fails for every pid is no answer (2), and so is cwd_pids" "cwd_list does not name a zombie of this user's as a process whose folder cannot be read" "cwd_list does not skip as a zombie a process whose main thread has exited while another thread runs"; do
     pf_skip "$pf_x" "Linux only: macOS reads every folder of this user's through lsof"
   done
 fi

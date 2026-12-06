@@ -256,11 +256,18 @@ cwd_list() {
 }
 # The real uid of process <pid>, from /proc/<pid>/status (Linux), which any user can read, or nothing
 # (status 1) for a zombie (State: Z, before Uid: in that file): it has exited and holds no folder, and
-# named as unread under the team's tmux server it would keep migrate refusing until it is reaped.
+# named as unread under the team's tmux server it would keep migrate refusing until it is reaped. A
+# process whose main thread has exited while its other threads run shows Z too, and its folder cannot
+# be read either (proc(5)): it is still running, so it counts as a zombie only with no other thread in
+# /proc/<pid>/task.
 pf_live_uid() {
   local k v rest
+  local -a t
   while read -r k v rest; do
-    [ "$k" = "State:" ] && [ "$v" = Z ] && return 1
+    if [ "$k" = "State:" ] && [ "$v" = Z ]; then
+      t=(/proc/"$1"/task/*)
+      [ "${#t[@]}" -gt 1 ] || return 1
+    fi
     [ "$k" = "Uid:" ] && { pf_out '[0-9]+' "$v"; return; }
   done 2>/dev/null <"/proc/$1/status"
   return 1
