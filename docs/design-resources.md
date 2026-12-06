@@ -223,7 +223,8 @@ A process belongs to a seat when one of these holds:
 2. **The watcher saw it in that tree before.** Each sample records the pid and start time of every
    process of the seat. A job whose parent exits (a Bash-tool command left running, `nohup`, `setsid`)
    keeps its seat for as long as that pid has that start time. This is the main way a detached job is
-   found.
+   found. The record is kept in the team's state folder, and entries whose pid no longer has that start
+   time are dropped, so a watcher that restarts still knows the jobs it saw.
 3. **It has `launchd` as its parent and its environment holds `FABRIKITO_SEAT=<team state>:<role>`**,
    which the launch script exports. This covers a job that detached between two samples. It counts only
    for a process whose parent is `launchd`; for any other, the tree decides. macOS shows another
@@ -242,6 +243,10 @@ What the watcher cannot see:
 - per-user daemons a seat's command started that were already running before.
 Such a process belongs to no seat, and no limit or `max_age` applies to it. Its memory still counts in
 the host's pressure, so the hold (below) still acts.
+
+The other way round, a per-user daemon that a seat's command starts first, and that other seats or the
+owner then share, carries that seat's marker. It counts toward that seat and is stopped at `max_age`
+like any detached job; the seat is told, and its next user starts it again.
 
 The **protected** processes are the pane's shell, the launch script, the privacy-grant wrapper and the
 `claude` process itself. Every other process of the seat is part of a **job**: the subtree rooted at a
@@ -284,7 +289,10 @@ Every `interval`, the watcher works out each seat's jobs and sizes, then:
 
 A job is named in every notice and log line by its pid and its executable's name only, never by its
 command line, which can hold a credential and, through `say`, could draw a line that looks like another
-sender's label. A job that is stopped and comes back (a supervisor restarts it) gets one notice per ten
+sender's label. The executable's name is its program file's name, which can hold a newline or another
+control character, and `proc_name` returns it as it is [probe by the second security reviewer]. So the
+name is printed escaped, control characters as `log_field` escapes them, on one line, and cut to 64
+characters, in notices and in `resources.log` alike. A job that is stopped and comes back (a supervisor restarts it) gets one notice per ten
 minutes, with a count, not one per stop.
 
 Claude Code already stops a session's own background runs once the host is critically short [team
@@ -429,9 +437,13 @@ runs:
   function's record says so.
 - **The kill guard.** A stand-in `kill` on `PATH` would catch neither Ruby's `Process.kill` nor bash's
   builtin, so the guard is the watcher's one signalling function (section 4). Under test it is given the
-  run's root (its private tmux server's pid and start time); it refuses any pid that is not under that
-  root, records the refusal, and the run fails if one is ever refused. A case points the watcher at a
-  process outside the root on purpose and checks that it is refused, recorded and still running.
+  run's root (its private tmux server's pid and start time). A detached job is re-parented to `launchd`
+  and so leaves that root, so the guard counts a pid as in the run when any of these holds: it is under
+  the root now; the watcher saw it under the root during this run, with the same pid and start time; or
+  its parent is `launchd` and its marker names this run's own state folder. It refuses any other pid,
+  records the refusal, and the run fails if one is ever refused. One case points the watcher at a process
+  outside the root on purpose, and another at a detached process with another state folder's marker or
+  with none, which the watcher never saw under the root; each is refused, recorded and still running.
 - **Hold.** Host pressure is read through one function, which a test can point at a file
   (`FABRIKITO_TEST_MEMORY_LEVEL`) to simulate critical pressure: `run-exclusive` waits, printing the
   holding team, the reason and the start; every seat gets the hold notice; nothing outside the team is
@@ -444,8 +456,9 @@ runs:
   to more than the host.
 - **Marker.** A team started with `up` from a seat's shell gets its own seats' markers, not the starting
   seat's.
-- **Notices.** A job whose command line holds a newline and a label-like line is named in its notice by
-  pid and executable name only.
+- **Notices.** A job whose program file's name and command line each hold a newline and a label-like
+  line is named in its notice and its log line by pid and its name escaped on one line, and its command
+  line appears in neither.
 
 The run lock's and the tmux guard's own cases stay as they are. On Linux, the same area runs in the CI
 job of `docs/design-linux.md`, plus a case that reads the seat's `MemoryMax` from its cgroup where a
@@ -551,14 +564,18 @@ Acceptance criteria:
 - `up` starts `<prefix>-watch`; `status` shows it, and its absence; `down` stops it; `say`, `view` and
   `attach` skip it.
 - A job past 80% of its limit makes one notice to its seat. A job past its limit is stopped (TERM, then
-  KILL after 10 s), and the seat and the EM are told its pid, executable name and size, never its
+  KILL after 10 s), and the seat and the EM are told its pid, executable name (escaped, on one line,
+  cut to 64 characters) and size, never its
   command line.
 - A seat's processes are those of section 4's rule 1 (its pane's tree). A whole process group is
   signalled only when every member is in the job and none is protected; otherwise the job's own pids
   are, one by one. A job in `claude`'s process group is stopped with `claude` left running.
 - A tmux server a seat started, and everything under it, is never signalled; the seat and the EM are
   told when it puts the seat over its limit.
-- Every signal goes through the one function of section 4, and the kill guard case passes.
+- Every signal goes through the one function of section 4, and the kill guard cases pass: under test
+  the guard counts as in the run what section 9 lists (under the root, seen under it in this run, or
+  `launchd`'s child with this run's marker), and refuses a detached process with another folder's
+  marker or none.
 - `up` drops an inherited `FABRIKITO_SEAT` before it starts a server or a seat.
 - A seat or team past its limit loses its largest job. A seat's `claude` process, its pane shell, the
   launch script and the wrapper are never signalled; a `claude` over the seat limit leads to the hand-off
@@ -575,7 +592,8 @@ Acceptance criteria:
   same start time), whether it was started from the Bash tool, `nohup` or `setsid`.
 - A process whose parent is `launchd` and whose environment holds the seat's marker is the seat's
   (rule 3); the marker counts for no other process.
-- Either is stopped once it has had no live parent for longer than `max_age`.
+- Either is stopped once it has had no live parent for longer than `max_age`, and the kill guard
+  accepts both as in the run (section 9).
 - A process the watcher never saw in the seat and without the marker is never counted or stopped, and
   section 4's list of what the watcher cannot see is in `docs/how-it-works.md`.
 
