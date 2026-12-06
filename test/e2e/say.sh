@@ -99,8 +99,54 @@ no_message "two empty arguments to one seat" em w1 "" ""
 no_message "spaces and an empty argument to one seat" em w1 "   " ""
 # No tracked file may hold a bidi embedding, override or isolate character itself (Trojan Source):
 # the escaper names those ranges with ASCII \u escapes, and so must anything else.
-bidi=$(cd $SRC && git ls-files -z | xargs -0 ruby --disable-gems -e 'ARGV.each { |f| next unless File.file?(f); File.binread(f).each_line.with_index(1) { |l, i| puts "#{f}:#{i}" if l =~ /\xE2\x80[\xAA-\xAE]|\xE2\x81[\xA6-\xA9]/n } }')
-[ -z "$bidi" ] && ok "no tracked file contains a bidi control character" || { bad "bidi control characters in: $bidi"; }
+# A scan of no file proves nothing, so the files are listed first and a list that cannot be made, or that is
+# empty, fails the case (#399). A checkout (a .git in the folder) is listed by git ls-files, which leaves
+# out the untracked files a user keeps there (teams/, projects/). It runs under the run's own git config
+# (#395), with safe.directory given for this one folder on its command line: the run reads no host config,
+# and a checkout owned by another user is still listed. That trusts nothing new, since the run already
+# runs the code in that folder. An export (no .git, as git archive makes it) holds tracked files only, so
+# every file in it is scanned.
+# bidi_scan <folder>: sets bidi_rc (0 none found, 1 found, 2 nothing could be scanned) and bidi_msg (what
+# was scanned and how, the places found, or why nothing was scanned).
+bidi_scan() {
+  local d=$1 l=$T/bidi.list how err out n
+  bidi_rc=2
+  if [ -e "$d/.git" ]; then
+    how="git ls-files"
+    err=$(git -C "$d" -c safe.directory="$d" ls-files -z 2>&1 > "$l") || { bidi_msg="$how failed in $d, so nothing was scanned: $err"; return; }
+  else
+    how="every file of an export (no .git)"
+    err=$(cd "$d" && find . -type f -print0 2>&1 > "$l") || { bidi_msg="the files of $d could not be listed, so nothing was scanned: $err"; return; }
+  fi
+  [ -s "$l" ] || { bidi_msg="$how listed no file in $d, so nothing was scanned"; return; }
+  # The scan reads the list itself and prints the number of files it read last, so a scan that stops
+  # early is told from one that found nothing.
+  out=$(cd "$d" && ruby --disable-gems -e 'n = 0; STDIN.binmode.read.split("\0").each { |f| next unless File.file?(f); n += 1; File.binread(f).each_line.with_index(1) { |l, i| puts "#{f}:#{i}" if l =~ /\xE2\x80[\xAA-\xAE]|\xE2\x81[\xA6-\xA9]/n } }; puts "scanned #{n}"' < "$l" 2>&1) || { bidi_msg="the scan of $d failed: $out"; return; }
+  n=$(printf '%s\n' "$out" | sed -n '$s/^scanned \([0-9][0-9]*\)$/\1/p')
+  [ -n "$n" ] && [ "$n" -gt 0 ] || { bidi_msg="$how in $d gave no file the scan could read: $out"; return; }
+  out=$(printf '%s\n' "$out" | sed '$d')
+  if [ -z "$out" ]; then bidi_rc=0; bidi_msg="$n files, by $how"; else bidi_rc=1; bidi_msg=$(printf '%s\n' "$out" | tr '\n' ' '); bidi_msg=${bidi_msg% }; fi
+}
+bidi_scan "$SRC"
+[ $bidi_rc = 0 ] && ok "no tracked file contains a bidi control character ($bidi_msg)" || bad "the bidi scan of the checkout: $bidi_msg"
+# The scan itself (#399), on folders made here. The planted character is written by printf, so this file
+# holds none itself.
+bd=$T/bidi-cases; mkdir -p "$bd/export/sub" "$bd/repo" "$bd/empty" "$bd/broken"
+printf 'plain\n' > "$bd/export/a.txt"; printf 'line one\nan override \342\200\256 here\n' > "$bd/export/sub/b.sh"
+bidi_scan "$bd/export"
+[ $bidi_rc = 1 ] && [ "$bidi_msg" = "./sub/b.sh:2" ] && ok "bidi scan: an export without .git is scanned file by file, and a planted override fails it" || bad "bidi scan of an export with a planted override: rc $bidi_rc, $bidi_msg"
+git -C "$bd/repo" init -q && cp "$bd/export/a.txt" "$bd/repo/a.txt" && cp "$bd/export/sub/b.sh" "$bd/repo/untracked.sh" && git -C "$bd/repo" add a.txt
+bidi_scan "$bd/repo"
+[ $bidi_rc = 0 ] && [ "$bidi_msg" = "1 files, by git ls-files" ] && ok "bidi scan: a checkout is listed by git ls-files, so an untracked file is not scanned" || bad "bidi scan of a checkout with an untracked file: rc $bidi_rc, $bidi_msg"
+git -C "$bd/repo" add untracked.sh
+GIT_TEST_ASSUME_DIFFERENT_OWNER=1 bidi_scan "$bd/repo"
+[ $bidi_rc = 1 ] && [ "$bidi_msg" = "untracked.sh:2" ] && ok "bidi scan: a checkout owned by another user is listed under the run's own git config, and a tracked override fails it" || bad "bidi scan of a checkout owned by another user: rc $bidi_rc, $bidi_msg"
+printf 'gitdir: %s\n' "$bd/nowhere" > "$bd/broken/.git"
+bidi_scan "$bd/broken"
+[ $bidi_rc = 2 ] && case $bidi_msg in "git ls-files failed in $bd/broken, so nothing was scanned: "?*) true ;; *) false ;; esac && ok "bidi scan: a listing that fails fails the case, and says why" || bad "bidi scan where git ls-files fails: rc $bidi_rc, $bidi_msg"
+git -C "$bd/empty" init -q
+bidi_scan "$bd/empty"
+[ $bidi_rc = 2 ] && [ "$bidi_msg" = "git ls-files listed no file in $bd/empty, so nothing was scanned" ] && ok "bidi scan: a listing of no file fails the case" || bad "bidi scan of a checkout with no tracked file: rc $bidi_rc, $bidi_msg"
 # Outside a UTF-8 locale (a script, cron, env -i) ruby reads its -e program as US-ASCII, so the
 # escaper's source must be ASCII: the field is escaped, not the failure marker.
 n=$(wc -l < $T/state/messages.log)
