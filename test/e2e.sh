@@ -145,6 +145,22 @@ ROOT="Projects/_teamtest-$$"; VOL=${TEST_VOLUME:-}
 # cleared before the lock step.)
 for v in $(compgen -e); do case $v in DISABLE_AUTOUPDATER|TEAM_*|CLAUDE*|TMUX*|FABRIKITO_*|FACTORY_*|E2E_LOCK_PID|E2E_LOCK_TREE|E2E_NO_LOCK) unset "$v" ;; esac; done
 export TMUX_TMPDIR=$T/tmux TEAM_STATE_DIR=$T/state FABRIKITO_RUN_LOCK=$T/rx-lock/run-exclusive.lock FACTORY_RUN_LOCK=$T/rx-lock/run-exclusive.lock
+# Nothing the run starts writes into the user's home (#400). The shells it starts keep their history in its
+# own folder: the seats' login shells (the user's own shell), the panes a case starts with bash -i, and any
+# other. HISTFILE names the file for bash, and for zsh where no system file names one. ZDOTDIR is the folder
+# zsh reads its startup files from: an empty one of the run's, so the user's .zshrc does not run in a pane
+# (nor write its completion cache in the home), and macOS's /etc/zshrc puts zsh's history there.
+mkdir -p "$T/home/zdot" || { echo "cannot make $T/home/zdot" >&2; rm -rf "$T_TOP"; exit 2; }
+export HISTFILE=$T/home/sh_history ZDOTDIR=$T/home/zdot
+# The home as the run found it, before the run starts a shell: for each shell history file, how many of its
+# lines name the run (the scratch folder's name, which every path of the run holds), and the file's size and
+# checksum; and the home's entries. Compared at the end (--- the user's home), once every shell of the run is
+# stopped. Seats and terminals write the same files all the while, so a line naming the run is what tells
+# the run's writes from theirs.
+e2e_hist=".bash_history .zsh_history .sh_history .history"
+e2e_name=${T_TOP##*/}
+e2e_home_hist() { local f; for f in $e2e_hist; do if [ -f "$HOME/$f" ]; then printf '%s %s %s\n' "$f" "$(grep -c -a -F -- "$e2e_name" "$HOME/$f")" "$(cksum < "$HOME/$f")"; else printf '%s absent\n' "$f"; fi; done; }
+e2e_home0=$(e2e_home_hist); e2e_names0=$(ls -A "$HOME" 2>/dev/null | LC_ALL=C sort); : > "$T/home/start"
 # No run may drive iTerm (#93). A stand-in osascript first on PATH records every call and does
 # nothing, and the run fails at the end if it was called: `up` opens a real iTerm window unless told
 # not to, every run left its windows on the user's screen, and enough of them used up every pty on
@@ -337,6 +353,10 @@ for e2e_a in lib $AREAS; do
 done
 [ "$e2e_done" = " lib $AREAS" ] || { for e2e_x in lib $AREAS; do case "$e2e_done " in *" $e2e_x "*) ;; *) break ;; esac; done
   echo "test/e2e/$e2e_x.sh did not run to its last line (these did:$e2e_done): a top-level continue or break" >&2; exit 2; }
+# Two shells on the run's server keep their history in the run's folder (#400): test/e2e/lib.sh. Called only
+# when lib.sh defined it: test/e2e-entry.sh and test/e2e-exit-trap.sh run this file with every area a stub,
+# lib.sh included, and with a tmux that does nothing. In a whole run lib.sh ran to its end (checked above).
+if command -v home_history_probe >/dev/null 2>&1; then home_history_probe; fi
 echo "--- iTerm"
 [ ! -e "$T/osascript.log" ] && ok "nothing in this run called osascript, so no iTerm window was opened" || { bad "osascript was called $(wc -l < "$T/osascript.log" | tr -d ' ') time(s)"; cut -c1-120 "$T/osascript.log" | head -5; }
 # The guard's record of this run (#307): a line there is a tmux call that would have gone to a server
@@ -347,6 +367,26 @@ echo "--- cleanup"
 # down finds its server through TMUX_TMPDIR, so it runs only while the run's own socket is there (#306).
 e2e_own_server && "$S" -c "$T/team.yaml" down --yes >/dev/null 2>&1; e2e_stop_server
 for w in team-w1 team-w2; do git -C "$T/repo" worktree remove --force "$VOL/$ROOT/$w" 2>/dev/null; git -C "$T/repo" worktree remove --force "$T/repo/.claude/worktrees/$w" 2>/dev/null; done
+# The user's home after the run (#400), now that the run's server and every shell on it are stopped. A shell
+# saves its history as it ends, so this waits a moment first. A history file with more lines naming the run
+# than it had fails the run; a file changed with no such line was changed by another process, and is only
+# reported. So is an entry of the home changed during the run; a new entry fails it, but for those other
+# processes make on their own: Library (macOS's, and the host's run lock), .claude and .claude.json* (Claude
+# Code sessions, the seats of a team at work among them).
+echo "--- the user's home"
+sleep 1
+e2e_home1=$(e2e_home_hist)
+e2e_hrun=$(printf '%s\n' "$e2e_home0" | while read -r f n c s; do
+  n1=$(printf '%s\n' "$e2e_home1" | awk -v f="$f" '$1 == f { print $2 }')
+  [ "$n" = absent ] && n=0; [ "$n1" = absent ] && n1=0
+  [ "$n1" -gt "$n" ] && echo "$f: $((n1 - n)) line(s)"; done)
+[ -z "$e2e_hrun" ] && ok "no shell history file in the user's home gained a line naming this run" || bad "the run wrote into the user's shell history: $(echo $e2e_hrun)"
+e2e_hoth=$(printf '%s\n' "$e2e_home0" "$e2e_home1" | LC_ALL=C sort | LC_ALL=C uniq -u | cut -d' ' -f1 | LC_ALL=C sort -u | grep -v -x -F -f <(printf '%s\n' "$e2e_hrun" | cut -d: -f1) | tr '\n' ' ')
+[ -z "$e2e_hoth" ] || echo "note: shell history files of the user's home changed during the run with no line naming it (another process): $e2e_hoth"
+e2e_hnew=$(ls -A "$HOME" 2>/dev/null | LC_ALL=C sort | LC_ALL=C comm -13 <(printf '%s\n' "$e2e_names0") - | grep -v -x -E 'Library|\.claude|\.claude\.json.*')
+[ -z "$e2e_hnew" ] && ok "the run made no new entry in the user's home (Library, .claude and .claude.json* aside)" || bad "new entries in the user's home after the run: $(echo $e2e_hnew)"
+e2e_hchg=$(cd "$HOME" && find . -mindepth 1 -maxdepth 1 -newer "$T/home/start" 2>/dev/null | sed 's|^\./||' | LC_ALL=C sort | tr '\n' ' ')
+[ -z "$e2e_hchg" ] || echo "note: entries of the user's home changed during the run, by it or another process: $e2e_hchg"
 rmdir "$VOL/$ROOT" 2>/dev/null; [ ! -e "$VOL/$ROOT" ] && ok "test folder removed from the volume" || bad "test folder removed from the volume ($(ls -A "$VOL/$ROOT" 2>&1 | head -3))"
 rm -rf "$T_TOP"; [ ! -e "$T_TOP" ] && ok "the scratch folder under TMPDIR is removed, and the link in it" || bad "the scratch folder is still there: $T_TOP"
 # No two assertions may print the same name (#163). This is not an assertion itself, so the count stays
