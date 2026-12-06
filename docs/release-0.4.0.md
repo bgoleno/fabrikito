@@ -7,8 +7,9 @@ exists, a team on a pinned release has none of it, and 0.3.0 is the latest relea
 
 ## When you upgrade
 
-1. **If you set a variable with an old name, rename it.** 0.4.0 still reads each old name, and the
-   release after it is to stop reading them. The new name wins when both are set.
+1. **If you set a variable with an old name, add the new name beside it.** 0.4.0 reads both, and the
+   new name wins when both are set. Drop the old name once no checkout from before the rename runs on
+   the host, and before the release after 0.4.0, which is to stop reading it.
 
    | Old name | New name | What it sets |
    |---|---|---|
@@ -16,9 +17,9 @@ exists, a team on a pinned release has none of it, and 0.3.0 is the latest relea
    | `FACTORY_SAY_RESEND_WINDOW` | `FABRIKITO_SAY_RESEND_WINDOW` | how long `say` refuses the same text again |
    | `FACTORY_SAY_NOTICE_COUNT` | `FABRIKITO_SAY_NOTICE_COUNT` | the refusals before `status` prints a notice |
 
-   While checkouts from before and after the rename share a host, and you name the lock with a
-   variable, set both lock variables to the same path: a checkout from before the rename reads only
-   `FACTORY_RUN_LOCK`, and with only the new one set the two no longer wait for each other
+   For the lock this order matters: a checkout from before the rename reads only `FACTORY_RUN_LOCK`,
+   so while one runs on the host, keep both lock variables set to the same path. With only the new one
+   set, the two checkouts no longer wait for each other
    ([One heavy run at a time](gate.md#one-heavy-run-at-a-time), "The old names").
 2. **Keep the old lock folder until the release after 0.4.0.** On the default lock, every run of
    `run-exclusive` takes the old lock too, and makes its folder again if it is gone. Delete it once no
