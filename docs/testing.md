@@ -14,11 +14,14 @@ test/live-env.sh run "$d" ./fabrikito -c /path/to/throwaway.yaml up
 test/live-env.sh run "$d" tmux ls                          any command, with TMUX_TMPDIR=$d/tmux and
                                                            TEAM_STATE_DIR=$d/state (absolute), TEAM_VIEW=0,
                                                            TEAM_ROLE=live-test (the driver label), and TMUX
-                                                           and a seat's TEAM_CONFIG and TEAM_SCRIPT unset (so
-                                                           fabrikito without -c never finds the seat's real
-                                                           team)
+                                                           and a seat's TEAM_CONFIG and TEAM_SCRIPT unset
 test/live-env.sh down "$d"                                 stop its tmux server, remove the folder
 ```
+
+Always name the throwaway team file with `-c`. The helper drops a seat's `TEAM_CONFIG`, but without `-c`
+the launcher would still fall back to `teams/team.yaml` next to it, which is where a real team's file
+usually is. So `up`, `down` and `migrate` refuse to run without `-c` in the helper's environment, and in
+a seat's ([Which team file](commands.md#which-team-file)).
 
 Each call checks the folder on its own (made by `new`, its tmux folder not `/tmp`), so it works from a fresh
 shell each time. Setting `TMUX_TMPDIR` by hand is easy to get wrong: tmux 3.7 follows `$TMUX` when it is set,
@@ -31,6 +34,11 @@ makes, or a command it runs makes, gets through only to a socket inside `$d`, wh
 (`tmux-guard: refused: tmux kill-server: ...`). Not held: a command that runs tmux by its full path or
 changes `PATH`, and the seats of a team started in the environment, whose panes run a login shell that
 builds `PATH` again.
+
+The helper refuses to work without the guard first. From a checkout whose path holds a colon, every command
+is refused before anything is made: the guard's folder would go into `PATH` as two entries. And `run` and
+`down` stop when the `tmux` a command finds is not the guard once it is on `PATH`, as it is when the shell
+that calls the helper exported a function named `tmux`.
 
 A `tmux kill-server` or `tmux kill-session` that a seat types is denied by a permission rule, with or
 without `-S`, `-L` and `-t` ([Safety](safety.md)). `test/live-env.sh down` is how a test server is stopped,
@@ -85,6 +93,33 @@ three digits: tmux refuses a socket path over 103 characters, and the run adds 3
 at once, with the limit for your user id, and makes nothing. Folders outside `TMPDIR` are `TEST_VOLUME`'s
 throwaway folder, and `test/live-env.sh`'s own under `/tmp`; the run removes both.
 
+### The paths it takes, and its repositories
+
+The run takes three paths from outside: `TEST_VOLUME`, `TMPDIR` and the checkout it is started from. It uses
+them in commands, puts the last two into `PATH`, and writes all three into the scripts and the team file it
+makes. So it refuses, before it makes anything, a path that holds whitespace, a glob character
+(`* ? [ ]`), a colon, or a character a shell reads as syntax (`` $ ` " ' \ ; & | < > ( ) ``): for
+`TMPDIR` and the checkout in the spelling you give and as the real path. `TEST_VOLUME` and `TMPDIR` must
+also be absolute. A volume named `Backup 1` cannot be the test volume. The surest paths hold only
+letters, digits and `. _ - /`: the refusal lets a comma or a brace through, and those cut a value in
+the team file the run writes.
+
+Its git commands act on the repositories it makes in its scratch folder and nowhere else. Every
+`GIT_*` variable the run inherits is cleared at the start, before its first git command: started from a
+git hook, a bisect or rebase step or an alias, a run would otherwise commit and push in the repository
+those variables name. The setup's git commands name their repository with `-C`, the run stops when
+`git init`, `git clone` or the first commit fails, and it stops when the repository it made keeps its git
+folder outside the scratch folder. Once the scratch folder exists, git's search for a repository stops
+there (`GIT_CEILING_DIRECTORIES`), so a command in a folder where no repository was made finds none, and
+not one that `TMPDIR` is inside. The areas' `rm`, `rmdir` and `git worktree remove` quote every path
+they take.
+
+`test/e2e-entry.sh` checks all of this, and the run includes it as one case. Like
+`test/e2e-exit-trap.sh` it runs `test/e2e.sh` from a scratch tree with stub areas and stand-ins that
+record: for `mktemp`, `mkdir`, `rm`, `rmdir`, `ln`, `chmod`, `cc` and `git`. Its stand-in `git` acts only
+inside the test's own folders, so it can run alone and against another copy of the file:
+`test/e2e-entry.sh /path/to/an/older/e2e.sh`.
+
 ### Where the cases live
 
 The cases live in `test/e2e/`, one file per area, and `test/e2e.sh` sources them in the order of its
@@ -111,9 +146,12 @@ stand-in `claude`.
 ### Its result
 
 The exit code is authoritative: `test/e2e.sh` exits 0 only when it reaches the end with every
-assertion passed (`RESULT pass=<n> fail=0`), and non-zero when any assertion fails or the run stops
-early (a setup error, a signal). A run that stops early still removes what it made and says
-`ABORTED` on stderr. That makes it safe as a `repo.gate` command, which is judged by its exit code.
+assertion passed (`RESULT pass=<n> fail=0 skip=<n>`), and non-zero when any assertion fails or the run
+stops early (a setup error, a signal). A skip is a case that cannot run on this platform, such as a
+macOS-only case on Linux: it prints `skip:` with its reason and is counted, so a run whose cases were
+all skipped cannot read as a pass. `skip=<n>` is left out of the line when nothing was skipped. A run
+that stops early still removes what it made and says `ABORTED` on stderr. That makes it safe as a
+`repo.gate` command, which is judged by its exit code.
 
 ### Its own tmux server, and no other
 
