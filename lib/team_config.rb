@@ -840,8 +840,14 @@ class TeamConfig
   # so, and the folder on inner's path that folds to outer is outer itself, spelt the same or, both
   # existing, the same folder (File.identical?: device and inode). On a case-insensitive disk (macOS, an
   # exFAT drive) two spellings that fold the same are one folder; on a case-sensitive one they are two.
-  # A part that does not exist yet compares by spelling. Tagged UTF-8 as fold tags them, so paths read
-  # under different locales compare.
+  # Parts that do not exist yet compare the way the disk will compare them once they are made: below the
+  # deepest existing folder k of outer, which inner's path must reach too (spelt the same, or the same
+  # folder), they compare folded where a lookup in k is case-insensitive (case_insensitive_at?), and by
+  # spelling otherwise. So on macOS a <checkout>/.State/x with no .state yet is inside <checkout>/.state,
+  # as on main, and on a case-sensitive disk it is not. A wrong "case-sensitive" answer means spelling,
+  # which errs toward refusing, denies or warnings at every caller; a wrong "case-insensitive" one would
+  # need the disk to look up the swapped name as the same directory, which a case-sensitive disk does
+  # not. Tagged UTF-8 as fold tags them, so paths read under different locales compare.
   def inside_on_disk?(inner, outer)
     fold = ->(x) { Platform.fold(x) }
     i = inner.dup.force_encoding(Encoding::UTF_8)
@@ -850,7 +856,52 @@ class TeamConfig
     return false unless folded_within?(fold.call(i), fo)
 
     i = File.dirname(i) until fold.call(i) == fo || i == File.dirname(i)
-    fold.call(i) == fo && (i == o || File.identical?(i, o))
+    return false unless fold.call(i) == fo
+    return true if i == o || File.identical?(i, o)
+
+    # i and o fold the same, so they have as many parts and are walked up together.
+    k = o
+    ik = i
+    ri = []
+    ro = []
+    until File.exist?(k) || k == File.dirname(k)
+      ri.unshift(File.basename(ik))
+      ro.unshift(File.basename(k))
+      k = File.dirname(k)
+      ik = File.dirname(ik)
+    end
+    return false unless ik == k || File.identical?(ik, k)
+    # Outer's part below k is missing: if inner's is there, the disk has already told the two names apart.
+    # Folding them anyway could call an existing folder the same as a missing one where Platform.fold and
+    # the disk's folding disagree on a letter (sec on #388).
+    return false if ri.any? && (File.lstat(File.join(ik, ri.first)) rescue nil)
+    return ri == ro unless case_insensitive_at?(k)
+
+    ri.map { |x| fold.call(x) } == ro.map { |x| fold.call(x) }
+  end
+
+  # Whether a name looked up in folder dir is matched without regard to case, as the disk does it: the
+  # first child that is a directory (lstat, so not a symlink) and whose name has an ASCII letter is
+  # looked up with its ASCII letters' case swapped, and must be the same directory (device and inode).
+  # Only directories and lstat, so a symlink or another folder named LIB beside lib on a case-sensitive
+  # disk does not read as case-insensitive. ASCII only, since a non-ASCII swap (ß to SS) can miss on a
+  # case-insensitive disk. It probes the folder where a missing part will be made, so it also sees a
+  # case-folding folder on Linux. No such child, or any error: false, which compares by spelling.
+  def case_insensitive_at?(dir)
+    Dir.each_child(dir, encoding: Encoding::UTF_8) do |name|
+      next unless name.valid_encoding? && name =~ /[A-Za-z]/
+
+      swapped = name.tr('A-Za-z', 'a-zA-Z')
+
+      st = File.lstat(File.join(dir, name))
+      next unless st.directory?
+
+      other = File.lstat(File.join(dir, swapped))
+      return other.directory? && other.dev == st.dev && other.ino == st.ino
+    end
+    false
+  rescue SystemCallError, ArgumentError, EncodingError
+    false
   end
 
   # path_overlap? as the disk says. It serves the decisions where an overlap means fewer rules, not a
@@ -865,7 +916,8 @@ class TeamConfig
 
   # Whether a and b are one folder as the disk says: each is inside the other (inside_on_disk?), on real
   # paths. Two spellings that differ only in case or Unicode form are one folder where the disk is
-  # case-insensitive and two where it is case-sensitive. A part that does not exist yet compares by spelling.
+  # case-insensitive and two where it is case-sensitive. A part that does not exist yet compares as the disk
+  # will compare it once made (inside_on_disk?).
   def same_on_disk?(a, b)
     x = real_path(a)
     y = real_path(b)

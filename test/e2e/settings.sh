@@ -773,6 +773,40 @@ else
   skip "state: <checkout>/.State is the checkout's .state on a case-insensitive disk, and allowed" "case-sensitive disk: <checkout>/.State is another folder"
 fi
 rmdir "$IN/.state"
+# With no .state yet, the part that is missing compares as the disk will compare it once made (qa and tl on
+# #388): the checkout spelt in another case, or .State, is the checkout's .state on a case-insensitive disk,
+# and another folder on a case-sensitive one, where $T/KINST is made as a folder of its own.
+if [ -d "$T/KINST" ]; then
+  mk "plugin: false" "state: $T/KINST/.state/e2e-ks"; nc=$(nos ruby $IN/lib/team_config.rb $T/v.yaml validate 2>&1)
+  [ $? = 0 ] && ok "state: with no .state yet, the checkout spelt in another case is the checkout on a case-insensitive disk, and allowed" || { bad "state: checkout in another case, no .state, case-insensitive disk"; echo "$nc" | tail -2; }
+  mk "plugin: false" "state: $IN/.State/e2e-ks"; nc=$(nos ruby $IN/lib/team_config.rb $T/v.yaml validate 2>&1)
+  [ $? = 0 ] && ok "state: with no .state yet, <checkout>/.State is the checkout's .state on a case-insensitive disk, and allowed" || { bad "state: <checkout>/.State, no .state, case-insensitive disk"; echo "$nc" | tail -2; }
+  mk "plugin: false"; sed_inplace "s#path: $T/repo,#path: $T/KINST,#" $T/v.yaml; nc=$(TEAM_STATE_DIR=$IN/.state/me ruby $IN/lib/team_config.rb $T/v.yaml validate 2>&1)
+  [ $? = 0 ] && ok "TEAM_STATE_DIR: with no .state yet, under a repo.path that is the checkout spelt in another case, on a case-insensitive disk, is allowed" || { bad "TEAM_STATE_DIR: repo.path in another case, no .state, case-insensitive disk"; echo "$nc" | tail -2; }
+  for n in "state: with no .state yet, the checkout spelt in another case is another folder on a case-sensitive disk, and refused" \
+           "state: with no .state yet, <checkout>/.State is another folder than .state on a case-sensitive disk, and refused" \
+           "TEAM_STATE_DIR: with no .state yet, under a repo.path that differs from the checkout only in case, on a case-sensitive disk, is refused"; do
+    skip "$n" "case-insensitive disk: $T/KINST is $IN"
+  done
+else
+  mkdir "$T/KINST"
+  mk "plugin: false" "state: $T/KINST/.state/e2e-ks"; nc=$(nos ruby $IN/lib/team_config.rb $T/v.yaml validate 2>&1)
+  [ $? != 0 ] && echo "$nc" | grep -qF "state: $T/KINST/.state/e2e-ks is, holds or sits inside this fabrikito checkout" \
+    && ok "state: with no .state yet, the checkout spelt in another case is another folder on a case-sensitive disk, and refused" || { bad "state: checkout in another case, no .state, case-sensitive disk"; echo "$nc" | tail -2; }
+  mk "plugin: false" "state: $IN/.State/e2e-ks"; nc=$(nos ruby $IN/lib/team_config.rb $T/v.yaml validate 2>&1)
+  [ $? != 0 ] && echo "$nc" | grep -qF "state: $IN/.State/e2e-ks is, holds or sits inside this fabrikito checkout" \
+    && ok "state: with no .state yet, <checkout>/.State is another folder than .state on a case-sensitive disk, and refused" || { bad "state: <checkout>/.State, no .state, case-sensitive disk"; echo "$nc" | tail -2; }
+  mk "plugin: false"; sed_inplace "s#path: $T/repo,#path: $T/KINST,#" $T/v.yaml; nc=$(TEAM_STATE_DIR=$IN/.state/me ruby $IN/lib/team_config.rb $T/v.yaml validate 2>&1)
+  [ $? != 0 ] && echo "$nc" | grep -qF "TEAM_STATE_DIR: $IN/.state/me is, holds or sits inside this team's repository" \
+    && ok "TEAM_STATE_DIR: with no .state yet, under a repo.path that differs from the checkout only in case, on a case-sensitive disk, is refused" || { bad "TEAM_STATE_DIR: repo.path in another case, no .state, case-sensitive disk"; echo "$nc" | tail -2; }
+  for n in "state: with no .state yet, the checkout spelt in another case is the checkout on a case-insensitive disk, and allowed" \
+           "state: with no .state yet, <checkout>/.State is the checkout's .state on a case-insensitive disk, and allowed" \
+           "TEAM_STATE_DIR: with no .state yet, under a repo.path that is the checkout spelt in another case, on a case-insensitive disk, is allowed"; do
+    skip "$n" "case-sensitive disk: $T/KINST is another folder"
+  done
+  rmdir "$T/KINST"
+fi
+[ ! -e "$IN/.state" ] || bad "state: the no-.state cases left a .state in the checkout"
 # up and the seats: no link, no TEAM_STATE_DIR in the seat, one folder for up and for the seat's say.
 mk "wrapper: $T/bin/wrap" "state: $T/ks3
 prompts: { common: $SRC/roles/common.md }"; sed -e 's/^team: tv/team: tk/' -e 's/prefix: tv/prefix: tk/' $T/v.yaml > $T/k.yaml
