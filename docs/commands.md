@@ -36,11 +36,25 @@ Options:
 - `view --print` prints the AppleScript that would build the view, for every role in the team file,
   running or not, and opens nothing.
 - `down` without `--yes` lists the seats it would kill and kills nothing.
+- `up` starts no seat in an existing worktree where a process is already at work: a seat of the same
+  team on another tmux server looks down from here, and a second session would start in its worktree.
+  It asks `lsof` once, with a time limit, for the roles it would start (not for a seat that is up, nor
+  for a `project` folder, where your own editor normally works), before it makes or starts anything.
+  When a process works in one, it looks again a few times, a second apart (a seat that was just stopped
+  takes a moment to go, and `down` followed by `up` is how a seat is restarted), then stops with the
+  role, the folder and the pids, and starts none of the roles. It also stops when `lsof` gives no answer,
+  when there is none (it takes `lsof` from `PATH`, or `/usr/sbin/lsof` when `PATH` has none), and for a
+  worktree path it cannot match in what `lsof` prints (one with a backslash or a control character).
+  There is no flag for it: stop the process (a seat started from another tmux server, a live test's or
+  a dev server left running in the worktree), or run `up` from another folder if it is your own shell.
 - `attach` with no role attaches to the first role in the team file. Run from inside tmux, it switches
   your tmux client to the seat instead of attaching.
 - `--default-socket` (on `up`, `down`, `say`, `flush`, `attach`, `view` and `titles`) lets a team file
   outside `teams/` run on the default tmux server: see [Throwaway teams](#throwaway-teams). On `say`,
   `flush` and `attach` it must be the first argument.
+- `--state-from-env` (on `up`, `down` and `migrate`) says that the state folder in `TEAM_STATE_DIR` is
+  meant for a team file that has a state folder of its own: see
+  [The state folder from the environment](#the-state-folder-from-the-environment).
 - `-c` (or `--config`) comes before the command.
 - `fabrikito` can be run through a symlink to its file (relative or absolute, or a chain of links, for
   example one in a folder on your `PATH`): it follows the links to the real file and finds its `lib/`
@@ -50,7 +64,12 @@ Options:
 
 ## Which team file
 
-The team file is `-c`, else `$TEAM_CONFIG`, else `teams/team.yaml`. `teams/example.yaml` documents every
+The team file is `-c`, else `$TEAM_CONFIG`, else `teams/team.yaml`. `up`, `down` and `migrate` take it
+from `-c` alone in a shell that has `TEAM_ROLE` or `TEAM_CONFIG` set, which is a seat's shell or a live
+test's: there they stop and ask for `-c`, because the fallback would be the real team (a seat's
+`TEAM_CONFIG`, or `teams/team.yaml`), and one left-out `-c` would start or stop all of it. Your own
+shell sets neither and keeps the fallback, and so do the other commands everywhere (a seat's `say`
+finds its team through `TEAM_CONFIG`). `teams/example.yaml` documents every
 key. Team files other than the example, and anything under `projects/`, are git-ignored so each
 project's specifics stay out of this repository. Keep a project's own prompts under `projects/<name>/`
 and point the team file at them.
@@ -69,6 +88,29 @@ acted on under its full path and shown escaped, never split in two ([#134](../..
 `up --default-socket` passes the option on to the view it opens. So a throwaway team file never goes in
 `teams/`, neither this checkout's nor a worktree's copy of it: there every command takes it for a real
 one. Put it in a temporary folder and run it on a private server.
+
+### The state folder from the environment
+
+`TEAM_STATE_DIR` wins over the team file, and it travels with a shell: the live-test helper sets it for
+the command it runs, and `up` hands it to the seats of a team that was started with it. A real team's
+file run from such a shell would have its settings, prompts, notes and message log written to that
+other folder, and every seat's rules computed from it. So:
+
+- `up`, `down` and `migrate`, in a shell that carries a team's variables (`TEAM_ROLE` or `TEAM_CONFIG`
+  set: a seat's, or a live test's), refuse a team file whose own state folder (its `state` key, else
+  the default) holds a team's state while `TEAM_STATE_DIR` names another folder. The message names
+  both folders. Pass `--state-from-env` when the variable is meant; otherwise unset it, or name the
+  team file you meant.
+  A throwaway team file passes without the flag, because its own folder holds no team's state. Your
+  own shell carries neither and is not refused.
+- Not covered by that: a real team that was never started has no state folder yet. The second line
+  there is `up`'s check for a process at work in an existing worktree (above).
+- `up` prints the state folder and where its name came from before it writes anything, and adds a line
+  of its own when the name comes from the environment and the team file is in `teams/`. `check` warns
+  when the variable and the `state` key name two folders and the key's holds a team's state.
+- A seat started while the variable names another folder than the team file's own also gets Read and
+  Edit denies on the team file's own state folder (its triage records, notes, message log and say
+  records), as for another team's, so it cannot reach the real team's records by accident.
 
 ## The iTerm view
 

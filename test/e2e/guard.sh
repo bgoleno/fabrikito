@@ -58,7 +58,7 @@ cat > $T/gseat.sh <<G
   else echo "tmux here is not the guard: no call made"; fi; } > $T/gseat.out 2>&1
 touch $T/gseat.done
 G
-rm -f $T/gseat.out $T/gseat.done $GREF.seat
+rm -f "$T/gseat.out" "$T/gseat.done" "$GREF.seat"
 tmux send-keys -t '=tt-w1:' -l "!sh $T/gseat.sh"; tmux send-keys -t '=tt-w1:' Enter
 for i in $(seq 1 20); do [ -e $T/gseat.done ] && break; sleep 0.5; done
 [ "$(sed -n 1p $T/gseat.out 2>/dev/null)" = "$SRC/test/guard/tmux" ] && [ "$(sed -n 2p $T/gseat.out)" = "$GOWN" ] \

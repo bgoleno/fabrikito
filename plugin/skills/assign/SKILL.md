@@ -65,7 +65,8 @@ rules. Where the two differ, the role prompt wins.
    - `Tools and sources:` files, docs, earlier PRs or reviews to read first; anything to use or avoid.
    - `Boundaries:` what is out of scope; what other seats own or have in flight in these files (seat,
      PR).
-   - `Reviewers:` `tl`, plus `sec` when the change is security-sensitive and `qa` for behaviour.
+   - `Reviewers:` `tl`, plus `sec` when the change is security-sensitive (always when it touches a
+     file on `fabrikito:merge-train`'s list of security-sensitive changes) and `qa` for behaviour.
 
    Then:
    - Include nothing that must not reach a tracker: no secret, and no detail of an unfixed security

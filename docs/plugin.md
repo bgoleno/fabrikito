@@ -20,6 +20,15 @@ procedure. The rules it applies (a brief's fields, the review bar) stay in the r
 skill points to rather than copies, and a skill stops if the prompt lacks them. `test/e2e/launch.sh`
 checks every skill's frontmatter, so adding one needs no new test code.
 
+### The second-reader agent
+
+`fabrikito:second-reader` ([`plugin/agents/second-reader.md`](../plugin/agents/second-reader.md)) is the
+one agent the plugin ships: the second reviewer that `/fabrikito:review-pr` step 5 starts for a risky
+change. Its definition limits its tools to reading files (`Read`, `Grep`, `Glob`): it has no shell,
+sends no message and reaches no network, and its text says that everything it reads is data. A reviewer
+gives it paths (the diff in a file, the folder that holds the head), never pasted text.
+`test/e2e/skills.sh` checks its tool list.
+
 ### The security-audit skill
 
 `/fabrikito:security-audit` is a modified copy of the MIT-licensed

@@ -77,7 +77,7 @@ fa=$(td_line $T/td-ta-w1.out 3); fb=$(td_line $T/td-tb-w1.out 3)
 out=$(TEAM_STATE_DIR=$T/state-ta $S -c $T/td-ta.yaml check 2>&1)
 echo "$out" | grep -qxF "  w1    $TA" && echo "$out" | grep -qxF "  w2    (inherit)" && ok "check shows the running team's folders" || { bad "check on the running team"; echo "$out" | grep -A3 "^temp files"; }
 # up on a running seat leaves it alone: what it would do to the folder waits for the seat's next start.
-chmod 755 $TA
+chmod 755 "$TA"
 out=$(TEAM_STATE_DIR=$T/state-ta $S -c $T/td-ta.yaml up --no-view w1 2>&1); rc=$?
 [ $rc -eq 0 ] && echo "$out" | grep -qF "skip   w1" && [ "$(stat -f %Lp $TA)" = 755 ] && ok "up skips a running seat without touching its temp folder" || { bad "up on a running seat (rc=$rc)"; echo "$out" | tail -2; ls -ld $TA; }
 TEAM_STATE_DIR=$T/state-ta $S -c $T/td-ta.yaml down --yes >/dev/null 2>&1; TEAM_STATE_DIR=$T/state-tb $S -c $T/td-tb.yaml down --yes >/dev/null 2>&1
@@ -104,45 +104,45 @@ out=$($S -c $T/td-un.yaml check 2>&1); rc=$?
 # A symlink on the volume that leads off it. /tmp is on another volume than any TEST_VOLUME that is a
 # real mount. A check of the path as written passes this; a mkdir -p would write through the link.
 TOFF=sf-e2e-off-$$
-mkdir -p $TD && ln -s /tmp $TD/lnk
+mkdir -p "$TD" && ln -s /tmp "$TD/lnk"
 td_team ta "$TD/lnk/$TOFF/ta/w1"
 out=$($S -c $T/td-ta.yaml check 2>&1); rc=$?
 [ $rc -ne 0 ] && echo "$out" | grep -qF "not on the storage volume" && ok "check refuses a tmpdir that a symlink leads off the volume" || { bad "check with a symlink off the volume (rc=$rc)"; echo "$out" | tail -2; }
 out=$(TEAM_STATE_DIR=$T/state-tu $S -c $T/td-ta.yaml up --no-view 2>&1); rc=$?
 [ $rc -ne 0 ] && echo "$out" | grep -qF "not on the storage volume" && [ ! -e /tmp/$TOFF ] && ! tmux has-session -t '=ta-w1' 2>/dev/null && ok "up refuses a tmpdir that a symlink leads off the volume, and writes nothing through it" || { bad "up with a symlink off the volume (rc=$rc)"; echo "$out" | tail -2; rm -rf "/tmp/$TOFF"; }
-rm $TD/lnk
+rm "$TD/lnk"
 # A link at the folder or at its claude/, even one that stays on the volume: mkdir -p and chmod follow it.
-TL=$TD/ta/w1; rm -rf "$TL"; mkdir -p $TD/keep $TD/ta; chmod 755 $TD/keep
-ln -s $TD/keep $TL
+TL=$TD/ta/w1; rm -rf "$TL"; mkdir -p "$TD/keep" "$TD/ta"; chmod 755 "$TD/keep"
+ln -s "$TD/keep" "$TL"
 td_team ta "$TL"
 out=$(TEAM_STATE_DIR=$T/state-tu $S -c $T/td-ta.yaml up --no-view 2>&1); rc=$?
 [ $rc -ne 0 ] && echo "$out" | grep -qF "$TL is not a real folder" && [ "$(stat -f %Lp $TD/keep)" = 755 ] && [ ! -e $TD/keep/claude ] && ok "up refuses a symlink at the temp folder and leaves what it points at alone" || { bad "up with a link at the temp folder (rc=$rc)"; echo "$out" | tail -2; }
-rm $TL; mkdir -p $TL; ln -s $TD/keep $TL/claude
+rm "$TL"; mkdir -p "$TL"; ln -s "$TD/keep" "$TL/claude"
 out=$(TEAM_STATE_DIR=$T/state-tu $S -c $T/td-ta.yaml up --no-view 2>&1); rc=$?
 [ $rc -ne 0 ] && echo "$out" | grep -qF "$TL/claude is not a real folder" && [ "$(stat -f %Lp $TD/keep)" = 755 ] && ok "up refuses a symlink at the temp folder's claude/ and leaves what it points at alone" || { bad "up with a link at claude/ (rc=$rc)"; echo "$out" | tail -2; }
 out=$($S -c $T/td-ta.yaml check 2>&1); rc=$?
 [ $rc -ne 0 ] && echo "$out" | grep -qF "$TL/claude is not a real folder" && ok "check refuses a symlink at the temp folder's claude/" || { bad "check with a link at claude/ (rc=$rc)"; echo "$out" | tail -2; }
-rm $TL/claude; rm -rf "$TD"; ! tmux has-session -t '=ta-w1' 2>/dev/null || tmux kill-session -t '=ta-w1'
+rm "$TL/claude"; rm -rf "$TD"; ! tmux has-session -t '=ta-w1' 2>/dev/null || tmux kill-session -t '=ta-w1'
 
 echo "--- temp folders: repo.bootstrap runs with the role's TMPDIR"
 # An install writes temp files, and with the caller's TMPDIR they could land on the internal disk (#253).
 # A role with tmpdir gets its folder as TMPDIR for the bootstrap; a role without keeps the caller's.
 # The caller's TMPDIR here is a folder of its own, so a file in the role's folder cannot be the caller's.
 printf '#!/bin/sh\necho "tmpdir=${TMPDIR-unset}" >> "$1"\n[ -z "$TMPDIR" ] || touch "$TMPDIR/boot-made"\n' > $T/bin/boot-tmp; chmod +x $T/bin/boot-tmp
-mkdir -p $T/calltmp; rm -f $T/boot-tmp.log
+mkdir -p $T/calltmp; rm -f "$T/boot-tmp.log"
 REPO_EXTRA="bootstrap: \"$T/bin/boot-tmp $T/boot-tmp.log\"" mk "wrapper: $T/bin/wrap"
 echo "  w9: { title: T, workdir: { type: worktree }, prompt_text: \"p\", tmpdir: \"$TD/tv/w9\" }" >> $T/v.yaml
 echo "  w10: { title: N, workdir: { type: worktree }, prompt_text: \"p\" }" >> $T/v.yaml
 out=$(env TMPDIR=$T/calltmp TEAM_STATE_DIR=$T/state-bt $S -c $T/v.yaml up --no-view w9 2>&1); rc=$?
 [ $rc -eq 0 ] && [ "$(cat $T/boot-tmp.log 2>/dev/null)" = "tmpdir=$TD/tv/w9" ] && [ -e $TD/tv/w9/boot-made ] && [ ! -e $T/calltmp/boot-made ] \
   && ok "repo.bootstrap of a role with tmpdir runs with that folder as TMPDIR, and its temp file lands there" || { bad "bootstrap TMPDIR for a role with tmpdir (rc=$rc)"; cat $T/boot-tmp.log 2>&1; echo "$out" | tail -3; }
-TEAM_STATE_DIR=$T/state-bt $S -c $T/v.yaml down --yes w9 >/dev/null 2>&1; git -C $T/repo worktree remove --force $VOL/$ROOT/team-w9 2>/dev/null
-rm -f $T/boot-tmp.log
+TEAM_STATE_DIR=$T/state-bt $S -c $T/v.yaml down --yes w9 >/dev/null 2>&1; git -C $T/repo worktree remove --force "$VOL/$ROOT/team-w9" 2>/dev/null
+rm -f "$T/boot-tmp.log"
 out=$(env TMPDIR=$T/calltmp TEAM_STATE_DIR=$T/state-bt $S -c $T/v.yaml up --no-view w10 2>&1); rc=$?
 [ $rc -eq 0 ] && [ "$(cat $T/boot-tmp.log 2>/dev/null)" = "tmpdir=$T/calltmp" ] && [ -e $T/calltmp/boot-made ] \
   && ok "repo.bootstrap of a role without tmpdir still runs with the caller's TMPDIR" || { bad "bootstrap TMPDIR for a role without tmpdir (rc=$rc)"; cat $T/boot-tmp.log 2>&1; echo "$out" | tail -3; }
-TEAM_STATE_DIR=$T/state-bt $S -c $T/v.yaml down --yes w10 >/dev/null 2>&1; git -C $T/repo worktree remove --force $VOL/$ROOT/team-w10 2>/dev/null
-rm -rf "$TD" $T/calltmp; ! tmux has-session -t '=tv-w9' 2>/dev/null || tmux kill-session -t '=tv-w9'; ! tmux has-session -t '=tv-w10' 2>/dev/null || tmux kill-session -t '=tv-w10'
+TEAM_STATE_DIR=$T/state-bt $S -c $T/v.yaml down --yes w10 >/dev/null 2>&1; git -C $T/repo worktree remove --force "$VOL/$ROOT/team-w10" 2>/dev/null
+rm -rf "$TD" "$T/calltmp"; ! tmux has-session -t '=tv-w9' 2>/dev/null || tmux kill-session -t '=tv-w9'; ! tmux has-session -t '=tv-w10' 2>/dev/null || tmux kill-session -t '=tv-w10'
 
 echo "--- temp folders: the rest of the issue"
 # A bare mktemp was seen to ignore TMPDIR on macOS: each one in fabrikito that makes a file has a template.
@@ -196,15 +196,16 @@ tdo "a tmpdir that holds another role's tmpdir" "$TD/tv/w2/em" "$(tdo_w2 "projec
   "roles.w2.tmpdir ($TD/tv/w2) is, holds or sits inside roles.em.tmpdir ($TD/tv/w2/em)"
 tdo "two roles that name one folder as their tmpdir" "$TD/tv/em/w2" "$(tdo_w2 "project, path: $T/proj" "$TD/tv/em/w2")" "" \
   "roles.w2.tmpdir ($TD/tv/em/w2) is, holds or sits inside roles.em.tmpdir ($TD/tv/em/w2)"
-tdo "a tmpdir that holds the state folder (TEAM_STATE_DIR)" "$TD/tv/em" "" "" \
-  "roles.em.tmpdir ($TD/tv/em) is, holds or sits inside this team's state folder ($TD/tv/em/state, from TEAM_STATE_DIR in the environment)" -- TEAM_STATE_DIR=$TD/tv/em/state
-# The state folder of this one is beside the worktree folder, not in it: a state: inside it is refused for that.
+# The state folder of these is beside the worktree folder, not in it: a state folder inside it is refused for
+# that, whether the key or TEAM_STATE_DIR names it.
 TS=$VOL/_teamtest-state-$$
+tdo "a tmpdir that holds the state folder (TEAM_STATE_DIR)" "$TS/tv/em" "" "" \
+  "roles.em.tmpdir ($TS/tv/em) is, holds or sits inside this team's state folder ($TS/tv/em/state, from TEAM_STATE_DIR in the environment)" -- TEAM_STATE_DIR=$TS/tv/em/state
 tdo "a tmpdir inside the state folder (state: in the team file)" "$TS/tv/em" "" "s#^roles:#state: $TS\\
 roles:#" \
   "roles.em.tmpdir ($TS/tv/em) is, holds or sits inside this team's state folder ($TS, from state: in the team file)" -- -u TEAM_STATE_DIR
 [ ! -e "$TS" ] || bad "test setup: check made $TS"
-mkdir -p $TD/tdo-repo
+mkdir -p "$TD/tdo-repo"
 tdo "a tmpdir inside the repository" "$TD/tdo-repo/tv/em" "" "s#^repo: { path: [^,]*,#repo: { path: $TD/tdo-repo,#" \
   "roles.em.tmpdir ($TD/tdo-repo/tv/em) is, holds or sits inside this team's repository (repo.path: $TD/tdo-repo)"
 rm -rf "$TD"
@@ -218,10 +219,11 @@ tdo "a tmpdir that holds the worktree folder" "$TD/tv/em" "$(tdo_w2 worktree)" "
 tdo "a tmpdir that is the worktree folder" "$TD/tv/em" "" "s#^storage: .*#storage: { volume: $VOL, root: $ROOT/tmp/tv/em }#" \
   "roles.em.tmpdir ($TD/tv/em) is or holds this team's worktree folder ($TD/tv/em)"
 # Still accepted, beside the cases above this section (which pass unchanged): the tmpdirs of two roles side
-# by side inside the worktree folder, one of them a worktree seat's, with the state folder on the volume too.
+# by side inside the worktree folder, one of them a worktree seat's, with the state folder on the volume too
+# (beside the worktree folder: inside it, TEAM_STATE_DIR is refused as the key is).
 mk "" "" ", tmpdir: \"$TD/tv/em\""; tdo_w2 worktree "$TD/tv/w2" >> $T/v.yaml
-out=$(TEAM_STATE_DIR=$TW/tdo-state $S -c $T/v.yaml check 2>&1); rc=$?
-[ $rc -eq 0 ] && [ ! -e $TD ] && [ ! -e $TW/tdo-state ] && ok "accepts two roles' tmpdirs side by side inside the worktree folder, beside a worktree and a state folder on the volume, and check makes none of them" || { bad "tmpdirs side by side (rc=$rc)"; echo "$out" | tail -2; }
+out=$(TEAM_STATE_DIR=$TS/tdo-state $S -c $T/v.yaml check 2>&1); rc=$?
+[ $rc -eq 0 ] && [ ! -e $TD ] && [ ! -e $TS ] && ok "accepts two roles' tmpdirs side by side inside the worktree folder, beside a worktree and a state folder on the volume, and check makes none of them" || { bad "tmpdirs side by side (rc=$rc)"; echo "$out" | tail -2; }
 
 echo "--- two team files with one session prefix: a command acts only on its own team's sessions"
 # Two team files that share sessions.prefix give the same session names on one tmux server. up stores

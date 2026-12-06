@@ -231,7 +231,7 @@ printf '%s' "$m4" > $T/m4.txt
 for who in owner live-test; do
   k=$(wc -c < $T/keys-ta.log)
   if [ $who = owner ]; then
-    rm -f $T/owner.rc
+    rm -f "$T/owner.rc"
     tmux new-session -d -s ownerpane "env -u TEAM_ROLE $S -c $T/tp.yaml say ta \"\$(cat $T/m4.txt)\" >$T/tall.out 2>&1; echo \$? > $T/owner.rc; sleep 30"
     # Wait for say to finish, not for a fixed time: on a loaded host it took longer than the 20 s this once
     # allowed (#210). The limit is a bound for a say that hung: E2E_SAY_WAIT seconds, default 180, polled
@@ -268,7 +268,7 @@ tmux send-keys -t '=tp-tn:' C-u; tmux send-keys -t '=tp-to:' C-u; sleep 0.5
 # and say says the text is left there. Neither sends an Enter, and both log NOT-DELIVERED.
 mkdir -p $T/fshim && printf '#!/bin/sh\nif [ "$1" = paste-buffer ]; then n=$(cat %s/fshim.n 2>/dev/null || echo 0); echo $((n + 1)) > %s/fshim.n; [ "$n" = "$(cat %s/fshim.fail)" ] && exit 1; fi\nexec %s "$@"\n' $T $T $T "$(command -v tmux)" > $T/fshim/tmux && chmod +x $T/fshim/tmux
 for f in 0 1; do
-  echo $f > $T/fshim.fail; rm -f $T/fshim.n; k=$(wc -c < $T/keys-ta.log)
+  echo $f > $T/fshim.fail; rm -f "$T/fshim.n"; k=$(wc -c < $T/keys-ta.log)
   fo=$(PATH=$T/fshim:$PATH TEAM_ROLE=em $S -c $T/tp.yaml say ta "$m4" 2>&1); rc=$?; sleep 1
   p=$(pastes ta "$k"); box=$(tmux capture-pane -p -t '=tp-ta:' | grep $'^\xe2\x9d\xaf\xc2\xa0' | sed 's/ *$//')
   if [ $f = 0 ]; then
@@ -331,7 +331,7 @@ touch $T/fake-sb-tight.txt; : > $T/resize.log; k=$(wc -c < $T/keys-sb.log)
 PATH=$T/rshim:$PATH tall sb ok "$m4" "a 4-line message to an 80x10 seat that cannot show the label's row"
 [ "$(steps sb)" = "paste grow paste shrink " ] && [ "$(geo sb)" = "$gb" ] && ok "the tight 80x10 seat was grown at the label's check, took the message there, and was put back ($gb)" || { bad "steps for the tight 80x10 seat ($(steps sb); $(geo sb), was $gb)"; cat $T/resize.log; }
 lastsub sb | grep -qE '^❯ \[from em\] \[Pasted text #[0-9]+ \+3 lines\]$' && ok "the tight 80x10 seat receives the label, then the placeholder" || { bad "label before the placeholder at 80x10, tight"; lastsub sb; }
-rm $T/fake-sb-tight.txt
+rm "$T/fake-sb-tight.txt"
 # A seat slow to redraw after the resize (sd, 1.5s): until it does, its old 80x10 frame is still on
 # the screen, so say waits for a rule as wide as the grown window before it checks again (tl on #132).
 # lastrule <role>: the width, in columns, of the last plain rule on the seat's screen (its box's bottom rule).
@@ -356,7 +356,7 @@ tmux send-keys -t '=tp-sf:' C-u; sleep 0.5
 # row not fit: say grows the window at the label's check, then the message's check refuses there.
 touch $T/fake-sf-tight.txt; : > $T/resize.log
 PATH=$T/rshim:$PATH tall sf refused "$(msg 900)" "a 900-character line (a placeholder) with text typed after it, in an 80x10 pane (grown, then checked again)"; why "not just the message" "the box holds more than the placeholder (a 900-character line, an 80x10 pane, grown)"
-rm $T/fake-sf-tight.txt
+rm "$T/fake-sf-tight.txt"
 [ "$(steps sf)" = "paste grow paste shrink " ] && [ "$(geo sf)" = "$gf" ] && ok "the 80x10 seat with a placeholder and typed text was grown after the paste, refused there, and put back ($gf)" || { bad "steps for the seat with a placeholder and typed text ($(steps sf); $(geo sf), was $gf)"; cat $T/resize.log; }
 tmux send-keys -t '=tp-sf:' C-u; sleep 0.5
 [ "$(geo sa)" = "$ga" ] && [ "$(geo sb)" = "$gb" ] && ok "after each, the small seats' size and window-size are as before ($ga; $gb)" || bad "small seat geometry after say (sa $(geo sa), was $ga; sb $(geo sb), was $gb)"
@@ -388,13 +388,13 @@ tmux send-keys -t '=tp-sa:' C-u; sleep 0.5
 # The lock path must be a plain file (sec on #132): opening a FIFO there to append would block with
 # no limit, and a symlink could point anywhere. say refuses at once, naming the file; nothing is typed.
 for kind in fifo symlink; do
-  mkdir -p $T/state/say; rm -f $T/state/say/sc.lock; [ $kind = fifo ] && mkfifo $T/state/say/sc.lock || ln -s $T/elsewhere $T/state/say/sc.lock
+  mkdir -p $T/state/say; rm -f "$T/state/say/sc.lock"; [ $kind = fifo ] && mkfifo $T/state/say/sc.lock || ln -s $T/elsewhere $T/state/say/sc.lock
   : > $T/keys-sc.log; t0=$(date +%s)
   lo=$(perl -e 'alarm 20; exec @ARGV' env TEAM_ROLE=em $S -c $T/tp.yaml say sc "lock is a $kind" 2>&1); lrc=$?; t1=$(date +%s)
   [ $lrc = 1 ] && [ $((t1 - t0)) -lt 15 ] && echo "$lo" | grep -qF "is not a regular file" && [ ! -s $T/keys-sc.log ] \
     && ok "a $kind at a seat's lock path: say refuses at once, naming it, and types nothing" || { bad "lock path is a $kind (rc=$lrc, $((t1 - t0))s)"; echo "$lo"; }
 done
-rm -f $T/state/say/sc.lock
+rm -f "$T/state/say/sc.lock"
 # The window that was grown is the one put back, even when another window of the seat's session has
 # become current meanwhile (tl on #132: the restore went to whatever window was current).
 wa=$(tmux display-message -p -t '=tp-sa:' '#{window_id}')
@@ -412,7 +412,7 @@ tmux resize-window -t '=tp-se:' -x 80 -y 10; cp $T/fake-pp-prompt.txt $T/fake-se
 ge=$(geo se); : > $T/resize.log
 PATH=$T/rshim:$PATH refused se "screen not recognised as ready" "a seat at a dialog in an 80x10 pane"
 [ "$(steps se)" = "grow shrink " ] && [ "$(geo se)" = "$ge" ] && ok "the seat at a dialog was grown once, then put back ($ge), and nothing was pasted" || { bad "steps for the seat at a dialog ($(steps se); $(geo se), was $ge)"; cat $T/resize.log; }
-rm $T/fake-se-prompt.txt; tmux send-keys -t '=tp-se:' C-l; sleep 0.5
+rm "$T/fake-se-prompt.txt"; tmux send-keys -t '=tp-se:' C-l; sleep 0.5
 # A seat whose session ends mid-delivery: a TERM still runs the whole trap and ends say with 143
 # (tl on #132: under set -e the trap stopped at the failing resize-window and say exited 1). se grows
 # only after the paste (its check there refuses at 80x10), so it is the Enter that is held up here,
