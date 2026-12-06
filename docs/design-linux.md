@@ -1,10 +1,11 @@
 # Design: running fabrikito on a Linux host
 
 Status: **approved, being built** ([#371](../../../issues/371)). Built on `main`: A, the platform layer
-([#376](../../../issues/376)). Not built yet: B ([#377](../../../issues/377)), C
-([#378](../../../issues/378)), D ([#379](../../../issues/379)), E ([#380](../../../issues/380)), F
-([#381](../../../issues/381)) and G ([#382](../../../issues/382)). Until A to F are all built,
-fabrikito does not run on Linux.
+([#376](../../../issues/376)), and F, the Linux CI job ([#381](../../../issues/381)), which is started
+by hand and runs no case yet: the end-to-end test stops at its first commit on a runner with no git
+identity ([#395](../../../issues/395)). Not built yet: B ([#377](../../../issues/377)), C
+([#378](../../../issues/378)), D ([#379](../../../issues/379)), E ([#380](../../../issues/380)) and G
+([#382](../../../issues/382)). Until A to F are all built, fabrikito does not run on Linux.
 
 The goal: one checkout of fabrikito runs on macOS or on Linux (Ubuntu first), finds out which one it is
 on by itself, and needs nothing in the team file beyond what a Linux team file naturally holds (a
