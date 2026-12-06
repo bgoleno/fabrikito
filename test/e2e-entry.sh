@@ -11,6 +11,9 @@
 # reaches them, from the first one the run makes (in its lock step, before anything else is cleared), each
 # names its repository with -C and none depends on the folder the shell is in, and
 # the run stops when a step of the setup fails or the repository it made is not inside its scratch folder.
+# Once that folder is made, the run's git commands read a git config of the run's own and none of the
+# host's (#395): a host with no git identity, or one whose global config would make a commit fail, gives
+# the same result as any other.
 #
 # It runs the file under test as it is, from a scratch tree where every area is a stub, as
 # test/e2e-exit-trap.sh does, and it is safe on any machine, on the old code too:
@@ -20,8 +23,8 @@
 # nothing but run the command of the run's own `run-exclusive --`, with no lock). In a run that
 # must be refused they do nothing but record, so a file under test that goes on makes and removes nothing.
 # In a run that goes on they pass the call to the real tool. The stand-in git passes a call on only when it
-# carries no GIT_* variable and its repository is inside this test's scratch folder or the nested run's
-# own, and it stops git's search for a repository at those folders: whatever the file under test does,
+# carries no GIT_* variable but the run's own (below) and its repository is inside this test's scratch
+# folder or the nested run's own, and it stops git's search for a repository at those folders: whatever the file under test does,
 # no git command here can act on a repository that is not the test's own.
 set -u
 # This test is about the git variables a run inherits, and it makes git calls of its own in this shell
@@ -94,13 +97,21 @@ X="$X"; mode=\$(cat "\$X/gitmode" 2>/dev/null)
 # itself: that one is recorded as ceil=yes, and any other value counts as a variable of the caller.
 ceil=no; cv=\${GIT_CEILING_DIRECTORIES-}
 if [ -n "\$cv" ] && grep -qxF -- "\$cv" "\$X/made" 2>/dev/null; then ceil=yes; fi
-names=\$(env | grep -v '^GIT_OPTIONAL_LOCKS=0\$' | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p' | { if [ \$ceil = yes ]; then grep -v '^GIT_CEILING_DIRECTORIES\$'; else cat; fi; } | sort | tr '\n' ' ')
+# So are GIT_CONFIG_GLOBAL and GIT_CONFIG_NOSYSTEM (#395), and only as the pair the run sets for itself: the
+# first a file inside the nested run's own scratch folder, by its real path, and the second 1. That is
+# recorded as cfg=yes. Either one with any other value, or without the other, counts as a variable of the caller.
+cfg=no; gv=\${GIT_CONFIG_GLOBAL-}
+if [ -n "\$gv" ] && [ "\${GIT_CONFIG_NOSYSTEM-}" = 1 ] && [ -f "\$gv" ] && [ ! -L "\$gv" ] && [ -f "\$X/made" ]; then
+  gd=\$(cd -P -- "\$(dirname -- "\$gv")" 2>/dev/null && pwd -P) || gd=
+  if [ -n "\$gd" ]; then while IFS= read -r m; do case \$gd/ in "\$m"/*) cfg=yes ;; esac; done < "\$X/made"; fi
+fi
+names=\$(env | grep -v '^GIT_OPTIONAL_LOCKS=0\$' | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p' | { if [ \$ceil = yes ]; then grep -v '^GIT_CEILING_DIRECTORIES\$'; else cat; fi; } | { if [ \$cfg = yes ]; then grep -v -e '^GIT_CONFIG_GLOBAL\$' -e '^GIT_CONFIG_NOSYSTEM\$'; else cat; fi; } | sort | tr '\n' ' ')
 at=\$(pwd -P); repo=\$at; [ "\${1-}" = -C ] && repo=\$2
 sub=; skip=; for a in "\$@"; do
   if [ -n "\$skip" ]; then skip=; continue; fi
   case \$a in -C|-c) skip=1 ;; -*) ;; *) sub=\$a; break ;; esac
 done
-printf 'git\t%s\tGIT=[%s]\tceil=%s\tsub=%s\t%s\n' "\$at" "\${names% }" "\$ceil" "\$sub" "\$*" >> "$LOG"
+printf 'git\t%s\tGIT=[%s]\tceil=%s\tcfg=%s\tsub=%s\t%s\n' "\$at" "\${names% }" "\$ceil" "\$cfg" "\$sub" "\$*" >> "$LOG"
 [ "\$mode" = record ] && exit 1
 [ -z "\$names" ] || { printf 'git-not-run\tit carries %s\n' "\$names" >> "$LOG"; exit 1; }
 # Its own to make: the repository the call names, or the folder it runs in, and every absolute path among
@@ -144,7 +155,7 @@ done
 : > "$X/pass"; echo record > "$X/gitmode"
 (cd "$X/cwd" && env PATH="$xn_path" rm -rf "$X/self-test"; env PATH="$xn_path" GIT_SELF_TEST=1 git -C "$X/self-test" status) >/dev/null 2>&1
 want="rm	$X/cwd	-rf $X/self-test
-git	$X/cwd	GIT=[GIT_SELF_TEST]	ceil=no	sub=status	-C $X/self-test status"
+git	$X/cwd	GIT=[GIT_SELF_TEST]	ceil=no	cfg=no	sub=status	-C $X/self-test status"
 [ "$(cat "$LOG" 2>/dev/null)" = "$want" ] || { echo "refusing to run: the stand-ins did not record their calls in $LOG" >&2; rm -rf "$X"; exit 2; }
 
 n=0; f=0
@@ -277,7 +288,9 @@ echo "--- git variables of the caller: none reaches a git command of the run"
 git init -q "$X/victim" && git -C "$X/victim" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m "the victim's own commit" || { echo "cannot make the scratch repository" >&2; rm -rf "$X"; exit 2; }
 snap() { git -C "$X/victim" rev-parse HEAD; git -C "$X/victim" for-each-ref; cat "$X/victim/.git/config" "$X/victim/.git/HEAD"; git -C "$X/victim" worktree list; git -C "$X/victim" status --porcelain; }
 s0=$(snap)
-run "$X/tree/test/e2e.sh" pass real GIT_DIR="$X/victim/.git" GIT_WORK_TREE="$X/victim" GIT_INDEX_FILE="$X/victim/.git/index" GIT_OBJECT_DIRECTORY="$X/victim/.git/objects" GIT_NAMESPACE=xn GIT_SOME_LATER_NAME=1 GIT_CEILING_DIRECTORIES=/
+# GIT_CONFIG_GLOBAL and GIT_CONFIG_NOSYSTEM among them (#395): the run sets its own, and never takes the caller's.
+printf '[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n' > "$X/victim.gitconfig" || exit 2
+run "$X/tree/test/e2e.sh" pass real GIT_DIR="$X/victim/.git" GIT_WORK_TREE="$X/victim" GIT_INDEX_FILE="$X/victim/.git/index" GIT_OBJECT_DIRECTORY="$X/victim/.git/objects" GIT_NAMESPACE=xn GIT_SOME_LATER_NAME=1 GIT_CEILING_DIRECTORIES=/ GIT_CONFIG_GLOBAL="$X/victim.gitconfig" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_SYSTEM="$X/victim.gitconfig"
 ng=$(calls git); nc=$(grep '^git	' "$LOG" | grep -c -v '	GIT=\[\]	')
 [ "$ng" -ge 4 ] && [ "$nc" = 0 ]; check "no git command of the run carries a GIT_* variable of the caller ($nc of $ng do)" $?
 [ "$(snap)" = "$s0" ]; check "the repository those variables name is as it was: HEAD, refs, config, worktrees, status" $?
@@ -295,7 +308,32 @@ ng=$(calls git); nc=$(grep '^git	' "$LOG" | grep -c -v "^git	$X/cwd	"); nn=$(gre
 # git's ceiling at its scratch folder as soon as that exists, and every later git command has it.
 nq=$(awk -F'\t' '$1 == "mktemp" { m = 1 } m && $1 == "git" && $4 != "ceil=yes" { n++ } END { print n + 0 }' "$LOG")
 [ "$ng" -ge 4 ] && [ "$nq" = 0 ]; check "every git command after the scratch folder is made runs with git's ceiling at that folder ($nq do not)" $?
+# And with a git config of the run's own (#395): GIT_CONFIG_GLOBAL a file in that folder, GIT_CONFIG_NOSYSTEM=1.
+nk=$(awk -F'\t' '$1 == "mktemp" { m = 1 } m && $1 == "git" && $5 != "cfg=yes" { n++ } END { print n + 0 }' "$LOG")
+[ "$ng" -ge 4 ] && [ "$nk" = 0 ]; check "every git command after the scratch folder is made reads the run's own git config, a file in that folder, and no system config ($nk do not)" $?
 finish
+
+# The host's git config (#395). The run's git commands read neither the global config (~/.gitconfig, or
+# under XDG_CONFIG_HOME) nor the system one: a host with no git identity, or one whose config would make
+# every commit fail, gives the same result as any other. user.useConfigOnly with no name and no address is
+# a host with no identity on any platform: git then guesses none, from the account or from EMAIL. A commit
+# that must be signed with a gpg.program that fails is refused. Each runs as the control above does, with
+# HOME and XDG_CONFIG_HOME at a home folder made here, which the run must leave as it was.
+# xn_host <what> <name> <the .gitconfig, as printf reads it>
+xn_host() {
+  local what=$1 h=$X/home-$2 h0 nc
+  mkdir -p "$h/.config/git" && printf "$3" > "$h/.gitconfig" && cp "$h/.gitconfig" "$h/.config/git/config" || { check "$what: the test could make a home folder" 1; return; }
+  h0=$(cd "$h" && find . -exec ls -ld {} + | LC_ALL=C sort; cat .gitconfig .config/git/config)
+  run "$X/tree/test/e2e.sh" pass real HOME="$h" XDG_CONFIG_HOME="$h/.config" EMAIL=someone@example.invalid
+  nc=$(grep -c '	sub=commit	' "$LOG")
+  ended && [ "$nc" -ge 1 ]; check "$what: the run commits and reaches its end, exit 0 ($nc commit(s), exit $rc)" $?
+  [ "$(cd "$h" && find . -exec ls -ld {} + | LC_ALL=C sort; cat .gitconfig .config/git/config)" = "$h0" ]; check "$what: the run writes nothing in the home folder" $?
+  finish
+}
+echo "--- the host's git config: a host with no git identity"
+xn_host "a host with no git identity" noid '[user]\n\tuseConfigOnly = true\n'
+echo "--- the host's git config: a host that signs every commit with a signer that fails"
+xn_host "a host whose config signs every commit, with a signer that fails" sign '[user]\n\tname = Host Name\n\temail = host@example.invalid\n[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n'
 
 # stops <git mode> <what fails> <what the message names> <a sub-command that must not run after it>
 stops() {
