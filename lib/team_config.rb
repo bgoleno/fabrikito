@@ -681,7 +681,57 @@ class TeamConfig
   # then <install>/.state/<team>. up, check, say, the hooks and every seat read the team file, so
   # they all name the same folder; a seat's session also gets TEAM_STATE_DIR when up had it.
   def state_dir
-    File.expand_path(env_utf8('TEAM_STATE_DIR') || state_key_path || File.join(INSTALL, '.state', @c['team'].to_s))
+    File.expand_path(state_env_path || state_key_path || default_state_dir)
+  end
+
+  # The team file's own state folder: its `state:` key, else the default. TEAM_STATE_DIR is not looked
+  # at: this is where the team's state is when nothing in the environment says otherwise.
+  def own_state_dir
+    File.expand_path(state_key_path || default_state_dir)
+  end
+
+  # TEAM_STATE_DIR, or nil when it is not set. It wins over the key, so its form is held to the key's
+  # rules on every use (state_dir calls this), by every command: an empty value would make the folder
+  # the command runs in the state folder (File.expand_path('') is the current folder), and a relative
+  # one a different folder wherever it is run. validate_state_key and validate_state_work hold the
+  # refusals that need the rest of the team file, for this folder as for the key's.
+  def state_env_path
+    return nil unless ENV.key?('TEAM_STATE_DIR')
+
+    v = env_utf8('TEAM_STATE_DIR')
+    die 'TEAM_STATE_DIR is set but empty: unset it, or give it the state folder (an absolute path). An empty value would make the folder each command runs in the state folder' if v.strip.empty?
+    die "TEAM_STATE_DIR must be an absolute path (/... or ~/...), not a relative one (#{v.inspect}): a relative path would mean a different folder wherever a command runs" unless v.start_with?('/', '~/') || v == '~'
+    die "TEAM_STATE_DIR must not contain a newline: #{v.inspect}" if v =~ /[\n\r]/
+    die "TEAM_STATE_DIR must not contain ..: #{v}" if v.split('/').include?('..')
+
+    expand(v)
+  end
+
+  # Each way the state folder is named here, as [name, absolute path]: the key, and TEAM_STATE_DIR.
+  # Both are held to the same refusals: the variable names the folder in use, and the key names the
+  # one in use as soon as the variable is gone.
+  def state_named
+    out = []
+    out << ['state', state_key_path] if @c.key?('state')
+    out << ['TEAM_STATE_DIR', state_env_path] if ENV.key?('TEAM_STATE_DIR')
+    out
+  end
+
+  # The team file's own state folder when the folder in use is another one, named by TEAM_STATE_DIR,
+  # and the own one holds a team's state (what up makes there); nil otherwise. A throwaway team file
+  # under a live test's variable has no such folder, a real team's file has. fabrikito refuses up, down
+  # and migrate on it from a shell that carries a role, unless --state-from-env says it is meant.
+  def state_conflict
+    return nil unless ENV.key?('TEAM_STATE_DIR')
+
+    own = own_state_dir
+    return nil if fold_path(own) == fold_path(state_dir)
+
+    team_state?(own) ? own : nil
+  end
+
+  def own_state_source
+    @c.key?('state') ? 'state: in the team file' : 'the default <install>/.state/<team>'
   end
 
   def default_state_dir
@@ -990,6 +1040,32 @@ class TeamConfig
     end
   end
 
+  # The team file's own state folder (own_state_dir), when the folder in use is another one: a seat
+  # started under a TEAM_STATE_DIR it should not have had gets every rule above computed from that
+  # folder, and none for the folder where the team's triage records, notes and message log really are.
+  # So that folder is denied to every seat as another team's is, in both spellings: Read on its triage
+  # records, notes, message log and say records, Edit on all of it. No seat is excepted: one started
+  # under another folder has no work there. Nothing for a folder when one of the two holds the other,
+  # since a deny on the outer one would also deny the folder in use (a deny beats the allow on a seat's
+  # own note). With a `state:` key, the default folder too, when it still holds a team's state: a key
+  # that names a new folder leaves the records made before it in the default one.
+  def own_state_rules
+    own_state_folders.flat_map do |own|
+      [File.expand_path(own), real_path(own)].uniq.flat_map do |sp|
+        e = glob_escape(sp)
+        ["Read(/#{e}/triage/**)", "Edit(/#{e}/**)", "Read(/#{e}/messages.log)", "Read(/#{e}/notes/**)", "Read(/#{e}/say/**)"]
+      end
+    end
+  end
+
+  # The folders own_state_rules denies: the team file's own state folder, and with a key the default
+  # one when it holds a team's state, each unless it is, holds or sits inside the folder in use.
+  def own_state_folders
+    owns = [own_state_dir]
+    owns << File.expand_path(default_state_dir) if @c.key?('state') && team_state?(default_state_dir)
+    owns.uniq { |o| fold_path(o) }.reject { |o| fold_path(o) == fold_path(state_dir) || path_overlap?(o, state_dir) }
+  end
+
   # The Read deny on messages.log for a seat other than LOG_READER, in both spellings.
   def log_read_rules(id)
     return [] if id == LOG_READER
@@ -1208,7 +1284,7 @@ class TeamConfig
     others = (roles.keys - [id]).flat_map { |r| note_rules(r) }
     tri = triage_rules(id)
     deny = protected_paths(id).map { |p| "Edit(/#{p})" } + others + log_read_rules(id) + memory_rules(id) + tri['deny'] +
-           other_team_rules(id) + tmux_kill_rules
+           other_team_rules(id) + tmux_kill_rules + own_state_rules
     add.call({ 'deny' => deny, 'ask' => base_push_rules, 'allow' => own + tri['allow'] + tmpdir_rules(id) }, 'fabrikito')
     out
   end
@@ -1294,17 +1370,24 @@ class TeamConfig
       'timeout' => 5 }
   end
 
+  # The user's own settings file when it switches every hook off, else nil (hooks on, or the file
+  # is missing or unreadable).
+  def user_hooks_off
+    path = File.join(claude_config_paths[0], 'settings.json')
+    j = JSON.parse(File.read(path)) rescue nil
+    j.is_a?(Hash) && j['disableAllHooks'] == true ? path : nil
+  end
+
   # A line for check when the user's own settings switch every hook off: seats without a gate then
   # get no session-start note. nil when hooks are on, or the file is missing or unreadable.
   def hooks_note
-    path = File.join(claude_config_paths[0], 'settings.json')
-    j = JSON.parse(File.read(path)) rescue nil
-    return nil unless j.is_a?(Hash) && j['disableAllHooks'] == true
+    path = user_hooks_off
+    return nil unless path
 
     off = roles.keys.reject { |r| gate_on_stop?(r) }
     who = off.empty? ? 'no seat gets' : "#{off.join(', ')} #{off.size == 1 ? 'gets' : 'get'}"
     "disableAllHooks is true in #{path}, so #{who} no session-start note and no SendMessage logging " \
-      '(a gated seat turns hooks back on for its gate)'
+      'from the next up (a gated seat turns hooks back on for its gate)'
   end
 
   # The seat's Claude Code settings, written to <state>/settings/<id>.json and passed with
@@ -1329,15 +1412,14 @@ class TeamConfig
     end
     out['hooks'] = { 'SessionStart' => [{ 'hooks' => [session_start_hook(id)] }] }
     %w[PostToolUse PostToolUseFailure].each { |e| out['hooks'][e] = [{ 'matcher' => 'SendMessage', 'hooks' => [log_message_hook(id)] }] }
-    if gate_on_stop?(id)
-      out['hooks']['Stop'] = [{ 'hooks' => [stop_gate_hook(id)] }]
-      # --settings outranks project and local settings, so a disableAllHooks: true written in the
-      # seat's .claude/ cannot switch the gate off. It also turns on the user's own hooks for this
-      # seat if they had switched them all off in ~/.claude/settings.json. Only the gate, a safety
-      # control, justifies that: the session-start note is a convenience, so a seat without a gate
-      # keeps the owner's choice and goes without the note (check says so, see hooks_note).
-      out['disableAllHooks'] = false
-    end
+    out['hooks']['Stop'] = [{ 'hooks' => [stop_gate_hook(id)] }] if gate_on_stop?(id)
+    # --settings outranks project and local settings, so a disableAllHooks: true in a settings file
+    # of the seat's folder (one the seat wrote, or one a branch tracks) cannot switch off the hooks
+    # above: the note, the message log, the gate. For a gated seat this also turns on the user's
+    # own hooks if they had switched them all off in ~/.claude/settings.json. Only the gate, a
+    # safety control, justifies that: a seat without a gate keeps the owner's choice, read when the
+    # settings are written, and goes without the note and the log (check says so, see hooks_note).
+    out['disableAllHooks'] = false if gate_on_stop?(id) || !user_hooks_off
     out
   end
 
@@ -1369,7 +1451,7 @@ class TeamConfig
       kills = merged['deny'] & tmux_kill_rules
       added = merged['deny'].count do |r|
         added_rules.include?(r) && !notes.include?(r) && !logs.include?(r) && !mem.include?(r) && !tri['deny'].include?(r) && !others.include?(r) &&
-          !kills.include?(r)
+          !kills.include?(r) && !own_state_rules.include?(r)
       end
       asks = merged['ask'].count { |r| added_rules.include?(r) }
       kill = kills.empty? ? '' : ", deny on #{kills.size} tmux kill-server and kill-session patterns"
@@ -1387,7 +1469,8 @@ class TeamConfig
                 ", Read and Edit deny on #{other_teams.size} other teams' state folders" +
                   (watched.empty? ? '' : " (observer of #{watched.join(', ')}: may read its log and notes)")
               end
-      out << "    added: Edit deny on #{added} protected paths#{asks.positive? ? ", ask on #{asks} push-to-#{base_branch} patterns" : ''}#{kill}#{note}#{tmp}#{memo}#{log}#{triage}#{teams}"
+      ownst = own_state_rules.empty? ? '' : ", Read and Edit deny on the team file's own state folder (#{own_state_folders.join(', ')}), which is not the one in use"
+      out << "    added: Edit deny on #{added} protected paths#{asks.positive? ? ", ask on #{asks} push-to-#{base_branch} patterns" : ''}#{kill}#{note}#{tmp}#{memo}#{log}#{triage}#{teams}#{ownst}"
       out << '    note : allow rules have no effect in bypassPermissions' if mode.start_with?('bypassPermissions') && !(merged['allow'] - added_rules).empty?
       out << '    note : ask rules are refused in dontAsk mode, not asked' if mode == 'dontAsk' && !merged['ask'].empty?
     end
@@ -1472,35 +1555,39 @@ class TeamConfig
   # The refusals for `state:` that need only the key and the other_teams entries: validate runs this
   # before other_teams_listed, which would otherwise refuse the same overlap naming other_teams.
   def validate_state_key
-    return unless @c.key?('state')
+    state_named.each { |name, p| validate_state_place(name, p) }
+  end
 
-    p = state_key_path
+  # The refusals of validate_state_key for one folder: the key's (name 'state') or TEAM_STATE_DIR's.
+  def validate_state_place(name, p)
     # A path under a removable drive's mount point (/Volumes/<name> on macOS; /media/<user>/<name>,
     # /run/media/<user>/<name> or /mnt/<name> on Linux) that is not mounted would be made on the disk
     # below it by mkdir -p (#378). Mounted is the mount table, as fabrikito proves storage.volume.
     if (root = Platform.removable_root(p)) && !Platform.mounted?(root)
-      die "state: #{p} is on #{root}, which is not mounted: refusing to make the state folder on another disk"
+      die "#{name}: #{p} is on #{root}, which is not mounted: refusing to make the state folder on another disk"
     end
-    die "state: #{p} is a file, not a folder" if File.exist?(p) && !File.directory?(p)
-    die "state: #{p} is or holds the home folder (#{home_utf8}), or is the filesystem root: name a folder for this team's state" if path_within?(home_utf8, p)
+    die "#{name}: #{p} is a file, not a folder" if File.exist?(p) && !File.directory?(p)
+    die "#{name}: #{p} is or holds the home folder (#{home_utf8}), or is the filesystem root: name a folder for this team's state" if path_within?(home_utf8, p)
 
-    Array(@c['other_teams']).each do |e|
+    # For the key only: the same overlap is refused for the folder in use, whatever named it, by
+    # other_teams_listed (it names other_teams), as it was for TEAM_STATE_DIR before the variable came here.
+    Array(name == 'state' ? @c['other_teams'] : nil).each do |e|
       next unless e.is_a?(Hash) && e['state'].is_a?(String) && !e['state'].empty?
 
       o = expand(e['state'])
-      die "state: #{p} is, holds or sits inside the state folder of another team (other_teams: #{o})" if path_overlap?(p, o)
+      die "#{name}: #{p} is, holds or sits inside the state folder of another team (other_teams: #{o})" if path_overlap?(p, o)
     end
     # Not a folder another team's up made (settings/, launch/, prompts/) that this team has not used
     # yet, nor inside one, nor holding one: the other team's seats would deny each other's work.
     own = real_path(p)
     anc = File.dirname(own)
     until anc == File.dirname(anc)
-      die "state: #{p} sits inside a team's state folder (#{anc})" if team_state?(anc)
+      die "#{name}: #{p} sits inside a team's state folder (#{anc})" if team_state?(anc)
       anc = File.dirname(anc)
     end
     if File.directory?(p) && !team_state?(p)
       held = (Dir.children(p).sort rescue []).map { |n| File.join(p, n) }.find { |c| File.directory?(c) && !File.symlink?(c) && team_state?(c) }
-      die "state: #{p} holds another team's state folder (#{held})" if held
+      die "#{name}: #{p} holds another team's state folder (#{held})" if held
     end
   end
 
@@ -1511,9 +1598,10 @@ class TeamConfig
   # Anything else inside a checkout is tracked or may be: a seat's own work would deny itself, and
   # the Edit denies on the state folder would stop the seats' work there.
   def validate_state_work
-    return unless @c.key?('state')
+    state_named.each { |name, p| validate_state_work_place(name, p) }
+  end
 
-    p = state_key_path
+  def validate_state_work_place(name, p)
     places = [["this team's repository (repo.path)", repo_path], ["this team's worktree folder (#{worktree_root})", worktree_root]]
     places += roles.keys.map { |id| ["seat #{id}'s working directory", workdir(id)] }
     places << ['this fabrikito checkout', INSTALL]
@@ -1527,7 +1615,7 @@ class TeamConfig
       # .state must itself be a real folder (or missing): a link there leads anywhere in the checkout (sec on #270).
       next if fab_checkout && !File.symlink?(ds) && path_within?(p, ds) && fold_path(p) != fold_path(ds) && path_within?(p, dir)
 
-      die "state: #{p} is, holds or sits inside #{what}: a state folder inside a checkout is tracked or is a seat's own work. " \
+      die "#{name}: #{p} is, holds or sits inside #{what}: a state folder inside a checkout is tracked or is a seat's own work. " \
           "Use a folder outside every checkout, or one under <checkout>/.state/"
     end
   end
@@ -1538,6 +1626,13 @@ class TeamConfig
     out = []
     d = default_state_dir
     here = state_dir
+    # The variable wins over the key: say so when the key names another folder that holds a team's state,
+    # since every command run with the variable then acts on the wrong records.
+    if ENV.key?('TEAM_STATE_DIR') && @c.key?('state') && (own = state_conflict)
+      out << "warning: the state folder is #{here} (from #{state_source}), but the team file's own state folder (#{own}, from #{own_state_source}) " \
+             "holds a team's state and is a different folder. Settings, prompts, notes and the message log go to the first, and the seats' rules are " \
+             'computed from it. If that is not meant, unset TEAM_STATE_DIR.'
+    end
     return out if File.expand_path(here) == File.expand_path(d)
 
     from = state_source
@@ -1766,6 +1861,9 @@ when 'get'
   when 'sessions.wrapper' then puts(cfg.claude['wrapper'] ? cfg.expand(cfg.claude['wrapper']) : '')
   when 'state.dir' then puts cfg.state_dir
   when 'state.source' then puts cfg.state_source
+  when 'state.own_dir' then puts cfg.own_state_dir
+  when 'state.own_source' then puts cfg.own_state_source
+  when 'state.conflict' then puts cfg.state_conflict.to_s
   when 'claude.config_dir' then puts cfg.claude_config_paths.first
   when 'state.generated_dirs' then puts GENERATED_DIRS
   when 'state.hook_dirs' then puts HOOK_DIRS

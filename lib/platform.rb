@@ -39,7 +39,15 @@ module Platform
   # The mount points of this host, as binary strings (a path's bytes, whatever its encoding).
   def mount_points
     if os == :macos
-      parse_mount(IO.popen(['mount'], err: File::NULL, &:read).to_s)
+      # `mount` from PATH, as fabrikito finds it; /sbin/mount only when PATH has none. A command run with a
+      # short PATH (/usr/bin:/bin, as an e2e case and some schedulers give) has no /sbin, and the folder
+      # TEAM_STATE_DIR names is checked by every command, so a missing `mount` would read as an unmounted volume.
+      table = begin
+        IO.popen(['mount'], err: File::NULL, &:read)
+      rescue Errno::ENOENT
+        File.executable?('/sbin/mount') ? IO.popen(['/sbin/mount'], err: File::NULL, &:read) : ''
+      end
+      parse_mount(table.to_s)
     else
       parse_mountinfo(File.binread('/proc/self/mountinfo'))
     end
