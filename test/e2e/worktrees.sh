@@ -215,7 +215,9 @@ if [ "$FAB_OS" = linux ]; then
   (cd / && exec sleep 600) & opid=$!
   sleep 0.3
   mig=$(PATH=$T/rlfail:$T/catstat:$PATH E2E_FAILPID=$opid $S -c $T/team.yaml migrate w1 2>&1)
-  [ -d "$YW" ] && echo "$mig" | grep -qF "the working folder of process $opid, which may descend from this team's tmux server (its parent chain could not be read), could not be read" && echo "$mig" | grep -qF "removed 0 worktree(s)" &&
+  # Other processes of this user's whose folders cannot be read (a CI runner has some) are listed with
+  # it, since the stand-in cat hides every chain: its pid is looked for within the list.
+  [ -d "$YW" ] && echo "$mig" | grep -qE "the working folder of process ([0-9]+ )*$opid( [0-9]+)*, which may descend from this team's tmux server \(its parent chain could not be read\), could not be read" && echo "$mig" | grep -qF "removed 0 worktree(s)" &&
     ok "${UNR[5]}" || { bad "${UNR[5]} (pid $opid)"; echo "$mig" | head -4; }
   kill $opid 2>/dev/null; wait $opid 2>/dev/null
   tmux kill-session -t '=tt-unread' 2>/dev/null

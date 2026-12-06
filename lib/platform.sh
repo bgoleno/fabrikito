@@ -258,15 +258,15 @@ cwd_list() {
 # (status 1) for a zombie (State: Z, before Uid: in that file): it has exited and holds no folder, and
 # named as unread under the team's tmux server it would keep migrate refusing until it is reaped. A
 # process whose main thread has exited while its other threads run shows Z too, and its folder cannot
-# be read either (proc(5)): it is still running, so it counts as a zombie only with no other thread in
-# /proc/<pid>/task.
+# be read either (proc(5)): it is still running, so it counts as a zombie only when /proc/<pid>/task
+# lists exactly one thread. A listing that cannot be read is not taken for "no other thread".
 pf_live_uid() {
   local k v rest
   local -a t
   while read -r k v rest; do
     if [ "$k" = "State:" ] && [ "$v" = Z ]; then
-      t=(/proc/"$1"/task/*)
-      [ "${#t[@]}" -gt 1 ] || return 1
+      t=(/proc/"$1"/task/[0-9]*)
+      [ "${#t[@]}" -ne 1 ] || [ ! -e "${t[0]}" ] || return 1
     fi
     [ "$k" = "Uid:" ] && { pf_out '[0-9]+' "$v"; return; }
   done 2>/dev/null <"/proc/$1/status"
