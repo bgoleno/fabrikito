@@ -51,7 +51,9 @@ Roles without the switch never run it. The example gives it to the engineers and
   those stops slow.
 - A gated seat's settings set `disableAllHooks: false`, so a `.claude/settings.json` in the project
   cannot switch the gate off. That also turns the user's own hooks back on for that seat if
-  `~/.claude/settings.json` had switched them all off.
+  `~/.claude/settings.json` had switched them all off. A seat without a gate gets the same key
+  unless your own settings switch all hooks off when `up` writes its settings, so a settings file
+  in its folder cannot switch its session-start note and message log off either.
 - The stop gate does not take the [run-exclusive](#one-heavy-run-at-a-time) lock yet
   ([#236](../../../issues/236)). A wait for it would count against `repo.gate_timeout` and come back as a
   failing gate, sending the seat back for a failure that is not real. The same holds for a gate command
@@ -141,7 +143,10 @@ does not wait a second time.
     both do. An older checkout does not read `FABRIKITO_RUN_LOCK`: with only that one set it stays on
     the old default lock, and the two versions no longer exclude each other. While checkouts of both
     ages are in use, set both variables to the same path.
-  - **Migration:** nothing to do. The first run creates `fabrikito/` beside the old folder. The old
-    folder `~/Library/Application Support/software-factory/` is made again by every run of this version
-    on the default lock for as long as the fallback exists, so deleting it has to wait for the release
-    after 0.4.0, which is also to remove the old variables, the old file and this paragraph.
+  - **Migration:** nothing to do on the default lock. A lock named by a variable needs both names while
+    checkouts of both ages are in use (the bullet above;
+    [Release notes: 0.4.0](release-0.4.0.md#when-you-upgrade)). The first run creates `fabrikito/`
+    beside the old folder. The old folder `~/Library/Application Support/software-factory/` is made
+    again by every run of this version on the default lock for as long as the fallback exists, so
+    deleting it has to wait for the release after 0.4.0, which is also to remove the old variables, the
+    old file and this paragraph.

@@ -21,6 +21,9 @@ together in one iTerm tab. Read `README.md` for the overview, `docs/` for use, a
   `e2e_end=<its name>`.
 - `test/e2e-exit-trap.sh`: checks that the exit trap and the cleanup of `test/e2e.sh` reach no tmux server but
   the run's own (#306). Stand-in tmux only, so it starts no server and can run alone; one e2e case runs it.
+- `test/e2e-entry.sh`: checks what `test/e2e.sh` refuses at entry (a volume, temp or checkout path with
+  whitespace, a glob character, a colon or shell syntax) and that its git commands act on its own throwaway
+  repositories only. Recording stand-ins, so it can run alone; one e2e case runs it.
 - `test/guard/tmux`: the tmux guard (#307), first on the PATH of an e2e run and of `test/live-env.sh run`: it
   passes a tmux call on only to a socket inside the run's own folders (`TMUX_GUARD_ROOTS`), by `-S`, and
   fails any other, naming it. `test/e2e-tmux-guard.sh` checks it with a stand-in as the real tmux.

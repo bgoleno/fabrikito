@@ -6,7 +6,30 @@
 # folder is removed at the end. Needs: tmux, ruby, a C compiler, git.
 set -u
 [ -n "${TEST_VOLUME:-}" ] || { echo "set TEST_VOLUME to a mounted volume that can be written to, e.g. /Volumes/MyDrive" >&2; exit 64; }
+# The three paths this run takes from outside: the volume, the temp folder and the checkout it is started
+# from. Each is used in commands, the last two go into PATH, and all three are written into the scripts
+# and the team file the run makes. A path with whitespace or a glob character is cut or expanded wherever
+# a line uses it without quotes: a remove then takes another path, a cd enters another folder, and the git
+# commands after it act on the repository around that one. A colon splits a path into two PATH entries,
+# so the tmux guard is no longer first. A character a shell reads as syntax changes the scripts written.
+# So such a path is refused here, before anything is made (test/e2e-entry.sh). The quotes below are the
+# second line of defence, not the first: this is.
+e2e_plain() { # e2e_plain <what the path is> <the path>
+  case $2 in *[[:space:]]*|*[]:[*?\$\`\"\'\\\;\&\|\<\>\(\)]*)
+    echo "$1 may not hold whitespace, a glob character (* ? [ ]), a colon or a character a shell reads as syntax (\$ \` \" ' \\ ; & | < > ( )): $2" >&2
+    echo "this test uses that path in commands, in PATH and in the scripts it writes (see docs/testing.md): give it one without those characters" >&2
+    exit 64 ;;
+  esac; }
+# And each must be absolute. A relative one is spelled by the folder the run happens to be in, which no
+# check here reads: with TMPDIR=. the scratch folder's path would run through that folder's own, odd
+# characters and all (tl on the change). The checkout's path is absolute as the shell gives it; it is
+# read as given and by its real path, as TMPDIR is below, since test/live-env.sh goes by the real one.
+e2e_abs() { case $2 in /*) ;; *) echo "$1 must be an absolute path, not $2: a relative one would mean another folder wherever a step of this test changes folder" >&2; exit 64 ;; esac; }
+e2e_abs TEST_VOLUME "$TEST_VOLUME"
+e2e_plain TEST_VOLUME "$TEST_VOLUME"
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+e2e_plain "this checkout's path" "$SRC"
+e2e_plain "this checkout's path, by its real path," "$(cd -P -- "$SRC" && pwd -P)"
 S=$SRC/fabrikito
 # The tmux guard (#307, below): without it this run makes nothing and starts nothing.
 E2E_GUARD=$SRC/test/guard
@@ -20,11 +43,22 @@ E2E_GUARD=$SRC/test/guard
 # over 103 characters (File name too long, measured), which shows up as failures deep in the run. So a
 # TMPDIR too long for it, in either of its own spellings, is refused here, before anything is made.
 e2e_tmp=${TMPDIR:-/tmp}; e2e_tmp=${e2e_tmp%/}
+e2e_abs TMPDIR "$e2e_tmp"
+e2e_plain TMPDIR "$e2e_tmp"
 e2e_sock=/team-e2e.XXXX/l/tmux/tmux-$(id -u)/default; e2e_max=$((103 - ${#e2e_sock}))
 e2e_real=$(cd "$e2e_tmp" && pwd -P) || { echo "TMPDIR ($e2e_tmp) is not a folder this test can enter" >&2; exit 64; }
+e2e_plain "TMPDIR, by its real path," "$e2e_real"
 for e2e_p in "$e2e_tmp" "$e2e_real"; do
   [ ${#e2e_p} -le $e2e_max ] || { echo "TMPDIR is too long: $e2e_p has ${#e2e_p} characters and this test takes at most $e2e_max, because tmux's socket goes $e2e_sock below it (see docs/testing.md)" >&2; exit 64; }
 done
+# No git command of this run acts for a GIT_* variable it inherited (test/e2e-entry.sh). A run started
+# from a git child process (a hook, a bisect or rebase step, an alias) inherits the variables that name
+# that process's repository, and an absolute GIT_DIR wins over both cd and -C: every commit, push and
+# worktree of the run would land there and not in its throwaway repositories. All of them go, GIT_DIR and
+# whatever else git reads now or later. They go here, apart from the launcher's variables further down:
+# the run's first git commands are in the lock step below (e2e_tree), and the second start, which
+# run-exclusive hands this environment to, must not have them either.
+for v in $(compgen -e); do case $v in GIT_*) unset "$v" ;; esac; done
 # One heavy run at a time on the host (#309): the run starts itself again under fabrikito run-exclusive,
 # whoever started it and from wherever, so two runs never overlap and nobody has to remember the lock. It
 # waits its turn there, and run-exclusive says who holds the lock. Started under run-exclusive already,
@@ -76,9 +110,15 @@ fi
 T_TOP=$(mktemp -d "$e2e_tmp/team-e2e.XXXX") || { echo "cannot make a scratch folder under $e2e_tmp" >&2; exit 2; }
 mkdir "$T_TOP/r" && ln -s r "$T_TOP/l" && T=$(cd "$T_TOP/l" && pwd) || { echo "cannot make the scratch link under $T_TOP" >&2; exit 2; }
 T_TOP=${T%/l}
+# From here on git looks for a repository no higher than the scratch folder. The areas make more
+# repositories in it, some in a chain whose next line runs whether or not the repository was made: a git
+# command there finds nothing then, and not a repository that TMPDIR happens to be inside. The real path,
+# because that is what git compares. It also goes into the check of the first repository's git folder below.
+e2e_top_real=$(cd -P -- "$T_TOP" && pwd -P) && [ -n "$e2e_top_real" ] || { echo "cannot tell the real path of the scratch folder $T_TOP" >&2; rm -rf "$T_TOP"; exit 2; }
+export GIT_CEILING_DIRECTORIES=$e2e_top_real
 # $T/tmux is the folder TMUX_TMPDIR names below. A run that could not make it would export a name for
 # nothing, the state in which tmux takes /tmp (#307), so it stops here, before its first tmux call.
-mkdir -p $T/bin $T/tmux $T/local || { echo "cannot make $T/bin, $T/tmux and $T/local" >&2; rm -rf "$T_TOP"; exit 2; }
+mkdir -p "$T/bin" "$T/tmux" "$T/local" || { echo "cannot make $T/bin, $T/tmux and $T/local" >&2; rm -rf "$T_TOP"; exit 2; }
 ROOT="Projects/_teamtest-$$"; VOL=${TEST_VOLUME:-}
 # Start from a clean environment. Run from a seat, this shell inherits what the seat's launcher
 # and claude set there (DISABLE_AUTOUPDATER, TEAM_*, CLAUDE* including CLAUDE_CONFIG_DIR, TMUX*), and the test's tmux server
@@ -91,7 +131,8 @@ ROOT="Projects/_teamtest-$$"; VOL=${TEST_VOLUME:-}
 # these tests are also run on a lib from before the rename (a red run), which reads only the old name and
 # would otherwise fall back to the real lock and wait there behind the run it is part of (it happened).
 # E2E_LOCK_PID, E2E_LOCK_TREE and E2E_NO_LOCK (#309, above): a test/e2e.sh that a case starts must not skip
-# its lock step because this run did, nor be held to this run's tree.
+# its lock step because this run did, nor be held to this run's tree. (GIT_* is not in this list: it was
+# cleared before the lock step.)
 for v in $(compgen -e); do case $v in DISABLE_AUTOUPDATER|TEAM_*|CLAUDE*|TMUX*|FABRIKITO_*|FACTORY_*|E2E_LOCK_PID|E2E_LOCK_TREE|E2E_NO_LOCK) unset "$v" ;; esac; done
 export TMUX_TMPDIR=$T/tmux TEAM_STATE_DIR=$T/state FABRIKITO_RUN_LOCK=$T/rx-lock/run-exclusive.lock FACTORY_RUN_LOCK=$T/rx-lock/run-exclusive.lock
 # No run may drive iTerm (#93). A stand-in osascript first on PATH records every call and does
@@ -99,7 +140,7 @@ export TMUX_TMPDIR=$T/tmux TEAM_STATE_DIR=$T/state FABRIKITO_RUN_LOCK=$T/rx-lock
 # not to, every run left its windows on the user's screen, and enough of them used up every pty on
 # the machine, so tmux could no longer start the test's own seats. The view is off for the whole run
 # (TEAM_VIEW=0), and every up says --no-view too, so dropping either one still opens no window.
-printf '#!/bin/sh\necho "osascript $*" >> %s/osascript.log\nexit 1\n' "$T" > $T/bin/osascript; chmod +x $T/bin/osascript
+printf '#!/bin/sh\necho "osascript $*" >> %s/osascript.log\nexit 1\n' "$T" > "$T/bin/osascript"; chmod +x "$T/bin/osascript"
 # No tmux call of this run may reach a server that is not the run's own (#307). TMUX_TMPDIR above is
 # configuration, not a boundary: tmux follows TMUX when it is set, and falls back to /tmp, the user's own
 # server, when TMUX_TMPDIR is empty or names a folder that is not there. So the tmux first on PATH, for
@@ -159,8 +200,8 @@ on_exit() {
   # TMUX_TMPDIR gone. A child removes nothing and stops nothing, and exits with the status it had.
   e2e_top || return 0
   e2e_stop_server
-  [ -n "${LIVE_D:-}" ] && $SRC/test/live-env.sh down "$LIVE_D" 2>/dev/null
-  for w in "$VOL/$ROOT"/*; do [ -d "$w" ] && git -C $T/repo worktree remove --force "$w" 2>/dev/null; done
+  [ -n "${LIVE_D:-}" ] && "$SRC/test/live-env.sh" down "$LIVE_D" 2>/dev/null
+  for w in "$VOL/$ROOT"/*; do [ -d "$w" ] && git -C "$T/repo" worktree remove --force "$w" 2>/dev/null; done
   [ -n "${TD:-}" ] && rm -rf "$TD"; rmdir "$VOL/$ROOT" 2>/dev/null; rm -rf "$T_TOP"
   echo "ABORTED before the end (exit $rc): pass=${pass:-0} fail=${fail:-0} skip=${skipn:-0}" >&2
   [ "$rc" -eq 0 ] && rc=1; exit "$rc"
@@ -203,13 +244,22 @@ for e2e_a in lib $AREAS; do
   [ -f "$E2E_DIR/$e2e_a.sh" ] || { echo "test/e2e/$e2e_a.sh is missing" >&2; exit 2; }
   "$BASH" -n "$E2E_DIR/$e2e_a.sh" || { echo "test/e2e/$e2e_a.sh has a syntax error" >&2; exit 2; }
 done
-# throwaway repo with a "github" slug the origin URL contains
-git init -q --bare $T/local/origin.git; git clone -q $T/local/origin.git $T/repo 2>/dev/null
-(cd $T/repo && git commit -q --allow-empty -m init && git branch -M main && git push -q origin main)
+# throwaway repo with a "github" slug the origin URL contains. Each git command of this setup names its
+# repository, with -C or as the path it makes, and none depends on the folder this shell is in. A step that
+# fails stops the run here, and so does a new repository whose git folder is not inside the scratch folder:
+# every later commit, push and worktree of the run goes to these two repositories (test/e2e-entry.sh).
+git init -q --bare "$T/local/origin.git" || { echo "git init failed for $T/local/origin.git: the run stops here" >&2; exit 2; }
+git clone -q "$T/local/origin.git" "$T/repo" 2>/dev/null || { echo "git clone failed for $T/repo: the run stops here" >&2; exit 2; }
+e2e_git=$(git -C "$T/repo" rev-parse --absolute-git-dir 2>/dev/null) && e2e_git=$(cd -P -- "$e2e_git" 2>/dev/null && pwd -P) || e2e_git=
+case $e2e_git/ in "$e2e_top_real"/*) ;;
+  *) echo "the repository this run made at $T/repo keeps its git folder at ${e2e_git:-a place git does not tell}, which is not inside the run's scratch folder $T_TOP: the run stops here, before it commits anything" >&2; exit 2 ;;
+esac
+git -C "$T/repo" commit -q --allow-empty -m init && git -C "$T/repo" branch -M main && git -C "$T/repo" push -q origin main \
+  || { echo "the first commit in $T/repo, its branch or its push failed: the run stops here" >&2; exit 2; }
 # Git-ignored files a new worktree needs (#10): repo.copy brings them over from the main checkout,
 # then repo.bootstrap (a stand-in that logs where it ran and whether the copy came first) runs there.
-mkdir -p $T/repo/conf && echo "SECRET=1" > $T/repo/.env.local && echo '{"dev":true}' > $T/repo/conf/dev.json && printf '.env.local\nconf/\n' >> $T/repo/.git/info/exclude
-printf '#!/bin/sh\necho "$TEAM_ROLE $(pwd -P) env=$(test -f .env.local && echo yes || echo no) repo=$TEAM_REPO" >> %s/boot.log\n' $T > $T/bin/boot; chmod +x $T/bin/boot
+mkdir -p "$T/repo/conf" && echo "SECRET=1" > "$T/repo/.env.local" && echo '{"dev":true}' > "$T/repo/conf/dev.json" && printf '.env.local\nconf/\n' >> "$T/repo/.git/info/exclude"
+printf '#!/bin/sh\necho "$TEAM_ROLE $(pwd -P) env=$(test -f .env.local && echo yes || echo no) repo=$TEAM_REPO" >> %s/boot.log\n' "$T" > "$T/bin/boot"; chmod +x "$T/bin/boot"
 # fake claude: a real binary named claude (the process check looks at the process name). It
 # draws Claude Code 2.1.316's input box as captured on 2026-10-30 (a rule naming the session from
 # -n, cursor and no-break space, a plain rule, then a status line and the mode line; an empty box
@@ -238,11 +288,11 @@ printf '#!/bin/sh\necho "$TEAM_ROLE $(pwd -P) env=$(test -f .env.local && echo y
 # The copy begins with the folder of the tmux guard (#307), which the stand-in puts first on its PATH when
 # it starts: what a seat runs then finds the guard as its tmux, whatever PATH the pane's shell gave it. In
 # the source and not in a variable, so that every copy compiled from $T/c.c has it and nothing can unset it.
-{ printf '#define FAKE_GUARD_DIR "%s"\n' "$(printf '%s' "$E2E_GUARD" | sed 's/[\\"]/\\&/g')" && cat "$SRC/test/e2e/fake-claude.c"; } > $T/c.c || { echo "cannot copy test/e2e/fake-claude.c"; exit 2; }
-cc -o $T/bin/claude $T/c.c || { echo "no compiler"; exit 2; }
-printf '#!/bin/sh\necho "$TEAM_ROLE $1" >> %s/bin.log\nc=$1\nshift\necho "$TEAM_ROLE $*" >> %s/args.log\necho "$TEAM_ROLE DISABLE_AUTOUPDATER=${DISABLE_AUTOUPDATER-unset}" >> %s/env.log\necho "$TEAM_ROLE CLAUDE_CODE_DISABLE_AUTO_MEMORY=${CLAUDE_CODE_DISABLE_AUTO_MEMORY-unset}" >> %s/env.log\nexport FAKE_KEYLOG=%s/keys-$TEAM_ROLE.log FAKE_FILES=%s/fake-$TEAM_ROLE\nexec "$c" "$@"\n' $T $T $T $T $T $T > $T/bin/wrap; chmod +x $T/bin/wrap
-mkdir -p $T/proj
-cat > $T/team.yaml <<Y
+{ printf '#define FAKE_GUARD_DIR "%s"\n' "$(printf '%s' "$E2E_GUARD" | sed 's/[\\"]/\\&/g')" && cat "$SRC/test/e2e/fake-claude.c"; } > "$T/c.c" || { echo "cannot copy test/e2e/fake-claude.c"; exit 2; }
+cc -o "$T/bin/claude" "$T/c.c" || { echo "no compiler"; exit 2; }
+printf '#!/bin/sh\necho "$TEAM_ROLE $1" >> %s/bin.log\nc=$1\nshift\necho "$TEAM_ROLE $*" >> %s/args.log\necho "$TEAM_ROLE DISABLE_AUTOUPDATER=${DISABLE_AUTOUPDATER-unset}" >> %s/env.log\necho "$TEAM_ROLE CLAUDE_CODE_DISABLE_AUTO_MEMORY=${CLAUDE_CODE_DISABLE_AUTO_MEMORY-unset}" >> %s/env.log\nexport FAKE_KEYLOG=%s/keys-$TEAM_ROLE.log FAKE_FILES=%s/fake-$TEAM_ROLE\nexec "$c" "$@"\n' "$T" "$T" "$T" "$T" "$T" "$T" > "$T/bin/wrap"; chmod +x "$T/bin/wrap"
+mkdir -p "$T/proj"
+cat > "$T/team.yaml" <<Y
 team: tt
 repo: { path: $T/repo, github: local/origin.git, base: origin/main, gate: "make check", gate_timeout: 120, gate_max_blocks: 2,
         bootstrap: "$T/bin/boot", copy: [.env.local, conf/dev.json, missing.txt] }
@@ -263,7 +313,7 @@ roles:
   w2: { title: Worker Two, auto_memory: true, workdir: { type: worktree }, prompt_text: "w2 prompt" }
 Y
 # legacy worktree for w2, internal disk
-git -C $T/repo worktree add -q --detach $T/repo/.claude/worktrees/team-w2 origin/main
+git -C "$T/repo" worktree add -q --detach "$T/repo/.claude/worktrees/team-w2" origin/main
 e2e_done=
 for e2e_a in lib $AREAS; do
   e2e_end=
@@ -276,16 +326,16 @@ done
 [ "$e2e_done" = " lib $AREAS" ] || { for e2e_x in lib $AREAS; do case "$e2e_done " in *" $e2e_x "*) ;; *) break ;; esac; done
   echo "test/e2e/$e2e_x.sh did not run to its last line (these did:$e2e_done): a top-level continue or break" >&2; exit 2; }
 echo "--- iTerm"
-[ ! -e $T/osascript.log ] && ok "nothing in this run called osascript, so no iTerm window was opened" || { bad "osascript was called $(wc -l < $T/osascript.log | tr -d ' ') time(s)"; cut -c1-120 $T/osascript.log | head -5; }
+[ ! -e "$T/osascript.log" ] && ok "nothing in this run called osascript, so no iTerm window was opened" || { bad "osascript was called $(wc -l < "$T/osascript.log" | tr -d ' ') time(s)"; cut -c1-120 "$T/osascript.log" | head -5; }
 # The guard's record of this run (#307): a line there is a tmux call that would have gone to a server
 # that is not the run's. The cases that ask for a refusal keep a record of their own.
 echo "--- tmux guard"
-[ "$(command -v tmux)" = "$E2E_GUARD/tmux" ] && [ ! -s $T/tmux-guard.log ] && ok "the tmux guard was first on PATH to the end, and refused no tmux call of this run but those its own cases made" || { bad "the tmux guard refused $(wc -l < $T/tmux-guard.log 2>/dev/null | tr -d ' ') tmux call(s) of this run that no case asked for (tmux on PATH: $(command -v tmux))"; head -8 $T/tmux-guard.log 2>/dev/null | cut -c1-300; }
+[ "$(command -v tmux)" = "$E2E_GUARD/tmux" ] && [ ! -s "$T/tmux-guard.log" ] && ok "the tmux guard was first on PATH to the end, and refused no tmux call of this run but those its own cases made" || { bad "the tmux guard refused $(wc -l < "$T/tmux-guard.log" 2>/dev/null | tr -d ' ') tmux call(s) of this run that no case asked for (tmux on PATH: $(command -v tmux))"; head -8 "$T/tmux-guard.log" 2>/dev/null | cut -c1-300; }
 echo "--- cleanup"
 # down finds its server through TMUX_TMPDIR, so it runs only while the run's own socket is there (#306).
-e2e_own_server && $S -c $T/team.yaml down --yes >/dev/null 2>&1; e2e_stop_server
-for w in team-w1 team-w2; do git -C $T/repo worktree remove --force $VOL/$ROOT/$w 2>/dev/null; git -C $T/repo worktree remove --force $T/repo/.claude/worktrees/$w 2>/dev/null; done
-rmdir $VOL/$ROOT 2>/dev/null; [ ! -e $VOL/$ROOT ] && ok "test folder removed from the volume" || bad "test folder removed from the volume ($(ls -A $VOL/$ROOT 2>&1 | head -3))"
+e2e_own_server && "$S" -c "$T/team.yaml" down --yes >/dev/null 2>&1; e2e_stop_server
+for w in team-w1 team-w2; do git -C "$T/repo" worktree remove --force "$VOL/$ROOT/$w" 2>/dev/null; git -C "$T/repo" worktree remove --force "$T/repo/.claude/worktrees/$w" 2>/dev/null; done
+rmdir "$VOL/$ROOT" 2>/dev/null; [ ! -e "$VOL/$ROOT" ] && ok "test folder removed from the volume" || bad "test folder removed from the volume ($(ls -A "$VOL/$ROOT" 2>&1 | head -3))"
 rm -rf "$T_TOP"; [ ! -e "$T_TOP" ] && ok "the scratch folder under TMPDIR is removed, and the link in it" || bad "the scratch folder is still there: $T_TOP"
 # No two assertions may print the same name (#163). This is not an assertion itself, so the count stays
 # the number of assertions; each name printed more than once is one more failure.

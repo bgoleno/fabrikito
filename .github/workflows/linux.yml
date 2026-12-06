@@ -1,0 +1,69 @@
+# The whole gate on Linux (docs/design-linux.md, section 7; #381).
+#
+# Not a required check. Making it required is a branch-protection setting, the owner's to change
+# once the job is green.
+#
+# The token can only read the repository's contents, and the job uses no secret. No step expands
+# text from the event (a title, a branch name) into a command. It never runs on pull_request_target.
+name: linux
+
+# Started by hand only, until issue E (#380) adds pull_request and push to main back. Until B to E
+# land the run is red, and the team's merge procedure stops on any failed check at a PR's head, so
+# on every PR it would block all merges (the owner's decision on #381). To run it on a branch's copy
+# of this file: gh workflow run linux.yml --ref <branch>.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    # Pinned, not ubuntu-latest, so the tested Ubuntu is known and a runner image upgrade does not
+    # change it unannounced.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out
+        # Pinned to the commit of v7.0.1.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends tmux git ruby build-essential
+          uname -a
+          grep PRETTY_NAME /etc/os-release
+          bash --version | head -1
+          ruby --version
+          tmux -V
+          git --version
+          cc --version | head -1
+
+      - name: Mount a tmpfs as the test volume
+        # TEST_VOLUME must be a real mount point the run can write to. A tmpfs holds owners and modes
+        # and allows exec. It belongs to the runner's user, as a second disk mounted for a user would.
+        run: |
+          sudo mkdir -p /mnt/fab-e2e
+          sudo mount -t tmpfs -o "size=2g,exec,mode=0755,uid=$(id -u),gid=$(id -g)" fab-e2e /mnt/fab-e2e
+          grep ' /mnt/fab-e2e ' /proc/self/mountinfo
+
+      - name: Syntax gate (bash -n)
+        run: bash -c 'rc=0; for f in "$@"; do bash -n "$f" || rc=1; done; exit $rc' gate fabrikito factory.sh lib/*.sh test/*.sh test/e2e/*.sh test/guard/tmux
+
+      - name: Syntax gate (ruby -c)
+        run: bash -c 'rc=0; for f in "$@"; do ruby -c "$f" || rc=1; done; exit $rc' gate lib/*.rb
+
+      - name: e2e
+        # E2E_NO_LOCK=1 until issue E (#380) removes it: on Linux the host's run lock cannot be taken
+        # until C (#378) lands, and without the variable the run stops before its first case, with no
+        # RESULT line. Each job has a runner of its own, so there is no other run to wait for.
+        run: |
+          export TMPDIR="$RUNNER_TEMP/e2e"
+          mkdir -p "$TMPDIR"
+          env -u TMUX E2E_NO_LOCK=1 TEST_VOLUME=/mnt/fab-e2e test/e2e.sh

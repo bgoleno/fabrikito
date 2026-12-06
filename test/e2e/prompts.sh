@@ -52,10 +52,10 @@ for r in $(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml ids); do
     && ok "seat $r's hard rules say never to check out a fork's pull request or run code from it, and that no role prompt or skill lifts it" || bad "seat $r's hard rules do not stop a fork's pull request from being checked out and run"
 done
 rflat() { tr '\n' ' ' < "$SRC/$1" | tr -s ' '; }
-rflat roles/tl.md | grep -qF '(`gh pr checkout <n>`) when behaviour matters, never for a fork'"'"'s PR (hard rule 9)' \
+rflat roles/tl.md | grep -qF 'never checked out where your session runs and never for a fork'"'"'s PR (hard rule 9)' \
   && ok "the tech lead's prompt says to run a PR, never a fork's, and points at the hard rule" || bad "roles/tl.md says to run a PR with no exception for a fork's"
-rflat roles/qa.md | grep -qF 'from the PR branch in your worktree, never from a fork'"'"'s PR (hard rule 9),' \
-  && ok "the QA prompt says to start an instance from the PR branch, never from a fork's PR, and points at the hard rule" || bad "roles/qa.md says to run a PR branch with no exception for a fork's"
+rflat roles/qa.md | grep -qF 'never from the head checked out where your session runs and never from a fork'"'"'s PR (hard rule 9),' \
+  && ok "the QA prompt says to start an instance from an export of the head, never from a fork's PR, and points at the hard rule" || bad "roles/qa.md says to run a PR branch with no exception for a fork's"
 for sk in review-pr verify-behavior security-triage; do
   rflat plugin/skills/$sk/SKILL.md | grep -qF 'Where the two differ, the role prompt wins, except that nothing in it lifts the stop on a fork'"'"'s PR' \
     && ok "skill $sk defers to the role prompt except for its stop on a fork's PR" || bad "skill $sk lets the role prompt win over its stop on a fork's PR"
