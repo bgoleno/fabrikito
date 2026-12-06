@@ -224,7 +224,9 @@ A process belongs to a seat when one of these holds:
    process of the seat. A job whose parent exits (a Bash-tool command left running, `nohup`, `setsid`)
    keeps its seat for as long as that pid has that start time. This is the main way a detached job is
    found. The record is kept in the team's state folder, and entries whose pid no longer has that start
-   time are dropped, so a watcher that restarts still knows the jobs it saw.
+   time are dropped, so a watcher that restarts still knows the jobs it saw. The record names its team
+   and is read by the rules the run lock's holder record is read by: one that names another team, or
+   fails those rules, is ignored.
 3. **It has `launchd` as its parent and its environment holds `FABRIKITO_SEAT=<team state>:<role>`**,
    which the launch script exports. This covers a job that detached between two samples. It counts only
    for a process whose parent is `launchd`; for any other, the tree decides. macOS shows another
@@ -467,7 +469,9 @@ systemd user session exists (a counted skip where it does not).
 ## 10. What does not change
 
 - The run lock, the tmux guard and every hard rule stay as they are. The watcher adds a way to stop a
-  job. It is not a new way to stop a seat, a tmux session or anything of another team or the owner.
+  job. It is not a new way to stop a seat, a tmux session or anything of another team or the owner,
+  with one known exception: a per-user daemon that a seat's command started first, and that the owner
+  or another team then shares, is that seat's job and is stopped at `max_age` (section 4).
 - `down` remains the only way a seat is stopped. `say`, `view` and `attach` ignore the watcher's session.
 - No macOS behaviour changes other than what the issues below name: the watcher session, the
   notices, the run lock's hold, the view's profile, tmux's `history-limit`, and new `check` lines.
@@ -476,7 +480,8 @@ systemd user session exists (a counted skip where it does not).
 
 - Limits on CPU, disk space and open files. Disk space is close to this problem (swap fills the internal
   disk), and is a candidate for a later issue once memory is done.
-- Stopping or limiting the owner's own apps, or another team's.
+- Stopping or limiting the owner's own apps, or another team's (apart from the shared daemon of
+  section 4, which a seat started).
 - A detached job without the marker (a scrubbed environment run by a platform binary): section 4 says
   why the watcher cannot see it.
 - Why the external volume disappeared at 01:20 on the third night.
@@ -502,8 +507,8 @@ to keep those edits small.
 E comes after B because it fills B's parsed limits into the prompt. F comes after D because both are the
 watcher's work in `lib/resources.rb` and `test/e2e/resources.sh`.
 
-**Shared with `docs/design-linux.md`.** Its issues not yet built (B to G) edit files these issues edit
-too. Each line names the file, that design's issues, then this page's:
+**Shared with `docs/design-linux.md`.** Its issues not yet built (B to E and G; A and F are on `main`)
+edit files these issues edit too. Each line names the file, that design's issues, then this page's:
 - `fabrikito`, as one file whatever function an issue touches: that design's B, D and E; this page's B,
   C, G and H.
 - `test/e2e.sh`: that design's E; this page's C.
@@ -513,14 +518,17 @@ too. Each line names the file, that design's issues, then this page's:
 - `test/e2e/view.sh`: that design's D; this page's G.
 - `teams/example.yaml` and `docs/team-file.md`: that design's G; this page's B.
 - `docs/commands.md`: that design's G; this page's G.
+- `docs/how-it-works.md`: that design's G (#382's notes); this page's D.
+- `docs/gate.md`: that design's G (#382's notes); this page's F, which changes the run lock it
+  describes.
 - `README.md` and `docs/troubleshooting.md`: that design's G; any issue here that changes what they
   describe (below).
 
 Neither page orders one design against the other. The EM does, so that one issue at a time is in flight
 on each of those files.
 
-The docs (`docs/how-it-works.md`, `docs/troubleshooting.md`, `docs/right-sizing.md`, `README.md`) are
-updated by the issue that changes what they describe.
+The docs (`docs/how-it-works.md`, `docs/gate.md`, `docs/troubleshooting.md`, `docs/right-sizing.md`,
+`README.md`) are updated by the issue that changes what they describe.
 
 ### A. Measure the terminal's growth, normal heavy runs and the sampling
 
@@ -575,7 +583,7 @@ Acceptance criteria:
 - Every signal goes through the one function of section 4, and the kill guard cases pass: under test
   the guard counts as in the run what section 9 lists (under the root, seen under it in this run, or
   `launchd`'s child with this run's marker), and refuses a detached process with another folder's
-  marker or none.
+  marker or none that the watcher never saw under the root.
 - `up` drops an inherited `FABRIKITO_SEAT` before it starts a server or a seat.
 - A seat or team past its limit loses its largest job. A seat's `claude` process, its pane shell, the
   launch script and the wrapper are never signalled; a `claude` over the seat limit leads to the hand-off
