@@ -30,8 +30,11 @@
 # server, where the real team runs: it looks like a throwaway copy. Run it on a private server
 # (test/live-env.sh), or pass --default-socket (say and attach: as the first argument) for a team
 # meant to run there.
+# up, down and migrate refuse, in a shell with TEAM_ROLE or TEAM_CONFIG set (a seat's, a live test's), a
+# team file whose own state folder holds a team's state while TEAM_STATE_DIR names another: --state-from-env.
 #
-# The team file is -c, else $TEAM_CONFIG, else teams/team.yaml next to this script.
+# The team file is -c, else $TEAM_CONFIG, else teams/team.yaml next to this script. up, down and migrate
+# take it from -c alone in a shell that has TEAM_ROLE or TEAM_CONFIG set (a seat's, or a live test's).
 #
 # Each seat starts with a generated settings file (--settings): the team's and its role's
 # permission rules, plus Edit denies on the files that would change its next start. Deny and ask
@@ -67,11 +70,13 @@ SELF="$HERE/fabrikito"
 RB="$HERE/lib/team_config.rb"
 
 CONFIG=${TEAM_CONFIG:-$HERE/teams/team.yaml}
+config_named="" # set when -c names the team file on the command line
 while [ $# -gt 0 ]; do
   case $1 in
     -c | --config)
       [ $# -ge 2 ] || { echo "error: $1 needs a file" >&2; exit 64; }
       CONFIG=$2
+      config_named=1
       shift 2
       ;;
     *) break ;;
@@ -86,6 +91,27 @@ if [ "${1:-}" = run-exclusive ]; then
 fi
 
 die() { echo "error: $*" >&2; exit 1; }
+
+# up, down and migrate act on a whole team, so in a shell that carries a team's variables they take the
+# team file from -c and nowhere else. A seat's shell has its real team in TEAM_CONFIG, and a live test's
+# (test/live-env.sh run: TEAM_ROLE=live-test, TEAM_CONFIG dropped) falls back to teams/team.yaml, the real
+# team's usual place. One left-out -c on a private tmux server, where no real seat looks alive, would
+# start a second session for every seat of the real team in the real worktrees; on the team's own server
+# it would stop the real seats. Either name is enough: a script that clears TEAM_ROLE alone still has
+# the real team in TEAM_CONFIG. The owner's shell sets neither, and keeps the fallback. Here, before the
+# team file is read or any tmux call is made. The commands a seat runs all day (say, flush, status,
+# check, attach, view, titles) keep the fallback: a seat's say has no other way to find its team.
+# Whether this shell carries a team's variables, before TEAM_CONFIG is set for the children below:
+# refuse_state_mismatch keys on it too.
+team_shell=""
+{ [ -n "${TEAM_ROLE:-}" ] || [ -n "${TEAM_CONFIG:-}" ]; } && team_shell=1
+case ${1:-} in
+  up | down | migrate)
+    if [ -z "$config_named" ] && [ -n "$team_shell" ]; then
+      die "$1 needs its team file named here: pass -c <team file>. This shell carries a team's variables ($([ -n "${TEAM_ROLE:-}" ] && printf 'TEAM_ROLE ')$([ -n "${TEAM_CONFIG:-}" ] && printf 'TEAM_CONFIG ')set: a seat's shell, or a live test's), and without -c the team file would be $CONFIG, so $1 would act on that whole team from here, on whichever tmux server this shell reaches. If that team is meant: $SELF -c $CONFIG $1. For a live test, name the throwaway file: d=\$($HERE/test/live-env.sh new); $HERE/test/live-env.sh run \"\$d\" $SELF -c <throwaway.yaml> $1"
+    fi
+    ;;
+esac
 command -v ruby >/dev/null || die "ruby not found (it parses the team file; it ships with macOS)"
 [ -f "$CONFIG" ] || die "team file not found: $CONFIG (copy teams/example.yaml to teams/team.yaml and edit it, or pass -c <file>)"
 CONFIG=$(cd "$(dirname "$CONFIG")" && pwd)/$(basename "$CONFIG")
@@ -103,6 +129,15 @@ GITHUB=$(cfg get repo.github)
 PROJECT_NAME=$(cfg get project.name)
 PROJECT_URL=$(cfg get project.url)
 BASE=$(cfg get repo.base)
+# The base as a full ref, for every git command that acts on it (a new worktree's start, the is-it-pushed
+# tests). A short name such as origin/main is looked up under refs/remotes/ first: git takes refs/heads/
+# before refs/remotes/ for a short name and only warns that it is ambiguous, so a local branch named
+# origin/main would stand in for the base. A full ref, a tag or a commit is used as it is. Messages keep
+# showing $BASE as the team file names it.
+base_ref() {
+  case $BASE in refs/*) echo "$BASE"; return ;; esac
+  if git -C "$REPO" rev-parse --verify -q "refs/remotes/$BASE^{commit}" >/dev/null 2>&1; then echo "refs/remotes/$BASE"; else echo "$BASE"; fi
+}
 BOOTSTRAP=$(cfg get repo.bootstrap)
 COPY_PATHS=$(cfg get repo.copy)
 VOLUME=$(cfg get storage.volume)
@@ -239,12 +274,41 @@ real_path() {
 # --default-socket overrides it for a team that is meant to run there.
 # Usage: refuse_default_tmux <command> <what it would do>.
 refuse_default_tmux() {
-  local cmd=$1 what=$2 teams dir
+  local cmd=$1 what=$2
+  ! config_in_teams || return 0
+  [ "$(tmux_socket)" = "$(default_tmux_socket)" ] || return 0
+  die "refusing to $what for $CONFIG on the default tmux server ($(default_tmux_socket)), where your real team runs: the team file is outside $HERE/teams/, so it looks like a throwaway team. Run it on a private server: d=\$($HERE/test/live-env.sh new); $HERE/test/live-env.sh run \"\$d\" $SELF -c $CONFIG $cmd (or unset TMUX, TEAM_CONFIG and TEAM_SCRIPT, point TMUX_TMPDIR at a folder that exists, and keep the -c). If this team is meant to run on the default server, pass $cmd --default-socket."
+}
+
+# Whether the team file is in teams/ next to this script (real paths), where real teams are kept.
+config_in_teams() {
+  local teams dir
   teams=$(CDPATH= cd -- "$HERE/teams" 2>/dev/null && pwd -P) || teams=$HERE/teams
   dir=$(CDPATH= cd -- "$(dirname "$CONFIG")" && pwd -P)
   case $dir/ in "$teams"/*) return 0 ;; esac
-  [ "$(tmux_socket)" = "$(default_tmux_socket)" ] || return 0
-  die "refusing to $what for $CONFIG on the default tmux server ($(default_tmux_socket)), where your real team runs: the team file is outside $HERE/teams/, so it looks like a throwaway team. Run it on a private server: d=\$($HERE/test/live-env.sh new); $HERE/test/live-env.sh run \"\$d\" $SELF -c $CONFIG $cmd (or unset TMUX and point TMUX_TMPDIR at a folder that exists). If this team is meant to run on the default server, pass $cmd --default-socket."
+  return 1
+}
+
+# The state folder is TEAM_STATE_DIR when that is set, whatever the team file says, and the variable
+# travels: test/live-env.sh run sets it for a live test, and up hands it to the seats of a team that was
+# started with it. A real team's file run from such a shell would have its settings, prompts, notes and
+# log written to that other folder and every seat's rules computed from it, and on a private tmux server
+# (where no real seat looks alive) up would start a second session per seat that way. So up, down and
+# migrate refuse, in a shell that carries a team's variables (TEAM_ROLE or TEAM_CONFIG: a seat's, or a
+# live test's; either is enough, as for -c above), a team file whose own
+# state folder (its key, else the default) is another folder than the variable's and holds a team's
+# state: what up makes there, so a throwaway file with a name of its own passes and needs no flag. Not
+# covered: a real team that was never started has no such folder yet (and no seats or work either); up's
+# check for a process at work in an existing worktree (refuse_busy_worktrees) is the second line there.
+# --state-from-env is the owner saying the variable is meant. Before any tmux call.
+# Usage: refuse_state_mismatch <command> <1 when --state-from-env was given>.
+refuse_state_mismatch() {
+  local cmd=$1 own
+  [ -n "$team_shell" ] || return 0
+  [ "$2" != 1 ] || return 0
+  own=$(cfg get state.conflict)
+  [ -n "$own" ] || return 0
+  die "refusing to $cmd for $CONFIG with the state folder $STATE: that comes from TEAM_STATE_DIR in this shell (a seat's or a live test's: TEAM_ROLE or TEAM_CONFIG is set), while the team file's own state folder is $own ($(cfg get state.own_source)), another folder, which holds a team's state. $cmd would act for that team with the wrong settings, notes and message log. If the variable is not meant, unset TEAM_STATE_DIR, or name the team file you meant with -c. If it is, pass $cmd --state-from-env."
 }
 
 # The mount point of the volume folder $1 is on. df follows links, so this is where the path really leads.
@@ -331,13 +395,30 @@ other_worktrees_named() {
 # Create the worktree detached at the base ref, but never reuse or alter one that exists: it
 # may hold a seat's unfinished work.
 ensure_worktree() {
-  local id=$1 dir url legacy p
+  local id=$1 dir url legacy p why byhand copy t
   dir=$(workdir "$id")
   if [ -d "$dir" ]; then
     git -C "$dir" rev-parse --git-dir >/dev/null 2>&1 || die "$dir exists but is not a git worktree"
     if setup_wanted && ! setup_done "$id" "$dir"; then
-      echo "  $id: $dir is not marked set up (a start was stopped, or repo.copy or repo.bootstrap came later); setting it up now"
-      bootstrap_worktree "$id" "$dir" existing
+      if why=$(setup_refusal "$id" "$dir"); then
+        # The seat still starts: an engineer's worktree with work in progress is this case by design, and
+        # a bootstrap added to the team file later must not cost every such seat its start. The line
+        # gives the whole setup: the command, quoted so it can be pasted, and what it leaves out.
+        byhand="There is no repo.bootstrap to run."
+        if [ -n "$BOOTSTRAP" ]; then
+          t=$(cfg role "$id" tmpdir)
+          # Run as up runs it (bootstrap_worktree): without the messaging and tmux variables, which a seat's
+          # shell that this is pasted into holds (its messaging token must not reach an install), and with
+          # no terminal input. The names are listed when it runs, so one a later Claude Code adds is dropped too.
+          byhand="Once you have looked at the tree, run the bootstrap by hand: cd $(printf '%q' "$dir") && env \$(env | sed -n 's/^\\(CLAUDE_CODE_MESSAGING_[^=]*\\)=.*/-u \\1/p') -u CLAUDECODE -u TMUX -u TMUX_PANE TEAM_ROLE=$id TEAM_REPO=$(printf '%q' "$REPO")${t:+ TMPDIR=$(printf '%q' "$t")} bash -c $(printf '%q' "$BOOTSTRAP") </dev/null"
+        fi
+        copy=$(printf '%s' "$COPY_PATHS" | paste -sd ',' - | sed 's/,/, /g')
+        [ -z "$copy" ] || byhand="$byhand That leaves out repo.copy ($copy): copy those from $REPO yourself."
+        echo "  $id: $dir is not marked set up, and $why, so repo.copy and repo.bootstrap did not run there: they act on what the tree holds, and only a tree that is clean at a commit of $BASE is set up again. The seat starts in it as it is. $byhand"
+      else
+        echo "  $id: $dir is not marked set up (a start was stopped, or repo.copy or repo.bootstrap came later); setting it up now"
+        bootstrap_worktree "$id" "$dir" existing
+      fi
     fi
     return 0
   fi
@@ -345,7 +426,7 @@ ensure_worktree() {
   legacy=""
   while IFS= read -r -d '' p; do legacy="$legacy${legacy:+, }$(log_field "$p")"; done < <(other_worktrees_named "$(cfg role "$id" worktree_name)" "$dir")
   if [ -n "$legacy" ]; then
-    die "'$id' already has a worktree elsewhere ($legacy). Stop the seat and run: $SELF migrate $id"
+    die "'$id' already has a worktree elsewhere ($legacy). Stop the seat and run: $SELF -c $CONFIG migrate $id"
   fi
   require_volume
   url=$(git -C "$REPO" remote get-url origin)
@@ -358,9 +439,9 @@ ensure_worktree() {
   # foreground command returns, so a TERM, INT or HUP during the add is handled once git is done, and
   # the new worktree is then removed by its exact path, like one whose setup fails, and no seat starts.
   # setup_failed removes only when BOOT_NEW is new. Without a setup, the trap is cleared after the add.
-  BOOT_DIR=$dir BOOT_NEW=new
+  BOOT_DIR=$dir BOOT_NEW=new BOOT_ID=$id
   trap 'boot_interrupted' INT TERM HUP
-  git -C "$REPO" worktree add --detach "$dir" "$BASE" >/dev/null
+  git -C "$REPO" worktree add --detach "$dir" "$(base_ref)" >/dev/null
   echo "  created worktree $dir"
   if setup_wanted; then
     bootstrap_worktree "$id" "$dir" new
@@ -380,17 +461,72 @@ ensure_worktree() {
 # made is then removed by its exact path, and an existing one (it may hold work) is left as it is.
 # For a new worktree that holds from before git worktree add (ensure_worktree installs the trap there,
 # #198); a KILL, which no trap catches, is covered by the missing mark.
-BOOT_DIR="" BOOT_PID="" BOOT_NEW=""
+BOOT_DIR="" BOOT_PID="" BOOT_NEW="" BOOT_ID=""
 setup_wanted() { [ -n "$BOOTSTRAP" ] || [ -n "$COPY_PATHS" ]; }
 setup_mark() { echo "$STATE/setup/$1"; }
 setup_done() { [ "$(cat "$(setup_mark "$1")" 2>/dev/null)" = "$(cd "$2" && pwd -P)" ]; }
+# A setup that has begun and not finished: the worktree's real path and the full commit it began at,
+# written before the copy and the bootstrap and removed with the mark's writing, or with the new
+# worktree when its setup fails. It is dropped too at the start of any seat (cmd_up), but only by an
+# up with the same state folder: one with another (TEAM_STATE_DIR) sees neither it nor the mark.
+# See setup_refusal.
+setup_pending() { echo "$STATE/setup/$1.pending"; }
+# Write lines $2... to file $1 whole: to a temporary file beside it, then a rename, so a start that is
+# killed meanwhile leaves the old file or the new one, never half of one.
+write_whole() {
+  local f=$1 t
+  shift
+  t=$(mktemp "$f.XXXXXX") && printf '%s\n' "$@" >"$t" && mv -f "$t" "$f"
+}
+
+# Why up must not redo the setup in the existing, unmarked worktree $2 of role $1 (status 0, the reason
+# printed), or status 1 when it may. The copy and the bootstrap act on what the tree holds, with the
+# variables of the shell that runs up and outside every rule a seat has, so they run again only where
+# the tree is the team repository's own content: a worktree of repo.path (not just any git folder: a
+# clone of its own has an origin and a base of its own), whose origin is the repository repo.github
+# names (as for a new worktree), with HEAD at a commit the base contains and no changed or new files.
+# The third test migrate has, no branch checked out, is not one of these: a branch at a commit of the
+# base holds nothing the base does not.
+# One exception, for the guarantee that no seat starts in a half set-up worktree: a setup that began
+# and never finished may have left files behind (an install that rewrote a lock file, then was killed).
+# While HEAD is still the commit that setup began at, its record stands in for the clean tree. up drops
+# the record when it starts a seat in the worktree, since from then on the files may be anyone's.
+setup_refusal() {
+  local id=$1 dir=$2 real_dir top common repo_common c url head st
+  real_dir=$(cd "$dir" && pwd -P)
+  top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) && top=$(cd "$top" 2>/dev/null && pwd -P) || top=""
+  common=$(cd "$dir" && c=$(git rev-parse --git-common-dir 2>/dev/null) && cd "$c" 2>/dev/null && pwd -P) || common=""
+  repo_common=$(cd "$REPO" && c=$(git rev-parse --git-common-dir 2>/dev/null) && cd "$c" 2>/dev/null && pwd -P) || repo_common=""
+  if [ "$top" != "$real_dir" ] || [ -z "$common" ] || [ "$common" != "$repo_common" ]; then
+    echo "it is not a worktree of $REPO"
+    return 0
+  fi
+  url=$(git -C "$REPO" remote get-url origin 2>/dev/null) || url=""
+  case $url in
+    *"$GITHUB"*) ;;
+    *) echo "origin of $REPO is '$url', which does not contain '$GITHUB'"; return 0 ;;
+  esac
+  head=$(git -C "$dir" rev-parse --verify -q HEAD 2>/dev/null) || head=""
+  if [ -z "$head" ] || ! git -C "$dir" merge-base --is-ancestor "$head" "$(base_ref)" 2>/dev/null; then
+    echo "its HEAD (${head:-none}) is not contained in $BASE"
+    return 0
+  fi
+  [ "$(cat "$(setup_pending "$id")" 2>/dev/null)" != "$real_dir"$'\n'"$head" ] || return 1
+  if ! st=$(git -C "$dir" status --porcelain --untracked-files=all --ignore-submodules=none 2>/dev/null) || [ -n "$st" ]; then
+    echo "it has changed or new files"
+    return 0
+  fi
+  return 1
+}
 
 bootstrap_worktree() {
   local id=$1 dir=$2 p rc real_repo real_dir
-  BOOT_DIR=$dir BOOT_NEW=$3
+  BOOT_DIR=$dir BOOT_NEW=$3 BOOT_ID=$id
   trap 'boot_interrupted' INT TERM HUP
   rm -f "$(setup_mark "$id")"
   real_repo=$(cd "$REPO" && pwd -P); real_dir=$(cd "$dir" && pwd -P)
+  write_whole "$(setup_pending "$id")" "$real_dir" "$(git -C "$dir" rev-parse --verify -q HEAD 2>/dev/null)" ||
+    setup_failed "could not record in $(setup_pending "$id") that the setup of $dir has begun"
   while IFS= read -r p; do
     [ -n "$p" ] || continue
     # Neither side may lead the copy outside (sec and qa2, PR #106): a symlinked folder in the main
@@ -448,7 +584,8 @@ bootstrap_worktree() {
     [ "$rc" -eq 0 ] || setup_failed "repo.bootstrap failed (exit $rc) in $dir"
   fi
   trap - INT TERM HUP
-  (umask 077; printf '%s\n' "$real_dir" >"$(setup_mark "$id")")
+  write_whole "$(setup_mark "$id")" "$real_dir" || die "could not mark the setup of $dir done in $(setup_mark "$id")"
+  rm -f "$(setup_pending "$id")"
   BOOT_DIR="" BOOT_NEW=""
 }
 
@@ -472,6 +609,7 @@ setup_failed() {
   trap - INT TERM HUP
   if [ "$BOOT_NEW" = new ]; then
     git -C "$REPO" worktree remove --force "$BOOT_DIR" >/dev/null 2>&1 || echo "  warning: could not remove $BOOT_DIR; remove it before the next up" >&2
+    [ -z "$BOOT_ID" ] || rm -f "$(setup_pending "$BOOT_ID")"
     die "$1; the new worktree was removed, so the next up sets it up again"
   fi
   die "$1; the worktree was left as it is (it may hold work) and is not marked set up, so the next up tries again"
@@ -564,16 +702,25 @@ cmd_check() {
 }
 
 cmd_up() {
-  local want_view=1 started=0 args="" roles r sess dir launch a args_q settings default_ok=0 tdir ndir d gdirs hdirs t sreal
+  local want_view=1 started=0 args="" roles r sess dir launch a args_q settings default_ok=0 state_ok=0 tdir ndir d gdirs hdirs t sreal
   for a in "$@"; do
     case $a in
       --no-view) want_view=0 ;;
       --default-socket) default_ok=1 ;;
+      --state-from-env) state_ok=1 ;;
       *) args="$args $a" ;;
     esac
   done
   # Before anything else, tmux included: the refusal must not depend on what a tmux call would do.
   [ "$default_ok" = 1 ] || refuse_default_tmux up "start seats"
+  refuse_state_mismatch up "$state_ok"
+  # Which state folder, and where its name came from, before anything is written there: the one moment
+  # a wrong one can still be seen. A team file in teams/ is a real team's, and its state folder coming
+  # from the environment is unusual enough for a line of its own.
+  echo "state     : $STATE ($(cfg get state.source))"
+  if [ -n "${TEAM_STATE_DIR+set}" ] && config_in_teams; then
+    echo "ATTENTION the state folder comes from TEAM_STATE_DIR in the environment, not from the team file $CONFIG, which is in $HERE/teams/ (where real teams are kept): settings, prompts, notes and the message log go there, and the seats' rules are computed from it. If that is not meant: stop the seats this up starts ($SELF -c $CONFIG down --yes, from this same shell and with the same flags), unset TEAM_STATE_DIR, and run up again."
+  fi
   roles=${args:-$ROLES}
   command -v tmux >/dev/null || die "tmux not found"
   resolve_claude || die "$CLAUDE_ERR"
@@ -587,6 +734,8 @@ cmd_up() {
   for r in $ROLES; do
     t=$(foreign_session "$r"); [ -z "$t" ] || die "refusing to start seats: $t"
   done
+  # shellcheck disable=SC2086 # the role list is split on purpose
+  refuse_busy_worktrees $roles
   # Before anything is made or started, so a refusal leaves no part of the team running.
   for r in $roles; do
     if alive "$r"; then continue; fi
@@ -645,7 +794,7 @@ cmd_up() {
     if alive "$r"; then
       echo "skip   $r: session $sess already exists (left alone)"
       if [ "$(seat_exe "$r")" = REPLACED ]; then
-        echo "ATTENTION $r runs a claude executable that has been replaced under it; restart it: $SELF down --yes $r, then $SELF up $r"
+        echo "ATTENTION $r runs a claude executable that has been replaced under it; restart it: $SELF -c $CONFIG down --yes $r, then $SELF -c $CONFIG up $r"
       fi
       continue
     fi
@@ -711,6 +860,9 @@ cmd_up() {
     } >"$launch"
     chmod 700 "$launch"
 
+    # The record of a setup that never finished stops counting here, whatever led to this start: once
+    # a seat has worked in the tree, files in it are no longer that setup's leftovers (setup_refusal).
+    rm -f "$(setup_pending "$r")"
     # TEAM_STATE_DIR only when up had it in its environment (a throwaway team, a test): the seat's
     # say then reads the same folder up did (#264). Without it the team file names the state, for
     # up and for the seat alike. Not always set: a seat that ran another team file would otherwise
@@ -880,7 +1032,7 @@ cmd_view() {
       a=$(foreign_session "$r"); [ -z "$a" ] || die "refusing to open a view of the seats: $a"
     done
   fi
-  [ -n "$list" ] || die "no seats are running; start them with: $SELF up"
+  [ -n "$list" ] || die "no seats are running; start them with: $SELF -c $CONFIG up"
   # Seats started before titles existed get theirs now (print mode touches nothing).
   if [ $print -eq 0 ]; then for r in $list; do apply_title "$r"; done; fi
   ordered=""
@@ -1970,27 +2122,139 @@ cmd_attach() {
 
 # The pids of the processes whose working folder is folder $1 or inside it, one line, from lsof
 # (macOS prints every process's cwd, physically resolved, in about half a second). Returns 2 when
-# lsof cannot answer: it lists itself at least, so an empty list means it failed. Returns 3 for a
-# path lsof would not print as it is: lsof escapes a backslash as two and, depending on the locale,
-# a tab as backslash-t, so such a path would never match and the process would be missed. A path
-# of printable ASCII without a backslash is printed unchanged, and so is that prefix of any folder
-# inside it, whatever that folder is named.
+# lsof cannot answer: it lists itself at least, so an empty list means it failed; 4 when no lsof is
+# found (cwd_lsof). Returns 3 for a path that cannot be matched in what lsof prints (see cwd_path).
 cwd_users() {
-  local p out
+  local p out rc=0
+  p=$(cwd_path "$1") || rc=$?
+  [ "$rc" -eq 0 ] || return "$rc"
+  rc=0; out=$(cwd_snapshot) || rc=$?
+  [ "$rc" -eq 0 ] || return "$rc"
+  printf '%s\n' "$out" | cwd_filter "$p"
+}
+
+# Folder $1 as lsof prints a working folder (physically resolved), or status 2 when it cannot be
+# entered, or 3 when it cannot be matched in what lsof prints. lsof writes a backslash as two, an ASCII
+# control as ^X or backslash-letter, a newline as backslash-n, and a byte that is not valid UTF-8 as
+# \xNN, all of which a folder name of their own could also hold, so a path with any of them is not
+# matched at all. Any other character is matched in both the forms lsof uses (cwd_filter).
+cwd_path() {
+  local p
   p=$(CDPATH= cd -- "$1" 2>/dev/null && pwd -P) || return 2
-  # A newline too: grep reads lines, so it would never see one (lsof prints it as backslash-n).
+  # A newline too: grep reads lines, so it would never see one.
   case $p in *\\* | *$'\n'*) return 3 ;; esac
   # A here-string, not a pipe: under pipefail, grep -q stopping early could fail the printf.
-  LC_ALL=C grep -q '[^ -~]' <<<"$p" && return 3
-  out=$(lsof -w -d cwd -F pn 2>/dev/null) || true
+  if LC_ALL=C grep -q '[[:cntrl:]]' <<<"$p"; then return 3; fi
+  if LC_ALL=C grep -q '[^ -~]' <<<"$p" && ! ruby -e 'exit(ARGV[0].dup.force_encoding("UTF-8").valid_encoding?)' "$p"; then return 3; fi
+  printf '%s\n' "$p"
+}
+
+# lsof from PATH, or /usr/sbin/lsof, where macOS has it, when PATH has none (a script's PATH of
+# /usr/bin:/bin holds none). Status 1 when there is neither.
+cwd_lsof() {
+  local l
+  if l=$(command -v lsof 2>/dev/null) && [ -n "$l" ]; then printf '%s\n' "$l"; return 0; fi
+  if [ -x /usr/sbin/lsof ]; then echo /usr/sbin/lsof; return 0; fi
+  return 1
+}
+
+# Every process's working folder, as lsof lists them (lsof $CWD_ARGS), or status 2 when it gives no
+# answer: it lists itself at least, so an empty list means it failed; 4 when there is no lsof. One call
+# answers for any number of folders. It runs with a time limit (TEAM_LSOF_TIMEOUT seconds, default 20;
+# it takes about half a second), in a process group of its own that is killed at the limit: up asks
+# before it starts anything, and an lsof that hangs (an unreachable network mount) must not hang up.
+# Past the limit there is no answer. The wait after the KILL is bounded too: an lsof stuck in the
+# kernel (uninterruptible, on a dead mount) is left behind rather than waited for.
+CWD_ARGS="-w -d cwd -F pn"
+cwd_limit() { case ${TEAM_LSOF_TIMEOUT:-} in '' | *[!0-9]*) echo 20 ;; *) echo "$TEAM_LSOF_TIMEOUT" ;; esac; }
+cwd_cmd() { printf '%s %s\n' "$(cwd_lsof || echo lsof)" "$CWD_ARGS"; }
+cwd_snapshot() {
+  local out l
+  l=$(cwd_lsof) || return 4
+  # shellcheck disable=SC2086 # CWD_ARGS is a fixed list of arguments, split on purpose
+  out=$(ruby -e 'limit = Float(ARGV.shift); r, w = IO.pipe
+    pid = spawn(*ARGV, out: w, err: File::NULL, pgroup: true); w.close
+    out = +""; t = Thread.new { out << r.read }
+    unless t.join(limit)
+      begin; Process.kill("KILL", -pid); rescue SystemCallError; end
+      Thread.new { Process.wait(pid) }.join(2); exit! 124
+    end
+    Process.wait(pid); print out' "$(cwd_limit)" "$l" $CWD_ARGS 2>/dev/null) || true
   [ -n "$out" ] || return 2
-  # The path goes in through the environment: awk -v would read escapes in it ("\t" as a tab), and a
-  # path that no longer matches would hide the process.
-  printf '%s\n' "$out" | P=$p awk '
-    BEGIN { p = ENVIRON["P"] }
-    /^p/ { pid = substr($0, 2) }
-    /^n/ { n = substr($0, 2); if (n == p || index(n, p "/") == 1) printf "%s%s", (c++ ? " " : ""), pid }
-    END { if (c) print "" }'
+  printf '%s\n' "$out"
+}
+
+# From lsof's list on stdin, the pids whose working folder is $1 (as cwd_path gives it) or inside it.
+# lsof prints a character it takes as printable in its locale as it is, and any other as its bytes,
+# each written \xNN: é comes out as it is under a UTF-8 locale and as \xc3\xa9 under C, and a bidi
+# override as its bytes under both, so one path can come out in both forms at once. Each character
+# that is not ASCII is matched in either form; cwd_path has refused a path with a backslash of its own,
+# so a \x in lsof's line can only be such an escape.
+cwd_filter() {
+  # The path goes in through the environment, as bytes: an argument or awk -v would read escapes in it.
+  P=$1 ruby -e '
+    pat = ENV["P"].dup.force_encoding("UTF-8").each_char.map do |c|
+      next Regexp.escape(c.b) if c.ascii_only?
+      "(?:" + Regexp.escape(c.b) + "|" + c.bytes.map { |b| format("\\\\x(?i:%02x)", b) }.join + ")"
+    end.join
+    # Built as bytes whole: the literals here are in the locale encoding, so a path of ASCII only would
+    # otherwise give a UTF-8 regexp under a UTF-8 locale, and matching it against a binary line that holds
+    # the raw non-ASCII working folder of another process would raise.
+    re = Regexp.new(("\\An" + pat + "(?:/|\\z)").b, Regexp::FIXEDENCODING)
+    pids = []; pid = nil
+    STDIN.binmode.each_line do |l|
+      l = l.chomp
+      if l.start_with?("p") then pid = l[1..-1]
+      elsif l.start_with?("n") && re.match?(l) then pids << pid
+      end
+    end
+    puts pids.join(" ") unless pids.empty?'
+}
+
+# up starts no seat in an existing worktree where a process is already at work (the test migrate has
+# before it removes one). `alive` asks only the tmux server this command reaches: from another server, or
+# for a copy of the team file with another prefix, the real seat looks down, and up would start a second
+# session in its worktree, with the same role, prompt and kickoff. Asked for the roles this up would
+# start and no others (down, a worktree seat, the folder exists), with one lsof call for all of them,
+# before anything is made or started; a project-type folder is not asked about, since the owner's own
+# editor and shells normally work there. No answer (lsof failed, or ran past its limit) and a path lsof
+# cannot print as it is both stop up as well: it cannot tell. There is no flag to pass: the owner stops
+# the process. up's own ancestors are not excepted, since a seat that runs up for its own role on another
+# server is the very case, so a shell standing in a seat's worktree is refused too, and told so.
+# A down followed at once by an up is the documented way to restart a seat, and a session's processes
+# are not all gone the moment tmux returns: so up looks again, a second apart, a few times before it
+# refuses.
+refuse_busy_worktrees() {
+  local r dir p rc snap users busy i tries=0
+  local -a ask=() paths=()
+  for r in "$@"; do
+    if alive "$r"; then continue; fi
+    [ "$(wtype "$r")" = worktree ] || continue
+    dir=$(workdir "$r")
+    [ -d "$dir" ] || continue
+    rc=0
+    p=$(cwd_path "$dir") || rc=$?
+    [ "$rc" -eq 0 ] || die "cannot tell whether a running process works in $(log_field "$dir"), the worktree of $r: that path cannot be matched in what lsof prints (a backslash, a control character or bytes that are not UTF-8 in it), or it cannot be entered. No seat was started."
+    ask+=("$r")
+    paths+=("$p")
+  done
+  [ "${#ask[@]}" -gt 0 ] || return 0
+  while :; do
+    rc=0; snap=$(cwd_snapshot) || rc=$?
+    [ "$rc" -ne 4 ] || die "cannot tell whether a running process works in the worktree of ${ask[*]}: lsof was found neither on PATH nor at /usr/sbin/lsof. No seat was started. Put lsof on PATH, then run up again."
+    [ "$rc" -eq 0 ] || die "cannot tell whether a running process works in the worktree of ${ask[*]}: '$(cwd_cmd)' gave no answer within $(cwd_limit)s. No seat was started. Run that command by hand to see why, then run up again."
+    busy=""
+    for i in "${!ask[@]}"; do
+      users=$(printf '%s\n' "$snap" | cwd_filter "${paths[$i]}")
+      [ -z "$users" ] || busy="$busy${busy:+$'\n'}REFUSE ${ask[$i]}: $(log_field "${paths[$i]}") is the working folder of a running process (pid $users): a seat, or another session, may be at work in it"
+    done
+    [ -n "$busy" ] || return 0
+    tries=$((tries + 1))
+    [ "$tries" -lt 5 ] || break
+    sleep 1
+  done
+  printf '%s\n' "$busy" >&2
+  die "no seat was started: up starts none in a worktree where a process is already at work (looked $tries times, a second apart, since a seat that was just stopped takes a moment to go). Stop that process first. It may be a seat of this team started from another tmux server, a live test's or a dev server left running in the worktree, or the shell you run up from: then run up from another folder."
 }
 
 # Remove worktrees that are registered under a team role's folder name but are not at the
@@ -2007,7 +2271,15 @@ cwd_users() {
 # lets through by design. The working-folder check holds on any server, and for a copy with another
 # session prefix too, whose `alive` misses the real seats even on the default server.
 cmd_migrate() {
-  local roles=${*:-$ROLES} r p s b dir name moved=0 users cu
+  local roles="" r p s b dir name moved=0 users cu a state_ok=0
+  for a in "$@"; do
+    case $a in
+      --state-from-env) state_ok=1 ;;
+      *) roles="$roles $a" ;;
+    esac
+  done
+  refuse_state_mismatch migrate "$state_ok"
+  roles=${roles:-$ROLES}
   for r in $roles; do check_role "$r"; done
   require_worktree_list
   for r in $roles; do
@@ -2018,26 +2290,27 @@ cmd_migrate() {
     while IFS= read -r -d '' p; do
       [ -n "$p" ] || continue
       s=$(log_field "$p")
-      if alive "$r"; then echo "skip   $r: seat is up; stop it first ($SELF down --yes $r)"; continue; fi
+      if alive "$r"; then echo "skip   $r: seat is up; stop it first ($SELF -c $CONFIG down --yes $r)"; continue; fi
       if [ ! -d "$p" ]; then echo "skip   $r: $s is registered but missing (run: git -C $REPO worktree prune)"; continue; fi
-      if [ -n "$(git -C "$p" status --porcelain)" ]; then echo "REFUSE $r: $s has uncommitted or untracked files"; continue; fi
+      if [ -n "$(git -C "$p" status --porcelain --untracked-files=all --ignore-submodules=none)" ]; then echo "REFUSE $r: $s has uncommitted or untracked files"; continue; fi
       # The branch name is shown escaped too: git refuses ESC and a newline in a ref name, but takes a
       # C1 control or a bidi override, which would reorder the line on a terminal. set -e: a failing
       # assignment would end the script, so a git that cannot read the branch gives "" as the old test
       # did, and the HEAD check below then refuses.
       b=$(git -C "$p" branch --show-current) || b=""
       if [ -n "$b" ]; then echo "REFUSE $r: $s has branch '$(log_field "$b")' checked out; move that work by hand"; continue; fi
-      if ! git -C "$p" merge-base --is-ancestor HEAD "$BASE"; then echo "REFUSE $r: $s HEAD is not contained in $BASE (unpushed commits)"; continue; fi
+      if ! git -C "$p" merge-base --is-ancestor HEAD "$(base_ref)"; then echo "REFUSE $r: $s HEAD is not contained in $BASE (unpushed commits)"; continue; fi
       # set -e: a failing $(...) assignment would end the script, so its status is caught here.
       cu=0; users=$(cwd_users "$p") || cu=$?
       case $cu in
         0) ;;
-        3) echo "REFUSE $r: cannot tell whether a running process works in $s: lsof escapes characters in its path (a backslash, a control or non-ASCII character); remove it by hand"; continue ;;
+        3) echo "REFUSE $r: cannot tell whether a running process works in $s: lsof escapes characters in its path (a backslash, a control character or bytes that are not UTF-8); remove it by hand"; continue ;;
+        4) echo "REFUSE $r: cannot tell whether a running process works in $s: lsof was found neither on PATH nor at /usr/sbin/lsof"; continue ;;
         *) echo "REFUSE $r: cannot tell whether a running process works in $s (lsof gave no answer)"; continue ;;
       esac
       if [ -n "$users" ]; then echo "REFUSE $r: $s is the working folder of a running process (pid $users); stop it first"; continue; fi
       git -C "$REPO" worktree remove "$p"
-      echo "moved  $r: removed $s; '$SELF up $r' recreates it at $dir"
+      echo "moved  $r: removed $s; '$SELF -c $CONFIG up $r' recreates it at $dir"
       moved=$((moved + 1))
     done < <(other_worktrees_named "$name" "$dir")
   done
@@ -2051,16 +2324,18 @@ cmd_migrate() {
 }
 
 cmd_down() {
-  local yes=0 default_ok=0 roles="" a r
+  local yes=0 default_ok=0 state_ok=0 roles="" a r
   for a in "$@"; do
     case $a in
       --yes) yes=1 ;;
       --default-socket) default_ok=1 ;;
+      --state-from-env) state_ok=1 ;;
       *) roles="$roles $a" ;;
     esac
   done
   # With or without --yes: even the dry run lists the real seats (#105).
   [ "$default_ok" = 1 ] || refuse_default_tmux down "stop seats"
+  refuse_state_mismatch down "$state_ok"
   roles=${roles:-$ROLES}
   for r in $roles; do check_role "$r"; done
   # Nothing is stopped, or listed as this team's to stop, while a session down would reach is
@@ -2090,5 +2365,5 @@ case "${1:-}" in
   attach) shift; cmd_attach "$@" ;;
   migrate) shift; cmd_migrate "$@" ;;
   down) shift; cmd_down "$@" ;;
-  *) sed -n '3,38p' "$0" | sed 's/^# \{0,1\}//'; exit 64 ;;
+  *) sed -n '3,41p' "$0" | sed 's/^# \{0,1\}//'; exit 64 ;;
 esac

@@ -29,10 +29,10 @@ gate s1; [ $rc = 2 ] && ! echo "$err" | grep -q "last time" && ok "a new turn (s
 gate s2; [ $rc = 2 ] && ! echo "$err" | grep -q "last time" && ok "a new session starts counting again" || bad "new session (rc=$rc)"
 echo "s2 1+1" > $T/gstate/gate/w9.count; ACTIVE=true gate s2; [ $rc = 2 ] && ! echo "$err" | grep -q "last time" && ok "a count file that is not a number counts as zero" || { bad "non-numeric count (rc=$rc)"; echo "$err"; }
 touch $T/g-pass; gate s2; [ $rc = 0 ] && [ ! -e $T/gstate/gate/w9.count ] && ok "a passing gate lets the stop through and resets the count" || bad "passing gate (rc=$rc)"
-rm $T/g-pass; gate s2; [ $rc = 2 ] && ! echo "$err" | grep -q "last time" && ok "after a pass, a failure counts from one again" || bad "count after a pass (rc=$rc)"
+rm "$T/g-pass"; gate s2; [ $rc = 2 ] && ! echo "$err" | grep -q "last time" && ok "after a pass, a failure counts from one again" || bad "count after a pass (rc=$rc)"
 # Run by hand (no hook input): the gate runs and reports, but the count is left as it was.
 cp $T/gstate/gate/w9.count $T/count-before; touch $T/g-pass
-$SRC/lib/stop_gate.sh $T/gstate w9 $T/g $T/gate.sh 30 2 </dev/null >/dev/null 2>&1; rc=$?; rm $T/g-pass
+$SRC/lib/stop_gate.sh $T/gstate w9 $T/g $T/gate.sh 30 2 </dev/null >/dev/null 2>&1; rc=$?; rm "$T/g-pass"
 [ $rc = 0 ] && cmp -s $T/count-before $T/gstate/gate/w9.count && ok "a run with no hook input (by hand) leaves the count alone" || bad "manual run changed the count (rc=$rc)"
 # A gate that runs past its time is killed with everything it started (its process group).
 printf '#!/bin/sh\nsleep 60 &\necho $! > %s/bgpid\nsleep 60\n' $T > $T/slow.sh; chmod +x $T/slow.sh
@@ -42,9 +42,9 @@ t0=$(date +%s); gate s3 $T/g $T/slow.sh 2; t1=$(date +%s); sleep 1
 # dirty. The repo has a tracked file, because git asks fsmonitor only when the index has entries.
 mkdir -p $T/gf && echo a > $T/gf/f && git -C $T/gf init -q && git -C $T/gf add f && git -C $T/gf commit -q -m init
 printf '#!/bin/sh\necho ran >> %s/fsm-runs\nexit 1\n' $T > $T/fsm.sh; chmod +x $T/fsm.sh; git -C $T/gf config core.fsmonitor $T/fsm.sh
-git -C $T/gf status --porcelain >/dev/null 2>&1; [ -s $T/fsm-runs ] || bad "test setup: a plain git status did not run the fsmonitor script"; rm -f $T/fsm-runs
+git -C $T/gf status --porcelain >/dev/null 2>&1; [ -s $T/fsm-runs ] || bad "test setup: a plain git status did not run the fsmonitor script"; rm -f "$T/fsm-runs"
 touch $T/g-pass; before=$(runs)
-gate s4 $T/gf; r1=$rc; echo b >> $T/gf/f; gate s4 $T/gf; r2=$rc; rm $T/g-pass
+gate s4 $T/gf; r1=$rc; echo b >> $T/gf/f; gate s4 $T/gf; r2=$rc; rm "$T/g-pass"
 [ $r1 = 0 ] && [ $r2 = 0 ] && [ "$(runs)" = $((before + 1)) ] && [ ! -e $T/fsm-runs ] && ok "core.fsmonitor set: the hook's git calls do not run it (clean tree: no gate; dirty tree: the gate ran and passed)" \
   || bad "fsmonitor (rc $r1/$r2, gate runs $before -> $(runs), fsmonitor runs: $([ -f $T/fsm-runs ] && wc -l < $T/fsm-runs | tr -d ' ' || echo 0))"
 # A git status that fails is not read as a clean tree (#104): the gate runs (fail closed), and the
@@ -54,7 +54,7 @@ git -C $T/gb status --porcelain >/dev/null 2>&1 && bad "test setup: a garbage in
 before=$(runs); gate s5 $T/gb
 [ $rc = 2 ] && [ "$(runs)" = $((before + 1)) ] && echo "$err" | grep -qF "git status failed" && echo "$err" | grep -qF "FAKE FAILURE" \
   && ok "a git status that fails (garbage index): the gate runs and its failure sends the seat back, saying status failed" || { bad "failed git status (rc=$rc, gate runs $before -> $(runs))"; echo "$err"; }
-touch $T/g-pass; gate s5 $T/gb; rm $T/g-pass
+touch $T/g-pass; gate s5 $T/gb; rm "$T/g-pass"
 [ $rc = 0 ] && ok "a git status that fails, passing gate: the stop goes through" || { bad "failed git status, passing gate (rc=$rc)"; echo "$err"; }
 # A repository git cannot read is not taken for no repository (#118). With a corrupt HEAD, git says
 # "not a git repository", exactly as it does for a plain folder, but the .git is there: the gate
@@ -90,21 +90,21 @@ before=$(runs); gate s5; r1=$rc; e1=$err; ACTIVE=true gate s5; r2=$rc; o2=$out
   && ok "a link at gate/: the hook does not run the gate or write through it, and sends the seat back naming it" || { bad "a link at gate/ (rc=$r1, gate runs $before -> $(runs))"; echo "$e1"; diff -r $T/gsent $T/gsent.want; }
 [ $r2 = 0 ] && [ "$(runs)" = "$before" ] && echo "$o2" | L="$T/gstate/gate" ruby -rjson -e 'j = JSON.parse(STDIN.read); exit(j["continue"] == false && j["stopReason"].include?(ENV["L"] + " is a symlink") ? 0 : 1)' \
   && diff -r $T/gsent $T/gsent.want >/dev/null && ok "a link at gate/, in a turn the hook already sent back: the stop goes through, with a stopReason naming it" || { bad "a link at gate/, second stop (rc=$r2)"; echo "$o2"; }
-rm $T/gstate/gate && mv $T/gstate/gate.real $T/gstate/gate
+rm "$T/gstate/gate" && mv $T/gstate/gate.real $T/gstate/gate
 for f in log count; do
-  rm -f $T/gstate/gate/w9.$f && ln -s $T/gsent/w9.$f $T/gstate/gate/w9.$f
+  rm -f "$T/gstate/gate/w9.$f" && ln -s $T/gsent/w9.$f $T/gstate/gate/w9.$f
   before=$(runs); gate s6
   [ $rc = 2 ] && echo "$err" | grep -qF "$T/gstate/gate/w9.$f is a symlink" && [ "$(runs)" = "$before" ] && diff -r $T/gsent $T/gsent.want >/dev/null \
     && ok "a link at gate/w9.$f: the hook does not run the gate or write through it, and sends the seat back naming it" || { bad "a link at gate/w9.$f (rc=$rc, gate runs $before -> $(runs))"; echo "$err"; diff -r $T/gsent $T/gsent.want; }
-  rm $T/gstate/gate/w9.$f
+  rm "$T/gstate/gate/w9.$f"
 done
 # A hard link is a regular file to every test above (tl on #206): the hook refuses a second link.
 for f in log count; do
-  rm -f $T/gstate/gate/w9.$f && ln $T/gsent/w9.$f $T/gstate/gate/w9.$f
+  rm -f "$T/gstate/gate/w9.$f" && ln $T/gsent/w9.$f $T/gstate/gate/w9.$f
   before=$(runs); gate s7
   [ $rc = 2 ] && echo "$err" | grep -qF "$T/gstate/gate/w9.$f is a symlink, a hard link" && echo "$err" | grep -qF "Do not delete this file: it may be the real one, with a second name made elsewhere. Remove the other name, or move this file aside" && ! echo "$err" | grep -qF "exact path" && [ "$(runs)" = "$before" ] && diff -r $T/gsent $T/gsent.want >/dev/null \
     && ok "a hard link at gate/w9.$f: the hook does not run the gate or write through it, and sends the seat back naming it" || { bad "a hard link at gate/w9.$f (rc=$rc, gate runs $before -> $(runs))"; echo "$err"; diff -r $T/gsent $T/gsent.want; }
-  rm $T/gstate/gate/w9.$f
+  rm "$T/gstate/gate/w9.$f"
 done
 # The hook needs the platform layer beside it for its hard-link guard (#377). Without it, it runs no
 # gate and sends the seat back saying so, rather than run with the guard off.

@@ -138,7 +138,9 @@ hook is installed into your own settings.
   [The gate](#the-gate) below.
 
 A user setting of `disableAllHooks: true` switches hooks off, with an exception for gated seats:
-see [Progress notes](workflow.md#progress-notes) and [The gate](gate.md).
+see [Progress notes](workflow.md#progress-notes) and [The gate](gate.md). A settings file in a
+seat's own folder cannot: each seat's generated settings hold `disableAllHooks: false` unless yours
+says otherwise.
 
 ## How seats talk
 

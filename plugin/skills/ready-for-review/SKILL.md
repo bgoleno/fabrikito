@@ -58,7 +58,11 @@ them. Where the two differ, the role prompt wins.
    `git merge --no-edit origin/<base>`. Merge, do not rebase: reviewers may already have read your
    commits. On a conflict, keep both sides' intent; if you cannot tell what one side meant, stop
    and ask its author or the EM.
-4. **Run the whole gate** at that head: every check the repository defines, not a subset.
+4. **Run the whole gate** at that head: every check the base defines, plus any your change adds,
+   not a subset.
+   - If your change alters the gate itself (the file that defines it, the test entry point, a test
+     file or helper it runs, a stand-in program, the list of files a syntax check covers), say so
+     in the PR body with the reason. A check you remove or narrow needs an issue that asks for it.
    - Keep each command and its result line for the PR body.
    - If it fails, fix the cause with a new commit and run the whole gate again. Never open or
      update a PR on a red gate.
