@@ -110,6 +110,97 @@ got=$(TMUX=$DEFSOCK,1,0 TMUX_TMPDIR=/tmp TEAM_STATE_DIR=/somewhere $LE run "$le"
 # Its role gives way to the driver label live-test (#115).
 got=$(TEAM_CONFIG=$T/team.yaml TEAM_ROLE=em TEAM_SCRIPT=$S $LE run "$le" sh -c 'printf "%s|%s|%s" "${TEAM_CONFIG-unset}" "${TEAM_ROLE-unset}" "${TEAM_SCRIPT-unset}"' 2>&1)
 [ "$got" = "unset|live-test|unset" ] && ok "live-env run: TEAM_CONFIG and TEAM_SCRIPT of the calling seat are unset, and TEAM_ROLE is live-test" || bad "live-env run seat variables: $got"
+# up, down and migrate take their team file from -c alone wherever the shell carries a team's variables: a
+# seat's shell has its real team in TEAM_CONFIG, and a live test's (TEAM_ROLE=live-test, TEAM_CONFIG
+# dropped) would fall back to teams/team.yaml next to the launcher, which is the real team's usual place.
+# One left-out -c on a private server would then start a second session for every seat of the real team,
+# in the real worktrees, or stop the real seats. The refusal comes before any tmux call (the stand-in
+# tmux of lt above fails and logs), names -c and the helper, and leaves the other commands as they were.
+seatenv="TMUX_TMPDIR=$T/tmux TEAM_CONFIG=$T/lt.yaml TEAM_SCRIPT=$S"
+needs_c() { [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "pass -c" && echo "$out" | grep -qF "test/live-env.sh run" && echo "$out" | grep -qF "$1"; }
+lt $seatenv TEAM_ROLE=x $S up --no-view
+needs_c "$T/lt.yaml" && ok "up without -c from a seat's environment (TEAM_ROLE, TEAM_CONFIG, TEAM_SCRIPT) is refused before any tmux call, and says to pass -c or use the helper" || { bad "up without -c from a seat's environment (rc=$rc, tmux calls=$calls)"; echo "$out" | tail -3; }
+lt $seatenv TEAM_ROLE=x $S down --yes
+needs_c "$T/lt.yaml" && ok "down --yes without -c from a seat's environment is refused the same way" || { bad "down --yes without -c from a seat's environment (rc=$rc, tmux calls=$calls)"; echo "$out" | tail -3; }
+lt $seatenv TEAM_ROLE=x $S migrate
+needs_c "$T/lt.yaml" && ok "migrate without -c from a seat's environment is refused the same way" || { bad "migrate without -c from a seat's environment (rc=$rc, tmux calls=$calls)"; echo "$out" | tail -3; }
+# Not on TEAM_ROLE alone: a script that clears that one name still has the real team in TEAM_CONFIG.
+lt $seatenv $S up --no-view
+needs_c "$T/lt.yaml" && ok "up without -c is refused when the team file would come from TEAM_CONFIG, with TEAM_ROLE unset" || { bad "up without -c, TEAM_CONFIG set and TEAM_ROLE unset (rc=$rc, tmux calls=$calls)"; echo "$out" | tail -3; }
+lt $seatenv $S down --yes
+needs_c "$T/lt.yaml" && ok "down --yes without -c is refused when the team file would come from TEAM_CONFIG, with TEAM_ROLE unset" || { bad "down --yes without -c, TEAM_CONFIG set and TEAM_ROLE unset (rc=$rc, tmux calls=$calls)"; echo "$out" | tail -3; }
+# With -c they go ahead (as far as the stand-in tmux lets them: down finds no session and ends well).
+lt $seatenv TEAM_ROLE=x $S -c $T/lt.yaml down --yes
+[ $rc -eq 0 ] && [ "$calls" -gt 0 ] && ok "down --yes with -c from a seat's environment goes ahead" || { bad "down --yes with -c from a seat's environment (rc=$rc, tmux calls=$calls)"; echo "$out" | tail -3; }
+lt $seatenv TEAM_ROLE=x $S -c $T/lt.yaml up --no-view
+[ "$calls" -gt 0 ] && ! echo "$out" | grep -qF "pass -c" && ok "up with -c from a seat's environment is not refused for its team file (it reaches tmux)" || { bad "up with -c from a seat's environment (rc=$rc, tmux calls=$calls)"; echo "$out" | tail -3; }
+# The commands a seat runs all day keep the fallback: say, flush, status and check read TEAM_CONFIG.
+lt $seatenv TEAM_ROLE=x $S check
+[ $rc -eq 0 ] && echo "$out" | grep -qxF "team file : $T/lt.yaml" && ok "check without -c from a seat's environment still reads the team file in TEAM_CONFIG" || { bad "check without -c from a seat's environment (rc=$rc)"; echo "$out" | tail -3; }
+# An install whose real team is teams/team.yaml, which is what the launcher falls back to.
+mkdir -p $T/inst1/teams $T/inst1/plugin/.claude-plugin && cp $SRC/fabrikito $T/inst1/ && cp -R $SRC/lib $T/inst1/lib && cp $SRC/plugin/.claude-plugin/plugin.json $T/inst1/plugin/.claude-plugin/ && cp $T/lt.yaml $T/inst1/teams/team.yaml
+# The owner's shell carries neither name: the fallback works as before.
+lt TMUX_TMPDIR=$T/tmux $T/inst1/fabrikito down --yes
+[ $rc -eq 0 ] && [ "$calls" -gt 0 ] && ok "down --yes without -c from a shell with no team variables still falls back to teams/team.yaml" || { bad "down --yes without -c from the owner's shell (rc=$rc, tmux calls=$calls)"; echo "$out" | tail -3; }
+# Through the helper, which drops TEAM_CONFIG and sets TEAM_ROLE=live-test: that team is not started.
+: > $T/notmux.log
+out=$(PATH=$T/notmux:$PATH $LE run "$le" $T/inst1/fabrikito up --no-view 2>&1); rc=$?; calls=$(wc -l < $T/notmux.log | tr -d ' ')
+needs_c "$T/inst1/teams/team.yaml" && ok "up without -c through live-env run does not start the team in teams/team.yaml: refused before any tmux call" || { bad "up without -c through live-env run, with a teams/team.yaml (rc=$rc, tmux calls=$calls)"; echo "$out" | tail -3; }
+# The state folder under a role's environment. TEAM_STATE_DIR wins over the team file and travels with a
+# shell (the helper sets it, up hands it to a team's seats). A team file whose own state folder (its key,
+# else the default) holds a team's state is a real team's: up, down and migrate from a shell that carries
+# a role refuse it while the variable names another folder, before any tmux call, naming both folders and
+# the flag that says the variable is meant. A throwaway file, whose own folder holds no team's state,
+# needs no flag: every live test is that case.
+mkdir -p $T/sfown/settings $T/sfown/launch $T/sfown/prompts $T/sfempty
+sed -e 's/^team: lt/team: sf/' -e 's/prefix: lt/prefix: sf/' $T/lt.yaml > $T/sf.yaml; echo "state: $T/sfown" >> $T/sf.yaml
+sed "s#^state: $T/sfown#state: $T/sfempty#" $T/sf.yaml > $T/sf2.yaml
+roleenv="TMUX_TMPDIR=$T/tmux TEAM_ROLE=live-test TEAM_STATE_DIR=$T/sfenv"
+state_refused() { [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF -- "--state-from-env" && echo "$out" | grep -qF "$T/sfown" && echo "$out" | grep -qF "$T/sfenv"; }
+lt $roleenv $S -c $T/sf.yaml up --no-view
+state_refused && ok "up under a role's environment refuses a team file whose own state folder holds a team's state while TEAM_STATE_DIR names another: before any tmux call, naming both folders and --state-from-env" || { bad "up with a real team's file under another TEAM_STATE_DIR (rc=$rc, tmux calls=$calls)"; echo "$out" | tail -3; }
+[ ! -e $T/sfenv ] && ok "the refused up wrote nothing to the folder TEAM_STATE_DIR names" || { bad "the refused up made $T/sfenv"; ls -A $T/sfenv | head -5; }
+lt $roleenv $S -c $T/sf.yaml down --yes
+state_refused && ok "down --yes under a role's environment refuses the same team file and variable" || { bad "down --yes with a real team's file under another TEAM_STATE_DIR (rc=$rc, tmux calls=$calls)"; echo "$out" | tail -3; }
+lt $roleenv $S -c $T/sf.yaml migrate
+state_refused && ok "migrate under a role's environment refuses the same team file and variable" || { bad "migrate with a real team's file under another TEAM_STATE_DIR (rc=$rc, tmux calls=$calls)"; echo "$out" | tail -3; }
+# Either variable is enough, as for the -c refusal above: a script that clears TEAM_ROLE alone still carries
+# the real team in TEAM_CONFIG.
+lt TMUX_TMPDIR=$T/tmux TEAM_CONFIG=$T/lt.yaml TEAM_STATE_DIR=$T/sfenv $S -c $T/sf.yaml up --no-view
+state_refused && ok "up with TEAM_CONFIG set and TEAM_ROLE unset refuses the same team file and variable, before any tmux call" || { bad "up with TEAM_CONFIG and no TEAM_ROLE, a real team's file under another TEAM_STATE_DIR (rc=$rc, tmux calls=$calls)"; echo "$out" | tail -3; }
+lt $roleenv $S -c $T/sf.yaml down --yes --state-from-env
+[ $rc -eq 0 ] && [ "$calls" -gt 0 ] && ok "down --yes --state-from-env goes ahead with the variable's folder" || { bad "down --yes --state-from-env (rc=$rc, tmux calls=$calls)"; echo "$out" | tail -3; }
+lt $roleenv $S -c $T/sf.yaml migrate --state-from-env
+[ $rc -eq 0 ] && echo "$out" | grep -qF "removed 0 worktree(s)." && ok "migrate --state-from-env goes ahead, and the flag is not taken for a role" || { bad "migrate --state-from-env (rc=$rc)"; echo "$out" | tail -3; }
+lt $roleenv $S -c $T/sf.yaml up --no-view --state-from-env
+[ "$calls" -gt 0 ] && ! echo "$out" | grep -qF "refusing to up" && ok "up --state-from-env is not refused for the state folder (it reaches tmux)" || { bad "up --state-from-env (rc=$rc, tmux calls=$calls)"; echo "$out" | tail -3; }
+# Not refused: a throwaway file (its own folder holds no team's state), a shell with no role, and one
+# folder under two spellings (the variable gives the real path of the key's folder).
+lt $roleenv $S -c $T/sf2.yaml down --yes
+[ $rc -eq 0 ] && [ "$calls" -gt 0 ] && ok "down --yes under a role's environment goes ahead when the team file's own state folder holds no team's state (a throwaway team)" || { bad "down --yes for a throwaway file under TEAM_STATE_DIR (rc=$rc, tmux calls=$calls)"; echo "$out" | tail -3; }
+lt TMUX_TMPDIR=$T/tmux TEAM_STATE_DIR=$T/sfenv $S -c $T/sf.yaml down --yes
+[ $rc -eq 0 ] && [ "$calls" -gt 0 ] && ok "down --yes from a shell with no role goes ahead with TEAM_STATE_DIR, as before" || { bad "down --yes with TEAM_STATE_DIR and no role (rc=$rc, tmux calls=$calls)"; echo "$out" | tail -3; }
+lt TMUX_TMPDIR=$T/tmux TEAM_ROLE=live-test TEAM_STATE_DIR=$RT/sfown $S -c $T/sf.yaml down --yes
+[ $rc -eq 0 ] && [ "$calls" -gt 0 ] && ok "down --yes under a role's environment goes ahead when TEAM_STATE_DIR is the team file's own folder by its real path" || { bad "down --yes with TEAM_STATE_DIR naming the own folder by its real path (rc=$rc, tmux calls=$calls)"; echo "$out" | tail -3; }
+# check says which folder wins when the variable and the key name two folders and the key's holds a team's state.
+out=$(TEAM_STATE_DIR=$T/sfenv $S -c $T/sf.yaml check 2>&1); rc=$?
+[ $rc -eq 0 ] && echo "$out" | grep -qF "warning: the state folder is $T/sfenv (from TEAM_STATE_DIR in the environment), but the team file's own state folder ($T/sfown, from state: in the team file) holds a team's state and is a different folder." \
+  && ok "check warns when TEAM_STATE_DIR names another folder than a key whose folder holds a team's state" || { bad "check with TEAM_STATE_DIR against a key that holds a team's state (rc=$rc)"; echo "$out" | grep -E "^(warning|error)" | cut -c1-200; }
+out=$(TEAM_STATE_DIR=$T/sfenv $S -c $T/sf2.yaml check 2>&1); rc=$?
+[ $rc -eq 0 ] && ! echo "$out" | grep -qF "holds a team's state and is a different folder" && ok "check does not warn about a key whose folder holds no team's state" || { bad "check warned about an empty key folder (rc=$rc)"; echo "$out" | grep -E "^(warning|error)" | cut -c1-200; }
+# up says which state folder it uses and where its name came from, before it writes anything: here up
+# stops at its first look at the folder (a link where it would make settings/), and the line is there.
+lt TMUX_TMPDIR=$T/tmux $S -c $T/lt.yaml up --no-view
+echo "$out" | grep -qxF "state     : $T/ltstate (TEAM_STATE_DIR in the environment)" && ! echo "$out" | grep -qF "not from the team file" \
+  && ok "up prints the state folder and where its name came from, with no further line for a team file outside teams/" || { bad "up's state line (rc=$rc)"; echo "$out" | head -3; }
+mkdir -p $T/stl && ln -s $T/stl-nowhere $T/stl/settings
+lt TMUX_TMPDIR=$T/tmux TEAM_STATE_DIR=$T/stl $S -c $T/lt.yaml up --no-view
+[ $rc -ne 0 ] && echo "$out" | grep -qxF "state     : $T/stl (TEAM_STATE_DIR in the environment)" && echo "$out" | grep -qF "is not a real folder" && [ ! -e $T/stl/prompts ] && [ ! -e $T/stl/notes ] && [ ! -e $T/stl-nowhere ] \
+  && ok "up prints the state line before it writes anything: it is there when up stops at its first look at the folder" || { bad "up's state line before the first write (rc=$rc)"; echo "$out" | head -3; ls -A $T/stl; }
+# A team file in teams/ is a real team's: its state folder coming from the environment gets a line of its own.
+lt TMUX_TMPDIR=$T/tmux $T/inst1/fabrikito -c $T/inst1/teams/team.yaml up --no-view
+echo "$out" | grep -qxF "state     : $T/ltstate (TEAM_STATE_DIR in the environment)" && echo "$out" | grep -F "ATTENTION" | grep -F "TEAM_STATE_DIR in the environment, not from the team file $T/inst1/teams/team.yaml" | grep -qF "unset TEAM_STATE_DIR" \
+  && ok "up for a team file in teams/ says on a line of its own that the state folder comes from the environment" || { bad "up's line for a teams/ file with TEAM_STATE_DIR (rc=$rc)"; echo "$out" | head -4; }
 # A relative folder must reach the command as an absolute one, or a command that changes directory sends tmux to /tmp.
 got=$(cd "$(dirname "$le")" && $LE run "$(basename "$le")" sh -c 'cd / && printf "%s|%s" "$TMUX_TMPDIR" "$TEAM_STATE_DIR"' 2>&1)
 [ "$got" = "$lereal/tmux|$lereal/state" ] && ok "live-env run: a relative folder is exported as its absolute, resolved path" || bad "live-env run with a relative folder: $got"
@@ -121,7 +212,7 @@ got=$($LE run "$le" tmux new-session -d -s le-probe 2>&1 && $LE run "$le" tmux d
 leprobe() { $LE run "$le" tmux has-session -t '=le-probe' 2>/dev/null; }
 lepid=$($LE run "$le" tmux display-message -p -t '=le-probe:' '#{pid}' 2>/dev/null)
 # refusals: the command must not run at all
-leref() { rm -f $T/le-ran; out=$($LE run "$1" touch $T/le-ran 2>&1); rc=$?; [ $rc -ne 0 ] && [ ! -e $T/le-ran ] && echo "$out" | grep -qF -- "$2"; }
+leref() { rm -f "$T/le-ran"; out=$($LE run "$1" touch $T/le-ran 2>&1); rc=$?; [ $rc -ne 0 ] && [ ! -e $T/le-ran ] && echo "$out" | grep -qF -- "$2"; }
 leref $T/le-missing "does not exist" && ok "live-env run refuses a folder that does not exist" || { bad "live-env missing folder (rc=$rc)"; echo "$out"; }
 mkdir -p $T/le-plain/tmux $T/le-plain/state
 leref $T/le-plain "not made by" && ok "live-env run refuses a folder that live-env new did not make" || { bad "live-env plain folder (rc=$rc)"; echo "$out"; }
@@ -157,7 +248,7 @@ le4=$(env -u TMUX $LE new 2>/dev/null); [ -d "$le4/tmux" ] || { le4=$T/le4-none;
 ln -s "$le4/tmux" $T/le4link
 out=$($LE down "$T/le4link/.." 2>&1); rc=$?
 [ $rc = 0 ] && [ ! -e "$le4" ] && [ -d $T ] && [ -L $T/le4link ] && ok "live-env down resolves <link>/.. physically: it removes the folder the link leads into, and nothing else" || { bad "live-env down with <link>/.. (rc=$rc)"; echo "$out"; }
-rm -f $T/le4link; [ -e "$le4" ] && $LE down "$le4" >/dev/null 2>&1
+rm -f "$T/le4link"; [ -e "$le4" ] && $LE down "$le4" >/dev/null 2>&1
 case $lepid in ""|*[!0-9]*) lepid=; bad "test setup: the pid of the live-env server is not known" ;; esac
 leprobe || bad "test setup: the live-env server is not running before live-env down"
 out=$($LE down "$le" 2>&1); rc=$?
@@ -178,4 +269,17 @@ out=$(PATH=$T/nomktemp:$PATH TMPDIR=$E2L TEST_VOLUME=$VOL $SRC/test/e2e.sh 2>&1)
 out=$($SRC/test/e2e-exit-trap.sh 2>&1); rc=$?
 [ $rc = 0 ] && echo "$out" | grep -qE '^e2e-exit-trap: [1-9][0-9]* checks, 0 failed$' \
   && ok "test/e2e-exit-trap.sh: the exit trap and the cleanup of test/e2e.sh reach no tmux server but the run's own, and a child that exits early cleans up nothing" || { bad "test/e2e-exit-trap.sh (rc=$rc)"; echo "$out"; }
+# What test/e2e.sh refuses at entry and which repositories its setup may act on, by test/e2e-entry.sh: nested
+# runs again, with stand-ins that record what a run makes, removes and hands to git, and a stand-in git that
+# acts only inside the test's own folders. A script of its own for the same reason.
+# It is started here with git variables that name a repository made for this case, as a run from a git
+# hook would start it: the script makes git calls of its own, in its own shell, and they must not land
+# there (tl on the change). This run cleared its own GIT_* variables long ago, so they are set for this call.
+git init -q "$T/entry-git"; eg0=$(git -C "$T/entry-git" for-each-ref; cat "$T/entry-git/.git/HEAD" "$T/entry-git/.git/config"; ls "$T/entry-git/.git/objects" | wc -l)
+out=$(GIT_DIR="$T/entry-git/.git" GIT_WORK_TREE="$T/entry-git" "$SRC/test/e2e-entry.sh" 2>&1); rc=$?
+eg1=$(git -C "$T/entry-git" for-each-ref; cat "$T/entry-git/.git/HEAD" "$T/entry-git/.git/config"; ls "$T/entry-git/.git/objects" | wc -l)
+[ -d "$T/entry-git/.git" ] && [ "$eg1" = "$eg0" ] && ! git -C "$T/entry-git" rev-parse -q --verify HEAD >/dev/null 2>&1 \
+  && ok "test/e2e-entry.sh started with git variables that name another repository leaves it as it was: no commit, no ref, the same config" || { bad "test/e2e-entry.sh wrote to the repository its caller's git variables name"; git -C "$T/entry-git" log --oneline -3 2>&1 | head -3; }
+[ $rc = 0 ] && echo "$out" | grep -qE '^e2e-entry: [1-9][0-9]* checks, 0 failed$' \
+  && ok "test/e2e-entry.sh: test/e2e.sh refuses an odd volume, temp or checkout path before it makes anything, and its git commands act on its own repositories only" || { bad "test/e2e-entry.sh (rc=$rc)"; echo "$out"; }
 e2e_end=live # the last line: test/e2e.sh checks that the file ran to here
