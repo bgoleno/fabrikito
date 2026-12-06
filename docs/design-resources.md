@@ -153,7 +153,7 @@ limits:
   host:
     reserve: 25%          # kept free for macOS and the owner's apps; no team may count on it
   team:
-    memory: auto          # auto: (RAM - reserve) / the number of teams up when this team's up ran
+    memory: auto          # auto: (RAM - reserve) / the teams check adds up (own, other_teams, found)
   seat:
     memory: auto          # auto: half the team's limit
   job:
@@ -164,13 +164,17 @@ limits:
     interval: 5s
 ```
 
-On the 16 GB host with two teams, the defaults give a reserve of 4 GB, 6 GB for each team and 3 GB for
-each seat. The seat limits add up to more than the team's on purpose: most seats are idle at any moment
+On the 16 GB host with two teams that each list or find the other, the defaults give a reserve of 4 GB,
+6 GB for each team and 3 GB for each seat. The seat limits add up to more than the team's on purpose: most seats are idle at any moment
 (the 45 `claude` processes on this host had about 3 GB resident in all while twelve seats ran [ran:
 `ps`]; that is RSS, which leaves out compressed and swapped memory, so it is a lower bound), so one or
 two seats can run a test suite, and the team limit is the one that binds when too many do. An `auto`
-team limit is worked out once, when `up` starts the watcher, from the teams up then; `status` and the
-watcher's log show the value in force, and it does not change under a running team.
+team limit divides by the same set of teams that `check` adds up below: this team, its `other_teams`
+and the teams it finds, whether they are up or not. So two teams that start one after the other get the
+same share, and their limits together stay within RAM minus the reserve. A team that neither lists nor
+finds the other counts only itself, and `check` warns on the sum. The value is worked out when `up`
+starts the watcher; `status` and the watcher's log show the value in force, and it does not change under
+a running team. A team added to the host later is counted at each team's next `up`.
 
 The job limit has no default on this page, because none was measured. A job is the whole tree of one
 command, so a gate run (formatter, linter, type check and a test runner with its workers) or a set of
@@ -250,7 +254,8 @@ such a server, any process whose subtree holds a tmux server or a process with a
 and anything of another user. The team's own server is the root every seat runs under, and is never
 signalled either. A seat may start a private tmux server for a test (this
 repository's e2e and live tests do), or run another team's `up`. The watcher still counts what runs under
-a seat's own private server toward that seat, and when that puts the seat over its limit it tells the
+a seat's own private server toward that seat: it finds the server as rule 2 or 3 above would (seen in the
+seat's tree before it detached, or detached with the seat's marker), then counts its whole subtree. When that puts the seat over its limit it tells the
 seat and the EM to stop that server with its own `down` or helper.
 
 **How a job is signalled.** A job's processes can share a process group with protected ones, as the MCP
@@ -310,7 +315,8 @@ reason and start. The condition is the host's, so one team's hold makes every te
 - **Lifting.** A hold is lifted on the measure that set it, with a margin: one set at critical pressure
   lifts after 2 minutes at normal pressure; one set by available memory under the reserve lifts after 2
   minutes above the reserve plus 5 points. Each watcher writes and lifts only its own file.
-- **Stale and capped.** A file older than three intervals is ignored, so a dead watcher never blocks
+- **Stale and capped.** Each file records its writer's interval, and a file older than three of those
+  intervals is ignored (teams may set different intervals), so a dead watcher never blocks
   every team. A watcher that is stuck but alive keeps its file fresh, so a hold is also capped: after 30
   minutes `run-exclusive` goes ahead, says so, and the watcher tells the EM that the hold has not lifted.
 - **Nested runs.** A `run-exclusive` nested in a run that already holds the lock does not wait on a
@@ -475,7 +481,7 @@ to keep those edits small.
 | 2 | B. `limits:` in the team file, and `check` | (alone) | `lib/team_config.rb`; `teams/example.yaml`; `fabrikito` (`cmd_check`); `test/e2e/config.sh`; `docs/team-file.md` |
 | 3 | C. The watcher: sample, notify, stop a job | E | new `lib/resources.rb`; `fabrikito` (`cmd_up`, `cmd_down`, `cmd_status`, the launch script's `FABRIKITO_SEAT`); new `test/e2e/resources.sh` and a stand-in job in `test/e2e/`; `test/e2e.sh` (`AREAS`) |
 | 3 | E. What a seat is told | C | `roles/common.md`; `lib/team_config.rb` (the prompt's limits: `render`, `subst`); `plugin/skills/ready-for-review`, `verify-behavior` (test runs through the lock); `test/e2e/prompts.sh` |
-| 4 | D. Detached jobs and `max_age` | G | `lib/resources.rb`; `test/e2e/resources.sh` |
+| 4 | D. Detached jobs and `max_age` | G | `lib/resources.rb`; `test/e2e/resources.sh`; `docs/how-it-works.md` (section 4's list) |
 | 4 | G. Scrollback in the view | D | `fabrikito` (`cmd_up`: `history-limit` and the Dynamic Profile; `cmd_view`; `cmd_check` warning); `test/e2e/view.sh`; `docs/commands.md` |
 | 5 | F. The hold and the run lock | (alone) | `lib/run_exclusive.rb`; `test/e2e/exclusive.sh`; `lib/resources.rb` (the hold file, the hold and lift notices); `test/e2e/resources.sh` (their cases) |
 | 6 | H. Linux: cgroup scopes | (after D and F, and after `docs/design-linux.md`'s issues A to D and its CI job, F) | `lib/platform.sh`; `lib/platform.rb`; `lib/resources.rb`; `fabrikito` (launch line); `test/e2e/resources.sh` |
@@ -483,11 +489,22 @@ to keep those edits small.
 E comes after B because it fills B's parsed limits into the prompt. F comes after D because both are the
 watcher's work in `lib/resources.rb` and `test/e2e/resources.sh`.
 
-**Shared with `docs/design-linux.md`.** That design's issues B to E edit files these issues edit too:
-`lib/team_config.rb`, `cmd_check` and `test/e2e/config.sh` (this page's B and E), `lib/run_exclusive.rb`
-and `test/e2e/exclusive.sh` (F), and `cmd_up`, `cmd_view` and `test/e2e/view.sh` (G). Neither page orders
-one design against the other. The EM does, so that one issue at a time is in flight on each of those
-files.
+**Shared with `docs/design-linux.md`.** Its issues not yet built (B to G) edit files these issues edit
+too. Each line names the file, that design's issues, then this page's:
+- `fabrikito`, as one file whatever function an issue touches: that design's B, D and E; this page's B,
+  C, G and H.
+- `test/e2e.sh`: that design's E; this page's C.
+- `lib/team_config.rb`: that design's C; this page's B and E.
+- `lib/run_exclusive.rb` and `test/e2e/exclusive.sh`: that design's C; this page's F.
+- `test/e2e/config.sh`: that design's D; this page's B.
+- `test/e2e/view.sh`: that design's D; this page's G.
+- `teams/example.yaml` and `docs/team-file.md`: that design's G; this page's B.
+- `docs/commands.md`: that design's G; this page's G.
+- `README.md` and `docs/troubleshooting.md`: that design's G; any issue here that changes what they
+  describe (below).
+
+Neither page orders one design against the other. The EM does, so that one issue at a time is in flight
+on each of those files.
 
 The docs (`docs/how-it-works.md`, `docs/troubleshooting.md`, `docs/right-sizing.md`, `README.md`) are
 updated by the issue that changes what they describe.
@@ -521,6 +538,9 @@ Acceptance criteria:
   unknown key are refused by `check` with the key named. So are the role ids `watch` and `fabrikito`, and
   a `roles.<id>.session` of `<prefix>-watch`.
 - `roles.<id>.limits` overrides the team's values for that seat, and `check` shows the result.
+- An `auto` team limit is RAM minus the reserve divided by the number of teams `check` adds up (this
+  team, its `other_teams` and those it finds, up or not). Two such teams that list each other get the
+  same share whichever starts first, and a case shows it.
 - `check` warns when the team limits of the teams on this host add up to more than RAM minus the reserve,
   naming each team's share.
 - Nothing is enforced yet: `up` behaves as before.
@@ -572,7 +592,7 @@ Acceptance criteria:
 Acceptance criteria:
 - Each team's watcher writes its own hold file (team, reason, start) in the lock's folder. While any
   is fresh, `run-exclusive` waits before taking the lock and prints each one's team, reason and start;
-  it reads the files by the holder record's rules. A stale one (older than three intervals) is ignored.
+  it reads the files by the holder record's rules. A stale one (older than three of its writer's intervals, which the file records) is ignored.
 - A hold is lifted on the measure that set it, past its margin, for 2 minutes. After 30 minutes a run
   goes ahead, says so, and the EM is told.
 - A nested `run-exclusive` does not wait on a hold.
