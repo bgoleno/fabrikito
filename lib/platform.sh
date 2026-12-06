@@ -320,7 +320,9 @@ cwd_why() {
 # printable in its locale as it is, and any other as its bytes, each written \xNN: é comes out as it is
 # under a UTF-8 locale and as \xc3\xa9 under C, and a bidi override as its bytes under both, so one path
 # can come out in both forms at once. Each character that is not ASCII is matched in either form; cwd_form
-# has refused a path with a backslash of its own, so a \x in a line can only be such an escape.
+# has refused a path with a backslash of its own, so a \x in a line can only be such an escape. Both forms
+# are matched on Linux too, where the lines hold the bytes: a folder named with a literal \xc3\xa9 is
+# then taken for é, which names more processes, never fewer (qa on #387).
 cwd_match() {
   # The path goes in through the environment, as bytes: an argument or awk -v would read escapes in it.
   P=$1 ruby -e '

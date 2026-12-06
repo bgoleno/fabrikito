@@ -208,11 +208,12 @@ if [ "$FAB_OS" = macos ]; then
   out=$(PATH=$PF/liar:$PATH; cwd_pids "$PF/cw2" 2>&1); rc=$?
   [ $rc = 2 ] && [ -z "$out" ] && ok "cwd_pids: an lsof that prints other text is no answer (2, nothing printed)" || bad "cwd_pids with a lying lsof: rc=$rc, '$out'"
   # A time limit: an lsof that hangs is stopped at TEAM_LSOF_TIMEOUT seconds, and there is no answer.
-  mkdir -p "$PF/hang"; printf '#!/bin/sh\nexec sleep 3232\n' > "$PF/hang/lsof"; chmod +x "$PF/hang/lsof"
+  # The stand-in writes its pid, so the check and the clean-up reach that process and no other.
+  mkdir -p "$PF/hang"; printf '#!/bin/sh\necho $$ > "%s/hang/pid"\nexec sleep 3232\n' "$PF" > "$PF/hang/lsof"; chmod +x "$PF/hang/lsof"; rm -f "$PF/hang/pid"
   pf_t0=$SECONDS
   out=$(PATH=$PF/hang:$PATH; TEAM_LSOF_TIMEOUT=2 cwd_pids "$PF/cw2" 2>&1); rc=$?
-  pf_dt=$((SECONDS - pf_t0))
-  [ $rc = 2 ] && [ -z "$out" ] && [ $pf_dt -le 6 ] && ! pgrep -f "sleep 3232" >/dev/null && ok "cwd_pids stops an lsof that hangs at TEAM_LSOF_TIMEOUT: no answer (2), and the lsof is gone" || { bad "cwd_pids with a hanging lsof: rc=$rc, ${pf_dt}s, '$out'"; pkill -f "sleep 3232"; }
+  pf_dt=$((SECONDS - pf_t0)); pf_lp=$(cat "$PF/hang/pid" 2>/dev/null)
+  [ $rc = 2 ] && [ -z "$out" ] && [ $pf_dt -le 6 ] && [ -n "$pf_lp" ] && ! kill -0 "$pf_lp" 2>/dev/null && ok "cwd_pids stops an lsof that hangs at TEAM_LSOF_TIMEOUT: no answer (2), and the lsof is gone" || { bad "cwd_pids with a hanging lsof: rc=$rc, ${pf_dt}s, '$out', stand-in pid '$pf_lp'"; [ -z "$pf_lp" ] || kill "$pf_lp" 2>/dev/null; }
 else
   # Linux reads /proc: an lsof that fails, first on PATH, changes nothing.
   mkdir -p "$PF/nolsof"; printf '#!/bin/sh\nexit 1\n' > "$PF/nolsof/lsof"; chmod +x "$PF/nolsof/lsof"
