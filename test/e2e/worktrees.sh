@@ -160,6 +160,9 @@ UNR=(
   "migrate on Linux keeps a worktree when a process of the team's tmux server cannot have its folder read, naming it"
   "migrate on Linux names a process of this user's outside the team whose folder cannot be read, and still moves the idle worktree"
   "migrate on Linux keeps a worktree while a real non-dumpable process of the team's tmux server works in it"
+  "migrate on Linux keeps a busy worktree when readlink fails for every pid: /proc gave no answer"
+  "up on Linux starts no seat when readlink fails for every pid, and says /proc gave no answer"
+  "migrate on Linux keeps a worktree when the parent chain of a process whose folder cannot be read cannot be read either: it may descend from the team's tmux server"
 )
 if [ "$FAB_OS" = linux ]; then
   mkdir -p "$T/rlfail"; printf '#!/bin/sh\n[ "$2" = "/proc/$E2E_FAILPID/cwd" ] && exit 1\nexec %s "$@"\n' "$(command -v readlink)" > "$T/rlfail/readlink"; chmod +x "$T/rlfail/readlink"
@@ -187,6 +190,32 @@ if [ "$FAB_OS" = linux ]; then
       ok "${UNR[2]}" || { bad "${UNR[2]} (pid $upid)"; echo "$mig" | head -4; }
     tmux kill-session -t '=tt-unread' 2>/dev/null
   else bad "${UNR[2]}: cc could not build the stand-in"; fi
+  git -C $T/repo worktree remove --force "$YW" 2>/dev/null
+  # A readlink that fails for every working folder leaves only u lines, a list that names no user of
+  # any folder: it is no answer, so migrate keeps a busy worktree and up starts no seat.
+  mkdir -p "$T/rlall"; printf '#!/bin/sh\ncase "$2" in /proc/*/cwd) exit 1 ;; esac\nexec %s "$@"\n' "$(command -v readlink)" > "$T/rlall/readlink"; chmod +x "$T/rlall/readlink"
+  git -C $T/repo worktree add -q --detach "$YW" origin/main
+  (cd "$YW" && exec sleep 600) & seatpid=$!
+  sleep 0.3
+  mig=$(PATH=$T/rlall:$PATH $S -c $T/team.yaml migrate w1 2>&1)
+  [ -d "$YW" ] && echo "$mig" | grep -qF "unread/team-w1 ($(cwd_why 2))" && echo "$mig" | grep -qF "removed 0 worktree(s)" &&
+    ok "${UNR[3]}" || { bad "${UNR[3]} (holder $seatpid)"; echo "$mig" | head -4; }
+  kill $seatpid 2>/dev/null; wait $seatpid 2>/dev/null
+  # w2 is down here (stopped above) and its worktree is in place, so up asks about it.
+  pre=0; [ -d "$VOL/$ROOT/team-w2" ] && ! tmux has-session -t '=tt-w2' 2>/dev/null && pre=1
+  upo=$(PATH=$T/rlall:$PATH $S -c $T/team.yaml up --no-view w2 2>&1); rc=$?
+  [ $pre = 1 ] && [ $rc -ne 0 ] && echo "$upo" | grep -qF "the worktree of w2: 'readlink /proc/<pid>/cwd' gave no answer. No seat was started." && ! tmux has-session -t '=tt-w2' 2>/dev/null &&
+    ok "${UNR[4]}" || { bad "${UNR[4]} (precondition $pre, rc=$rc)"; echo "$upo" | tail -4; }
+  tmux has-session -t '=tt-w2' 2>/dev/null && $S -c $T/team.yaml down --yes w2 >/dev/null
+  # A process in / whose folder cannot be read, and whose parent chain cannot be read either (a cat that
+  # fails on /proc/<pid>/stat): it may descend from the team's tmux server, so migrate keeps the worktree.
+  mkdir -p "$T/catstat"; printf '#!/bin/sh\ncase "$1" in /proc/*/stat) exit 1 ;; esac\nexec %s "$@"\n' "$(command -v cat)" > "$T/catstat/cat"; chmod +x "$T/catstat/cat"
+  (cd / && exec sleep 600) & opid=$!
+  sleep 0.3
+  mig=$(PATH=$T/rlfail:$T/catstat:$PATH E2E_FAILPID=$opid $S -c $T/team.yaml migrate w1 2>&1)
+  [ -d "$YW" ] && echo "$mig" | grep -qF "the working folder of process $opid, which may descend from this team's tmux server (its parent chain could not be read), could not be read" && echo "$mig" | grep -qF "removed 0 worktree(s)" &&
+    ok "${UNR[5]}" || { bad "${UNR[5]} (pid $opid)"; echo "$mig" | head -4; }
+  kill $opid 2>/dev/null; wait $opid 2>/dev/null
   git -C $T/repo worktree remove --force "$YW" 2>/dev/null
 else
   for u in "${UNR[@]}"; do skip "$u" "Linux only: macOS reads every folder of this user's through lsof"; done

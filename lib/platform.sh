@@ -206,18 +206,19 @@ cwd_form() {
 # too: an lsof stuck in the kernel (uninterruptible, on a dead mount) is left behind rather than waited
 # for. lsof lists itself, so a list without its own pid is no answer (an empty one, or other text), and
 # so is the list of an lsof that a signal ended.
-# Linux: the same lines, from /proc/<pid>/cwd. A newline in another process's folder only adds lines,
-# which can name a folder that is not there but never hide one that is. The list holds what can be
-# seen: /proc shows another user's folders to no one, and this user's own non-dumpable processes (ssh,
-# ssh-agent, gpg-agent) to no one but root. Each of those that is this user's, by the real uid in
-# /proc/<pid>/status (their /proc entries are shown as root's), and still there gets a line u<pid>
-# instead (cwd_unread), so a caller can name it rather than skip it silently. It is not counted as a
+# Linux: the same lines, from /proc/<pid>/cwd, and no answer unless the folder of the shell that reads
+# them is among them. A newline in another process's folder only adds lines, which can name a folder
+# that is not there but never hide one that is. The list holds what can be seen: /proc shows another
+# user's folders to no one, and this user's own non-dumpable processes (ssh, ssh-agent, gpg-agent) to
+# no one but root. Each of those that is this user's, by the real uid in /proc/<pid>/status (their
+# /proc entries are shown as root's), still there and not a zombie, gets a line u<pid> instead
+# (cwd_unread), so a caller can name it rather than skip it silently. It is not counted as a
 # user of any folder: such agents are always running and work in / or the home folder, so counting them
 # would refuse every worktree on a host with an ssh-agent; a parent that works in the folder (the shell
 # or git that started an ssh) is readable and is counted. A caller that removes files decides about
 # its own (pid_under).
 cwd_list() {
-  local l out c pid me
+  local l out c pid me self seen
   if [ "$FAB_OS" = macos ]; then
     l=$(cwd_lsof) || return 4
     out=$(ruby -e 'limit = Float(ARGV.shift); r, w = IO.pipe
@@ -235,20 +236,31 @@ cwd_list() {
   else
     [ -r /proc/self/cwd ] || [ -L /proc/self/cwd ] || return 2
     me=$(id -u 2>/dev/null) || return 2
+    # The list counts only if it holds the folder of the shell that built it, read like every other,
+    # as macOS needs lsof's own pid: a readlink that fails for every pid would otherwise leave only u
+    # lines, a list that names no user of any folder. BASHPID (bash 4, which Linux has; macOS bash 3.2
+    # has none, so it is read in this branch only) is that shell, a subshell of the caller's.
+    self=$BASHPID; seen=""
     out=""
     for c in /proc/[0-9]*/cwd; do
       pid=${c#/proc/}; pid=${pid%/cwd}
-      if l=$(readlink -- "$c" 2>/dev/null); then out="${out}p$pid"$'\n'"n$l"$'\n'; continue; fi
-      l=$(pf_proc_uid "$pid") && [ "$l" = "$me" ] && [ -d "/proc/$pid" ] && out="${out}u$pid"$'\n'
+      if l=$(readlink -- "$c" 2>/dev/null) && [ -n "$l" ]; then
+        out="${out}p$pid"$'\n'"n$l"$'\n'; [ "$pid" != "$self" ] || seen=1; continue
+      fi
+      l=$(pf_live_uid "$pid") && [ "$l" = "$me" ] && [ -d "/proc/$pid" ] && out="${out}u$pid"$'\n'
     done
+    [ -n "$seen" ] || return 2
   fi
   [ -n "$out" ] || return 2
   printf '%s\n' "${out%$'\n'}"
 }
-# The real uid of process <pid>, from /proc/<pid>/status (Linux), which any user can read.
-pf_proc_uid() {
+# The real uid of process <pid>, from /proc/<pid>/status (Linux), which any user can read, or nothing
+# (status 1) for a zombie (State: Z, before Uid: in that file): it has exited and holds no folder, and
+# named as unread under the team's tmux server it would keep migrate refusing until it is reaped.
+pf_live_uid() {
   local k v rest
   while read -r k v rest; do
+    [ "$k" = "State:" ] && [ "$v" = Z ] && return 1
     [ "$k" = "Uid:" ] && { pf_out '[0-9]+' "$v"; return; }
   done 2>/dev/null <"/proc/$1/status"
   return 1

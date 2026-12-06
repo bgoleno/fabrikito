@@ -240,7 +240,9 @@ if [ "$FAB_OS" = linux ]; then
   mkdir -p "$PF/rl"; printf '#!/bin/sh\n[ "$2" = "/proc/$PF_FAILPID/cwd" ] && exit 1\nexec %s "$@"\n' "$(command -v readlink)" > "$PF/rl/readlink"; chmod +x "$PF/rl/readlink"
   out=$(PATH=$PF/rl:$PATH PF_FAILPID=$pf_hp; export PF_FAILPID; printf '%s\n' "$(cwd_list)" | cwd_unread); rc=$?
   pf_ans=$(PATH=$PF/rl:$PATH PF_FAILPID=$pf_hp; export PF_FAILPID; cwd_pids "$PF/cw2"); pf_rc=$?
-  [ "$out" = "$pf_hp" ] && [ $pf_rc = 0 ] && [ -z "$pf_ans" ] && ok "cwd_list names this user's process whose folder cannot be read (u<pid>), and cwd_pids still answers without it" || bad "unreadable own process: unread '$out', cwd_pids rc=$pf_rc '$pf_ans' (pid $pf_hp)"
+  # The host's own agents (ssh-agent, gpg-agent) may be listed too: only pf_hp's presence is asked.
+  pf_in=0; case " $out " in *" $pf_hp "*) pf_in=1 ;; esac
+  [ $pf_in = 1 ] && [ $pf_rc = 0 ] && [ -z "$pf_ans" ] && ok "cwd_list names this user's process whose folder cannot be read (u<pid>), and cwd_pids still answers without it" || bad "unreadable own process: unread '$out', cwd_pids rc=$pf_rc '$pf_ans' (pid $pf_hp)"
   printf '#include <sys/prctl.h>\n#include <unistd.h>\nint main(int c, char **v) { if (c < 2 || chdir(v[1])) return 1; prctl(PR_SET_DUMPABLE, 0, 0, 0, 0); sleep(30); return 0; }\n' > "$PF/nd.c"
   if cc -o "$PF/nd" "$PF/nd.c" 2>/dev/null; then
     "$PF/nd" "$PF/cw2" & pf_nd=$!
@@ -250,8 +252,25 @@ if [ "$FAB_OS" = linux ]; then
       *) bad "non-dumpable process $pf_nd not in cwd_unread: '$out'" ;; esac
     kill $pf_nd 2>/dev/null; wait $pf_nd 2>/dev/null
   else bad "cc could not build the non-dumpable stand-in"; fi
+  # A readlink that fails for every pid leaves only u lines, which name no user of any folder: no
+  # answer (2), since the list lacks the folder of the shell that built it.
+  mkdir -p "$PF/rlall"; printf '#!/bin/sh\nexit 1\n' > "$PF/rlall/readlink"; chmod +x "$PF/rlall/readlink"
+  out=$(PATH=$PF/rlall:$PATH; cwd_list); rc=$?
+  pf_ans=$(PATH=$PF/rlall:$PATH; cwd_pids "$PF/cw2"); pf_rc=$?
+  [ $rc = 2 ] && [ -z "$out" ] && [ $pf_rc = 2 ] && [ -z "$pf_ans" ] && ok "cwd_list with a readlink that fails for every pid is no answer (2), and so is cwd_pids" || bad "readlink failing for every pid: cwd_list rc=$rc '$(printf '%s' "$out" | head -c 80)', cwd_pids rc=$pf_rc '$pf_ans'"
+  # A zombie of this user's: its folder cannot be read, but it has exited and holds none, so it is not
+  # named (under the team's tmux server it would keep migrate refusing until reaped). The stand-in sh
+  # starts a child, writes its pid, and becomes a sleep that never reaps it.
+  sh -c 'sleep 0 & echo $! > "$1"; exec sleep 30' sh "$PF/zpid" & pf_zh=$!
+  sleep 0.5; pf_z=$(cat "$PF/zpid" 2>/dev/null)
+  if [ -n "$pf_z" ] && grep -q '^State:[[:space:]]*Z' "/proc/$pf_z/status" 2>/dev/null; then
+    out=$(cwd_list | cwd_unread)
+    case " $out " in *" $pf_z "*) bad "a zombie ($pf_z) is named by cwd_unread: '$out'" ;;
+      *) ok "cwd_list does not name a zombie of this user's as a process whose folder cannot be read" ;; esac
+  else bad "zombie stand-in: pid '$pf_z' is not a zombie"; fi
+  kill "$pf_zh" 2>/dev/null; wait "$pf_zh" 2>/dev/null
 else
-  for pf_x in "cwd_list names this user's process whose folder cannot be read (u<pid>), and cwd_pids still answers without it" "a real non-dumpable process of this user is named by cwd_unread and not counted by cwd_pids"; do
+  for pf_x in "cwd_list names this user's process whose folder cannot be read (u<pid>), and cwd_pids still answers without it" "a real non-dumpable process of this user is named by cwd_unread and not counted by cwd_pids" "cwd_list with a readlink that fails for every pid is no answer (2), and so is cwd_pids" "cwd_list does not name a zombie of this user's as a process whose folder cannot be read"; do
     pf_skip "$pf_x" "Linux only: macOS reads every folder of this user's through lsof"
   done
 fi

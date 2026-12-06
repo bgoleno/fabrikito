@@ -2149,7 +2149,7 @@ cwd_unread_note() {
 }
 
 refuse_busy_worktrees() {
-  local r dir p rc snap users busy i tries=0
+  local r dir p rc snap users busy i tries=0 within
   local -a ask=() paths=()
   for r in "$@"; do
     if alive "$r"; then continue; fi
@@ -2166,7 +2166,9 @@ refuse_busy_worktrees() {
   while :; do
     rc=0; snap=$(cwd_list) || rc=$?
     [ "$rc" -ne 4 ] || die "cannot tell whether a running process works in the worktree of ${ask[*]}: $(cwd_why 4). No seat was started. Put lsof on PATH, then run up again."
-    [ "$rc" -eq 0 ] || die "cannot tell whether a running process works in the worktree of ${ask[*]}: '$(cwd_list_cmd)' gave no answer within $(cwd_list_limit)s. No seat was started. Run that command by hand to see why, then run up again."
+    # Only lsof (macOS) runs under a time limit; /proc gives no answer for other reasons.
+    within=""; [ "$FAB_OS" != macos ] || within=" within $(cwd_list_limit)s"
+    [ "$rc" -eq 0 ] || die "cannot tell whether a running process works in the worktree of ${ask[*]}: '$(cwd_list_cmd)' gave no answer$within. No seat was started. Run that command by hand to see why, then run up again."
     busy=""
     for i in "${!ask[@]}"; do
       users=$(printf '%s\n' "$snap" | cwd_match "${paths[$i]}")
@@ -2194,9 +2196,12 @@ refuse_busy_worktrees() {
 # #105's rule (refuse a team file outside teams/ on the default tmux server) is not applied here: it
 # acts only on the default server, while the gap #121 found is on a private server, which that rule
 # lets through by design. The working-folder check holds on any server, and for a copy with another
-# session prefix too, whose `alive` misses the real seats even on the default server.
+# session prefix too, whose `alive` misses the real seats even on the default server. One part does not:
+# a process whose working folder cannot be read (Linux, not dumpable) blocks the removal only when it
+# descends from the tmux server this command reaches; with another server's seats, or none reachable,
+# it is named in a note and not counted.
 cmd_migrate() {
-  local roles="" r p s b dir name moved=0 users cu a state_ok=0 list fp srv held u pu
+  local roles="" r p s b dir name moved=0 users cu a state_ok=0 list fp srv held maybe why u pu
   for a in "$@"; do
     case $a in
       --state-from-env) state_ok=1 ;;
@@ -2242,15 +2247,21 @@ cmd_migrate() {
       # this team's tmux server started it: migrate removes files, so a seat's own process blocks the
       # removal, named. Any other (an ssh-agent or gpg-agent started outside the team) is named and does
       # not block: such agents work in / or the home folder (cwd_list in lib/platform.sh says why).
-      srv=""; held=""
+      # Only the tmux server this command reaches is asked: with none, such a process is named in a note.
+      srv=""; held=""; maybe=""
       for u in $(printf '%s\n' "$list" | cwd_unread); do
         if [ -z "$srv" ]; then srv=$(tmux list-sessions -F '#{pid}' 2>/dev/null) || srv=""; srv=${srv%%$'\n'*}; [ -n "$srv" ] || srv=none; fi
-        # pid_under: 2 (the chain could not be read) counts as under the server.
+        # pid_under: 2 (the chain could not be read) counts as under the server, worded "may".
         pu=0; [ "$srv" = none ] || pid_under "$u" "$srv" || pu=$?
-        if [ "$srv" != none ] && [ "$pu" != 1 ]; then held="$held${held:+ }$u"
+        if [ "$srv" = none ]; then echo "note   $r: the working folder of process $u ($(log_field "$(pid_name "$u" || echo '?')")), one of this user's, could not be read; migrate reaches no tmux server of this team's to ask whether it started it, so does not count it"
+        elif [ "$pu" = 0 ]; then held="$held${held:+ }$u"
+        elif [ "$pu" = 2 ]; then maybe="$maybe${maybe:+ }$u"
         else echo "note   $r: the working folder of process $u ($(log_field "$(pid_name "$u" || echo '?')")), one of this user's, could not be read; this team's tmux server did not start it, so migrate does not count it"; fi
       done
-      if [ -n "$held" ]; then echo "REFUSE $r: cannot tell whether a running process works in $s: the working folder of process $held, which this team's tmux server started, could not be read; stop it first"; continue; fi
+      why=""
+      [ -z "$held" ] || why="the working folder of process $held, which this team's tmux server started, could not be read"
+      [ -z "$maybe" ] || why="$why${why:+; }the working folder of process $maybe, which may descend from this team's tmux server (its parent chain could not be read), could not be read"
+      if [ -n "$why" ]; then echo "REFUSE $r: cannot tell whether a running process works in $s: $why; stop it first"; continue; fi
       git -C "$REPO" worktree remove "$p"
       echo "moved  $r: removed $s; '$SELF -c $CONFIG up $r' recreates it at $dir"
       moved=$((moved + 1))
