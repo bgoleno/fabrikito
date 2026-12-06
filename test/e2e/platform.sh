@@ -110,7 +110,7 @@ mkdir -p $PF/sedfail; printf '#!/bin/bash\n# stand-in: sed -i<suffix> -e <script
 out=$(PATH=$PF/sedfail:$PATH; sed_inplace 's/one/uno/' $PF/sedf.txt 2>&1); rc=$?
 [ $rc -ne 0 ] && [ -z "$out" ] && cmp -s $PF/sedf.txt $PF/sedf.want && [ -z "$(ls -A $PF | grep -F sedf.txt.)" ] \
   && ok "sed_inplace: a sed that fails after moving the file to the backup's name leaves the file at its path, unchanged" || bad "sed_inplace after a failed sed (rc=$rc, out '$out'): $(ls -A $PF | grep -F sedf.txt)"
-printf 'one\ntwo\n' > $PF/sedf.txt; rm -f $PF/sedf.txt.fab-sed.*
+printf 'one\ntwo\n' > "$PF/sedf.txt"; rm -f "$PF/sedf.txt.fab-sed."*
 mkdir -p $PF/sedfail2; printf '#!/bin/bash\n# stand-in: copies the file to the backup name, then fails\ncp "$5" "$5${1#-i}"; exit 4\n' > $PF/sedfail2/sed; chmod +x $PF/sedfail2/sed
 out=$(PATH=$PF/sedfail2:$PATH; sed_inplace 's/one/uno/' $PF/sedf.txt 2>&1); rc=$?
 [ $rc -ne 0 ] && [ -z "$out" ] && cmp -s $PF/sedf.txt $PF/sedf.want && [ -z "$(ls -A $PF | grep -F sedf.txt.)" ] \

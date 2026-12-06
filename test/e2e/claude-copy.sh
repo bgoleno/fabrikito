@@ -106,7 +106,7 @@ for u in 0022 0002; do
   TEAM_STATE_DIR=$T/stu$u $S -c $T/tu.yaml down --yes >/dev/null 2>&1
   (cd $T/stu$u && find . | LC_ALL=C sort | while IFS= read -r p; do printf '%s %s\n' "$p" "$(fs_mode "$p")"; done) > $T/stu$u.modes
 done
-rm -f $T/fake-u1-mode.txt
+rm -f "$T/fake-u1-mode.txt"
 umd=$(diff $T/stu0022.modes $T/stu0002.modes)
 for p in ./say ./say/box-u1 ./bin/$cv ./bin/$cv/.how ./gate ./gate/u1.log ./gate/u1.count; do grep -q "^$p [0-7]" $T/stu0002.modes || umd="$umd missing:$p"; done
 [ -z "$umd" ] && ok "under umask 0002, up, say and the stop hook make every path in the state folder with the mode it has under 0022" \

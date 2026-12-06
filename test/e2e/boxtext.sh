@@ -141,7 +141,7 @@ mv $RL $RL.keep; printf 'other name\n' > $T/rl-sent; cp $T/rl-sent $T/rl-sent.wa
 txsay n1 "HARDLINK text"
 [ $rc -ne 0 ] && echo "$out" | grep -qF "input box" && cmp -s $T/rl-sent $T/rl-sent.want \
   && ok "a hard link at say-refusals.log is not appended to, and the refusal goes out as before" || { bad "say-refusals.log through a hard link (rc=$rc)"; echo "$out"; cat $T/rl-sent; }
-rm -f $RL; mv $RL.keep $RL
+rm -f "$RL"; mv "$RL.keep" "$RL"
 # With no shasum, the repeat refusal still works: the layer hashes with sha256sum on Linux (#377).
 if [ "$FAB_OS" = linux ]; then
   mkdir -p $T/noshasum; printf '#!/bin/sh
