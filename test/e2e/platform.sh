@@ -115,6 +115,14 @@ mkdir -p $PF/sedfail2; printf '#!/bin/bash\n# stand-in: copies the file to the b
 out=$(PATH=$PF/sedfail2:$PATH; sed_inplace 's/one/uno/' $PF/sedf.txt 2>&1); rc=$?
 [ $rc -ne 0 ] && [ -z "$out" ] && cmp -s $PF/sedf.txt $PF/sedf.want && [ -z "$(ls -A $PF | grep -F sedf.txt.)" ] \
   && ok "sed_inplace: a sed that fails with the file in place leaves no backup" || bad "sed_inplace, failed sed with the file in place (rc=$rc): $(ls -A $PF | grep -F sedf.txt)"
+# A folder at the file's path when the failure branch runs (sec on #387): the backup is then the only
+# copy, and it is left where it is, not removed.
+mkdir -p "$PF/sedf3"; printf 'one\ntwo\n' > "$PF/sedf3/f.txt"
+mkdir -p $PF/sedfail3; printf '#!/bin/bash\n# stand-in: moves the file to the backup name, puts a folder at its path, then fails\nmv "$5" "$5${1#-i}"; mkdir "$5"; exit 4\n' > $PF/sedfail3/sed; chmod +x $PF/sedfail3/sed
+out=$(PATH=$PF/sedfail3:$PATH; sed_inplace 's/one/uno/' "$PF/sedf3/f.txt" 2>&1); rc=$?
+pf_b=$(ls "$PF/sedf3" | grep -F 'f.txt.fab-sed.')
+[ $rc -ne 0 ] && [ -z "$out" ] && [ -d "$PF/sedf3/f.txt" ] && [ -n "$pf_b" ] && cmp -s "$PF/sedf3/$pf_b" $PF/sedf.want \
+  && ok "sed_inplace: a sed that fails leaving a folder at the file's path keeps the backup, the only copy" || bad "sed_inplace, failed sed with a folder at the path (rc=$rc): $(ls -A "$PF/sedf3")"
 
 # run_osa: osascript with a time limit, from the layer. A stand-in osascript, so no iTerm is touched; the
 # run's own stand-in counts calls, and the run checks that nothing called it.
@@ -215,6 +223,44 @@ else
   done
 fi
 if [ "$FAB_OS" = macos ]; then pf_skip "cwd_pids on Linux needs no lsof (/proc)" "Linux only: macOS has no /proc and reads lsof"; fi
+if [ "$FAB_OS" = macos ]; then
+  # An lsof that a signal ends after it printed its own entry: the list may stop before the folder that
+  # matters, so it is no answer.
+  mkdir -p "$PF/termd"; printf '#!/bin/sh\nprintf "p%%s\\nn/\\n" $$\nkill -TERM $$\n' > "$PF/termd/lsof"; chmod +x "$PF/termd/lsof"
+  out=$(PATH=$PF/termd:$PATH; cwd_pids "$PF/cw2" 2>&1); rc=$?
+  [ $rc = 2 ] && [ -z "$out" ] && ok "cwd_pids: an lsof that a signal ends after printing its own entry is no answer (2, nothing printed)" || bad "cwd_pids with an lsof ended by TERM: rc=$rc, '$out'"
+else
+  pf_skip "cwd_pids: an lsof that a signal ends after printing its own entry is no answer (2, nothing printed)" "macOS only: Linux reads /proc, not lsof"
+fi
+# Linux: one of this user's processes whose working folder cannot be read (a readlink that fails for
+# that pid, then a real process made non-dumpable) gets a u<pid> line in cwd_list (cwd_unread), and is
+# not counted: cwd_pids still answers.
+if [ "$FAB_OS" = linux ]; then
+  mkdir -p "$PF/rl"; printf '#!/bin/sh\n[ "$2" = "/proc/$PF_FAILPID/cwd" ] && exit 1\nexec %s "$@"\n' "$(command -v readlink)" > "$PF/rl/readlink"; chmod +x "$PF/rl/readlink"
+  out=$(PATH=$PF/rl:$PATH PF_FAILPID=$pf_hp; export PF_FAILPID; printf '%s\n' "$(cwd_list)" | cwd_unread); rc=$?
+  pf_ans=$(PATH=$PF/rl:$PATH PF_FAILPID=$pf_hp; export PF_FAILPID; cwd_pids "$PF/cw2"); pf_rc=$?
+  [ "$out" = "$pf_hp" ] && [ $pf_rc = 0 ] && [ -z "$pf_ans" ] && ok "cwd_list names this user's process whose folder cannot be read (u<pid>), and cwd_pids still answers without it" || bad "unreadable own process: unread '$out', cwd_pids rc=$pf_rc '$pf_ans' (pid $pf_hp)"
+  printf '#include <sys/prctl.h>\n#include <unistd.h>\nint main(int c, char **v) { if (c < 2 || chdir(v[1])) return 1; prctl(PR_SET_DUMPABLE, 0, 0, 0, 0); sleep(30); return 0; }\n' > "$PF/nd.c"
+  if cc -o "$PF/nd" "$PF/nd.c" 2>/dev/null; then
+    "$PF/nd" "$PF/cw2" & pf_nd=$!
+    sleep 0.3
+    out=$(cwd_list | cwd_unread); pf_ans=$(cwd_pids "$PF/cw2"); pf_rc=$?
+    case " $out " in *" $pf_nd "*) [ $pf_rc = 0 ] && [ "$pf_ans" = "$pf_hp" ] && ok "a real non-dumpable process of this user is named by cwd_unread and not counted by cwd_pids" || bad "non-dumpable: cwd_pids rc=$pf_rc '$pf_ans', not $pf_hp alone" ;;
+      *) bad "non-dumpable process $pf_nd not in cwd_unread: '$out'" ;; esac
+    kill $pf_nd 2>/dev/null; wait $pf_nd 2>/dev/null
+  else bad "cc could not build the non-dumpable stand-in"; fi
+else
+  for pf_x in "cwd_list names this user's process whose folder cannot be read (u<pid>), and cwd_pids still answers without it" "a real non-dumpable process of this user is named by cwd_unread and not counted by cwd_pids"; do
+    pf_skip "$pf_x" "Linux only: macOS reads every folder of this user's through lsof"
+  done
+fi
+# pid_under: a process under this shell, and not the other way round.
+pid_under $pf_hp $$ && ! pid_under $$ $pf_hp && ok "pid_under follows the parent chain up, not down" || bad "pid_under $pf_hp $$"
+pid_under 999999999 $$; rc=$?
+[ $rc = 2 ] && ok "pid_under: a chain it cannot read is status 2, not 'not under'" || bad "pid_under of a pid that is not there: rc=$rc"
+# The parent's pid from a stat line whose name holds ") S 1 (": read after the last ") ".
+[ "$(pf_stat_ppid '4242 (a) S 1 (b) S 777 4242 4242 0 -1')" = 777 ] && [ "$(pf_stat_ppid '4243 (tmux: server) S 1 4243 4243 0 -1')" = 1 ] && ! pf_stat_ppid 'no parens here' \
+  && ok "pf_stat_ppid reads the parent's pid after the last ') ', whatever the name holds" || bad "pf_stat_ppid: '$(pf_stat_ppid '4242 (a) S 1 (b) S 777 4242 4242 0 -1')'"
 kill $pf_pid $pf_bp $pf_hp 2>/dev/null; wait $pf_pid $pf_bp $pf_hp 2>/dev/null
 
 # volume_mounted and the mount table.

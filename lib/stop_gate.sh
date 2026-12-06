@@ -75,8 +75,9 @@ elif [ -L "$dir" ] || { [ -e "$dir" ] && [ ! -d "$dir" ]; }; then
 else
   for p in "$log" "$count"; do
     # A hard link is a regular file that shares its data with another name: the real log and count
-    # never have a second link (tl and sec on #206).
-    if [ -L "$p" ] || { [ -e "$p" ] && [ ! -f "$p" ]; } || { [ -f "$p" ] && [ "$(fs_links "$p" || echo 1)" -gt 1 ]; }; then
+    # never have a second link (tl and sec on #206). A count that cannot be read while the file is
+    # still there is taken as a second link; a file gone since the -f test is not one.
+    if [ -L "$p" ] || { [ -e "$p" ] && [ ! -f "$p" ]; } || { [ -f "$p" ] && [ "$(fs_links "$p" || { [ -e "$p" ] && echo 2; } || echo 1)" -gt 1 ]; }; then
       unsafe=$p && break
     fi
   done

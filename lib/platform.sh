@@ -72,15 +72,16 @@ sha256_hex() {
 # there, the helper refuses. The file is replaced by a new one, as sed -i does. Refused before sed runs,
 # so nothing is made or changed: a file that is not there, and a link (BSD sed refuses one, GNU sed
 # would put a plain file in its place, so the two platforms would differ). When sed fails, the backup is
-# removed only while the file is still at its path: a sed that failed between its renames (GNU sed can)
-# may have left the file only under the backup's name, and it is moved back (sec on #384).
+# removed only while a regular file that is not a link is at the path: a sed that failed between its
+# renames (GNU sed can) may have left the file only under the backup's name. It is moved back when
+# nothing is there (sec on #384), and left as it is when something else is (a folder, a link: sec on #387).
 sed_inplace() {
   local bak=.fab-sed.$$
   [ $# -eq 2 ] && [ -f "$2" ] && [ ! -L "$2" ] || return 1
   [ ! -e "$2$bak" ] && [ ! -L "$2$bak" ] || return 1
   if ! sed -i"$bak" -e "$1" -- "$2" 2>/dev/null; then
-    if [ -e "$2" ] || [ -L "$2" ]; then rm -f -- "$2$bak"
-    elif [ -f "$2$bak" ] && [ ! -L "$2$bak" ]; then mv -- "$2$bak" "$2" 2>/dev/null
+    if [ -f "$2" ] && [ ! -L "$2" ]; then rm -f -- "$2$bak"
+    elif [ ! -e "$2" ] && [ ! -L "$2" ] && [ -f "$2$bak" ] && [ ! -L "$2$bak" ]; then mv -- "$2$bak" "$2" 2>/dev/null
     fi
     return 1
   fi
@@ -203,11 +204,20 @@ cwd_form() {
 # process group of its own that is killed at the limit, since an lsof that hangs (an unreachable network
 # mount) must not hang its caller. Past the limit there is no answer. The wait after the KILL is bounded
 # too: an lsof stuck in the kernel (uninterruptible, on a dead mount) is left behind rather than waited
-# for. lsof lists itself, so a list without its own pid is no answer (an empty one, or other text).
+# for. lsof lists itself, so a list without its own pid is no answer (an empty one, or other text), and
+# so is the list of an lsof that a signal ended.
 # Linux: the same lines, from /proc/<pid>/cwd. A newline in another process's folder only adds lines,
-# which can name a folder that is not there but never hide one that is.
+# which can name a folder that is not there but never hide one that is. The list holds what can be
+# seen: /proc shows another user's folders to no one, and this user's own non-dumpable processes (ssh,
+# ssh-agent, gpg-agent) to no one but root. Each of those that is this user's, by the real uid in
+# /proc/<pid>/status (their /proc entries are shown as root's), and still there gets a line u<pid>
+# instead (cwd_unread), so a caller can name it rather than skip it silently. It is not counted as a
+# user of any folder: such agents are always running and work in / or the home folder, so counting them
+# would refuse every worktree on a host with an ssh-agent; a parent that works in the folder (the shell
+# or git that started an ssh) is readable and is counted. A caller that removes files decides about
+# its own (pid_under).
 cwd_list() {
-  local l out c pid
+  local l out c pid me
   if [ "$FAB_OS" = macos ]; then
     l=$(cwd_lsof) || return 4
     out=$(ruby -e 'limit = Float(ARGV.shift); r, w = IO.pipe
@@ -218,19 +228,67 @@ cwd_list() {
         Thread.new { Process.wait(pid) }.join(2); exit! 124
       end
       Process.wait(pid)
+      # An lsof killed by a signal may have stopped before the folder that matters: no answer.
+      exit 1 unless $?.exited?
       exit 1 unless out.b.each_line.any? { |x| x.chomp == "p#{pid}" }
       print out' "$(cwd_list_limit)" "$l" -w -d cwd -F pn 2>/dev/null) || return 2
   else
     [ -r /proc/self/cwd ] || [ -L /proc/self/cwd ] || return 2
+    me=$(id -u 2>/dev/null) || return 2
     out=""
     for c in /proc/[0-9]*/cwd; do
       pid=${c#/proc/}; pid=${pid%/cwd}
-      l=$(readlink -- "$c" 2>/dev/null) || continue
-      out="${out}p$pid"$'\n'"n$l"$'\n'
+      if l=$(readlink -- "$c" 2>/dev/null); then out="${out}p$pid"$'\n'"n$l"$'\n'; continue; fi
+      l=$(pf_proc_uid "$pid") && [ "$l" = "$me" ] && [ -d "/proc/$pid" ] && out="${out}u$pid"$'\n'
     done
   fi
   [ -n "$out" ] || return 2
   printf '%s\n' "${out%$'\n'}"
+}
+# The real uid of process <pid>, from /proc/<pid>/status (Linux), which any user can read.
+pf_proc_uid() {
+  local k v rest
+  while read -r k v rest; do
+    [ "$k" = "Uid:" ] && { pf_out '[0-9]+' "$v"; return; }
+  done 2>/dev/null <"/proc/$1/status"
+  return 1
+}
+# cwd_unread: from cwd_list's lines on stdin, the pids of this user's processes whose working folder
+# could not be read (Linux only), on one line; nothing when there are none.
+cwd_unread() { awk '/^u[0-9]+$/ { printf "%s%s", (c++ ? " " : ""), substr($0, 2) } END { if (c) print "" }'; }
+
+# pid_under <pid> <ancestor>: whether process <ancestor> is <pid> or one of its ancestors, by the parent
+# chain (Linux: /proc/<pid>/stat, which any user can read; macOS: ps). Status 0 when it is, 1 when the
+# chain reaches pid 1 or 0 without it, and 2 when the chain cannot be read all the way (a process gone
+# meanwhile, a line that cannot be parsed, more than 4096 steps): a caller that removes files takes 2
+# as "it is", and refuses rather than guess.
+pid_under() {
+  local p=${1:-} a=${2:-} n=0 st
+  [[ $p =~ ^[0-9]+$ ]] && [[ $a =~ ^[0-9]+$ ]] || return 2
+  while [ "$n" -lt 4096 ]; do
+    [ "$p" = "$a" ] && return 0
+    [ "$p" -gt 1 ] || return 1
+    if [ "$FAB_OS" = macos ]; then p=$(ps -o ppid= -p "$p" 2>/dev/null) || return 2; p=${p// /}
+    else st=$(cat "/proc/$p/stat" 2>/dev/null) && p=$(pf_stat_ppid "$st") || return 2; fi
+    [[ $p =~ ^[0-9]+$ ]] || return 2
+    n=$((n + 1))
+  done
+  return 2
+}
+# pf_stat_ppid <line>: the parent's pid from a /proc/<pid>/stat line. The name (field 2) is in
+# parentheses and may hold spaces and ")" (tmux's server is "tmux: server"), so the fields are read
+# after the LAST ") ": the state, then the parent's pid.
+pf_stat_ppid() {
+  local st=${1:-}
+  case $st in *") "*) ;; *) return 1 ;; esac
+  st=${st##*) }; st=${st#* }
+  pf_out '[0-9]+' "${st%% *}"
+}
+# pid_name <pid>: the process's short name (Linux: /proc/<pid>/comm; macOS: ps), or nothing.
+pid_name() {
+  [[ ${1:-} =~ ^[0-9]+$ ]] || return 1
+  if [ "$FAB_OS" = macos ]; then ps -o comm= -p "$1" 2>/dev/null || return 1
+  else cat "/proc/$1/comm" 2>/dev/null || return 1; fi
 }
 cwd_lsof() {
   local l
@@ -243,6 +301,18 @@ cwd_list_limit() { case ${TEAM_LSOF_TIMEOUT:-} in '' | *[!0-9]*) echo 20 ;; *) e
 cwd_list_cmd() {
   if [ "$FAB_OS" = macos ]; then printf '%s -w -d cwd -F pn\n' "$(cwd_lsof || echo lsof)"
   else echo "readlink /proc/<pid>/cwd"; fi
+}
+# cwd_source: where cwd_list's answer comes from (lsof, or /proc), and cwd_why <status>: why cwd_pids,
+# cwd_form or cwd_list could not answer, for a caller's message (2: no answer, 3: a path not matched,
+# 4: no lsof). The macOS words are the ones the launcher printed before the layer.
+cwd_source() { if [ "$FAB_OS" = macos ]; then echo lsof; else echo /proc; fi; }
+cwd_why() {
+  case ${1:-}:$FAB_OS in
+    3:macos) echo "lsof escapes characters in its path (a backslash, a control character or bytes that are not UTF-8)" ;;
+    3:*) echo "its path has a backslash, a control character, a newline or bytes that are not UTF-8, which are not matched in the list of working folders" ;;
+    4:*) echo "lsof was found neither on PATH nor at /usr/sbin/lsof" ;;
+    *) echo "$(cwd_source) gave no answer" ;;
+  esac
 }
 
 # cwd_match <form>: from cwd_list's lines on stdin, the pids, on one line, whose working folder is <form>

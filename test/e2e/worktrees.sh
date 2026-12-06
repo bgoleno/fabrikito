@@ -34,12 +34,13 @@ mig=$($S -c $T/team.yaml migrate w1 2>&1)
 [ ! -e $LW ] && echo "$mig" | grep -qE "moved  w1: removed .*/worktrees/team-w1;" && ok "the same worktree, idle once the process is gone, is migrated" || { bad "idle worktree not migrated"; echo "$mig" | head -4; }
 echo "$mig" | grep -qF "; '$S -c $T/team.yaml up w1' recreates it at" && ok "migrate's hint to recreate the worktree names the team file (-c), which up needs when run from a seat" || { bad "migrate's hint without -c"; echo "$mig" | grep moved; }
 # A backslash in the path must not hide the process working there: lsof prints it escaped, so the
-# path cannot be matched, and migrate refuses the worktree rather than guess.
+# path cannot be matched, and migrate refuses the worktree rather than guess. Linux refuses the same
+# path (cwd_form in lib/platform.sh), so both platforms answer alike; cwd_why gives each one's words.
 BW="$T/back\\tslash/team-w1"; mkdir -p "$T/back\\tslash" && git -C $T/repo worktree add -q --detach "$BW" origin/main
 (cd "$BW" && exec sleep 600) & seatpid=$!
 sleep 1
 mig=$($S -c $T/team.yaml migrate w1 2>&1)
-[ -d "$BW" ] && echo "$mig" | grep -qF 'tslash/team-w1: lsof escapes characters in its path' && echo "$mig" | grep -qF "removed 0 worktree(s)" && ok "migrate keeps a worktree in use whose path has a backslash in it (refused: lsof escapes it)" || { bad "worktree in use with a backslash in its path"; echo "$mig" | head -4; }
+[ -d "$BW" ] && echo "$mig" | grep -qF "tslash/team-w1: $(cwd_why 3)" && echo "$mig" | grep -qF "removed 0 worktree(s)" && ok "migrate keeps a worktree in use whose path has a backslash in it (refused: it cannot be matched as written)" || { bad "worktree in use with a backslash in its path"; echo "$mig" | head -4; }
 kill $seatpid 2>/dev/null; wait $seatpid 2>/dev/null
 git -C $T/repo worktree remove --force "$BW" 2>/dev/null
 # A newline in a worktree's path (#134): read line by line, "$T/nl/a/team-w1<newline>b/team-w1" is
@@ -52,7 +53,7 @@ NW="$T/nl/a/team-w1"$'\n'"b/team-w1"; NE="$(cd "$T" && pwd -P)/nl/a/team-w1\\nb/
 # check and act on it, the issue's own case, not only report it "registered but missing".
 mkdir -p "$T/nl/a/team-w1"$'\n'"b" "$T/nl/a/team-w1" && git -C $T/repo worktree add -q --detach "$NW" origin/main
 mig=$($S -c $T/team.yaml migrate w1 2>&1)
-[ -d "$NW" ] && echo "$mig" | grep -qF "REFUSE w1: cannot tell whether a running process works in $NE: lsof escapes" && echo "$mig" | grep -qxF "  $NE" &&
+[ -d "$NW" ] && echo "$mig" | grep -qF "REFUSE w1: cannot tell whether a running process works in $NE: $(cwd_why 3)" && echo "$mig" | grep -qxF "  $NE" &&
   ! echo "$mig" | grep -F "/nl/a/team-w1" | grep -qvF '/nl/a/team-w1\nb/team-w1' && ! echo "$mig" | grep -qxF "  b/team-w1" && echo "$mig" | grep -qF "removed 0 worktree(s)" &&
   ok "migrate handles a worktree with a newline in its path under its full path (refused), and lists it escaped on one line" || { bad "worktree with a newline in its path"; echo "$mig"; }
 git -C $T/repo worktree remove --force "$NW" 2>/dev/null
@@ -114,7 +115,10 @@ AW=$T/asc/team-w1; git -C $T/repo worktree add -q --detach "$AW" origin/main
 AF="$T/caf"$'\xc3\xa9'; mkdir -p "$AF"; (cd "$AF" && exec sleep 600) & bp=$!
 (cd "$AW" && exec sleep 600) & seatpid=$!
 sleep 1
-raw=$(LC_ALL=C.UTF-8 lsof -w -d cwd -F n 2>/dev/null | grep -cxF "n$(cd "$AF" && pwd -P)")
+# The precondition: the list of working folders does give that folder raw (lsof under a UTF-8 locale;
+# /proc always does).
+if [ "$FAB_OS" = macos ]; then raw=$(LC_ALL=C.UTF-8 lsof -w -d cwd -F n 2>/dev/null | grep -cxF "n$(cd "$AF" && pwd -P)")
+else raw=0; [ "$(readlink "/proc/$bp/cwd" 2>/dev/null)" = "$(cd "$AF" && pwd -P)" ] && raw=1; fi
 mig=$(LC_ALL=C.UTF-8 $S -c $T/team.yaml migrate w1 2>&1)
 [ "$raw" -ge 1 ] && [ -d "$AW" ] && echo "$mig" | grep -E "REFUSE w1: .*/asc/team-w1 is the working folder of a running process" | grep -qE "\(pid ([0-9]+ )*$seatpid( [0-9]+)*\)" && ! echo "$mig" | grep -F "REFUSE w1:" | grep -qE "[( ]$bp[ )]" &&
   ok "migrate under a UTF-8 locale keeps a busy ASCII worktree, naming its holder's pid, while another process works in a folder with é in its name" || { bad "migrate with a busy ASCII worktree and a process in a non-ASCII folder elsewhere (holder $seatpid, bystander $bp, raw lines $raw)"; echo "$mig" | head -4; }
@@ -124,4 +128,67 @@ mig=$(LC_ALL=C.UTF-8 $S -c $T/team.yaml migrate w1 2>&1)
   ok "migrate under a UTF-8 locale moves an idle ASCII worktree while another process works in a folder with é in its name" || { bad "migrate with an idle ASCII worktree and a process in a non-ASCII folder elsewhere (raw lines $raw)"; echo "$mig" | head -4; }
 kill $bp 2>/dev/null; wait $bp 2>/dev/null
 git -C $T/repo worktree remove --force "$AW" 2>/dev/null; rmdir "$AF" 2>/dev/null
+# With an lsof that fails, first on PATH (#377). Linux reads /proc and needs no lsof: migrate keeps a
+# busy worktree, naming its holder, and moves it once idle. macOS has no answer without lsof, and keeps
+# the worktree.
+mkdir -p "$T/badlsof"; printf '#!/bin/sh\nexit 1\n' > "$T/badlsof/lsof"; chmod +x "$T/badlsof/lsof"
+XW=$T/nolsof/team-w1; git -C $T/repo worktree add -q --detach "$XW" origin/main
+(cd "$XW" && exec sleep 600) & seatpid=$!
+sleep 1
+mig=$(PATH=$T/badlsof:$PATH $S -c $T/team.yaml migrate w1 2>&1)
+if [ "$FAB_OS" = linux ]; then
+  [ -d "$XW" ] && echo "$mig" | grep -E "REFUSE w1: .*/nolsof/team-w1 is the working folder of a running process" | grep -qE "\(pid ([0-9]+ )*$seatpid( [0-9]+)*\)" &&
+    ok "migrate on Linux with no working lsof keeps a busy worktree, naming its holder's pid (/proc)" || { bad "migrate on Linux with no lsof, busy worktree (holder $seatpid)"; echo "$mig" | head -4; }
+else
+  [ -d "$XW" ] && echo "$mig" | grep -qF "nolsof/team-w1 ($(cwd_why 2))" && echo "$mig" | grep -qF "removed 0 worktree(s)" &&
+    ok "migrate on macOS with an lsof that fails keeps the worktree: it cannot tell (lsof gave no answer)" || { bad "migrate on macOS with an lsof that fails"; echo "$mig" | head -4; }
+fi
+kill $seatpid 2>/dev/null; wait $seatpid 2>/dev/null
+if [ "$FAB_OS" = linux ]; then
+  mig=$(PATH=$T/badlsof:$PATH $S -c $T/team.yaml migrate w1 2>&1)
+  [ ! -e "$XW" ] && echo "$mig" | grep -qE "moved  w1: removed .*/nolsof/team-w1;" &&
+    ok "migrate on Linux with no working lsof moves the same worktree once idle (/proc)" || { bad "migrate on Linux with no lsof, idle worktree"; echo "$mig" | head -4; }
+else
+  skip "migrate on Linux with no working lsof moves the same worktree once idle (/proc)" "Linux only: macOS reads lsof"
+fi
+git -C $T/repo worktree remove --force "$XW" 2>/dev/null
+# Linux: a process of this user's whose working folder cannot be read (not dumpable; here a readlink
+# that fails for its pid, then a real non-dumpable one). migrate removes files, so one that this team's
+# tmux server started keeps the worktree, named; any other (an ssh-agent's kind, in /) is named as
+# "could not be read" and does not block.
+UNR=(
+  "migrate on Linux keeps a worktree when a process of the team's tmux server cannot have its folder read, naming it"
+  "migrate on Linux names a process of this user's outside the team whose folder cannot be read, and still moves the idle worktree"
+  "migrate on Linux keeps a worktree while a real non-dumpable process of the team's tmux server works in it"
+)
+if [ "$FAB_OS" = linux ]; then
+  mkdir -p "$T/rlfail"; printf '#!/bin/sh\n[ "$2" = "/proc/$E2E_FAILPID/cwd" ] && exit 1\nexec %s "$@"\n' "$(command -v readlink)" > "$T/rlfail/readlink"; chmod +x "$T/rlfail/readlink"
+  YW=$T/unread/team-w1; git -C $T/repo worktree add -q --detach "$YW" origin/main
+  tmux new-session -d -s tt-unread -c "$YW" "exec sleep 600"; sleep 0.5
+  upid=$(tmux display-message -p -t '=tt-unread:' '#{pane_pid}' 2>/dev/null)
+  mig=$(PATH=$T/rlfail:$PATH E2E_FAILPID=$upid $S -c $T/team.yaml migrate w1 2>&1)
+  [ -n "$upid" ] && [ -d "$YW" ] && echo "$mig" | grep -qF "the working folder of process $upid, which this team's tmux server started, could not be read" && echo "$mig" | grep -qF "removed 0 worktree(s)" &&
+    ok "${UNR[0]}" || { bad "${UNR[0]} (pid $upid)"; echo "$mig" | head -4; }
+  tmux kill-session -t '=tt-unread' 2>/dev/null
+  (cd / && exec sleep 600) & opid=$!
+  sleep 0.3
+  mig=$(PATH=$T/rlfail:$PATH E2E_FAILPID=$opid $S -c $T/team.yaml migrate w1 2>&1)
+  [ ! -e "$YW" ] && echo "$mig" | grep -qF "note   w1: the working folder of process $opid (sleep), one of this user's, could not be read" && echo "$mig" | grep -qE "moved  w1: removed .*/unread/team-w1;" &&
+    ok "${UNR[1]}" || { bad "${UNR[1]} (pid $opid)"; echo "$mig" | head -4; }
+  kill $opid 2>/dev/null; wait $opid 2>/dev/null
+  git -C $T/repo worktree remove --force "$YW" 2>/dev/null
+  printf '#include <sys/prctl.h>\n#include <unistd.h>\nint main(int c, char **v) { (void)c; (void)v; prctl(PR_SET_DUMPABLE, 0, 0, 0, 0); sleep(600); return 0; }\n' > "$T/nd.c"
+  git -C $T/repo worktree add -q --detach "$YW" origin/main
+  if cc -o "$T/nd" "$T/nd.c" 2>/dev/null; then
+    tmux new-session -d -s tt-unread -c "$YW" "exec $T/nd"; sleep 0.5
+    upid=$(tmux display-message -p -t '=tt-unread:' '#{pane_pid}' 2>/dev/null)
+    mig=$($S -c $T/team.yaml migrate w1 2>&1)
+    [ -n "$upid" ] && [ -d "$YW" ] && echo "$mig" | grep -qF "the working folder of process $upid, which this team's tmux server started, could not be read" &&
+      ok "${UNR[2]}" || { bad "${UNR[2]} (pid $upid)"; echo "$mig" | head -4; }
+    tmux kill-session -t '=tt-unread' 2>/dev/null
+  else bad "${UNR[2]}: cc could not build the stand-in"; fi
+  git -C $T/repo worktree remove --force "$YW" 2>/dev/null
+else
+  for u in "${UNR[@]}"; do skip "$u" "Linux only: macOS reads every folder of this user's through lsof"; done
+fi
 e2e_end=worktrees # the last line: test/e2e.sh checks that the file ran to here
