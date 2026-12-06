@@ -9,7 +9,7 @@ macOS or Ubuntu 24.04 LTS, `tmux`, `claude` (Claude Code), `git` 2.36 or later (
 `git worktree list -z`), `gh`, and `ruby` (it parses the YAML: the system ruby on macOS, which ships
 with it; Ubuntu's `ruby` package on Linux). Optional: a wrapper program that runs claude (see
 `sessions.claude.wrapper`). A C compiler is needed only for `test/e2e.sh`.
-<!-- every Linux requirement in this paragraph needs B to F (#377 to #381) -->
+<!-- every Linux requirement in this paragraph needs B to E (#377 to #380) -->
 
 `fabrikito` finds out which platform it is on from `uname -s`, with no setting to change it, and stops
 on any other platform before it reads a team file: `error: unsupported platform: <name> (fabrikito runs
@@ -17,7 +17,7 @@ on macOS and Linux)`.
 
 ### Linux
 
-Ubuntu 24.04 LTS is the only Linux that is tested. Install its packages: <!-- "tested": needs F #381 (the CI job) -->
+Ubuntu 24.04 LTS is the only Linux that is tested. Install its packages: <!-- "tested": the CI job (F #381) is on main but runs no case until #395 -->
 
 ```
 sudo apt install tmux git ruby
@@ -29,7 +29,7 @@ sudo apt install build-essential      # only to run test/e2e.sh
 and `gh` and Claude Code as their own instructions say. The versions tested are those of the 24.04
 archive: git 2.43.0, tmux 3.4, bash 5.2.21, ruby 3.2.3. Ubuntu 22.04 is not supported (its git, 2.34.1,
 is older than 2.36), nor is any other distribution or WSL 2.
-<!-- the tested versions: needs E #380 (host block) and F #381 (CI) -->
+<!-- the tested versions: needs E #380 (host block) and #395 (the CI job runs no case before it) -->
 
 What differs from macOS:
 
