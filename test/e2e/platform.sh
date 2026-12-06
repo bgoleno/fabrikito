@@ -168,6 +168,54 @@ mkdir -p "$PF/cw-none"
 out=$(cwd_pids "$PF/cw-none"); rc=$?
 [ $rc = 0 ] && [ -z "$out" ] && ok "cwd_pids prints nothing for a folder no process works in" || bad "cwd_pids of an unused folder (rc=$rc): '$out'"
 kill $pf_pid 2>/dev/null; wait $pf_pid 2>/dev/null
+# Non-ASCII characters (é and a bidi override). lsof prints a character it takes as printable in its
+# locale as it is, and any other as its bytes written \xNN, so one path can come out in both forms at
+# once; /proc gives the bytes. cwd_pids matches either form under both locales, and a process in a
+# folder with é in its name elsewhere neither stops an ASCII folder being matched nor is named for it.
+pf_e="$PF/caf"$'\xc3\xa9'"-"$'\xe2\x80\xae'"x"; pf_a="$PF/caf"$'\xc3\xa9'"-only"
+mkdir -p "$pf_e" "$pf_a" "$PF/cw2"
+(cd "$pf_e" && exec sleep 30) & pf_pid=$!
+(cd "$pf_a" && exec sleep 30) & pf_bp=$!
+(cd "$PF/cw2" && exec sleep 30) & pf_hp=$!
+sleep 0.3
+for pf_loc in C.UTF-8 C; do
+  out=$(LC_ALL=$pf_loc cwd_pids "$pf_e" 2>&1); rc=$?
+  case " $out " in *" $pf_pid "*) [ $rc = 0 ] && ok "cwd_pids under LC_ALL=$pf_loc names the process in a folder whose name has é and a bidi override" || bad "cwd_pids non-ASCII (LC_ALL=$pf_loc) rc=$rc" ;; *) bad "cwd_pids non-ASCII (LC_ALL=$pf_loc): '$out' (rc=$rc), not $pf_pid" ;; esac
+  out=$(LC_ALL=$pf_loc cwd_pids "$PF/cw2" 2>&1); rc=$?
+  [ $rc = 0 ] && [ "$out" = "$pf_hp" ] && ok "cwd_pids under LC_ALL=$pf_loc names only the process in an ASCII folder while another works in a folder with é in its name" || bad "cwd_pids ASCII beside non-ASCII (LC_ALL=$pf_loc): '$out' (rc=$rc), not $pf_hp alone"
+done
+# A path that cannot be matched in lsof's list as written (a backslash, a control character, a newline)
+# is refused with 3 on both platforms, printing nothing.
+for pf_n in 'back\slash' $'ctl\x01x' $'new\nline'; do
+  mkdir -p "$PF/rf/$pf_n"
+  out=$(cwd_pids "$PF/rf/$pf_n" 2>&1); rc=$?
+  [ $rc = 3 ] && [ -z "$out" ] && ok "cwd_pids refuses with 3, printing nothing, a path it cannot match ($(printf '%q' "$pf_n"))" || bad "cwd_pids $(printf '%q' "$pf_n"): rc=$rc, '$out'"
+done
+if [ "$FAB_OS" = macos ]; then
+  # lsof from /usr/sbin when PATH holds none (a script's PATH of /usr/bin:/bin).
+  out=$(PATH=/usr/bin:/bin; cwd_pids "$PF/cw2" 2>&1); rc=$?
+  [ $rc = 0 ] && [ "$out" = "$pf_hp" ] && ok "cwd_pids with no lsof on PATH takes /usr/sbin/lsof" || bad "cwd_pids with PATH=/usr/bin:/bin: '$out' (rc=$rc)"
+  # An lsof that answers with other text and exits 0 is no answer: lsof lists itself, so its own pid
+  # must be in the list.
+  out=$(PATH=$PF/liar:$PATH; cwd_pids "$PF/cw2" 2>&1); rc=$?
+  [ $rc = 2 ] && [ -z "$out" ] && ok "cwd_pids: an lsof that prints other text is no answer (2, nothing printed)" || bad "cwd_pids with a lying lsof: rc=$rc, '$out'"
+  # A time limit: an lsof that hangs is stopped at TEAM_LSOF_TIMEOUT seconds, and there is no answer.
+  mkdir -p "$PF/hang"; printf '#!/bin/sh\nexec sleep 3232\n' > "$PF/hang/lsof"; chmod +x "$PF/hang/lsof"
+  pf_t0=$SECONDS
+  out=$(PATH=$PF/hang:$PATH; TEAM_LSOF_TIMEOUT=2 cwd_pids "$PF/cw2" 2>&1); rc=$?
+  pf_dt=$((SECONDS - pf_t0))
+  [ $rc = 2 ] && [ -z "$out" ] && [ $pf_dt -le 6 ] && ! pgrep -f "sleep 3232" >/dev/null && ok "cwd_pids stops an lsof that hangs at TEAM_LSOF_TIMEOUT: no answer (2), and the lsof is gone" || { bad "cwd_pids with a hanging lsof: rc=$rc, ${pf_dt}s, '$out'"; pkill -f "sleep 3232"; }
+else
+  # Linux reads /proc: an lsof that fails, first on PATH, changes nothing.
+  mkdir -p "$PF/nolsof"; printf '#!/bin/sh\nexit 1\n' > "$PF/nolsof/lsof"; chmod +x "$PF/nolsof/lsof"
+  out=$(PATH=$PF/nolsof:$PATH; cwd_pids "$PF/cw2" 2>&1); rc=$?
+  [ $rc = 0 ] && [ "$out" = "$pf_hp" ] && ok "cwd_pids on Linux needs no lsof (/proc)" || bad "cwd_pids on Linux with a failing lsof: '$out' (rc=$rc)"
+  for pf_x in "cwd_pids with no lsof on PATH takes /usr/sbin/lsof" "cwd_pids: an lsof that prints other text is no answer (2, nothing printed)" "cwd_pids stops an lsof that hangs at TEAM_LSOF_TIMEOUT: no answer (2), and the lsof is gone"; do
+    pf_skip "$pf_x" "macOS only: Linux reads /proc, not lsof"
+  done
+fi
+if [ "$FAB_OS" = macos ]; then pf_skip "cwd_pids on Linux needs no lsof (/proc)" "Linux only: macOS has no /proc and reads lsof"; fi
+kill $pf_pid $pf_bp $pf_hp 2>/dev/null; wait $pf_pid $pf_bp $pf_hp 2>/dev/null
 
 # volume_mounted and the mount table.
 volume_mounted "$VOL" && ok "volume_mounted: the test volume is mounted" || bad "volume_mounted $VOL"
