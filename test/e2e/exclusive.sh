@@ -17,6 +17,10 @@ rx_bound() { perl -e 'alarm 60; exec @ARGV' "$@"; }
 # Runs a run_exclusive.rb with the user database's home replaced by the folder FAKE_HOME names, so its
 # default lock is under that folder and not the real one: ruby $rx/shim.rb <run_exclusive.rb> -- <command>.
 printf 'require "etc"\nmodule Etc; def self.getpwuid(*) Struct.new(:dir).new(ENV["FAKE_HOME"]) end; end\nload ARGV.shift\n' > $rx/shim.rb
+# rx_sup <home>: the folder that holds the default lock's folder under that home (#378, Platform.lock_dir):
+# <home>/Library/Application Support on macOS, <home>/.local/state on Linux. A stand-in home has it made
+# first, so that a default lock made there is the only thing in it.
+rx_sup() { dirname "$(ruby $SRC/lib/platform.rb lock-dir "$1")"; }
 # No start of the library in this area may reach the host's real lock, whatever helper or variable it
 # comes through (tl on #361: a helper that named its lock under the new variable only sent a library
 # from before the rename to its default, the real lock). So every ruby this area starts loads guard.rb
@@ -26,14 +30,15 @@ printf 'require "etc"\nmodule Etc; def self.getpwuid(*) Struct.new(:dir).new(ENV
 # empty when the area ends. Not covered: a library started in a tmux pane (the server's environment has
 # no RUBYOPT; those cases name their lock, and test/e2e.sh gives the server both names), and a library
 # that finds its default some other way than the user database.
-rx_gh=$rx/guard-home; mkdir -p "$rx_gh/Library/Application Support"
+rx_gh=$rx/guard-home; rx_ghs=$(rx_sup $rx_gh); mkdir -p "$rx_ghs"
 printf 'if File.basename($0) == "run_exclusive.rb"\n  require "etc"\n  module Etc; def self.getpwuid(*) Struct.new(:dir).new(ENV["RX_GUARD_HOME"]) end; end\nend\n' > $rx/guard.rb
 rx_rubyopt=${RUBYOPT-}; [ -n "${RUBYOPT+x}" ] && rx_rubyopt_set=1 || rx_rubyopt_set=0
 export RX_GUARD_HOME=$rx_gh RUBYOPT="-r$rx/guard.rb${RUBYOPT:+ $RUBYOPT}"
 # A holder (a script: run-exclusive runs a program) that records its start, then waits for a go file
 # before it records its end: hold <name> <marks> <go file>.
 printf '#!/bin/sh\necho "$1 start" >> "$2"\nuntil [ -e "$3" ]; do sleep 0.1; done\necho "$1 end" >> "$2"\n' > $rx/hold; chmod +x $rx/hold
-real="$(ruby -retc -e 'print Etc.getpwuid(Process.uid).dir')/Library/Application Support/fabrikito"; [ -e "$real" ] && real_was=1 || real_was=0
+real=$(ruby $SRC/lib/platform.rb lock-dir "$(ruby -retc -e 'print Etc.getpwuid(Process.uid).dir')"); [ -e "$real" ] && real_was=1 || real_was=0
+# The old folder is macOS's only (#378): no Linux host ever had a lock there.
 real_old="${real%/fabrikito}/software-factory"; [ -e "$real_old" ] && real_old_was=1 || real_old_was=0
 
 # Before any case: the lib under test must use the run's own lock (#273). The e2e clears the variables of
@@ -42,24 +47,24 @@ real_old="${real%/fabrikito}/software-factory"; [ -e "$real_old" ] && real_old_w
 # run it is part of, with every run on the host behind both. That happened with these tests on a lib from
 # before the rename. So the lib runs once here with a stand-in home: a miss lands in that folder, and the
 # run stops before a case can reach the real queue.
-rx_ph=$rx/probe-home; mkdir -p "$rx_ph/Library/Application Support"
+rx_ph=$rx/probe-home; rx_phs=$(rx_sup $rx_ph); mkdir -p "$rx_phs"
 HOME=$rx_ph FAKE_HOME=$rx_ph rx_bound ruby $rx/shim.rb $SRC/lib/run_exclusive.rb -- true >$rx/probe.out 2>&1; rc=$?
-if [ $rc = 0 ] && [ -e "$FABRIKITO_RUN_LOCK" ] && [ -z "$(ls -A "$rx_ph/Library/Application Support")" ]; then
+if [ $rc = 0 ] && [ -e "$FABRIKITO_RUN_LOCK" ] && [ -z "$(ls -A "$rx_phs")" ]; then
   ok "run-exclusive: the lib under test uses the run's own lock, so no case can reach the real one"
 else
-  echo "test/e2e/exclusive.sh: $SRC/lib/run_exclusive.rb did not use the run's own lock ($FABRIKITO_RUN_LOCK; rc=$rc, in the stand-in home: $(ls -A "$rx_ph/Library/Application Support" | tr '\n' ' ')). Its cases would wait on the host's real lock, so the run stops here." >&2
+  echo "test/e2e/exclusive.sh: $SRC/lib/run_exclusive.rb did not use the run's own lock ($FABRIKITO_RUN_LOCK; rc=$rc, in the stand-in home: $(ls -A "$rx_phs" | tr '\n' ' ')). Its cases would wait on the host's real lock, so the run stops here." >&2
   cat $rx/probe.out >&2
   exit 2
 fi
 # And the guard must hold for it: started with no lock named at all, as a helper gone wrong would start
 # it, its default lock is under the folder RX_GUARD_HOME names. This one start gets a folder of its own
 # for that, and for HOME too, so that a miss of the guard itself lands there and not in the real home.
-rx_gp=$rx/guard-probe; mkdir -p "$rx_gp/Library/Application Support"
+rx_gp=$rx/guard-probe; rx_gps=$(rx_sup $rx_gp); mkdir -p "$rx_gps"
 HOME=$rx_gp RX_GUARD_HOME=$rx_gp rx_bound env -u FABRIKITO_RUN_LOCK -u FACTORY_RUN_LOCK -u FABRIKITO_RUN_EXCLUSIVE_HELD -u FACTORY_RUN_EXCLUSIVE_HELD ruby $SRC/lib/run_exclusive.rb -- true >$rx/guard-probe.out 2>&1; rc=$?
-if [ $rc = 0 ] && [ -n "$(ls -A "$rx_gp/Library/Application Support")" ]; then
+if [ $rc = 0 ] && [ -n "$(ls -A "$rx_gps")" ]; then
   ok "run-exclusive: a start of the lib under test that names no lock uses a default under the area's guard folder, not the real one"
 else
-  echo "test/e2e/exclusive.sh: the guard does not hold for $SRC/lib/run_exclusive.rb (rc=$rc; under the guard folder: $(ls -A "$rx_gp/Library/Application Support" | tr '\n' ' ')). A case that lost its lock's name could reach the host's real lock, so the run stops here." >&2
+  echo "test/e2e/exclusive.sh: the guard does not hold for $SRC/lib/run_exclusive.rb (rc=$rc; under the guard folder: $(ls -A "$rx_gps" | tr '\n' ' ')). A case that lost its lock's name could reach the host's real lock, so the run stops here." >&2
   cat $rx/guard-probe.out >&2
   exit 2
 fi
@@ -272,7 +277,7 @@ out=$(FABRIKITO_RUN_LOCK=$rx/ld/lock $S run-exclusive -- sh -c 'echo SHOULD-NOT-
 out=$(cd $rx && FABRIKITO_RUN_LOCK=rel/lock $S run-exclusive -- sh -c 'echo SHOULD-NOT-RUN' 2>&1); rc=$?
 [ $rc = 64 ] && echo "$out" | grep -q 'must be an absolute path' && ! echo "$out" | grep -q SHOULD-NOT-RUN && [ ! -e $rx/rel ] \
   && ok "run-exclusive refuses a relative FABRIKITO_RUN_LOCK: it would name a different lock in each folder" || { bad "run-exclusive with a relative lock (rc=$rc)"; echo "$out" | tail -2; }
-[ "$(stat -f %Lp $(dirname $FABRIKITO_RUN_LOCK))" = 700 ] && ok "run-exclusive makes the lock's folder owner-only (700)" || bad "run-exclusive lock folder mode ($(stat -f %Lp $(dirname $FABRIKITO_RUN_LOCK)))"
+[ "$(fs_mode $(dirname $FABRIKITO_RUN_LOCK))" = 700 ] && ok "run-exclusive makes the lock's folder owner-only (700)" || bad "run-exclusive lock folder mode ($(fs_mode $(dirname $FABRIKITO_RUN_LOCK)))"
 # Waiting runs get the lock in the order they arrived (#283). D holds it; W1..W4 start one after the other,
 # each only once the one before it is waiting (a run's place is taken before it says it waits), and they
 # must run in that order. Checked from the marks the commands record, never from timing.
@@ -336,7 +341,9 @@ kill -CONT $rpid; rx_wait $pW1; s1=$?
 [ $s2 = 0 ] && [ "$m2" = "W2 " ] && [ $s1 = 0 ] && [ "$(tr '\n' ' ' < $rx/st.marks)" = "W2 W1 " ] && [ ! -e $qd ] \
   && ok "run-exclusive: a stopped waiter at the front does not hold up the runs behind it, and runs after it is continued" || { bad "run-exclusive: stopped waiter (W2 rc=$s2 marks then: $m2, W1 rc=$s1, marks now: $(tr '\n' ' ' < $rx/st.marks))"; cat $rx/st-W1.err $rx/st-W2.err; ls -A $qd 2>&1; }
 # A ticket whose run is gone, and things that are not tickets, never hold a run up; only names are removed.
-mkdir -p $qd; : > $qd/00000000000000000001-1; ln -s $rx/ord.marks $qd/00000000000000000002-2; mkdir $qd/00000000000000000003-3; : > $qd/.tmp-99; touch -t 202001010000 $qd/.tmp-99 # a .tmp younger than 5s may be a run about to lock it
+# The queue is made owner-only, as the library makes it: under a umask of 0002 (Ubuntu's login default) a
+# plain mkdir leaves it group-writable, the run refuses it, and the cases after this one meet that queue (#378).
+mkdir -m 700 $qd; : > $qd/00000000000000000001-1; ln -s $rx/ord.marks $qd/00000000000000000002-2; mkdir $qd/00000000000000000003-3; : > $qd/.tmp-99; touch -t 202001010000 $qd/.tmp-99 # a .tmp younger than 5s may be a run about to lock it
 before=$(cat $rx/ord.marks | wc -l)
 out=$(rx_bound $S run-exclusive -- sh -c 'echo ran' 2>&1); rc=$?
 [ $rc = 0 ] && [ "$out" = ran ] && [ ! -e $qd/00000000000000000001-1 ] && [ ! -e $qd/.tmp-99 ] && [ ! -L $qd/00000000000000000002-2 ] && [ -d $qd/00000000000000000003-3 ] && [ "$(cat $rx/ord.marks | wc -l)" = "$before" ] \
@@ -365,13 +372,58 @@ grep -q "waiting for the lock ($rx/ol/lock)" $rx/ol-new.err && [ ! -e $rx/ol-oth
 out=$(cd $rx && env -u FABRIKITO_RUN_LOCK FACTORY_RUN_LOCK=rel/lock $S run-exclusive -- true 2>&1); rc=$?
 [ $rc = 64 ] && echo "$out" | grep -qF "FACTORY_RUN_LOCK must be an absolute path" \
   && ok "run-exclusive: a refusal of a relative old variable names the variable that was set" || { bad "run-exclusive: relative old variable (rc=$rc)"; echo "$out"; }
-out=$(FABRIKITO_RUN_LOCK=$rx/ol/lock rx_bound $S run-exclusive -- sh -c 'FABRIKITO_RUN_EXCLUSIVE_HELD= FACTORY_RUN_EXCLUSIVE_HELD=$FABRIKITO_RUN_EXCLUSIVE_HELD '"$S"' run-exclusive -- echo inner' 2>&1); rc=$?
+# The value is read into h first (#378): POSIX leaves the order of a command's prefix assignments open, and
+# dash (Ubuntu's sh) empties the new variable before it expands the old one's value, so the inner run saw no parent.
+out=$(FABRIKITO_RUN_LOCK=$rx/ol/lock rx_bound $S run-exclusive -- sh -c 'h=$FABRIKITO_RUN_EXCLUSIVE_HELD; FABRIKITO_RUN_EXCLUSIVE_HELD= FACTORY_RUN_EXCLUSIVE_HELD=$h '"$S"' run-exclusive -- echo inner' 2>&1); rc=$?
 [ $rc = 0 ] && [ "$out" = inner ] && ok "run-exclusive: the old FACTORY_RUN_EXCLUSIVE_HELD of the parent run lets a run inside it start" || { bad "run-exclusive: old held variable (rc=$rc)"; echo "$out" | tail -2; }
+
+# The default lock on each platform (#378): Platform.lock_dir under the home folder of the user database
+# (the shim's stand-in), never $HOME, which names another folder here. A home that has none of the folders
+# on the way to it (a new Linux user has no .local) gets them made owner-only, and the run goes on. The
+# old place (software-factory/) is macOS's only: no Linux host ever had a lock there. Under a umask of
+# 0002, a login's default on Ubuntu, the run still makes its folder and its queue owner-only and accepts
+# them, and still refuses a queue that is open to its group.
+echo "--- run-exclusive: the default lock on this platform (#378)"
+fe=$rx/fe; mkdir -p $fe/home $fe/env-home
+fe_ld=$(ruby $SRC/lib/platform.rb lock-dir $fe/home); fe_lock=$fe_ld/run-exclusive.lock
+[ "$FAB_OS" = macos ] && fe_old="${fe_ld%/fabrikito}/software-factory/run-exclusive.lock" || fe_old=$fe_lock
+rx_fe() { (umask 0002; HOME=$fe/env-home FAKE_HOME=$fe/home exec env -u FABRIKITO_RUN_LOCK -u FACTORY_RUN_LOCK -u FABRIKITO_RUN_EXCLUSIVE_HELD -u FACTORY_RUN_EXCLUSIVE_HELD ruby $rx/shim.rb $SRC/lib/run_exclusive.rb -- "$@"); }
+out=$(rx_fe sh -c 'echo "$FABRIKITO_RUN_EXCLUSIVE_HELD"; echo "$FACTORY_RUN_EXCLUSIVE_HELD"' 2>&1); rc=$?
+pid=$(echo "$out" | sed -n 1p); pid=${pid##*:}
+fe_modes=; fe_open=0; d=$fe_ld; while [ "$d" != $fe/home ] && [ "$d" != / ]; do fm=$(fs_mode "$d"); fe_modes="$fe_modes ${d#$fe/home/}:$fm"; [ "$fm" = 700 ] || fe_open=1; d=$(dirname "$d"); done
+[ $rc = 0 ] && [ "$(echo "$out" | sed -n 1p)" = "$fe_lock:$pid" ] && [ "$(echo "$out" | sed -n 2p)" = "$fe_old:$pid" ] && [ $fe_open = 0 ] && [ -z "$(ls -A $fe/env-home)" ] \
+  && ok "run-exclusive: on the default lock, under a home with none of its folders, the run makes them owner-only and runs its command (lock $fe_lock, old name $fe_old)" \
+  || { bad "run-exclusive: the default lock under a bare home (rc=$rc modes:$fe_modes)"; echo "$out" | tail -3; ls -A $fe/env-home; }
+[ "$FAB_OS" = macos ] || [ ! -e "$(dirname "$fe_ld")/software-factory" ] \
+  && ok "run-exclusive: the old folder (software-factory/) is made on macOS only" || bad "run-exclusive: the old folder was made on $FAB_OS"
+# Two runs on that default lock exclude each other, in the order they came, and the waiting one's queue is owner-only.
+m=$rx/fe.marks; rm -f "$rx/go" "$m"
+rx_fe $rx/hold H $m $rx/go 2>/dev/null &
+ph=$!
+rx_until "grep -q 'H start' $m 2>/dev/null"
+rx_fe $rx/hold W $m $rx/go 2>$rx/fe-w.err &
+pw=$!
+rx_until "grep -qF 'waiting for the lock ($fe_lock)' $rx/fe-w.err"; waiting=$?
+qmode=$(fs_mode "$fe_lock.queue")
+touch $rx/go; rx_wait $ph; rh=$?; rx_wait $pw; rw=$?
+[ $waiting = 0 ] && [ "$qmode" = 700 ] && [ $rh = 0 ] && [ $rw = 0 ] && [ "$(tr '\n' ' ' < $m)" = "H start H end W start W end " ] && [ ! -e "$fe_lock.queue" ] \
+  && ok "run-exclusive: two runs on the default lock exclude each other under a umask of 0002, with the queue owner-only" || { bad "run-exclusive: two runs on the default lock (waiting=$waiting queue mode=$qmode rc $rh $rw marks: $(tr '\n' ' ' < $m 2>/dev/null))"; cat $rx/fe-w.err; }
+# A queue open to its group is still refused, under that umask as under any other. Made with an explicit
+# mode, which the umask does not narrow.
+mkdir -p $rx/gw && mkdir -m 770 $rx/gw/lock.queue
+out=$(umask 0002; FABRIKITO_RUN_LOCK=$rx/gw/lock rx_bound $S run-exclusive -- sh -c 'echo SHOULD-NOT-RUN' 2>&1); rc=$?
+[ "$(fs_mode $rx/gw/lock.queue)" = 770 ] && [ $rc = 1 ] && echo "$out" | grep -qF "$rx/gw/lock.queue is owned by another user or open to others" && ! echo "$out" | grep -q SHOULD-NOT-RUN \
+  && ok "run-exclusive: under a umask of 0002, a queue open to its group is refused and nothing runs" || { bad "run-exclusive: a group-writable queue (rc=$rc mode $(fs_mode $rx/gw/lock.queue))"; echo "$out" | tail -2; }
+# Only the default lock gets its folders made: a lock named by the variable whose folder's parent is
+# missing is refused as before, since a typo there would otherwise make a lock nobody else finds.
+out=$(FABRIKITO_RUN_LOCK=$rx/np/a/lock rx_bound $S run-exclusive -- sh -c 'echo SHOULD-NOT-RUN' 2>&1); rc=$?
+[ $rc = 1 ] && echo "$out" | grep -qF "cannot make $rx/np/a" && ! echo "$out" | grep -q SHOULD-NOT-RUN && [ ! -e $rx/np ] \
+  && ok "run-exclusive: a named lock whose folder's parent is missing is refused, and nothing is made" || { bad "run-exclusive: a named lock under a missing folder (rc=$rc)"; echo "$out" | tail -2; }
 
 # On the default lock the lock is also taken at the old place. The e2e must not touch the real folders, so
 # run_exclusive.rb runs here with the user database's home replaced by a folder of its own.
-fh=$rx/fh; legacy="$fh/Library/Application Support/software-factory/run-exclusive.lock"; newlock="$fh/Library/Application Support/fabrikito/run-exclusive.lock"
-mkdir -p "$fh/Library/Application Support"
+fh=$rx/fh; fh_sup=$(rx_sup $fh); legacy="$fh_sup/software-factory/run-exclusive.lock"; newlock="$fh_sup/fabrikito/run-exclusive.lock"
+mkdir -p "$fh_sup"
 rx_def() { env -u FABRIKITO_RUN_LOCK -u FACTORY_RUN_LOCK -u FABRIKITO_RUN_EXCLUSIVE_HELD -u FACTORY_RUN_EXCLUSIVE_HELD FAKE_HOME=$fh ruby $rx/shim.rb $SRC/lib/run_exclusive.rb -- "$@"; }
 # What a checkout from before the rename does: flock the old file, write the old holder record, hold; and a probe.
 cat > $rx/oldhold.rb <<'R'
@@ -385,12 +437,16 @@ File.open(marks, "a") { |m| m.puts "old end" }
 File.unlink(lock + ".holder")
 R
 printf 'f = File.open(ARGV[0], File::RDWR | File::CREAT, 0o600)\nputs(f.flock(File::LOCK_EX | File::LOCK_NB) ? "free" : "busy")\n' > $rx/oldtry.rb
+# The old default lock is macOS's only (#378): on Linux these cases are skipped, each counted. The block is
+# not indented, so that the cases read as they did before.
+rx_mac='macOS only: the old default lock, which no Linux host ever had (#378)'
+if [ "$FAB_OS" = macos ]; then
 out=$(rx_def sh -c 'echo "$FABRIKITO_RUN_EXCLUSIVE_HELD"; echo "$FACTORY_RUN_EXCLUSIVE_HELD"; cat "$1.holder"; echo; cat "$2.holder"; echo; ruby "$3" "$2"' x "$newlock" "$legacy" $rx/oldtry.rb 2>&1); rc=$?
 nh=$(echo "$out" | sed -n 1p); oh=$(echo "$out" | sed -n 2p); pid=${nh##*:}
 [ $rc = 0 ] && [ "$nh" = "$newlock:$pid" ] && [ "$oh" = "$legacy:$pid" ] && [ "$(echo "$out" | sed -n 3p | grep -c "\"pid\":$pid")" = 1 ] && [ "$(echo "$out" | sed -n 4p | grep -c "\"pid\":$pid")" = 1 ] && [ "$(echo "$out" | sed -n 5p)" = busy ] \
   && ok "run-exclusive: on the default lock a run holds the new file and the old one, with a holder record and a variable at each name" || { bad "run-exclusive: default lock at both names (rc=$rc)"; echo "$out"; }
-[ -d "$fh/Library/Application Support/fabrikito" ] && [ ! -e "$newlock.holder" ] && [ ! -e "$legacy.holder" ] && [ "$(stat -f %Lp "$(dirname "$legacy")")" = 700 ] && [ "$(ruby $rx/oldtry.rb "$legacy")" = free ] \
-  && ok "run-exclusive: both holder records are gone and the old lock is free again after the run, in a folder that is owner-only" || { bad "run-exclusive: after a run on the default lock"; ls -A "$fh/Library/Application Support/"*; }
+[ -d "$fh_sup/fabrikito" ] && [ ! -e "$newlock.holder" ] && [ ! -e "$legacy.holder" ] && [ "$(fs_mode "$(dirname "$legacy")")" = 700 ] && [ "$(ruby $rx/oldtry.rb "$legacy")" = free ] \
+  && ok "run-exclusive: both holder records are gone and the old lock is free again after the run, in a folder that is owner-only" || { bad "run-exclusive: after a run on the default lock"; ls -A "$fh_sup/"*; }
 # A run of the old version holds; a run of this one waits for it, and goes once it has ended.
 m=$rx/leg.marks; rm -f "$rx/go" "$m"
 ruby $rx/oldhold.rb "$legacy" $m $rx/go 2>/dev/null &
@@ -420,6 +476,13 @@ rx_until "grep -q 'old start' $m 2>/dev/null"
 out=$(FACTORY_RUN_EXCLUSIVE_HELD="$legacy:$oh" FAKE_HOME=$fh rx_bound env -u FABRIKITO_RUN_LOCK -u FACTORY_RUN_LOCK -u FABRIKITO_RUN_EXCLUSIVE_HELD ruby $rx/shim.rb $SRC/lib/run_exclusive.rb -- echo inner 2>&1); rc=$?
 touch $rx/go; rx_wait $oh
 [ $rc = 0 ] && [ "$out" = inner ] && ok "run-exclusive: a run inside a run of the old version, which holds the old lock, starts without waiting for its parent" || { bad "run-exclusive: nested in an old-name run (rc=$rc)"; echo "$out" | tail -2; }
+else
+  skip "run-exclusive: on the default lock a run holds the new file and the old one, with a holder record and a variable at each name" "$rx_mac"
+  skip "run-exclusive: both holder records are gone and the old lock is free again after the run, in a folder that is owner-only" "$rx_mac"
+  skip "run-exclusive: a run holding the old-name lock keeps a run of this version waiting until it ends" "$rx_mac"
+  skip "run-exclusive: while a run of this version holds, the old-name lock is busy, and free when it ends" "$rx_mac"
+  skip "run-exclusive: a run inside a run of the old version, which holds the old lock, starts without waiting for its parent" "$rx_mac"
+fi
 # The old lock has a queue of its own (#283), and a run of this version takes a place in it once it holds
 # the new lock, so it passes no run of an older checkout and none passes it (tl on #273). An older
 # checkout's run is stood in for by this version's code with the old file named as its lock: the same
@@ -434,10 +497,11 @@ rx_old() { env -u FABRIKITO_RUN_EXCLUSIVE_HELD -u FACTORY_RUN_EXCLUSIVE_HELD FAB
 # names a guard folder of its own.)
 rx_old true 2>$rx/helper-old.err; rc_o=$?; rx_def true 2>$rx/helper-def.err; rc_d=$?
 rx_lint=$(grep -n -E -e '(-u |unset [^;|&]*)FACTORY_RUN[_]LOCK' -e 'FACTORY_RUN[_]LOCK=( |$)' "$E2E_DIR/exclusive.sh" | grep -v -F -e 'shim.rb' -e 'RX_GUARD_HOME=$rx_gp ' | grep -v -E '^[0-9]+:#')
-[ $rc_o = 0 ] && [ $rc_d = 0 ] && [ -z "$rx_lint" ] && [ -z "$(ls -A "$rx_gh/Library/Application Support")" ] \
+[ $rc_o = 0 ] && [ $rc_d = 0 ] && [ -z "$rx_lint" ] && [ -z "$(ls -A "$rx_ghs")" ] \
   && ok "run-exclusive: each helper of the old-names cases starts the library on a lock in its case's own folder, and no line takes the old lock variable away without the stand-in home" \
-  || { bad "run-exclusive: a helper or a line of test/e2e/exclusive.sh can send an older library to its default lock (rc $rc_o $rc_d; under the guard folder: $(ls -A "$rx_gh/Library/Application Support" | tr '\n' ' '))"; echo "$rx_lint"; cat $rx/helper-old.err $rx/helper-def.err; }
+  || { bad "run-exclusive: a helper or a line of test/e2e/exclusive.sh can send an older library to its default lock (rc $rc_o $rc_d; under the guard folder: $(ls -A "$rx_ghs" | tr '\n' ' '))"; echo "$rx_lint"; cat $rx/helper-old.err $rx/helper-def.err; }
 rx_tickets() { ls "$1.queue" 2>/dev/null | grep -c -E '^[0-9]{20}-[0-9]+$'; }
+if [ "$FAB_OS" = macos ]; then # the old lock's own queue: macOS only, as above (#378)
 # An older run that was already waiting when this version's run came goes first.
 m=$rx/leg4.marks; rm -f "$rx/go" "$m"
 rx_old $rx/hold H $m $rx/go 2>/dev/null &
@@ -532,11 +596,22 @@ out=$(FAKE_HOME=$fh rx_bound env -u FABRIKITO_RUN_LOCK -u FACTORY_RUN_LOCK -u FA
 [ $rc = 0 ] && [ "$out" = inner ] && ok "run-exclusive: a run with only the old names, started inside a run of this version on the default lock, starts without waiting for its parent" || { bad "run-exclusive: an old-name run nested in this version's run (rc=$rc)"; echo "$out" | tail -2; }
 # The same when the user database gives the home folder with a "." inside: the outer run names the old
 # lock by its normal path, as an older library names its own, so the two still agree on which lock it is.
-fh2=$rx/fh2; mkdir -p "$fh2/Library/Application Support"
+fh2=$rx/fh2; fh2_sup=$(rx_sup $fh2); mkdir -p "$fh2_sup"
 out=$(FAKE_HOME=$rx/./fh2 rx_bound env -u FABRIKITO_RUN_LOCK -u FACTORY_RUN_LOCK -u FABRIKITO_RUN_EXCLUSIVE_HELD -u FACTORY_RUN_EXCLUSIVE_HELD ruby $rx/shim.rb $SRC/lib/run_exclusive.rb -- \
-  sh -c 'echo "$FACTORY_RUN_EXCLUSIVE_HELD"; env -u FABRIKITO_RUN_LOCK -u FABRIKITO_RUN_EXCLUSIVE_HELD FACTORY_RUN_LOCK="$1" ruby "$2" -- echo inner' x "$fh2/Library/Application Support/software-factory/run-exclusive.lock" $SRC/lib/run_exclusive.rb 2>&1); rc=$?
-[ $rc = 0 ] && [ "$(echo "$out" | sed -n 2p)" = inner ] && echo "$out" | sed -n 1p | grep -qF "$fh2/Library/Application Support/software-factory/run-exclusive.lock:" \
+  sh -c 'echo "$FACTORY_RUN_EXCLUSIVE_HELD"; env -u FABRIKITO_RUN_LOCK -u FABRIKITO_RUN_EXCLUSIVE_HELD FACTORY_RUN_LOCK="$1" ruby "$2" -- echo inner' x "$fh2_sup/software-factory/run-exclusive.lock" $SRC/lib/run_exclusive.rb 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(echo "$out" | sed -n 2p)" = inner ] && echo "$out" | sed -n 1p | grep -qF "$fh2_sup/software-factory/run-exclusive.lock:" \
   && ok "run-exclusive: the old lock is named by its normal path, so an old-name run nested in this version's run finds its parent when the home folder's path is not normal" || { bad "run-exclusive: the old lock's path is not normalised (rc=$rc)"; echo "$out" | tail -3; }
+else
+  skip "run-exclusive: a run of this version takes a place in the old lock's queue, behind an older run that was already waiting" "$rx_mac"
+  skip "run-exclusive: both queues are empty and removed once those runs have ended" "$rx_mac"
+  skip "run-exclusive: an older run that comes after this version's run has its place in the old queue waits behind it" "$rx_mac"
+  skip "run-exclusive: a second run of this version waits for the new lock with no place in the old queue yet" "$rx_mac"
+  skip "run-exclusive: while a run of this version waits in the old queue, a second one waits for the new lock and has no place in the old queue" "$rx_mac"
+  skip "run-exclusive: a run waiting for the new lock is told who holds it, also while that holder still waits for the old lock" "$rx_mac"
+  skip "run-exclusive: TERM to a run waiting in the old queue ends it with 143 and leaves no ticket, no record and a free new lock; the older run and a later run are unaffected" "$rx_mac"
+  skip "run-exclusive: a run with only the old names, started inside a run of this version on the default lock, starts without waiting for its parent" "$rx_mac"
+  skip "run-exclusive: the old lock is named by its normal path, so an old-name run nested in this version's run finds its parent when the home folder's path is not normal" "$rx_mac"
+fi
 
 # test/e2e.sh takes the lock itself (#309): it starts itself again under run-exclusive, whoever started it.
 # The file runs as it is, from a scratch tree where every area is a stub and the first one is a fixture (as
@@ -697,7 +772,7 @@ el_ran && ok "test/e2e.sh goes on when git cannot describe the tree after the wa
 # The guard folder is empty: no start of the library in this area fell back to a default lock outside
 # its case's own stand-in home. Then the area's RUBYOPT goes, so the areas after this one start ruby as
 # before.
-[ -z "$(ls -A "$rx_gh/Library/Application Support")" ] \
-  && ok "run-exclusive: no start of the library in this area fell back to a default lock outside its case's own folder" || { bad "run-exclusive: a start of the library fell back to a default lock, here under the guard folder and on the host's real lock without the guard"; ls -A "$rx_gh/Library/Application Support/"*; }
+[ -z "$(ls -A "$rx_ghs")" ] \
+  && ok "run-exclusive: no start of the library in this area fell back to a default lock outside its case's own folder" || { bad "run-exclusive: a start of the library fell back to a default lock, here under the guard folder and on the host's real lock without the guard"; ls -A "$rx_ghs/"*; }
 if [ $rx_rubyopt_set = 1 ]; then export RUBYOPT=$rx_rubyopt; else unset RUBYOPT; fi; unset RX_GUARD_HOME
 e2e_end=exclusive # the last line: test/e2e.sh checks that the file ran to here
