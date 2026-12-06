@@ -13,7 +13,8 @@
 # the run stops when a step of the setup fails or the repository it made is not inside its scratch folder.
 # Once that folder is made, the run's git commands read a git config of the run's own and none of the
 # host's (#395): a host with no git identity, or one whose global config would make a commit fail, gives
-# the same result as any other.
+# the same result as any other. This test's own git commands (its scratch repository) read a config of its
+# own as well, so the host's config cannot stop the test itself either.
 #
 # It runs the file under test as it is, from a scratch tree where every area is a stub, as
 # test/e2e-exit-trap.sh does, and it is safe on any machine, on the old code too:
@@ -285,8 +286,17 @@ else check "the test could make a folder and a link with a space to it, to start
 xn_rm
 
 echo "--- git variables of the caller: none reaches a git command of the run"
-git init -q "$X/victim" && git -C "$X/victim" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m "the victim's own commit" || { echo "cannot make the scratch repository" >&2; rm -rf "$X"; exit 2; }
-snap() { git -C "$X/victim" rev-parse HEAD; git -C "$X/victim" for-each-ref; cat "$X/victim/.git/config" "$X/victim/.git/HEAD"; git -C "$X/victim" worktree list; git -C "$X/victim" status --porcelain; }
+# This test's own git commands read a git config of its own too, as the run's do (#395): a file in its
+# scratch folder, with an identity, and no system config. So a host config that would make a commit fail
+# does not stop the test before its cases. The scratch repository is made under a home whose config signs
+# every commit with a signer that fails, so a git command here that reads the host's config fails the test.
+printf '[user]\n\tname = fabrikito e2e-entry\n\temail = e2e-entry@example.invalid\n' > "$X/own.gitconfig" || exit 2
+xn_git() { GIT_CONFIG_GLOBAL="$X/own.gitconfig" GIT_CONFIG_NOSYSTEM=1 git "$@"; }
+mkdir -p "$X/home-own/.config/git" && printf '[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n' > "$X/home-own/.gitconfig" && cp "$X/home-own/.gitconfig" "$X/home-own/.config/git/config" || exit 2
+HOME=$X/home-own XDG_CONFIG_HOME=$X/home-own/.config xn_git init -q "$X/victim" && HOME=$X/home-own XDG_CONFIG_HOME=$X/home-own/.config xn_git -C "$X/victim" commit -q --allow-empty -m "the victim's own commit"
+check "the test's own scratch repository is made and committed under its own git config, whatever the host's (a home whose config signs every commit with a signer that fails)" $?
+[ -n "$(xn_git -C "$X/victim" rev-parse -q --verify HEAD 2>/dev/null)" ] || { echo "cannot make the scratch repository: the cases about the caller's git variables need it" >&2; echo "e2e-entry: $n checks, $f failed"; exit 1; }
+snap() { xn_git -C "$X/victim" rev-parse HEAD; xn_git -C "$X/victim" for-each-ref; cat "$X/victim/.git/config" "$X/victim/.git/HEAD"; xn_git -C "$X/victim" worktree list; xn_git -C "$X/victim" status --porcelain; }
 s0=$(snap)
 # GIT_CONFIG_GLOBAL and GIT_CONFIG_NOSYSTEM among them (#395): the run sets its own, and never takes the caller's.
 printf '[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n' > "$X/victim.gitconfig" || exit 2
