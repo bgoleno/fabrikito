@@ -116,6 +116,16 @@ T_TOP=${T%/l}
 # because that is what git compares. It also goes into the check of the first repository's git folder below.
 e2e_top_real=$(cd -P -- "$T_TOP" && pwd -P) && [ -n "$e2e_top_real" ] || { echo "cannot tell the real path of the scratch folder $T_TOP" >&2; rm -rf "$T_TOP"; exit 2; }
 export GIT_CEILING_DIRECTORIES=$e2e_top_real
+# From here on git also reads a config of the run's own and none of the host's (#395): the file below as
+# its global config, and no system config. Its identity is fixed, so the run commits on a host or runner
+# with no git identity, and no global or system setting (a signing rule, a hook path, a default branch)
+# changes what the cases see. Both variables are set here, after the loop above that clears every GIT_*
+# name the run inherited, and never taken from the caller: test/e2e-entry.sh accepts them on a git call
+# only as this pair. The lock step's reads of $SRC, above, still run under the host's config: that is the
+# user's own checkout, which may need it (safe.directory on a volume with other owners).
+printf '[user]\n\tname = fabrikito e2e\n\temail = e2e@example.invalid\n' > "$T_TOP/gitconfig" \
+  || { echo "cannot write the run's git config in $T_TOP" >&2; rm -rf "$T_TOP"; exit 2; }
+export GIT_CONFIG_GLOBAL=$e2e_top_real/gitconfig GIT_CONFIG_NOSYSTEM=1
 # $T/tmux is the folder TMUX_TMPDIR names below. A run that could not make it would export a name for
 # nothing, the state in which tmux takes /tmp (#307), so it stops here, before its first tmux call.
 mkdir -p "$T/bin" "$T/tmux" "$T/local" || { echo "cannot make $T/bin, $T/tmux and $T/local" >&2; rm -rf "$T_TOP"; exit 2; }
@@ -256,6 +266,8 @@ case $e2e_git/ in "$e2e_top_real"/*) ;;
 esac
 git -C "$T/repo" commit -q --allow-empty -m init && git -C "$T/repo" branch -M main && git -C "$T/repo" push -q origin main \
   || { echo "the first commit in $T/repo, its branch or its push failed: the run stops here" >&2; exit 2; }
+e2e_who=$(git -C "$T/repo" log -1 --format='%an <%ae>' 2>/dev/null)
+[ "$e2e_who" = "fabrikito e2e <e2e@example.invalid>" ] && ok "the run's first commit is by the run's own git identity, not the host's" || bad "the run's first commit is by '$e2e_who', not the run's own git identity"
 # Git-ignored files a new worktree needs (#10): repo.copy brings them over from the main checkout,
 # then repo.bootstrap (a stand-in that logs where it ran and whether the copy came first) runs there.
 mkdir -p "$T/repo/conf" && echo "SECRET=1" > "$T/repo/.env.local" && echo '{"dev":true}' > "$T/repo/conf/dev.json" && printf '.env.local\nconf/\n' >> "$T/repo/.git/info/exclude"

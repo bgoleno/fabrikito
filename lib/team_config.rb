@@ -23,6 +23,7 @@
 # default would put worktrees on the wrong disk.
 require 'yaml'
 require 'json'
+require_relative 'platform'
 
 def die(msg)
   warn "team config error: #{msg}"
@@ -452,7 +453,7 @@ class TeamConfig
   # own_work_overlap is not used here: it refuses "sits inside the worktree folder".
   # validate runs this once every role's tmpdir has passed validate_tmpdir. Paths compare as for
   # `state:` and other_teams (path_overlap?: real paths as far as they exist, so an unmounted volume
-  # is compared as written and stops nothing here).
+  # is compared as written and stops nothing here). All of these are refusals, so they fold, erring toward refusing.
   def validate_tmpdir_overlap
     with = roles.keys.select { |id| role(id).key?('tmpdir') }
     with.each_with_index do |id, i|
@@ -724,7 +725,8 @@ class TeamConfig
     return nil unless ENV.key?('TEAM_STATE_DIR')
 
     own = own_state_dir
-    return nil if fold_path(own) == fold_path(state_dir)
+    # One folder as the disk says (same_on_disk?), not by folded spelling (sec on #388).
+    return nil if same_on_disk?(own, state_dir)
 
     team_state?(own) ? own : nil
   end
@@ -817,15 +819,109 @@ class TeamConfig
   # Neither may be, hold or sit inside this team's own state folder (real paths), nor this team's own
   # work: an Edit deny there would stop the seats working. A listed folder that does not exist yet
   # passes the state-folder test below, so this one must also catch a future worktree (qa on #200).
-  # macOS disks are normally case-insensitive and normalization-insensitive, and File.realpath keeps
-  # the path as typed, so paths compare in NFC lower case there (tl and sec on #200); erring this way
-  # refuses more.
+  # macOS disks are normally case-insensitive and normalization-insensitive, as an exFAT or vfat drive is
+  # on Linux, and File.realpath keeps the path as typed, so paths compare in NFC lower case (tl and sec on
+  # #200), on both platforms (Platform.fold, #378). This serves the refusals (a listed folder, state:),
+  # where erring this way refuses more. It must not serve a decision to skip a found folder, where an
+  # overlap means no denies: that asks the disk (disk_overlap?, sec and tl on #388).
   def path_overlap?(a, b)
-    fold = RUBY_PLATFORM.include?('darwin') ? ->(x) { x.unicode_normalize(:nfc).downcase } : ->(x) { x }
+    fold = ->(x) { Platform.fold(x) }
     x = fold.call(real_path(a))
     y = fold.call(real_path(b))
-    within = ->(i, o) { i == o || i.start_with?(o.end_with?('/') ? o : "#{o}/") }
-    within.call(x, y) || within.call(y, x)
+    folded_within?(x, y) || folded_within?(y, x)
+  end
+
+  # Whether folded path i is o or inside it.
+  def folded_within?(i, o)
+    i == o || i.start_with?(o.end_with?('/') ? o : "#{o}/")
+  end
+
+  # Whether real path inner is outer or inside it on the disk (tl and qa on #388): the folded paths say
+  # so, and the folder on inner's path that folds to outer is outer itself, spelt the same or, both
+  # existing, the same folder (File.identical?: device and inode). On a case-insensitive disk (macOS, an
+  # exFAT drive) two spellings that fold the same are one folder; on a case-sensitive one they are two.
+  # Parts that do not exist yet compare the way the disk will compare them once they are made: below the
+  # deepest existing folder k of outer, which inner's path must reach too (spelt the same, or the same
+  # folder), they compare folded where a lookup in k is case-insensitive (case_insensitive_at?), and by
+  # spelling otherwise. So on macOS a <checkout>/.State/x with no .state yet is inside <checkout>/.state,
+  # as on main, and on a case-sensitive disk it is not. A wrong "case-sensitive" answer means spelling,
+  # which errs toward refusing, denies or warnings at every caller; a wrong "case-insensitive" one would
+  # need the disk to look up the swapped name as the same directory, which a case-sensitive disk does
+  # not. Tagged UTF-8 as fold tags them, so paths read under different locales compare.
+  def inside_on_disk?(inner, outer)
+    fold = ->(x) { Platform.fold(x) }
+    i = inner.dup.force_encoding(Encoding::UTF_8)
+    o = outer.dup.force_encoding(Encoding::UTF_8)
+    fo = fold.call(o)
+    return false unless folded_within?(fold.call(i), fo)
+
+    i = File.dirname(i) until fold.call(i) == fo || i == File.dirname(i)
+    return false unless fold.call(i) == fo
+    return true if i == o || File.identical?(i, o)
+
+    # i and o fold the same, so they have as many parts and are walked up together.
+    k = o
+    ik = i
+    ri = []
+    ro = []
+    until File.exist?(k) || k == File.dirname(k)
+      ri.unshift(File.basename(ik))
+      ro.unshift(File.basename(k))
+      k = File.dirname(k)
+      ik = File.dirname(ik)
+    end
+    return false unless ik == k || File.identical?(ik, k)
+    # Outer's part below k is missing: if inner's is there, the disk has already told the two names apart.
+    # Folding them anyway could call an existing folder the same as a missing one where Platform.fold and
+    # the disk's folding disagree on a letter (sec on #388).
+    return false if ri.any? && (File.lstat(File.join(ik, ri.first)) rescue nil)
+    return ri == ro unless case_insensitive_at?(k)
+
+    ri.map { |x| fold.call(x) } == ro.map { |x| fold.call(x) }
+  end
+
+  # Whether a name looked up in folder dir is matched without regard to case, as the disk does it: the
+  # first child that is a directory (lstat, so not a symlink) and whose name has an ASCII letter is
+  # looked up with its ASCII letters' case swapped, and must be the same directory (device and inode).
+  # Only directories and lstat, so a symlink or another folder named LIB beside lib on a case-sensitive
+  # disk does not read as case-insensitive. ASCII only, since a non-ASCII swap (ß to SS) can miss on a
+  # case-insensitive disk. It probes the folder where a missing part will be made, so it also sees a
+  # case-folding folder on Linux. No such child, or any error: false, which compares by spelling.
+  def case_insensitive_at?(dir)
+    Dir.each_child(dir, encoding: Encoding::UTF_8) do |name|
+      next unless name.valid_encoding? && name =~ /[A-Za-z]/
+
+      swapped = name.tr('A-Za-z', 'a-zA-Z')
+
+      st = File.lstat(File.join(dir, name))
+      next unless st.directory?
+
+      other = File.lstat(File.join(dir, swapped))
+      return other.directory? && other.dev == st.dev && other.ino == st.ino
+    end
+    false
+  rescue SystemCallError, ArgumentError, EncodingError
+    false
+  end
+
+  # path_overlap? as the disk says. It serves the decisions where an overlap means fewer rules, not a
+  # refusal: skipping a found team folder (no denies for it) and dropping a folder from own_state_folders.
+  # Folding there would err toward fewer denies, skipping another team's <root>/ME beside this team's
+  # <root>/me on a case-sensitive disk (sec on #388).
+  def disk_overlap?(a, b)
+    x = real_path(a)
+    y = real_path(b)
+    inside_on_disk?(x, y) || inside_on_disk?(y, x)
+  end
+
+  # Whether a and b are one folder as the disk says: each is inside the other (inside_on_disk?), on real
+  # paths. Two spellings that differ only in case or Unicode form are one folder where the disk is
+  # case-insensitive and two where it is case-sensitive. A part that does not exist yet compares as the disk
+  # will compare it once made (inside_on_disk?).
+  def same_on_disk?(a, b)
+    x = real_path(a)
+    y = real_path(b)
+    inside_on_disk?(x, y) && inside_on_disk?(y, x)
   end
 
   def overlaps_own_state?(path)
@@ -838,19 +934,35 @@ class TeamConfig
   # working on fabrikito keeps .state/ in its own checkout, tl on #200), a folder inside that
   # state root is exempt from "sits inside" it: the other teams' folders are there. So is a listed
   # folder that is a team's state folder in a fabrikito checkout's .state (listed_team_state?, #205).
-  def own_work_overlap(path, listed: false)
-    fold = RUBY_PLATFORM.include?('darwin') ? ->(x) { x.unicode_normalize(:nfc).downcase } : ->(x) { x }
-    within = ->(i, o) { i == o || i.start_with?(o.end_with?('/') ? o : "#{o}/") }
-    r = fold.call(real_path(path))
-    root = fold.call(real_path(File.dirname(state_dir)))
-    holds = ->(dir) { within.call(fold.call(real_path(dir)), r) }
-    in_root = r != root && within.call(r, root)
+  # The refusals compare folded paths, which errs toward refusing. The exemption asks the disk instead
+  # (tl and qa on #388): two spellings that fold the same are one folder on a case-insensitive disk
+  # (macOS, an exFAT drive) and two on a case-sensitive one, so a folder whose name differs from the
+  # state root's only in case is exempt only where it is the state root's own folder, and a repository
+  # spelt in another case than the state root still holds it where the disk says so.
+  # With found: true (a team folder found in the state root, which an overlap skips with no denies) the
+  # overlaps ask the disk too, since folding there errs toward fewer denies (sec and tl on #388). A listed
+  # folder, which an overlap refuses, keeps the folded tests.
+  def own_work_overlap(path, listed: false, found: false)
+    fold = ->(x) { Platform.fold(x) }
+    rp = real_path(path)
+    r = fold.call(rp)
+    rroot = real_path(File.dirname(state_dir))
+    root = fold.call(rroot)
+    holds = lambda do |dir|
+      found ? inside_on_disk?(real_path(dir), rp) : folded_within?(fold.call(real_path(dir)), r)
+    end
+    in_root = r != root && inside_on_disk?(rp, rroot)
     team_dir = listed && listed_team_state?(path)
     meets = lambda do |dir|
-      d = fold.call(real_path(dir))
+      rd = real_path(dir)
       # Only a repository or workdir that holds the state root strictly: one that IS the state root
-      # would exempt all of itself (sec on #200).
-      team_dir || (in_root && root != d && within.call(root, d)) ? holds.call(dir) : path_overlap?(path, dir)
+      # would exempt all of itself (sec on #200). The folded "is" tests here and in in_root only withhold
+      # the exemption, so they err toward the overlap test below, never toward exempting.
+      if team_dir || (in_root && root != fold.call(rd) && inside_on_disk?(rroot, rd))
+        holds.call(dir)
+      else
+        found ? disk_overlap?(path, dir) : path_overlap?(path, dir)
+      end
     end
     return "is, holds or sits inside this team's repository (repo.path)" if meets.call(repo_path)
     return "is, holds or sits inside this team's worktree folder (#{worktree_root})" if meets.call(worktree_root)
@@ -917,9 +1029,10 @@ class TeamConfig
             skipped << [p, "a symlink: list it under other_teams if it is another team's state folder"]
           end
         elsif File.directory?(p) && team_state?(p)
-          if overlaps_own_state?(p)
+          # Skipped means no denies, so these ask the disk, not the folded spellings (sec on #388).
+          if disk_overlap?(p, state_dir)
             skipped << [p, "it is this team's own state folder, holds it or sits inside it"]
-          elsif (what = own_work_overlap(p))
+          elsif (what = own_work_overlap(p, found: true))
             skipped << [p, "it #{what}"]
           else
             found << { 'path' => p, 'observers' => [], 'how' => 'found' }
@@ -1011,10 +1124,15 @@ class TeamConfig
 
   # The folders own_state_rules denies: the team file's own state folder, and with a key the default
   # one when it holds a team's state, each unless it is, holds or sits inside the folder in use.
+  # "Is" and "overlaps" are as the disk says (same_on_disk?, disk_overlap?), not by folded spelling, since
+  # either drops a folder's rules (sec on #388). up makes the folder in use before it writes settings, so
+  # on a case-insensitive disk a spelling of it in another case is that folder, and gets no rules.
   def own_state_folders
-    owns = [own_state_dir]
-    owns << File.expand_path(default_state_dir) if @c.key?('state') && team_state?(default_state_dir)
-    owns.uniq { |o| fold_path(o) }.reject { |o| fold_path(o) == fold_path(state_dir) || path_overlap?(o, state_dir) }
+    owns = []
+    [own_state_dir, (File.expand_path(default_state_dir) if @c.key?('state') && team_state?(default_state_dir))].compact.each do |o|
+      owns << o unless owns.any? { |k| same_on_disk?(k, o) }
+    end
+    owns.reject { |o| disk_overlap?(o, state_dir) }
   end
 
   # The Read deny on messages.log for a seat other than LOG_READER, in both spellings.
@@ -1492,35 +1610,17 @@ class TeamConfig
   end
 
   # --- the `state:` key (#264) ---------------------------------------------------------------------
-  # Paths compare as other_teams' do: real paths, in NFC lower case on macOS (case-insensitive disks).
+  # Paths compare as other_teams' do: real paths, in NFC lower case (Platform.fold: case-insensitive disks).
   def fold_path(path)
-    r = real_path(path)
-    RUBY_PLATFORM.include?('darwin') ? r.unicode_normalize(:nfc).downcase : r
+    Platform.fold(real_path(path))
   end
 
+  # Folded, so it serves refusals only (a temp folder holding the worktree folder, state: holding the home
+  # folder), where folding errs toward refusing. The <checkout>/.state exemption asks the disk instead.
   def path_within?(inner, outer)
     i = fold_path(inner)
     o = fold_path(outer)
     i == o || i.start_with?(o.end_with?('/') ? o : "#{o}/")
-  end
-
-  # Whether /Volumes/<name> is a mounted volume (the mount table, as fabrikito proves storage.volume),
-  # or a link to the boot volume, which the mount table does not list. A path under an unmounted
-  # /Volumes/<name> would be made on the internal disk by mkdir -p.
-  def volume_mounted?(vol)
-    return true if File.symlink?(vol) && !File.realpath(vol).start_with?('/Volumes/')
-
-    # `mount` from PATH, as fabrikito finds it; /sbin/mount only when PATH has none. A command run with a
-    # short PATH (/usr/bin:/bin, as an e2e case and some schedulers give) has no /sbin, and the folder
-    # TEAM_STATE_DIR names is checked by every command, so a missing `mount` would read as an unmounted volume.
-    table = begin
-      IO.popen(['mount'], err: File::NULL, &:read)
-    rescue Errno::ENOENT
-      File.executable?('/sbin/mount') ? IO.popen(['/sbin/mount'], err: File::NULL, &:read) : ''
-    end
-    table.to_s.include?(" on #{vol} (")
-  rescue SystemCallError
-    false
   end
 
   # The refusals for `state:` that need only the key and the other_teams entries: validate runs this
@@ -1531,8 +1631,11 @@ class TeamConfig
 
   # The refusals of validate_state_key for one folder: the key's (name 'state') or TEAM_STATE_DIR's.
   def validate_state_place(name, p)
-    if (m = p.match(%r{\A(/Volumes/[^/]+)}))
-      die "#{name}: #{p} is on #{m[1]}, which is not mounted: refusing to make the state folder on another disk" unless volume_mounted?(m[1])
+    # A path under a removable drive's mount point (/Volumes/<name> on macOS; /media/<user>/<name>,
+    # /run/media/<user>/<name> or /mnt/<name> on Linux) that is not mounted would be made on the disk
+    # below it by mkdir -p (#378). Mounted is the mount table, as fabrikito proves storage.volume.
+    if (root = Platform.removable_root(p)) && !Platform.mounted?(root)
+      die "#{name}: #{p} is on #{root}, which is not mounted: refusing to make the state folder on another disk"
     end
     die "#{name}: #{p} is a file, not a folder" if File.exist?(p) && !File.directory?(p)
     die "#{name}: #{p} is or holds the home folder (#{home_utf8}), or is the filesystem root: name a folder for this team's state" if path_within?(home_utf8, p)
@@ -1581,7 +1684,9 @@ class TeamConfig
       # repository may not, and git clean in a seat's worktree would delete state kept there (tl on #270).
       fab_checkout = File.file?(File.join(dir, 'fabrikito')) && File.file?(File.join(dir, 'lib', 'team_config.rb'))
       # .state must itself be a real folder (or missing): a link there leads anywhere in the checkout (sec on #270).
-      next if fab_checkout && !File.symlink?(ds) && path_within?(p, ds) && fold_path(p) != fold_path(ds) && path_within?(p, dir)
+      # Inside .state and not .state itself as the disk says (inside_on_disk?, same_on_disk?), not by folded
+      # spelling, since this exempts p from the refusal below (sec on #388).
+      next if fab_checkout && !File.symlink?(ds) && inside_on_disk?(real_path(p), real_path(ds)) && !same_on_disk?(p, ds) && inside_on_disk?(real_path(p), real_path(dir))
 
       die "#{name}: #{p} is, holds or sits inside #{what}: a state folder inside a checkout is tracked or is a seat's own work. " \
           "Use a folder outside every checkout, or one under <checkout>/.state/"
@@ -1604,7 +1709,8 @@ class TeamConfig
     return out if File.expand_path(here) == File.expand_path(d)
 
     from = state_source
-    if File.symlink?(d) && fold_path(d) == fold_path(here)
+    # One folder as the disk says: folded spelling would skip the warning below for another folder.
+    if File.symlink?(d) && same_on_disk?(d, here)
       out << "note: #{d} is a link to the state folder (#{here}); #{from} wins, so the link is unused and can be removed."
     elsif File.symlink?(d) || (File.directory?(d) && !empty_dir?(d))
       what = File.symlink?(d) ? "a link to #{real_path(d)}" : 'a folder with content'
@@ -1626,7 +1732,10 @@ class TeamConfig
     pat = "#{pat[0...-3]}/**/*" if pat.end_with?('/**')
     # DOTMATCH: gitignore-style rules match dot folders, and the default note sits under .state/ (tl on #270).
     flags = File::FNM_PATHNAME | File::FNM_EXTGLOB | File::FNM_DOTMATCH
-    flags |= File::FNM_CASEFOLD if RUBY_PLATFORM.include?('darwin') # a miss would only lose the warning
+    # Case-insensitive on both platforms, like Platform.fold. Whether Claude Code's own matcher folds case
+    # on Linux is not known here (tl on #388): if it does not, a deny spelt in another case gets a warning
+    # it does not deserve; the other way round a deny would be missed. Only check's warning depends on it.
+    flags |= File::FNM_CASEFOLD
     File.fnmatch(pat, path, flags)
   end
 
@@ -1704,7 +1813,7 @@ class TeamConfig
     die "repo.path is not a directory: #{repo_path}" unless File.directory?(repo_path)
     validate_state_key
     other_teams_listed
-    die 'storage.volume is required (an absolute path such as /Volumes/MyDrive)' unless storage['volume'].to_s.start_with?('/', '~')
+    die "storage.volume is required (an absolute path such as #{Platform.volume_example})" unless storage['volume'].to_s.start_with?('/', '~')
     die 'storage.root is required and must be relative to the volume' if storage['root'].to_s.empty? || storage['root'].to_s.start_with?('/')
     die 'storage.root must not contain ..' if storage['root'].to_s.split('/').include?('..')
     die "sessions.prefix must match #{PREFIX_RE.source}" unless prefix =~ PREFIX_RE
@@ -1865,6 +1974,8 @@ when 'kickoff' then puts cfg.kickoff(args.fetch(0) { die 'kickoff needs a role i
 when 'settings' then puts JSON.pretty_generate(cfg.settings(args.fetch(0) { die 'settings needs a role id' }))
 when 'permissions_report' then puts cfg.permissions_report
 when 'warnings' then puts cfg.warnings
+# Whether a path is a mount point of this host (#378): the launcher proves storage.volume with it.
+when 'mounted' then exit(Platform.mounted?(args.fetch(0) { die 'mounted needs a path' }) ? 0 : 1)
 when 'matching_rules' then puts cfg.matching_rules(args.fetch(0) { die 'matching_rules needs a role id' }, args.fetch(1) { die 'matching_rules needs a command' })
 else die "unknown command '#{cmd}'"
 end
