@@ -314,11 +314,13 @@ refuse_state_mismatch() {
 # The mount point of the volume folder $1 is on. df follows links, so this is where the path really leads.
 mount_of() { df -P "$1" | awk 'NR==2 { $1=$2=$3=$4=$5=""; sub(/^ +/, ""); print }'; }
 
-# The worktree volume is proven from the mount table, at the moment a worktree is created, and
-# the target folder is proven to be on it. `mkdir -p` under an unmounted /Volumes path would
-# quietly create the folder on the internal disk, so nothing is created before this passes.
+# The worktree volume is proven a mount point (volume_mounted: the mount table on macOS,
+# /proc/self/mountinfo on Linux), at the moment a worktree is created, and the target folder is proven
+# to be on it. `mkdir -p` under an unmounted /Volumes/<name> (or, on Linux, a /mnt/<name> left as an
+# empty folder on /) would quietly create the folder on the internal disk, so nothing is created
+# before this passes.
 require_volume() {
-  mount | grep -qF " on $VOLUME (" || die "storage volume $VOLUME is not mounted; refusing to put worktrees on another disk"
+  volume_mounted "$VOLUME" || die "storage volume $VOLUME is not mounted; refusing to put worktrees on another disk"
   mkdir -p "$WT_ROOT" || die "cannot create $WT_ROOT"
   local on t
   on=$(mount_of "$WT_ROOT")
@@ -351,7 +353,7 @@ tmpdir_on_volume() {
 # What separates two teams is that their folders differ. chmod gives an existing folder the mode too.
 prepare_tmpdir() {
   local t=$1 p
-  mount | grep -qF " on $VOLUME (" || die "storage volume $VOLUME is not mounted; refusing to put temp files on another disk"
+  volume_mounted "$VOLUME" || die "storage volume $VOLUME is not mounted; refusing to put temp files on another disk"
   tmpdir_on_volume "$t"
   mkdir -p "$t/claude" || die "cannot create $t/claude"
   chmod 700 "$t" "$t/claude" || die "cannot make $t owner-only"
@@ -634,8 +636,21 @@ install_line() {
 }
 
 cmd_check() {
-  local r on="not mounted" d real users t
-  mount | grep -qF " on $VOLUME (" && on="mounted"
+  local r on="not mounted" d real users t fs fs_type fs_warn=""
+  volume_mounted "$VOLUME" && on="mounted"
+  # Linux (docs/design-linux.md, section 3): the volume's file-system type, and two warnings, neither a
+  # refusal. A volume that is / is always mounted, so the line says the proof can detect no missing disk.
+  if [ "$FAB_OS" != macos ] && [ "$on" = mounted ]; then
+    if fs=$(volume_fs "$VOLUME"); then
+      fs_type=${fs%% *}
+      on="mounted, $fs_type"
+      case ",${fs#* }," in *,noexec,*) fs_warn="warning: the storage volume $VOLUME is mounted noexec: the gate, the bootstrap and other programs cannot run from the worktrees and temp folders on it"$'\n' ;; esac
+      case $fs_type in
+        vfat | msdos | exfat | ntfs | ntfs3) fs_warn="${fs_warn}warning: the storage volume $VOLUME is $fs_type, which holds no Unix owners or modes: the owner-only temp folders (chmod 700) protect nothing there, and up stops if the chmod fails"$'\n' ;;
+      esac
+    fi
+    [ "$VOLUME" != / ] || on="$on; the root file system, so a missing disk cannot be detected"
+  fi
   install_line
   echo "team file : $CONFIG"
   echo "team      : $TEAM (tmux prefix '$PREFIX')"
@@ -644,7 +659,9 @@ cmd_check() {
   [ -z "$docs_repos" ] || echo "docs repos : $docs_repos"
   echo "project   : $PROJECT_NAME $PROJECT_URL"
   echo "worktrees : $WT_ROOT   [volume $VOLUME: $on]"
-  echo "wrapper   : ${WRAPPER:-none (claude runs directly)}"
+  printf '%s' "$fs_warn"
+  [ "$FAB_OS" = macos ] || echo "view      : none on Linux (display.iterm is ignored); attach with $SELF attach <role>"
+  echo "wrapper   :${WRAPPER:-none (claude runs directly)}"
   local plugin
   plugin=$(cfg get sessions.plugin)
   if [ -n "$plugin" ]; then echo "plugin    : $plugin (skills as /fabrikito:<skill>)"; else echo "plugin    : off (sessions.claude.plugin: false)"; fi
@@ -823,8 +840,8 @@ cmd_up() {
     {
       echo '#!/usr/bin/env bash'
       printf 'cd %q\n' "$dir"
-      echo '# The wrapper holds the macOS privacy grants (Downloads, removable volumes) that a seat'
-      echo '# started from tmux has no responsible app for; it passes them to its child. If it is'
+      echo '# The wrapper (sessions.claude.wrapper) is a program that runs claude, passing on to its child'
+      echo '# what it holds (on macOS, the privacy grants a seat started from tmux lacks). If it is'
       echo '# configured but missing, claude runs directly.'
       printf 'wrapper=%q\n' "$WRAPPER"
       echo '# The user config folder the seat uses is the one its protected-path rules were built for.'
@@ -833,8 +850,8 @@ cmd_up() {
       else
         echo 'unset CLAUDE_CONFIG_DIR'
       fi
-      echo '# The auto-updater would reinstall claude under this running seat, after which macOS can no'
-      echo '# longer tell which process it is and its privacy grants stop working (#50). Update by hand.'
+      echo '# The auto-updater would replace claude under this running seat: seats stay on one known version,'
+      echo '# and status can tell when a seat runs a file no longer at its path (#50). Update by hand.'
       echo 'export DISABLE_AUTOUPDATER=1'
       if [ "$(cfg role "$r" auto_memory)" = off ]; then
         echo '# Auto memory is one folder for every worktree of the repo, loaded into every session there,'
@@ -890,7 +907,10 @@ cmd_up() {
   done
   echo "Attach with: $SELF attach <role>"
   # Show the team: one iTerm tab with every running seat. A failure here never fails `up`.
-  if [ "$started" -gt 0 ] && [ "$want_view" = 1 ] && [ "$VIEW_ITERM" = true ] && [ "${TEAM_VIEW:-1}" != 0 ]; then
+  if [ "$started" -gt 0 ] && [ "$want_view" = 1 ] && [ "$VIEW_ITERM" = true ] && [ "${TEAM_VIEW:-1}" != 0 ] && [ "$FAB_OS" != macos ]; then
+    # display.iterm is ignored on Linux, so one team file works on either host: one line, and up succeeds.
+    no_view_line
+  elif [ "$started" -gt 0 ] && [ "$want_view" = 1 ] && [ "$VIEW_ITERM" = true ] && [ "${TEAM_VIEW:-1}" != 0 ]; then
     # up's own --default-socket carries over to the view, which applies the same rule (#105).
     if [ "$default_ok" = 1 ]; then set -- --default-socket; else set --; fi
     cmd_view "$@" || echo "warning: could not open the iTerm view (the seats are running; try: $SELF view)" >&2
@@ -995,6 +1015,9 @@ attach_cmd() {
   printf '%s' "${c//\"/\\\"}"
 }
 
+# What up and view say on Linux, where there is no iTerm view (docs/design-linux.md, section 4).
+no_view_line() { echo "no view on Linux (the iTerm view is macOS only): attach with $SELF attach <role>"; }
+
 # Resize the iTerm window to the usable area of the screen it is on (not the menu bar or Dock).
 # Finder's desktop bounds are no use: with two displays they describe one rectangle spanning both.
 size_window() {
@@ -1005,7 +1028,7 @@ $b
 EOF2
   cx=$(((l + r) / 2))
   cy=$(((t + bt) / 2))
-  sb=$(osascript -l JavaScript "$HERE/lib/screen_bounds.js" "$cx" "$cy") || return 1
+  sb=$(run_osa -l JavaScript "$HERE/lib/screen_bounds.js" "$cx" "$cy") || return 1
   set -- $sb
   run_osa -e "tell application \"iTerm2\" to set bounds of window id $wid to {$1, $2, $3, $4}" >/dev/null
 }
@@ -1033,6 +1056,16 @@ cmd_view() {
     done
   fi
   [ -n "$list" ] || die "no seats are running; start them with: $SELF -c $CONFIG up"
+  # The iTerm view is macOS only (docs/design-linux.md, section 4). On Linux, view says so and gives the
+  # command that attaches to each running seat, then fails: nothing was opened. --print still prints.
+  if [ $print -eq 0 ] && [ "$FAB_OS" != macos ]; then
+    no_view_line >&2
+    for r in $list; do
+      if [ "$default_ok" = 1 ]; then a=" --default-socket"; else a=""; fi
+      printf '  %q -c %q attach%s %s\n' "$SELF" "$CONFIG" "$a" "$r"
+    done
+    return 1
+  fi
   # Seats started before titles existed get theirs now (print mode touches nothing).
   if [ $print -eq 0 ]; then for r in $list; do apply_title "$r"; done; fi
   ordered=""
@@ -1046,7 +1079,7 @@ cmd_view() {
     view_script "$@"
     return 0
   fi
-  command -v osascript >/dev/null || die "osascript not found (the iTerm view is macOS only)"
+  command -v osascript >/dev/null || die "osascript not found (the iTerm view is macOS only)" # portable-ok: the view is macOS only, and this is its own check
   wid=$(run_osa -e "$(view_script "$@")") || { echo "$wid" >&2; return 1; }
   echo "opened an iTerm tab with $# seat(s): $ordered"
   if [ "$VIEW_WINDOW" = full ]; then
@@ -2165,7 +2198,7 @@ refuse_busy_worktrees() {
   [ "${#ask[@]}" -gt 0 ] || return 0
   while :; do
     rc=0; snap=$(cwd_list) || rc=$?
-    [ "$rc" -ne 4 ] || die "cannot tell whether a running process works in the worktree of ${ask[*]}: $(cwd_why 4). No seat was started. Put lsof on PATH, then run up again."
+    [ "$rc" -ne 4 ] || die "cannot tell whether a running process works in the worktree of ${ask[*]}: $(cwd_why 4). No seat was started. Put lsof on PATH, then run up again." # portable-ok: status 4 comes on macOS only (no lsof); the message names the tool
     # Only lsof (macOS) runs under a time limit; /proc gives no answer for other reasons.
     within=""; [ "$FAB_OS" != macos ] || within=" within $(cwd_list_limit)s"
     [ "$rc" -eq 0 ] || die "cannot tell whether a running process works in the worktree of ${ask[*]}: '$(cwd_list_cmd)' gave no answer$within. No seat was started. Run that command by hand to see why, then run up again."

@@ -369,3 +369,13 @@ volume_mounted() {
   [ -n "${1:-}" ] || return 1
   ruby "$FAB_PLATFORM_RB" mounted "$1" >/dev/null 2>&1
 }
+
+# volume_fs <path>: "<type> <option,...>" of the mount point <path>, its file-system type and its mount
+# options (lib/platform.rb, Platform.mount_entry), for the warnings of `check` (#379). Fails, printing
+# nothing, when <path> is not a mount point or the table cannot be read.
+volume_fs() {
+  local v
+  [ -n "${1:-}" ] || return 1
+  v=$(ruby "$FAB_PLATFORM_RB" mount-entry "$1" 2>/dev/null) || return 1
+  pf_out '[^ ]+ [^ ]*' "$v"
+}
