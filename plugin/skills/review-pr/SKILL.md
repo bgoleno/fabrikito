@@ -1,6 +1,6 @@
 ---
 name: review-pr
-description: "For a reviewer (a tech lead, or a security engineer asked for a security review): review one PR at its exact head against its issues, check the gate there (its quick checks yourself, the whole test run from the author's posted result at that head), and post one verdict naming the head: READY or CHANGES NEEDED, blocking and optional points, what was not verified. Argument: <PR>."
+description: "For a reviewer (a tech lead, or a security engineer asked for a security review): review one PR at its exact head against its issues, cite the author's gate run there, and post one verdict naming the head: READY or CHANGES NEEDED, blocking and optional points, what was not verified. Argument: <PR>."
 argument-hint: <PR number or URL>
 ---
 
