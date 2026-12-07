@@ -556,7 +556,7 @@ bootstrap_worktree() {
     echo "  bootstrap: $BOOTSTRAP (output below as it runs; a long install takes a while)"
     # In the background with job control on, so the bootstrap and everything it starts are one
     # process group that the trap can stop (a trap waits for a foreground child, which a hung
-    # bootstrap never ends), and so a Ctrl-C reaches up, not the install. sed -l passes each line
+    # bootstrap never ends), and so a Ctrl-C reaches up, not the install. sed_lines passes each line
     # on as it comes. It runs without the messaging and tmux variables of a seat that runs up: a
     # seat's messaging token must not reach an install script (sec, PR #106).
     # The messaging ones are every name that starts with CLAUDE_CODE_MESSAGING_ (#164, agreed with tl),
@@ -576,7 +576,7 @@ bootstrap_worktree() {
     (
       set +e
       (cd "$dir" && exec env ${drop[@]+"${drop[@]}"} -u CLAUDECODE \
-        -u TMUX -u TMUX_PANE TEAM_ROLE="$id" TEAM_REPO="$REPO" ${tmp[@]+"${tmp[@]}"} bash -c "$BOOTSTRAP") </dev/null 2>&1 | sed -l 's/^/    | /'
+        -u TMUX -u TMUX_PANE TEAM_ROLE="$id" TEAM_REPO="$REPO" ${tmp[@]+"${tmp[@]}"} bash -c "$BOOTSTRAP") </dev/null 2>&1 | sed_lines 's/^/    | /'
       exit "${PIPESTATUS[0]}"
     ) &
     BOOT_PID=$!
@@ -636,20 +636,20 @@ install_line() {
 }
 
 cmd_check() {
-  local r on="not mounted" d real users t fs fs_type fs_warn=""
+  local r on="not mounted" d real users t fs fs_type fs_warn="" fs_note=""
   volume_mounted "$VOLUME" && on="mounted"
   # Linux (docs/design-linux.md, section 3): the volume's file-system type, and two warnings, neither a
   # refusal. A volume that is / is always mounted, so the line says the proof can detect no missing disk.
   if [ "$FAB_OS" != macos ] && [ "$on" = mounted ]; then
     if fs=$(volume_fs "$VOLUME"); then
       fs_type=${fs%% *}
-      on="mounted, $fs_type"
+      fs_note=", $fs_type"
       case ",${fs#* }," in *,noexec,*) fs_warn="warning: the storage volume $VOLUME is mounted noexec: the gate, the bootstrap and other programs cannot run from the worktrees and temp folders on it"$'\n' ;; esac
       case $fs_type in
         vfat | msdos | exfat | ntfs | ntfs3) fs_warn="${fs_warn}warning: the storage volume $VOLUME is $fs_type, which holds no Unix owners or modes: the owner-only temp folders (chmod 700) protect nothing there, and up stops if the chmod fails"$'\n' ;;
       esac
     fi
-    [ "$VOLUME" != / ] || on="$on; the root file system, so a missing disk cannot be detected"
+    [ "$VOLUME" != / ] || fs_note="$fs_note; the root file system, so a missing disk cannot be detected"
   fi
   install_line
   echo "team file : $CONFIG"
@@ -658,10 +658,10 @@ cmd_check() {
   docs_repos=$(cfg get repo.docs_repos)
   [ -z "$docs_repos" ] || echo "docs repos : $docs_repos"
   echo "project   : $PROJECT_NAME $PROJECT_URL"
-  echo "worktrees : $WT_ROOT   [volume $VOLUME: $on]"
+  echo "worktrees : $WT_ROOT   [volume $VOLUME: $on$fs_note]"
   printf '%s' "$fs_warn"
   [ "$FAB_OS" = macos ] || echo "view      : none on Linux (display.iterm is ignored); attach with $SELF attach <role>"
-  echo "wrapper   :${WRAPPER:-none (claude runs directly)}"
+  echo "wrapper   : ${WRAPPER:-none (claude runs directly)}"
   local plugin
   plugin=$(cfg get sessions.plugin)
   if [ -n "$plugin" ]; then echo "plugin    : $plugin (skills as /fabrikito:<skill>)"; else echo "plugin    : off (sessions.claude.plugin: false)"; fi

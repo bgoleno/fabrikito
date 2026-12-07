@@ -34,9 +34,11 @@ missing=""
 for p in settings.json .claude.json CLAUDE.md plugins/** skills/** agents/** commands/** hooks/** rules/**; do echo "$cc" | grep -qxF "Edit(/$RT/cfg/$p)" || missing="$missing $p"; done
 [ -z "$missing" ] && ok "CLAUDE_CONFIG_DIR set: the user's config paths, .claude.json included, are built from it" || { bad "CLAUDE_CONFIG_DIR paths missing:$missing"; echo "$cc" | grep cfg; }
 missing=""
-for p in $RHC/settings.json $RH/.claude.json $RHC/CLAUDE.md "$RHC/plugins/**" "$RHC/skills/**" "$RHC/agents/**" "$RHC/commands/**" "$RHC/hooks/**" "$RHC/rules/**"; do echo "$cc" | grep -qxF "Edit(/$p)" || missing="$missing $p"; done
+# ~/.claude as the rules name it: its real path, or as written where it is not there (a CI runner has none).
+SHC=$(cd ~/.claude 2>/dev/null && pwd -P) || SHC=$RH/.claude
+for p in $SHC/settings.json $RH/.claude.json $SHC/CLAUDE.md "$SHC/plugins/**" "$SHC/skills/**" "$SHC/agents/**" "$SHC/commands/**" "$SHC/hooks/**" "$SHC/rules/**"; do echo "$cc" | grep -qxF "Edit(/$p)" || missing="$missing $p"; done
 [ -z "$missing" ] && ok "CLAUDE_CONFIG_DIR set: ~/.claude and ~/.claude.json stay protected too" || bad "CLAUDE_CONFIG_DIR set, default config paths no longer denied:$missing"
-echo "$cc" | grep -qxF "Edit(/$RT/cfg/projects/$(enc "$T/repo")/memory/**)" && echo "$cc" | grep -qxF "Edit(/$RHC/projects/$(enc "$T/repo")/memory/**)" &&
+echo "$cc" | grep -qxF "Edit(/$RT/cfg/projects/$(enc "$T/repo")/memory/**)" && echo "$cc" | grep -qxF "Edit(/$SHC/projects/$(enc "$T/repo")/memory/**)" &&
   ok "CLAUDE_CONFIG_DIR set: the auto-memory folder is denied under it and under ~/.claude" || { bad "auto-memory folder with CLAUDE_CONFIG_DIR"; echo "$cc" | grep memory; }
 # A folder name over 200 characters is cut to 200 with a hash of the path appended, which the
 # launcher cannot compute: the deny takes the first 200 and a *. The repo is reached through a long
@@ -45,7 +47,7 @@ LONG=$T/$(printf 'L%.0s' $(seq 1 210)); ln -s $T/repo $LONG
 mk; sed_inplace "s#{ path: $T/repo,#{ path: $LONG,#" $T/v.yaml
 lm=$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/v.yaml settings em | ruby -rjson -e 'puts JSON.parse(STDIN.read)["permissions"]["deny"]')
 long=$(enc "$LONG")
-[ ${#long} -gt 200 ] && echo "$lm" | grep -qxF "Edit(/$RHC/projects/${long:0:200}*/memory/**)" && echo "$lm" | grep -qxF "Edit(/$RHC/projects/$(enc "$RT/repo")/memory/**)" &&
+[ ${#long} -gt 200 ] && echo "$lm" | grep -qxF "Edit(/$SHC/projects/${long:0:200}*/memory/**)" && echo "$lm" | grep -qxF "Edit(/$SHC/projects/$(enc "$RT/repo")/memory/**)" &&
   ok "auto-memory folder: a name over 200 characters is denied by its first 200 and a *, the real path's short name too" || { bad "auto-memory folder, long name"; echo "$lm" | grep memory; }
 # The seat uses the folder its rules protect: the launch script pins CLAUDE_CONFIG_DIR, or unsets it.
 grep -qx "unset CLAUDE_CONFIG_DIR" $T/state/launch/em.sh && ok "unset when up ran: the launch script unsets CLAUDE_CONFIG_DIR" || { bad "launch script without CLAUDE_CONFIG_DIR"; grep CLAUDE_CONFIG_DIR $T/state/launch/em.sh; }

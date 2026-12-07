@@ -35,12 +35,19 @@ if [ -d /tmp/tmux-$(id -u) ]; then
 else
   ok "up and a linked tmux-<uid>: no /tmp/tmux-$(id -u) here, so not checked"
 fi
-mkdir -p -m 700 $T/lnk2/tmux-$(id -u); ln -s $DEFSOCK $T/lnk2/tmux-$(id -u)/default
-lt TMUX_TMPDIR=$T/lnk2 $S -c $T/lt.yaml up --no-view
-refused_default && ok "up refuses a private TMUX_TMPDIR whose socket links to the default one" || { bad "up with a linked socket (rc=$rc, calls=$calls)"; echo "$out"; }
-ln -s $DEFSOCK $T/lnk3
-lt TMUX_TMPDIR=$T/tmux TMUX=$T/lnk3,1,0 $S -c $T/lt.yaml up --no-view
-refused_default && ok "up refuses TMUX naming a link to the default socket" || { bad "up with TMUX through a link (rc=$rc, calls=$calls)"; echo "$out"; }
+# These two need the default socket to be there: a link to a socket that is not there leads nowhere
+# real_path can follow (the default server is not running on a CI runner). Counted skips then.
+if [ -S $DEFSOCK ]; then
+  mkdir -p -m 700 $T/lnk2/tmux-$(id -u); ln -s $DEFSOCK $T/lnk2/tmux-$(id -u)/default
+  lt TMUX_TMPDIR=$T/lnk2 $S -c $T/lt.yaml up --no-view
+  refused_default && ok "up refuses a private TMUX_TMPDIR whose socket links to the default one" || { bad "up with a linked socket (rc=$rc, calls=$calls)"; echo "$out"; }
+  ln -s $DEFSOCK $T/lnk3
+  lt TMUX_TMPDIR=$T/tmux TMUX=$T/lnk3,1,0 $S -c $T/lt.yaml up --no-view
+  refused_default && ok "up refuses TMUX naming a link to the default socket" || { bad "up with TMUX through a link (rc=$rc, calls=$calls)"; echo "$out"; }
+else
+  skip "up refuses a private TMUX_TMPDIR whose socket links to the default one" "no default tmux socket here ($DEFSOCK)"
+  skip "up refuses TMUX naming a link to the default socket" "no default tmux socket here ($DEFSOCK)"
+fi
 lt TMUX_TMPDIR=$T/tmux $S -c $T/lt.yaml up --no-view
 [ "$calls" -gt 0 ] && ! echo "$out" | grep -qF "default tmux server" && ok "up goes ahead on a private TMUX_TMPDIR" || { bad "up on a private server was refused (rc=$rc, calls=$calls)"; echo "$out"; }
 lt CDPATH=/ TMUX_TMPDIR=tmp sh -c 'cd / && exec "$@"' sh $S -c $T/lt.yaml up --no-view

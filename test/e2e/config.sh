@@ -467,14 +467,14 @@ CK_CASES=(
 )
 mk; out=$($S -c $T/v.yaml check 2>&1)
 if [ "$FAB_OS" = macos ]; then
-  echo "$out" | grep -qF "[volume $VOL: mounted]" && ! echo "$out" | grep -q "^view " && ! echo "$out" | grep -q "^warning: the storage volume" \
+  echo "$out" | grep -qF "[volume $VOL: mounted]" && ! echo "$out" | grep -q "^view " && ! echo "$out" | grep -q "^warning: the storage volume" && echo "$out" | grep -qxF "wrapper   : none (claude runs directly)" \
     && ok "check on macOS keeps its volume line, with no file-system type, warning or view line" || { bad "check's volume line on macOS"; echo "$out" | grep -E "volume|^view|^warning"; }
   for x in "${CK_CASES[@]}"; do skip "$x" "Linux only: macOS keeps its volume line"; done
 else
   skip "check on macOS keeps its volume line, with no file-system type, warning or view line" "macOS only"
   ty=$($PFRB mount-entry "$VOL" 2>/dev/null | cut -d' ' -f1)
   [ -n "$ty" ] && echo "$out" | grep -qF "[volume $VOL: mounted, $ty]" && ok "${CK_CASES[0]}" || { bad "${CK_CASES[0]} (type '$ty')"; echo "$out" | grep volume; }
-  echo "$out" | grep -qE "^view      : none on Linux \(display.iterm is ignored\); attach with .*/fabrikito attach <role>$" && ok "${CK_CASES[1]}" || { bad "${CK_CASES[1]}"; echo "$out" | grep -E "^view|^wrapper"; }
+  echo "$out" | grep -qE "^view      : none on Linux \(display.iterm is ignored\); attach with .*/fabrikito attach <role>$" && echo "$out" | grep -qxF "wrapper   : none (claude runs directly)" && ok "${CK_CASES[1]}" || { bad "${CK_CASES[1]}"; echo "$out" | grep -E "^view|^wrapper"; }
   sed "s#volume: $VOL,#volume: /,#" $T/v.yaml > $T/v-root.yaml
   out=$($S -c $T/v-root.yaml check 2>&1)
   echo "$out" | grep -qE "\[volume /: mounted, [^ ]+; the root file system, so a missing disk cannot be detected\]" && ok "${CK_CASES[2]}" || { bad "${CK_CASES[2]}"; echo "$out" | grep -E "volume|error" | head -3; }
