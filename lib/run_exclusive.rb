@@ -161,6 +161,8 @@ def lock_dir!(dir, parents = false)
   # replace the lock file with another, and a run that opened the new one would not wait for a run that
   # holds the old one. Checked for every lock folder this run takes a lock in: the variable's, the
   # default one and the old-name one. A folder made above is owner-only and passes.
+  # Not checked yet (#405): an ACL that lets others write in the folder (only the mode bits are read), and
+  # a folder above it that others can write (one that could rename the lock folder aside).
   if st.uid != Process.uid
     die("#{dir} is owned by another user, and the lock is never taken in it: name a lock in a folder of your own with FABRIKITO_RUN_LOCK, or have that folder moved aside")
   end
