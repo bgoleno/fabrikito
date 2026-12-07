@@ -5,7 +5,7 @@
 # (TEST_VOLUME, required, e.g. /Volumes/MyDrive) so the mount check is exercised for real; the
 # folder is removed at the end. Needs: tmux, ruby, a C compiler, git.
 set -u
-[ -n "${TEST_VOLUME:-}" ] || { echo "set TEST_VOLUME to a mounted volume that can be written to, e.g. /Volumes/MyDrive" >&2; exit 64; }
+[ -n "${TEST_VOLUME:-}" ] || { echo "set TEST_VOLUME to a mounted volume that can be written to, e.g. /Volumes/MyDrive" >&2; exit 64; } # portable-ok: names macOS's mount folder as an example
 # The three paths this run takes from outside: the volume, the temp folder and the checkout it is started
 # from. Each is used in commands, the last two go into PATH, and all three are written into the scripts
 # and the team file the run makes. A path with whitespace or a glob character is cut or expanded wherever
@@ -103,9 +103,14 @@ if [ "${E2E_NO_LOCK:-}" != 1 ]; then
         if [ "${e2e_now%% *}" = "${E2E_LOCK_TREE%% *}" ]; then e2e_what="its changed or new files are no longer the same"; else e2e_what="it is now at ${e2e_now%% *}"; fi
         echo "test/e2e.sh: the tree changed while this run waited for the lock: it was queued at commit ${E2E_LOCK_TREE%% *}, and $e2e_what. Nothing was run, as the result would be for another tree than the one queued. Start the run again; to keep working while a run waits, queue it from an export or a separate worktree of the commit (docs/testing.md)." >&2
         exit 64
-      fi ;;
+      fi
+      # Said in the log, so a run's log shows it held the host's lock (#380: the Linux CI job runs with it).
+      e2e_held=${FABRIKITO_RUN_EXCLUSIVE_HELD:-}
+      echo "test/e2e.sh: running under the host's run lock (${e2e_held%:*})" ;;
     *) E2E_LOCK_PID=$$ E2E_LOCK_TREE=$(e2e_tree) exec "$S" run-exclusive -- "$BASH" "$SRC/test/e2e.sh" ${1+"$@"} ;;
   esac
+else
+  echo "test/e2e.sh: running without the host's run lock (E2E_NO_LOCK=1)"
 fi
 T_TOP=$(mktemp -d "$e2e_tmp/team-e2e.XXXX") || { echo "cannot make a scratch folder under $e2e_tmp" >&2; exit 2; }
 mkdir "$T_TOP/r" && ln -s r "$T_TOP/l" && T=$(cd "$T_TOP/l" && pwd) || { echo "cannot make the scratch link under $T_TOP" >&2; exit 2; }
@@ -170,7 +175,7 @@ e2e_home0=$(e2e_home_hist); e2e_names0=$(ls -A "$HOME" 2>/dev/null | LC_ALL=C so
 # not to, every run left its windows on the user's screen, and enough of them used up every pty on
 # the machine, so tmux could no longer start the test's own seats. The view is off for the whole run
 # (TEAM_VIEW=0), and every up says --no-view too, so dropping either one still opens no window.
-printf '#!/bin/sh\necho "osascript $*" >> %s/osascript.log\nexit 1\n' "$T" > "$T/bin/osascript"; chmod +x "$T/bin/osascript"
+printf '#!/bin/sh\necho "osascript $*" >> %s/osascript.log\nexit 1\n' "$T" > "$T/bin/osascript"; chmod +x "$T/bin/osascript" # portable-ok: the stand-in osascript that keeps every run off iTerm (#93), and its check
 # No tmux call of this run may reach a server that is not the run's own (#307). TMUX_TMPDIR above is
 # configuration, not a boundary: tmux follows TMUX when it is set, and falls back to /tmp, the user's own
 # server, when TMUX_TMPDIR is empty or names a folder that is not there. So the tmux first on PATH, for
@@ -265,7 +270,7 @@ skip(){ echo "skip: $1 ($2)"; skipn=$((skipn+1)); e2e_blank "$1" || e2e_names="$
 # return, continue or break ends the file (continue and break also act on the loop that sources it).
 # So each file's last line is e2e_end=<its name>, checked after it is sourced, and the list of files
 # that got there is checked after the loop, which catches the continue and break that skip the check.
-AREAS="platform launch settings say say-sender guard worktrees tmpdir view delivery boxtext config skills warnings gate hooks claude-copy prompts audit exclusive live"
+AREAS="platform launch settings say say-sender guard worktrees tmpdir view delivery boxtext config skills warnings host gate hooks claude-copy prompts audit exclusive live"
 E2E_DIR=$SRC/test/e2e
 for e2e_f in "$E2E_DIR"/*.sh; do e2e_a=${e2e_f##*/}; e2e_a=${e2e_a%.sh}; [ "$e2e_a" = lib ] && continue
   case " $AREAS " in *" $e2e_a "*) ;; *) echo "test/e2e/$e2e_a.sh is not in AREAS in test/e2e.sh: add it there, or it never runs" >&2; exit 2 ;; esac
@@ -362,7 +367,7 @@ done
 # lib.sh included, and with a tmux that does nothing. In a whole run lib.sh ran to its end (checked above).
 if command -v home_history_probe >/dev/null 2>&1; then home_history_probe; fi
 echo "--- iTerm"
-[ ! -e "$T/osascript.log" ] && ok "nothing in this run called osascript, so no iTerm window was opened" || { bad "osascript was called $(wc -l < "$T/osascript.log" | tr -d ' ') time(s)"; cut -c1-120 "$T/osascript.log" | head -5; }
+[ ! -e "$T/osascript.log" ] && ok "nothing in this run called osascript, so no iTerm window was opened" || { bad "osascript was called $(wc -l < "$T/osascript.log" | tr -d ' ') time(s)"; cut -c1-120 "$T/osascript.log" | head -5; } # portable-ok: the stand-in osascript that keeps every run off iTerm (#93), and its check
 # The guard's record of this run (#307): a line there is a tmux call that would have gone to a server
 # that is not the run's. The cases that ask for a refusal keep a record of their own.
 echo "--- tmux guard"
