@@ -20,6 +20,10 @@
 # after 8 continuations in a row with no tool call in between (CLAUDE_CODE_STOP_HOOK_BLOCK_CAP).
 set -u
 state=$1 role=$2 workdir=$3 gate=$4 limit=$5 max=$6
+# The platform layer (#376), for the hard-link guard below (fs_links). Without it that guard cannot be
+# run, so the hook then fails closed, as for a file it will not write through.
+layer=""
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd) && . "$here/platform.sh" 2>/dev/null || layer=missing
 input=$(ruby -rjson -e 'j = (JSON.parse(STDIN.read) rescue {}); j = {} unless j.is_a?(Hash)
   print j["session_id"].to_s.gsub(/[^A-Za-z0-9._-]/, ""), " ", j["stop_hook_active"] == true' 2>/dev/null)
 session=${input% *}
@@ -64,19 +68,26 @@ fi
 # already sent back, the stop goes through with a stopReason instead, as without its count the hook
 # cannot end that loop itself. Not atomic with the writes below; only a seat could make the link.
 unsafe=""
-if [ -L "$dir" ] || { [ -e "$dir" ] && [ ! -d "$dir" ]; }; then
+if [ -n "$layer" ]; then
+  unsafe=lib/platform.sh
+elif [ -L "$dir" ] || { [ -e "$dir" ] && [ ! -d "$dir" ]; }; then
   unsafe=$dir
 else
   for p in "$log" "$count"; do
     # A hard link is a regular file that shares its data with another name: the real log and count
-    # never have a second link (tl and sec on #206).
-    if [ -L "$p" ] || { [ -e "$p" ] && [ ! -f "$p" ]; } || { [ -f "$p" ] && [ "$(stat -f %l "$p" 2>/dev/null || echo 1)" -gt 1 ]; }; then
+    # never have a second link (tl and sec on #206). A count that cannot be read while the file is
+    # still there is taken as a second link; a file gone since the -f test is not one.
+    if [ -L "$p" ] || { [ -e "$p" ] && [ ! -f "$p" ]; } || { [ -f "$p" ] && [ "$(fs_links "$p" || { [ -e "$p" ] && echo 2; } || echo 1)" -gt 1 ]; }; then
       unsafe=$p && break
     fi
   done
 fi
 if [ -n "$unsafe" ]; then
-  why="The stop gate did not run: $unsafe is a symlink, a hard link, or not a regular file or folder, and the hook does not write or read its state through one (#194). Report it to the EM: only a seat could have put it there. Do not delete this file: it may be the real one, with a second name made elsewhere. Remove the other name, or move this file aside."
+  if [ -n "$layer" ]; then
+    why="The stop gate did not run: it could not load lib/platform.sh beside it, which its checks need. Report it to the EM."
+  else
+    why="The stop gate did not run: $unsafe is a symlink, a hard link, or not a regular file or folder, and the hook does not write or read its state through one (#194). Report it to the EM: only a seat could have put it there. Do not delete this file: it may be the real one, with a second name made elsewhere. Remove the other name, or move this file aside."
+  fi
   if [ "$active" = true ]; then
     ruby -rjson -e 'puts JSON.generate("continue" => false, "stopReason" => ARGV[0])' "$why"
     exit 0
@@ -84,7 +95,9 @@ if [ -n "$unsafe" ]; then
   echo "$why" >&2
   exit 2
 fi
-mkdir -p "$dir"
+# The folder, the log and the count are the owner's only, whatever the umask the seat runs under (0002 on
+# Ubuntu): made with an explicit mode, not left to it.
+mkdir -p -m 700 "$dir"
 # Only uncommitted work is gated (untracked files count; ignored ones do not). Committed work is
 # gated again when the reviewer runs the gate on the PR. A status that fails (a corrupt index, a
 # required clean filter that fails) is not read as a clean tree: the gate runs, so the hook fails
@@ -120,6 +133,7 @@ let_through() {
 # this script's stderr is closed off: bash reports a killed background job ("Terminated: 15") there,
 # and Claude would read it as part of the gate's message.
 exec 3>&2 2>/dev/null
+(umask 077; : >>"$log")
 perl -e 'setpgrp(0, 0); exec @ARGV' bash -c "$gate" </dev/null >"$log" 2>&1 3>&- &
 pid=$!
 timed_out=0
@@ -148,7 +162,7 @@ if [ "$timed_out" = 0 ] && [ "$rc" = 0 ]; then
 fi
 
 n=$((n + 1))
-[ -n "$session" ] && printf '%s %s\n' "$session" "$n" >"$count"
+[ -n "$session" ] && (umask 077; printf '%s %s\n' "$session" "$n" >"$count")
 {
   if [ "$timed_out" = 1 ]; then
     echo "gate timed out after ${limit}s: $gate"

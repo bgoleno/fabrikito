@@ -5,6 +5,10 @@
 # lock's name to a stand-in home, where the last case of the area finds it. Ordering is checked only from
 # marks the commands record, never from how long anything took: these runs are meant for a loaded machine.
 echo "--- run-exclusive: one heavy run at a time (#214)"
+# The folders this area makes with a plain mkdir hold locks, and a lock folder open to its group is refused
+# (#392): under a login's umask of 0002 (Ubuntu's) every one of them would be. So the area runs under 0022,
+# set back at its end; the cases that are about a umask of 0002 set it themselves.
+rx_umask=$(umask); umask 0022
 rx=$T/rx; mkdir -p $rx
 # Waits for a condition, up to 30s (a limit for a run that went wrong, not a timing check).
 rx_until() { local i=0; until eval "$1"; do i=$((i + 1)); [ $i -ge 150 ] && return 1; sleep 0.2; done; }
@@ -420,6 +424,76 @@ out=$(FABRIKITO_RUN_LOCK=$rx/np/a/lock rx_bound $S run-exclusive -- sh -c 'echo 
 [ $rc = 1 ] && echo "$out" | grep -qF "cannot make $rx/np/a" && ! echo "$out" | grep -q SHOULD-NOT-RUN && [ ! -e $rx/np ] \
   && ok "run-exclusive: a named lock whose folder's parent is missing is refused, and nothing is made" || { bad "run-exclusive: a named lock under a missing folder (rc=$rc)"; echo "$out" | tail -2; }
 
+# The lock folder must be the user's own and closed to others (#392), as the queue already is: whoever
+# can write in it can replace the lock file, and two runs would then hold two different locks. Checked
+# for every lock folder: one named by the variable, the default one and the old-name one. Each case
+# counts the runs whose command started: none on a refusal, one on a pass.
+echo "--- run-exclusive: the lock folder is the user's own and closed to others (#392)"
+lo=$rx/lo; mkdir -m 700 $lo
+# rx_lo <case> <lock>: runs a command that marks $lo/<case>.marks, and leaves out, rc and runs.
+rx_lo() { local c=$1 l=$2; out=$(FABRIKITO_RUN_LOCK="$l" rx_bound $S run-exclusive -- sh -c 'echo ran >> "$1"' x "$lo/$c.marks" 2>&1); rc=$?; runs=$(cat "$lo/$c.marks" 2>/dev/null | wc -l | tr -d ' '); }
+for lo_m in 770 703; do
+  mkdir -m $lo_m $lo/m$lo_m; rx_lo m$lo_m $lo/m$lo_m/lock
+  [ "$(fs_mode $lo/m$lo_m)" = $lo_m ] && [ $rc = 1 ] && [ "$runs" = 0 ] && echo "$out" | grep -qF "$lo/m$lo_m can be written by its group or by others (mode $lo_m), and the lock is never taken in it" && echo "$out" | grep -qF "chmod go-w $lo/m$lo_m" && [ ! -e $lo/m$lo_m/lock ] \
+    && ok "run-exclusive: a named lock in a folder of mode $lo_m is refused, naming the folder and the fix, and no run starts" || { bad "run-exclusive: a named lock in a folder of mode $lo_m (rc=$rc runs=$runs)"; echo "$out" | tail -2; }
+done
+# The fix it prints is a command to paste, and macOS's default lock folder is under "Application Support":
+# a folder whose name has a space is quoted in it, and the printed command, run as it is, lets the next run
+# start. The name has a letter that is not ASCII too, which must come out whole: a command copied from the
+# screen is what gets pasted.
+lo_sp="$lo/two wörds"; mkdir -m 770 "$lo_sp"; rx_lo sp "$lo_sp/lock"
+# Whole on the screen: a letter quoted byte by byte would still run here, from the captured bytes, but
+# the line would not be valid UTF-8, and the screen would show replacement marks in its place.
+lo_fix=$(echo "$out" | LC_ALL=C sed -n 's/.*(\(chmod go-w .*\)), or move it aside.*/\1/p'); lo_rc_sp=$rc; lo_runs_sp=$runs
+lo_whole=$(printf '%s' "$lo_fix" | ruby -e 'print STDIN.read.force_encoding("UTF-8").valid_encoding?')
+[ -n "$lo_fix" ] && sh -c "$lo_fix" 2>/dev/null; lo_m_sp=$(fs_mode "$lo_sp"); rx_lo sp "$lo_sp/lock"
+[ $lo_rc_sp = 1 ] && [ "$lo_runs_sp" = 0 ] && [ "$lo_whole" = true ] && [ "$lo_m_sp" = 750 ] && [ $rc = 0 ] && [ "$runs" = 1 ] \
+  && ok "run-exclusive: the fix printed for a refused folder whose name has a space and a letter that is not ASCII works when pasted, and the next run starts" || { bad "run-exclusive: the printed fix for a folder with a space and a letter that is not ASCII (rc1=$lo_rc_sp runs1=$lo_runs_sp fix=[$lo_fix] whole=$lo_whole mode=$lo_m_sp rc=$rc runs=$runs)"; echo "$out" | tail -2; }
+# A folder whose name is not UTF-8 is refused with the message too, never a stack trace (the rule above
+# utf8() in the library). Linux filesystems take such a name; APFS refuses it, and there the case is a skip.
+lo_u8="$lo/u8-$(printf '\377')"
+if mkdir -m 770 "$lo_u8" 2>/dev/null; then
+  rx_lo u8 "$lo_u8/lock"
+  [ $rc = 1 ] && [ "$runs" = 0 ] && echo "$out" | grep -aqF "can be written by its group or by others (mode 770), and the lock is never taken in it" && ! echo "$out" | grep -aqE 'Error|\.rb:[0-9]+:in ' \
+    && ok "run-exclusive: a refused lock folder whose name is not UTF-8 gets the message, not a stack trace, and no run starts" || { bad "run-exclusive: a refused lock folder whose name is not UTF-8 (rc=$rc runs=$runs)"; echo "$out" | tail -3; }
+else
+  skip "run-exclusive: a refused lock folder whose name is not UTF-8 gets the message, not a stack trace, and no run starts" "this filesystem refuses a name that is not UTF-8"
+fi
+# Another user's folder: one that exists everywhere and that the system owns. Where the user running the
+# e2e owns it (a run as root), there is no such folder to use, and the case is a counted skip.
+if [ "$(ruby -e 'print File.stat("/usr").uid == Process.uid')" = false ]; then
+  rx_lo usr /usr/fab-e2e-$$.lock
+  [ $rc = 1 ] && [ "$runs" = 0 ] && echo "$out" | grep -qF "/usr is owned by another user, and the lock is never taken in it" && [ ! -e /usr/fab-e2e-$$.lock ] \
+    && ok "run-exclusive: a named lock in another user's folder is refused, naming the folder and the fix, and no run starts" || { bad "run-exclusive: a named lock in another user's folder (rc=$rc runs=$runs)"; echo "$out" | tail -2; }
+else
+  skip "run-exclusive: a named lock in another user's folder is refused, naming the folder and the fix, and no run starts" "the e2e runs as the owner of /usr"
+fi
+# Passes: a folder the run makes itself (owner-only, as before) and one that exists and only its owner can
+# write (755).
+rx_lo made $lo/made/lock; lo_made=$(fs_mode $lo/made 2>/dev/null)
+mkdir -m 755 $lo/m755; rx_lo m755 $lo/m755/lock; lo_rc755=$rc; lo_runs755=$runs
+rx_lo made $lo/made/lock
+[ "$lo_made" = 700 ] && [ $lo_rc755 = 0 ] && [ "$lo_runs755" = 1 ] && [ $rc = 0 ] && [ "$runs" = 2 ] \
+  && ok "run-exclusive: a lock folder the run makes (700) and an existing one only its owner can write (755) are accepted, and each run starts once" || { bad "run-exclusive: accepted lock folders (made=$lo_made rc755=$lo_rc755 runs755=$lo_runs755 rc=$rc runs=$runs)"; echo "$out" | tail -2; }
+# The default lock's folder, under a stand-in home.
+lo_h=$rx/lo-home; lo_ld=$(ruby $SRC/lib/platform.rb lock-dir $lo_h); mkdir -p "$(dirname "$lo_ld")" && mkdir -m 770 "$lo_ld"
+out=$(FAKE_HOME=$lo_h rx_bound env -u FABRIKITO_RUN_LOCK -u FACTORY_RUN_LOCK -u FABRIKITO_RUN_EXCLUSIVE_HELD -u FACTORY_RUN_EXCLUSIVE_HELD ruby $rx/shim.rb $SRC/lib/run_exclusive.rb -- sh -c 'echo ran >> "$1"' x $lo/def.marks 2>&1); rc=$?
+runs=$(cat $lo/def.marks 2>/dev/null | wc -l | tr -d ' ')
+[ $rc = 1 ] && [ "$runs" = 0 ] && echo "$out" | grep -qF "$lo_ld can be written by its group or by others (mode 770)" && [ ! -e "$lo_ld/run-exclusive.lock" ] \
+  && ok "run-exclusive: the default lock's folder open to its group is refused, and no run starts" || { bad "run-exclusive: the default lock's folder open to its group (rc=$rc runs=$runs)"; echo "$out" | tail -2; }
+# The old-name folder (macOS only, where the old lock is taken too): refused once the new lock is held, so
+# the new lock's holder record goes with the run.
+if [ "$FAB_OS" = macos ]; then
+  lo_h=$rx/lo-old; lo_ld=$(ruby $SRC/lib/platform.rb lock-dir $lo_h); lo_old="$(dirname "$lo_ld")/software-factory"
+  mkdir -p "$(dirname "$lo_ld")" && mkdir -m 770 "$lo_old"
+  out=$(FAKE_HOME=$lo_h rx_bound env -u FABRIKITO_RUN_LOCK -u FACTORY_RUN_LOCK -u FABRIKITO_RUN_EXCLUSIVE_HELD -u FACTORY_RUN_EXCLUSIVE_HELD ruby $rx/shim.rb $SRC/lib/run_exclusive.rb -- sh -c 'echo ran >> "$1"' x $lo/old.marks 2>&1); rc=$?
+  runs=$(cat $lo/old.marks 2>/dev/null | wc -l | tr -d ' ')
+  [ $rc = 1 ] && [ "$runs" = 0 ] && echo "$out" | grep -qF "$lo_old can be written by its group or by others (mode 770)" && [ ! -e "$lo_ld/run-exclusive.lock.holder" ] && [ ! -e "$lo_old/run-exclusive.lock" ] \
+    && ok "run-exclusive: the old-name lock's folder open to its group is refused, no run starts, and no holder record is left" || { bad "run-exclusive: the old-name lock's folder open to its group (rc=$rc runs=$runs)"; echo "$out" | tail -2; ls -A "$lo_ld" "$lo_old"; }
+else
+  skip "run-exclusive: the old-name lock's folder open to its group is refused, no run starts, and no holder record is left" "the old-name lock is macOS's only"
+fi
+
 # On the default lock the lock is also taken at the old place. The e2e must not touch the real folders, so
 # run_exclusive.rb runs here with the user database's home replaced by a folder of its own.
 fh=$rx/fh; fh_sup=$(rx_sup $fh); legacy="$fh_sup/software-factory/run-exclusive.lock"; newlock="$fh_sup/fabrikito/run-exclusive.lock"
@@ -775,4 +849,5 @@ el_ran && ok "test/e2e.sh goes on when git cannot describe the tree after the wa
 [ -z "$(ls -A "$rx_ghs")" ] \
   && ok "run-exclusive: no start of the library in this area fell back to a default lock outside its case's own folder" || { bad "run-exclusive: a start of the library fell back to a default lock, here under the guard folder and on the host's real lock without the guard"; ls -A "$rx_ghs/"*; }
 if [ $rx_rubyopt_set = 1 ]; then export RUBYOPT=$rx_rubyopt; else unset RUBYOPT; fi; unset RX_GUARD_HOME
+umask "$rx_umask"
 e2e_end=exclusive # the last line: test/e2e.sh checks that the file ran to here

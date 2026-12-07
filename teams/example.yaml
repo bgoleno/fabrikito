@@ -160,7 +160,8 @@ kickoff: >-
 # fabrikito adds three sets itself: an Edit deny on the files that change a seat's next start (team
 # file, prompts, launcher, generated state, Claude Code's own settings), an ask on any push to
 # the base branch (from repo.base), and a deny on a typed `tmux kill-server` or `tmux kill-session`
-# (so an ask or an allow on one of those patterns here is refused as having no effect).
+# (short forms included), `pkill tmux` or `killall tmux` (so an ask or an allow on one of those
+# patterns here is refused as having no effect).
 # `./fabrikito check` lists what each seat gets.
 permissions:
   deny:

@@ -813,10 +813,13 @@ cmd_up() {
     # The prompt, the kickoff and the launch script are removed by their exact paths too, before
     # each is written: > follows a link at the file, so up would write wherever a link a seat put
     # there points (#194, sec on #174). rm -f removes the link itself, never what it points at.
+    # Each is made for the owner only, whatever the umask up runs under (0002 on Ubuntu, #377): in a
+    # subshell, so the umask the seats inherit is left alone.
     rm -f "$STATE/prompts/$r.md" "$STATE/prompts/$r.kickoff" "$STATE/launch/$r.sh"
-    TEAM_SCRIPT=$SELF TEAM_LOG=$LOG cfg render "$r" >"$STATE/prompts/$r.md"
-    TEAM_SCRIPT=$SELF TEAM_LOG=$LOG cfg kickoff "$r" >"$STATE/prompts/$r.kickoff"
+    (umask 077; TEAM_SCRIPT=$SELF TEAM_LOG=$LOG cfg render "$r" >"$STATE/prompts/$r.md")
+    (umask 077; TEAM_SCRIPT=$SELF TEAM_LOG=$LOG cfg kickoff "$r" >"$STATE/prompts/$r.kickoff")
     launch="$STATE/launch/$r.sh"
+    (umask 077; : >"$launch")
     {
       echo '#!/usr/bin/env bash'
       printf 'cd %q\n' "$dir"
@@ -855,7 +858,7 @@ cmd_up() {
       printf '  --append-system-prompt "$(cat %q)" \\\n' "$STATE/prompts/$r.md"
       printf '  "$(cat %q)"\n' "$STATE/prompts/$r.kickoff"
     } >"$launch"
-    chmod +x "$launch"
+    chmod 700 "$launch"
 
     # The record of a setup that never finished stops counting here, whatever led to this start: once
     # a seat has worked in the tree, files in it are no longer that setup's leftovers (setup_refusal).
@@ -922,29 +925,6 @@ cmd_titles() {
     n=$((n + 1))
   done
   echo "set the terminal title of $n running seat(s)"
-}
-
-# Run osascript with a time limit. A macOS Automation permission prompt would otherwise leave it
-# waiting forever, and `up` with it.
-run_osa() {
-  local out p i rc=0
-  out=$(mktemp "${TMPDIR:-/tmp}/fabrikito-osa.XXXXXX")
-  osascript "$@" >"$out" 2>&1 &
-  p=$!
-  for i in $(seq 1 60); do
-    kill -0 "$p" 2>/dev/null || break
-    sleep 0.5
-  done
-  if kill -0 "$p" 2>/dev/null; then
-    kill "$p" 2>/dev/null
-    rm -f "$out"
-    echo "osascript timed out after 30s (is a macOS Automation permission prompt waiting for iTerm?)" >&2
-    return 1
-  fi
-  wait "$p" || rc=$?
-  cat "$out"
-  rm -f "$out"
-  return "$rc"
 }
 
 # The AppleScript that builds the tab. Arguments: role ids, the primary first.
@@ -1120,7 +1100,7 @@ EOF
     case $first$last$count in ''|*[!0-9]*) continue ;; esac
     [ "$count" -ge "$SAY_NOTICE_COUNT" ] || continue
     printf 'NOTICE %s: its input box held text when %s sends were refused between %s and %s (as of the last refusal: only a later say clears this). If it is a message fragment say left, run: %s flush %s\n' \
-      "$r" "$count" "$(date -r "$first" '+%Y-%m-%dT%H:%M:%S')" "$(date -r "$last" '+%Y-%m-%dT%H:%M:%S')" "$SELF" "$r"
+      "$r" "$count" "$(epoch_time "$first" || echo '?')" "$(epoch_time "$last" || echo '?')" "$SELF" "$r"
   done
 }
 
@@ -1158,8 +1138,9 @@ resolve_claude() {
 # has one name (sec on #234): up makes it with cp, so a second name means it was put there, and a hard
 # link to the shared file itself would change under the seats when that file is written in place.
 copy_same_or_die() {
-  if [ -f "$CLAUDE_COPY" ] && [ "$(stat -f %l "$CLAUDE_COPY")" = 1 ] &&
-    [ "$(stat -f %z "$CLAUDE_COPY")" = "$(stat -f %z "$CLAUDE_SRC")" ] && cmp -s "$CLAUDE_COPY" "$CLAUDE_SRC"; then
+  local size
+  if [ -f "$CLAUDE_COPY" ] && [ "$(fs_links "$CLAUDE_COPY")" = 1 ] && size=$(fs_size "$CLAUDE_COPY") &&
+    [ "$size" = "$(fs_size "$CLAUDE_SRC")" ] && cmp -s "$CLAUDE_COPY" "$CLAUDE_SRC"; then
     return 0
   fi
   # Not only a planted file: the shared claude can also change without a new version, as a reinstall
@@ -1167,15 +1148,16 @@ copy_same_or_die() {
   die "$CLAUDE_COPY is not a copy of $CLAUDE_SRC (claude $CLAUDE_VERSION): its bytes differ, or it has a second name (a hard link). So up starts no seat on it: it was refused, not replaced. Either it was put there (report it), or the shared claude changed without a new version (if a reinstall is under way, retry up when it is done). Once no seat runs it ($SELF status), remove that exact file, then run up again"
 }
 
-# Make the copy if it is not there yet: an APFS clone (cp -c: a file of its own that shares the
-# original's blocks) where the state folder is on the same file system, else a plain copy. It is
+# Make the copy if it is not there yet: an APFS clone or a reflink (clone_copy: a file of its own that
+# shares the original's blocks) where the state folder is on a file system that has them, else a plain
+# copy. It is
 # checked before it is moved into place, so a seat never runs a partial copy. Any failure stops up:
 # falling back to the shared file would bring the problem back without a sign.
 copy_link() {
   [ ! -L "$CLAUDE_COPY" ] || die "$CLAUDE_COPY is a symlink, not a copy of claude, so up starts no seat on it: it was refused, not removed. Once no seat runs it ($SELF status), remove that exact link, then run up again"
 }
 ensure_claude_copy() {
-  local dir tmp how
+  local dir tmp how size mv_rc=0 mv_err
   # A link at the copy would have every seat run whatever it points at, and [ -x ] follows it, so a
   # link is refused, before and after the move below (#194, sec on #174). Only a seat could put one
   # there. The copy's folder is checked to be a real one by cmd_up (#174).
@@ -1183,52 +1165,52 @@ ensure_claude_copy() {
   [ -x "$CLAUDE_COPY" ] && { copy_same_or_die; return 0; }
   dir=$(dirname "$CLAUDE_COPY")
   tmp="$dir/.claude.partial.$$"
-  mkdir -p "$dir" 2>/dev/null || die "could not copy claude to $dir (cannot create the folder)"
-  # cp writes through a link at the temp name (it is predictable: the pid), so it goes first.
+  # Owner-only whatever the umask (0002 on Ubuntu): an explicit mode, and chmod for a folder that was
+  # there (cmd_up checked that it is a real folder, not a link).
+  mkdir -p -m 700 "$dir" 2>/dev/null && chmod go-rwx "$dir" 2>/dev/null || die "could not copy claude to $dir (cannot create the folder)"
+  # A link at the temp name (it is predictable: the pid) is removed first; clone_copy refuses one too.
   rm -f "$tmp"
-  how=clone
-  if ! cp -c "$CLAUDE_SRC" "$tmp" 2>/dev/null; then
-    rm -f "$tmp"
-    how=copy
-    cp "$CLAUDE_SRC" "$tmp" 2>/dev/null || { rm -f "$tmp"; die "could not copy $CLAUDE_SRC to $dir (no space, or no permission?)"; }
-  fi
-  if [ "$(stat -f %z "$tmp")" != "$(stat -f %z "$CLAUDE_SRC")" ] ||
+  how=$(clone_copy "$CLAUDE_SRC" "$tmp") || { rm -f "$tmp"; die "could not copy $CLAUDE_SRC to $dir (no space, or no permission?)"; }
+  size=$(fs_size "$tmp") || size=""
+  if [ -z "$size" ] || [ "$size" != "$(fs_size "$CLAUDE_SRC")" ] ||
     [ "$("$tmp" --version 2>/dev/null | awk 'NR == 1 { print $1 }')" != "$CLAUDE_VERSION" ]; then
     rm -f "$tmp"
     die "the copy of claude in $dir does not match $CLAUDE_SRC; retry up"
   fi
   chmod 0555 "$tmp"
   # Another up may have made the copy meanwhile, and its seat may already run it: never replace it.
-  # macOS mv -n exits 0 even when it does not move, so the temp file still being there is the sign.
-  mv -n "$tmp" "$CLAUDE_COPY" || { rm -f "$tmp"; die "could not copy claude to $CLAUDE_COPY"; }
+  # mv -n then leaves the temp file, and that is the sign: its exit status is not, as it differs (macOS
+  # and GNU before 9.4 exit 0, GNU 9.4 exits 1, "not replacing"). A failure that left nothing at the
+  # copy's path stops up, as a failure always did, with mv's own reason (a full disk, a permission). Its
+  # "not replacing" in the race above is not shown: that up goes on with the other's copy.
+  mv_err=$(mv -n "$tmp" "$CLAUDE_COPY" 2>&1) || mv_rc=$? # portable-ok: the exit status is not relied on (above)
+  mv_err=${mv_err:+: $(log_field "$mv_err")}
   if [ -e "$tmp" ]; then
     rm -f "$tmp"
+    [ -e "$CLAUDE_COPY" ] || [ -L "$CLAUDE_COPY" ] || die "could not copy claude to $CLAUDE_COPY$mv_err"
     copy_link
     [ -x "$CLAUDE_COPY" ] || die "$CLAUDE_COPY exists but is not a runnable copy of claude; remove that exact file, then retry up"
     # Made by another up, which checked it against the same shared file, unless it was put there.
     copy_same_or_die
     return 0
   fi
+  [ "$mv_rc" = 0 ] || die "could not copy claude to $CLAUDE_COPY$mv_err"
   rm -f "$dir/.how"
-  echo "$how" >"$dir/.how"
+  (umask 077; echo "$how" >"$dir/.how")
   echo "  copied claude $CLAUDE_VERSION to $CLAUDE_COPY ($how)"
 }
 
 # The executable a running seat's claude process runs (its real path), REPLACED when the file at
 # that path is no longer the one it runs (another file put in its place, or its folder gone), "-"
-# when no claude runs in the pane, "?" when it cannot be told. lsof keeps printing the old path
-# after a replacement, so the device and inode are what is compared.
+# when no claude runs in the pane, "?" when it cannot be told (exe_of_pid: lsof on macOS, /proc on
+# Linux, comparing device and inode, since both keep naming the old path after a replacement).
 seat_exe() {
-  local tty pid line
+  local tty pid exe
   tty=$(tmux display-message -p -t "=$(session "$1"):" '#{pane_tty}' 2>/dev/null) || { echo "?"; return; }
   pid=$(ps -t "${tty#/dev/}" -o pid=,comm= | awk '$2 ~ /(^|\/)claude(\.exe)?$/ { print $1; exit }')
   [ -n "$pid" ] || { echo "-"; return; }
-  # "<device, hex> <inode> <path>" of the claude executable it runs; stat gives the device in decimal.
-  line=$(lsof -a -p "$pid" -d txt -FDin 2>/dev/null |
-    awk '/^D/ { d = substr($0, 2) } /^i/ { i = substr($0, 2) } /^n/ { n = substr($0, 2); if (n ~ /(^|\/)claude(\.exe)?$/) { print d " " i " " n; exit } }')
-  [ -n "$line" ] || { echo "?"; return; }
-  set -- $line
-  if [ "$(stat -f '%d %i' "${line#* * }" 2>/dev/null)" = "$(printf '%d' "$1" 2>/dev/null) $2" ]; then echo "${line#* * }"; else echo REPLACED; fi
+  exe=$(exe_of_pid "$pid") && [ -n "$exe" ] || { echo "?"; return; }
+  echo "$exe"
 }
 
 # True when a claude process is attached to the seat's terminal. The pane's own command name is
@@ -1596,7 +1578,7 @@ say_refusal_log() {
 say_box_blocked() {
   local to=$1 label=$2 body=$3 why=$4 sender h now first=0 last=0 count=0 k t v class=box-text out lastseen="" kept="" n=0
   sender=${label#\[from }; sender=${sender%\] }
-  h=$(printf '%s\n%s\n%s' "$sender" "$to" "$body" | shasum -a 256 2>/dev/null | cut -c1-64)
+  h=$(printf '%s\n%s\n%s' "$sender" "$to" "$body" | sha256_hex) || h=""
   # No hash for a message to or from sec (sec on #292): a short text could be guessed from it. The cost
   # is that such a message is not refused as a repeat; it is refused for the box, as the first time.
   if [ "$to" = sec ] || [ "$sender" = sec ]; then h=""; fi
@@ -2038,7 +2020,9 @@ cmd_say() {
 # log never has a second link. The argument lets another append-only state file reuse the guard (#216).
 log_unsafe() {
   local f=${1:-$LOG}
-  [ -L "$f" ] || [ -p "$f" ] || { [ -f "$f" ] && [ "$(stat -f %l "$f" 2>/dev/null || echo 1)" -gt 1 ]; }
+  # A link count that cannot be read while the file is still there is taken as a second name; a file
+  # gone since the -f test is not one (it is made anew).
+  [ -L "$f" ] || [ -p "$f" ] || { [ -f "$f" ] && [ "$(fs_links "$f" || { [ -e "$f" ] && echo 2; } || echo 1)" -gt 1 ]; }
 }
 
 # send_one, with what it prints held for cmd_say to show after the log line (#128).
@@ -2113,9 +2097,9 @@ EOF
           say_box_free "$to"
           status=FLUSHED
           if [ "$v" = "$rt" ] || { [ "${v#"$lab"}" != "$v" ] && [[ ${v#"$lab"} =~ $ph ]]; }; then
-            out="the input box of $to held the whole message from $sender (at $(date -r "$when" '+%Y-%m-%dT%H:%M:%S')); it was submitted as it was"
+            out="the input box of $to held the whole message from $sender (at $(epoch_time "$when" || echo '?')); it was submitted as it was"
           else
-            out="the input box of $to held a fragment of a message from $sender (at $(date -r "$when" '+%Y-%m-%dT%H:%M:%S')); it was submitted as is: ask $sender to resend"
+            out="the input box of $to held a fragment of a message from $sender (at $(epoch_time "$when" || echo '?')); it was submitted as is: ask $sender to resend"
           fi
         fi
       fi
@@ -2140,112 +2124,32 @@ cmd_attach() {
   if [ -n "${TMUX:-}" ]; then tmux switch-client -t "=$(session "$r")"; else tmux attach -t "=$(session "$r")"; fi
 }
 
-# The pids of the processes whose working folder is folder $1 or inside it, one line, from lsof
-# (macOS prints every process's cwd, physically resolved, in about half a second). Returns 2 when
-# lsof cannot answer: it lists itself at least, so an empty list means it failed; 4 when no lsof is
-# found (cwd_lsof). Returns 3 for a path that cannot be matched in what lsof prints (see cwd_path).
-cwd_users() {
-  local p out rc=0
-  p=$(cwd_path "$1") || rc=$?
-  [ "$rc" -eq 0 ] || return "$rc"
-  rc=0; out=$(cwd_snapshot) || rc=$?
-  [ "$rc" -eq 0 ] || return "$rc"
-  printf '%s\n' "$out" | cwd_filter "$p"
-}
-
-# Folder $1 as lsof prints a working folder (physically resolved), or status 2 when it cannot be
-# entered, or 3 when it cannot be matched in what lsof prints. lsof writes a backslash as two, an ASCII
-# control as ^X or backslash-letter, a newline as backslash-n, and a byte that is not valid UTF-8 as
-# \xNN, all of which a folder name of their own could also hold, so a path with any of them is not
-# matched at all. Any other character is matched in both the forms lsof uses (cwd_filter).
-cwd_path() {
-  local p
-  p=$(CDPATH= cd -- "$1" 2>/dev/null && pwd -P) || return 2
-  # A newline too: grep reads lines, so it would never see one.
-  case $p in *\\* | *$'\n'*) return 3 ;; esac
-  # A here-string, not a pipe: under pipefail, grep -q stopping early could fail the printf.
-  if LC_ALL=C grep -q '[[:cntrl:]]' <<<"$p"; then return 3; fi
-  if LC_ALL=C grep -q '[^ -~]' <<<"$p" && ! ruby -e 'exit(ARGV[0].dup.force_encoding("UTF-8").valid_encoding?)' "$p"; then return 3; fi
-  printf '%s\n' "$p"
-}
-
-# lsof from PATH, or /usr/sbin/lsof, where macOS has it, when PATH has none (a script's PATH of
-# /usr/bin:/bin holds none). Status 1 when there is neither.
-cwd_lsof() {
-  local l
-  if l=$(command -v lsof 2>/dev/null) && [ -n "$l" ]; then printf '%s\n' "$l"; return 0; fi
-  if [ -x /usr/sbin/lsof ]; then echo /usr/sbin/lsof; return 0; fi
-  return 1
-}
-
-# Every process's working folder, as lsof lists them (lsof $CWD_ARGS), or status 2 when it gives no
-# answer: it lists itself at least, so an empty list means it failed; 4 when there is no lsof. One call
-# answers for any number of folders. It runs with a time limit (TEAM_LSOF_TIMEOUT seconds, default 20;
-# it takes about half a second), in a process group of its own that is killed at the limit: up asks
-# before it starts anything, and an lsof that hangs (an unreachable network mount) must not hang up.
-# Past the limit there is no answer. The wait after the KILL is bounded too: an lsof stuck in the
-# kernel (uninterruptible, on a dead mount) is left behind rather than waited for.
-CWD_ARGS="-w -d cwd -F pn"
-cwd_limit() { case ${TEAM_LSOF_TIMEOUT:-} in '' | *[!0-9]*) echo 20 ;; *) echo "$TEAM_LSOF_TIMEOUT" ;; esac; }
-cwd_cmd() { printf '%s %s\n' "$(cwd_lsof || echo lsof)" "$CWD_ARGS"; }
-cwd_snapshot() {
-  local out l
-  l=$(cwd_lsof) || return 4
-  # shellcheck disable=SC2086 # CWD_ARGS is a fixed list of arguments, split on purpose
-  out=$(ruby -e 'limit = Float(ARGV.shift); r, w = IO.pipe
-    pid = spawn(*ARGV, out: w, err: File::NULL, pgroup: true); w.close
-    out = +""; t = Thread.new { out << r.read }
-    unless t.join(limit)
-      begin; Process.kill("KILL", -pid); rescue SystemCallError; end
-      Thread.new { Process.wait(pid) }.join(2); exit! 124
-    end
-    Process.wait(pid); print out' "$(cwd_limit)" "$l" $CWD_ARGS 2>/dev/null) || true
-  [ -n "$out" ] || return 2
-  printf '%s\n' "$out"
-}
-
-# From lsof's list on stdin, the pids whose working folder is $1 (as cwd_path gives it) or inside it.
-# lsof prints a character it takes as printable in its locale as it is, and any other as its bytes,
-# each written \xNN: é comes out as it is under a UTF-8 locale and as \xc3\xa9 under C, and a bidi
-# override as its bytes under both, so one path can come out in both forms at once. Each character
-# that is not ASCII is matched in either form; cwd_path has refused a path with a backslash of its own,
-# so a \x in lsof's line can only be such an escape.
-cwd_filter() {
-  # The path goes in through the environment, as bytes: an argument or awk -v would read escapes in it.
-  P=$1 ruby -e '
-    pat = ENV["P"].dup.force_encoding("UTF-8").each_char.map do |c|
-      next Regexp.escape(c.b) if c.ascii_only?
-      "(?:" + Regexp.escape(c.b) + "|" + c.bytes.map { |b| format("\\\\x(?i:%02x)", b) }.join + ")"
-    end.join
-    # Built as bytes whole: the literals here are in the locale encoding, so a path of ASCII only would
-    # otherwise give a UTF-8 regexp under a UTF-8 locale, and matching it against a binary line that holds
-    # the raw non-ASCII working folder of another process would raise.
-    re = Regexp.new(("\\An" + pat + "(?:/|\\z)").b, Regexp::FIXEDENCODING)
-    pids = []; pid = nil
-    STDIN.binmode.each_line do |l|
-      l = l.chomp
-      if l.start_with?("p") then pid = l[1..-1]
-      elsif l.start_with?("n") && re.match?(l) then pids << pid
-      end
-    end
-    puts pids.join(" ") unless pids.empty?'
-}
-
 # up starts no seat in an existing worktree where a process is already at work (the test migrate has
 # before it removes one). `alive` asks only the tmux server this command reaches: from another server, or
 # for a copy of the team file with another prefix, the real seat looks down, and up would start a second
 # session in its worktree, with the same role, prompt and kickoff. Asked for the roles this up would
-# start and no others (down, a worktree seat, the folder exists), with one lsof call for all of them,
-# before anything is made or started; a project-type folder is not asked about, since the owner's own
-# editor and shells normally work there. No answer (lsof failed, or ran past its limit) and a path lsof
-# cannot print as it is both stop up as well: it cannot tell. There is no flag to pass: the owner stops
+# start and no others (down, a worktree seat, the folder exists), with one list of working folders for
+# all of them (cwd_list in lib/platform.sh: one lsof call on macOS, /proc on Linux), before anything is
+# made or started; a project-type folder is not asked about, since the owner's own editor and shells
+# normally work there. No answer (lsof failed, or ran past its limit) and a path the list cannot show as
+# it is (cwd_form) both stop up as well: it cannot tell. There is no flag to pass: the owner stops
 # the process. up's own ancestors are not excepted, since a seat that runs up for its own role on another
 # server is the very case, so a shell standing in a seat's worktree is refused too, and told so.
 # A down followed at once by an up is the documented way to restart a seat, and a session's processes
 # are not all gone the moment tmux returns: so up looks again, a second apart, a few times before it
 # refuses.
+# The processes of this user's whose working folder could not be read (cwd_list's u lines: Linux, a
+# process that is not dumpable), named on one line each as "note: ...": up does not count them (see
+# cwd_list in lib/platform.sh for why), and the owner can look. $1 is the list, $2 the command.
+cwd_unread_note() {
+  local u
+  for u in $(printf '%s\n' "$1" | cwd_unread); do
+    echo "note: the working folder of process $u ($(log_field "$(pid_name "$u" || echo '?')")), one of this user's, could not be read; $2 does not count it"
+  done
+}
+
 refuse_busy_worktrees() {
-  local r dir p rc snap users busy i tries=0
+  local r dir p rc snap users busy i tries=0 within
   local -a ask=() paths=()
   for r in "$@"; do
     if alive "$r"; then continue; fi
@@ -2253,27 +2157,30 @@ refuse_busy_worktrees() {
     dir=$(workdir "$r")
     [ -d "$dir" ] || continue
     rc=0
-    p=$(cwd_path "$dir") || rc=$?
-    [ "$rc" -eq 0 ] || die "cannot tell whether a running process works in $(log_field "$dir"), the worktree of $r: that path cannot be matched in what lsof prints (a backslash, a control character or bytes that are not UTF-8 in it), or it cannot be entered. No seat was started."
+    p=$(cwd_form "$dir") || rc=$?
+    [ "$rc" -eq 0 ] || die "cannot tell whether a running process works in $(log_field "$dir"), the worktree of $r: that path cannot be matched in what $(cwd_source) prints (a backslash, a control character or bytes that are not UTF-8 in it), or it cannot be entered. No seat was started."
     ask+=("$r")
     paths+=("$p")
   done
   [ "${#ask[@]}" -gt 0 ] || return 0
   while :; do
-    rc=0; snap=$(cwd_snapshot) || rc=$?
-    [ "$rc" -ne 4 ] || die "cannot tell whether a running process works in the worktree of ${ask[*]}: lsof was found neither on PATH nor at /usr/sbin/lsof. No seat was started. Put lsof on PATH, then run up again."
-    [ "$rc" -eq 0 ] || die "cannot tell whether a running process works in the worktree of ${ask[*]}: '$(cwd_cmd)' gave no answer within $(cwd_limit)s. No seat was started. Run that command by hand to see why, then run up again."
+    rc=0; snap=$(cwd_list) || rc=$?
+    [ "$rc" -ne 4 ] || die "cannot tell whether a running process works in the worktree of ${ask[*]}: $(cwd_why 4). No seat was started. Put lsof on PATH, then run up again."
+    # Only lsof (macOS) runs under a time limit; /proc gives no answer for other reasons.
+    within=""; [ "$FAB_OS" != macos ] || within=" within $(cwd_list_limit)s"
+    [ "$rc" -eq 0 ] || die "cannot tell whether a running process works in the worktree of ${ask[*]}: '$(cwd_list_cmd)' gave no answer$within. No seat was started. Run that command by hand to see why, then run up again."
     busy=""
     for i in "${!ask[@]}"; do
-      users=$(printf '%s\n' "$snap" | cwd_filter "${paths[$i]}")
+      users=$(printf '%s\n' "$snap" | cwd_match "${paths[$i]}")
       [ -z "$users" ] || busy="$busy${busy:+$'\n'}REFUSE ${ask[$i]}: $(log_field "${paths[$i]}") is the working folder of a running process (pid $users): a seat, or another session, may be at work in it"
     done
-    [ -n "$busy" ] || return 0
+    [ -n "$busy" ] || { cwd_unread_note "$snap" up >&2; return 0; }
     tries=$((tries + 1))
     [ "$tries" -lt 5 ] || break
     sleep 1
   done
   printf '%s\n' "$busy" >&2
+  cwd_unread_note "$snap" up >&2
   die "no seat was started: up starts none in a worktree where a process is already at work (looked $tries times, a second apart, since a seat that was just stopped takes a moment to go). Stop that process first. It may be a seat of this team started from another tmux server, a live test's or a dev server left running in the worktree, or the shell you run up from: then run up from another folder."
 }
 
@@ -2289,9 +2196,12 @@ refuse_busy_worktrees() {
 # #105's rule (refuse a team file outside teams/ on the default tmux server) is not applied here: it
 # acts only on the default server, while the gap #121 found is on a private server, which that rule
 # lets through by design. The working-folder check holds on any server, and for a copy with another
-# session prefix too, whose `alive` misses the real seats even on the default server.
+# session prefix too, whose `alive` misses the real seats even on the default server. One part does not:
+# a process whose working folder cannot be read (Linux, not dumpable) blocks the removal only when it
+# descends from the tmux server this command reaches; with another server's seats, or none reachable,
+# it is named in a note and not counted.
 cmd_migrate() {
-  local roles="" r p s b dir name moved=0 users cu a state_ok=0
+  local roles="" r p s b dir name moved=0 users cu a state_ok=0 list fp srv held maybe why u pu
   for a in "$@"; do
     case $a in
       --state-from-env) state_ok=1 ;;
@@ -2321,14 +2231,37 @@ cmd_migrate() {
       if [ -n "$b" ]; then echo "REFUSE $r: $s has branch '$(log_field "$b")' checked out; move that work by hand"; continue; fi
       if ! git -C "$p" merge-base --is-ancestor HEAD "$(base_ref)"; then echo "REFUSE $r: $s HEAD is not contained in $BASE (unpushed commits)"; continue; fi
       # set -e: a failing $(...) assignment would end the script, so its status is caught here.
-      cu=0; users=$(cwd_users "$p") || cu=$?
+      # cwd_pids's parts (lib/platform.sh), so that the list also gives this user's processes whose
+      # working folder could not be read.
+      cu=0; users=""; list=""; fp=$(cwd_form "$p") || cu=$?
+      [ "$cu" -ne 0 ] || { list=$(cwd_list) || cu=$?; }
+      [ "$cu" -ne 0 ] || users=$(printf '%s\n' "$list" | cwd_match "$fp") || cu=2
       case $cu in
         0) ;;
-        3) echo "REFUSE $r: cannot tell whether a running process works in $s: lsof escapes characters in its path (a backslash, a control character or bytes that are not UTF-8); remove it by hand"; continue ;;
-        4) echo "REFUSE $r: cannot tell whether a running process works in $s: lsof was found neither on PATH nor at /usr/sbin/lsof"; continue ;;
-        *) echo "REFUSE $r: cannot tell whether a running process works in $s (lsof gave no answer)"; continue ;;
+        3) echo "REFUSE $r: cannot tell whether a running process works in $s: $(cwd_why 3); remove it by hand"; continue ;;
+        4) echo "REFUSE $r: cannot tell whether a running process works in $s: $(cwd_why 4)"; continue ;;
+        *) echo "REFUSE $r: cannot tell whether a running process works in $s ($(cwd_why 2))"; continue ;;
       esac
       if [ -n "$users" ]; then echo "REFUSE $r: $s is the working folder of a running process (pid $users); stop it first"; continue; fi
+      # A process of this user's whose working folder could not be read (Linux: not dumpable) counts when
+      # this team's tmux server started it: migrate removes files, so a seat's own process blocks the
+      # removal, named. Any other (an ssh-agent or gpg-agent started outside the team) is named and does
+      # not block: such agents work in / or the home folder (cwd_list in lib/platform.sh says why).
+      # Only the tmux server this command reaches is asked: with none, such a process is named in a note.
+      srv=""; held=""; maybe=""
+      for u in $(printf '%s\n' "$list" | cwd_unread); do
+        if [ -z "$srv" ]; then srv=$(tmux list-sessions -F '#{pid}' 2>/dev/null) || srv=""; srv=${srv%%$'\n'*}; [ -n "$srv" ] || srv=none; fi
+        # pid_under: 2 (the chain could not be read) counts as under the server, worded "may".
+        pu=0; [ "$srv" = none ] || pid_under "$u" "$srv" || pu=$?
+        if [ "$srv" = none ]; then echo "note   $r: the working folder of process $u ($(log_field "$(pid_name "$u" || echo '?')")), one of this user's, could not be read; migrate reaches no tmux server of this team's to ask whether it started it, so does not count it"
+        elif [ "$pu" = 0 ]; then held="$held${held:+ }$u"
+        elif [ "$pu" = 2 ]; then maybe="$maybe${maybe:+ }$u"
+        else echo "note   $r: the working folder of process $u ($(log_field "$(pid_name "$u" || echo '?')")), one of this user's, could not be read; this team's tmux server did not start it, so migrate does not count it"; fi
+      done
+      why=""
+      [ -z "$held" ] || why="the working folder of process $held, which this team's tmux server started, could not be read"
+      [ -z "$maybe" ] || why="$why${why:+; }the working folder of process $maybe, which may descend from this team's tmux server (its parent chain could not be read), could not be read"
+      if [ -n "$why" ]; then echo "REFUSE $r: cannot tell whether a running process works in $s: $why; stop it first"; continue; fi
       git -C "$REPO" worktree remove "$p"
       echo "moved  $r: removed $s; '$SELF -c $CONFIG up $r' recreates it at $dir"
       moved=$((moved + 1))

@@ -33,4 +33,42 @@ rule() { echo "permissions: { $1: [$2] }"; }
 # A stand-in's key log (a file, or stdin) with the bracketed-paste marks removed: say pastes a
 # message's label and its body separately (#150), so the label and the text sit in different pastes.
 keytext() { LC_ALL=C sed $'s/\033\\[20[01]~//g' "$@"; }
+# home_history_probe: test/e2e.sh calls it once, after the areas (#400). A shell the run starts keeps its
+# history in the run's folder (HISTFILE and ZDOTDIR, test/e2e.sh), or keeps none, and never in the user's
+# home. Two shells on the run's own server, as the run starts them: the server's default shell, a login
+# shell as a seat's pane has it, and bash -i with no startup files, as a case starts one. Each runs a
+# command that names the run and itself, then exits, which saves its history. The end of test/e2e.sh also
+# checks the home's history files for any line naming the run, from these shells or any other.
+home_history_probe() {
+  local s m i where home want
+  echo "--- shell history stays in the run's folder"
+  for s in e2e-hist-login e2e-hist-bash; do tmux kill-session -t "=$s" 2>/dev/null; done
+  tmux new-session -d -s e2e-hist-login -x 100 -y 20 && tmux new-session -d -s e2e-hist-bash -x 100 -y 20 "bash --norc --noprofile -i" \
+    || { bad "history probe: tmux could not start its two shells"; return; }
+  sleep 2
+  for s in e2e-hist-login e2e-hist-bash; do tmux send-keys -t "=$s:" ": e2e-history-probe $e2e_name $s" Enter; done
+  sleep 1
+  for s in e2e-hist-login e2e-hist-bash; do tmux send-keys -t "=$s:" "exit" Enter; done
+  i=0; while [ $i -lt 20 ] && { tmux has-session -t '=e2e-hist-login' 2>/dev/null || tmux has-session -t '=e2e-hist-bash' 2>/dev/null; }; do sleep 0.5; i=$((i + 1)); done
+  [ $i -lt 20 ] && ok "history probe: both shells ran their command and exited" || { bad "history probe: a shell had not exited 10 s after exit"; for s in e2e-hist-login e2e-hist-bash; do tmux kill-session -t "=$s" 2>/dev/null; done; }
+  for s in e2e-hist-bash e2e-hist-login; do
+    m="e2e-history-probe $e2e_name $s"
+    where=$(grep -r -l -a -F -- "$m" "$T/home" 2>/dev/null | sed "s|^$T/||" | tr '\n' ' ')
+    home=$(cd "$HOME" && grep -l -a -F -- "$m" $e2e_hist 2>/dev/null | tr '\n' ' '); where=${where% }; home=${home% }
+    case $s in
+      e2e-hist-bash) [ -z "$home" ] && [ "$where" = home/sh_history ] && ok "history probe: bash -i keeps its history in the run's folder (HISTFILE), not the user's home" || bad "history probe: bash -i saved its history in: ${where:-no file of the run} ${home:+and in the home: $home}" ;;
+      *)
+        # Where the login shell must have saved the mark, so a probe whose mark was never saved cannot pass:
+        # zsh on macOS by /etc/zshrc's HISTFILE=${ZDOTDIR:-$HOME}/.zsh_history, bash anywhere by HISTFILE.
+        # Another shell, or zsh elsewhere (no system file names its history, and it saves none by default),
+        # is only checked to have left nothing in the home.
+        case $FAB_OS:${SHELL##*/} in macos:zsh) want=home/zdot/.zsh_history ;; *:bash) want=home/sh_history ;; *) want= ;; esac
+        if [ -n "$want" ]; then
+          [ -z "$home" ] && [ "$where" = "$want" ] && ok "history probe: a login shell on the run's server (${SHELL##*/}) saves its history in the run's folder ($want), not the user's home" || bad "history probe: a login shell on the run's server (${SHELL##*/}) saved its history in: ${where:-no file of the run} ${home:+and in the home: $home}. $e2e_hist_hint"
+        else
+          [ -z "$home" ] && ok "history probe: a login shell on the run's server (${SHELL##*/}) keeps its history in the run's folder or none (${where:-none}), not the user's home" || bad "history probe: a login shell on the run's server saved its history in the user's home: $home. $e2e_hist_hint"
+        fi ;;
+    esac
+  done
+}
 e2e_end=lib # the last line: test/e2e.sh checks that the file ran to here

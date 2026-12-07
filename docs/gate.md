@@ -97,7 +97,13 @@ does not wait a second time.
   checkout. Teams on one machine share the user, so they share the lock.
   `FABRIKITO_RUN_LOCK` names another file, by an absolute path (the e2e uses its own). The folder is made
   owner-only when it is created, and a lock file or folder that is a symlink, or a lock file that is a
-  hard link, is refused. Never remove the lock file while a run holds it: a run that starts after that
+  hard link, is refused. So is a lock folder that another user owns, or that its group or others can
+  write ([#392](../../../issues/392)): whoever can write in it could replace the lock file, and two runs
+  would then hold two different locks. This holds for the default folder, the old-name one and one named by
+  `FABRIKITO_RUN_LOCK`. The run exits 1 before its command starts, naming the folder and the fix (`chmod
+  go-w <folder>`, or a lock in a folder of your own). Only the owner and the mode bits are read: an ACL
+  that lets others write in the folder, and a folder above it that others can write, are not checked yet
+  ([#405](../../../issues/405)). Never remove the lock file while a run holds it: a run that starts after that
   does not wait for the one holding it, and the holder can only say so when it ends. If the holder
   record next to the lock (`run-exclusive.lock.holder`) cannot be written (a full disk), nothing runs:
   the run exits 1 and says why, since a nested run could not otherwise see that its parent holds the lock.

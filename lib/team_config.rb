@@ -1195,13 +1195,34 @@ class TeamConfig
   # strips before it matches (https://code.claude.com/docs/en/permissions); a leading VAR=value is
   # matched past by a deny, so it needs no pattern. The exact form is listed beside `<command> *`,
   # which also matches the bare command, so that the plainest spelling does not rest on that reading.
-  # Not caught: a script, `sh -c`, tmux under another path, tmux's own short forms (kill-ser,
-  # kill-ses), and other commands that end a session (kill-window, kill-pane, respawn-pane -k).
-  TMUX_KILL_COMMANDS = %w[kill-server kill-session].freeze
-  def tmux_kill_rules
+  # Each command is listed with every short form tmux takes for it (#358): tmux runs any unambiguous
+  # prefix of a command name, and it has no alias for either. The forms are written out, not matched
+  # by a wildcard inside a word, so that the guard does not rest on an unconfirmed reading of the
+  # matcher. kill-s and kill-se are not listed: tmux 3.8 refuses both as ambiguous (kill-server,
+  # kill-session). A later tmux with another command starting kill-se would change which prefixes are
+  # unambiguous, so this list must be checked again then.
+  # Not caught: a script, `sh -c`, tmux under another path, other commands that end a session
+  # (kill-window, kill-pane, respawn-pane -k), and kill with a pid (kill $(pgrep tmux)).
+  TMUX_KILL_COMMANDS = %w[kill-server kill-serve kill-serv kill-ser kill-session kill-sessio kill-sessi kill-sess kill-ses].freeze
+  def tmux_kill_command_rules
     ['tmux', 'env tmux', 'env * tmux'].flat_map do |p|
       TMUX_KILL_COMMANDS.flat_map { |k| ["Bash(#{p} #{k})", "Bash(#{p} #{k} *)", "Bash(#{p} * #{k})", "Bash(#{p} * #{k} *)"] }
     end
+  end
+
+  # A signal to the tmux process ends the same server (#358). Each pattern starts at the command word
+  # and takes tmux as a whole word, so `pkill node`, `pkill -f tmuxinator` and a grep for the words
+  # match none. Both take more than one pattern or name (pkill's synopsis ends `pattern ...`), and
+  # procps' pkill takes options after the pattern too, so tmux may have options or others before it,
+  # after it, or both: `pkill tmux node` and `pkill tmux -f` end the server as `pkill tmux` does.
+  # No env forms: these are guards against the accident of typing one, as for tmux's own commands.
+  # Not caught: a pattern other than the word tmux (pkill reads a regular expression, so `pkill tmu`
+  # or `pkill -f bin/tmux` ends the server too), and pkill or killall through sudo or a full path.
+  TMUX_SIGNAL_RULES = ['Bash(pkill tmux)', 'Bash(pkill tmux *)', 'Bash(pkill * tmux)', 'Bash(pkill * tmux *)',
+                       'Bash(killall tmux)', 'Bash(killall tmux *)', 'Bash(killall * tmux)', 'Bash(killall * tmux *)'].freeze
+
+  def tmux_kill_rules
+    tmux_kill_command_rules + TMUX_SIGNAL_RULES
   end
 
   # Patterns (escaped) for the files that change what a seat runs at its next start, or the rules it
@@ -1523,7 +1544,10 @@ class TeamConfig
           !kills.include?(r) && !own_state_rules.include?(r)
       end
       asks = merged['ask'].count { |r| added_rules.include?(r) }
-      kill = kills.empty? ? '' : ", deny on #{kills.size} tmux kill-server and kill-session patterns"
+      sigs = kills & TMUX_SIGNAL_RULES
+      kill = if kills.empty? then ''
+             else ", deny on #{kills.size - sigs.size} tmux kill-server and kill-session patterns, short forms included, and #{sigs.size} pkill and killall tmux patterns"
+             end
       note = merged['allow'].any? { |r| note_rules(id).include?(r) } ? ', Edit allow on its own progress note and deny on the other seats\'' : ''
       tmp = merged['allow'].any? { |r| tmpdir_rules(id).include?(r) } ? ", Edit allow on its own temp folder (#{tmpdir(id)})" : ''
       memo = mem.empty? ? '' : ", Edit deny on the repository's auto-memory folder (#{mem.size} spellings)"
