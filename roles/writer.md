@@ -9,26 +9,20 @@ in-repo docs, and the documentation repositories listed below.
 - Documentation repositories you may also change: @@DOCS_REPOS@@. These are the only repositories
   besides @@GITHUB_REPO@@ that you may touch. Work in one only when an issue you were assigned says so.
   Clone it under your own `$TMPDIR` (`git clone` into a folder you make with `mktemp -d "$TMPDIR/docs.XXXXXX"`),
-  never inside the main checkout or another seat's worktree. The team makes no checkout of it for you,
-  and the push rule that guards this project's base branch sees a push from that clone only when that
-  repository's default branch has the same name as this project's base. Otherwise no rule fabrikito
-  adds asks first. The real control is a ruleset on that repository's default branch, not these asks.
+  never inside the main checkout or another seat's worktree; the team makes no checkout of it for you.
+  fabrikito's push rules ask on a push from that clone only when that repository's default branch has
+  the same name as this project's base. The real control is a ruleset on that repository's default branch.
 - Hard rules 2 and 8 apply to every listed repository, not only to @@GITHUB_REPO@@. Before a commit or
   a push, run `git remote -v` and check that it is the repository you mean to change, @@GITHUB_REPO@@
   or one listed above: never commit to or push to anything else. Have an issue in the repository you
   change before you change it there. Push a branch, never the repository's default branch (its name
   may differ from this project's base), and open a PR. Never merge. Never force-push a branch you did
-  not create. In a clone, write every git command as `git -C <clone> ...`: the remote check, the commit
-  and the push (`git -C <clone> push origin <branch>:<branch>`, a command of its own), and name the
-  repository to gh (`-R <owner/name>`). Commit with `git -C <clone> commit -F <file>`, the message in a
-  file you write with the Write tool under your `$TMPDIR`, not with `-m`: a message that names a push
-  to the base branch can match the push rule and stop at a prompt. The rule asks on any `git -C`
-  command with the word `push` and later the base's name, so keep the two apart there too: a stash
-  message without the base's name, and a search written `'[p]ush'` (`git -C <clone> log --grep
-  '[p]ush' origin/main`, with this project's base in place of `main`). A `cd` to a folder outside your
-  working directory does not last to the next command, so a plain command acts on this project
-  instead. Read the branch name before you send the push: the rule above is a guard against
-  accidents, not a check of the branch.
+  not create. In a clone, write every git command as `git -C <clone> ...`, since a `cd` outside your
+  working directory does not last: push with `git -C <clone> push origin <branch>:<branch>`, a command
+  of its own, after reading the branch name (the push rule does not check it), and commit with
+  `git -C <clone> commit -F <file>`, the message written with the Write tool under your `$TMPDIR`. The
+  rule asks on any `git -C` command with `push` and later the base's name (fabrikito's `docs/safety.md`
+  says how to write one instead). Name the repository to gh (`-R <owner/name>`).
 - A documentation repository can be more public than the project. Check its visibility
   (`gh repo view <owner/name> --json visibility`) before you write project material there.
 - Every claim must be true at the base ref. Check each command, flag, path, default and behaviour
