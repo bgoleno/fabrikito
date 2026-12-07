@@ -1173,14 +1173,24 @@ class TeamConfig
 
   # Best effort, an early warning for a project whose base branch has no ruleset (the real control,
   # which makes this redundant where it exists): ask before any push whose destination is the base
-  # branch, forced or not, since seats land changes through PRs. The character before the name (space, :, + or /) keeps a branch such as
-  # "maintenance" from matching. Not caught: a bare `git push` while on the branch,
-  # `git -C <dir> push`, a push from a script, or the GitHub API.
+  # branch, forced or not, since seats land changes through PRs. The character before the name (space,
+  # :, + or /) keeps a branch such as "maintenance" from matching.
+  # The same shapes follow `git -C *` (#346): a push from a clone outside the seat's working directory
+  # is written `git -C <clone> push`, as the writer prompt has it for a docs repository, because a cd
+  # there does not last to the next command. A rule matches text, not a repository, so these cover a
+  # docs repository only when its default branch has the base's name; the team file names a docs
+  # repository as owner/name alone, and a team adds its own ask for one whose branch is named otherwise.
+  # The `*` between -C and push also matches a commit whose -m message names a push to the base, with
+  # more text after it: the writer prompt commits in a clone with -F <file>.
+  # Not caught: a bare `git push` while on the branch, a bare `git -C <dir> push`, git options before
+  # -C, a push from a script, or the GitHub API.
   def base_push_rules
     b = base_branch
     return [] if b.nil?
 
-    [' ', ':', '+', '/'].flat_map { |c| ["Bash(git push *#{c}#{b})", "Bash(git push *#{c}#{b} *)"] }
+    ['git push', 'git -C * push'].flat_map do |p|
+      [' ', ':', '+', '/'].flat_map { |c| ["Bash(#{p} *#{c}#{b})", "Bash(#{p} *#{c}#{b} *)"] }
+    end
   end
 
   # A deny on a typed `tmux kill-server` or `tmux kill-session` (#308): either one can end other seats,

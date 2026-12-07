@@ -42,3 +42,11 @@ Nothing else needs a step. The third old variable, `FACTORY_RUN_EXCLUSIVE_HELD`,
 - `/fabrikito:ping` replies `fabrikito plugin loaded`.
 - The messages of the team-file check say "this fabrikito checkout", and the comments of the example
   team file say "fabrikito".
+
+**A push of the base written `git -C <dir> push` is asked too** ([#346](../../../issues/346))
+
+- The ask on a push to the base branch now also matches `git -C <dir> push ...`, the form a writer
+  uses in a docs clone. It covers a docs repository only when that repository's default branch has
+  the base's name; for one named otherwise, a team adds its own ask ([Safety](safety.md)). `check`
+  counts 16 push patterns, not 8. A commit in such a clone whose `-m` message names a push to the
+  base can be asked too, so the writer prompt commits there with `-F <file>`.

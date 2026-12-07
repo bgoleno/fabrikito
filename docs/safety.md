@@ -26,13 +26,21 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
 - an `ask` on any push to the base branch (from `repo.base`), forced or not, since changes land through
   PRs. It is an early warning for a project whose base branch has no protection. The real control is a
   ruleset on the base branch that blocks force-push and deletion and requires a PR; where one exists,
-  this ask is redundant. It matches command text, not a repository, and it does not see a push from a
-  clone of a repository listed in `repo.docs_repos`, for any branch name. The clone is outside the
-  seat's working directory, where a `cd` does not last to the next command, so the writer prompt has
-  the seat write every git command there as `git -C <clone> ...`, and `git -C <clone> push` is not
-  matched (see the first item under "What the rules cannot do" below). The writer prompt is the only
-  guard the team provides against a push to such a repository's default branch. The real control is
-  the same as for the base: a ruleset on that repository's default branch that requires a PR. The
+  this ask is redundant. It covers a push written `git push ...` and one written
+  `git -C <dir> push ...` ([#346](../../../issues/346)), the form the writer prompt gives for a clone
+  of a repository listed in `repo.docs_repos`: the clone is outside the seat's working directory,
+  where a `cd` does not last to the next command. The ask matches command text, not a repository, so
+  it names the base branch of this project, and it covers a docs repository only when that
+  repository's default branch has the same name. The team file names a docs repository as
+  `owner/name` alone, so fabrikito does not know any other name. For a docs repository whose default
+  branch is named otherwise, `trunk` say, add the same ask to the team file's `permissions`:
+  `ask: ["Bash(git -C * push * trunk)", "Bash(git -C * push * trunk *)"]`, and the same with `:`, `+`
+  and `/` in place of the space before `trunk`, for a refspec, a forced push or a full ref name. The
+  `*` between `-C` and `push` also matches a commit in such a clone whose `-m` message names a push to
+  the base with more text after it, which is then asked too: the writer prompt commits there with
+  `-F <file>`. A bare `git -C <dir> push` while on the base branch is not caught (see "What the rules
+  cannot do" below). The real control is the same as for the base: a ruleset on that repository's
+  default branch that requires a PR. The
   merge denies and asks name no
   repository, so they cover a `gh pr merge` in a docs repository clone as they do anywhere;
 - a `Bash` deny on a typed `tmux kill-server` or `tmux kill-session` ([#308](../../../issues/308)), for
@@ -161,8 +169,9 @@ them a boundary.
 What the rules cannot do:
 
 - A Bash rule matches the command text. The same program under another path (`/usr/bin/gh`), inside
-  `sh -c`, in a script, or reached another way is not matched: for example `git -C <dir> push`, a bare
-  `git push` while on the base branch, or `gh api` with a PATCH or DELETE on `git/refs/heads/<base>`.
+  `sh -c`, in a script, or reached another way is not matched: for example a bare `git push` or a bare
+  `git -C <dir> push` while on the base branch, a push with a git option before `-C` (`git -c k=v -C
+  <dir> push`), or `gh api` with a PATCH or DELETE on `git/refs/heads/<base>`.
 - A `Read` deny covers Claude's file tools and the file commands it recognises in Bash (`cat`, `head`,
   `tail`, `sed`, `tee`, redirects). It does not cover `grep -r` over a folder, `git show` of a committed
   file, or a Python or Node script that opens the file itself. A `Read` deny on `.env` files keeps a
