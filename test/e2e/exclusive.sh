@@ -437,6 +437,14 @@ for lo_m in 770 703; do
   [ "$(fs_mode $lo/m$lo_m)" = $lo_m ] && [ $rc = 1 ] && [ "$runs" = 0 ] && echo "$out" | grep -qF "$lo/m$lo_m can be written by its group or by others (mode $lo_m), and the lock is never taken in it" && echo "$out" | grep -qF "chmod go-w $lo/m$lo_m" && [ ! -e $lo/m$lo_m/lock ] \
     && ok "run-exclusive: a named lock in a folder of mode $lo_m is refused, naming the folder and the fix, and no run starts" || { bad "run-exclusive: a named lock in a folder of mode $lo_m (rc=$rc runs=$runs)"; echo "$out" | tail -2; }
 done
+# The fix it prints is a command to paste, and macOS's default lock folder is under "Application Support":
+# a folder whose name has a space is quoted in it, and the printed command, run as it is, lets the next run
+# start.
+lo_sp="$lo/two words"; mkdir -m 770 "$lo_sp"; rx_lo sp "$lo_sp/lock"
+lo_fix=$(echo "$out" | sed -n 's/.*(\(chmod go-w .*\)), or move it aside.*/\1/p'); lo_rc_sp=$rc; lo_runs_sp=$runs
+[ -n "$lo_fix" ] && sh -c "$lo_fix" 2>/dev/null; lo_m_sp=$(fs_mode "$lo_sp"); rx_lo sp "$lo_sp/lock"
+[ $lo_rc_sp = 1 ] && [ "$lo_runs_sp" = 0 ] && [ "$lo_m_sp" = 750 ] && [ $rc = 0 ] && [ "$runs" = 1 ] \
+  && ok "run-exclusive: the fix printed for a refused folder whose name has a space works when pasted, and the next run starts" || { bad "run-exclusive: the printed fix for a folder with a space (rc1=$lo_rc_sp runs1=$lo_runs_sp fix=[$lo_fix] mode=$lo_m_sp rc=$rc runs=$runs)"; echo "$out" | tail -2; }
 # Another user's folder: one that exists everywhere and that the system owns. Where the user running the
 # e2e owns it (a run as root), there is no such folder to use, and the case is a counted skip.
 if [ "$(ruby -e 'print File.stat("/usr").uid == Process.uid')" = false ]; then

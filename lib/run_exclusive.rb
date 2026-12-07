@@ -34,6 +34,7 @@
 require "json"
 require "etc"
 require "fileutils"
+require "shellwords"
 require_relative "platform"
 
 LOCK_POLL = 2       # seconds between tries while the lock is busy
@@ -164,7 +165,9 @@ def lock_dir!(dir, parents = false)
     die("#{dir} is owned by another user, and the lock is never taken in it: name a lock in a folder of your own with FABRIKITO_RUN_LOCK, or have that folder moved aside")
   end
   if (st.mode & 0o022) != 0
-    die(format("%s can be written by its group or by others (mode %o), and the lock is never taken in it: make it yours alone (chmod go-w %s), or move it aside", dir, st.mode & 0o777, dir))
+    # The command is quoted for a shell, to be pasted: macOS's default and old-name folders are under
+    # "Application Support".
+    die(format("%s can be written by its group or by others (mode %o), and the lock is never taken in it: make it yours alone (chmod go-w %s), or move it aside", dir, st.mode & 0o777, Shellwords.escape(dir)))
   end
 end
 lock_dir!(File.dirname(lock), default_lock)
