@@ -34,6 +34,7 @@
 require "json"
 require "etc"
 require "fileutils"
+require "shellwords"
 require_relative "platform"
 
 LOCK_POLL = 2       # seconds between tries while the lock is busy
@@ -156,6 +157,24 @@ def lock_dir!(dir, parents = false)
   end
   st = File.lstat(dir)
   die("#{dir} is a symlink or not a folder, and the lock is never taken through one: remove that exact path") if st.symlink? || !st.directory?
+  # The user's own and closed to others, as the queue is (#392): whoever can write in the folder can
+  # replace the lock file with another, and a run that opened the new one would not wait for a run that
+  # holds the old one. Checked for every lock folder this run takes a lock in: the variable's, the
+  # default one and the old-name one. A folder made above is owner-only and passes.
+  # Not checked yet (#405): an ACL that lets others write in the folder (only the mode bits are read), and
+  # a folder above it that others can write (one that could rename the lock folder aside).
+  if st.uid != Process.uid
+    die("#{dir} is owned by another user, and the lock is never taken in it: name a lock in a folder of your own with FABRIKITO_RUN_LOCK, or have that folder moved aside")
+  end
+  if (st.mode & 0o022) != 0
+    # The command is quoted for a shell, to be pasted: macOS's default and old-name folders are under
+    # "Application Support". Shellwords.escape raises on a name that is not UTF-8 (a Linux filesystem
+    # takes one), and the refusal would end in a stack trace (see utf8 above), so such a name is quoted
+    # as bytes. A valid name is not: quoting a letter's bytes one by one splits it on the screen, and
+    # what the screen shows is what gets pasted.
+    q = dir.valid_encoding? ? Shellwords.escape(dir) : Shellwords.escape(dir.b).force_encoding(dir.encoding)
+    die(format("%s can be written by its group or by others (mode %o), and the lock is never taken in it: make it yours alone (chmod go-w %s), or move it aside", dir, st.mode & 0o777, q))
+  end
 end
 lock_dir!(File.dirname(lock), default_lock)
 
