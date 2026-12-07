@@ -813,10 +813,13 @@ cmd_up() {
     # The prompt, the kickoff and the launch script are removed by their exact paths too, before
     # each is written: > follows a link at the file, so up would write wherever a link a seat put
     # there points (#194, sec on #174). rm -f removes the link itself, never what it points at.
+    # Each is made for the owner only, whatever the umask up runs under (0002 on Ubuntu, #377): in a
+    # subshell, so the umask the seats inherit is left alone.
     rm -f "$STATE/prompts/$r.md" "$STATE/prompts/$r.kickoff" "$STATE/launch/$r.sh"
-    TEAM_SCRIPT=$SELF TEAM_LOG=$LOG cfg render "$r" >"$STATE/prompts/$r.md"
-    TEAM_SCRIPT=$SELF TEAM_LOG=$LOG cfg kickoff "$r" >"$STATE/prompts/$r.kickoff"
+    (umask 077; TEAM_SCRIPT=$SELF TEAM_LOG=$LOG cfg render "$r" >"$STATE/prompts/$r.md")
+    (umask 077; TEAM_SCRIPT=$SELF TEAM_LOG=$LOG cfg kickoff "$r" >"$STATE/prompts/$r.kickoff")
     launch="$STATE/launch/$r.sh"
+    (umask 077; : >"$launch")
     {
       echo '#!/usr/bin/env bash'
       printf 'cd %q\n' "$dir"
@@ -855,7 +858,7 @@ cmd_up() {
       printf '  --append-system-prompt "$(cat %q)" \\\n' "$STATE/prompts/$r.md"
       printf '  "$(cat %q)"\n' "$STATE/prompts/$r.kickoff"
     } >"$launch"
-    chmod +x "$launch"
+    chmod 700 "$launch"
 
     # The record of a setup that never finished stops counting here, whatever led to this start: once
     # a seat has worked in the tree, files in it are no longer that setup's leftovers (setup_refusal).
@@ -922,29 +925,6 @@ cmd_titles() {
     n=$((n + 1))
   done
   echo "set the terminal title of $n running seat(s)"
-}
-
-# Run osascript with a time limit. A macOS Automation permission prompt would otherwise leave it
-# waiting forever, and `up` with it.
-run_osa() {
-  local out p i rc=0
-  out=$(mktemp "${TMPDIR:-/tmp}/fabrikito-osa.XXXXXX")
-  osascript "$@" >"$out" 2>&1 &
-  p=$!
-  for i in $(seq 1 60); do
-    kill -0 "$p" 2>/dev/null || break
-    sleep 0.5
-  done
-  if kill -0 "$p" 2>/dev/null; then
-    kill "$p" 2>/dev/null
-    rm -f "$out"
-    echo "osascript timed out after 30s (is a macOS Automation permission prompt waiting for iTerm?)" >&2
-    return 1
-  fi
-  wait "$p" || rc=$?
-  cat "$out"
-  rm -f "$out"
-  return "$rc"
 }
 
 # The AppleScript that builds the tab. Arguments: role ids, the primary first.
@@ -1120,7 +1100,7 @@ EOF
     case $first$last$count in ''|*[!0-9]*) continue ;; esac
     [ "$count" -ge "$SAY_NOTICE_COUNT" ] || continue
     printf 'NOTICE %s: its input box held text when %s sends were refused between %s and %s (as of the last refusal: only a later say clears this). If it is a message fragment say left, run: %s flush %s\n' \
-      "$r" "$count" "$(date -r "$first" '+%Y-%m-%dT%H:%M:%S')" "$(date -r "$last" '+%Y-%m-%dT%H:%M:%S')" "$SELF" "$r"
+      "$r" "$count" "$(epoch_time "$first" || echo '?')" "$(epoch_time "$last" || echo '?')" "$SELF" "$r"
   done
 }
 
@@ -1158,8 +1138,9 @@ resolve_claude() {
 # has one name (sec on #234): up makes it with cp, so a second name means it was put there, and a hard
 # link to the shared file itself would change under the seats when that file is written in place.
 copy_same_or_die() {
-  if [ -f "$CLAUDE_COPY" ] && [ "$(stat -f %l "$CLAUDE_COPY")" = 1 ] &&
-    [ "$(stat -f %z "$CLAUDE_COPY")" = "$(stat -f %z "$CLAUDE_SRC")" ] && cmp -s "$CLAUDE_COPY" "$CLAUDE_SRC"; then
+  local size
+  if [ -f "$CLAUDE_COPY" ] && [ "$(fs_links "$CLAUDE_COPY")" = 1 ] && size=$(fs_size "$CLAUDE_COPY") &&
+    [ "$size" = "$(fs_size "$CLAUDE_SRC")" ] && cmp -s "$CLAUDE_COPY" "$CLAUDE_SRC"; then
     return 0
   fi
   # Not only a planted file: the shared claude can also change without a new version, as a reinstall
@@ -1167,15 +1148,16 @@ copy_same_or_die() {
   die "$CLAUDE_COPY is not a copy of $CLAUDE_SRC (claude $CLAUDE_VERSION): its bytes differ, or it has a second name (a hard link). So up starts no seat on it: it was refused, not replaced. Either it was put there (report it), or the shared claude changed without a new version (if a reinstall is under way, retry up when it is done). Once no seat runs it ($SELF status), remove that exact file, then run up again"
 }
 
-# Make the copy if it is not there yet: an APFS clone (cp -c: a file of its own that shares the
-# original's blocks) where the state folder is on the same file system, else a plain copy. It is
+# Make the copy if it is not there yet: an APFS clone or a reflink (clone_copy: a file of its own that
+# shares the original's blocks) where the state folder is on a file system that has them, else a plain
+# copy. It is
 # checked before it is moved into place, so a seat never runs a partial copy. Any failure stops up:
 # falling back to the shared file would bring the problem back without a sign.
 copy_link() {
   [ ! -L "$CLAUDE_COPY" ] || die "$CLAUDE_COPY is a symlink, not a copy of claude, so up starts no seat on it: it was refused, not removed. Once no seat runs it ($SELF status), remove that exact link, then run up again"
 }
 ensure_claude_copy() {
-  local dir tmp how
+  local dir tmp how size mv_rc=0
   # A link at the copy would have every seat run whatever it points at, and [ -x ] follows it, so a
   # link is refused, before and after the move below (#194, sec on #174). Only a seat could put one
   # there. The copy's folder is checked to be a real one by cmd_up (#174).
@@ -1183,52 +1165,50 @@ ensure_claude_copy() {
   [ -x "$CLAUDE_COPY" ] && { copy_same_or_die; return 0; }
   dir=$(dirname "$CLAUDE_COPY")
   tmp="$dir/.claude.partial.$$"
-  mkdir -p "$dir" 2>/dev/null || die "could not copy claude to $dir (cannot create the folder)"
-  # cp writes through a link at the temp name (it is predictable: the pid), so it goes first.
+  # Owner-only whatever the umask (0002 on Ubuntu): an explicit mode, and chmod for a folder that was
+  # there (cmd_up checked that it is a real folder, not a link).
+  mkdir -p -m 700 "$dir" 2>/dev/null && chmod go-rwx "$dir" 2>/dev/null || die "could not copy claude to $dir (cannot create the folder)"
+  # A link at the temp name (it is predictable: the pid) is removed first; clone_copy refuses one too.
   rm -f "$tmp"
-  how=clone
-  if ! cp -c "$CLAUDE_SRC" "$tmp" 2>/dev/null; then
-    rm -f "$tmp"
-    how=copy
-    cp "$CLAUDE_SRC" "$tmp" 2>/dev/null || { rm -f "$tmp"; die "could not copy $CLAUDE_SRC to $dir (no space, or no permission?)"; }
-  fi
-  if [ "$(stat -f %z "$tmp")" != "$(stat -f %z "$CLAUDE_SRC")" ] ||
+  how=$(clone_copy "$CLAUDE_SRC" "$tmp") || { rm -f "$tmp"; die "could not copy $CLAUDE_SRC to $dir (no space, or no permission?)"; }
+  size=$(fs_size "$tmp") || size=""
+  if [ -z "$size" ] || [ "$size" != "$(fs_size "$CLAUDE_SRC")" ] ||
     [ "$("$tmp" --version 2>/dev/null | awk 'NR == 1 { print $1 }')" != "$CLAUDE_VERSION" ]; then
     rm -f "$tmp"
     die "the copy of claude in $dir does not match $CLAUDE_SRC; retry up"
   fi
   chmod 0555 "$tmp"
   # Another up may have made the copy meanwhile, and its seat may already run it: never replace it.
-  # macOS mv -n exits 0 even when it does not move, so the temp file still being there is the sign.
-  mv -n "$tmp" "$CLAUDE_COPY" || { rm -f "$tmp"; die "could not copy claude to $CLAUDE_COPY"; }
+  # mv -n then leaves the temp file, and that is the sign: its exit status is not, as it differs (macOS
+  # and GNU before 9.4 exit 0, GNU 9.4 exits 1, "not replacing"). A failure that left nothing at the
+  # copy's path stops up, as a failure always did.
+  mv -n "$tmp" "$CLAUDE_COPY" 2>/dev/null || mv_rc=$? # portable-ok: the exit status is not relied on (above)
   if [ -e "$tmp" ]; then
     rm -f "$tmp"
+    [ -e "$CLAUDE_COPY" ] || [ -L "$CLAUDE_COPY" ] || die "could not copy claude to $CLAUDE_COPY"
     copy_link
     [ -x "$CLAUDE_COPY" ] || die "$CLAUDE_COPY exists but is not a runnable copy of claude; remove that exact file, then retry up"
     # Made by another up, which checked it against the same shared file, unless it was put there.
     copy_same_or_die
     return 0
   fi
+  [ "$mv_rc" = 0 ] || die "could not copy claude to $CLAUDE_COPY"
   rm -f "$dir/.how"
-  echo "$how" >"$dir/.how"
+  (umask 077; echo "$how" >"$dir/.how")
   echo "  copied claude $CLAUDE_VERSION to $CLAUDE_COPY ($how)"
 }
 
 # The executable a running seat's claude process runs (its real path), REPLACED when the file at
 # that path is no longer the one it runs (another file put in its place, or its folder gone), "-"
-# when no claude runs in the pane, "?" when it cannot be told. lsof keeps printing the old path
-# after a replacement, so the device and inode are what is compared.
+# when no claude runs in the pane, "?" when it cannot be told (exe_of_pid: lsof on macOS, /proc on
+# Linux, comparing device and inode, since both keep naming the old path after a replacement).
 seat_exe() {
-  local tty pid line
+  local tty pid exe
   tty=$(tmux display-message -p -t "=$(session "$1"):" '#{pane_tty}' 2>/dev/null) || { echo "?"; return; }
   pid=$(ps -t "${tty#/dev/}" -o pid=,comm= | awk '$2 ~ /(^|\/)claude(\.exe)?$/ { print $1; exit }')
   [ -n "$pid" ] || { echo "-"; return; }
-  # "<device, hex> <inode> <path>" of the claude executable it runs; stat gives the device in decimal.
-  line=$(lsof -a -p "$pid" -d txt -FDin 2>/dev/null |
-    awk '/^D/ { d = substr($0, 2) } /^i/ { i = substr($0, 2) } /^n/ { n = substr($0, 2); if (n ~ /(^|\/)claude(\.exe)?$/) { print d " " i " " n; exit } }')
-  [ -n "$line" ] || { echo "?"; return; }
-  set -- $line
-  if [ "$(stat -f '%d %i' "${line#* * }" 2>/dev/null)" = "$(printf '%d' "$1" 2>/dev/null) $2" ]; then echo "${line#* * }"; else echo REPLACED; fi
+  exe=$(exe_of_pid "$pid") && [ -n "$exe" ] || { echo "?"; return; }
+  echo "$exe"
 }
 
 # True when a claude process is attached to the seat's terminal. The pane's own command name is
@@ -1596,7 +1576,7 @@ say_refusal_log() {
 say_box_blocked() {
   local to=$1 label=$2 body=$3 why=$4 sender h now first=0 last=0 count=0 k t v class=box-text out lastseen="" kept="" n=0
   sender=${label#\[from }; sender=${sender%\] }
-  h=$(printf '%s\n%s\n%s' "$sender" "$to" "$body" | shasum -a 256 2>/dev/null | cut -c1-64)
+  h=$(printf '%s\n%s\n%s' "$sender" "$to" "$body" | sha256_hex) || h=""
   # No hash for a message to or from sec (sec on #292): a short text could be guessed from it. The cost
   # is that such a message is not refused as a repeat; it is refused for the box, as the first time.
   if [ "$to" = sec ] || [ "$sender" = sec ]; then h=""; fi
@@ -2038,7 +2018,7 @@ cmd_say() {
 # log never has a second link. The argument lets another append-only state file reuse the guard (#216).
 log_unsafe() {
   local f=${1:-$LOG}
-  [ -L "$f" ] || [ -p "$f" ] || { [ -f "$f" ] && [ "$(stat -f %l "$f" 2>/dev/null || echo 1)" -gt 1 ]; }
+  [ -L "$f" ] || [ -p "$f" ] || { [ -f "$f" ] && [ "$(fs_links "$f" || echo 1)" -gt 1 ]; }
 }
 
 # send_one, with what it prints held for cmd_say to show after the log line (#128).
@@ -2113,9 +2093,9 @@ EOF
           say_box_free "$to"
           status=FLUSHED
           if [ "$v" = "$rt" ] || { [ "${v#"$lab"}" != "$v" ] && [[ ${v#"$lab"} =~ $ph ]]; }; then
-            out="the input box of $to held the whole message from $sender (at $(date -r "$when" '+%Y-%m-%dT%H:%M:%S')); it was submitted as it was"
+            out="the input box of $to held the whole message from $sender (at $(epoch_time "$when" || echo '?')); it was submitted as it was"
           else
-            out="the input box of $to held a fragment of a message from $sender (at $(date -r "$when" '+%Y-%m-%dT%H:%M:%S')); it was submitted as is: ask $sender to resend"
+            out="the input box of $to held a fragment of a message from $sender (at $(epoch_time "$when" || echo '?')); it was submitted as is: ask $sender to resend"
           fi
         fi
       fi

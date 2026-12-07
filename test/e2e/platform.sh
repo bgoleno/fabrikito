@@ -94,6 +94,37 @@ sed_inplace 's/beta/epsilon/' $PF/sed.txt; rc=$?
 out=$(clone_copy $pf_f $PF/copy 2>&1); rc=$?
 case "$FAB_OS:$out" in macos:clone | macos:copy | linux:copy) pf_how=ok ;; *) pf_how= ;; esac
 [ $rc = 0 ] && [ -n "$pf_how" ] && cmp -s $pf_f $PF/copy && ok "clone_copy copies the bytes and prints how ($out)" || bad "clone_copy (rc=$rc): '$out'"
+# A link or a folder at <dst> is refused, printing nothing, on both platforms (sec on #384): GNU cp writes
+# through a link, macOS cp -c replaces it, and either copies into a folder.
+printf 'sentinel\n' > $PF/cc-target; ln -s cc-target $PF/cc-lnk; ln -s cc-gone $PF/cc-dangle; mkdir $PF/cc-dir
+for d in cc-lnk cc-dangle cc-dir; do
+  out=$(clone_copy $pf_f $PF/$d 2>&1); rc=$?
+  [ $rc -ne 0 ] && [ -z "$out" ] && [ "$(cat $PF/cc-target)" = sentinel ] && [ ! -e $PF/cc-gone ] && [ -z "$(ls -A $PF/cc-dir)" ] \
+    && { [ -d $PF/$d ] || [ -L $PF/$d ]; } && ok "clone_copy refuses $d at the destination, printing nothing and writing nowhere" \
+    || bad "clone_copy onto $d (rc=$rc, out '$out'): target '$(cat $PF/cc-target)', $(ls -A $PF/cc-dir) $(ls $PF/cc-gone 2>&1)"
+done
+# sed_inplace when sed fails: a sed that moved the file to the backup's name and then failed (as GNU sed
+# can between its renames) must not cost the file; one that failed with the file in place leaves no backup.
+printf 'one\ntwo\n' > $PF/sedf.txt; cp $PF/sedf.txt $PF/sedf.want
+mkdir -p $PF/sedfail; printf '#!/bin/bash\n# stand-in: sed -i<suffix> -e <script> -- <file>: moves the file to the backup name, then fails\nmv "$5" "$5${1#-i}"; exit 4\n' > $PF/sedfail/sed; chmod +x $PF/sedfail/sed
+out=$(PATH=$PF/sedfail:$PATH; sed_inplace 's/one/uno/' $PF/sedf.txt 2>&1); rc=$?
+[ $rc -ne 0 ] && [ -z "$out" ] && cmp -s $PF/sedf.txt $PF/sedf.want && [ -z "$(ls -A $PF | grep -F sedf.txt.)" ] \
+  && ok "sed_inplace: a sed that fails after moving the file to the backup's name leaves the file at its path, unchanged" || bad "sed_inplace after a failed sed (rc=$rc, out '$out'): $(ls -A $PF | grep -F sedf.txt)"
+printf 'one\ntwo\n' > "$PF/sedf.txt"; rm -f "$PF/sedf.txt.fab-sed."*
+mkdir -p $PF/sedfail2; printf '#!/bin/bash\n# stand-in: copies the file to the backup name, then fails\ncp "$5" "$5${1#-i}"; exit 4\n' > $PF/sedfail2/sed; chmod +x $PF/sedfail2/sed
+out=$(PATH=$PF/sedfail2:$PATH; sed_inplace 's/one/uno/' $PF/sedf.txt 2>&1); rc=$?
+[ $rc -ne 0 ] && [ -z "$out" ] && cmp -s $PF/sedf.txt $PF/sedf.want && [ -z "$(ls -A $PF | grep -F sedf.txt.)" ] \
+  && ok "sed_inplace: a sed that fails with the file in place leaves no backup" || bad "sed_inplace, failed sed with the file in place (rc=$rc): $(ls -A $PF | grep -F sedf.txt)"
+
+# run_osa: osascript with a time limit, from the layer. A stand-in osascript, so no iTerm is touched; the
+# run's own stand-in counts calls, and the run checks that nothing called it.
+mkdir -p $PF/osa; printf '#!/bin/sh\necho "osa args: $*"\nexit 3\n' > $PF/osa/osascript; chmod +x $PF/osa/osascript
+out=$(PATH=$PF/osa:$PATH; run_osa -e 'x y' 2>&1); rc=$?
+if [ "$FAB_OS" = macos ]; then
+  [ $rc = 3 ] && [ "$out" = "osa args: -e x y" ] && ok "run_osa runs osascript and passes on its output and exit status (macOS)" || bad "run_osa (rc=$rc): '$out'"
+else
+  [ $rc -ne 0 ] && echo "$out" | grep -qF "macOS only" && ! echo "$out" | grep -qF "osa args" && ok "run_osa fails with 'macOS only' and runs no osascript (Linux)" || bad "run_osa on Linux (rc=$rc): '$out'"
+fi
 
 # exe_of_pid: the path a process runs, then REPLACED once another file is put at that path.
 # A program built here, not a copy of sleep: macOS kills a copy of a system binary run from another
@@ -137,6 +168,54 @@ mkdir -p "$PF/cw-none"
 out=$(cwd_pids "$PF/cw-none"); rc=$?
 [ $rc = 0 ] && [ -z "$out" ] && ok "cwd_pids prints nothing for a folder no process works in" || bad "cwd_pids of an unused folder (rc=$rc): '$out'"
 kill $pf_pid 2>/dev/null; wait $pf_pid 2>/dev/null
+# Non-ASCII characters (é and a bidi override). lsof prints a character it takes as printable in its
+# locale as it is, and any other as its bytes written \xNN, so one path can come out in both forms at
+# once; /proc gives the bytes. cwd_pids matches either form under both locales, and a process in a
+# folder with é in its name elsewhere neither stops an ASCII folder being matched nor is named for it.
+pf_e="$PF/caf"$'\xc3\xa9'"-"$'\xe2\x80\xae'"x"; pf_a="$PF/caf"$'\xc3\xa9'"-only"
+mkdir -p "$pf_e" "$pf_a" "$PF/cw2"
+(cd "$pf_e" && exec sleep 30) & pf_pid=$!
+(cd "$pf_a" && exec sleep 30) & pf_bp=$!
+(cd "$PF/cw2" && exec sleep 30) & pf_hp=$!
+sleep 0.3
+for pf_loc in C.UTF-8 C; do
+  out=$(LC_ALL=$pf_loc cwd_pids "$pf_e" 2>&1); rc=$?
+  case " $out " in *" $pf_pid "*) [ $rc = 0 ] && ok "cwd_pids under LC_ALL=$pf_loc names the process in a folder whose name has é and a bidi override" || bad "cwd_pids non-ASCII (LC_ALL=$pf_loc) rc=$rc" ;; *) bad "cwd_pids non-ASCII (LC_ALL=$pf_loc): '$out' (rc=$rc), not $pf_pid" ;; esac
+  out=$(LC_ALL=$pf_loc cwd_pids "$PF/cw2" 2>&1); rc=$?
+  [ $rc = 0 ] && [ "$out" = "$pf_hp" ] && ok "cwd_pids under LC_ALL=$pf_loc names only the process in an ASCII folder while another works in a folder with é in its name" || bad "cwd_pids ASCII beside non-ASCII (LC_ALL=$pf_loc): '$out' (rc=$rc), not $pf_hp alone"
+done
+# A path that cannot be matched in lsof's list as written (a backslash, a control character, a newline)
+# is refused with 3 on both platforms, printing nothing.
+for pf_n in 'back\slash' $'ctl\x01x' $'new\nline'; do
+  mkdir -p "$PF/rf/$pf_n"
+  out=$(cwd_pids "$PF/rf/$pf_n" 2>&1); rc=$?
+  [ $rc = 3 ] && [ -z "$out" ] && ok "cwd_pids refuses with 3, printing nothing, a path it cannot match ($(printf '%q' "$pf_n"))" || bad "cwd_pids $(printf '%q' "$pf_n"): rc=$rc, '$out'"
+done
+if [ "$FAB_OS" = macos ]; then
+  # lsof from /usr/sbin when PATH holds none (a script's PATH of /usr/bin:/bin).
+  out=$(PATH=/usr/bin:/bin; cwd_pids "$PF/cw2" 2>&1); rc=$?
+  [ $rc = 0 ] && [ "$out" = "$pf_hp" ] && ok "cwd_pids with no lsof on PATH takes /usr/sbin/lsof" || bad "cwd_pids with PATH=/usr/bin:/bin: '$out' (rc=$rc)"
+  # An lsof that answers with other text and exits 0 is no answer: lsof lists itself, so its own pid
+  # must be in the list.
+  out=$(PATH=$PF/liar:$PATH; cwd_pids "$PF/cw2" 2>&1); rc=$?
+  [ $rc = 2 ] && [ -z "$out" ] && ok "cwd_pids: an lsof that prints other text is no answer (2, nothing printed)" || bad "cwd_pids with a lying lsof: rc=$rc, '$out'"
+  # A time limit: an lsof that hangs is stopped at TEAM_LSOF_TIMEOUT seconds, and there is no answer.
+  mkdir -p "$PF/hang"; printf '#!/bin/sh\nexec sleep 3232\n' > "$PF/hang/lsof"; chmod +x "$PF/hang/lsof"
+  pf_t0=$SECONDS
+  out=$(PATH=$PF/hang:$PATH; TEAM_LSOF_TIMEOUT=2 cwd_pids "$PF/cw2" 2>&1); rc=$?
+  pf_dt=$((SECONDS - pf_t0))
+  [ $rc = 2 ] && [ -z "$out" ] && [ $pf_dt -le 6 ] && ! pgrep -f "sleep 3232" >/dev/null && ok "cwd_pids stops an lsof that hangs at TEAM_LSOF_TIMEOUT: no answer (2), and the lsof is gone" || { bad "cwd_pids with a hanging lsof: rc=$rc, ${pf_dt}s, '$out'"; pkill -f "sleep 3232"; }
+else
+  # Linux reads /proc: an lsof that fails, first on PATH, changes nothing.
+  mkdir -p "$PF/nolsof"; printf '#!/bin/sh\nexit 1\n' > "$PF/nolsof/lsof"; chmod +x "$PF/nolsof/lsof"
+  out=$(PATH=$PF/nolsof:$PATH; cwd_pids "$PF/cw2" 2>&1); rc=$?
+  [ $rc = 0 ] && [ "$out" = "$pf_hp" ] && ok "cwd_pids on Linux needs no lsof (/proc)" || bad "cwd_pids on Linux with a failing lsof: '$out' (rc=$rc)"
+  for pf_x in "cwd_pids with no lsof on PATH takes /usr/sbin/lsof" "cwd_pids: an lsof that prints other text is no answer (2, nothing printed)" "cwd_pids stops an lsof that hangs at TEAM_LSOF_TIMEOUT: no answer (2), and the lsof is gone"; do
+    pf_skip "$pf_x" "macOS only: Linux reads /proc, not lsof"
+  done
+fi
+if [ "$FAB_OS" = macos ]; then pf_skip "cwd_pids on Linux needs no lsof (/proc)" "Linux only: macOS has no /proc and reads lsof"; fi
+kill $pf_pid $pf_bp $pf_hp 2>/dev/null; wait $pf_pid $pf_bp $pf_hp 2>/dev/null
 
 # volume_mounted and the mount table.
 volume_mounted "$VOL" && ok "volume_mounted: the test volume is mounted" || bad "volume_mounted $VOL"

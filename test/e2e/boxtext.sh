@@ -44,6 +44,9 @@ for i in 1 2 3 4; do txsay n1 "BOXSENT more $i"; done
 st=$($S -c $T/tx.yaml status 2>&1)
 [ "$(echo "$st" | grep -c '^NOTICE n1')" = 1 ] && echo "$st" | grep '^NOTICE n1' | grep -qF "as of the last refusal" && ! echo "$st" | grep -q '^NOTICE n[23]' \
   && ok "after 7 refusals there is still one notice for n1 (not one per send), it says as of the last refusal, and no other seat has one" || { bad "one notice per seat"; echo "$st" | tail -4; }
+# The notice says when, as local times, on both platforms (#377: date -r takes a file on GNU date).
+tre='[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}'
+echo "$st" | grep '^NOTICE n1' | grep -qE "refused between $tre and $tre " && ok "the box notice in status gives the first and last refusal as times" || { bad "the times in the box notice"; echo "$st" | grep '^NOTICE n1'; }
 txsay n2 "BOXSENT n2 once"
 [ "$($S -c $T/tx.yaml status 2>&1 | grep -c '^NOTICE n2')" = 0 ] && ok "one refusal to n2 shows no notice" || bad "a notice after one refusal"
 [ "$(wc -c < $T/keys-n1.log)" = "$kn" ] && ok "no key reached the seat whose box held text, through all the refusals" || bad "keys reached n1"
@@ -52,7 +55,7 @@ txsay bl "BOXSENT bl"; txsay bl "BOXSENT bl"
 [ $rc -ne 0 ] && echo "$out" | grep -qF "not recognised" && ! echo "$out" | grep -qF "exact text" && [ ! -e $T/state/say/box-bl ] && ! cut -f3 $RL | grep -qx bl \
   && ok "a refusal that is not a box with text (a screen not recognised) is neither counted nor treated as a repeat" || { bad "other refusals stay as they were"; echo "$out"; cat $RL; }
 # The records are private: the hash is in a 600 file in a 700 folder, and in no log.
-[ "$(stat -f %Lp $T/state/say)" = 700 ] && [ "$(stat -f %Lp $T/state/say/box-n1)" = 600 ] && ! grep -qiE '^hash=|hash=[0-9a-f]{16}' $T/state/messages.log $RL \
+[ "$(fs_mode $T/state/say)" = 700 ] && [ "$(fs_mode $T/state/say/box-n1)" = 600 ] && ! grep -qiE '^hash=|hash=[0-9a-f]{16}' $T/state/messages.log $RL \
   && ok "the refusal records are mode 600 in a mode 700 folder, and the hash is in no log" || { bad "the refusal records are private"; ls -l $T/state/say | head; }
 # A link put at a record's name is replaced, never written through.
 echo keep > $T/linktarget; rm -f "$T/state/say/box-n3"; ln -s $T/linktarget $T/state/say/box-n3
@@ -88,6 +91,7 @@ flushed f2
 frag f3 "[from qa] qa verdict PR 305: ready" "[from qa] " "qa verdict PR 305: ready"
 flushed f3
 [ $frc -eq 0 ] && echo "$fo" | grep -qF "the whole message from qa" && ok "flush submits a whole recorded message and says so" || { bad "flush of the whole record (rc=$frc)"; echo "$fo"; }
+echo "$fo" | grep -qE "from qa \(at $tre\)" && ok "flush says when the message it submits was sent, as a time" || { bad "the time in flush's message"; echo "$fo"; }
 frag f4 "my own words, typed by someone" "[from qa] " "qa verdict PR 305: ready"
 flushed f4
 [ $frc -ne 0 ] && echo "$fo" | grep -qF "not touched" && tmux capture-pane -p -t '=tx-f4:' | grep -qF "my own words, typed by someone" \
@@ -132,5 +136,22 @@ txsay sec "SECSENTINEL-292 body"; txsay sec "SECSENTINEL-292 body"
 [ $rc -ne 0 ] && ! echo "$out" | grep -qF "exact text" && [ "$(tail -1 $RL | cut -f4)" = "box-text" ] \
   && ! grep -rqF SECSENTINEL $T/state/say $RL && ! grep -q '^hash=.' $T/state/say/box-sec 2>/dev/null \
   && ok "a say to sec that is refused for the box leaves no body and no hash in say's state, and is not refused as a repeat" || { bad "a refused say to sec leaves nothing (rc=$rc)"; echo "$out"; ls $T/state/say; cat $T/state/say/box-sec 2>/dev/null; }
+# The refusals' log is never appended to through a second name (a hard link), as the message log (#216).
+mv $RL $RL.keep; printf 'other name\n' > $T/rl-sent; cp $T/rl-sent $T/rl-sent.want; ln $T/rl-sent $RL
+txsay n1 "HARDLINK text"
+[ $rc -ne 0 ] && echo "$out" | grep -qF "input box" && cmp -s $T/rl-sent $T/rl-sent.want \
+  && ok "a hard link at say-refusals.log is not appended to, and the refusal goes out as before" || { bad "say-refusals.log through a hard link (rc=$rc)"; echo "$out"; cat $T/rl-sent; }
+rm -f "$RL"; mv "$RL.keep" "$RL"
+# With no shasum, the repeat refusal still works: the layer hashes with sha256sum on Linux (#377).
+if [ "$FAB_OS" = linux ]; then
+  mkdir -p $T/noshasum; printf '#!/bin/sh
+exit 127
+' > $T/noshasum/shasum; chmod +x $T/noshasum/shasum
+  txsaynosha() { out=$(PATH=$T/noshasum:$PATH TEAM_ROLE=em $S -c $T/tx.yaml say "$1" "$2" 2>&1); rc=$?; sleep 0.5; }
+  txsaynosha n1 "NOSHASUM text"; txsaynosha n1 "NOSHASUM text"
+  [ $rc -ne 0 ] && echo "$out" | grep -qF "exact text" && ok "with no shasum, a repeat of a refused text is still refused as a repeat" || { bad "the repeat refusal with no shasum (rc=$rc)"; echo "$out"; }
+else
+  skip "with no shasum, a repeat of a refused text is still refused as a repeat" "Linux only: macOS has shasum, which the layer uses there"
+fi
 $S -c $T/tx.yaml down --yes >/dev/null 2>&1
 e2e_end=boxtext # the last line: test/e2e.sh checks that the file ran to here

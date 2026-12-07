@@ -71,21 +71,31 @@ sha256_hex() {
 # not .bak, so a <file>.bak the caller keeps is never overwritten or removed; if a file with that name is
 # there, the helper refuses. The file is replaced by a new one, as sed -i does. Refused before sed runs,
 # so nothing is made or changed: a file that is not there, and a link (BSD sed refuses one, GNU sed
-# would put a plain file in its place, so the two platforms would differ).
+# would put a plain file in its place, so the two platforms would differ). When sed fails, the backup is
+# removed only while the file is still at its path: a sed that failed between its renames (GNU sed can)
+# may have left the file only under the backup's name, and it is moved back (sec on #384).
 sed_inplace() {
   local bak=.fab-sed.$$
   [ $# -eq 2 ] && [ -f "$2" ] && [ ! -L "$2" ] || return 1
   [ ! -e "$2$bak" ] && [ ! -L "$2$bak" ] || return 1
-  sed -i"$bak" -e "$1" -- "$2" 2>/dev/null || { rm -f -- "$2$bak"; return 1; }
+  if ! sed -i"$bak" -e "$1" -- "$2" 2>/dev/null; then
+    if [ -e "$2" ] || [ -L "$2" ]; then rm -f -- "$2$bak"
+    elif [ -f "$2$bak" ] && [ ! -L "$2$bak" ]; then mv -- "$2$bak" "$2" 2>/dev/null
+    fi
+    return 1
+  fi
   rm -f -- "$2$bak"
 }
 
 # clone_copy <src> <dst>: copy a file, sharing its blocks where the file system can (an APFS clone, a
 # reflink), and print how: clone or copy. Linux prints copy either way: `cp --reflink=auto` does not say
 # which it did. A failed clone attempt's partial file is removed before the plain copy; on failure the
-# caller removes <dst>, as it does today.
+# caller removes <dst>, as it does today. Anything at <dst> that is a link (dangling or not) or a folder
+# is refused before cp runs (sec on #384): GNU cp writes through a link where macOS cp -c replaces it, and
+# both copy into a folder, so the two platforms would differ and neither would write <dst> itself.
 clone_copy() {
   [ $# -eq 2 ] && [ -f "$1" ] || return 1
+  [ ! -L "$2" ] && [ ! -d "$2" ] || return 1
   if [ "$FAB_OS" = macos ]; then
     if cp -c -- "$1" "$2" 2>/dev/null; then echo clone; return 0; fi
     rm -f -- "$2"
@@ -125,37 +135,141 @@ exe_of_pid() {
   if [ "$(fs_dev_ino "$path" 2>/dev/null)" = "$dev $ino" ]; then printf '%s\n' "$path"; else echo REPLACED; fi
 }
 
+# run_osa <osascript arguments>: osascript with a time limit of 30 seconds, printing what it printed
+# (standard output and error) and returning its status. A macOS Automation permission prompt would
+# otherwise leave it waiting forever, and `up` with it. On Linux there is no osascript: it fails, saying
+# so on standard error, and runs nothing.
+run_osa() {
+  local out p i rc=0
+  if [ "$FAB_OS" != macos ]; then echo "osascript is macOS only (the iTerm view needs macOS)" >&2; return 1; fi
+  out=$(mktemp "${TMPDIR:-/tmp}/fabrikito-osa.XXXXXX") || return 1
+  osascript "$@" >"$out" 2>&1 &
+  p=$!
+  for i in $(seq 1 60); do
+    kill -0 "$p" 2>/dev/null || break
+    sleep 0.5
+  done
+  if kill -0 "$p" 2>/dev/null; then
+    kill "$p" 2>/dev/null
+    rm -f "$out"
+    echo "osascript timed out after 30s (is a macOS Automation permission prompt waiting for iTerm?)" >&2
+    return 1
+  fi
+  wait "$p" || rc=$?
+  cat "$out"
+  rm -f "$out"
+  return "$rc"
+}
+
+# The processes at work in a folder. cwd_pids answers for one folder; a caller that asks about several
+# takes one list (cwd_list) and matches each folder in it (cwd_form, then cwd_match), so one lsof call
+# answers for all of them. Linux reads /proc, which shows the folders of this user's processes only:
+# what cannot be read there of another user's is not counted.
+#
 # cwd_pids <dir>: the pids, on one line, of the processes whose working folder is <dir> (its physical
-# path) or a folder inside it; nothing when there are none. Returns 2 when it cannot answer, and 3 for a
-# path it could not match as written (macOS: lsof escapes a backslash, a control or a non-ASCII
-# character in what it prints). Linux reads /proc, which shows the folders of this user's processes only:
-# what can be read there of another user's is not counted.
+# path) or a folder inside it; nothing when there are none. Returns 2 when it cannot answer, 3 for a path
+# it cannot match as written (cwd_form), and 4 when there is no lsof (macOS).
 cwd_pids() {
-  local p out pid c list=
-  p=$(CDPATH= cd -- "${1:-}" 2>/dev/null && pwd -P) || return 2
+  local p out rc=0
+  p=$(cwd_form "${1:-}") || rc=$?
+  [ "$rc" -eq 0 ] || return "$rc"
+  out=$(cwd_list) || rc=$?
+  [ "$rc" -eq 0 ] || return "$rc"
+  printf '%s\n' "$out" | cwd_match "$p" || return 2
+}
+
+# cwd_form <dir>: <dir> as cwd_list gives a working folder (its physical path), or status 2 when it
+# cannot be entered, or 3 when it cannot be matched there. lsof writes a backslash as two, an ASCII
+# control as ^X or backslash-letter, a newline as backslash-n, and a byte that is not valid UTF-8 as \xNN,
+# all of which a folder name of its own could also hold, so a path with any of them is not matched at all.
+# Linux refuses the same paths, so both answer alike. Any other character is matched in both the forms
+# lsof uses (cwd_match).
+cwd_form() {
+  local p
+  [ -n "${1:-}" ] || return 2
+  p=$(CDPATH= cd -- "$1" 2>/dev/null && pwd -P) || return 2
+  # A newline too: grep reads lines, so it would never see one.
+  case $p in *\\* | *$'\n'*) return 3 ;; esac
+  # A here-string, not a pipe: under pipefail, grep -q stopping early could fail the printf.
+  if LC_ALL=C grep -q '[[:cntrl:]]' <<<"$p"; then return 3; fi
+  if LC_ALL=C grep -q '[^ -~]' <<<"$p" && ! ruby -e 'exit(ARGV[0].dup.force_encoding("UTF-8").valid_encoding?)' "$p" 2>/dev/null; then return 3; fi
+  printf '%s\n' "$p"
+}
+
+# cwd_list: every process's working folder, as `lsof -w -d cwd -F pn` lists them (a line p<pid>, then a
+# line n<folder>), or status 2 when there is no answer, and 4 when there is no lsof. macOS: lsof from PATH,
+# or /usr/sbin/lsof when PATH has none (a script's PATH of /usr/bin:/bin holds none). It runs with a time
+# limit (cwd_list_limit: TEAM_LSOF_TIMEOUT seconds, default 20; it takes about half a second), in a
+# process group of its own that is killed at the limit, since an lsof that hangs (an unreachable network
+# mount) must not hang its caller. Past the limit there is no answer. The wait after the KILL is bounded
+# too: an lsof stuck in the kernel (uninterruptible, on a dead mount) is left behind rather than waited
+# for. lsof lists itself, so a list without its own pid is no answer (an empty one, or other text).
+# Linux: the same lines, from /proc/<pid>/cwd. A newline in another process's folder only adds lines,
+# which can name a folder that is not there but never hide one that is.
+cwd_list() {
+  local l out c pid
   if [ "$FAB_OS" = macos ]; then
-    # A newline too: lsof prints it as backslash-n.
-    case $p in *\\* | *$'\n'*) return 3 ;; esac
-    LC_ALL=C grep -q '[^ -~]' <<<"$p" && return 3
-    out=$(lsof -w -d cwd -F pn 2>/dev/null) || true
-    # lsof lists itself at least, so an empty list means it failed.
-    [ -n "$out" ] || return 2
-    # The path goes in through the environment: awk -v would read escapes in it.
-    printf '%s\n' "$out" | P=$p awk '
-      BEGIN { p = ENVIRON["P"] }
-      /^p/ { pid = substr($0, 2) }
-      /^n/ { n = substr($0, 2); if (n == p || index(n, p "/") == 1) printf "%s%s", (c++ ? " " : ""), pid }
-      END { if (c) print "" }'
+    l=$(cwd_lsof) || return 4
+    out=$(ruby -e 'limit = Float(ARGV.shift); r, w = IO.pipe
+      pid = spawn(*ARGV, out: w, err: File::NULL, pgroup: true); w.close
+      out = +""; t = Thread.new { out << r.read }
+      unless t.join(limit)
+        begin; Process.kill("KILL", -pid); rescue SystemCallError; end
+        Thread.new { Process.wait(pid) }.join(2); exit! 124
+      end
+      Process.wait(pid)
+      exit 1 unless out.b.each_line.any? { |x| x.chomp == "p#{pid}" }
+      print out' "$(cwd_list_limit)" "$l" -w -d cwd -F pn 2>/dev/null) || return 2
   else
     [ -r /proc/self/cwd ] || [ -L /proc/self/cwd ] || return 2
+    out=""
     for c in /proc/[0-9]*/cwd; do
       pid=${c#/proc/}; pid=${pid%/cwd}
-      out=$(readlink -- "$c" 2>/dev/null) || continue
-      [ "$out" = "$p" ] || [ "${out#"$p"/}" != "$out" ] || continue
-      list="$list${list:+ }$pid"
+      l=$(readlink -- "$c" 2>/dev/null) || continue
+      out="${out}p$pid"$'\n'"n$l"$'\n'
     done
-    [ -z "$list" ] || printf '%s\n' "$list"
   fi
+  [ -n "$out" ] || return 2
+  printf '%s\n' "${out%$'\n'}"
+}
+cwd_lsof() {
+  local l
+  if l=$(command -v lsof 2>/dev/null) && [ -n "$l" ]; then printf '%s\n' "$l"; return 0; fi
+  if [ -x /usr/sbin/lsof ]; then echo /usr/sbin/lsof; return 0; fi
+  return 1
+}
+cwd_list_limit() { case ${TEAM_LSOF_TIMEOUT:-} in '' | *[!0-9]*) echo 20 ;; *) echo "$TEAM_LSOF_TIMEOUT" ;; esac; }
+# cwd_list_cmd: what cwd_list runs, for a message that tells the owner how to look by hand.
+cwd_list_cmd() {
+  if [ "$FAB_OS" = macos ]; then printf '%s -w -d cwd -F pn\n' "$(cwd_lsof || echo lsof)"
+  else echo "readlink /proc/<pid>/cwd"; fi
+}
+
+# cwd_match <form>: from cwd_list's lines on stdin, the pids, on one line, whose working folder is <form>
+# (as cwd_form gives it) or inside it; nothing when there are none. lsof prints a character it takes as
+# printable in its locale as it is, and any other as its bytes, each written \xNN: é comes out as it is
+# under a UTF-8 locale and as \xc3\xa9 under C, and a bidi override as its bytes under both, so one path
+# can come out in both forms at once. Each character that is not ASCII is matched in either form; cwd_form
+# has refused a path with a backslash of its own, so a \x in a line can only be such an escape.
+cwd_match() {
+  # The path goes in through the environment, as bytes: an argument or awk -v would read escapes in it.
+  P=$1 ruby -e '
+    pat = ENV["P"].dup.force_encoding("UTF-8").each_char.map do |c|
+      next Regexp.escape(c.b) if c.ascii_only?
+      "(?:" + Regexp.escape(c.b) + "|" + c.bytes.map { |b| format("\\\\x(?i:%02x)", b) }.join + ")"
+    end.join
+    # Built as bytes whole: the literals here are in the locale encoding, so a path of ASCII only would
+    # otherwise give a UTF-8 regexp under a UTF-8 locale, and matching it against a binary line that holds
+    # the raw non-ASCII working folder of another process would raise.
+    re = Regexp.new(("\\An" + pat + "(?:/|\\z)").b, Regexp::FIXEDENCODING)
+    pids = []; pid = nil
+    STDIN.binmode.each_line do |l|
+      l = l.chomp
+      if l.start_with?("p") then pid = l[1..-1]
+      elsif l.start_with?("n") && re.match?(l) then pids << pid
+      end
+    end
+    puts pids.join(" ") unless pids.empty?'
 }
 
 # volume_mounted <path>: whether <path> is a mount point (lib/platform.rb, Platform.mounted?). Prints

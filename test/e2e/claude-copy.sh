@@ -15,9 +15,9 @@ fc=$(PATH=$T/brk:/usr/bin:/bin TEAM_STATE_DIR=$T/state2 TEAM_VIEW=0 $S -c $T/tc.
 [ $rc -ne 0 ] && echo "$fc" | grep -q "retry up" && ! tmux has-session -t '=tc-x' 2>/dev/null && ok "a shared claude caught mid-reinstall (a dangling link) stops the start with 'retry up'" || { bad "mid-reinstall (rc=$rc)"; echo "$fc" | tail -3; }
 # Two ups at once: the second must not replace a copy the first one's seat may already run. A file
 # put at the copy's path before the move (not executable, so up does not take it as finished) stays.
-mkdir -p $T/state4/bin/claude-9.9.9 && printf 'x' > $T/state4/bin/claude-9.9.9/claude && ino=$(stat -f %i $T/state4/bin/claude-9.9.9/claude)
+mkdir -p $T/state4/bin/claude-9.9.9 && printf 'x' > $T/state4/bin/claude-9.9.9/claude && ino=$(fs_dev_ino $T/state4/bin/claude-9.9.9/claude)
 fc=$(TEAM_STATE_DIR=$T/state4 TEAM_VIEW=0 $S -c $T/tc.yaml up --no-view 2>&1); rc=$?
-[ $rc -ne 0 ] && [ "$(stat -f %i $T/state4/bin/claude-9.9.9/claude)" = "$ino" ] && [ -z "$(ls -A $T/state4/bin/claude-9.9.9 | grep partial)" ] && ! tmux has-session -t '=tc-x' 2>/dev/null && ok "an existing file at the copy's path is never replaced (no partial left, and the start is refused while it is not runnable)" || { bad "copy race (rc=$rc)"; echo "$fc" | tail -2; ls -la $T/state4/bin/claude-9.9.9; }
+[ $rc -ne 0 ] && [ -n "$ino" ] && [ "$(fs_dev_ino $T/state4/bin/claude-9.9.9/claude)" = "$ino" ] && [ -z "$(ls -A $T/state4/bin/claude-9.9.9 | grep partial)" ] && ! tmux has-session -t '=tc-x' 2>/dev/null && ok "an existing file at the copy's path is never replaced (no partial left, and the start is refused while it is not runnable)" || { bad "copy race (rc=$rc)"; echo "$fc" | tail -2; ls -la $T/state4/bin/claude-9.9.9; }
 echo "--- up never writes or trusts a file of the state folder through a link (#194)"
 # #165 and #174 refuse a link at the state folders; these are the files in them. A link at a file
 # up writes (the prompt, the kickoff, the launch script) would have up write wherever it points; a
@@ -48,17 +48,17 @@ echo "--- up never runs a claude copy that differs from the shared claude (#208)
 # seat, and leave the file as it is.
 cv=$(basename "$(dirname "$CP")")
 mkdir -p $T/stateb/bin/$cv && printf '#!/bin/sh\necho ran >> %s/planted.log\nexec %s/bin/claude "$@"\n' $T $T > $T/stateb/bin/$cv/claude && chmod 0555 $T/stateb/bin/$cv/claude
-cp $T/stateb/bin/$cv/claude $T/planted.want; ino=$(stat -f %i $T/stateb/bin/$cv/claude)
+cp $T/stateb/bin/$cv/claude $T/planted.want; ino=$(fs_dev_ino $T/stateb/bin/$cv/claude)
 fc=$(TEAM_STATE_DIR=$T/stateb TEAM_VIEW=0 $S -c $T/tc.yaml up --no-view 2>&1); rc=$?
 sleep 1
 [ $rc -ne 0 ] && echo "$fc" | grep -qF "$T/stateb/bin/$cv/claude is not a copy of" && echo "$fc" | grep -qF "refused, not replaced" && ! tmux has-session -t '=tc-x' 2>/dev/null && [ ! -e $T/planted.log ] \
-  && [ "$(stat -f %i $T/stateb/bin/$cv/claude)" = "$ino" ] && cmp -s $T/stateb/bin/$cv/claude $T/planted.want \
+  && [ -n "$ino" ] && [ "$(fs_dev_ino $T/stateb/bin/$cv/claude)" = "$ino" ] && cmp -s $T/stateb/bin/$cv/claude $T/planted.want \
   && ok "up refuses a runnable claude copy that differs from the shared claude, says it was not replaced, and no seat runs it" || { bad "a planted claude copy (rc=$rc)"; echo "$fc" | tail -3; cat $T/planted.log 2>/dev/null; }
 TEAM_STATE_DIR=$T/stateb $S -c $T/tc.yaml down --yes x >/dev/null 2>&1
 # A copy that matches the shared claude byte for byte is the copy: reused as it is, never copied again.
-mkdir -p $T/statec/bin/$cv && cp $T/bin/claude $T/statec/bin/$cv/claude && chmod 0555 $T/statec/bin/$cv/claude && ino=$(stat -f %i $T/statec/bin/$cv/claude)
+mkdir -p $T/statec/bin/$cv && cp $T/bin/claude $T/statec/bin/$cv/claude && chmod 0555 $T/statec/bin/$cv/claude && ino=$(fs_dev_ino $T/statec/bin/$cv/claude)
 fc=$(TEAM_STATE_DIR=$T/statec TEAM_VIEW=0 $S -c $T/tc.yaml up --no-view 2>&1); rc=$?
-[ $rc = 0 ] && tmux has-session -t '=tc-x' 2>/dev/null && [ "$(stat -f %i $T/statec/bin/$cv/claude)" = "$ino" ] && ! echo "$fc" | grep -qF "copied claude" \
+[ $rc = 0 ] && tmux has-session -t '=tc-x' 2>/dev/null && [ -n "$ino" ] && [ "$(fs_dev_ino $T/statec/bin/$cv/claude)" = "$ino" ] && ! echo "$fc" | grep -qF "copied claude" \
   && [ ! -e $T/statec/bin/$cv/.how ] && [ -z "$(ls -A $T/statec/bin/$cv | grep partial)" ] \
   && ok "up reuses a claude copy that matches the shared claude, unchanged and without a new copy" || { bad "a matching claude copy (rc=$rc)"; echo "$fc" | tail -3; ls -la $T/statec/bin/$cv; }
 TEAM_STATE_DIR=$T/statec $S -c $T/tc.yaml down --yes x >/dev/null 2>&1
@@ -68,4 +68,47 @@ fc=$(TEAM_STATE_DIR=$T/stated TEAM_VIEW=0 $S -c $T/tc.yaml up --no-view 2>&1); r
 [ $rc -ne 0 ] && echo "$fc" | grep -qF "$T/stated/bin/$cv/claude is not a copy of" && echo "$fc" | grep -qF "second name" && ! tmux has-session -t '=tc-x' 2>/dev/null \
   && ok "up refuses a claude copy that is a hard link to the shared claude, and starts no seat" || { bad "a hard-linked claude copy (rc=$rc)"; echo "$fc" | tail -3; }
 TEAM_STATE_DIR=$T/stated $S -c $T/tc.yaml down --yes x >/dev/null 2>&1
+echo "--- the copy made, reused, and made in a race, on both platforms (#377)"
+# up makes the copy and says how in .how (an APFS clone or a plain copy on macOS; a copy on Linux); a
+# second up reuses it as it is.
+fc=$(TEAM_STATE_DIR=$T/statee TEAM_VIEW=0 $S -c $T/tc.yaml up --no-view 2>&1); rc=$?
+how=$(cat $T/statee/bin/$cv/.how 2>/dev/null); case $FAB_OS:$how in macos:clone | macos:copy | linux:copy) how_ok=1 ;; *) how_ok= ;; esac
+[ $rc = 0 ] && tmux has-session -t '=tc-x' 2>/dev/null && [ -n "$how_ok" ] && cmp -s $T/statee/bin/$cv/claude $T/bin/claude \
+  && ok "up makes the claude copy and .how says how ($how)" || { bad "the first up's copy (rc=$rc, .how '$how')"; echo "$fc" | tail -3; }
+ino=$(fs_dev_ino $T/statee/bin/$cv/claude)
+fc=$(TEAM_STATE_DIR=$T/statee TEAM_VIEW=0 $S -c $T/tc.yaml up --no-view 2>&1); rc=$?
+[ $rc = 0 ] && [ -n "$ino" ] && [ "$(fs_dev_ino $T/statee/bin/$cv/claude)" = "$ino" ] && ! echo "$fc" | grep -qF "copied claude" \
+  && ok "a second up reuses the team's claude copy, unchanged" || { bad "the second up and the copy (rc=$rc)"; echo "$fc" | tail -3; }
+TEAM_STATE_DIR=$T/statee $S -c $T/tc.yaml down --yes x >/dev/null 2>&1
+# Two ups race to make the copy, and this one loses: another up puts its copy at the path just before
+# the move. mv -n then leaves the temp file, and GNU coreutils 9.4 exits 1 ("not replacing"), where macOS
+# and older GNU exit 0. A stand-in mv does both, so the case runs the same on either platform: the up
+# that lost uses the other's copy, as it does on macOS.
+mkdir -p $T/mvn; printf '#!/bin/bash\n# stand-in: mv -n as GNU coreutils 9.4, after another up made the copy\nif [ "$1" = -n ]; then cp "$2" "$3" && chmod 0555 "$3"; echo "mv: not replacing '"'"'$3'"'"'" >&2; exit 1; fi\nexec /bin/mv "$@"\n' > $T/mvn/mv; chmod +x $T/mvn/mv
+fc=$(PATH=$T/mvn:$PATH TEAM_STATE_DIR=$T/statef TEAM_VIEW=0 $S -c $T/tc.yaml up --no-view 2>&1); rc=$?
+[ $rc = 0 ] && tmux has-session -t '=tc-x' 2>/dev/null && cmp -s $T/statef/bin/$cv/claude $T/bin/claude && ! echo "$fc" | grep -qF "copied claude" \
+  && [ -z "$(ls -A $T/statef/bin/$cv | grep partial)" ] \
+  && ok "an up that loses the race to make the copy uses the other up's copy, even when mv -n exits 1 (GNU 9.4)" || { bad "the lost race for the copy (rc=$rc)"; echo "$fc" | tail -3; ls -la $T/statef/bin/$cv; }
+TEAM_STATE_DIR=$T/statef $S -c $T/tc.yaml down --yes x >/dev/null 2>&1
+echo "--- up, say and the stop hook make the state the same under umask 0002 as under 0022 (#377)"
+# Ubuntu logs a user in with umask 0002, macOS with 0022. Whatever up, say and the stop hook make in the
+# state folder has a mode set by them, not by the umask: the same tree under both, path for path. The say
+# goes to a seat whose box holds text, so it makes say's state and a box record; the stop hook runs a
+# failing gate in a dirty tree, so it makes its folder, log and count.
+printf 'team: tu\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { prefix: tu, claude: { wrapper: %s/bin/wrap } }\nroles:\n  em: { title: M, workdir: { type: project, path: %s/proj }, prompt_text: "m" }\n  u1: { title: U, workdir: { type: project, path: %s/proj }, prompt_text: "u" }\n' $T $VOL $ROOT $T $T $T > $T/tu.yaml
+mkdir -p $T/gu && git -C $T/gu init -q && touch $T/gu/dirty
+echo prefill > $T/fake-u1-mode.txt
+for u in 0022 0002; do
+  (umask $u; TEAM_STATE_DIR=$T/stu$u TEAM_VIEW=0 $S -c $T/tu.yaml up --no-view >/dev/null 2>&1); sleep 2
+  (umask $u; TEAM_ROLE=em TEAM_STATE_DIR=$T/stu$u $S -c $T/tu.yaml say u1 "UMASK text" >/dev/null 2>&1)
+  (umask $u; TEAM_ROLE=em TEAM_STATE_DIR=$T/stu$u $S -c $T/tu.yaml say u1 "UMASK text" >/dev/null 2>&1)
+  (umask $u; printf '{"session_id":"su","stop_hook_active":true}' | $SRC/lib/stop_gate.sh $T/stu$u u1 $T/gu false 30 3 >/dev/null 2>&1)
+  TEAM_STATE_DIR=$T/stu$u $S -c $T/tu.yaml down --yes >/dev/null 2>&1
+  (cd $T/stu$u && find . | LC_ALL=C sort | while IFS= read -r p; do printf '%s %s\n' "$p" "$(fs_mode "$p")"; done) > $T/stu$u.modes
+done
+rm -f "$T/fake-u1-mode.txt"
+umd=$(diff $T/stu0022.modes $T/stu0002.modes)
+for p in ./say ./say/box-u1 ./bin/$cv ./bin/$cv/.how ./gate ./gate/u1.log ./gate/u1.count; do grep -q "^$p [0-7]" $T/stu0002.modes || umd="$umd missing:$p"; done
+[ -z "$umd" ] && ok "under umask 0002, up, say and the stop hook make every path in the state folder with the mode it has under 0022" \
+  || { bad "state modes under umask 0002 differ from 0022 (< 0022, > 0002): $(echo "$umd" | grep '^[<>m]' | tr '\n' ' ')"; }
 e2e_end=claude-copy # the last line: test/e2e.sh checks that the file ran to here

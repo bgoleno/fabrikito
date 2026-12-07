@@ -106,4 +106,11 @@ for f in log count; do
     && ok "a hard link at gate/w9.$f: the hook does not run the gate or write through it, and sends the seat back naming it" || { bad "a hard link at gate/w9.$f (rc=$rc, gate runs $before -> $(runs))"; echo "$err"; diff -r $T/gsent $T/gsent.want; }
   rm "$T/gstate/gate/w9.$f"
 done
+# The hook needs the platform layer beside it for its hard-link guard (#377). Without it, it runs no
+# gate and sends the seat back saying so, rather than run with the guard off.
+mkdir -p $T/nolayer && cp $SRC/lib/stop_gate.sh $T/nolayer/ && touch $T/g/new.txt
+before=$(runs)
+printf '{"session_id":"s9","stop_hook_active":false}' | $T/nolayer/stop_gate.sh $T/gstate w9 $T/g $T/gate.sh 30 2 >$T/gout 2>$T/gerr; rc=$?; err=$(cat $T/gerr)
+[ $rc = 2 ] && [ "$(runs)" = "$before" ] && echo "$err" | grep -qF "could not load lib/platform.sh" \
+  && ok "without lib/platform.sh beside it, the hook runs no gate and sends the seat back saying so" || { bad "the hook without the layer (rc=$rc, gate runs $before -> $(runs))"; echo "$err"; }
 e2e_end=gate # the last line: test/e2e.sh checks that the file ran to here
