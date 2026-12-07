@@ -439,12 +439,16 @@ for lo_m in 770 703; do
 done
 # The fix it prints is a command to paste, and macOS's default lock folder is under "Application Support":
 # a folder whose name has a space is quoted in it, and the printed command, run as it is, lets the next run
-# start.
-lo_sp="$lo/two words"; mkdir -m 770 "$lo_sp"; rx_lo sp "$lo_sp/lock"
-lo_fix=$(echo "$out" | sed -n 's/.*(\(chmod go-w .*\)), or move it aside.*/\1/p'); lo_rc_sp=$rc; lo_runs_sp=$runs
+# start. The name has a letter that is not ASCII too, which must come out whole: a command copied from the
+# screen is what gets pasted.
+lo_sp="$lo/two wörds"; mkdir -m 770 "$lo_sp"; rx_lo sp "$lo_sp/lock"
+# Whole on the screen: a letter quoted byte by byte would still run here, from the captured bytes, but
+# the line would not be valid UTF-8, and the screen would show replacement marks in its place.
+lo_fix=$(echo "$out" | LC_ALL=C sed -n 's/.*(\(chmod go-w .*\)), or move it aside.*/\1/p'); lo_rc_sp=$rc; lo_runs_sp=$runs
+lo_whole=$(printf '%s' "$lo_fix" | ruby -e 'print STDIN.read.force_encoding("UTF-8").valid_encoding?')
 [ -n "$lo_fix" ] && sh -c "$lo_fix" 2>/dev/null; lo_m_sp=$(fs_mode "$lo_sp"); rx_lo sp "$lo_sp/lock"
-[ $lo_rc_sp = 1 ] && [ "$lo_runs_sp" = 0 ] && [ "$lo_m_sp" = 750 ] && [ $rc = 0 ] && [ "$runs" = 1 ] \
-  && ok "run-exclusive: the fix printed for a refused folder whose name has a space works when pasted, and the next run starts" || { bad "run-exclusive: the printed fix for a folder with a space (rc1=$lo_rc_sp runs1=$lo_runs_sp fix=[$lo_fix] mode=$lo_m_sp rc=$rc runs=$runs)"; echo "$out" | tail -2; }
+[ $lo_rc_sp = 1 ] && [ "$lo_runs_sp" = 0 ] && [ "$lo_whole" = true ] && [ "$lo_m_sp" = 750 ] && [ $rc = 0 ] && [ "$runs" = 1 ] \
+  && ok "run-exclusive: the fix printed for a refused folder whose name has a space and a letter that is not ASCII works when pasted, and the next run starts" || { bad "run-exclusive: the printed fix for a folder with a space and a letter that is not ASCII (rc1=$lo_rc_sp runs1=$lo_runs_sp fix=[$lo_fix] whole=$lo_whole mode=$lo_m_sp rc=$rc runs=$runs)"; echo "$out" | tail -2; }
 # A folder whose name is not UTF-8 is refused with the message too, never a stack trace (the rule above
 # utf8() in the library). Linux filesystems take such a name; APFS refuses it, and there the case is a skip.
 lo_u8="$lo/u8-$(printf '\377')"

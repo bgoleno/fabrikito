@@ -168,8 +168,12 @@ def lock_dir!(dir, parents = false)
   end
   if (st.mode & 0o022) != 0
     # The command is quoted for a shell, to be pasted: macOS's default and old-name folders are under
-    # "Application Support".
-    die(format("%s can be written by its group or by others (mode %o), and the lock is never taken in it: make it yours alone (chmod go-w %s), or move it aside", dir, st.mode & 0o777, Shellwords.escape(dir)))
+    # "Application Support". Shellwords.escape raises on a name that is not UTF-8 (a Linux filesystem
+    # takes one), and the refusal would end in a stack trace (see utf8 above), so such a name is quoted
+    # as bytes. A valid name is not: quoting a letter's bytes one by one splits it on the screen, and
+    # what the screen shows is what gets pasted.
+    q = dir.valid_encoding? ? Shellwords.escape(dir) : Shellwords.escape(dir.b).force_encoding(dir.encoding)
+    die(format("%s can be written by its group or by others (mode %o), and the lock is never taken in it: make it yours alone (chmod go-w %s), or move it aside", dir, st.mode & 0o777, q))
   end
 end
 lock_dir!(File.dirname(lock), default_lock)
