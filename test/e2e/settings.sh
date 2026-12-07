@@ -62,8 +62,9 @@ fi
 # worktree of repo.path (c7) and a worktree seat (w): those two get the repository's folder only.
 M=$T/m409; RM=$RT/m409
 mkdir -p $M/state $M/plain
-git clone -q $T/local/origin.git $M/clone && mkdir -p $M/clone/sub && git -C $M/clone worktree add -q --detach $M/wt \
-  && git clone -q --separate-git-dir $M/sep.git $T/local/origin.git $M/sep && git clone -q --bare $T/local/origin.git $M/b.git \
+# The origin's HEAD names git's default branch, which the run never pushes: every clone names main.
+git clone -q -b main $T/local/origin.git $M/clone && mkdir -p $M/clone/sub && git -C $M/clone worktree add -q --detach $M/wt main \
+  && git clone -q -b main --separate-git-dir $M/sep.git $T/local/origin.git $M/sep && git clone -q --bare $T/local/origin.git $M/b.git \
   && git -C $M/b.git worktree add -q --detach $M/bwt main && git -C $T/repo worktree add -q --detach $M/rwt origin/main || bad "m409: git fixtures"
 cat > $M/team.yaml <<Y
 team: tm
