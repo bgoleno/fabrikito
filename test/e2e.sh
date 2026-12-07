@@ -152,6 +152,10 @@ export TMUX_TMPDIR=$T/tmux TEAM_STATE_DIR=$T/state FABRIKITO_RUN_LOCK=$T/rx-lock
 # (nor write its completion cache in the home), and macOS's /etc/zshrc puts zsh's history there.
 mkdir -p "$T/home/zdot" || { echo "cannot make $T/home/zdot" >&2; rm -rf "$T_TOP"; exit 2; }
 export HISTFILE=$T/home/sh_history ZDOTDIR=$T/home/zdot
+# A login bash still reads the user's .bash_profile (or .bash_login or .profile) from the home, and a
+# HISTFILE set there wins over the run's: that shell then saves into the home, and the run fails. The
+# failure says so, and what to change.
+e2e_hist_hint='If your shell profile sets HISTFILE (for bash: .bash_profile, .bash_login or .profile, or a .bashrc one of them reads), it overrides the run'"'"'s, and a login shell of the run saves its history there: set it only when it is unset, for example HISTFILE=${HISTFILE:-$HOME/.bash_history}.'
 # The home as the run found it, before the run starts a shell: for each shell history file, how many of its
 # lines name the run (the scratch folder's name, which every path of the run holds), and the file's size and
 # checksum; and the home's entries. Compared at the end (--- the user's home), once every shell of the run is
@@ -380,7 +384,7 @@ e2e_hrun=$(printf '%s\n' "$e2e_home0" | while read -r f n c s; do
   n1=$(printf '%s\n' "$e2e_home1" | awk -v f="$f" '$1 == f { print $2 }')
   [ "$n" = absent ] && n=0; [ "$n1" = absent ] && n1=0
   [ "$n1" -gt "$n" ] && echo "$f: $((n1 - n)) line(s)"; done)
-[ -z "$e2e_hrun" ] && ok "no shell history file in the user's home gained a line naming this run" || bad "the run wrote into the user's shell history: $(echo $e2e_hrun)"
+[ -z "$e2e_hrun" ] && ok "no shell history file in the user's home gained a line naming this run" || bad "the run wrote into the user's shell history: $(echo $e2e_hrun). $e2e_hist_hint"
 e2e_hoth=$(printf '%s\n' "$e2e_home0" "$e2e_home1" | LC_ALL=C sort | LC_ALL=C uniq -u | cut -d' ' -f1 | LC_ALL=C sort -u | grep -v -x -F -f <(printf '%s\n' "$e2e_hrun" | cut -d: -f1) | tr '\n' ' ')
 [ -z "$e2e_hoth" ] || echo "note: shell history files of the user's home changed during the run with no line naming it (another process): $e2e_hoth"
 e2e_hnew=$(ls -A "$HOME" 2>/dev/null | LC_ALL=C sort | LC_ALL=C comm -13 <(printf '%s\n' "$e2e_names0") - | grep -v -x -E 'Library|\.claude|\.claude\.json.*')

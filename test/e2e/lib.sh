@@ -64,9 +64,9 @@ home_history_probe() {
         # is only checked to have left nothing in the home.
         case $FAB_OS:${SHELL##*/} in macos:zsh) want=home/zdot/.zsh_history ;; *:bash) want=home/sh_history ;; *) want= ;; esac
         if [ -n "$want" ]; then
-          [ -z "$home" ] && [ "$where" = "$want" ] && ok "history probe: a login shell on the run's server (${SHELL##*/}) saves its history in the run's folder ($want), not the user's home" || bad "history probe: a login shell on the run's server (${SHELL##*/}) saved its history in: ${where:-no file of the run} ${home:+and in the home: $home}"
+          [ -z "$home" ] && [ "$where" = "$want" ] && ok "history probe: a login shell on the run's server (${SHELL##*/}) saves its history in the run's folder ($want), not the user's home" || bad "history probe: a login shell on the run's server (${SHELL##*/}) saved its history in: ${where:-no file of the run} ${home:+and in the home: $home}. $e2e_hist_hint"
         else
-          [ -z "$home" ] && ok "history probe: a login shell on the run's server (${SHELL##*/}) keeps its history in the run's folder or none (${where:-none}), not the user's home" || bad "history probe: a login shell on the run's server saved its history in the user's home: $home"
+          [ -z "$home" ] && ok "history probe: a login shell on the run's server (${SHELL##*/}) keeps its history in the run's folder or none (${where:-none}), not the user's home" || bad "history probe: a login shell on the run's server saved its history in the user's home: $home. $e2e_hist_hint"
         fi ;;
     esac
   done
