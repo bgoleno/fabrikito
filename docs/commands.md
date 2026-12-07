@@ -9,7 +9,7 @@ macOS or Ubuntu 24.04 LTS, `tmux`, `claude` (Claude Code), `git` 2.36 or later (
 `git worktree list -z`), `gh`, and `ruby` (it parses the YAML: the system ruby on macOS, which ships
 with it; Ubuntu's `ruby` package on Linux). Optional: a wrapper program that runs claude (see
 `sessions.claude.wrapper`). A C compiler is needed only for `test/e2e.sh`.
-<!-- every Linux requirement in this paragraph needs B, D and E (#377, #379, #380) -->
+<!-- every Linux requirement in this paragraph needs D and E (#379, #380) -->
 
 `fabrikito` finds out which platform it is on from `uname -s`, with no setting to change it, and stops
 on any other platform before it reads a team file: `error: unsupported platform: <name> (fabrikito runs
@@ -17,14 +17,12 @@ on macOS and Linux)`.
 
 ### Linux
 
-Ubuntu 24.04 LTS is the only Linux that is tested. Install its packages: <!-- "tested": the CI job (F #381) runs its cases on main since #395; B, D and E (#377, #379, #380) are still to land -->
+Ubuntu 24.04 LTS is the only Linux that is tested. Install its packages: <!-- "tested": the CI job (F #381) runs its cases on main since #395; D and E (#379, #380) are still to land -->
 
 ```
 sudo apt install tmux git ruby
-sudo apt install lsof                 # for migrate, for now
 sudo apt install build-essential      # only to run test/e2e.sh
 ```
-<!-- lsof: until #377 is complete (migrate's part comes after PR #387) -->
 
 and `gh` and Claude Code as their own instructions say. The versions tested are those of the 24.04
 archive: git 2.43.0, tmux 3.4, bash 5.2.21, ruby 3.2.3. Ubuntu 22.04 is not supported (its git, 2.34.1,
@@ -48,8 +46,14 @@ What differs from macOS:
   there, but the others are: every seat runs one known version, and `status` can tell when a seat's
   file was replaced ([Updating Claude Code](updating-claude-code.md)). On Linux it is a copy
   (`cp --reflink=auto`, a clone where the file system can make one), and `status` finds the running
-  file through `/proc/<pid>/exe`, so `status` does not need `lsof`. <!-- needs B #377 --> `migrate` still
-  uses `lsof` to find the processes working in a worktree, which is why it is in the packages above.
+  file through `/proc/<pid>/exe`.
+- **No `lsof`.** `up` and `migrate` find the processes at work in a worktree from `/proc/<pid>/cwd`,
+  and `status` reads `/proc/<pid>/exe`, so Linux needs no `lsof` and that check has no time limit.
+  `/proc` hides the working folder of some of your own processes (those that are not dumpable, such as
+  `ssh-agent` and `gpg-agent`). `up` names each one on a `note:` line and does not count it.
+  `migrate`, which removes files, refuses a worktree when such a process descends from the team's tmux
+  server (or may: its chain of parents could not be read all the way), and names any other in a `note:`
+  line.
 - **Not checked yet on a Linux host:** cross-session messaging between seats, `say` against a real
   Claude Code, and the seats' hooks. The end-to-end test runs on Linux with a stand-in `claude`
   ([Testing](testing.md#on-linux)); the check with a real one is still to come
@@ -84,8 +88,9 @@ Options:
 - `down` without `--yes` lists the seats it would kill and kills nothing.
 - `up` starts no seat in an existing worktree where a process is already at work: a seat of the same
   team on another tmux server looks down from here, and a second session would start in its worktree.
-  It asks `lsof` once, with a time limit, for the roles it would start (not for a seat that is up, nor
-  for a `project` folder, where your own editor normally works), before it makes or starts anything.
+  It asks `lsof` once, with a time limit (on Linux it reads `/proc` instead: see [Linux](#linux)),
+  for the roles it would start (not for a seat that is up, nor for a `project` folder, where your own
+  editor normally works), before it makes or starts anything.
   When a process works in one, it looks again a few times, a second apart (a seat that was just stopped
   takes a moment to go, and `down` followed by `up` is how a seat is restarted), then stops with the
   role, the folder and the pids, and starts none of the roles. It also stops when `lsof` gives no answer,

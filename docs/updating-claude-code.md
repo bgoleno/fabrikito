@@ -11,8 +11,9 @@ under (a removable volume holding the worktrees, for example) stop working until
 
 - **Each seat runs the team's own copy of claude**, `.state/<team>/bin/claude-<version>/claude` (in the
   team file's `state:` folder, if it sets one: see [The team file](team-file.md)). `up`
-  makes it from the shared executable when it is missing: an APFS clone where the state folder is on
-  the same file system (it takes no space while the shared file exists), else a plain copy. It is
+  makes it from the shared executable when it is missing: on macOS an APFS clone where the state
+  folder is on the same file system (it takes no space while the shared file exists), else a plain
+  copy; on Linux `cp --reflink=auto`, a clone where the file system can make one, else a plain copy. It is
   checked (size, `--version`) before use, and if it cannot be made, `up` stops instead of running the
   shared file. A copy that is already there is used only if it is the shared executable byte for byte;
   one that differs is refused, not replaced, and `up` starts no seat ([#208](../../../issues/208)).

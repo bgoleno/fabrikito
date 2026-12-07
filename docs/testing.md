@@ -53,7 +53,7 @@ stand-in `claude` on a private tmux server. That is the one command, for a seat 
 
 The same suite runs on both platforms. A case that can run on one platform only prints
 `skip: <name> (<platform> only: <why>)` on the other and is counted in the result line
-([Its result](#its-result)). <!-- "runs on both": passes on Linux once B to E (#377 to #380) land; the counted skips are on main (A #376) -->
+([Its result](#its-result)). <!-- "runs on both": passes on Linux once D and E (#379, #380) land; the counted skips are on main (A #376) -->
 
 `TEST_VOLUME` on Linux names a real mount point you can write to, mounted with `exec`, as on macOS it
 names a mounted volume. A tmpfs does, and is what the CI job uses: <!-- the mount proof on Linux: needs D #379 -->
