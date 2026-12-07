@@ -494,6 +494,101 @@ else
   skip "run-exclusive: the old-name lock's folder open to its group is refused, no run starts, and no holder record is left" "the old-name lock is macOS's only"
 fi
 
+# An ACL can let others write in a folder whose mode bits are owner-only (#405), so it is read too, through
+# the platform layer: macOS's chmod +a, and Linux's setfacl, which shows in the mode's group bits as its
+# mask and so was refused before, but named as a mode. The refusal names the ACL's entries and the fix
+# for the platform; the fix, pasted, lets the next run start. An ACL that only lets others read, or that
+# denies them, is no reason to refuse.
+echo "--- run-exclusive: a lock folder that an ACL opens to others (#405)"
+lo_acl_w=; lo_acl_r=
+if [ "$FAB_OS" = macos ]; then
+  lo_acl_w="group:everyone allow add_file,delete_child"; lo_acl_fix="chmod -N"
+  mkdir -m 700 $lo/acw && chmod +a "$lo_acl_w" $lo/acw
+  # The deny entry names another user: one for everyone would deny the owner too, and the e2e's cleanup
+  # could not remove the folder.
+  mkdir -m 700 $lo/acr && chmod +a "group:everyone allow list,search,readattr" $lo/acr && chmod +a "user:nobody deny delete" $lo/acr && lo_acl_r=1
+elif command -v setfacl >/dev/null 2>&1 && mkdir -m 700 $lo/acw $lo/acr && setfacl -m u:nobody:rwx $lo/acw 2>/dev/null; then
+  lo_acl_w="user:nobody:rwx"; lo_acl_fix="setfacl -b"
+  setfacl -m u:nobody:r-x $lo/acr && lo_acl_r=1
+fi
+if [ -n "$lo_acl_w" ]; then
+  rx_lo acw $lo/acw/lock; lo_rc_acw=$rc; lo_runs_acw=$runs; lo_out_acw=$out
+  lo_fix=$(echo "$out" | LC_ALL=C sed -n "s/.*(\($lo_acl_fix .*\)), or move it aside.*/\1/p")
+  [ -n "$lo_fix" ] && sh -c "$lo_fix" 2>/dev/null; rx_lo acw $lo/acw/lock
+  [ $lo_rc_acw = 1 ] && [ "$lo_runs_acw" = 0 ] && echo "$lo_out_acw" | grep -qF "$lo/acw has an ACL that lets others write in it ($lo_acl_w), and the lock is never taken in it" \
+    && [ "$lo_fix" = "$lo_acl_fix $lo/acw" ] && [ $rc = 0 ] && [ "$runs" = 1 ] \
+    && ok "run-exclusive: a lock folder whose ACL lets others write in it is refused, naming the entry and the fix, and the fix pasted lets the next run start" || { bad "run-exclusive: a lock folder whose ACL lets others write in it (rc1=$lo_rc_acw runs1=$lo_runs_acw fix=[$lo_fix] rc=$rc runs=$runs)"; echo "$lo_out_acw" | tail -2; echo "$out" | tail -2; }
+else
+  skip "run-exclusive: a lock folder whose ACL lets others write in it is refused, naming the entry and the fix, and the fix pasted lets the next run start" "this host has no setfacl, or this filesystem takes no ACL"
+fi
+if [ -n "$lo_acl_r" ]; then
+  rx_lo acr $lo/acr/lock
+  [ $rc = 0 ] && [ "$runs" = 1 ] \
+    && ok "run-exclusive: a lock folder whose ACL only lets others read it, or denies them, is accepted, and the run starts" || { bad "run-exclusive: a lock folder whose ACL only lets others read (rc=$rc runs=$runs)"; echo "$out" | tail -2; }
+else
+  skip "run-exclusive: a lock folder whose ACL only lets others read it, or denies them, is accepted, and the run starts" "this host has no setfacl, or this filesystem takes no ACL"
+fi
+# Each platform's reading of an ACL, on either platform (the cases above see only this host's): the text
+# its tool prints, given as a file. Only allow entries that let someone else add, remove or rename an
+# entry, or change the ACL or the owner, count; the owner's own entries do not.
+printf '%s\n' "drwx------+ 2 me  staff  64 Dec  7 07:24 /x/a" " 0: user:me allow add_file,delete_child" " 1: group:everyone deny delete" \
+  " 2: group:staff allow list,search,readattr" " 3: FFFFEEEE-DDDD-CCCC-BBBB-AAAAFFFFFFFE allow add_subdirectory,file_inherit,directory_inherit" \
+  " 4: group:everyone allow readattr,writesecurity" > $lo/acl-mac.txt
+printf '%s\n' "user::rwx" "user:me:rwx" "user:nobody:rwx" "group::r-x" "group:adm:rwx	#effective:r-x" "mask::r-x" "other::---" > $lo/acl-lin-masked.txt
+printf '%s\n' "user::rwx" "user:nobody:rwx" "group::---" "group:adm:-wx" "mask::rwx" "other::---" > $lo/acl-lin.txt
+lo_pm=$(ruby $SRC/lib/platform.rb parse-acl $lo/acl-mac.txt macos me 2>&1 | tr '\n' '|')
+lo_plm=$(ruby $SRC/lib/platform.rb parse-acl $lo/acl-lin-masked.txt linux me 2>&1 | tr '\n' '|')
+lo_pl=$(ruby $SRC/lib/platform.rb parse-acl $lo/acl-lin.txt linux me 2>&1 | tr '\n' '|')
+[ "$lo_pm" = "FFFFEEEE-DDDD-CCCC-BBBB-AAAAFFFFFFFE allow add_subdirectory,file_inherit,directory_inherit|group:everyone allow readattr,writesecurity|" ] && [ "$lo_plm" = "" ] && [ "$lo_pl" = "user:nobody:rwx|group:adm:-wx|" ] \
+  && ok "platform: an ACL's entries that let others write are read from macOS's ls -le and Linux's getfacl, on either platform" || bad "platform: reading an ACL's entries (mac=[$lo_pm] linux-masked=[$lo_plm] linux=[$lo_pl])"
+# For the folder the lock folder is in, what counts is adding or removing a folder: add_file alone does not.
+lo_pp=$(ruby $SRC/lib/platform.rb parse-acl $lo/acl-mac.txt macos me parent 2>&1 | tr '\n' '|')
+printf '%s\n' " 0: group:everyone allow list,add_file" " 1: group:staff allow delete_child" > $lo/acl-mac-p.txt
+lo_pp2=$(ruby $SRC/lib/platform.rb parse-acl $lo/acl-mac-p.txt macos me parent 2>&1 | tr '\n' '|')
+[ "$lo_pp" = "FFFFEEEE-DDDD-CCCC-BBBB-AAAAFFFFFFFE allow add_subdirectory,file_inherit,directory_inherit|group:everyone allow readattr,writesecurity|" ] && [ "$lo_pp2" = "group:staff allow delete_child|" ] \
+  && ok "platform: for the folder a lock folder is in, an ACL counts when it lets others add or remove a folder, not a file" || bad "platform: reading a parent folder's ACL (pp=[$lo_pp] pp2=[$lo_pp2])"
+
+# The folder the lock folder is in (#405): whoever can add or remove a folder there can move the lock folder
+# aside and put another in its place. Refused when its group or others can write it without the sticky bit
+# (which keeps each entry to its owner), or when its ACL lets others add or remove a folder. Only that one
+# folder is read, not the ones above it.
+echo "--- run-exclusive: the folder the lock folder is in (#405)"
+mkdir -m 777 $lo/p777 && mkdir -m 700 $lo/p777/d; rx_lo p777 $lo/p777/d/lock
+[ "$(fs_mode $lo/p777)" = 777 ] && [ $rc = 1 ] && [ "$runs" = 0 ] && echo "$out" | grep -qF "$lo/p777/d is in $lo/p777, which its group or others can write (mode 777) without the sticky bit, and the lock is never taken there" \
+  && echo "$out" | grep -qF "chmod go-w $lo/p777" && echo "$out" | grep -qF "chmod +t $lo/p777" && [ ! -e $lo/p777/d/lock ] \
+  && ok "run-exclusive: a lock folder in a folder others can write without the sticky bit is refused, naming that folder and the fix, and no run starts" || { bad "run-exclusive: a lock folder in a folder others can write (rc=$rc runs=$runs)"; echo "$out" | tail -2; }
+mkdir -m 777 $lo/p1777 && chmod 1777 $lo/p1777 && mkdir -m 700 $lo/p1777/d; rx_lo p1777 $lo/p1777/d/lock
+[ $rc = 0 ] && [ "$runs" = 1 ] \
+  && ok "run-exclusive: a lock folder in a folder others can write with the sticky bit set (as /tmp) is accepted, and the run starts" || { bad "run-exclusive: a lock folder in a sticky folder (rc=$rc runs=$runs)"; echo "$out" | tail -2; }
+lo_pacl=
+if [ "$FAB_OS" = macos ]; then
+  mkdir -m 700 $lo/pacl $lo/paclr && chmod +a "group:everyone allow delete_child" $lo/pacl && chmod +a "group:everyone allow list,add_file" $lo/paclr && lo_pacl="group:everyone allow delete_child"
+elif command -v setfacl >/dev/null 2>&1 && mkdir -m 700 $lo/pacl $lo/paclr && setfacl -m u:nobody:rwx $lo/pacl 2>/dev/null && setfacl -m u:nobody:r-x $lo/paclr; then
+  lo_pacl="user:nobody:rwx"
+fi
+if [ -n "$lo_pacl" ]; then
+  mkdir -m 700 $lo/pacl/d $lo/paclr/d; rx_lo pacl $lo/pacl/d/lock; lo_rc_pacl=$rc; lo_runs_pacl=$runs; lo_out_pacl=$out
+  rx_lo paclr $lo/paclr/d/lock
+  [ $lo_rc_pacl = 1 ] && [ "$lo_runs_pacl" = 0 ] && echo "$lo_out_pacl" | grep -qF "$lo/pacl/d is in $lo/pacl, whose ACL lets others add or remove a folder there ($lo_pacl), and the lock is never taken there" && [ ! -e $lo/pacl/d/lock ] \
+    && [ $rc = 0 ] && [ "$runs" = 1 ] \
+    && ok "run-exclusive: a lock folder in a folder whose ACL lets others add or remove a folder is refused, naming the entry, and one whose ACL only lets them read or add a file is accepted" || { bad "run-exclusive: a lock folder in a folder with an ACL (rc1=$lo_rc_pacl runs1=$lo_runs_pacl rc=$rc runs=$runs)"; echo "$lo_out_pacl" | tail -2; echo "$out" | tail -2; }
+else
+  skip "run-exclusive: a lock folder in a folder whose ACL lets others add or remove a folder is refused, naming the entry, and one whose ACL only lets them read or add a file is accepted" "this host has no setfacl, or this filesystem takes no ACL"
+fi
+# An ACL tool that is missing or fails (Linux's getfacl is a package a minimal host may lack) leaves the
+# other checks in force, and a refusal says the ACL was not read. macOS's tool is /bin/ls, by its full path,
+# which a case cannot replace: there this is a counted skip.
+if [ "$FAB_OS" = linux ]; then
+  mkdir -m 700 $lo/nogf $lo/nogf700 && mkdir -m 770 $lo/nogf770 && printf '#!/bin/sh\nexit 1\n' > $lo/nogf/getfacl && chmod +x $lo/nogf/getfacl
+  PATH=$lo/nogf:$PATH rx_lo nogf770 $lo/nogf770/lock; lo_rc_ng=$rc; lo_runs_ng=$runs; lo_out_ng=$out
+  PATH=$lo/nogf:$PATH rx_lo nogf700 $lo/nogf700/lock
+  [ $lo_rc_ng = 1 ] && [ "$lo_runs_ng" = 0 ] && echo "$lo_out_ng" | grep -qF "$lo/nogf770 can be written by its group or by others (mode 770)" && echo "$lo_out_ng" | grep -qF "its ACL was not read (getfacl failed)" \
+    && [ $rc = 0 ] && [ "$runs" = 1 ] \
+    && ok "run-exclusive: when the ACL tool fails, a folder open by its mode is still refused, saying the ACL was not read, and an owner-only one runs" || { bad "run-exclusive: a failing ACL tool (rc1=$lo_rc_ng runs1=$lo_runs_ng rc=$rc runs=$runs)"; echo "$lo_out_ng" | tail -2; echo "$out" | tail -2; }
+else
+  skip "run-exclusive: when the ACL tool fails, a folder open by its mode is still refused, saying the ACL was not read, and an owner-only one runs" "macOS's ACL tool is /bin/ls, which a case cannot replace"
+fi
+
 # On the default lock the lock is also taken at the old place. The e2e must not touch the real folders, so
 # run_exclusive.rb runs here with the user database's home replaced by a folder of its own.
 fh=$rx/fh; fh_sup=$(rx_sup $fh); legacy="$fh_sup/software-factory/run-exclusive.lock"; newlock="$fh_sup/fabrikito/run-exclusive.lock"
