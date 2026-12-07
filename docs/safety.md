@@ -187,9 +187,11 @@ What the rules cannot do:
   with a PATCH or DELETE on `git/refs/heads/<base>`. The text is matched as
   written, quotes included, so a word a rule names is not matched when it is quoted: a quoted tmux
   subcommand (`tmux 'kill-server'`), a quoted `pkill` pattern (`pkill "tmux"`), or a quoted branch
-  name in a push (`git push origin "main"` where the base is `main`). The first two were measured on
-  Claude Code 2.1.316; the push form follows from the same matching and was not checked. More
-  patterns would not close this, since a word can be quoted in many places.
+  name in a push (`git push origin "main"` where the base is `main`). All three were measured on
+  Claude Code 2.1.316: the tmux and `pkill` forms ran where the unquoted ones were denied, and
+  `git push origin "main"` and `git -C <dir> push origin "main"` ran with no ask where an allow rule
+  covered `git`, while the unquoted forms were asked. More patterns would not close this, since a
+  word can be quoted in many places.
 - A `Read` deny covers Claude's file tools and the file commands it recognises in Bash (`cat`, `head`,
   `tail`, `sed`, `tee`, redirects). It does not cover `grep -r` over a folder, `git show` of a committed
   file, or a Python or Node script that opens the file itself. A `Read` deny on `.env` files keeps a
