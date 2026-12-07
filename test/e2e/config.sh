@@ -208,7 +208,7 @@ echo "$pdeny" | grep -qxF "Edit(/$RT/other-plugin/**)" && echo "$pdeny" | grep -
 # An install with no plugin/ folder: refused at load time while the plugin is on, fine when off.
 # Its own folder, not $T/inst (#376): live.sh links $SRC/lib at $T/inst/lib, and a real folder already
 # there would take the link inside it, leaving live's copied fabrikito without lib/platform.sh.
-mkdir -p $T/noplug/lib && cp $SRC/lib/team_config.rb $T/noplug/lib/
+mkdir -p $T/noplug/lib && cp $SRC/lib/team_config.rb $SRC/lib/platform.rb $T/noplug/lib/ # with the layer it requires (#378)
 mk; out=$(TEAM_STATE_DIR=$T/state ruby $T/noplug/lib/team_config.rb $T/v.yaml validate 2>&1); rc=$?
 [ $rc != 0 ] && echo "$out" | grep -qF "plugin.json is missing" && ok "rejects plugin on with no plugin manifest in the install" || { bad "missing plugin manifest (rc=$rc)"; echo "$out"; }
 mk "plugin: false"; TEAM_STATE_DIR=$T/state ruby $T/noplug/lib/team_config.rb $T/v.yaml validate >/dev/null 2>&1 && ok "accepts plugin: false with no plugin manifest in the install" || bad "plugin: false with no manifest"

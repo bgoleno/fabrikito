@@ -6,10 +6,10 @@ echo "--- generated settings"
 # The user's rules, in team-then-role order, without duplicates. Rules the launcher adds itself
 # (Edit denies on its own files, the Read rules on the log, say's records (#212) and the triage folder, the Read denies
 # on the log, triage records and notes of secstate, the e2e's other team beside $T/state, #197, the
-# Bash denies on tmux kill-server and kill-session, #308, and the Read denies on the team file's own default
+# Bash denies on tmux kill-server and kill-session, #308, with their short forms and pkill and killall tmux, #358, and the Read denies on the team file's own default
 # folder <install>/.state/tt, which is not the folder in use: this run names its state folder in TEAM_STATE_DIR)
 # are checked separately, so they are left out of these lists.
-perms() { ruby -rjson -e 'p = JSON.parse(File.read(ARGV[0]))["permissions"] || {}; %w[deny ask allow].each { |k| l = (p[k] || []).reject { |r| r.start_with?("Edit(//", "Bash(git push ", "Bash(tmux ", "Bash(env ") || r =~ %r{\ARead\(//.*/state/(messages\.log|(triage|say)/\*\*)\)\z} || r =~ %r{\ARead\(//.*/secstate/(messages\.log|triage/\*\*|notes/\*\*)\)\z} || r =~ %r{\ARead\(//.*/\.state/tt/(messages\.log|(triage|notes|say)/\*\*)\)\z} }; puts "#{k}=#{l.join(" | ")}" }; puts "disable=#{p["disableBypassPermissionsMode"]}"' "$1" 2>&1; }
+perms() { ruby -rjson -e 'p = JSON.parse(File.read(ARGV[0]))["permissions"] || {}; %w[deny ask allow].each { |k| l = (p[k] || []).reject { |r| r.start_with?("Edit(//", "Bash(git push ", "Bash(tmux ", "Bash(env ", "Bash(pkill ", "Bash(killall ") || r =~ %r{\ARead\(//.*/state/(messages\.log|(triage|say)/\*\*)\)\z} || r =~ %r{\ARead\(//.*/secstate/(messages\.log|triage/\*\*|notes/\*\*)\)\z} || r =~ %r{\ARead\(//.*/\.state/tt/(messages\.log|(triage|notes|say)/\*\*)\)\z} }; puts "#{k}=#{l.join(" | ")}" }; puts "disable=#{p["disableBypassPermissionsMode"]}"' "$1" 2>&1; }
 # rules <file> <deny|ask|allow>: one rule per line
 rules() { ruby -rjson -e 'puts((JSON.parse(File.read(ARGV[0]))["permissions"] || {})[ARGV[1]] || [])' "$1" "$2"; }
 want_em='deny=Read(//**/.env) | Bash(touch tt-deny*)
@@ -22,7 +22,7 @@ allow=Bash(npm test) | Bash(make *)
 disable=disable'
 [ "$(perms $T/state/settings/em.json)" = "$want_em" ] && ok "em.json: the team rules only" || { bad "em.json rules"; perms $T/state/settings/em.json; }
 [ "$(perms $T/state/settings/w1.json)" = "$want_w1" ] && ok "w1.json: team + role merged, duplicate dropped, team ask shadowed by the role deny dropped, bypass disabled for a non-bypass mode" || { bad "w1.json rules"; perms $T/state/settings/w1.json; }
-[ "$(stat -f %Lp $T/state/settings/em.json)" = 444 ] && ok "settings file is read-only (0444)" || bad "settings file mode $(stat -f %Lp $T/state/settings/em.json)"
+[ "$(fs_mode $T/state/settings/em.json)" = 444 ] && ok "settings file is read-only (0444)" || bad "settings file mode $(fs_mode $T/state/settings/em.json)"
 # Edit denies the launcher adds for files that change a seat's next start or its live rules. Paths
 # are real paths: $T runs through a link that test/e2e.sh makes, so its real path $RT always differs (#249).
 RT=$(cd $T && pwd -P); RSRC=$(cd $SRC && pwd -P); RW1=$(cd $VOL/$ROOT/team-w1 && pwd -P); RHC=$(cd ~/.claude && pwd -P); RH=$(cd ~ && pwd -P)
@@ -92,20 +92,39 @@ echo "$chk" | grep -qF "warning: seat-to-seat messages will be held. Prompting f
 sect() { echo "$chk" | sed -n "/^\[$1\]/,/^\[/p"; }
 sect w1 | grep -qF "deny : Read(//**/.env), Bash(touch tt-deny*), Bash(gh pr merge *)" && ok "check: w1's merged deny list" || { bad "check w1 deny"; sect w1; }
 sect em | grep -qF "allow rules have no effect in bypassPermissions" && ! sect w1 | grep -qF "no effect in bypassPermissions" && ok "check: bypass note on em only" || { bad "check bypass note"; sect em; }
-echo "--- generated settings: a deny on a typed tmux kill-server or kill-session (#308)"
+echo "--- generated settings: a deny on a typed tmux kill-server or kill-session (#308), its short forms and pkill and killall tmux (#358)"
 # Either command, typed by a seat, can end other seats, or every team on the machine. Every seat gets
 # a deny on both, whatever its mode (em bypasses, w1 prompts): in the settings up wrote, and in what
 # the builder gives w2, which has not started yet. The patterns: the command alone or with arguments
 # after it (-t), with options before it (-S, -L), and each of those behind env, which Claude Code does
-# not strip before it matches. All start at the command word.
-tk_want=$(for p in 'tmux' 'env tmux' 'env * tmux'; do for k in kill-server kill-session; do printf 'Bash(%s %s)\nBash(%s %s *)\nBash(%s * %s)\nBash(%s * %s *)\n' "$p" "$k" "$p" "$k" "$p" "$k" "$p" "$k"; done; done)
+# not strip before it matches. All start at the command word. Each command is listed with every short
+# form tmux takes for it (#358): kill-ser to kill-server, kill-ses to kill-session.
+tk_spell='kill-server kill-serve kill-serv kill-ser kill-session kill-sessio kill-sessi kill-sess kill-ses'
+tk_want=$(for p in 'tmux' 'env tmux' 'env * tmux'; do for k in $tk_spell; do printf 'Bash(%s %s)\nBash(%s %s *)\nBash(%s * %s)\nBash(%s * %s *)\n' "$p" "$k" "$p" "$k" "$p" "$k" "$p" "$k"; done; done)
 tk_rules() { grep -E '^Bash\((tmux|env) '; }
 tk_miss=""
 for r in em w1; do [ "$(rules $T/state/settings/$r.json deny | tk_rules)" = "$tk_want" ] || tk_miss="$tk_miss $r"; done
 [ "$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/team.yaml settings w2 | ruby -rjson -e 'puts JSON.parse(STDIN.read)["permissions"]["deny"]' | tk_rules)" = "$tk_want" ] || tk_miss="$tk_miss w2"
-[ -z "$tk_miss" ] && [ "$(echo "$tk_want" | wc -l | tr -d ' ')" = 24 ] && ok "deny on tmux kill-server and kill-session in every seat's settings: the 24 patterns" || { bad "tmux kill deny missing or different for:$tk_miss"; rules $T/state/settings/em.json deny | tk_rules; }
-tk_soft=""; for r in em w1; do for l in ask allow; do rules $T/state/settings/$r.json $l | grep -qE 'kill-(server|session)' && tk_soft="$tk_soft $r.$l"; done; done
-[ -z "$tk_soft" ] && ok "no seat has an ask or an allow on tmux kill-server or kill-session" || bad "tmux kill rule in a weaker list:$tk_soft"
+[ -z "$tk_miss" ] && [ "$(echo "$tk_want" | wc -l | tr -d ' ')" = 108 ] && ok "deny on tmux kill-server and kill-session in every seat's settings: the 108 patterns, short forms included" || { bad "tmux kill deny missing or different for:$tk_miss"; rules $T/state/settings/em.json deny | tk_rules; }
+# The 24 patterns of #308, written out as they were, each still in every seat's deny: the short forms
+# are added to them, and none is dropped or reworded.
+tk_old=$(for p in 'tmux' 'env tmux' 'env * tmux'; do for k in kill-server kill-session; do printf 'Bash(%s %s)\nBash(%s %s *)\nBash(%s * %s)\nBash(%s * %s *)\n' "$p" "$k" "$p" "$k" "$p" "$k" "$p" "$k"; done; done)
+tk_lost=""; for r in em w1; do d=$(rules $T/state/settings/$r.json deny); while IFS= read -r x; do printf '%s\n' "$d" | grep -qxF "$x" || tk_lost="$tk_lost $r:$x"; done <<< "$tk_old"; done
+[ -z "$tk_lost" ] && [ "$(echo "$tk_old" | wc -l | tr -d ' ')" = 24 ] && ok "each of the 24 tmux kill patterns of #308 is still in every seat's deny" || bad "a #308 tmux kill pattern is gone:$tk_lost"
+# A signal to the tmux process ends the same server (#358): pkill and killall with tmux as a whole word,
+# at the command word, with no env forms. Both take other patterns or names, and options, after tmux too.
+pk_want='Bash(pkill tmux)
+Bash(pkill tmux *)
+Bash(pkill * tmux)
+Bash(pkill * tmux *)
+Bash(killall tmux)
+Bash(killall tmux *)
+Bash(killall * tmux)
+Bash(killall * tmux *)'
+pk_miss=""; for r in em w1; do [ "$(rules $T/state/settings/$r.json deny | grep -E '^Bash\((pkill|killall) ')" = "$pk_want" ] || pk_miss="$pk_miss $r"; done
+[ -z "$pk_miss" ] && ok "deny on pkill and killall tmux in every seat's settings: the 8 patterns" || { bad "pkill or killall tmux deny missing or different for:$pk_miss"; rules $T/state/settings/em.json deny | grep -E '^Bash\((pkill|killall) '; }
+tk_soft=""; for r in em w1; do for l in ask allow; do rules $T/state/settings/$r.json $l | grep -qE 'kill-se[rs]|^Bash\((pkill|killall) ' && tk_soft="$tk_soft $r.$l"; done; done
+[ -z "$tk_soft" ] && ok "no seat has an ask or an allow on tmux kill-server or kill-session, or on pkill or killall" || bad "tmux kill rule in a weaker list:$tk_soft"
 # What the patterns catch, through matching_rules (the launcher's reading of a rule, as the
 # permissions docs describe it; how Claude Code itself reads a typed command is a live check).
 tk_nl=$'\n'
@@ -124,21 +143,46 @@ tk_caught 'env -u TMUX tmux kill-server' 'env * tmux kill-server'
 tk_caught 'env -u TMUX tmux kill-session -t a' 'env * tmux kill-session *'
 tk_caught 'env TMUX_TMPDIR=/tmp/x tmux -L y kill-server' 'env * tmux * kill-server'
 tk_caught 'env TMUX_TMPDIR=/tmp/x tmux -L y kill-session -t z' 'env * tmux * kill-session *'
+# Each short form, alone, with options before it, and with options and arguments behind env (#358).
+for k in kill-serve kill-serv kill-ser kill-sessio kill-sessi kill-sess kill-ses; do
+  tk_caught "tmux $k" "tmux $k" "tmux $k *"
+  tk_caught "tmux -L other $k" "tmux * $k"
+  tk_caught "env -u TMUX tmux -S /tmp/x/sock $k -t a" "env * tmux * $k *"
+done
+tk_caught 'env tmux kill-ses -t a' 'env tmux kill-ses *'
+tk_caught 'pkill tmux' 'pkill tmux' 'pkill tmux *'
+tk_caught 'pkill tmux node' 'pkill tmux *'
+tk_caught 'pkill tmux -f' 'pkill tmux *'
+tk_caught 'pkill -9 tmux node' 'pkill * tmux *'
+tk_caught 'pkill -f tmux' 'pkill * tmux'
+tk_caught 'pkill -9 -x tmux' 'pkill * tmux'
+tk_caught 'killall tmux' 'killall tmux' 'killall tmux *'
+tk_caught 'killall tmux -v' 'killall tmux *'
+tk_caught 'killall -9 tmux' 'killall * tmux'
+tk_caught 'killall -s KILL tmux -v' 'killall * tmux *'
+# A known false match (docs/safety.md): behind env, a command that only names tmux and a covered word is
+# denied too, as live-env's run with tmux kill-session after it is. Without env it is not (below).
+tk_caught 'env -u TMUX test/live-env.sh run /tmp/sf-live.abc tmux kill-session -t =lt-em' 'env * tmux kill-session *'
 # A deny with a wildcard before the command word would also stop a seat from reading or writing about
-# these commands, and from the ways it is told to use instead (tl on #308).
+# these commands, and from the ways it is told to use instead (tl on #308). tmux is a whole word to
+# pkill and killall: another program whose name starts with it is not caught (#358). tmux refuses
+# kill-s and kill-se as ambiguous, so they are not listed.
 for c in 'grep -rn "tmux kill-server" docs test' 'git log --grep "tmux kill-session"' 'git commit -m "docs: tmux kill-server is denied for a seat"' \
   '# tmux kill-server' 'echo "tmux kill-session -t a"' 'tmux ls' 'tmux has-session -t =tt-em' 'env -u TMUX tmux -L y ls' \
   'test/live-env.sh down /tmp/sf-live.abc' 'test/live-env.sh run /tmp/sf-live.abc tmux kill-session -t =lt-em' './fabrikito -c /tmp/t.yaml down --yes' \
-  'env -u TMUX TEST_VOLUME=/Volumes/x test/e2e.sh'; do
+  'env -u TMUX TEST_VOLUME=/Volumes/x test/e2e.sh' \
+  'pkill node' 'pkill -f tmuxinator' 'killall tmuxinator' 'killall -9 tmuxinator' 'grep -rn pkill lib' 'grep -n "killall tmux" docs/safety.md' \
+  'git commit -m "fix: pkill tmux and killall tmux and tmux kill-ser are denied"' 'tmux kill-s' 'tmux kill-se'; do # portable-ok: a command line as text, matched against the rules
   [ -z "$(tk "$c")" ] && ok "not caught by a tmux kill deny: $c" || { bad "caught by a rule: $c"; tk "$c"; }
 done
 # A team's own ask or allow on one of these patterns would do nothing under the deny, so it is refused,
 # like any rule a stronger one makes useless. Its own deny on one is the same rule twice, and is accepted.
 reject "a team ask on a tmux kill pattern, which the launcher's deny makes useless" 'permission rule "Bash(tmux kill-server *)" in team ask has no effect: fabrikito deny has the same rule' "" "$(rule ask '"Bash(tmux kill-server *)"')"
 reject "a role allow on a tmux kill pattern, which the launcher's deny makes useless" 'permission rule "Bash(tmux * kill-session *)" in roles.em allow has no effect: fabrikito deny has the same rule' "" "" ', permissions: { allow: ["Bash(tmux * kill-session *)"] }'
+reject "a team ask on pkill tmux, which the launcher's deny makes useless" 'permission rule "Bash(pkill tmux)" in team ask has no effect: fabrikito deny has the same rule' "" "$(rule ask '"Bash(pkill tmux)"')"
 accept "a team deny on a tmux kill pattern the launcher adds too" "" "$(rule deny '"Bash(tmux kill-session *)"')"
-tk_chk=""; for r in em w1 w2; do sect $r | grep -F "added: " | grep -qF ", deny on 24 tmux kill-server and kill-session patterns" || tk_chk="$tk_chk $r"; done
-[ -z "$tk_chk" ] && ok "check: every seat's added line names the tmux kill deny" || { bad "check: no tmux kill deny in the added line of:$tk_chk"; sect em | grep -F "added: "; }
+tk_chk=""; for r in em w1 w2; do sect $r | grep -F "added: " | grep -qF ", deny on 108 tmux kill-server and kill-session patterns, short forms included, and 8 pkill and killall tmux patterns" || tk_chk="$tk_chk $r"; done
+[ -z "$tk_chk" ] && ok "check: every seat's added line names the tmux kill deny, and pkill and killall" || { bad "check: no tmux kill deny in the added line of:$tk_chk"; sect em | grep -F "added: "; }
 # Claude Code's auto-updater reinstalls its package under running seats, and macOS then loses
 # track of the seat's process (#50): every seat starts with it off, in the launch script and in its
 # settings, and nothing else in the tmux server gets the variable.
@@ -347,7 +391,57 @@ ichk=$(TEAM_STATE_DIR=$T/repo/.state/me $S -c $T/inrepo.yaml check 2>&1)
 printf '%s\n' "$idn" | grep -qxF "Edit(/$T/repo/.state/other/**)" && printf '%s\n' "$idn" | grep -qxF "Read(/$T/repo/.state/other/triage/**)" && printf '%s\n' "$idn" | grep -qxF "Edit(/$T/repo/.state/later/**)" \
   && echo "$ichk" | grep -qxF "other teams: $T/repo/.state/other (found), $T/repo/.state/later (listed; not found yet)" \
   && ok "other teams: a state root inside the repository still finds and lists the teams there" || { bad "other teams: state root inside the repository"; echo "$idn" | grep -F ".state/" | head -4; echo "$ichk" | grep -E "^(other teams|skipped|error)"; }
+# The exemption asks the disk (tl and qa on #388), where the refusals fold. On a case-sensitive disk
+# <repo>/.State/x is another folder than <repo>/.state/x, inside the repository, so it is refused; on
+# a case-insensitive one it is the state root's own folder, exempt as before, so it is accepted (tl on #388).
+printf 'other_teams:\n  - { state: %s/repo/.State/x }\n' $T | cat $T/sec.yaml - > $T/incase.yaml
+cout=$(TEAM_STATE_DIR=$T/repo/.state/me $S -c $T/incase.yaml check 2>&1); rc=$?
+if [ -d "$T/repo/.State" ]; then
+  skip "other teams: a listed folder in the repository whose name differs from the state root's only in case is not exempt" "case-insensitive disk: <repo>/.State is the state root itself"
+  [ $rc = 0 ] && echo "$cout" | grep -qxF "other teams: $T/repo/.state/other (found), $T/repo/.State/x (listed; not found yet)" \
+    && ok "other teams: a listed folder in the state root spelt in another case keeps the exemption where the disk is case-insensitive" || { bad "other teams: miscased state root, case-insensitive disk (rc=$rc)"; echo "$cout" | grep -E "^(other teams|skipped|error)|other_teams:" | head -3; }
+else
+  [ $rc != 0 ] && echo "$cout" | grep -qF "other_teams: $T/repo/.State/x is, holds or sits inside this team's repository (repo.path)" \
+    && ok "other teams: a listed folder in the repository whose name differs from the state root's only in case is not exempt" || { bad "other teams: miscased state root in the repository (rc=$rc)"; echo "$cout" | tail -2; }
+  skip "other teams: a listed folder in the state root spelt in another case keeps the exemption where the disk is case-insensitive" "case-sensitive disk: <repo>/.State is another folder"
+fi
+# A repo.path spelt in another case than the state root (qa on #388) still holds it where the disk is
+# case-insensitive, so the teams there keep the exemption. On a case-sensitive disk that spelling is
+# another folder, which this case cannot make stand for the repository.
+if [ -d "$T/REPO" ]; then
+  sed "s#path: $T/repo,#path: $T/REPO,#" $T/inrepo.yaml > $T/uprepo.yaml
+  ucase=$(TEAM_STATE_DIR=$T/repo/.state/me $S -c $T/uprepo.yaml check 2>&1); rc=$?
+  grep -qF "path: $T/REPO," $T/uprepo.yaml && [ $rc = 0 ] && echo "$ucase" | grep -qxF "other teams: $T/repo/.state/other (found), $T/repo/.state/later (listed; not found yet)" \
+    && ok "other teams: a repo.path spelt in another case than the state root keeps the exemption" || { bad "other teams: repo.path in another case (rc=$rc)"; echo "$ucase" | grep -E "^(other teams|skipped|error)|team config error" | head -3; }
+else
+  skip "other teams: a repo.path spelt in another case than the state root keeps the exemption" "case-sensitive disk: $T/REPO is not the repository"
+fi
 rm -r "$T/repo/.state"; rm "$T/repo/fabrikito" "$T/repo/lib/team_config.rb"; rmdir "$T/repo/lib"
+# A found folder is skipped, with no denies, when it is, holds or sits inside this team's own state or
+# work, and that skip asks the disk, not the folded spellings (sec and tl on #388): on a case-sensitive
+# disk <root>/ME and <root>/WD beside this team's <root>/me and its seat's <root>/wd are other teams'
+# folders, and get their denies. On a case-insensitive disk they are this team's own, and are skipped.
+mkdir -p "$T/csroot/me" "$T/csroot/wd"
+sed "s#path: $T/proj }#path: $T/csroot/wd }#" $T/sec.yaml > $T/csfound.yaml
+if [ -d "$T/csroot/ME" ]; then
+  skip "other teams: a found folder whose name differs from this team's own state folder or a seat's working directory only in case gets its denies" "case-insensitive disk: the spellings are one folder, this team's own"
+else
+  for d in ME WD; do mkdir -p "$T/csroot/$d/settings" "$T/csroot/$d/launch" "$T/csroot/$d/prompts"; done
+  cdn=$(TEAM_STATE_DIR=$T/csroot/me ruby $SRC/lib/team_config.rb $T/csfound.yaml settings w1 2>&1 | ruby -rjson -e 'puts JSON.parse(STDIN.read)["permissions"]["deny"]' 2>&1)
+  cchk=$(TEAM_STATE_DIR=$T/csroot/me $S -c $T/csfound.yaml check 2>&1)
+  grep -qF "path: $T/csroot/wd }" $T/csfound.yaml && printf '%s\n' "$cdn" | grep -qxF "Edit(/$T/csroot/ME/**)" && printf '%s\n' "$cdn" | grep -qxF "Edit(/$T/csroot/WD/**)" \
+    && echo "$cchk" | grep -qxF "other teams: $T/csroot/ME (found), $T/csroot/WD (found)" && ! echo "$cchk" | grep -qF "skipped   : $T/csroot/" \
+    && ok "other teams: a found folder whose name differs from this team's own state folder or a seat's working directory only in case gets its denies" || { bad "other teams: found folder differing only in case"; printf '%s\n' "$cdn" | grep -F csroot; echo "$cchk" | grep -E "^(other teams|skipped|error)"; }
+fi
+# A listed folder that differs only in case from this team's own work is refused on both platforms,
+# even where that work is not made yet (here a worktree folder): the refusals fold, erring toward
+# refusing (tl on #388). Asking the disk would pass it, as a missing folder compares by spelling.
+sed "s#root: $ROOT }#root: $ROOT-cs }#" $T/sec.yaml > $T/cslisted.yaml
+printf 'other_teams:\n  - { state: %s/%s-CS/st }\n' "$VOL" "$ROOT" >> $T/cslisted.yaml
+lout=$(TEAM_STATE_DIR=$T/csroot/me $S -c $T/cslisted.yaml check 2>&1); rc=$?
+grep -qF "root: $ROOT-cs }" $T/cslisted.yaml && [ ! -e "$VOL/$ROOT-cs" ] && [ $rc != 0 ] \
+  && echo "$lout" | grep -qF "other_teams: $VOL/$ROOT-CS/st is, holds or sits inside this team's worktree folder ($VOL/$ROOT-cs)" \
+  && ok "other teams: a listed folder that differs only in case from this team's worktree folder, not yet made, is refused" || { bad "other teams: listed folder differing in case from own work (rc=$rc)"; echo "$lout" | tail -2; }
 # A state root that is the repository itself exempts nothing (sec on #200): a folder there is inside the repository.
 mkdir -p $T/repo/me
 rout=$(TEAM_STATE_DIR=$T/repo/me $S -c $T/inrepo.yaml check 2>&1); rc=$?
@@ -440,7 +534,7 @@ uchk=$(TEAM_STATE_DIR=$T/uroot/u $S -c $T/sec.yaml check 2>&1); rc=$?; chmod 700
 # is started; its session and worktree are removed afterwards.
 sed 's/^  prefix: tt$/  prefix: ts/' $T/sec.yaml > $T/sec2.yaml
 (umask 022; TEAM_STATE_DIR=$T/secstate $S -c $T/sec2.yaml up --no-view sec >/dev/null 2>&1)
-[ -d $T/secstate/triage ] && [ "$(stat -f %Lp $T/secstate/triage)" = 700 ] && ok "up makes the triage folder (mode 700) for a team with a sec role" || { bad "up: triage folder"; ls -la $T/secstate; }
+[ -d $T/secstate/triage ] && [ "$(fs_mode $T/secstate/triage)" = 700 ] && ok "up makes the triage folder (mode 700) for a team with a sec role" || { bad "up: triage folder"; ls -la $T/secstate; }
 # State files are created for the owner only, whatever the umask (022 for the up above and the say here):
 # the state folder, the notes folder and every generated folder are 700, and the message log, which the
 # first say makes, is 600. The say is one that is refused (an empty message), so no seat is typed into.
@@ -448,7 +542,7 @@ sed 's/^  prefix: tt$/  prefix: ts/' $T/sec.yaml > $T/sec2.yaml
 # loose_state <state folder>: each of those paths that has a group or other permission bit, or is missing.
 loose_state() { local p m a
   for p in "$1" "$1/notes" $(for a in $(TEAM_STATE_DIR=$1 ruby $SRC/lib/team_config.rb $T/sec2.yaml get state.generated_dirs); do echo "$1/$a"; done) "$1/messages.log"; do
-    m=$(stat -f %Lp "$p" 2>/dev/null); case $m in [0-7]00) ;; *) printf ' %s:%s' "${p#$1}" "${m:-missing}" ;; esac
+    m=$(fs_mode "$p"); case $m in [0-7]00) ;; *) printf ' %s:%s' "${p#$1}" "${m:-missing}" ;; esac
   done; }
 loose=$(loose_state $T/secstate)
 [ -d $T/secstate/settings ] && [ -z "$loose" ] && ok "up and say under umask 022 make the state folder, notes, the generated folders and messages.log with no group or other permission" || bad "state paths open to group or other (path:mode):$loose"
@@ -457,7 +551,7 @@ loose=$(loose_state $T/secstate)
 chmod 755 $T/secstate/triage; echo record > $T/secstate/triage/pr-1.md
 chmod 755 $T/secstate $T/secstate/notes $T/secstate/settings; chmod 644 $T/secstate/messages.log; cp $T/secstate/messages.log $T/secstate-log.want
 TEAM_STATE_DIR=$T/secstate $S -c $T/sec2.yaml up --no-view sec >/dev/null 2>&1
-[ "$(stat -f %Lp $T/secstate/triage)" = 700 ] && [ "$(cat $T/secstate/triage/pr-1.md 2>/dev/null)" = record ] \
+[ "$(fs_mode $T/secstate/triage)" = 700 ] && [ "$(cat $T/secstate/triage/pr-1.md 2>/dev/null)" = record ] \
   && ok "up gives an existing triage folder mode 700 and leaves its records" || { bad "up: existing triage folder"; ls -la $T/secstate/triage; }
 loose=$(loose_state $T/secstate)
 [ -z "$loose" ] && cmp -s $T/secstate/messages.log $T/secstate-log.want && ok "up takes group and other permission off a state folder, its folders and a message log that were there already, and leaves the log's lines" || bad "existing state paths left open to group or other (path:mode):$loose"
@@ -469,7 +563,7 @@ loose=$(loose_state $T/secstate)
 # contents must come out unchanged. A folder that was not there (gate, which a gated seat's hook
 # makes) is linked all the same, and the link is removed afterwards.
 # snap <dir>: each entry's path, mode, size and mtime, then each file's checksum.
-snap() { (cd "$1" && find . -exec stat -f '%N %Lp %z %m' {} + | sort && find . -type f -exec shasum {} + | sort); }
+snap() { (cd "$1" && find . -exec perl -e 'for (@ARGV) { my @s = lstat; printf "%s %o %d %d\n", $_, $s[2] & 0777, $s[7], $s[9] }' {} + | sort && find . -type f -exec perl -MDigest::SHA -e 'print Digest::SHA->new(256)->addfile($_)->hexdigest, "  $_\n" for @ARGV' {} + | sort); }
 tmux kill-session -t '=ts-sec' 2>/dev/null
 cpd=$(cd $T/secstate && ls -d bin/claude-*/ 2>/dev/null | head -1); cpd=${cpd%/}
 [ -n "$cpd" ] || bad "no claude copy folder under $T/secstate/bin to test"
@@ -527,7 +621,7 @@ echo "$chk" | grep -qF "make check (timeout 120s; a seat may stop after 2 failed
 # Each start rewrites the file: a stale or edited one is replaced, not reused.
 chmod u+w $T/state/settings/em.json && echo '{"permissions":{}}' > $T/state/settings/em.json && chmod 444 $T/state/settings/em.json
 $S -c $T/team.yaml down --yes em >/dev/null; TEAM_VIEW=0 $S -c $T/team.yaml up --no-view em >/dev/null 2>&1
-[ "$(perms $T/state/settings/em.json)" = "$want_em" ] && [ "$(stat -f %Lp $T/state/settings/em.json)" = 444 ] && ok "up rewrites a stale settings file" || { bad "up rewrites settings"; perms $T/state/settings/em.json; }
+[ "$(perms $T/state/settings/em.json)" = "$want_em" ] && [ "$(fs_mode $T/state/settings/em.json)" = 444 ] && ok "up rewrites a stale settings file" || { bad "up rewrites settings"; perms $T/state/settings/em.json; }
 [ "$(cat $T/state/notes/em.md 2>&1)" = "Task: survive a restart" ] && ok "a seat's progress note survives down and up" || { bad "progress note after down/up"; ls -la $T/state/notes 2>&1; }
 echo "--- state: key (#264)"
 # The team file names the state folder: check, up, say and the prompts agree, with no link and no
@@ -558,7 +652,36 @@ reject "state: the filesystem root" "state: / is or holds the home folder" "" "s
 reject "state: the home folder" "state: $HOME is or holds the home folder" "" "state: \"~\""
 reject "state: a folder holding the home folder" "state: $(dirname $HOME) is or holds the home folder" "" "state: $(dirname $HOME)"
 reject "state: a file" "state: $T/ksfile is a file, not a folder" "" "state: $T/ksfile"
-reject "state: a volume that is not mounted" "state: /Volumes/NoSuchVolume-e2e/st is on /Volumes/NoSuchVolume-e2e, which is not mounted" "" "state: /Volumes/NoSuchVolume-e2e/st"
+# A removable volume's mount point that is not mounted (#378, Platform.removable_root): /Volumes/<name> on
+# macOS, /mnt/<name> on Linux. Then one that is, on platforms where the test volume is under such a folder.
+[ "$FAB_OS" = macos ] && nv=/Volumes/NoSuchVolume-e2e || nv=/mnt/NoSuchVolume-e2e # portable-ok: each platform's own removable root
+reject "state: a volume that is not mounted" "state: $nv/st is on $nv, which is not mounted" "" "state: $nv/st"
+if vr=$(ruby $SRC/lib/platform.rb removable-root "$VOL"); then
+  accept "state: on the test volume ($vr), a mounted removable volume" "" "state: $VOL/e2e-ks-$$"
+  rmdir "$VOL/e2e-ks-$$" 2>/dev/null
+else
+  skip "accepts state: on the test volume, a mounted removable volume" "the test volume $VOL is not under a removable root"
+fi
+# Two paths that differ only in case are one folder on a case-insensitive drive (APFS by default, exFAT or vfat
+# on Linux), so state: and other_teams compare them folded on both platforms (#378): the overlap is refused.
+mk "" "state: $T/far/KSX/sub
+other_teams: [{ state: $T/far/ksx }]"; ko=$($S -c $T/v.yaml check 2>&1); rc=$?
+[ $rc != 0 ] && echo "$ko" | grep -qF "state: $T/far/KSX/sub is, holds or sits inside the state folder of another team (other_teams: $T/far/ksx)" \
+  && ok "rejects state: inside another team's listed state folder whose name differs only in case" || { bad "rejects state: inside a listed state, differing in case (rc=$rc)"; echo "$ko" | tail -2; }
+mkdir -p $T/ksc; mk "" "other_teams: [{ state: $T/KSC }]"; ko=$(TEAM_STATE_DIR=$T/ksc $S -c $T/v.yaml check 2>&1); rc=$?
+[ $rc != 0 ] && echo "$ko" | grep -qF "other_teams: $T/KSC is this team's own state folder, holds it or sits inside it" \
+  && ok "rejects an other_teams entry that is this team's own state folder spelt in another case" || { bad "rejects other_teams: own state in another case (rc=$rc)"; echo "$ko" | tail -2; }
+# storage.volume's example names a mount point of this platform (#378).
+[ "$FAB_OS" = macos ] && vx="such as /Volumes/MyDrive" || vx="such as /mnt/data" # portable-ok: each platform's own example
+mk; sed 's|volume: [^,]*,|volume: "",|' $T/v.yaml > $T/novol.yaml
+ko=$(nos ruby $SRC/lib/team_config.rb $T/novol.yaml validate 2>&1); rc=$?
+[ $rc = 1 ] && echo "$ko" | grep -qF "storage.volume is required (an absolute path $vx)" \
+  && ok "storage.volume missing: the message's example is a mount point of this platform" || { bad "storage.volume example (rc=$rc)"; echo "$ko"; }
+# cfg mounted <path> (#378): the launcher's question, through Platform.mounted?. The test volume is mounted;
+# a folder inside it, and a path that is not there, are not mount points.
+nos $TC mounted "$VOL"; r1=$?; nos $TC mounted "$T"; r2=$?; nos $TC mounted "$T/no-such-folder"; r3=$?; out=$(nos $TC mounted 2>&1); r4=$?
+[ $r1 = 0 ] && [ $r2 = 1 ] && [ $r3 = 1 ] && [ $r4 = 1 ] && echo "$out" | grep -qF "mounted needs a path" \
+  && ok "team_config mounted: 0 for the test volume, 1 for a folder and a missing path, and an error with no path" || { bad "team_config mounted (rc $r1 $r2 $r3 $r4)"; echo "$out"; }
 reject "state: inside the repository" "state: $T/repo/st is, holds or sits inside this team's repository (repo.path)" "" "state: $T/repo/st"
 reject "state: inside the repository by a link" "state: $T/kslink/st is, holds or sits inside this team's repository (repo.path)" "" "state: $T/kslink/st"
 reject "state: a seat's working directory itself" "state: $T/proj is, holds or sits inside seat em's working directory" "" "state: $T/proj"
@@ -630,6 +753,19 @@ else bad "test setup: $SRC/.state/tv exists already"; fi
 mk "" "state: $T/ks"; od=$(TEAM_STATE_DIR=$RT/ks $TC settings em | sdeny); on=$(nos $TC settings em | sdeny)
 ! echo "$od" | grep -qF "/ks/notes/**)" && ! echo "$od" | grep -qxF "Edit(/$T/ks/**)" && ! echo "$od" | grep -qxF "Edit(/$RT/ks/**)" && ! echo "$on" | grep -qF "/ks/notes/**)" \
   && ok "settings add no deny on the team's own state folder when it is the folder in use (TEAM_STATE_DIR naming it by its real path, or no variable)" || { bad "own-folder denies when the folder in use is the team's own"; echo "$od" | grep -F "/ks/" | head -5; }
+# A TEAM_STATE_DIR that differs from the team file's own folder only in case (here in a parent folder's
+# name, so the two are not side by side) is that folder or another one as the disk says (sec on #388).
+mkdir -p "$T/kc/own/settings" "$T/kc/own/launch" "$T/kc/own/prompts"; mk "" "state: $T/kc/own"
+od=$(TEAM_STATE_DIR=$T/KC/own $TC settings em | sdeny); kw=$(TEAM_STATE_DIR=$T/KC/own $TC warnings 2>&1)
+if [ -d "$T/KC" ]; then
+  ! echo "$od" | grep -qF "/kc/own/" && ! echo "$kw" | grep -qF "holds a team's state and is a different folder" \
+    && ok "a TEAM_STATE_DIR that differs from the team file's own folder only in case is that folder on a case-insensitive disk" || { bad "TEAM_STATE_DIR in another case, case-insensitive disk"; echo "$od" | grep -F "/kc/own/" | head -3; echo "$kw" | grep -F "different folder"; }
+  skip "a TEAM_STATE_DIR that differs from the team file's own folder only in case is another folder on a case-sensitive disk" "case-insensitive disk: $T/KC is $T/kc"
+else
+  owndeny "$od" $T/kc/own $RT/kc/own && echo "$kw" | grep -qF "warning: the state folder is $T/KC/own (from TEAM_STATE_DIR in the environment), but the team file's own state folder ($T/kc/own, from state: in the team file) holds a team's state and is a different folder." \
+    && ok "a TEAM_STATE_DIR that differs from the team file's own folder only in case is another folder on a case-sensitive disk" || { bad "TEAM_STATE_DIR in another case, case-sensitive disk"; echo "$od" | grep -F "/kc/own/" | head -3; echo "$kw" | grep -E "^warning" | cut -c1-200; }
+  skip "a TEAM_STATE_DIR that differs from the team file's own folder only in case is that folder on a case-insensitive disk" "case-sensitive disk: $T/KC is another folder"
+fi
 # check warns when a deny covers a seat's own note (the allow cannot win), and says nothing otherwise.
 mk "" "state: $T/ks
 $(rule deny "\"Edit(/$RT/ks/**)\"")"; dw=$(nos $S -c $T/v.yaml check 2>&1)
@@ -650,6 +786,18 @@ dw=$(nos $IC warnings 2>&1)
 echo "$dw" | grep -qF "warning: the state folder is $T/ks (from state: in the team file), but the default $RT/kinst/.state/tv also exists (a folder with content) and is a different folder." && ok "state: warns when the key points away from a default folder that has content" || { bad "state: a fresh start next to old state"; echo "$dw" | grep -E "^(warning|error)" | cut -c1-200; }
 rm -r "$IN/.state/tv"; ln -s $T/ks $IN/.state/tv; dw=$(nos $IC warnings 2>&1)
 echo "$dw" | grep -qF "note: $RT/kinst/.state/tv is a link to the state folder ($T/ks); state: in the team file wins, so the link is unused and can be removed." && ok "state: a default link to the same folder is named as unused" || { bad "state: unused link"; echo "$dw" | grep -E "^(note|error)" | cut -c1-200; }
+# A key spelt in another case than the link's folder: the same folder on a case-insensitive disk, another
+# on a case-sensitive one, as the disk says (sec on #388).
+mk "plugin: false" "state: $T/KS"; dw=$(nos $IC warnings 2>&1)
+if [ -d "$T/KS" ]; then
+  echo "$dw" | grep -qF "note: $RT/kinst/.state/tv is a link to the state folder ($T/KS);" && ok "state: a default link to the key's folder spelt in another case is named as unused on a case-insensitive disk" || { bad "state: link to the key's folder in another case, case-insensitive disk"; echo "$dw" | grep -E "^(note|warning|error)" | cut -c1-200; }
+  skip "state: a default link to a folder whose name differs from the key's only in case is another folder on a case-sensitive disk" "case-insensitive disk: $T/KS is $T/ks"
+else
+  echo "$dw" | grep -qF "warning: the state folder is $T/KS (from state: in the team file), but the default $RT/kinst/.state/tv also exists (a link to $RT/ks) and is a different folder." \
+    && ok "state: a default link to a folder whose name differs from the key's only in case is another folder on a case-sensitive disk" || { bad "state: link to another folder differing in case"; echo "$dw" | grep -E "^(note|warning|error)" | cut -c1-200; }
+  skip "state: a default link to the key's folder spelt in another case is named as unused on a case-insensitive disk" "case-sensitive disk: $T/KS is another folder"
+fi
+mk "plugin: false" "state: $T/ks"
 rm "$IN/.state/tv"; dw=$(nos $IC warnings 2>&1)
 ! echo "$dw" | grep -qE "default .* also exists|is a link to the state folder" && ok "state: no state warning when the default folder is absent" || bad "state: warning without a default folder"
 # The .state exemption holds for a fabrikito checkout whose .state is a real folder, and not when it is a link into the checkout (sec on #270).
@@ -657,6 +805,52 @@ rm "$IN/.state/tv"; dw=$(nos $IC warnings 2>&1)
 mkdir -p $IN/src; rmdir "$IN/.state"; ln -s src $IN/.state; mk "plugin: false" "state: $IN/.state/e2e-ks"; ilc=$(nos ruby $IN/lib/team_config.rb $T/v.yaml validate 2>&1); ilrc=$?
 [ $irc = 0 ] && [ $ilrc != 0 ] && echo "$ilc" | grep -qF "is, holds or sits inside this fabrikito checkout" && ok "state: .state of a fabrikito checkout is allowed, and not when .state is a link" || { bad "state: .state link in a fabrikito checkout (real=$irc link=$ilrc)"; echo "$ivc$ilc" | tail -2; }
 rm "$IN/.state"
+# The .state exemption asks the disk (sec on #388): <checkout>/.State is the checkout's .state on a
+# case-insensitive disk, and another folder in the checkout on a case-sensitive one.
+mkdir "$IN/.state"; mk "plugin: false" "state: $IN/.State/e2e-ks"; icc=$(nos ruby $IN/lib/team_config.rb $T/v.yaml validate 2>&1); icrc=$?
+if [ -d "$IN/.State" ]; then
+  [ $icrc = 0 ] && ok "state: <checkout>/.State is the checkout's .state on a case-insensitive disk, and allowed" || { bad "state: <checkout>/.State, case-insensitive disk (rc=$icrc)"; echo "$icc" | tail -2; }
+  skip "state: <checkout>/.State is another folder than the checkout's .state on a case-sensitive disk, and refused" "case-insensitive disk: <checkout>/.State is .state itself"
+else
+  [ $icrc != 0 ] && echo "$icc" | grep -qF "state: $IN/.State/e2e-ks is, holds or sits inside this fabrikito checkout" \
+    && ok "state: <checkout>/.State is another folder than the checkout's .state on a case-sensitive disk, and refused" || { bad "state: <checkout>/.State, case-sensitive disk (rc=$icrc)"; echo "$icc" | tail -2; }
+  skip "state: <checkout>/.State is the checkout's .state on a case-insensitive disk, and allowed" "case-sensitive disk: <checkout>/.State is another folder"
+fi
+rmdir "$IN/.state"
+# With no .state yet, the part that is missing compares as the disk will compare it once made (qa and tl on
+# #388): the checkout spelt in another case, or .State, is the checkout's .state on a case-insensitive disk,
+# and another folder on a case-sensitive one, where $T/KINST is made as a folder of its own.
+if [ -d "$T/KINST" ]; then
+  mk "plugin: false" "state: $T/KINST/.state/e2e-ks"; nc=$(nos ruby $IN/lib/team_config.rb $T/v.yaml validate 2>&1)
+  [ $? = 0 ] && ok "state: with no .state yet, the checkout spelt in another case is the checkout on a case-insensitive disk, and allowed" || { bad "state: checkout in another case, no .state, case-insensitive disk"; echo "$nc" | tail -2; }
+  mk "plugin: false" "state: $IN/.State/e2e-ks"; nc=$(nos ruby $IN/lib/team_config.rb $T/v.yaml validate 2>&1)
+  [ $? = 0 ] && ok "state: with no .state yet, <checkout>/.State is the checkout's .state on a case-insensitive disk, and allowed" || { bad "state: <checkout>/.State, no .state, case-insensitive disk"; echo "$nc" | tail -2; }
+  mk "plugin: false"; sed_inplace "s#path: $T/repo,#path: $T/KINST,#" $T/v.yaml; nc=$(TEAM_STATE_DIR=$IN/.state/me ruby $IN/lib/team_config.rb $T/v.yaml validate 2>&1)
+  [ $? = 0 ] && ok "TEAM_STATE_DIR: with no .state yet, under a repo.path that is the checkout spelt in another case, on a case-insensitive disk, is allowed" || { bad "TEAM_STATE_DIR: repo.path in another case, no .state, case-insensitive disk"; echo "$nc" | tail -2; }
+  for n in "state: with no .state yet, the checkout spelt in another case is another folder on a case-sensitive disk, and refused" \
+           "state: with no .state yet, <checkout>/.State is another folder than .state on a case-sensitive disk, and refused" \
+           "TEAM_STATE_DIR: with no .state yet, under a repo.path that differs from the checkout only in case, on a case-sensitive disk, is refused"; do
+    skip "$n" "case-insensitive disk: $T/KINST is $IN"
+  done
+else
+  mkdir "$T/KINST"
+  mk "plugin: false" "state: $T/KINST/.state/e2e-ks"; nc=$(nos ruby $IN/lib/team_config.rb $T/v.yaml validate 2>&1)
+  [ $? != 0 ] && echo "$nc" | grep -qF "state: $T/KINST/.state/e2e-ks is, holds or sits inside this fabrikito checkout" \
+    && ok "state: with no .state yet, the checkout spelt in another case is another folder on a case-sensitive disk, and refused" || { bad "state: checkout in another case, no .state, case-sensitive disk"; echo "$nc" | tail -2; }
+  mk "plugin: false" "state: $IN/.State/e2e-ks"; nc=$(nos ruby $IN/lib/team_config.rb $T/v.yaml validate 2>&1)
+  [ $? != 0 ] && echo "$nc" | grep -qF "state: $IN/.State/e2e-ks is, holds or sits inside this fabrikito checkout" \
+    && ok "state: with no .state yet, <checkout>/.State is another folder than .state on a case-sensitive disk, and refused" || { bad "state: <checkout>/.State, no .state, case-sensitive disk"; echo "$nc" | tail -2; }
+  mk "plugin: false"; sed_inplace "s#path: $T/repo,#path: $T/KINST,#" $T/v.yaml; nc=$(TEAM_STATE_DIR=$IN/.state/me ruby $IN/lib/team_config.rb $T/v.yaml validate 2>&1)
+  [ $? != 0 ] && echo "$nc" | grep -qF "TEAM_STATE_DIR: $IN/.state/me is, holds or sits inside this team's repository" \
+    && ok "TEAM_STATE_DIR: with no .state yet, under a repo.path that differs from the checkout only in case, on a case-sensitive disk, is refused" || { bad "TEAM_STATE_DIR: repo.path in another case, no .state, case-sensitive disk"; echo "$nc" | tail -2; }
+  for n in "state: with no .state yet, the checkout spelt in another case is the checkout on a case-insensitive disk, and allowed" \
+           "state: with no .state yet, <checkout>/.State is the checkout's .state on a case-insensitive disk, and allowed" \
+           "TEAM_STATE_DIR: with no .state yet, under a repo.path that is the checkout spelt in another case, on a case-insensitive disk, is allowed"; do
+    skip "$n" "case-sensitive disk: $T/KINST is another folder"
+  done
+  rmdir "$T/KINST"
+fi
+[ ! -e "$IN/.state" ] || bad "state: the no-.state cases left a .state in the checkout"
 # up and the seats: no link, no TEAM_STATE_DIR in the seat, one folder for up and for the seat's say.
 mk "wrapper: $T/bin/wrap" "state: $T/ks3
 prompts: { common: $SRC/roles/common.md }"; sed -e 's/^team: tv/team: tk/' -e 's/prefix: tv/prefix: tk/' $T/v.yaml > $T/k.yaml

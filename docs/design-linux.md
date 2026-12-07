@@ -1,7 +1,10 @@
 # Design: running fabrikito on a Linux host
 
-Status: **proposed** ([#371](../../../issues/371)). Nothing on this page is built yet. The owner approves
-the design, and the implementation issues at the end are filed only after that.
+Status: **approved, being built** ([#371](../../../issues/371)). Built on `main`: A, the platform layer
+([#376](../../../issues/376)); C, the Ruby side ([#378](../../../issues/378)); and F, the Linux CI job
+([#381](../../../issues/381)), which is started by hand. Not built yet: B
+([#377](../../../issues/377)), D ([#379](../../../issues/379)), E ([#380](../../../issues/380)) and G
+([#382](../../../issues/382)). Until A to E are all built, fabrikito does not run on Linux.
 
 The goal: one checkout of fabrikito runs on macOS or on Linux (Ubuntu first), finds out which one it is
 on by itself, and needs nothing in the team file beyond what a Linux team file naturally holds (a
@@ -408,7 +411,7 @@ documentation's fallback should apply. The live check (issue G) covers these.
   host setting for the docs to mention, not something fabrikito changes [not checked yet].
 - The header comment fix of #370, which is its own issue.
 
-## 10. Proposed implementation issues
+## 10. Implementation issues
 
 Seven issues. The order keeps two engineers off one file at the same time. `fabrikito` (one file of
 about 2,100 lines) is touched by A, B, D and E, so those four run one after another. C and F run beside

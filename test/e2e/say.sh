@@ -99,8 +99,59 @@ no_message "two empty arguments to one seat" em w1 "" ""
 no_message "spaces and an empty argument to one seat" em w1 "   " ""
 # No tracked file may hold a bidi embedding, override or isolate character itself (Trojan Source):
 # the escaper names those ranges with ASCII \u escapes, and so must anything else.
-bidi=$(cd $SRC && git ls-files -z | xargs -0 ruby --disable-gems -e 'ARGV.each { |f| next unless File.file?(f); File.binread(f).each_line.with_index(1) { |l, i| puts "#{f}:#{i}" if l =~ /\xE2\x80[\xAA-\xAE]|\xE2\x81[\xA6-\xA9]/n } }')
-[ -z "$bidi" ] && ok "no tracked file contains a bidi control character" || { bad "bidi control characters in: $bidi"; }
+# A scan of no file proves nothing, so the files are listed first and a list that cannot be made, or that is
+# empty, fails the case (#399). A checkout (a .git in the folder) is listed by git ls-files, which leaves
+# out the untracked files a user keeps there (teams/, projects/). It runs under the run's own git config
+# (#395), with safe.directory given for this one folder on its command line: the run reads no host config,
+# and a checkout owned by another user is still listed. safe.directory makes git trust the config of the
+# repository the folder's .git names, which for a worktree can be outside the folder and another account's,
+# and ls-files runs the program that config names in core.fsmonitor. So the command line also sets
+# core.fsmonitor=false: ls-files then runs nothing that repository names. An export (no .git, as git archive makes it) holds tracked files only, so
+# every file in it is scanned.
+# bidi_scan <folder>: sets bidi_rc (0 none found, 1 found, 2 nothing could be scanned) and bidi_msg (what
+# was scanned and how, the places found, or why nothing was scanned).
+bidi_scan() {
+  local d=$1 l=$T/bidi.list how err out n
+  bidi_rc=2
+  if [ -e "$d/.git" ]; then
+    how="git ls-files"
+    err=$(git -C "$d" -c safe.directory="$d" -c core.fsmonitor=false ls-files -z 2>&1 > "$l") || { bidi_msg="$how failed in $d, so nothing was scanned: $err"; return; }
+  else
+    how="every file of an export (no .git)"
+    err=$(cd "$d" && find . -type f -print0 2>&1 > "$l") || { bidi_msg="the files of $d could not be listed, so nothing was scanned: $err"; return; }
+  fi
+  [ -s "$l" ] || { bidi_msg="$how listed no file in $d, so nothing was scanned"; return; }
+  # The scan reads the list itself and prints the number of files it read last, so a scan that stops
+  # early is told from one that found nothing.
+  out=$(cd "$d" && ruby --disable-gems -e 'n = 0; STDIN.binmode.read.split("\0").each { |f| next unless File.file?(f); n += 1; File.binread(f).each_line.with_index(1) { |l, i| puts "#{f}:#{i}" if l =~ /\xE2\x80[\xAA-\xAE]|\xE2\x81[\xA6-\xA9]/n } }; puts "scanned #{n}"' < "$l" 2>&1) || { bidi_msg="the scan of $d failed: $out"; return; }
+  n=$(printf '%s\n' "$out" | sed -n '$s/^scanned \([0-9][0-9]*\)$/\1/p')
+  [ -n "$n" ] && [ "$n" -gt 0 ] || { bidi_msg="$how in $d gave no file the scan could read: $out"; return; }
+  out=$(printf '%s\n' "$out" | sed '$d')
+  if [ -z "$out" ]; then bidi_rc=0; bidi_msg="$n files, by $how"; else bidi_rc=1; bidi_msg=$(printf '%s\n' "$out" | tr '\n' ' '); bidi_msg=${bidi_msg% }; fi
+}
+bidi_scan "$SRC"
+[ $bidi_rc = 0 ] && ok "no tracked file contains a bidi control character ($bidi_msg)" || bad "the bidi scan of the checkout: $bidi_msg"
+# The scan itself (#399), on folders made here. The planted character is written by printf, so this file
+# holds none itself.
+bd=$T/bidi-cases; mkdir -p "$bd/export/sub" "$bd/repo" "$bd/empty" "$bd/broken"
+printf 'plain\n' > "$bd/export/a.txt"; printf 'line one\nan override \342\200\256 here\n' > "$bd/export/sub/b.sh"
+bidi_scan "$bd/export"
+[ $bidi_rc = 1 ] && [ "$bidi_msg" = "./sub/b.sh:2" ] && ok "bidi scan: an export without .git is scanned file by file, and a planted override fails it" || bad "bidi scan of an export with a planted override: rc $bidi_rc, $bidi_msg"
+git -C "$bd/repo" init -q && cp "$bd/export/a.txt" "$bd/repo/a.txt" && cp "$bd/export/sub/b.sh" "$bd/repo/untracked.sh" && git -C "$bd/repo" add a.txt
+bidi_scan "$bd/repo"
+[ $bidi_rc = 0 ] && [ "$bidi_msg" = "1 files, by git ls-files" ] && ok "bidi scan: a checkout is listed by git ls-files, so an untracked file is not scanned" || bad "bidi scan of a checkout with an untracked file: rc $bidi_rc, $bidi_msg"
+git -C "$bd/repo" add untracked.sh
+# Its config names an fsmonitor program that leaves a mark: the listing runs nothing the repository names.
+printf '#!/bin/sh\n: > "%s/fsmonitor-ran"\nexit 1\n' "$bd" > "$bd/fsmonitor" && chmod +x "$bd/fsmonitor" && git -C "$bd/repo" config core.fsmonitor "$bd/fsmonitor"
+GIT_TEST_ASSUME_DIFFERENT_OWNER=1 bidi_scan "$bd/repo"
+[ ! -e "$bd/fsmonitor-ran" ] && ok "bidi scan: the listing of a checkout runs no core.fsmonitor program its repository config names" || bad "bidi scan: git ls-files ran the core.fsmonitor program of the checkout it listed"
+[ $bidi_rc = 1 ] && [ "$bidi_msg" = "untracked.sh:2" ] && ok "bidi scan: a checkout owned by another user is listed under the run's own git config, and a tracked override fails it" || bad "bidi scan of a checkout owned by another user: rc $bidi_rc, $bidi_msg"
+printf 'gitdir: %s\n' "$bd/nowhere" > "$bd/broken/.git"
+bidi_scan "$bd/broken"
+[ $bidi_rc = 2 ] && case $bidi_msg in "git ls-files failed in $bd/broken, so nothing was scanned: "?*) true ;; *) false ;; esac && ok "bidi scan: a listing that fails fails the case, and says why" || bad "bidi scan where git ls-files fails: rc $bidi_rc, $bidi_msg"
+git -C "$bd/empty" init -q
+bidi_scan "$bd/empty"
+[ $bidi_rc = 2 ] && [ "$bidi_msg" = "git ls-files listed no file in $bd/empty, so nothing was scanned" ] && ok "bidi scan: a listing of no file fails the case" || bad "bidi scan of a checkout with no tracked file: rc $bidi_rc, $bidi_msg"
 # Outside a UTF-8 locale (a script, cron, env -i) ruby reads its -e program as US-ASCII, so the
 # escaper's source must be ASCII: the field is escaped, not the failure marker.
 n=$(wc -l < $T/state/messages.log)
@@ -222,19 +273,51 @@ mkdir -p "$NA/key$E/c$E"; nf "$NA/held$E/c$E"
 nsame "state: a folder with a non-ASCII name that holds one" "$NA/key.yaml" "validate: status 0"
 nsame "state: a folder with a non-ASCII name that holds a team's state is refused, naming both" "$NA/held.yaml" "validate: status 1
 state: $NA/held$E holds another team's state folder ($NA/held$E/c$E)"
+# These read a stand-in `mount` in the BSD format, which only macOS asks (#378). On Linux the table is
+# /proc/self/mountinfo, read directly: the platform area checks its parsing, with a name that is not valid UTF-8.
+if [ "$FAB_OS" = macos ]; then
 # state: on a volume is looked up in the mount table. The stand-in prints $NA/mounts: volumes no machine has.
 mkdir -p "$NA/bin"; printf '#!/bin/sh\ncat "%s"\n' "$NA/mounts" > "$NA/bin/mount"; chmod +x "$NA/bin/mount"
-{ printf 'state: "%s"\n' "/Volumes/e2e-V$E/st"; cat "$NT"; } > "$NA/vol.yaml"
-printf '/dev/disk9s1 on /Volumes/e2e-V\303\251 (apfs, local)\n' > "$NA/mounts"
+{ printf 'state: "%s"\n' "/Volumes/e2e-V$E/st"; cat "$NT"; } > "$NA/vol.yaml" # portable-ok: macOS only, the BSD mount table
+printf '/dev/disk9s1 on /Volumes/e2e-V\303\251 (apfs, local)\n' > "$NA/mounts" # portable-ok: macOS only, the BSD mount table
 nsame "state: on a mounted volume with a non-ASCII name" "$NA/vol.yaml" "validate: status 0" PATH="$NA/bin:$PATH"
 # A name that is not valid UTF-8 (tl on #360) is read as under a UTF-8 locale too, so the result is that
 # locale's. In the mount table: a volume listed beside it is still found, and one not listed is still
 # not mounted.
-printf '/dev/disk8s1 on /Volumes/e2e-\377 (apfs, local)\n/dev/disk9s1 on /Volumes/e2e-V\303\251 (apfs, local)\n' > "$NA/mounts"
+printf '/dev/disk8s1 on /Volumes/e2e-\377 (apfs, local)\n/dev/disk9s1 on /Volumes/e2e-V\303\251 (apfs, local)\n' > "$NA/mounts" # portable-ok: macOS only, the BSD mount table
 nsame "state: the volume is found in a mount table that holds a name that is not valid UTF-8" "$NA/vol.yaml" "validate: status 0" PATH="$NA/bin:$PATH"
-printf '/dev/disk8s1 on /Volumes/e2e-\377 (apfs, local)\n' > "$NA/mounts"
+printf '/dev/disk8s1 on /Volumes/e2e-\377 (apfs, local)\n' > "$NA/mounts" # portable-ok: macOS only, the BSD mount table
 nsame "state: a volume missing from a mount table that holds a name that is not valid UTF-8 is not mounted" "$NA/vol.yaml" "validate: status 1
-state: /Volumes/e2e-V$E/st is on /Volumes/e2e-V$E, which is not mounted" PATH="$NA/bin:$PATH"
+state: /Volumes/e2e-V$E/st is on /Volumes/e2e-V$E, which is not mounted" PATH="$NA/bin:$PATH" # portable-ok: macOS only, the BSD mount table
+else
+  skip "state: on a mounted volume with a non-ASCII name (C)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks"
+  skip "state: on a mounted volume with a non-ASCII name (none)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks"
+  skip "state: the volume is found in a mount table that holds a name that is not valid UTF-8 (C)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks"
+  skip "state: the volume is found in a mount table that holds a name that is not valid UTF-8 (none)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks"
+  skip "state: a volume missing from a mount table that holds a name that is not valid UTF-8 is not mounted (C)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks"
+  skip "state: a volume missing from a mount table that holds a name that is not valid UTF-8 is not mounted (none)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks"
+fi
+# Platform.fold with no locale at all (#378), as on a minimal Linux host where LANG is unset: a path the
+# locale tags US-ASCII (a command-line argument), one tagged binary, and one that is not valid UTF-8 (a
+# name listed on a Linux disk) are folded like any other path (NFC, lower case), and none raises. An
+# invalid byte is kept as it is, and the text around it is still folded.
+cat > $T/fold.rb <<'R'
+require ARGV[0]
+want = "/t/\u00e9x".b
+nfd = "/T/E\u0301x".b
+bad_in = "/T/\xFF".b + nfd[2..-1]
+bad_want = "/t/\xFF".b + want[2..-1]
+res = { 'no locale' => Encoding.default_external == Encoding::US_ASCII && ARGV[1].encoding != Encoding::UTF_8 }
+{ 'argument' => [ARGV[1], want], 'us-ascii' => [nfd.dup.force_encoding('US-ASCII'), want], 'binary' => [nfd.dup, want],
+  'invalid' => [bad_in.dup.force_encoding('UTF-8'), bad_want], 'invalid binary' => [bad_in.dup, bad_want] }.each do |k, (i, w)|
+  res[k] = (Platform.fold(i).b == w rescue false)
+end
+puts res.reject { |_, v| v }.keys.join(', ')
+exit(res.values.all? ? 0 : 1)
+R
+out=$(env -i PATH="$PATH" ruby $T/fold.rb $SRC/lib/platform.rb "$(printf '/T/E\314\201x')" 2>&1); rc=$?
+[ $rc = 0 ] && [ -z "$out" ] && ok "Platform.fold with no locale folds a US-ASCII, a binary and an invalid UTF-8 path, and raises for none" \
+  || { bad "Platform.fold with no locale (rc=$rc; failed: $out)"; }
 # In a listing: a folder with such a name that holds a team's state, beside the team's own. APFS and most
 # disks refuse the name, and then there is nothing to list; where a disk takes it, the outcome only has
 # to be the UTF-8 locale's, whatever that is (NSANY: a Ruby error there is compared, not refused).

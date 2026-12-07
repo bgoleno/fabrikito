@@ -7,8 +7,9 @@ exists, a team on a pinned release has none of it, and 0.3.0 is the latest relea
 
 ## When you upgrade
 
-1. **If you set a variable with an old name, rename it.** 0.4.0 still reads each old name, and the
-   release after it is to stop reading them. The new name wins when both are set.
+1. **If you set a variable with an old name, add the new name beside it.** 0.4.0 reads both, and the
+   new name wins when both are set. Drop the old name once no checkout from before the rename runs on
+   the host, and before the release after 0.4.0, which is to stop reading it.
 
    | Old name | New name | What it sets |
    |---|---|---|
@@ -16,15 +17,20 @@ exists, a team on a pinned release has none of it, and 0.3.0 is the latest relea
    | `FACTORY_SAY_RESEND_WINDOW` | `FABRIKITO_SAY_RESEND_WINDOW` | how long `say` refuses the same text again |
    | `FACTORY_SAY_NOTICE_COUNT` | `FABRIKITO_SAY_NOTICE_COUNT` | the refusals before `status` prints a notice |
 
-   While checkouts from before and after the rename share a host, and you name the lock with a
-   variable, set both lock variables to the same path: a checkout from before the rename reads only
-   `FACTORY_RUN_LOCK`, and with only the new one set the two no longer wait for each other
+   For the lock this order matters: a checkout from before the rename reads only `FACTORY_RUN_LOCK`,
+   so while one runs on the host, keep both lock variables set to the same path. With only the new one
+   set, the two checkouts no longer wait for each other
    ([One heavy run at a time](gate.md#one-heavy-run-at-a-time), "The old names").
 2. **Keep the old lock folder until the release after 0.4.0.** On the default lock, every run of
    `run-exclusive` takes the old lock too, and makes its folder again if it is gone. Delete it once no
    checkout from before 0.4.0 is in use and you run a release that no longer has the fallback.
 
-Nothing else needs a step. The third old variable, `FACTORY_RUN_EXCLUSIVE_HELD`, is set by
+3. **Remove an `ask` or an `allow` on `pkill tmux`, `killall tmux` or a short form of a tmux kill
+   command.** Every seat is now denied those ([Safety](safety.md), [#358](../../../issues/358)), so a
+   team file with an `ask` or an `allow` on one of the same patterns is refused at load time, as one
+   on `tmux kill-server` already was. The error names the rule.
+
+Nothing else needs a step. The third old variable of step 1, `FACTORY_RUN_EXCLUSIVE_HELD`, is set by
 `run-exclusive` for the command it runs, as the new `FABRIKITO_RUN_EXCLUSIVE_HELD` is, not by you.
 
 ## Changed
@@ -41,3 +47,10 @@ Nothing else needs a step. The third old variable, `FACTORY_RUN_EXCLUSIVE_HELD`,
 - `/fabrikito:ping` replies `fabrikito plugin loaded`.
 - The messages of the team-file check say "this fabrikito checkout", and the comments of the example
   team file say "fabrikito".
+
+**More ways to end a tmux server are denied** ([#358](../../../issues/358))
+
+- Beside `tmux kill-server` and `tmux kill-session`, every seat is denied their short forms
+  (`tmux kill-ser`, `tmux kill-ses` and the spellings between) and a typed `pkill tmux` or
+  `killall tmux`. `check` names them on each seat's line: 108 tmux patterns and 8 for `pkill` and
+  `killall`. What is still not covered is in [Safety](safety.md), "What the rules cannot do".
