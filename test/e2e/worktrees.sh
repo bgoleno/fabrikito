@@ -95,6 +95,18 @@ echo '  w3: { title: Worker Three, workdir: { type: worktree }, prompt_text: "w3
 rm_out=$($S -c $T/team2.yaml up --no-view w3 2>&1); rc=$?; echo "$rm_out" | grep -E "error|skip" | cut -c1-150 | head -2
 [ $rc -ne 0 ] && echo "$rm_out" | grep -qF "storage volume $T/wt-unmounted is not mounted; refusing to put worktrees on another disk" && ok "unmounted volume refused with a clear error" || { bad "unmounted volume refused (rc=$rc)"; echo "<<<$rm_out>>>"; }
 [ -z "$(ls -A $T/wt-unmounted)" ] && ! tmux has-session -t '=tt-w3' 2>/dev/null && ok "nothing created at the missing volume, and no seat started" || { bad "nothing created at the missing volume"; ls -la $T/wt-unmounted; }
+# A volume named by a link to a mounted volume (tl on #417): folders made through it would land on the
+# volume it leads to, as macOS's /Volumes/<name> link to the boot disk would put them on the internal
+# disk. That link cannot be made without root; a link of the run's own to the test volume stands for it.
+# On Linux the mount table holds the link's real path, so only the proof that the volume is its own mount
+# point refuses it, and it must do so before up makes the worktree folder.
+ln -s "$VOL" $T/vol-link
+sed "s#volume: $VOL, root: $ROOT#volume: $T/vol-link, root: $ROOT-link#" $T/team.yaml > $T/team-vl.yaml
+echo '  w3: { title: Worker Three, workdir: { type: worktree }, prompt_text: "w3 prompt" }' >> $T/team-vl.yaml
+rm_out=$($S -c $T/team-vl.yaml up --no-view w3 2>&1); rc=$?
+[ $rc -ne 0 ] && echo "$rm_out" | grep -qF "storage volume $T/vol-link is not mounted; refusing to put worktrees on another disk" && ok "a volume that is a link to a mounted volume is refused" || { bad "a volume that is a link to a mounted volume (rc=$rc)"; echo "<<<$rm_out>>>"; }
+[ ! -e "$VOL/$ROOT-link" ] && ! tmux has-session -t '=tt-w3' 2>/dev/null && ok "nothing made through a volume that is a link, and no seat started" || { bad "a folder was made through a volume that is a link"; ls -la "$VOL/$ROOT-link"; }
+$S -c $T/team-vl.yaml check 2>&1 | grep -qF "[volume $T/vol-link: not mounted]" && ok "check says a volume that is a link to a mounted volume is not mounted" || bad "check on a volume that is a link"
 if [ "$FAB_OS" = macos ]; then
   # macOS's own form of the same mistake, a /Volumes/<name> that is not there.
   sed "s#volume: $VOL#volume: /Volumes/NotMounted#" $T/team.yaml > $T/team-nv.yaml # portable-ok: macOS only, its own mount folder

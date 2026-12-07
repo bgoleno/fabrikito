@@ -314,13 +314,19 @@ refuse_state_mismatch() {
 # The mount point of the volume folder $1 is on. df follows links, so this is where the path really leads.
 mount_of() { df -P "$1" | awk 'NR==2 { $1=$2=$3=$4=$5=""; sub(/^ +/, ""); print }'; }
 
-# The worktree volume is proven a mount point (volume_mounted: the mount table on macOS,
-# /proc/self/mountinfo on Linux), at the moment a worktree is created, and the target folder is proven
+# The storage volume is mounted, and is its own mount point. volume_mounted alone also counts a path that
+# leads to a mount through a link: on macOS a /Volumes/<name> that links to the boot volume, on Linux any
+# link to a mounted folder. Folders made through it would land on the disk it leads to, so up refuses it
+# before making anything, as it did when the proof was a grep of `mount` (tl on #417).
+volume_ok() { volume_mounted "$VOLUME" && [ "$(mount_of "$VOLUME" 2>/dev/null)" = "$VOLUME" ]; }
+
+# The worktree volume is proven a mount point of its own (volume_ok: the mount table on macOS,
+# /proc/self/mountinfo on Linux, then df), at the moment a worktree is created, and the target folder is proven
 # to be on it. `mkdir -p` under an unmounted /Volumes/<name> (or, on Linux, a /mnt/<name> left as an
 # empty folder on /) would quietly create the folder on the internal disk, so nothing is created
 # before this passes.
 require_volume() {
-  volume_mounted "$VOLUME" || die "storage volume $VOLUME is not mounted; refusing to put worktrees on another disk"
+  volume_ok || die "storage volume $VOLUME is not mounted; refusing to put worktrees on another disk"
   mkdir -p "$WT_ROOT" || die "cannot create $WT_ROOT"
   local on t
   on=$(mount_of "$WT_ROOT")
@@ -353,7 +359,7 @@ tmpdir_on_volume() {
 # What separates two teams is that their folders differ. chmod gives an existing folder the mode too.
 prepare_tmpdir() {
   local t=$1 p
-  volume_mounted "$VOLUME" || die "storage volume $VOLUME is not mounted; refusing to put temp files on another disk"
+  volume_ok || die "storage volume $VOLUME is not mounted; refusing to put temp files on another disk"
   tmpdir_on_volume "$t"
   mkdir -p "$t/claude" || die "cannot create $t/claude"
   chmod 700 "$t" "$t/claude" || die "cannot make $t owner-only"
@@ -637,7 +643,7 @@ install_line() {
 
 cmd_check() {
   local r on="not mounted" d real users t fs fs_type fs_warn="" fs_note=""
-  volume_mounted "$VOLUME" && on="mounted"
+  volume_ok && on="mounted"
   # Linux (docs/design-linux.md, section 3): the volume's file-system type, and two warnings, neither a
   # refusal. A volume that is / is always mounted, so the line says the proof can detect no missing disk.
   if [ "$FAB_OS" != macos ] && [ "$on" = mounted ]; then
