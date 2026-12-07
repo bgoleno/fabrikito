@@ -92,8 +92,9 @@ does not wait a second time.
   nothing that blocks the ones behind it or a later run. The waiting message says how many runs are
   ahead. The folder is removed when the last waiting run leaves. A run started before this was added
   does not take a ticket and can still pass the queue, until it ends.
-- **The lock** is one file per user, `~/Library/Application Support/fabrikito/run-exclusive.lock`,
-  outside every team's state and checkout. Teams on one machine share the user, so they share the lock.
+- **The lock** is one file per user, `~/Library/Application Support/fabrikito/run-exclusive.lock` on
+  macOS and `~/.local/state/fabrikito/run-exclusive.lock` on Linux, outside every team's state and
+  checkout. Teams on one machine share the user, so they share the lock.
   `FABRIKITO_RUN_LOCK` names another file, by an absolute path (the e2e uses its own). The folder is made
   owner-only when it is created, and a lock file or folder that is a symlink, or a lock file that is a
   hard link, is refused. Never remove the lock file while a run holds it: a run that starts after that
@@ -122,7 +123,8 @@ does not wait a second time.
   themselves, but only while the run that holds the lock is alive. A program left running from an
   earlier run keeps its variable, and that alone does not skip the lock.
 - **The old names** ([#273](../../../issues/273)). Before the rename to fabrikito the lock folder was
-  `~/Library/Application Support/software-factory/` and the variables were `FACTORY_RUN_LOCK` and
+  `~/Library/Application Support/software-factory/` (macOS only: no Linux host had a lock before the
+  rename, so on Linux there is no old folder to hold) and the variables were `FACTORY_RUN_LOCK` and
   `FACTORY_RUN_EXCLUSIVE_HELD`. In 0.4.0, the first release with the new names, the old ones still work,
   so that a checkout that has not been updated and one that has still exclude each other and nest. The
   release after 0.4.0 is to remove them:

@@ -41,7 +41,7 @@ and `run-exclusive`. Source: [Commands](commands.md); the `case` at the end of `
   gems: the system ruby on macOS, Ubuntu's `ruby` package on Linux). Ubuntu 24.04 is the only Linux
   tested; 22.04 is not supported (its git is too old). Any other platform is refused before a team file
   is read. Source: [Requirements](commands.md#requirements); [Linux](commands.md#linux); the `case` at
-  the top of `lib/platform.sh`. <!-- needs B to E (#377 to #380) -->
+  the top of `lib/platform.sh`. <!-- needs B, D and E (#377, #379, #380) -->
 - iTerm is optional, and macOS only. It is used only for the view of all seats: `up --no-view`, or `display.iterm:
   false` in the team file, runs a team without it, and `attach` works in any terminal. Source:
   [The iTerm view](commands.md#the-iterm-view); `cmd_view` in `fabrikito`.
@@ -108,7 +108,7 @@ Say these as the docs say them. Do not strengthen them.
 
 - **macOS and Ubuntu 24.04 only.** Every other platform is refused; WSL 2 and other Linux distributions
   report `Linux`, so they are not refused, and are untested. Linux has no view of all seats. Source: [Requirements](commands.md#requirements);
-  [Linux](commands.md#linux). <!-- needs B to E (#377 to #380) -->
+  [Linux](commands.md#linux). <!-- needs B, D and E (#377, #379, #380) -->
 - **On Linux, nothing has run with a real Claude Code yet.** Cross-session messaging between seats, `say`
   against Claude Code's input box and the seats' hooks are checked on macOS; on Linux the end-to-end
   test runs them with a stand-in `claude` only. Source: [Linux](commands.md#linux);

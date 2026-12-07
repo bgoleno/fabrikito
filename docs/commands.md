@@ -9,7 +9,7 @@ macOS or Ubuntu 24.04 LTS, `tmux`, `claude` (Claude Code), `git` 2.36 or later (
 `git worktree list -z`), `gh`, and `ruby` (it parses the YAML: the system ruby on macOS, which ships
 with it; Ubuntu's `ruby` package on Linux). Optional: a wrapper program that runs claude (see
 `sessions.claude.wrapper`). A C compiler is needed only for `test/e2e.sh`.
-<!-- every Linux requirement in this paragraph needs B to E (#377 to #380) -->
+<!-- every Linux requirement in this paragraph needs B, D and E (#377, #379, #380) -->
 
 `fabrikito` finds out which platform it is on from `uname -s`, with no setting to change it, and stops
 on any other platform before it reads a team file: `error: unsupported platform: <name> (fabrikito runs
@@ -17,7 +17,7 @@ on macOS and Linux)`.
 
 ### Linux
 
-Ubuntu 24.04 LTS is the only Linux that is tested. Install its packages: <!-- "tested": the CI job (F #381) is on main but runs no case until #395 -->
+Ubuntu 24.04 LTS is the only Linux that is tested. Install its packages: <!-- "tested": the CI job (F #381) runs its cases on main since #395; B, D and E (#377, #379, #380) are still to land -->
 
 ```
 sudo apt install tmux git ruby
@@ -29,7 +29,7 @@ sudo apt install build-essential      # only to run test/e2e.sh
 and `gh` and Claude Code as their own instructions say. The versions tested are those of the 24.04
 archive: git 2.43.0, tmux 3.4, bash 5.2.21, ruby 3.2.3. Ubuntu 22.04 is not supported (its git, 2.34.1,
 is older than 2.36), nor is any other distribution or WSL 2.
-<!-- the tested versions: needs E #380 (host block) and #395 (the CI job runs no case before it) -->
+<!-- the tested versions: needs E #380 (host block); the CI job (F #381) prints them -->
 
 What differs from macOS:
 
@@ -40,7 +40,7 @@ What differs from macOS:
   or arrange the seats in your own terminal. `titles` works as on macOS. <!-- needs D #379 -->
 - **The storage volume** is any mount point in the kernel's mount table: a second disk under `/mnt`
   (on a server, mount it through `/etc/fstab`), a drive under `/media/<user>`, or `/home` or `/` on a
-  host with one disk. See [Storage on Linux](team-file.md#storage-on-linux). <!-- needs C #378, D #379 -->
+  host with one disk. See [Storage on Linux](team-file.md#storage-on-linux). <!-- needs D #379 (the volume proof; C #378's state: refusal is on main) -->
 - **The wrapper** (`sessions.claude.wrapper`) is used as on macOS when it is set. Linux has no privacy
   grants for it to hold, so a team does not need one; it is still a way to run claude through another
   program (`nice`, for example).

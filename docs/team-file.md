@@ -84,7 +84,7 @@ prompts, kickoffs and settings. Invalid UTF-8 in any of them is an error that na
 
 ## Storage on Linux
 
-<!-- This section needs C #378 (state:, case folding) and D #379 (the volume proof, check's notes). -->
+<!-- This section needs D #379 (the volume proof, check's notes). state: and case folding are C #378, on main (Platform.removable_root, Platform.fold). -->
 On Linux, `storage.volume` names a mount point: a path that is the target of an entry in the kernel's
 mount table (`/proc/self/mountinfo`), as written or as its real path. That is a second disk under
 `/mnt/<name>`, a drive mounted at `/media/<user>/<label>` (or `/run/media/<user>/<label>`), or on a host
@@ -148,7 +148,7 @@ included: run `check` with the new version before a restart ([#300](../../../iss
 
 `up` makes the folder and its `claude/`, owner-only, before it starts anything, for each seat it is about
 to start. It refuses if the volume is not mounted, the same as for a worktree, and creates nothing: `mkdir`
-under an unmounted `/Volumes` path (or `/mnt/<name>` on Linux) <!-- needs C #378, D #379 --> would land on the internal disk. It also refuses a symlink at either
+under an unmounted `/Volumes` path (or `/mnt/<name>` on Linux) <!-- needs D #379 --> would land on the internal disk. It also refuses a symlink at either
 folder. A running seat keeps what it started with and picks up a change at its next start.
 
 Owner-only (mode 700) guards against other OS users, and only on a volume that honours ownership. It
