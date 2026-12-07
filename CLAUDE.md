@@ -40,7 +40,9 @@ together in one iTerm tab. Read `README.md` for the overview, `docs/` for use, a
   `.github/pull_request_template.md`.
 - Gates: `bash -c 'rc=0; for f in "$@"; do bash -n "$f" || rc=1; done; exit $rc' gate fabrikito factory.sh lib/*.sh test/*.sh test/e2e/*.sh test/guard/tmux`,
   `bash -c 'rc=0; for f in "$@"; do ruby -c "$f" || rc=1; done; exit $rc' gate lib/*.rb`
-  (one check for each file: `bash -n a b` and `ruby -c a b` check only `a`), and
+  (one check for each file: `bash -n a b` and `ruby -c a b` check only `a`), `test/lint-portable.sh` (no
+  platform form such as `stat -f` or `sed -i` outside `lib/platform.sh` and `lib/platform.rb` unless the line
+  ends with `# portable-ok: <reason>`, #380), and
   `env -u TMUX TEST_VOLUME=/Volumes/<a mounted, writable volume> test/e2e.sh` (all assertions must pass; it takes the
   host's run lock itself and waits for its turn, #309).
 - Do not run the e2e test, or any experiment, against the user's real tmux server: unset `TMUX` and use

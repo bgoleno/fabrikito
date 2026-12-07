@@ -66,11 +66,16 @@ jobs:
       - name: Syntax gate (ruby -c)
         run: bash -c 'rc=0; for f in "$@"; do ruby -c "$f" || rc=1; done; exit $rc' gate lib/*.rb
 
+      - name: Portability lint
+        run: test/lint-portable.sh
+
       - name: e2e
-        # E2E_NO_LOCK=1 until issue E (#380) removes it: on Linux the host's run lock cannot be taken
-        # until C (#378) lands, and without the variable the run stops before its first case, with no
-        # RESULT line. Each job has a runner of its own, so there is no other run to wait for.
+        # On the host's run lock, as on any host (#380): the log says "running under the host's run lock".
+        # TMPDIR is outside the home folder: the e2e's other_teams cases refuse a home folder that holds the
+        # run's own state folder, and RUNNER_TEMP is under the runner's home. It runs after a failed lint too,
+        # so one run shows both; the job fails all the same.
+        if: ${{ !cancelled() }}
         run: |
-          export TMPDIR="$RUNNER_TEMP/e2e"
+          export TMPDIR=/tmp/fab-e2e-tmp
           mkdir -p "$TMPDIR"
-          env -u TMUX E2E_NO_LOCK=1 TEST_VOLUME=/mnt/fab-e2e test/e2e.sh
+          env -u TMUX TEST_VOLUME=/mnt/fab-e2e test/e2e.sh
