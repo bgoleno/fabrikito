@@ -9,7 +9,7 @@ echo "--- generated settings"
 # Bash denies on tmux kill-server and kill-session, #308, with their short forms and pkill and killall tmux, #358, and the Read denies on the team file's own default
 # folder <install>/.state/tt, which is not the folder in use: this run names its state folder in TEAM_STATE_DIR)
 # are checked separately, so they are left out of these lists.
-perms() { ruby -rjson -e 'p = JSON.parse(File.read(ARGV[0]))["permissions"] || {}; %w[deny ask allow].each { |k| l = (p[k] || []).reject { |r| r.start_with?("Edit(//", "Bash(git push ", "Bash(tmux ", "Bash(env ", "Bash(pkill ", "Bash(killall ") || r =~ %r{\ARead\(//.*/state/(messages\.log|(triage|say)/\*\*)\)\z} || r =~ %r{\ARead\(//.*/secstate/(messages\.log|triage/\*\*|notes/\*\*)\)\z} || r =~ %r{\ARead\(//.*/\.state/tt/(messages\.log|(triage|notes|say)/\*\*)\)\z} }; puts "#{k}=#{l.join(" | ")}" }; puts "disable=#{p["disableBypassPermissionsMode"]}"' "$1" 2>&1; }
+perms() { ruby -rjson -e 'p = JSON.parse(File.read(ARGV[0]))["permissions"] || {}; %w[deny ask allow].each { |k| l = (p[k] || []).reject { |r| r.start_with?("Edit(//", "Bash(git push ", "Bash(git -C ", "Bash(tmux ", "Bash(env ", "Bash(pkill ", "Bash(killall ") || r =~ %r{\ARead\(//.*/state/(messages\.log|(triage|say)/\*\*)\)\z} || r =~ %r{\ARead\(//.*/secstate/(messages\.log|triage/\*\*|notes/\*\*)\)\z} || r =~ %r{\ARead\(//.*/\.state/tt/(messages\.log|(triage|notes|say)/\*\*)\)\z} }; puts "#{k}=#{l.join(" | ")}" }; puts "disable=#{p["disableBypassPermissionsMode"]}"' "$1" 2>&1; }
 # rules <file> <deny|ask|allow>: one rule per line
 rules() { ruby -rjson -e 'puts((JSON.parse(File.read(ARGV[0]))["permissions"] || {})[ARGV[1]] || [])' "$1" "$2"; }
 want_em='deny=Read(//**/.env) | Bash(touch tt-deny*)
@@ -68,6 +68,11 @@ Bash(git push *+main *)
 Bash(git push */main)
 Bash(git push */main *)'
 [ "$(rules $T/state/settings/em.json ask | grep '^Bash(git push ')" = "$base_rules" ] && ok "ask on any push to the base branch (main, from origin/main): the 8 patterns" || { bad "base-branch ask"; rules $T/state/settings/em.json ask; }
+# The same 8 shapes for a push written from another folder, `git -C <dir> push` (#346): the form the writer
+# prompt gives for a docs clone outside the seat's working directory. After the 8 above, which stay as they were.
+base_c=$(echo "$base_rules" | sed 's/^Bash(git push /Bash(git -C * push /')
+[ "$(rules $T/state/settings/em.json ask | grep -E '^Bash\(git (push|-C) ')" = "$base_rules"$'\n'"$base_c" ] && [ "$(echo "$base_c" | grep -c '^Bash(git -C \* push ')" = 8 ] \
+  && ok "ask on a push to the base branch written git -C <dir> push: 8 more patterns, after the 8 kept as they were" || { bad "base-branch ask with git -C"; rules $T/state/settings/em.json ask; }
 chk=$($S -c $T/team.yaml check 2>&1)
 # check names the fabrikito checkout the team runs from and its commit (#189): a team pinned to a
 # release runs from its own checkout. Not read from $SRC, which may be an export with no .git (tl on
@@ -92,6 +97,38 @@ echo "$chk" | grep -qF "warning: seat-to-seat messages will be held. Prompting f
 sect() { echo "$chk" | sed -n "/^\[$1\]/,/^\[/p"; }
 sect w1 | grep -qF "deny : Read(//**/.env), Bash(touch tt-deny*), Bash(gh pr merge *)" && ok "check: w1's merged deny list" || { bad "check w1 deny"; sect w1; }
 sect em | grep -qF "allow rules have no effect in bypassPermissions" && ! sect w1 | grep -qF "no effect in bypassPermissions" && ok "check: bypass note on em only" || { bad "check bypass note"; sect em; }
+# What the push asks catch, through matching_rules (the launcher's reading of a rule; Claude Code's own is
+# a live check), #346: a push of main written with git -C, in each shape, and the plain form as before.
+pa() { TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/team.yaml matching_rules w1 "$1"; }
+pa_asked() { local c=$1 want=$2; [ "$(pa "$c")" = "ask Bash($want)" ] && ok "push ask: $c" || { bad "push ask not as expected: $c"; pa "$c"; }; }
+pa_asked 'git -C /tmp/docs.x push origin main' 'git -C * push * main'
+pa_asked 'git -C /tmp/docs.x push origin main --tags' 'git -C * push * main *'
+pa_asked 'git -C /tmp/docs.x push origin HEAD:main' 'git -C * push *:main'
+pa_asked 'git -C /tmp/docs.x push -f origin +main' 'git -C * push *+main'
+pa_asked 'git -C /tmp/docs.x push origin feature:refs/heads/main' 'git -C * push */main'
+pa_asked 'git push origin main' 'git push * main'
+pa_asked 'git push origin HEAD:main' 'git push *:main'
+# A known false match (docs/safety.md): a commit in a -C clone whose message names a push to main, with more
+# text after, is asked too; the writer prompt commits there with -F <file>.
+pa_asked 'git -C /tmp/docs.x commit -m "docs: say how to push to main and why"' 'git -C * push * main *'
+# The same for any git -C command with push and then main later in it (tl on #413), written instead as docs/safety.md says.
+pa_asked 'git -C /tmp/docs.x stash push -m "wip before merging main into it"' 'git -C * push * main *'
+pa_asked 'git -C /tmp/docs.x log --grep push origin/main' 'git -C * push */main'
+# Not asked: another branch, a branch whose name only ends in main, and the commands a writer runs in a clone.
+# A bare git -C <dir> push names no branch, and is not caught (docs/safety.md).
+for c in 'git -C /tmp/docs.x push origin issue-12-docs:issue-12-docs' 'git -C /tmp/docs.x push origin maintenance' 'git -C /tmp/docs.x push origin domain' \
+  'git -C /tmp/docs.x remote -v' 'git -C /tmp/docs.x commit -F /tmp/docs.x.msg' 'git -C /tmp/docs.x push' \
+  'git -C /tmp/docs.x stash push -m "wip"' "git -C /tmp/docs.x log --grep '[p]ush' origin/main" 'git -C /tmp/docs.x log origin/main --grep push'; do
+  [ -z "$(pa "$c")" ] && ok "no push ask: $c" || { bad "push ask on: $c"; pa "$c"; }
+done
+# The example team file's em asks on a force push written with git -C too (sec on #413); a plain -C push is not asked.
+exfp() { TEAM_STATE_DIR=$T/exfp ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml matching_rules em "$1"; }
+mkdir -p $T/exfp
+[ "$(exfp 'git -C /tmp/d push --force origin x')" = 'ask Bash(git -C * push --force*)' ] && [ "$(exfp 'git -C /tmp/d push -f origin x')" = 'ask Bash(git -C * push -f*)' ] \
+  && [ "$(exfp 'git -C /tmp/d push origin x --force-with-lease')" = 'ask Bash(git -C * push * --force*)' ] && [ "$(exfp 'git -C /tmp/d push origin +x')" = 'ask Bash(git -C * push * +*)' ] \
+  && [ -z "$(exfp 'git -C /tmp/d push origin x')" ] && [ "$(exfp 'git push --force origin x')" = 'ask Bash(git push --force*)' ] \
+  && ok "the example team file's em asks on a force push written git -C <dir> push, and not on a plain one" || { bad "example em force-push asks with git -C"; exfp 'git -C /tmp/d push --force origin x'; }
+sect em | grep -F "added: " | grep -qF ", ask on 16 push-to-main patterns" && ok "check: the added line counts the 16 push-to-main asks" || { bad "check: push-to-main ask count"; sect em | grep -F "added: "; }
 echo "--- generated settings: a deny on a typed tmux kill-server or kill-session (#308), its short forms and pkill and killall tmux (#358)"
 # Either command, typed by a seat, can end other seats, or every team on the machine. Every seat gets
 # a deny on both, whatever its mode (em bypasses, w1 prompts): in the settings up wrote, and in what
