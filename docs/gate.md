@@ -100,9 +100,16 @@ does not wait a second time.
   write ([#392](../../../issues/392)): whoever can write in it could replace the lock file, and two runs
   would then hold two different locks. This holds for the default folder, the old-name one and one named by
   `FABRIKITO_RUN_LOCK`. The run exits 1 before its command starts, naming the folder and the fix (`chmod
-  go-w <folder>`, or a lock in a folder of your own). Only the owner and the mode bits are read: an ACL
-  that lets others write in the folder, and a folder above it that others can write, are not checked yet
-  ([#405](../../../issues/405)). Never remove the lock file while a run holds it: a run that starts after that
+  go-w <folder>`, or a lock in a folder of your own). An ACL that lets others write in the lock folder is
+  refused too, naming its entries and the fix (`chmod -N <folder>` on macOS, `setfacl -b <folder>` on
+  Linux), and so is a lock folder in a folder that others could move it out of: one owned by another user
+  (root aside), one whose group or others can write it without the sticky bit, or one whose ACL lets others
+  add or remove a folder there ([#405](../../../issues/405)). Only that one folder is read, not the
+  folders above it. Linux reads an ACL with `getfacl`; on a host without it, the other checks still hold,
+  and a refusal says the ACL was not read. These checks read owners and modes, and so keep out nobody on a
+  volume mounted `noowners` (Finder's "ignore ownership on this volume"), where every user is the owner: a
+  lock that `FABRIKITO_RUN_LOCK` names on such a volume is not protected by any of them. Use the default
+  lock there, or a volume that keeps ownership. Never remove the lock file while a run holds it: a run that starts after that
   does not wait for the one holding it, and the holder can only say so when it ends. If the holder
   record next to the lock (`run-exclusive.lock.holder`) cannot be written (a full disk), nothing runs:
   the run exits 1 and says why, since a nested run could not otherwise see that its parent holds the lock.
