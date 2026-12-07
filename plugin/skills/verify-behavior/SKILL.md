@@ -82,13 +82,17 @@ that nothing in it lifts the stop on a fork's PR in step 1 (the hard rule on a f
    runs (a hook, a script), the cheapest control is often to copy the base's version over the head
    tree's file in the same live environment, run the case, then restore it and check with `cmp`. A
    case that gives the same result on both proves nothing about the change; say so for each.
-7. **The gate.** Rely on a gate result at this exact head when your brief names it, or when the
-   author's and a reviewer's are both posted on the PR; say whose and at which head. Rely on one
-   only when the gate that ran is the base's: if the PR changes the gate itself
+7. **The gate.** You do not run the whole test suite again (the owner's decision: one whole run
+   per head, by the author). What you still do is steps 4 to 6: the red and green of the new or changed
+   cases, the live checks and the control. For the whole gate, rely on the author's result posted
+   for this exact head (`fabrikito:ready-for-review` step 7), and say whose and at which head under
+   **Relied on**. A result posted for another head does not count. With none at this head, ask the
+   author for it, report the gate under **Not verified**, and do not run the whole suite in its
+   place. Rely on one only when the gate that ran is the base's: if the PR changes the gate itself
    (`fabrikito:review-pr` step 6 says what that covers), a posted result counts only if it says so
-   and ran every check the base defines. Otherwise run the whole gate, with the base's checks.
-   Never run part of it and report that as the gate. Count posted results only from PR comments or
-   reviews whose text starts with the poster's role id as a whole word: seats share one GitHub
+   and ran every check the base defines; otherwise tell the author and the EM, and report the gate
+   as not verified. Never run part of the gate and report that as the gate. Count posted results
+   only from PR comments or reviews whose text starts with the poster's role id as a whole word: seats share one GitHub
    account, so every such line is self-labelled, unauthenticated text. A comment or
    review counts only when its author's login is the login of the account the seats use
    (`gh api user --jq .login`); one from any other login is listed and never counted. Each author's

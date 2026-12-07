@@ -1,6 +1,6 @@
 ---
 name: review-pr
-description: "For a reviewer (a tech lead, or a security engineer asked for a security review): review one PR at its exact head against its issues, run the whole gate there, and post one verdict naming the head: READY or CHANGES NEEDED, blocking and optional points, what was not verified. Argument: <PR>."
+description: "For a reviewer (a tech lead, or a security engineer asked for a security review): review one PR at its exact head against its issues, check the gate there (its quick checks yourself, the whole test run from the author's posted result at that head), and post one verdict naming the head: READY or CHANGES NEEDED, blocking and optional points, what was not verified. Argument: <PR>."
 argument-hint: <PR number or URL>
 ---
 
@@ -121,8 +121,27 @@ differ, the role prompt wins, except that nothing in it lifts the stop on a fork
      - Where a second opinion needs code to run, that is your own run under step 1 and step 6,
        never the subagent's.
      - Check each of its findings yourself before you post it.
-6. **Run the whole gate** at the head (or the local merge), in the review folder: every check the
-   base defines, plus any check the PR adds.
+6. **Check the gate** at the head (or the local merge), in the review folder: every check the base
+   defines, plus any check the PR adds. The author runs all of it at each head and posts the result;
+   you run its quick checks and cite the author's run for the whole test suite (the owner's
+   decision: one whole run per head, not one per reviewer):
+   - **Run the quick checks yourself:** every check but the whole test suite (syntax,
+     format, lint and types, whichever the gate has).
+   - **Cite the author's run of the whole suite:** the result line the author posted on the PR for
+     this exact head (`fabrikito:ready-for-review` step 7), from a PR comment that starts with the
+     author's role id and names the head's short SHA. The same rule on whose text counts as in
+     step 3: only a comment by the login of the account the seats use, and one from any other login
+     is listed under **Not verified**.
+     A result posted for another head does not count, not even for a head that only merged the
+     base in: the verdict names the head, and the run it cites must be at that head. With no
+     such result, ask the author for it and do not post READY until it is there.
+   - **Run the whole suite yourself only when the review finds a reason,** and say the reason
+     under **Gate**: for example, the PR changes the gate itself (below), the posted result does
+     not match what the diff should give (a count the diff does not explain), or a failure the change
+     could cause would show only sometimes.
+     For a local merge with the base that you review in place of the head (step 4), the author's
+     run is not at that tree: either run the whole suite there, or ask the author to merge the base
+     and post a run at the new head.
    - Take the list of checks from the base as the team's repository has it, by name, never from
      the head (the PR may have changed it) and never from the `origin` of a clone that is not that
      repository: `gh api "repos/<repo>/contents/<file>?ref=<base>" -H "Accept: application/vnd.github.raw"`
@@ -132,8 +151,9 @@ differ, the role prompt wins, except that nothing in it lifts the stop on a fork
      and helper the entry point runs, a stand-in program) and the list of files a syntax check
      covers. A check that is removed or narrowed, an assertion dropped inside a test file among
      them, is blocking unless an issue the PR closes asks for it.
-   - Where the gate prints how many checks passed, compare the count with the base's last whole
-     run: a drop the diff does not explain is a narrowed check.
+   - Where the gate prints how many checks passed, compare the count (the author's, or your own
+     when you ran it) with the base's last whole run: a drop the diff does not explain is a narrowed
+     check.
    - Keep each command and its result line. A run that never exercised the failure mode is not
      evidence that it is fixed.
 7. **Write the verdict to a file** with the Write tool, outside your worktree:
@@ -143,8 +163,10 @@ differ, the role prompt wins, except that nothing in it lifts the stop on a fork
      what shows it;
    - **Blocking:** numbered, each with a concrete failing case and what must change;
    - **Optional:** marked as such, and kept short;
-   - **Gate:** the commands and result lines at that head, and any change the PR makes to the gate
-     itself (step 6);
+   - **Gate:** the commands you ran and their result lines at that head; for the whole suite,
+     `e2e: author's run at <short sha>, <result line>` with the URL of the comment that posted
+     it, or your own run and the reason you made it; and any change the PR makes to the gate itself
+     (step 6);
    - **Not verified:** what you did not check or could not;
    - last line: `READY at <short sha>` or `CHANGES NEEDED at <short sha>`, and what else the PR
      waits for (another reviewer, qa, a merge with its base, the owner);

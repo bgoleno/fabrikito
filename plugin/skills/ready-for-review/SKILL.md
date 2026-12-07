@@ -63,7 +63,10 @@ them. Where the two differ, the role prompt wins.
    - If your change alters the gate itself (the file that defines it, the test entry point, a test
      file or helper it runs, a stand-in program, the list of files a syntax check covers), say so
      in the PR body with the reason. A check you remove or narrow needs an issue that asks for it.
-   - Keep each command and its result line for the PR body.
+   - Keep each command and its result line for the PR body and step 7's comment.
+   - Your run is the one whole run at this head: reviewers and QA cite it and do not run the whole
+     test suite again (the owner's decision). So a head you send to review without a posted
+     result waits until you post one.
    - If it fails, fix the cause with a new commit and run the whole gate again. Never open or
      update a PR on a red gate.
    - Any commit after the gate, a merge included, means running it again: the gate you quote must
@@ -95,6 +98,12 @@ them. Where the two differ, the role prompt wins.
      (`gh pr comment <pr> -R <repo> --body-file <file>`) naming the new head and what changed
      since the last one, and `gh pr edit <pr> -R <repo> --body-file <file>` if testing or scope
      changed.
+   - **Post the gate result for this head** as a PR comment of its own, on a new PR and on each
+     new head, from a file (`gh pr comment <pr> -R <repo> --body-file <file>`): its first line
+     starts with your role id and names the head, `<your role id> gate at <short sha>: <result
+     line>`, then each command and its result line. That comment is the result reviewers and QA
+     cite (`fabrikito:review-pr` step 6, `fabrikito:verify-behavior` step 7); a result in the PR
+     body alone, or one for an earlier head, is not.
    - Never put a body in the command itself (`--body "$(...)"`): it makes the command unparseable
      for the permission rules, so it can stop at a prompt nobody answers.
    - **Check what GitHub will close,** before asking anyone to review (each time the body, the title

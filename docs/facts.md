@@ -126,8 +126,9 @@ Say these as the docs say them. Do not strengthen them.
   prompt from an ask rule, stops that seat until someone answers; `say` does not type into a dialog.
   Source: [Safety](safety.md), last paragraph; [Troubleshooting](troubleshooting.md).
 - **The gate catches mistakes, not a seat that edits the gate.** It runs scripts from the seat's own
-  tree, and gates only uncommitted work in the seat's configured working tree. The reviewer's run of
-  the gate on the pull request is the real check. Source: [How it behaves](gate.md#how-it-behaves).
+  tree, and gates only uncommitted work in the seat's configured working tree. The real check is
+  on the pull request: its review, and the whole gate the engineering manager runs on what lands before
+  every merge. Source: [How it behaves](gate.md#how-it-behaves).
 - **The stop gate does not take the `run-exclusive` lock yet.** Source:
   [How it behaves](gate.md#how-it-behaves), last item.
 - **The workflow rules are prompts and skills.** Who reviews, who merges and the hold on a security
