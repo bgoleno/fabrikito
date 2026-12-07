@@ -40,7 +40,7 @@ keytext() { LC_ALL=C sed $'s/\033\\[20[01]~//g' "$@"; }
 # command that names the run and itself, then exits, which saves its history. The end of test/e2e.sh also
 # checks the home's history files for any line naming the run, from these shells or any other.
 home_history_probe() {
-  local s m i where home
+  local s m i where home want
   echo "--- shell history stays in the run's folder"
   for s in e2e-hist-login e2e-hist-bash; do tmux kill-session -t "=$s" 2>/dev/null; done
   tmux new-session -d -s e2e-hist-login -x 100 -y 20 && tmux new-session -d -s e2e-hist-bash -x 100 -y 20 "bash --norc --noprofile -i" \
@@ -57,7 +57,17 @@ home_history_probe() {
     home=$(cd "$HOME" && grep -l -a -F -- "$m" $e2e_hist 2>/dev/null | tr '\n' ' '); where=${where% }; home=${home% }
     case $s in
       e2e-hist-bash) [ -z "$home" ] && [ "$where" = home/sh_history ] && ok "history probe: bash -i keeps its history in the run's folder (HISTFILE), not the user's home" || bad "history probe: bash -i saved its history in: ${where:-no file of the run} ${home:+and in the home: $home}" ;;
-      *) [ -z "$home" ] && ok "history probe: a login shell on the run's server (${SHELL##*/}) keeps its history in the run's folder or none (${where:-none}), not the user's home" || bad "history probe: a login shell on the run's server saved its history in the user's home: $home" ;;
+      *)
+        # Where the login shell must have saved the mark, so a probe whose mark was never saved cannot pass:
+        # zsh on macOS by /etc/zshrc's HISTFILE=${ZDOTDIR:-$HOME}/.zsh_history, bash anywhere by HISTFILE.
+        # Another shell, or zsh elsewhere (no system file names its history, and it saves none by default),
+        # is only checked to have left nothing in the home.
+        case $FAB_OS:${SHELL##*/} in macos:zsh) want=home/zdot/.zsh_history ;; *:bash) want=home/sh_history ;; *) want= ;; esac
+        if [ -n "$want" ]; then
+          [ -z "$home" ] && [ "$where" = "$want" ] && ok "history probe: a login shell on the run's server (${SHELL##*/}) saves its history in the run's folder ($want), not the user's home" || bad "history probe: a login shell on the run's server (${SHELL##*/}) saved its history in: ${where:-no file of the run} ${home:+and in the home: $home}"
+        else
+          [ -z "$home" ] && ok "history probe: a login shell on the run's server (${SHELL##*/}) keeps its history in the run's folder or none (${where:-none}), not the user's home" || bad "history probe: a login shell on the run's server saved its history in the user's home: $home"
+        fi ;;
     esac
   done
 }
