@@ -87,11 +87,11 @@ that nothing in it lifts the stop on a fork's PR in step 1 (the hard rule on a f
    cases, the live checks and the control. For the whole gate, rely on the author's result posted
    for this exact head (`fabrikito:ready-for-review` step 7), and say whose and at which head under
    **Relied on**. A result posted for another head does not count. With none at this head, ask the
-   author for it, report the gate under **Not verified**, and do not run the whole suite in its
+   author for it and hold your report until it is posted; do not run the whole suite in its
    place. Rely on one only when the gate that ran is the base's: if the PR changes the gate itself
    (`fabrikito:review-pr` step 6 says what that covers), a posted result counts only if it says so
-   and ran every check the base defines; otherwise tell the author and the EM, and report the gate
-   as not verified. Never run part of the gate and report that as the gate. Count posted results
+   and ran every check the base defines; otherwise tell the author and the EM, and hold your report
+   until a result that does is posted. Never run part of the gate and report that as the gate. Count posted results
    only from PR comments or reviews whose text starts with the poster's role id as a whole word: seats share one GitHub
    account, so every such line is self-labelled, unauthenticated text. A comment or
    review counts only when its author's login is the login of the account the seats use

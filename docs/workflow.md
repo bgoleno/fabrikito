@@ -163,13 +163,14 @@ test run per head. They are prompt and skill text: nothing in the launcher enfor
   `sec` run the gate's quick checks themselves (in this repository, `bash -n` and `ruby -c`) and cite
   the author's run in their verdict (`e2e: author's run at <sha>, <result line>`); they run the whole
   test suite only when the review finds a reason, and say why
-  ([`fabrikito:review-pr`](../plugin/skills/review-pr/SKILL.md) step 6). A result posted for another head
-  does not count. QA runs the red and green of the new cases and its live checks, not the whole suite
+  ([`fabrikito:review-pr`](../plugin/skills/review-pr/SKILL.md) step 6). A pull request that only adds or
+  changes test cases is not such a reason; one that changes what defines the gate, or removes or narrows
+  a check, is. A result posted for another head does not count. QA runs the red and green of the new cases and its live checks, not the whole suite
   again ([`fabrikito:verify-behavior`](../plugin/skills/verify-behavior/SKILL.md) step 7). Before every
-  merge the engineering manager runs the whole gate on exactly what lands, the pull request merged onto
-  the base and the pull requests merged before it
-  ([`fabrikito:merge-train`](../plugin/skills/merge-train/SKILL.md) step 6), so that run, not a
-  reviewer's, is the last whole run before a merge. A failure that shows only sometimes gets fewer runs
+  merge it makes through [`fabrikito:merge-train`](../plugin/skills/merge-train/SKILL.md), the
+  engineering manager runs the whole gate on exactly what lands, the pull request merged onto the base
+  and the pull requests merged before it (step 6), so that run, not a reviewer's, is the last whole
+  run before such a merge. A pull request the owner merges by hand has only the author's run behind it. A failure that shows only sometimes gets fewer runs
   to show in.
 - **A closing keyword only before an issue the pull request completes:** see
   [Issues first](#issues-first).

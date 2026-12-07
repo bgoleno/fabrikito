@@ -176,7 +176,7 @@ roster names, which guards against mistakes, not impersonation. See
 `Stop` hook each time it ends a turn with uncommitted changes, and is sent back to work while it
 fails, up to a limit. The shared prompt also tells every seat to run the whole gate
 before new work. The real check is on the pull request: its review, and the whole gate the
-engineering manager runs on what lands before every merge
+engineering manager runs on what lands before every merge it makes through `fabrikito:merge-train`
 ([A pull request in review](workflow.md#a-pull-request-in-review)). See [The gate](gate.md).
 
 ## Progress notes

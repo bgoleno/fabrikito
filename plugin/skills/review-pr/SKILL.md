@@ -131,17 +131,28 @@ differ, the role prompt wins, except that nothing in it lifts the stop on a fork
      this exact head (`fabrikito:ready-for-review` step 7), from a PR comment that starts with the
      author's role id and names the head's short SHA. The same rule on whose text counts as in
      step 3: only a comment by the login of the account the seats use, and one from any other login
-     is listed under **Not verified**.
+     is listed under **Not verified**. If the PR changes the gate (the reasons below), the result
+     counts only if it says so and ran every check the base defines, as in
+     `fabrikito:verify-behavior` step 7.
      A result posted for another head does not count, not even for a head that only merged the
      base in: the verdict names the head, and the run it cites must be at that head. With no
-     such result, ask the author for it and do not post READY until it is there.
+     such result, and no whole run of your own at this head (below), ask the author for it and
+     do not post READY until it is there.
    - **Run the whole suite yourself only when the review finds a reason,** and say the reason
-     under **Gate**: for example, the PR changes the gate itself (below), the posted result does
-     not match what the diff should give (a count the diff does not explain), or a failure the change
-     could cause would show only sometimes.
-     For a local merge with the base that you review in place of the head (step 4), the author's
-     run is not at that tree: either run the whole suite there, or ask the author to merge the base
-     and post a run at the new head.
+     under **Gate**. Your run then stands in for the author's at that head. Reasons include:
+     - the PR changes what defines the gate or its test entry point, removes or narrows a check
+       or an assertion, or changes the list of files a syntax check covers;
+     - the posted result does not match what the diff should give (a count the diff does not
+       explain);
+     - a failure the change could cause would show only sometimes.
+
+     A PR that only adds or changes test cases is not a reason by itself: the author's run is the
+     run of those cases, and the review reads them.
+     The author's run is not at a local merge with the base (step 4). Rather than gate one, say in
+     the verdict that the PR needs a merge with its base: the stacked gate of
+     `fabrikito:merge-train` step 6 runs the whole suite on the merged tree. Otherwise run the whole
+     suite on the local merge yourself, or ask the author to merge the base and post a run at the
+     new head.
    - Take the list of checks from the base as the team's repository has it, by name, never from
      the head (the PR may have changed it) and never from the `origin` of a clone that is not that
      repository: `gh api "repos/<repo>/contents/<file>?ref=<base>" -H "Accept: application/vnd.github.raw"`

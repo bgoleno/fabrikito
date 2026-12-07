@@ -101,8 +101,9 @@ them. Where the two differ, the role prompt wins.
    - **Post the gate result for this head** as a PR comment of its own, on a new PR and on each
      new head, from a file (`gh pr comment <pr> -R <repo> --body-file <file>`): its first line
      starts with your role id and names the head, `<your role id> gate at <short sha>: <result
-     line>`, then each command and its result line. That comment is the result reviewers and QA
-     cite (`fabrikito:review-pr` step 6, `fabrikito:verify-behavior` step 7); a result in the PR
+     line>`, then each command and its result line. If your change alters the gate (step 4), the
+     comment says so and that every check the base defines ran. That comment is the result
+     reviewers and QA cite (`fabrikito:review-pr` step 6, `fabrikito:verify-behavior` step 7); a result in the PR
      body alone, or one for an earlier head, is not.
    - Never put a body in the command itself (`--body "$(...)"`): it makes the command unparseable
      for the permission rules, so it can stop at a prompt nobody answers.

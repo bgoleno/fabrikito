@@ -128,7 +128,7 @@ Say these as the docs say them. Do not strengthen them.
 - **The gate catches mistakes, not a seat that edits the gate.** It runs scripts from the seat's own
   tree, and gates only uncommitted work in the seat's configured working tree. The real check is
   on the pull request: its review, and the whole gate the engineering manager runs on what lands before
-  every merge. Source: [How it behaves](gate.md#how-it-behaves).
+  every merge it makes through `fabrikito:merge-train`. Source: [How it behaves](gate.md#how-it-behaves).
 - **The stop gate does not take the `run-exclusive` lock yet.** Source:
   [How it behaves](gate.md#how-it-behaves), last item.
 - **The workflow rules are prompts and skills.** Who reviews, who merges and the hold on a security

@@ -24,7 +24,8 @@ Roles without the switch never run it. The example gives it to the engineers and
   passes and what runs at its next stop, so for a seat that is not in bypass mode, permission to edit
   its tree becomes commands that run unprompted at the stop. The real check is on the pull request:
   the review, where a check removed or narrowed is blocking unless an issue asks for it, and the whole
-  gate the engineering manager runs on exactly what lands before every merge. The author runs the whole
+  gate the engineering manager runs on exactly what lands before every merge it makes through
+  `fabrikito:merge-train`. The author runs the whole
   gate at each head and reviewers cite that run ([A pull request in review](workflow.md#a-pull-request-in-review)).
 - A seat also stops on purpose: to wait for an answer or a review, or with a test red before the fix.
   After `repo.gate_max_blocks` (default 3) failed gates in a row in one turn, the next stop in that turn
