@@ -22,7 +22,9 @@ jobs:
     # Pinned, not ubuntu-latest, so the tested Ubuntu is known and a runner image upgrade does not
     # change it unannounced.
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # The e2e alone takes 35 to 45 minutes on these runners (two runs of #380: 35, and over 45, when the
+    # limit stopped it), so the limit leaves room for a slow runner.
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
