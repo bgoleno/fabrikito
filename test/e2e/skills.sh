@@ -42,7 +42,7 @@ echo "$cc" | grep -qxF "Edit(/$RT/cfg/projects/$(enc "$T/repo")/memory/**)" && e
 # launcher cannot compute: the deny takes the first 200 and a *. The repo is reached through a long
 # link here, so its real path gives a short name too, and both are denied.
 LONG=$T/$(printf 'L%.0s' $(seq 1 210)); ln -s $T/repo $LONG
-mk; sed -i '' "s#{ path: $T/repo,#{ path: $LONG,#" $T/v.yaml
+mk; sed_inplace "s#{ path: $T/repo,#{ path: $LONG,#" $T/v.yaml
 lm=$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/v.yaml settings em | ruby -rjson -e 'puts JSON.parse(STDIN.read)["permissions"]["deny"]')
 long=$(enc "$LONG")
 [ ${#long} -gt 200 ] && echo "$lm" | grep -qxF "Edit(/$RHC/projects/${long:0:200}*/memory/**)" && echo "$lm" | grep -qxF "Edit(/$RHC/projects/$(enc "$RT/repo")/memory/**)" &&
@@ -58,7 +58,7 @@ mk "wrapper: $T/Wrap.app/Contents/MacOS/Wrap"; ws=$(TEAM_STATE_DIR=$T/state ruby
 echo "$ws" | grep -qF "\"Edit(/$RT/Wrap.app/**)\"" && ok "a wrapper inside an .app: Edit deny on the whole bundle" || { bad "wrapper .app deny"; echo "$ws" | grep -i wrap; }
 mk "permission_mode: dontAsk" "$(rule ask '"Bash(rm *)"')"
 $S -c $T/v.yaml check 2>&1 | grep -qF "ask rules are refused in dontAsk" && ok "check: ask-becomes-deny note under dontAsk" || bad "check: dontAsk note"
-mk; sed -i '' 's#github: local/origin.git }#github: local/origin.git, base: main }#' $T/v.yaml
+mk; sed_inplace 's#github: local/origin.git }#github: local/origin.git, base: main }#' $T/v.yaml
 nb=$($S -c $T/v.yaml check 2>&1); TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/v.yaml settings em | grep -q "git push" && bad "base without a remote still produced push rules" || { echo "$nb" | grep -qF "no base-branch push rules" && ok "repo.base without a remote: no push rules, and check says so" || { bad "check: no base-branch note"; echo "$nb" | tail -3; }; }
 mk "args: [--dangerously-skip-permissions]"
 lg=$($S -c $T/v.yaml check 2>&1) && echo "$lg" | grep -qE "^em .* bypassPermissions \(args\)" && ok "legacy: --dangerously-skip-permissions in args with no mode still loads; check shows bypassPermissions (args)" || { bad "legacy args file"; echo "$lg" | tail -4; }

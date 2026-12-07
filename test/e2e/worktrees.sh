@@ -85,12 +85,27 @@ mig=$($S -c $T/team.yaml migrate w1 2>&1)
   ok "migrate shows a worktree's branch name escaped (a bidi override), and keeps the worktree" || { bad "branch name with a bidi override"; echo "$mig"; }
 git -C $T/repo worktree remove --force "$T/bidi/team-w1" 2>/dev/null; git -C $T/repo branch -q -D "$BR" 2>/dev/null
 echo "--- unmounted volume"
-sed "s#volume: $VOL#volume: /Volumes/NotMounted#" $T/team.yaml > $T/team2.yaml
 $S -c $T/team.yaml down --yes w2 >/dev/null
+# The mount point of a drive that is not mounted, on either platform: an empty folder of the run's own
+# that is no mount point (on Linux, what /mnt/<name> is when its disk is missing). mkdir -p would work
+# there and land on the disk that holds the folder, which is what the mount check is for.
+mkdir -p $T/wt-unmounted
+sed "s#volume: $VOL#volume: $T/wt-unmounted#" $T/team.yaml > $T/team2.yaml
 echo '  w3: { title: Worker Three, workdir: { type: worktree }, prompt_text: "w3 prompt" }' >> $T/team2.yaml
-rm_out=$($S -c $T/team2.yaml up --no-view w3 2>&1); echo "$rm_out" | grep -E "error|skip" | cut -c1-150 | head -2
-echo "$rm_out" | grep -q "is not mounted; refusing" && ok "unmounted volume refused with a clear error" || { bad "unmounted volume refused"; echo "<<<$rm_out>>>"; }
-[ ! -e /Volumes/NotMounted ] && ok "nothing created at the missing volume" || bad "nothing created at the missing volume"
+rm_out=$($S -c $T/team2.yaml up --no-view w3 2>&1); rc=$?; echo "$rm_out" | grep -E "error|skip" | cut -c1-150 | head -2
+[ $rc -ne 0 ] && echo "$rm_out" | grep -qF "storage volume $T/wt-unmounted is not mounted; refusing to put worktrees on another disk" && ok "unmounted volume refused with a clear error" || { bad "unmounted volume refused (rc=$rc)"; echo "<<<$rm_out>>>"; }
+[ -z "$(ls -A $T/wt-unmounted)" ] && ! tmux has-session -t '=tt-w3' 2>/dev/null && ok "nothing created at the missing volume, and no seat started" || { bad "nothing created at the missing volume"; ls -la $T/wt-unmounted; }
+if [ "$FAB_OS" = macos ]; then
+  # macOS's own form of the same mistake, a /Volumes/<name> that is not there.
+  sed "s#volume: $VOL#volume: /Volumes/NotMounted#" $T/team.yaml > $T/team-nv.yaml # portable-ok: macOS only, its own mount folder
+  echo '  w3: { title: Worker Three, workdir: { type: worktree }, prompt_text: "w3 prompt" }' >> $T/team-nv.yaml
+  rm_out=$($S -c $T/team-nv.yaml up --no-view w3 2>&1)
+  echo "$rm_out" | grep -q "is not mounted; refusing" && ok "unmounted /Volumes volume refused with a clear error" || { bad "unmounted /Volumes volume refused"; echo "<<<$rm_out>>>"; }
+  [ ! -e /Volumes/NotMounted ] && ok "nothing created at the missing /Volumes volume" || bad "nothing created at the missing /Volumes volume" # portable-ok: macOS only, its own mount folder
+else
+  skip "unmounted /Volumes volume refused with a clear error" "macOS only: /Volumes is macOS's mount folder"
+  skip "nothing created at the missing /Volumes volume" "macOS only: /Volumes is macOS's mount folder"
+fi
 # The base is the remote branch: a local branch named like it (refs/heads/origin/main, which git takes
 # first for the short name) must not make a commit the base does not have look pushed, or migrate would
 # remove the only copy of it. The branch is the repository's, seen by every worktree: deleted right after.
@@ -117,8 +132,8 @@ AF="$T/caf"$'\xc3\xa9'; mkdir -p "$AF"; (cd "$AF" && exec sleep 600) & bp=$!
 sleep 1
 # The precondition: the list of working folders does give that folder raw (lsof under a UTF-8 locale;
 # /proc always does).
-if [ "$FAB_OS" = macos ]; then raw=$(LC_ALL=C.UTF-8 lsof -w -d cwd -F n 2>/dev/null | grep -cxF "n$(cd "$AF" && pwd -P)")
-else raw=0; [ "$(readlink "/proc/$bp/cwd" 2>/dev/null)" = "$(cd "$AF" && pwd -P)" ] && raw=1; fi
+if [ "$FAB_OS" = macos ]; then raw=$(LC_ALL=C.UTF-8 lsof -w -d cwd -F n 2>/dev/null | grep -cxF "n$(cd "$AF" && pwd -P)") # portable-ok: a stand-in, or the raw form the layer reads on each platform
+else raw=0; [ "$(readlink "/proc/$bp/cwd" 2>/dev/null)" = "$(cd "$AF" && pwd -P)" ] && raw=1; fi # portable-ok: a stand-in, or the raw form the layer reads on each platform
 mig=$(LC_ALL=C.UTF-8 $S -c $T/team.yaml migrate w1 2>&1)
 [ "$raw" -ge 1 ] && [ -d "$AW" ] && echo "$mig" | grep -E "REFUSE w1: .*/asc/team-w1 is the working folder of a running process" | grep -qE "\(pid ([0-9]+ )*$seatpid( [0-9]+)*\)" && ! echo "$mig" | grep -F "REFUSE w1:" | grep -qE "[( ]$bp[ )]" &&
   ok "migrate under a UTF-8 locale keeps a busy ASCII worktree, naming its holder's pid, while another process works in a folder with é in its name" || { bad "migrate with a busy ASCII worktree and a process in a non-ASCII folder elsewhere (holder $seatpid, bystander $bp, raw lines $raw)"; echo "$mig" | head -4; }
@@ -131,25 +146,25 @@ git -C $T/repo worktree remove --force "$AW" 2>/dev/null; rmdir "$AF" 2>/dev/nul
 # With an lsof that fails, first on PATH (#377). Linux reads /proc and needs no lsof: migrate keeps a
 # busy worktree, naming its holder, and moves it once idle. macOS has no answer without lsof, and keeps
 # the worktree.
-mkdir -p "$T/badlsof"; printf '#!/bin/sh\nexit 1\n' > "$T/badlsof/lsof"; chmod +x "$T/badlsof/lsof"
-XW=$T/nolsof/team-w1; git -C $T/repo worktree add -q --detach "$XW" origin/main
+mkdir -p "$T/badlsof"; printf '#!/bin/sh\nexit 1\n' > "$T/badlsof/lsof"; chmod +x "$T/badlsof/lsof" # portable-ok: a stand-in, or the raw form the layer reads on each platform
+XW=$T/nolsof/team-w1; git -C $T/repo worktree add -q --detach "$XW" origin/main # portable-ok: a stand-in, or the raw form the layer reads on each platform
 (cd "$XW" && exec sleep 600) & seatpid=$!
 sleep 1
-mig=$(PATH=$T/badlsof:$PATH $S -c $T/team.yaml migrate w1 2>&1)
+mig=$(PATH=$T/badlsof:$PATH $S -c $T/team.yaml migrate w1 2>&1) # portable-ok: a stand-in, or the raw form the layer reads on each platform
 if [ "$FAB_OS" = linux ]; then
-  [ -d "$XW" ] && echo "$mig" | grep -E "REFUSE w1: .*/nolsof/team-w1 is the working folder of a running process" | grep -qE "\(pid ([0-9]+ )*$seatpid( [0-9]+)*\)" &&
-    ok "migrate on Linux with no working lsof keeps a busy worktree, naming its holder's pid (/proc)" || { bad "migrate on Linux with no lsof, busy worktree (holder $seatpid)"; echo "$mig" | head -4; }
+  [ -d "$XW" ] && echo "$mig" | grep -E "REFUSE w1: .*/nolsof/team-w1 is the working folder of a running process" | grep -qE "\(pid ([0-9]+ )*$seatpid( [0-9]+)*\)" && # portable-ok: a stand-in, or the raw form the layer reads on each platform
+    ok "migrate on Linux with no working lsof keeps a busy worktree, naming its holder's pid (/proc)" || { bad "migrate on Linux with no lsof, busy worktree (holder $seatpid)"; echo "$mig" | head -4; } # portable-ok: a stand-in, or the raw form the layer reads on each platform
 else
-  [ -d "$XW" ] && echo "$mig" | grep -qF "nolsof/team-w1 ($(cwd_why 2))" && echo "$mig" | grep -qF "removed 0 worktree(s)" &&
-    ok "migrate on macOS with an lsof that fails keeps the worktree: it cannot tell (lsof gave no answer)" || { bad "migrate on macOS with an lsof that fails"; echo "$mig" | head -4; }
+  [ -d "$XW" ] && echo "$mig" | grep -qF "nolsof/team-w1 ($(cwd_why 2))" && echo "$mig" | grep -qF "removed 0 worktree(s)" && # portable-ok: a stand-in, or the raw form the layer reads on each platform
+    ok "migrate on macOS with an lsof that fails keeps the worktree: it cannot tell (lsof gave no answer)" || { bad "migrate on macOS with an lsof that fails"; echo "$mig" | head -4; } # portable-ok: a stand-in, or the raw form the layer reads on each platform
 fi
 kill $seatpid 2>/dev/null; wait $seatpid 2>/dev/null
 if [ "$FAB_OS" = linux ]; then
-  mig=$(PATH=$T/badlsof:$PATH $S -c $T/team.yaml migrate w1 2>&1)
-  [ ! -e "$XW" ] && echo "$mig" | grep -qE "moved  w1: removed .*/nolsof/team-w1;" &&
-    ok "migrate on Linux with no working lsof moves the same worktree once idle (/proc)" || { bad "migrate on Linux with no lsof, idle worktree"; echo "$mig" | head -4; }
+  mig=$(PATH=$T/badlsof:$PATH $S -c $T/team.yaml migrate w1 2>&1) # portable-ok: a stand-in, or the raw form the layer reads on each platform
+  [ ! -e "$XW" ] && echo "$mig" | grep -qE "moved  w1: removed .*/nolsof/team-w1;" && # portable-ok: a stand-in, or the raw form the layer reads on each platform
+    ok "migrate on Linux with no working lsof moves the same worktree once idle (/proc)" || { bad "migrate on Linux with no lsof, idle worktree"; echo "$mig" | head -4; } # portable-ok: a stand-in, or the raw form the layer reads on each platform
 else
-  skip "migrate on Linux with no working lsof moves the same worktree once idle (/proc)" "Linux only: macOS reads lsof"
+  skip "migrate on Linux with no working lsof moves the same worktree once idle (/proc)" "Linux only: macOS reads lsof" # portable-ok: a stand-in, or the raw form the layer reads on each platform
 fi
 git -C $T/repo worktree remove --force "$XW" 2>/dev/null
 # Linux: a process of this user's whose working folder cannot be read (not dumpable; here a readlink
@@ -165,7 +180,7 @@ UNR=(
   "migrate on Linux keeps a worktree when the parent chain of a process whose folder cannot be read cannot be read either: it may descend from the team's tmux server"
 )
 if [ "$FAB_OS" = linux ]; then
-  mkdir -p "$T/rlfail"; printf '#!/bin/sh\n[ "$2" = "/proc/$E2E_FAILPID/cwd" ] && exit 1\nexec %s "$@"\n' "$(command -v readlink)" > "$T/rlfail/readlink"; chmod +x "$T/rlfail/readlink"
+  mkdir -p "$T/rlfail"; printf '#!/bin/sh\n[ "$2" = "/proc/$E2E_FAILPID/cwd" ] && exit 1\nexec %s "$@"\n' "$(command -v readlink)" > "$T/rlfail/readlink"; chmod +x "$T/rlfail/readlink" # portable-ok: a stand-in, or the raw form the layer reads on each platform
   YW=$T/unread/team-w1; git -C $T/repo worktree add -q --detach "$YW" origin/main
   tmux new-session -d -s tt-unread -c "$YW" "exec sleep 600"; sleep 0.5
   upid=$(tmux display-message -p -t '=tt-unread:' '#{pane_pid}' 2>/dev/null)
@@ -193,7 +208,7 @@ if [ "$FAB_OS" = linux ]; then
   git -C $T/repo worktree remove --force "$YW" 2>/dev/null
   # A readlink that fails for every working folder leaves only u lines, a list that names no user of
   # any folder: it is no answer, so migrate keeps a busy worktree and up starts no seat.
-  mkdir -p "$T/rlall"; printf '#!/bin/sh\ncase "$2" in /proc/*/cwd) exit 1 ;; esac\nexec %s "$@"\n' "$(command -v readlink)" > "$T/rlall/readlink"; chmod +x "$T/rlall/readlink"
+  mkdir -p "$T/rlall"; printf '#!/bin/sh\ncase "$2" in /proc/*/cwd) exit 1 ;; esac\nexec %s "$@"\n' "$(command -v readlink)" > "$T/rlall/readlink"; chmod +x "$T/rlall/readlink" # portable-ok: a stand-in, or the raw form the layer reads on each platform
   git -C $T/repo worktree add -q --detach "$YW" origin/main
   (cd "$YW" && exec sleep 600) & seatpid=$!
   sleep 0.3
@@ -204,12 +219,12 @@ if [ "$FAB_OS" = linux ]; then
   # w2 is down here (stopped above) and its worktree is in place, so up asks about it.
   pre=0; [ -d "$VOL/$ROOT/team-w2" ] && ! tmux has-session -t '=tt-w2' 2>/dev/null && pre=1
   upo=$(PATH=$T/rlall:$PATH $S -c $T/team.yaml up --no-view w2 2>&1); rc=$?
-  [ $pre = 1 ] && [ $rc -ne 0 ] && echo "$upo" | grep -qF "the worktree of w2: 'readlink /proc/<pid>/cwd' gave no answer. No seat was started." && ! tmux has-session -t '=tt-w2' 2>/dev/null &&
+  [ $pre = 1 ] && [ $rc -ne 0 ] && echo "$upo" | grep -qF "the worktree of w2: 'readlink /proc/<pid>/cwd' gave no answer. No seat was started." && ! tmux has-session -t '=tt-w2' 2>/dev/null && # portable-ok: a stand-in, or the raw form the layer reads on each platform
     ok "${UNR[4]}" || { bad "${UNR[4]} (precondition $pre, rc=$rc)"; echo "$upo" | tail -4; }
   tmux has-session -t '=tt-w2' 2>/dev/null && $S -c $T/team.yaml down --yes w2 >/dev/null
   # A process in / whose folder cannot be read, and whose parent chain cannot be read either (a cat that
   # fails on /proc/<pid>/stat): it may descend from the team's tmux server, so migrate keeps the worktree.
-  mkdir -p "$T/catstat"; printf '#!/bin/sh\ncase "$1" in /proc/*/stat) exit 1 ;; esac\nexec %s "$@"\n' "$(command -v cat)" > "$T/catstat/cat"; chmod +x "$T/catstat/cat"
+  mkdir -p "$T/catstat"; printf '#!/bin/sh\ncase "$1" in /proc/*/stat) exit 1 ;; esac\nexec %s "$@"\n' "$(command -v cat)" > "$T/catstat/cat"; chmod +x "$T/catstat/cat" # portable-ok: a stand-in, or the raw form the layer reads on each platform
   # A session of its own keeps the run's tmux server up, so migrate has a server to ask.
   tmux new-session -d -s tt-unread -c / "exec sleep 600"
   (cd / && exec sleep 600) & opid=$!
@@ -223,6 +238,6 @@ if [ "$FAB_OS" = linux ]; then
   tmux kill-session -t '=tt-unread' 2>/dev/null
   git -C $T/repo worktree remove --force "$YW" 2>/dev/null
 else
-  for u in "${UNR[@]}"; do skip "$u" "Linux only: macOS reads every folder of this user's through lsof"; done
+  for u in "${UNR[@]}"; do skip "$u" "Linux only: macOS reads every folder of this user's through lsof"; done # portable-ok: a stand-in, or the raw form the layer reads on each platform
 fi
 e2e_end=worktrees # the last line: test/e2e.sh checks that the file ran to here

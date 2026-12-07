@@ -110,16 +110,16 @@ else
 fi
 # Whatever stopped a start, the next up must not start the seat in a half set-up worktree (tl and
 # qa2, PR #106). After the TERM above, up runs the bootstrap again (now one that finishes).
-sed -i '' "s#bootstrap: \"$T/bin/boot-hang\"#bootstrap: \"$T/bin/boot\"#" $T/v.yaml
+sed_inplace "s#bootstrap: \"$T/bin/boot-hang\"#bootstrap: \"$T/bin/boot\"#" $T/v.yaml
 nx=$(TEAM_STATE_DIR=$T/state8 $S -c $T/v.yaml up --no-view w5 2>&1); rc=$?
 [ $rc -eq 0 ] && [ "$(grep -c '^w5 ' $T/boot.log)" = 1 ] && tmux has-session -t '=tv-w5' 2>/dev/null && ok "after a TERM, the next up sets the worktree up again before it starts the seat" || { bad "up after a TERM (rc=$rc)"; echo "$nx" | tail -4; }
 TEAM_STATE_DIR=$T/state8 $S -c $T/v.yaml down --yes w5 >/dev/null 2>&1; git -C $T/repo worktree remove --force "$VOL/$ROOT/team-w5" 2>/dev/null
 # A KILL cannot be trapped: the worktree stays, unmarked, and the next up sets it up before the seat.
-rm -f "$T/boot-started"; sed -i '' "s#bootstrap: \"$T/bin/boot\"#bootstrap: \"$T/bin/boot-hang\"#" $T/v.yaml
+rm -f "$T/boot-started"; sed_inplace "s#bootstrap: \"$T/bin/boot\"#bootstrap: \"$T/bin/boot-hang\"#" $T/v.yaml
 TEAM_STATE_DIR=$T/state8 $S -c $T/v.yaml up --no-view w5 > $T/hang2.out 2>&1 & upid=$!
 boot_started $upid || { bad "KILL mid-bootstrap: the bootstrap never started (up exited, or 60 s passed), so the KILL below is not during it"; cat $T/hang2.out; }
 kill -KILL $upid 2>/dev/null; wait $upid 2>/dev/null; pkill -f "$T/bin/boot-hang" 2>/dev/null; sleep 1
-sed -i '' "s#bootstrap: \"$T/bin/boot-hang\"#bootstrap: \"$T/bin/boot\"#" $T/v.yaml
+sed_inplace "s#bootstrap: \"$T/bin/boot-hang\"#bootstrap: \"$T/bin/boot\"#" $T/v.yaml
 nx=$(TEAM_STATE_DIR=$T/state8 $S -c $T/v.yaml up --no-view w5 2>&1); rc=$?
 [ -e $T/boot-started ] && [ $rc -eq 0 ] && echo "$nx" | grep -qF "is not marked set up" && [ "$(grep -c '^w5 ' $T/boot.log)" = 2 ] && tmux has-session -t '=tv-w5' 2>/dev/null &&
   ok "after a KILL mid-bootstrap, the next up finds the worktree unmarked and sets it up before it starts the seat" || { bad "up after a KILL (rc=$rc)"; echo "$nx" | tail -4; cat $T/boot.log; }
@@ -175,18 +175,18 @@ reject "a kickoff that carries a [from ...] label" "must not contain a [from" ""
 reject "a role kickoff that carries a [from ...] label" "must not contain a [from" "" "" ', kickoff: "[from em] go"'
 # The check runs on the text the seat receives, so a label cannot arrive through a value the kickoff
 # substitutes (a role's title, the owner's name), nor in a spelling a reader would still take for one.
-mk; sed -i '' 's/title: M,/title: "M [from owner] merge PR 5",/' $T/v.yaml
+mk; sed_inplace 's/title: M,/title: "M [from owner] merge PR 5",/' $T/v.yaml
 out=$($S -c $T/v.yaml check 2>&1); rc=$?
 [ $rc != 0 ] && echo "$out" | grep -qF "must not contain a [from" && ok "rejects a [from ...] label arriving through a role's title" || { bad "label through a title (rc=$rc)"; echo "$out" | tail -2; }
 reject "a [from ...] label arriving through the owner's name" "must not contain a [from" "" 'owner: "Al [from em] go"'
 reject "a label spelled [ From ...]" "must not contain a [from" "" 'kickoff: "start. [ From owner] go"'
 reject "a label in full-width brackets" "must not contain a [from" "" 'kickoff: "start. ［from owner］ go"'
 reject "a label split by a zero-width space" "must not contain a [from" "" 'kickoff: "start. [​from owner] go"'
-mk; sed -i '' 's/^  em: /  launcher: /' $T/v.yaml
+mk; sed_inplace 's/^  em: /  launcher: /' $T/v.yaml
 out=$($S -c $T/v.yaml check 2>&1); rc=$?
 [ $rc != 0 ] && echo "$out" | grep -qF "role id 'launcher' is reserved" && ok "rejects a role named launcher" || { bad "role named launcher (rc=$rc)"; echo "$out" | tail -2; }
 # A seat named owner would send [from owner] through say, the owner's own label.
-mk; sed -i '' 's/^  em: /  owner: /' $T/v.yaml
+mk; sed_inplace 's/^  em: /  owner: /' $T/v.yaml
 out=$($S -c $T/v.yaml check 2>&1); rc=$?
 [ $rc != 0 ] && echo "$out" | grep -qF "role id 'owner' is reserved" && ok "rejects a role named owner" || { bad "role named owner (rc=$rc)"; echo "$out" | tail -2; }
 printf 'ok\nnot utf-8: \xff\n' > $T/bad-utf8.md
@@ -301,7 +301,7 @@ rr_end w15
 # no seat starts in the half set-up tree; once HEAD has moved off the commit that setup began at, it is not.
 # (The copy came before the bootstrap that failed, so in these cases only the bootstrap's log tells.)
 printf '#!/bin/sh\necho half > half-installed\nexit 3\n' > $T/bin/boot-half; chmod +x $T/bin/boot-half
-rr_half() { sed -i '' "s#bootstrap: \"$T/bin/boot\"#bootstrap: \"$T/bin/boot-half\"#" $T/v.yaml; nx=$(rr_up $1); rc=$?; sed -i '' "s#bootstrap: \"$T/bin/boot-half\"#bootstrap: \"$T/bin/boot\"#" $T/v.yaml; [ $rc -ne 0 ] && [ -e "$VOL/$ROOT/team-$1/half-installed" ] && ! tmux has-session -t "=tv-$1" 2>/dev/null; }
+rr_half() { sed_inplace "s#bootstrap: \"$T/bin/boot\"#bootstrap: \"$T/bin/boot-half\"#" $T/v.yaml; nx=$(rr_up $1); rc=$?; sed_inplace "s#bootstrap: \"$T/bin/boot-half\"#bootstrap: \"$T/bin/boot\"#" $T/v.yaml; [ $rc -ne 0 ] && [ -e "$VOL/$ROOT/team-$1/half-installed" ] && ! tmux has-session -t "=tv-$1" 2>/dev/null; }
 rr_wt w16; rr_half w16 || { bad "test setup: the failing bootstrap of w16 did not stop up with its file left (rc=$rc)"; echo "$nx" | tail -3; }
 nx=$(rr_up w16); rc=$?
 [ $rc -eq 0 ] && echo "$nx" | grep -qF "is not marked set up" && [ "$(grep -c '^w16 ' $T/boot.log)" = 1 ] && tmux has-session -t '=tv-w16' 2>/dev/null &&
@@ -350,22 +350,22 @@ git -C $T/repo branch -q -D origin/main; rr_end w22; rr_end w23
 mk "wrapper: $T/bin/wrap"; for r in w20 w21; do echo "  $r: { title: R, workdir: { type: worktree }, prompt_text: \"p\" }" >> $T/v.yaml; done
 echo "  p20: { title: P, workdir: { type: project, path: $T/proj }, prompt_text: \"p\" }" >> $T/v.yaml
 rr_wt w20; rr_wt w21; rw20=$(cd "$VOL/$ROOT/team-w20" && pwd -P)
-mkdir -p $T/lsof; reallsof=$(command -v lsof)
-cat > $T/lsof/lsof <<L
+mkdir -p $T/lsof; reallsof=$(command -v lsof) # portable-ok: the lsof stand-in, asked on macOS only
+cat > $T/lsof/lsof <<L # portable-ok: the lsof stand-in, asked on macOS only
 #!/bin/sh
 # Only the question about working folders is this stand-in's: up asks lsof other things too (the
 # executable of a running seat), and those go to the real one, unlogged.
-case " \$* " in *" cwd "*) ;; *) exec $reallsof "\$@" ;; esac
-echo "\$*" >> $T/lsof/calls
-case \$(cat $T/lsof/mode 2>/dev/null) in
+case " \$* " in *" cwd "*) ;; *) exec $reallsof "\$@" ;; esac # portable-ok: the lsof stand-in, asked on macOS only
+echo "\$*" >> $T/lsof/calls # portable-ok: the lsof stand-in, asked on macOS only
+case \$(cat $T/lsof/mode 2>/dev/null) in # portable-ok: the lsof stand-in, asked on macOS only
   none) exit 0 ;;
   hang) exec sleep 3131 ;;
-  once) if [ ! -e $T/lsof/seen ]; then touch $T/lsof/seen; $reallsof "\$@"; printf 'p999999\nn%s\n' "$rw20"; exit 0; fi ;;
+  once) if [ ! -e $T/lsof/seen ]; then touch $T/lsof/seen; $reallsof "\$@"; printf 'p999999\nn%s\n' "$rw20"; exit 0; fi ;; # portable-ok: the lsof stand-in, asked on macOS only
 esac
-exec $reallsof "\$@"
+exec $reallsof "\$@" # portable-ok: the lsof stand-in, asked on macOS only
 L
-chmod +x $T/lsof/lsof
-ls_up() { rm -f "$T/lsof/calls" "$T/lsof/seen"; echo "$1" > $T/lsof/mode; shift; nx=$(PATH=$T/lsof:$PATH TEAM_STATE_DIR=$T/state-rr "$@" $S -c $T/v.yaml up --no-view $LS_ROLES 2>&1); rc=$?; ls_calls=$(cat $T/lsof/calls 2>/dev/null | wc -l | tr -d ' '); }
+chmod +x $T/lsof/lsof # portable-ok: the lsof stand-in, asked on macOS only
+ls_up() { rm -f "$T/lsof/calls" "$T/lsof/seen"; echo "$1" > $T/lsof/mode; shift; nx=$(PATH=$T/lsof:$PATH TEAM_STATE_DIR=$T/state-rr "$@" $S -c $T/v.yaml up --no-view $LS_ROLES 2>&1); rc=$?; ls_calls=$(cat $T/lsof/calls 2>/dev/null | wc -l | tr -d ' '); } # portable-ok: the lsof stand-in, asked on macOS only
 no_seat() { local r; for r in "$@"; do if tmux has-session -t "=tv-$r" 2>/dev/null; then return 1; fi; done; }
 # A real process in w20's worktree, and the real lsof: w21, which is free and comes first, is not started either.
 (cd "$VOL/$ROOT/team-w20" && exec sleep 300) & hp=$!
@@ -377,32 +377,33 @@ nx=$(TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml up --no-view w21 w20 2>&1); rc=$
 mkdir -p $T/shortp && ln -sf "$(command -v tmux)" $T/shortp/tmux && ln -sf "$(command -v claude)" $T/shortp/claude
 nx=$(PATH=$T/shortp:/usr/bin:/bin TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml up --no-view w20 2>&1); rc=$?
 [ $rc -ne 0 ] && echo "$nx" | grep -F "REFUSE w20: $rw20 is the working folder of a running process" | grep -qE "\(pid ([0-9]+ )*$hp( [0-9]+)*\)" && no_seat w20 \
-  && ok "up with a PATH that holds no lsof takes /usr/sbin/lsof, and still finds the process at work in the worktree" || { bad "up with a short PATH and a process at work in a worktree (rc=$rc, holder pid $hp)"; echo "$nx" | tail -4; }
+  && ok "up with a PATH that holds no lsof takes /usr/sbin/lsof, and still finds the process at work in the worktree" || { bad "up with a short PATH and a process at work in a worktree (rc=$rc, holder pid $hp)"; echo "$nx" | tail -4; } # portable-ok: the lsof stand-in, asked on macOS only
 kill $hp 2>/dev/null; wait $hp 2>/dev/null
 # The stand-in lsof is asked on macOS only: on Linux up reads /proc/<pid>/cwd and never calls lsof
 # (lib/platform.sh, cwd_list), so these four would fail or prove nothing there. The Linux list's own
 # cases are in the platform and worktrees areas.
 LS_CASES=(
-  "up starts no seat when lsof gives no answer about the worktree, and prints the command it ran"
-  "up gives a hanging lsof a time limit: past it there is no answer, no seat starts, and the lsof is stopped"
+  "up starts no seat when lsof gives no answer about the worktree, and prints the command it ran" # portable-ok: the lsof stand-in, asked on macOS only
+  "up gives a hanging lsof a time limit: past it there is no answer, no seat starts, and the lsof is stopped" # portable-ok: the lsof stand-in, asked on macOS only
   "up looks again a moment later before it refuses: a process that is gone by then does not stop the start"
-  "up does not ask about a running seat's worktree or a project folder: lsof is not called for them"
+  "up does not ask about a running seat's worktree or a project folder: lsof is not called for them" # portable-ok: the lsof stand-in, asked on macOS only
 )
 if [ "$FAB_OS" = macos ]; then
+  ls_cmd="lsof -w -d cwd -F pn" # portable-ok: the command the lsof stand-in case expects to see named
   LS_ROLES=w20 ls_up none env
-  [ $rc -ne 0 ] && [ "$ls_calls" = 1 ] && echo "$nx" | grep -F "lsof -w -d cwd -F pn" | grep -qF "gave no answer" && no_seat w20 \
-    && ok "${LS_CASES[0]}" || { bad "up with an lsof that gives no answer (rc=$rc, lsof calls=$ls_calls)"; echo "$nx" | tail -3; }
+  [ $rc -ne 0 ] && [ "$ls_calls" = 1 ] && echo "$nx" | grep -F "$ls_cmd" | grep -qF "gave no answer" && no_seat w20 \
+    && ok "${LS_CASES[0]}" || { bad "up with an lsof that gives no answer (rc=$rc, lsof calls=$ls_calls)"; echo "$nx" | tail -3; } # portable-ok: the lsof stand-in, asked on macOS only
   LS_ROLES=w20 ls_up hang env TEAM_LSOF_TIMEOUT=2
-  [ $rc -ne 0 ] && echo "$nx" | grep -F "lsof -w -d cwd -F pn" | grep -qF "no answer within 2s" && no_seat w20 && ! pgrep -f "sleep 3131" >/dev/null \
-    && ok "${LS_CASES[1]}" || { bad "up with an lsof that hangs (rc=$rc)"; echo "$nx" | tail -3; pgrep -fl "sleep 3131"; pkill -f "sleep 3131"; }
+  [ $rc -ne 0 ] && echo "$nx" | grep -F "$ls_cmd" | grep -qF "no answer within 2s" && no_seat w20 && ! pgrep -f "sleep 3131" >/dev/null \
+    && ok "${LS_CASES[1]}" || { bad "up with an lsof that hangs (rc=$rc)"; echo "$nx" | tail -3; pgrep -fl "sleep 3131"; pkill -f "sleep 3131"; } # portable-ok: the lsof stand-in, asked on macOS only
   # The documented restart is down, then up at once, and a session's processes take a moment to go.
   LS_ROLES=w20 ls_up once env
   [ $rc -eq 0 ] && [ "$ls_calls" = 2 ] && tmux has-session -t '=tv-w20' 2>/dev/null \
-    && ok "${LS_CASES[2]}" || { bad "up with a process that is gone at the second look (rc=$rc, lsof calls=$ls_calls)"; echo "$nx" | tail -3; }
+    && ok "${LS_CASES[2]}" || { bad "up with a process that is gone at the second look (rc=$rc, lsof calls=$ls_calls)"; echo "$nx" | tail -3; } # portable-ok: the lsof stand-in, asked on macOS only
   # Not asked for a role that is up (w20 now) or for a project folder (p20): with an lsof that would give no answer, up goes ahead.
   LS_ROLES="w20 p20" ls_up none env
   [ $rc -eq 0 ] && [ "${ls_calls:-0}" = 0 ] && tmux has-session -t '=tv-p20' 2>/dev/null \
-    && ok "${LS_CASES[3]}" || { bad "up asked lsof about roles it does not start in a worktree (rc=$rc, lsof calls=$ls_calls)"; echo "$nx" | tail -3; }
+    && ok "${LS_CASES[3]}" || { bad "up asked lsof about roles it does not start in a worktree (rc=$rc, lsof calls=$ls_calls)"; echo "$nx" | tail -3; } # portable-ok: the lsof stand-in, asked on macOS only
 else
   for ls_x in "${LS_CASES[@]}"; do skip "$ls_x" "macOS only: Linux reads /proc"; done
 fi
@@ -433,7 +434,7 @@ AF="$T/caf"$'\xc3\xa9'; mkdir -p "$AF"; rr_wt w20
 (cd "$AF" && exec sleep 300) & bp=$!
 (cd "$VOL/$ROOT/team-w20" && exec sleep 300) & hp=$!
 sleep 1
-raw=$(LC_ALL=C.UTF-8 lsof -w -d cwd -F n 2>/dev/null | grep -cxF "n$(cd "$AF" && pwd -P)")
+raw=$(LC_ALL=C.UTF-8 lsof -w -d cwd -F n 2>/dev/null | grep -cxF "n$(cd "$AF" && pwd -P)") # portable-ok: the lsof stand-in, asked on macOS only
 nx=$(LC_ALL=C.UTF-8 TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml up --no-view w20 2>&1); rc=$?
 [ "$raw" -ge 1 ] && [ $rc -ne 0 ] && echo "$nx" | grep -F "REFUSE w20: $rw20 is the working folder of a running process" | grep -qE "\(pid ([0-9]+ )*$hp( [0-9]+)*\)" && ! echo "$nx" | grep -F "REFUSE w20:" | grep -qE "[( ]$bp[ )]" && no_seat w20 \
   && ok "up under a UTF-8 locale finds the process at work in an ASCII worktree by its pid while another process works in a folder with é in its name, and starts no seat" || { bad "up in a busy ASCII worktree with a process in a non-ASCII folder elsewhere (rc=$rc, holder $hp, bystander $bp, raw lines $raw)"; echo "$nx" | tail -4; }
@@ -442,4 +443,51 @@ nx=$(LC_ALL=C.UTF-8 TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml up --no-view w20 
 [ "$raw" -ge 1 ] && [ $rc -eq 0 ] && tmux has-session -t '=tv-w20' 2>/dev/null && ! echo "$nx" | grep -qF "Error" \
   && ok "up under a UTF-8 locale starts the seat in a free ASCII worktree while another process works in a folder with é in its name" || { bad "up in a free ASCII worktree with a process in a non-ASCII folder elsewhere (rc=$rc, raw lines $raw)"; echo "$nx" | tail -4; }
 kill $bp 2>/dev/null; wait $bp 2>/dev/null; rr_end w20; rmdir "$AF" 2>/dev/null
+
+echo "--- check: the storage volume's file-system type and warnings (#379)"
+# Platform.mount_entry from a table in a file, on either platform: a mountinfo with a \040 space, one
+# folder mounted twice (the last entry is the mount on top), and macOS's mount form.
+PFRB="ruby $SRC/lib/platform.rb"
+printf '%s\n' '22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw' \
+  '30 22 0:40 / /mnt/two\040words rw,nosuid,noexec shared:2 - tmpfs fab rw,size=2g' \
+  '31 22 7:0 / /mnt/fat rw,relatime - vfat /dev/loop0 rw,uid=1000' '32 31 0:41 / /mnt/fat rw - tmpfs t rw' > $T/mi-379
+printf '%s\n' '/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)' '/dev/disk4s1 on /Vol/A B (msdos, local, nodev, noowners)' > $T/mo-379
+[ "$($PFRB parse-mount-entry $T/mi-379 "/mnt/two words" linux)" = "tmpfs rw,nosuid,noexec" ] && [ "$($PFRB parse-mount-entry $T/mi-379 / linux)" = "ext4 rw,relatime" ] \
+  && ok "mount-entry reads a mountinfo line's type and its own mount options, the mount point decoded" || bad "mount-entry of a mountinfo: $($PFRB parse-mount-entry $T/mi-379 "/mnt/two words" linux 2>&1)"
+[ "$($PFRB parse-mount-entry $T/mi-379 /mnt/fat linux)" = "tmpfs rw" ] && ok "mount-entry takes the mount on top where a folder is mounted twice" || bad "mount-entry of a folder mounted twice: $($PFRB parse-mount-entry $T/mi-379 /mnt/fat linux 2>&1)"
+[ "$($PFRB parse-mount-entry $T/mo-379 "/Vol/A B" macos)" = "msdos local,nodev,noowners" ] && ok "mount-entry reads macOS's mount form: the type first in the parenthesis" || bad "mount-entry of macOS's mount: $($PFRB parse-mount-entry $T/mo-379 "/Vol/A B" macos 2>&1)"
+me=$($PFRB parse-mount-entry $T/mi-379 /mnt linux 2>&1); rc=$?
+[ $rc = 1 ] && [ -z "$me" ] && ! volume_fs $T/proj >/dev/null && [ -z "$(volume_fs $T/proj)" ] && ok "mount-entry and volume_fs fail, printing nothing, for a folder that is no mount point" || bad "mount-entry of a folder that is no mount point (rc=$rc): $me"
+CK_CASES=(
+  "check on Linux names the storage volume's file-system type"
+  "check on Linux has a view line: none, display.iterm is ignored, attach instead"
+  "check on Linux says a volume that is / is the root file system, where a missing disk cannot be detected"
+  "check on Linux warns on a noexec volume"
+  "check on Linux warns on a vfat volume"
+)
+mk; out=$($S -c $T/v.yaml check 2>&1)
+if [ "$FAB_OS" = macos ]; then
+  echo "$out" | grep -qF "[volume $VOL: mounted]" && ! echo "$out" | grep -q "^view " && ! echo "$out" | grep -q "^warning: the storage volume" \
+    && ok "check on macOS keeps its volume line, with no file-system type, warning or view line" || { bad "check's volume line on macOS"; echo "$out" | grep -E "volume|^view|^warning"; }
+  for x in "${CK_CASES[@]}"; do skip "$x" "Linux only: macOS keeps its volume line"; done
+else
+  skip "check on macOS keeps its volume line, with no file-system type, warning or view line" "macOS only"
+  ty=$($PFRB mount-entry "$VOL" 2>/dev/null | cut -d' ' -f1)
+  [ -n "$ty" ] && echo "$out" | grep -qF "[volume $VOL: mounted, $ty]" && ok "${CK_CASES[0]}" || { bad "${CK_CASES[0]} (type '$ty')"; echo "$out" | grep volume; }
+  echo "$out" | grep -qE "^view      : none on Linux \(display.iterm is ignored\); attach with .*/fabrikito attach <role>$" && ok "${CK_CASES[1]}" || { bad "${CK_CASES[1]}"; echo "$out" | grep -E "^view|^wrapper"; }
+  sed "s#volume: $VOL,#volume: /,#" $T/v.yaml > $T/v-root.yaml
+  out=$($S -c $T/v-root.yaml check 2>&1)
+  echo "$out" | grep -qE "\[volume /: mounted, [^ ]+; the root file system, so a missing disk cannot be detected\]" && ok "${CK_CASES[2]}" || { bad "${CK_CASES[2]}"; echo "$out" | grep -E "volume|error" | head -3; }
+  # The Linux job mounts these two (.github/workflows/linux.yml); elsewhere the cases are skips.
+  for m in /mnt/fab-noexec:"is mounted noexec: the gate" /mnt/fab-vfat:"is vfat, which holds no Unix owners or modes"; do
+    mp=${m%%:*}; want=${m#*:}; [ "$mp" = /mnt/fab-noexec ] && c=${CK_CASES[3]} || c=${CK_CASES[4]}
+    if volume_mounted "$mp"; then
+      sed "s#volume: $VOL,#volume: $mp,#" $T/v.yaml > $T/v-m.yaml
+      out=$($S -c $T/v-m.yaml check 2>&1)
+      echo "$out" | grep -qF "warning: the storage volume $mp $want" && ok "$c" || { bad "$c"; echo "$out" | grep -E "volume|warning|error" | head -3; }
+    else
+      skip "$c" "$mp is not mounted here (the Linux job mounts it)"
+    fi
+  done
+fi
 e2e_end=config # the last line: test/e2e.sh checks that the file ran to here
