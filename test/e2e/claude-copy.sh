@@ -90,6 +90,12 @@ fc=$(PATH=$T/mvn:$PATH TEAM_STATE_DIR=$T/statef TEAM_VIEW=0 $S -c $T/tc.yaml up 
   && [ -z "$(ls -A $T/statef/bin/$cv | grep partial)" ] \
   && ok "an up that loses the race to make the copy uses the other up's copy, even when mv -n exits 1 (GNU 9.4)" || { bad "the lost race for the copy (rc=$rc)"; echo "$fc" | tail -3; ls -la $T/statef/bin/$cv; }
 TEAM_STATE_DIR=$T/statef $S -c $T/tc.yaml down --yes x >/dev/null 2>&1
+# An mv -n that fails and moves nothing: up stops, and says why, in mv's own words (tl on #387).
+mkdir -p $T/mvx; printf '#!/bin/bash\n# stand-in: mv -n that fails, moving nothing\nif [ "$1" = -n ]; then echo "mv: no space left on device (stand-in)" >&2; exit 1; fi\nexec /bin/mv "$@"\n' > $T/mvx/mv; chmod +x $T/mvx/mv
+fc=$(PATH=$T/mvx:$PATH TEAM_STATE_DIR=$T/statemx TEAM_VIEW=0 $S -c $T/tc.yaml up --no-view 2>&1); rc=$?
+[ $rc != 0 ] && ! tmux has-session -t '=tc-x' 2>/dev/null && echo "$fc" | grep -F "could not copy claude to" | grep -qF "mv: no space left on device (stand-in)" && [ ! -e $T/statemx/bin/$cv/claude ] && [ -z "$(ls -A $T/statemx/bin/$cv 2>/dev/null | grep -v '^\.how$')" ] \
+  && ok "an mv -n that fails stops up with mv's own reason, and leaves no partial copy" || { bad "a failing mv -n (rc=$rc)"; echo "$fc" | tail -3; ls -la $T/statemx/bin/$cv 2>&1; }
+TEAM_STATE_DIR=$T/statemx $S -c $T/tc.yaml down --yes x >/dev/null 2>&1
 echo "--- up, say and the stop hook make the state the same under umask 0002 as under 0022 (#377)"
 # Ubuntu logs a user in with umask 0002, macOS with 0022. Whatever up, say and the stop hook make in the
 # state folder has a mode set by them, not by the umask: the same tree under both, path for path. The say

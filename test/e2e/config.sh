@@ -232,6 +232,11 @@ echo "$flat" | grep -qF 'Hard rules 2 and 8 apply to every listed repository' &&
   && echo "$flat" | grep -qF 'never commit to or push to anything else' && echo "$flat" | grep -qF 'Have an issue in the repository you change before you change it there' \
   && echo "$flat" | grep -qF "Push a branch, never the repository's default branch" && echo "$flat" | grep -qF 'Never merge.' && echo "$flat" | grep -qF 'Clone it under your own `$TMPDIR`' \
   && ok "docs_repos: the writer prompt restates rules 2 and 8 for each listed repository, never merges, and clones under TMPDIR" || bad "docs_repos: the writer prompt lacks the restated rules 2 and 8"
+# A push of the base written git -C <clone> push is asked (#346), and so is a commit whose -m message names one:
+# the writer commits in a clone with -F <file>, and the prompt says which clones the ask covers.
+echo "$flat" | grep -qF 'git -C <clone> commit -F <file>' && echo "$flat" | grep -qF "only when that repository's default branch has the same name as this project's base" \
+  && echo "$flat" | grep -qF "The real control is a ruleset on that repository's default branch" \
+  && ok "docs_repos: the writer prompt commits in a clone with -F <file>, says when the push ask covers it and that a ruleset is the real control" || bad "docs_repos: the writer prompt lacks commit -F, what the push ask covers or the ruleset"
 REPO_EXTRA='docs_repos: [acme/a]' dwmk; $S -c $T/v.yaml check 2>&1 | grep -qxF "docs repos : acme/a" && ok "docs_repos: check lists them" || bad "docs_repos: check does not list them"
 REPO_EXTRA='docs_repos: [acme/a, acme/b]' mk; $S -c $T/v.yaml check 2>&1 | grep -qxF "docs repos : acme/a, acme/b" && ok "docs_repos: check lists two joined by a comma" || bad "docs_repos: check does not list two"
 mk; $S -c $T/v.yaml check 2>&1 | grep -q "^docs repos" && bad "docs_repos: check prints a line without the key" || ok "docs_repos: check prints no line without the key"
@@ -379,20 +384,33 @@ nx=$(PATH=$T/shortp:/usr/bin:/bin TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml up 
 [ $rc -ne 0 ] && echo "$nx" | grep -F "REFUSE w20: $rw20 is the working folder of a running process" | grep -qE "\(pid ([0-9]+ )*$hp( [0-9]+)*\)" && no_seat w20 \
   && ok "up with a PATH that holds no lsof takes /usr/sbin/lsof, and still finds the process at work in the worktree" || { bad "up with a short PATH and a process at work in a worktree (rc=$rc, holder pid $hp)"; echo "$nx" | tail -4; }
 kill $hp 2>/dev/null; wait $hp 2>/dev/null
-LS_ROLES=w20 ls_up none env
-[ $rc -ne 0 ] && [ "$ls_calls" = 1 ] && echo "$nx" | grep -F "lsof -w -d cwd -F pn" | grep -qF "gave no answer" && no_seat w20 \
-  && ok "up starts no seat when lsof gives no answer about the worktree, and prints the command it ran" || { bad "up with an lsof that gives no answer (rc=$rc, lsof calls=$ls_calls)"; echo "$nx" | tail -3; }
-LS_ROLES=w20 ls_up hang env TEAM_LSOF_TIMEOUT=2
-[ $rc -ne 0 ] && echo "$nx" | grep -F "lsof -w -d cwd -F pn" | grep -qF "no answer within 2s" && no_seat w20 && ! pgrep -f "sleep 3131" >/dev/null \
-  && ok "up gives a hanging lsof a time limit: past it there is no answer, no seat starts, and the lsof is stopped" || { bad "up with an lsof that hangs (rc=$rc)"; echo "$nx" | tail -3; pgrep -fl "sleep 3131"; pkill -f "sleep 3131"; }
-# The documented restart is down, then up at once, and a session's processes take a moment to go.
-LS_ROLES=w20 ls_up once env
-[ $rc -eq 0 ] && [ "$ls_calls" = 2 ] && tmux has-session -t '=tv-w20' 2>/dev/null \
-  && ok "up looks again a moment later before it refuses: a process that is gone by then does not stop the start" || { bad "up with a process that is gone at the second look (rc=$rc, lsof calls=$ls_calls)"; echo "$nx" | tail -3; }
-# Not asked for a role that is up (w20 now) or for a project folder (p20): with an lsof that would give no answer, up goes ahead.
-LS_ROLES="w20 p20" ls_up none env
-[ $rc -eq 0 ] && [ "${ls_calls:-0}" = 0 ] && tmux has-session -t '=tv-p20' 2>/dev/null \
-  && ok "up does not ask about a running seat's worktree or a project folder: lsof is not called for them" || { bad "up asked lsof about roles it does not start in a worktree (rc=$rc, lsof calls=$ls_calls)"; echo "$nx" | tail -3; }
+# The stand-in lsof is asked on macOS only: on Linux up reads /proc/<pid>/cwd and never calls lsof
+# (lib/platform.sh, cwd_list), so these four would fail or prove nothing there. The Linux list's own
+# cases are in the platform and worktrees areas.
+LS_CASES=(
+  "up starts no seat when lsof gives no answer about the worktree, and prints the command it ran"
+  "up gives a hanging lsof a time limit: past it there is no answer, no seat starts, and the lsof is stopped"
+  "up looks again a moment later before it refuses: a process that is gone by then does not stop the start"
+  "up does not ask about a running seat's worktree or a project folder: lsof is not called for them"
+)
+if [ "$FAB_OS" = macos ]; then
+  LS_ROLES=w20 ls_up none env
+  [ $rc -ne 0 ] && [ "$ls_calls" = 1 ] && echo "$nx" | grep -F "lsof -w -d cwd -F pn" | grep -qF "gave no answer" && no_seat w20 \
+    && ok "${LS_CASES[0]}" || { bad "up with an lsof that gives no answer (rc=$rc, lsof calls=$ls_calls)"; echo "$nx" | tail -3; }
+  LS_ROLES=w20 ls_up hang env TEAM_LSOF_TIMEOUT=2
+  [ $rc -ne 0 ] && echo "$nx" | grep -F "lsof -w -d cwd -F pn" | grep -qF "no answer within 2s" && no_seat w20 && ! pgrep -f "sleep 3131" >/dev/null \
+    && ok "${LS_CASES[1]}" || { bad "up with an lsof that hangs (rc=$rc)"; echo "$nx" | tail -3; pgrep -fl "sleep 3131"; pkill -f "sleep 3131"; }
+  # The documented restart is down, then up at once, and a session's processes take a moment to go.
+  LS_ROLES=w20 ls_up once env
+  [ $rc -eq 0 ] && [ "$ls_calls" = 2 ] && tmux has-session -t '=tv-w20' 2>/dev/null \
+    && ok "${LS_CASES[2]}" || { bad "up with a process that is gone at the second look (rc=$rc, lsof calls=$ls_calls)"; echo "$nx" | tail -3; }
+  # Not asked for a role that is up (w20 now) or for a project folder (p20): with an lsof that would give no answer, up goes ahead.
+  LS_ROLES="w20 p20" ls_up none env
+  [ $rc -eq 0 ] && [ "${ls_calls:-0}" = 0 ] && tmux has-session -t '=tv-p20' 2>/dev/null \
+    && ok "${LS_CASES[3]}" || { bad "up asked lsof about roles it does not start in a worktree (rc=$rc, lsof calls=$ls_calls)"; echo "$nx" | tail -3; }
+else
+  for ls_x in "${LS_CASES[@]}"; do skip "$ls_x" "macOS only: Linux reads /proc"; done
+fi
 TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml down --yes w20 w21 p20 >/dev/null 2>&1
 git -C $T/repo worktree remove --force "$VOL/$ROOT/team-w20" 2>/dev/null; git -C $T/repo worktree remove --force "$VOL/$ROOT/team-w21" 2>/dev/null
 # A worktree path with non-ASCII characters in it. lsof prints a character it takes as printable in its

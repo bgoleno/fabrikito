@@ -142,6 +142,13 @@ txsay n1 "HARDLINK text"
 [ $rc -ne 0 ] && echo "$out" | grep -qF "input box" && cmp -s $T/rl-sent $T/rl-sent.want \
   && ok "a hard link at say-refusals.log is not appended to, and the refusal goes out as before" || { bad "say-refusals.log through a hard link (rc=$rc)"; echo "$out"; cat $T/rl-sent; }
 rm -f "$RL"; mv "$RL.keep" "$RL"
+# A link count say cannot read while the message log is there is taken as a second name (sec on #387):
+# a stat that fails, first on PATH. say writes no line, and says why.
+mkdir -p $T/nostat2; printf '#!/bin/sh\nexit 1\n' > $T/nostat2/stat; chmod +x $T/nostat2/stat
+n0=$(wc -l < $T/state/messages.log)
+out=$(PATH=$T/nostat2:$PATH TEAM_ROLE=em $S -c $T/tx.yaml say n1 "NOSTAT text" 2>&1); rc=$?; sleep 0.5
+[ $rc -ne 0 ] && [ "$(wc -l < $T/state/messages.log)" = "$n0" ] && ! grep -qF "NOSTAT text" $T/state/messages.log && echo "$out" | grep -qF "a symlink, a FIFO or a hard link" \
+  && ok "say with a link count it cannot read for messages.log writes no line there and says why" || { bad "say with an unreadable link count (rc=$rc)"; echo "$out"; }
 # With no shasum, the repeat refusal still works: the layer hashes with sha256sum on Linux (#377).
 if [ "$FAB_OS" = linux ]; then
   mkdir -p $T/noshasum; printf '#!/bin/sh

@@ -11,7 +11,7 @@ Roles without the switch never run it. The example gives it to the engineers and
 ## How it behaves
 
 - Only uncommitted work is gated at a stop: a clean tree, including committed but unpushed work, ends
-  the turn normally. Committed work is gated again when the reviewer runs the gate on the PR. A
+  the turn normally. Committed work is gated again when the author runs the whole gate on the PR's head. A
   `git status` that fails (a corrupt index, say) counts as uncommitted work: the gate runs, and a
   send-back says status failed. The hook's git calls do not run a repository's fsmonitor program;
   clean filters stay on, because status needs them for a correct answer ([#104](../../../issues/104)).
@@ -22,8 +22,11 @@ Roles without the switch never run it. The example gives it to the engineers and
   (a Makefile, test scripts), at the stop and outside Claude Code's permission rules: no prompt, no
   deny or ask rule, no auto-mode classifier. A seat that changes those files decides whether its gate
   passes and what runs at its next stop, so for a seat that is not in bypass mode, permission to edit
-  its tree becomes commands that run unprompted at the stop. The reviewer's own run of the gate on the
-  PR stays the real check.
+  its tree becomes commands that run unprompted at the stop. The real check is on the pull request:
+  the review, where a check removed or narrowed is blocking unless an issue asks for it, and the whole
+  gate the engineering manager runs on exactly what lands before every merge it makes through
+  `fabrikito:merge-train`. The author runs the whole
+  gate at each head and reviewers cite that run ([A pull request in review](workflow.md#a-pull-request-in-review)).
 - A seat also stops on purpose: to wait for an answer or a review, or with a test red before the fix.
   After `repo.gate_max_blocks` (default 3) failed gates in a row in one turn, the next stop in that turn
   goes through without running the gate again, with a note that the gate is still failing. Every
