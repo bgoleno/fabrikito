@@ -111,12 +111,23 @@ pa_asked 'git push origin HEAD:main' 'git push *:main'
 # A known false match (docs/safety.md): a commit in a -C clone whose message names a push to main, with more
 # text after, is asked too; the writer prompt commits there with -F <file>.
 pa_asked 'git -C /tmp/docs.x commit -m "docs: say how to push to main and why"' 'git -C * push * main *'
+# The same for any git -C command with push and then main later in it (tl on #413), written instead as docs/safety.md says.
+pa_asked 'git -C /tmp/docs.x stash push -m "wip before merging main into it"' 'git -C * push * main *'
+pa_asked 'git -C /tmp/docs.x log --grep push origin/main' 'git -C * push */main'
 # Not asked: another branch, a branch whose name only ends in main, and the commands a writer runs in a clone.
 # A bare git -C <dir> push names no branch, and is not caught (docs/safety.md).
 for c in 'git -C /tmp/docs.x push origin issue-12-docs:issue-12-docs' 'git -C /tmp/docs.x push origin maintenance' 'git -C /tmp/docs.x push origin domain' \
-  'git -C /tmp/docs.x remote -v' 'git -C /tmp/docs.x commit -F /tmp/docs.x.msg' 'git -C /tmp/docs.x push'; do
+  'git -C /tmp/docs.x remote -v' 'git -C /tmp/docs.x commit -F /tmp/docs.x.msg' 'git -C /tmp/docs.x push' \
+  'git -C /tmp/docs.x stash push -m "wip"' "git -C /tmp/docs.x log --grep '[p]ush' origin/main" 'git -C /tmp/docs.x log origin/main --grep push'; do
   [ -z "$(pa "$c")" ] && ok "no push ask: $c" || { bad "push ask on: $c"; pa "$c"; }
 done
+# The example team file's em asks on a force push written with git -C too (sec on #413); a plain -C push is not asked.
+exfp() { TEAM_STATE_DIR=$T/exfp ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml matching_rules em "$1"; }
+mkdir -p $T/exfp
+[ "$(exfp 'git -C /tmp/d push --force origin x')" = 'ask Bash(git -C * push --force*)' ] && [ "$(exfp 'git -C /tmp/d push -f origin x')" = 'ask Bash(git -C * push -f*)' ] \
+  && [ "$(exfp 'git -C /tmp/d push origin x --force-with-lease')" = 'ask Bash(git -C * push * --force*)' ] && [ "$(exfp 'git -C /tmp/d push origin +x')" = 'ask Bash(git -C * push * +*)' ] \
+  && [ -z "$(exfp 'git -C /tmp/d push origin x')" ] && [ "$(exfp 'git push --force origin x')" = 'ask Bash(git push --force*)' ] \
+  && ok "the example team file's em asks on a force push written git -C <dir> push, and not on a plain one" || { bad "example em force-push asks with git -C"; exfp 'git -C /tmp/d push --force origin x'; }
 sect em | grep -F "added: " | grep -qF ", ask on 16 push-to-main patterns" && ok "check: the added line counts the 16 push-to-main asks" || { bad "check: push-to-main ask count"; sect em | grep -F "added: "; }
 echo "--- generated settings: a deny on a typed tmux kill-server or kill-session (#308), its short forms and pkill and killall tmux (#358)"
 # Either command, typed by a seat, can end other seats, or every team on the machine. Every seat gets

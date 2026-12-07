@@ -1180,8 +1180,10 @@ class TeamConfig
   # there does not last to the next command. A rule matches text, not a repository, so these cover a
   # docs repository only when its default branch has the base's name; the team file names a docs
   # repository as owner/name alone, and a team adds its own ask for one whose branch is named otherwise.
-  # The `*` between -C and push also matches a commit whose -m message names a push to the base, with
-  # more text after it: the writer prompt commits in a clone with -F <file>.
+  # The `*` between -C and push matches any text, so any git -C command with the word push later in it
+  # and then the base's name (after a space, :, + or /) is asked too: a commit whose -m message names a
+  # push to main, `stash push -m "...main..."`, `log --grep push origin/main`, `grep -n push origin/main`.
+  # docs/safety.md says how to write them instead; the writer prompt commits in a clone with -F <file>.
   # Not caught: a bare `git push` while on the branch, a bare `git -C <dir> push`, git options before
   # -C, a push from a script, or the GitHub API.
   def base_push_rules

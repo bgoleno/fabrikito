@@ -235,7 +235,8 @@ echo "$flat" | grep -qF 'Hard rules 2 and 8 apply to every listed repository' &&
 # A push of the base written git -C <clone> push is asked (#346), and so is a commit whose -m message names one:
 # the writer commits in a clone with -F <file>, and the prompt says which clones the ask covers.
 echo "$flat" | grep -qF 'git -C <clone> commit -F <file>' && echo "$flat" | grep -qF "only when that repository's default branch has the same name as this project's base" \
-  && ok "docs_repos: the writer prompt commits in a clone with -F <file> and says when the push ask covers it" || bad "docs_repos: the writer prompt lacks commit -F or what the push ask covers"
+  && echo "$flat" | grep -qF "The real control is a ruleset on that repository's default branch" \
+  && ok "docs_repos: the writer prompt commits in a clone with -F <file>, says when the push ask covers it and that a ruleset is the real control" || bad "docs_repos: the writer prompt lacks commit -F, what the push ask covers or the ruleset"
 REPO_EXTRA='docs_repos: [acme/a]' dwmk; $S -c $T/v.yaml check 2>&1 | grep -qxF "docs repos : acme/a" && ok "docs_repos: check lists them" || bad "docs_repos: check does not list them"
 REPO_EXTRA='docs_repos: [acme/a, acme/b]' mk; $S -c $T/v.yaml check 2>&1 | grep -qxF "docs repos : acme/a, acme/b" && ok "docs_repos: check lists two joined by a comma" || bad "docs_repos: check does not list two"
 mk; $S -c $T/v.yaml check 2>&1 | grep -q "^docs repos" && bad "docs_repos: check prints a line without the key" || ok "docs_repos: check prints no line without the key"

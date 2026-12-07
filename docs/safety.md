@@ -36,13 +36,18 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   branch is named otherwise, `trunk` say, add the same ask to the team file's `permissions`:
   `ask: ["Bash(git -C * push * trunk)", "Bash(git -C * push * trunk *)"]`, and the same with `:`, `+`
   and `/` in place of the space before `trunk`, for a refspec, a forced push or a full ref name. The
-  `*` between `-C` and `push` also matches a commit in such a clone whose `-m` message names a push to
-  the base with more text after it, which is then asked too: the writer prompt commits there with
-  `-F <file>`. A bare `git -C <dir> push` while on the base branch is not caught (see "What the rules
-  cannot do" below). The real control is the same as for the base: a ruleset on that repository's
-  default branch that requires a PR. The
-  merge denies and asks name no
-  repository, so they cover a `gh pr merge` in a docs repository clone as they do anywhere;
+  `*` between `-C` and `push` matches any text, so any `git -C` command with the word `push` later in
+  it and then the base's name (after a space, `:`, `+` or `/`) is asked too, and stops at a prompt.
+  For example `git -C <dir> commit -m "docs: say how to push to main and why"`,
+  `git -C <dir> stash push -m "wip before merging main into it"`,
+  `git -C <dir> log --grep push origin/main` and `git -C <dir> grep -n push origin/main`. Keep the two apart: commit with `-F <file>`, as the
+  writer prompt does; give a stash a message without the base's name, or none; and write a search
+  pattern so that the text ` push ` does not appear in the command (`'[p]ush'`), or put the ref
+  before the pattern (`git -C <dir> log origin/main --grep push`). A bare `git -C <dir> push` while
+  on the base branch is not caught (see "What the rules cannot do" below). The real control is the
+  same as for the base: a ruleset on that repository's default branch that requires a PR. The merge
+  denies and asks name no repository, so they cover a `gh pr merge` in a docs repository clone as
+  they do anywhere;
 - a `Bash` deny on a typed `tmux kill-server` or `tmux kill-session` ([#308](../../../issues/308)), and
   on a typed `pkill tmux` or `killall tmux` ([#358](../../../issues/358)), for every seat: each can end
   other seats, or every team on the machine, since teams share a tmux server. It is a deny and not an
@@ -176,8 +181,10 @@ What the rules cannot do:
 
 - A Bash rule matches the command text. The same program under another path (`/usr/bin/gh`), inside
   `sh -c`, in a script, or reached another way is not matched: for example a bare `git push` or a bare
-  `git -C <dir> push` while on the base branch, a push with a git option before `-C` (`git -c k=v -C
-  <dir> push`), or `gh api` with a PATCH or DELETE on `git/refs/heads/<base>`. The text is matched as
+  `git -C <dir> push` while on the base branch, `git push --all` or `--mirror` (plain or with `-C`),
+  which push a local base that is ahead, a push with a git option before `-C` (`git -c k=v -C <dir>
+  push`) or written with `--git-dir` (`git --git-dir=<clone>/.git push origin <base>`), or `gh api`
+  with a PATCH or DELETE on `git/refs/heads/<base>`. The text is matched as
   written, quotes included, so a word a rule names is not matched when it is quoted: a quoted tmux
   subcommand (`tmux 'kill-server'`), a quoted `pkill` pattern (`pkill "tmux"`), or a quoted branch
   name in a push (`git push origin "main"` where the base is `main`). The first two were measured on
