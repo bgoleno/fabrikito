@@ -43,13 +43,19 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   default branch that requires a PR. The
   merge denies and asks name no
   repository, so they cover a `gh pr merge` in a docs repository clone as they do anywhere;
-- a `Bash` deny on a typed `tmux kill-server` or `tmux kill-session` ([#308](../../../issues/308)), for
-  every seat: either one can end other seats, or every team on the machine, since teams share a tmux
-  server. It is a deny and not an ask, because an ask parks a seat at a prompt until someone answers,
-  and a deny answers at once in every mode. The 24 patterns are the command alone, with arguments
-  after it (`-t`), with options before it (`-S`, `-L`), and each of those behind `env`. Every pattern
-  starts at the command word, so a `grep` for these words, or a commit message that names them,
-  matches no rule. What a seat uses instead: `test/live-env.sh down <dir>` stops a test server (see
+- a `Bash` deny on a typed `tmux kill-server` or `tmux kill-session` ([#308](../../../issues/308)), and
+  on a typed `pkill tmux` or `killall tmux` ([#358](../../../issues/358)), for every seat: each can end
+  other seats, or every team on the machine, since teams share a tmux server. It is a deny and not an
+  ask, because an ask parks a seat at a prompt until someone answers, and a deny answers at once in
+  every mode. Each tmux command is listed with every short form tmux takes for it (`kill-ser` to
+  `kill-serve`, `kill-ses` to `kill-sessio`; tmux refuses `kill-s` and `kill-se` as ambiguous). The 108
+  tmux patterns are each of those 9 spellings alone, with arguments after it (`-t`), with options
+  before it (`-S`, `-L`), and each of those behind `env`. The 8 others are `pkill` and `killall` with
+  `tmux` among their patterns or names, with options or others before it, after it, or both; `tmux`
+  is a whole word, so `pkill -f tmuxinator` is not caught. Every pattern starts at the command word,
+  so a `grep` for these words, or a commit message that names them, matches no rule unless it is
+  typed behind `env` (see the false matches under "What the rules cannot do"). What a seat uses
+  instead: `test/live-env.sh down <dir>` stops a test server (see
   [Live tests](testing.md#live-tests)), and `test/live-env.sh run <dir> tmux ...` reaches one;
   `fabrikito down` stops a team; anything on a running team goes to the EM. Those, and the e2e test,
   make their tmux calls from scripts, which a Bash rule does not see, so they work as before. A team
@@ -188,17 +194,29 @@ What the rules cannot do:
   writes, so they do not stop the same command run through another shell or a script (`sh -c 'cp …'`,
   which qa checked gets through), or a program that writes the file itself, such as a Python or Node
   script.
-- The deny on `tmux kill-server` and `tmux kill-session` catches the typed command and nothing else.
-  It does not catch a script that runs one (a stray `kill-server` in a test script is what stopped
-  every seat of two teams on 2026-11-10), `sh -c`, tmux under another path, tmux's own short forms
-  (`tmux kill-ser`), other commands that end a session (`kill-window`, `kill-pane`,
-  `respawn-pane -k`), or a signal to the tmux process itself (`pkill tmux`, `killall tmux`,
-  `kill $(pgrep tmux)`), which ends the same server. It is a guard against the accident of typing
-  one. The boundary is elsewhere: a tmux server per team ([#305](../../../issues/305)), and tests
-  whose tmux calls can reach only their own server ([#306](../../../issues/306),
-  [#307](../../../issues/307)). It also has false matches: any typed tmux command with one of the
-  two words as an argument of its own after the command, such as a `send-keys` of that text, is
-  denied too.
+- The deny on ending a tmux server or session is a guard against the accident of typing a command
+  that does it, not a boundary. The boundary is elsewhere: a tmux server per team
+  ([#305](../../../issues/305)), and tests whose tmux calls can reach only their own server
+  ([#306](../../../issues/306), [#307](../../../issues/307)).
+  - Covered, when typed: `tmux kill-server` and `tmux kill-session` with every short form tmux takes
+    for them, with options before and arguments after, alone or behind `env`; and `pkill tmux` and
+    `killall tmux`, with options or other patterns or names before or after `tmux`.
+  - Not covered: a script that runs one of those (a stray `kill-server` in a test script is what
+    stopped every seat of two teams on 2026-11-10), `sh -c`, tmux under another path, `pkill` or
+    `killall` behind `env`, through `sudo` or by a full path, `pkill` or `killall` with a pattern other
+    than the word `tmux` that still names the server (`pkill` reads a regular expression:
+    `pkill tmu`, `pkill -f bin/tmux`; `killall -m tmu`), `pkill` or `killall` behind `command` or
+    `exec`, other commands that end a session or a window (`kill-window`, `kill-pane`,
+    `respawn-pane -k`, `respawn-window -k`, `unlink-window -k`), and a `kill` with the server's pid (`kill $(pgrep tmux)`), which ends the same
+    server.
+  - False matches: any typed tmux command with one of the covered words, short forms included, as an
+    argument of its own after the command, such as a `send-keys` of that text, is denied too; and on
+    macOS, `killall -d tmux` and `killall -s tmux`, which only print what they would do. Behind `env`,
+    any command with `tmux` and then a covered word is denied, because the patterns
+    `env * tmux <word> *` and `env * tmux * <word> *` have a wildcard before `tmux`:
+    `env -u TMUX test/live-env.sh run <dir> tmux kill-session -t <name>` and
+    `env LANG=C grep -rn tmux kill-ses docs` are both denied. Type them without `env`:
+    `test/live-env.sh run` unsets `TMUX` for its command itself, and neither matches a rule then.
 - A subagent a seat starts with worktree isolation did not come under the `.claude/settings.json` in
   its worktree: it behaved as its parent session did (one check on Claude Code 2.1.316,
   [#53](../../../issues/53): a headless `claude -p` session in bypass mode in a throwaway repository,

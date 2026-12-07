@@ -25,7 +25,12 @@ exists, a team on a pinned release has none of it, and 0.3.0 is the latest relea
    `run-exclusive` takes the old lock too, and makes its folder again if it is gone. Delete it once no
    checkout from before 0.4.0 is in use and you run a release that no longer has the fallback.
 
-Nothing else needs a step. The third old variable, `FACTORY_RUN_EXCLUSIVE_HELD`, is set by
+3. **Remove an `ask` or an `allow` on `pkill tmux`, `killall tmux` or a short form of a tmux kill
+   command.** Every seat is now denied those ([Safety](safety.md), [#358](../../../issues/358)), so a
+   team file with an `ask` or an `allow` on one of the same patterns is refused at load time, as one
+   on `tmux kill-server` already was. The error names the rule.
+
+Nothing else needs a step. The third old variable of step 1, `FACTORY_RUN_EXCLUSIVE_HELD`, is set by
 `run-exclusive` for the command it runs, as the new `FABRIKITO_RUN_EXCLUSIVE_HELD` is, not by you.
 
 ## Changed
@@ -42,6 +47,13 @@ Nothing else needs a step. The third old variable, `FACTORY_RUN_EXCLUSIVE_HELD`,
 - `/fabrikito:ping` replies `fabrikito plugin loaded`.
 - The messages of the team-file check say "this fabrikito checkout", and the comments of the example
   team file say "fabrikito".
+
+**More ways to end a tmux server are denied** ([#358](../../../issues/358))
+
+- Beside `tmux kill-server` and `tmux kill-session`, every seat is denied their short forms
+  (`tmux kill-ser`, `tmux kill-ses` and the spellings between) and a typed `pkill tmux` or
+  `killall tmux`. `check` names them on each seat's line: 108 tmux patterns and 8 for `pkill` and
+  `killall`. What is still not covered is in [Safety](safety.md), "What the rules cannot do".
 
 **A push of the base written `git -C <dir> push` is asked too** ([#346](../../../issues/346))
 
