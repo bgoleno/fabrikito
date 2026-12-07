@@ -445,6 +445,16 @@ lo_fix=$(echo "$out" | sed -n 's/.*(\(chmod go-w .*\)), or move it aside.*/\1/p'
 [ -n "$lo_fix" ] && sh -c "$lo_fix" 2>/dev/null; lo_m_sp=$(fs_mode "$lo_sp"); rx_lo sp "$lo_sp/lock"
 [ $lo_rc_sp = 1 ] && [ "$lo_runs_sp" = 0 ] && [ "$lo_m_sp" = 750 ] && [ $rc = 0 ] && [ "$runs" = 1 ] \
   && ok "run-exclusive: the fix printed for a refused folder whose name has a space works when pasted, and the next run starts" || { bad "run-exclusive: the printed fix for a folder with a space (rc1=$lo_rc_sp runs1=$lo_runs_sp fix=[$lo_fix] mode=$lo_m_sp rc=$rc runs=$runs)"; echo "$out" | tail -2; }
+# A folder whose name is not UTF-8 is refused with the message too, never a stack trace (the rule above
+# utf8() in the library). Linux filesystems take such a name; APFS refuses it, and there the case is a skip.
+lo_u8="$lo/u8-$(printf '\377')"
+if mkdir -m 770 "$lo_u8" 2>/dev/null; then
+  rx_lo u8 "$lo_u8/lock"
+  [ $rc = 1 ] && [ "$runs" = 0 ] && echo "$out" | grep -aqF "can be written by its group or by others (mode 770), and the lock is never taken in it" && ! echo "$out" | grep -aqE 'Error|\.rb:[0-9]+:in ' \
+    && ok "run-exclusive: a refused lock folder whose name is not UTF-8 gets the message, not a stack trace, and no run starts" || { bad "run-exclusive: a refused lock folder whose name is not UTF-8 (rc=$rc runs=$runs)"; echo "$out" | tail -3; }
+else
+  skip "run-exclusive: a refused lock folder whose name is not UTF-8 gets the message, not a stack trace, and no run starts" "this filesystem refuses a name that is not UTF-8"
+fi
 # Another user's folder: one that exists everywhere and that the system owns. Where the user running the
 # e2e owns it (a run as root), there is no such folder to use, and the case is a counted skip.
 if [ "$(ruby -e 'print File.stat("/usr").uid == Process.uid')" = false ]; then
