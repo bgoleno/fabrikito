@@ -30,7 +30,7 @@ exists, a team on a pinned release has none of it, and 0.3.0 is the latest relea
    team file with an `ask` or an `allow` on one of the same patterns is refused at load time, as one
    on `tmux kill-server` already was. The error names the rule.
 
-Nothing else needs a step. The third old variable, `FACTORY_RUN_EXCLUSIVE_HELD`, is set by
+Nothing else needs a step. The third old variable of step 1, `FACTORY_RUN_EXCLUSIVE_HELD`, is set by
 `run-exclusive` for the command it runs, as the new `FABRIKITO_RUN_EXCLUSIVE_HELD` is, not by you.
 
 ## Changed
@@ -52,5 +52,5 @@ Nothing else needs a step. The third old variable, `FACTORY_RUN_EXCLUSIVE_HELD`,
 
 - Beside `tmux kill-server` and `tmux kill-session`, every seat is denied their short forms
   (`tmux kill-ser`, `tmux kill-ses` and the spellings between) and a typed `pkill tmux` or
-  `killall tmux`. `check` names them on each seat's line: 108 tmux patterns and 6 for `pkill` and
+  `killall tmux`. `check` names them on each seat's line: 108 tmux patterns and 8 for `pkill` and
   `killall`. What is still not covered is in [Safety](safety.md), "What the rules cannot do".

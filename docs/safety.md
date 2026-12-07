@@ -42,10 +42,12 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   every mode. Each tmux command is listed with every short form tmux takes for it (`kill-ser` to
   `kill-serve`, `kill-ses` to `kill-sessio`; tmux refuses `kill-s` and `kill-se` as ambiguous). The 108
   tmux patterns are each of those 9 spellings alone, with arguments after it (`-t`), with options
-  before it (`-S`, `-L`), and each of those behind `env`. The 6 others are `pkill` with `tmux` as its
-  pattern, after options or not, and `killall` with `tmux` among its names; `tmux` is a whole word, so
-  `pkill -f tmuxinator` is not caught. Every pattern starts at the command word, so a `grep` for these
-  words, or a commit message that names them, matches no rule. What a seat uses instead: `test/live-env.sh down <dir>` stops a test server (see
+  before it (`-S`, `-L`), and each of those behind `env`. The 8 others are `pkill` and `killall` with
+  `tmux` among their patterns or names, with options or others before it, after it, or both; `tmux`
+  is a whole word, so `pkill -f tmuxinator` is not caught. Every pattern starts at the command word,
+  so a `grep` for these words, or a commit message that names them, matches no rule unless it is
+  typed behind `env` (see the false matches under "What the rules cannot do"). What a seat uses
+  instead: `test/live-env.sh down <dir>` stops a test server (see
   [Live tests](testing.md#live-tests)), and `test/live-env.sh run <dir> tmux ...` reaches one;
   `fabrikito down` stops a team; anything on a running team goes to the EM. Those, and the e2e test,
   make their tmux calls from scripts, which a Bash rule does not see, so they work as before. A team
@@ -183,15 +185,24 @@ What the rules cannot do:
   ([#305](../../../issues/305)), and tests whose tmux calls can reach only their own server
   ([#306](../../../issues/306), [#307](../../../issues/307)).
   - Covered, when typed: `tmux kill-server` and `tmux kill-session` with every short form tmux takes
-    for them, with options before and arguments after, alone or behind `env`; `pkill tmux`, with
-    options before `tmux`; and `killall tmux`, with other options or names before or after it.
+    for them, with options before and arguments after, alone or behind `env`; and `pkill tmux` and
+    `killall tmux`, with options or other patterns or names before or after `tmux`.
   - Not covered: a script that runs one of those (a stray `kill-server` in a test script is what
     stopped every seat of two teams on 2026-11-10), `sh -c`, tmux under another path, `pkill` or
-    `killall` behind `env`, other commands that end a session (`kill-window`, `kill-pane`,
-    `respawn-pane -k`), and a `kill` with the server's pid (`kill $(pgrep tmux)`), which ends the same
+    `killall` behind `env`, through `sudo` or by a full path, `pkill` or `killall` with a pattern other
+    than the word `tmux` that still names the server (`pkill` reads a regular expression:
+    `pkill tmu`, `pkill -f bin/tmux`; `killall -m tmu`), `pkill` or `killall` behind `command` or
+    `exec`, other commands that end a session or a window (`kill-window`, `kill-pane`,
+    `respawn-pane -k`, `respawn-window -k`, `unlink-window -k`), and a `kill` with the server's pid (`kill $(pgrep tmux)`), which ends the same
     server.
   - False matches: any typed tmux command with one of the covered words, short forms included, as an
-    argument of its own after the command, such as a `send-keys` of that text, is denied too.
+    argument of its own after the command, such as a `send-keys` of that text, is denied too; and on
+    macOS, `killall -d tmux` and `killall -s tmux`, which only print what they would do. Behind `env`,
+    any command with `tmux` and then a covered word is denied, because the patterns
+    `env * tmux <word> *` and `env * tmux * <word> *` have a wildcard before `tmux`:
+    `env -u TMUX test/live-env.sh run <dir> tmux kill-session -t <name>` and
+    `env LANG=C grep -rn tmux kill-ses docs` are both denied. Type them without `env`:
+    `test/live-env.sh run` unsets `TMUX` for its command itself, and neither matches a rule then.
 - A subagent a seat starts with worktree isolation did not come under the `.claude/settings.json` in
   its worktree: it behaved as its parent session did (one check on Claude Code 2.1.316,
   [#53](../../../issues/53): a headless `claude -p` session in bypass mode in a throwaway repository,

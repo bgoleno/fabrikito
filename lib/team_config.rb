@@ -1212,10 +1212,14 @@ class TeamConfig
 
   # A signal to the tmux process ends the same server (#358). Each pattern starts at the command word
   # and takes tmux as a whole word, so `pkill node`, `pkill -f tmuxinator` and a grep for the words
-  # match none. pkill takes one pattern, last; killall takes names, so tmux may have others after it.
+  # match none. Both take more than one pattern or name (pkill's synopsis ends `pattern ...`), and
+  # procps' pkill takes options after the pattern too, so tmux may have options or others before it,
+  # after it, or both: `pkill tmux node` and `pkill tmux -f` end the server as `pkill tmux` does.
   # No env forms: these are guards against the accident of typing one, as for tmux's own commands.
-  TMUX_SIGNAL_RULES = ['Bash(pkill tmux)', 'Bash(pkill * tmux)', 'Bash(killall tmux)', 'Bash(killall tmux *)',
-                       'Bash(killall * tmux)', 'Bash(killall * tmux *)'].freeze
+  # Not caught: a pattern other than the word tmux (pkill reads a regular expression, so `pkill tmu`
+  # or `pkill -f bin/tmux` ends the server too), and pkill or killall through sudo or a full path.
+  TMUX_SIGNAL_RULES = ['Bash(pkill tmux)', 'Bash(pkill tmux *)', 'Bash(pkill * tmux)', 'Bash(pkill * tmux *)',
+                       'Bash(killall tmux)', 'Bash(killall tmux *)', 'Bash(killall * tmux)', 'Bash(killall * tmux *)'].freeze
 
   def tmux_kill_rules
     tmux_kill_command_rules + TMUX_SIGNAL_RULES

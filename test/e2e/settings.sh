@@ -112,15 +112,17 @@ tk_old=$(for p in 'tmux' 'env tmux' 'env * tmux'; do for k in kill-server kill-s
 tk_lost=""; for r in em w1; do d=$(rules $T/state/settings/$r.json deny); while IFS= read -r x; do printf '%s\n' "$d" | grep -qxF "$x" || tk_lost="$tk_lost $r:$x"; done <<< "$tk_old"; done
 [ -z "$tk_lost" ] && [ "$(echo "$tk_old" | wc -l | tr -d ' ')" = 24 ] && ok "each of the 24 tmux kill patterns of #308 is still in every seat's deny" || bad "a #308 tmux kill pattern is gone:$tk_lost"
 # A signal to the tmux process ends the same server (#358): pkill and killall with tmux as a whole word,
-# at the command word, with no env forms.
+# at the command word, with no env forms. Both take other patterns or names, and options, after tmux too.
 pk_want='Bash(pkill tmux)
+Bash(pkill tmux *)
 Bash(pkill * tmux)
+Bash(pkill * tmux *)
 Bash(killall tmux)
 Bash(killall tmux *)
 Bash(killall * tmux)
 Bash(killall * tmux *)'
 pk_miss=""; for r in em w1; do [ "$(rules $T/state/settings/$r.json deny | grep -E '^Bash\((pkill|killall) ')" = "$pk_want" ] || pk_miss="$pk_miss $r"; done
-[ -z "$pk_miss" ] && ok "deny on pkill and killall tmux in every seat's settings: the 6 patterns" || { bad "pkill or killall tmux deny missing or different for:$pk_miss"; rules $T/state/settings/em.json deny | grep -E '^Bash\((pkill|killall) '; }
+[ -z "$pk_miss" ] && ok "deny on pkill and killall tmux in every seat's settings: the 8 patterns" || { bad "pkill or killall tmux deny missing or different for:$pk_miss"; rules $T/state/settings/em.json deny | grep -E '^Bash\((pkill|killall) '; }
 tk_soft=""; for r in em w1; do for l in ask allow; do rules $T/state/settings/$r.json $l | grep -qE 'kill-se[rs]|^Bash\((pkill|killall) ' && tk_soft="$tk_soft $r.$l"; done; done
 [ -z "$tk_soft" ] && ok "no seat has an ask or an allow on tmux kill-server or kill-session, or on pkill or killall" || bad "tmux kill rule in a weaker list:$tk_soft"
 # What the patterns catch, through matching_rules (the launcher's reading of a rule, as the
@@ -148,13 +150,19 @@ for k in kill-serve kill-serv kill-ser kill-sessio kill-sessi kill-sess kill-ses
   tk_caught "env -u TMUX tmux -S /tmp/x/sock $k -t a" "env * tmux * $k *"
 done
 tk_caught 'env tmux kill-ses -t a' 'env tmux kill-ses *'
-tk_caught 'pkill tmux' 'pkill tmux'
+tk_caught 'pkill tmux' 'pkill tmux' 'pkill tmux *'
+tk_caught 'pkill tmux node' 'pkill tmux *'
+tk_caught 'pkill tmux -f' 'pkill tmux *'
+tk_caught 'pkill -9 tmux node' 'pkill * tmux *'
 tk_caught 'pkill -f tmux' 'pkill * tmux'
 tk_caught 'pkill -9 -x tmux' 'pkill * tmux'
 tk_caught 'killall tmux' 'killall tmux' 'killall tmux *'
 tk_caught 'killall tmux -v' 'killall tmux *'
 tk_caught 'killall -9 tmux' 'killall * tmux'
 tk_caught 'killall -s KILL tmux -v' 'killall * tmux *'
+# A known false match (docs/safety.md): behind env, a command that only names tmux and a covered word is
+# denied too, as live-env's run with tmux kill-session after it is. Without env it is not (below).
+tk_caught 'env -u TMUX test/live-env.sh run /tmp/sf-live.abc tmux kill-session -t =lt-em' 'env * tmux kill-session *'
 # A deny with a wildcard before the command word would also stop a seat from reading or writing about
 # these commands, and from the ways it is told to use instead (tl on #308). tmux is a whole word to
 # pkill and killall: another program whose name starts with it is not caught (#358). tmux refuses
@@ -173,7 +181,7 @@ reject "a team ask on a tmux kill pattern, which the launcher's deny makes usele
 reject "a role allow on a tmux kill pattern, which the launcher's deny makes useless" 'permission rule "Bash(tmux * kill-session *)" in roles.em allow has no effect: fabrikito deny has the same rule' "" "" ', permissions: { allow: ["Bash(tmux * kill-session *)"] }'
 reject "a team ask on pkill tmux, which the launcher's deny makes useless" 'permission rule "Bash(pkill tmux)" in team ask has no effect: fabrikito deny has the same rule' "" "$(rule ask '"Bash(pkill tmux)"')"
 accept "a team deny on a tmux kill pattern the launcher adds too" "" "$(rule deny '"Bash(tmux kill-session *)"')"
-tk_chk=""; for r in em w1 w2; do sect $r | grep -F "added: " | grep -qF ", deny on 108 tmux kill-server and kill-session patterns, short forms included, and 6 pkill and killall tmux patterns" || tk_chk="$tk_chk $r"; done
+tk_chk=""; for r in em w1 w2; do sect $r | grep -F "added: " | grep -qF ", deny on 108 tmux kill-server and kill-session patterns, short forms included, and 8 pkill and killall tmux patterns" || tk_chk="$tk_chk $r"; done
 [ -z "$tk_chk" ] && ok "check: every seat's added line names the tmux kill deny, and pkill and killall" || { bad "check: no tmux kill deny in the added line of:$tk_chk"; sect em | grep -F "added: "; }
 # Claude Code's auto-updater reinstalls its package under running seats, and macOS then loses
 # track of the seat's process (#50): every seat starts with it off, in the launch script and in its
