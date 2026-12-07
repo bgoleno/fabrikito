@@ -27,9 +27,11 @@ if [ "$FAB_OS" = macos ]; then hh="it ships with macOS"; else hh="install it: su
 [ $rc = 1 ] && [ "$hb" = "error: ruby not found (it parses the team file; $hh)" ] \
   && ok "with no ruby on PATH, fabrikito exits 1 and says how to get it here ($hh)" || { bad "no ruby (rc=$rc)"; echo "$hb"; }
 nt=$(hostpath tmux)
+hs0=$(tmux list-sessions -F "#S" 2>/dev/null | LC_ALL=C sort)
 hb=$(env PATH="$nt" "$BASH" $S -c $T/team.yaml up --no-view em 2>&1); rc=$?
+hs1=$(tmux list-sessions -F "#S" 2>/dev/null | LC_ALL=C sort)
 if [ "$FAB_OS" = macos ]; then hh=""; else hh="; install it: sudo apt install tmux"; fi
-[ $rc = 1 ] && echo "$hb" | grep -qxF "error: tmux not found$hh" && ! tmux has-session -t '=tt-em' 2>/dev/null \
+[ $rc = 1 ] && echo "$hb" | grep -qxF "error: tmux not found$hh" && [ "$hs0" = "$hs1" ] \
   && ok "with no tmux on PATH, up stops and says how to get it here, starting nothing" || { bad "no tmux for up (rc=$rc)"; echo "$hb" | tail -3; }
 # The locale: on Linux, check warns when its character set is not UTF-8 (say reads the box-drawing
 # characters of Claude Code's input box). macOS is unchanged: no warning whatever the locale.
@@ -48,9 +50,9 @@ fi
 echo "--- the portability lint (#380)"
 lo=$($SRC/test/lint-portable.sh 2>&1); rc=$?
 [ $rc = 0 ] && ok "test/lint-portable.sh passes on this tree" || { bad "test/lint-portable.sh on this tree (rc=$rc)"; echo "$lo" | head -10; }
-# A copy of the tree's linted files, to add a line to.
-mkdir -p $T/lint
-cp -R $SRC/fabrikito $SRC/lib $SRC/test $T/lint/
+# A tree of fabrikito and lib/ only, to add lines to: what test/ holds is checked by the case above.
+mkdir -p $T/lint/test/e2e
+cp -R $SRC/fabrikito $SRC/lib $T/lint/
 la='n=$(stat -f %z "$0")' # portable-ok: the case's own added line
 echo "$la" >> $T/lint/fabrikito
 ln=$(wc -l < $T/lint/fabrikito | tr -d ' ')
