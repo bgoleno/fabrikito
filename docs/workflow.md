@@ -2,7 +2,7 @@
 
 Two rules every seat follows, and what the launcher does to support them: every change starts as an
 issue, and every seat keeps a progress note. Then how a security point found in a review is held on a
-pull request until `sec` clears it, and three rules for a pull request in review.
+pull request until `sec` clears it, and four rules for a pull request in review.
 
 ## Issues first
 
@@ -139,8 +139,8 @@ Where each part lives:
 
 ## A pull request in review
 
-Three rules keep a head that a reviewer has judged from changing under the review. They are prompt and
-skill text: nothing in the launcher enforces them.
+Four rules keep a head that a reviewer has judged from changing under the review, and keep one whole
+test run per head. They are prompt and skill text: nothing in the launcher enforces them.
 
 - **No push to a judged head without notice.** Once a reviewer has posted READY or PASS at a pull
   request's head, QA or `sec` says it is checking that head, or the engineering manager says it is
@@ -156,6 +156,22 @@ skill text: nothing in the launcher enforces them.
   [`fabrikito:review-pr`](../plugin/skills/review-pr/SKILL.md) and
   [`fabrikito:verify-behavior`](../plugin/skills/verify-behavior/SKILL.md), each under "A follow-up about
   a head you already" judged or checked. A comment in neither form still stops the merge.
+- **One whole test run per head, by the author** (the owner's decision,
+  [#394](../../../issues/394)). The author runs the whole gate at each head and posts its result as a
+  pull request comment that starts with the author's role id and names the head
+  ([`fabrikito:ready-for-review`](../plugin/skills/ready-for-review/SKILL.md) step 7). The tech lead and
+  `sec` run the gate's quick checks themselves (in this repository, `bash -n` and `ruby -c`) and cite
+  the author's run in their verdict (`e2e: author's run at <sha>, <result line>`); they run the whole
+  test suite only when the review finds a reason, and say why
+  ([`fabrikito:review-pr`](../plugin/skills/review-pr/SKILL.md) step 6). A pull request that only adds or
+  changes test cases is not such a reason; one that changes what defines the gate, or removes or narrows
+  a check, is. A result posted for another head does not count. QA runs the red and green of the new cases and its live checks, not the whole suite
+  again ([`fabrikito:verify-behavior`](../plugin/skills/verify-behavior/SKILL.md) step 7). Before every
+  merge it makes through [`fabrikito:merge-train`](../plugin/skills/merge-train/SKILL.md), the
+  engineering manager runs the whole gate on exactly what lands, the pull request merged onto the base
+  and the pull requests merged before it (step 6), so that run, not a reviewer's, is the last whole
+  run before such a merge. A pull request the owner merges by hand has only the author's run behind it. A failure that shows only sometimes gets fewer runs
+  to show in.
 - **A closing keyword only before an issue the pull request completes:** see
   [Issues first](#issues-first).
 
