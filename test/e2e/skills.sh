@@ -169,6 +169,8 @@ sk_has "$mt" 'starts with the exact words `em merge gate`, whatever your role id
 gd=$(sk_flat $SRC/docs/gate.md)
 sk_has "$gd" 'one whole run per stacked batch' && sk_has "$gd" 'Base citation for new work: main <merge commit>, <pass>/<fail>/<skip>' && sk_has "$gd" 'A lower merge of the stack has no whole run of its own.' \
   && ok "docs/gate.md: one whole run per stacked batch, and the base citation line of the merge gate comment" || bad "docs/gate.md does not describe the stacked gate and its comment"
+sk_has "$(sk_flat $SRC/docs/workflow.md)" 'and the whole test suite once, on the top of the stack, before any of them merges' && ! sk_has "$(sk_flat $SRC/docs/workflow.md)" 'engineering manager runs the whole gate on exactly what lands, the pull request merged onto the base' \
+  && ok "docs/workflow.md: the merge gate is one whole run per stacked batch, not one per merge" || bad "docs/workflow.md still says the whole gate runs before every merge"
 sk_has "$(sk_flat $SRC/plugin/skills/assign/SKILL.md)" "always when it touches a file on \`fabrikito:merge-train\`'s list of security-sensitive changes" \
   && ok "assign: a change to a file on merge-train's security-sensitive list gets the security reviewer at assignment" || bad "assign: the Reviewers line does not point at merge-train's list"
 
