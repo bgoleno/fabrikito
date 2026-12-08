@@ -4,9 +4,12 @@
 # platform behaviour, and a lint (#380) can hold every other file to that.
 #
 # The contract that makes a helper safe: it prints only on success, and fails with nothing on standard
-# output (and nothing on standard error) otherwise. A tool that answers with other text and exits 0, as
-# GNU `stat -f` does with a file system's details, is a failure here, so a caller is never handed text
-# it did not expect. The caller keeps its own decision about what a failure means.
+# output (and nothing on standard error) otherwise. A tool that fails is a failure here even when it
+# printed text: GNU `stat`, given the macOS form `stat -f %l <file>`, reads `%l` as a second file name,
+# prints the file system's details and exits 1. So is a tool that answers with other text and exits 0,
+# as GNU `stat -f <file>` does with the same details. Any answer the helper does not expect is a
+# failure, so a caller is never handed text it did not expect. The caller keeps its own decision about
+# what a failure means.
 #
 # FAB_OS is macos or linux, from `uname -s`. lib/platform.rb reads the same name (Etc.uname), so bash
 # and Ruby agree. There is no variable or key to force a platform: a forced one would pick commands the

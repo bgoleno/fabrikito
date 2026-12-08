@@ -174,12 +174,15 @@ test run per head. They are prompt and skill text: nothing in the launcher enfor
   its own, `Gate change: no` or `Gate change: yes: <which part>`; reviewers and QA judge from the diff,
   and a `no` that the diff contradicts is blocking. A result posted for another head does not count.
   QA runs the red and green of the new cases and its live checks, not the whole suite
-  again ([`fabrikito:verify-behavior`](../plugin/skills/verify-behavior/SKILL.md) step 7). Before every
-  merge it makes through [`fabrikito:merge-train`](../plugin/skills/merge-train/SKILL.md), the
-  engineering manager runs the whole gate on exactly what lands, the pull request merged onto the base
-  and the pull requests merged before it (step 6), so that run, not a reviewer's, is the last whole
-  run before such a merge. A pull request the owner merges by hand has only the author's run behind it. A failure that shows only sometimes gets fewer runs
-  to show in.
+  again ([`fabrikito:verify-behavior`](../plugin/skills/verify-behavior/SKILL.md) step 7). Before the
+  merges it makes through [`fabrikito:merge-train`](../plugin/skills/merge-train/SKILL.md), the
+  engineering manager gates exactly what lands: the pull requests stacked on the base in order, each
+  with the gate's quick checks, and the whole test suite once, on the top of the stack, before any of
+  them merges (steps 3 and 6; one whole run per stacked batch, the owner's pace ruling,
+  [#453](../../../issues/453)). That run, not a reviewer's, is the last whole run before such a merge.
+  A lower merge of the stack has no whole run of its own, and the merge gate comment says so (step 10,
+  [Before a merge](gate.md#before-a-merge)). A pull request the owner merges by hand has only the
+  author's run behind it. A failure that shows only sometimes gets fewer runs to show in.
 - **A closing keyword only before an issue the pull request completes:** see
   [Issues first](#issues-first).
 

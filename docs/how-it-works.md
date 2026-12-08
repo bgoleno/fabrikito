@@ -176,8 +176,9 @@ roster names, which guards against mistakes, not impersonation. See
 
 `repo.gate` is the repository's pass/fail command. A seat with `gate_on_stop: true` runs it through the
 `Stop` hook each time it ends a turn with uncommitted changes, and is sent back to work while it
-fails, up to a limit. The shared prompt also tells every seat to run the whole gate
-before new work. The real check is on the pull request: its review, and the whole gate the
+fails, up to a limit. Before new work, the shared prompt tells every seat to cite the base's last
+whole gate, run when the base was merged, and to run the gate's quick checks there
+(`fabrikito:start-task`), not a whole run of its own. The real check is on the pull request: its review, and the whole gate the
 engineering manager runs on what lands before every merge it makes through `fabrikito:merge-train`
 ([A pull request in review](workflow.md#a-pull-request-in-review)). See [The gate](gate.md).
 
