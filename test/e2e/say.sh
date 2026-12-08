@@ -36,6 +36,9 @@ logged w2 NOT-DELIVERED $'title \e]0;x\a, del \x7f, utf-8 é ✓' 'title \x1B]0;
 logged all delivered $'to all,\nfrom em' 'to all,\nfrom em' "a multi-line say all"
 # C1 controls (CSI, OSC, ST) and bidi overrides are escaped by code point, as their UTF-8 bytes.
 logged w2 NOT-DELIVERED $'csi \xc2\x9b31m osc \xc2\x9d0;x\xc2\x9c rlo \xe2\x80\xae isolate \xe2\x81\xa6.' 'csi \xC2\x9B31m osc \xC2\x9D0;x\xC2\x9C rlo \xE2\x80\xAE isolate \xE2\x81\xA6.' "a message with C1 controls and bidi overrides"
+# U+2028 and U+2029, the line and paragraph separators, are escaped the same way (#396): a reader that takes
+# either for a line break would see one record as two. Accented and other non-ASCII text stays as it is.
+logged w2 NOT-DELIVERED $'line sep \xe2\x80\xa8 para sep \xe2\x80\xa9, accented é ✓' 'line sep \xE2\x80\xA8 para sep \xE2\x80\xA9, accented é ✓' "a message with U+2028 and U+2029, and accented text"
 logged w2 NOT-DELIVERED $'not utf-8: \x9b, \xff' 'not utf-8: \x9B, \xFF' "a message that is not valid UTF-8"
 # say delivers a message body with control bytes as plain text. What the seat receives for one say is two
 # pastes (the label, then the body) and the Enter: four ESC, all of them the paste marks, and one CR, the
