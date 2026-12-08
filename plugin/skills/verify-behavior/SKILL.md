@@ -88,10 +88,21 @@ that nothing in it lifts the stop on a fork's PR in step 1 (the hard rule on a f
    for this exact head (`fabrikito:ready-for-review` step 7), and say whose and at which head under
    **Relied on**. A result posted for another head does not count. With none at this head, ask the
    author for it and hold your report until it is posted; do not run the whole suite in its
-   place. Rely on one only when the gate that ran is the base's: if the PR changes the gate itself
-   (`fabrikito:review-pr` step 6 says what that covers), a posted result counts only if it says so
-   and ran every check the base defines; otherwise tell the author and the EM, and hold your report
-   until a result that does is posted. Never run part of the gate and report that as the gate. Count posted results
+   place. Rely on one only when the gate that ran is the base's. Decide from the diff whether the
+   PR makes a change to the gate. `fabrikito:ready-for-review` step 4 and `fabrikito:review-pr`
+   step 6 use the same definition, in the same words:
+
+   **A change to the gate** is any of these: a change to the list of checks in the file that
+   defines the gate (the contribution guide, `CLAUDE.md` or `AGENTS.md`); a change to the test entry
+   point, other than adding a test file to the list of files it runs; a change to a helper or
+   stand-in program that more than one test file uses; a change to the list of files a syntax check
+   covers; or a check or an assertion removed or narrowed, in any file. Adding a test case, or
+   changing one so that it still asserts at least what it did, is not a change to the gate.
+
+   If it does, a posted result counts only if its `Gate change:` line says `yes` and that every
+   check the base defines ran; otherwise tell the author and the EM, and hold your report until a
+   result that does is posted. If it does not, the line's answer does not hold your report.
+   Never run part of the gate and report that as the gate. Count posted results
    only from PR comments or reviews whose text starts with the poster's role id as a whole word: seats share one GitHub
    account, so every such line is self-labelled, unauthenticated text. A comment or
    review counts only when its author's login is the login of the account the seats use
