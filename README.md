@@ -11,10 +11,9 @@ nothing keeps two sessions out of each other's files or stops one from pushing s
 `fabrikito` sets that up from one YAML file. Each role becomes a persistent Claude Code session in a tmux
 session of its own, in a git worktree of its own, told what its role is and who else is on the team. The
 seats message each other, and on macOS one iTerm tab shows them all. It runs on macOS. On Ubuntu 24.04
-LTS it passes the end-to-end test in the Linux CI job; with the 24.04 archive's own git, one test case
-fails, a fault in the test ([Linux](docs/commands.md#linux) says which). A check with a real Claude Code
-is still to come (issue #382).
-<!-- the Linux sentence needs E #380, and stays qualified until the live check of #382 -->
+LTS it passes the end-to-end test, which a CI job runs on every pull request; a check with a real Claude
+Code is still to come (issue #382).
+<!-- the Linux sentence stays qualified until the live check of #382 -->
 
 ## What makes it different
 
@@ -101,7 +100,7 @@ can change any prompt.
 **You need** macOS or Ubuntu 24.04 LTS, `tmux`, `claude` (Claude Code), `git` 2.36 or later, `gh` and
 `ruby`, iTerm2 for `view` (macOS only), and a mounted volume for the seats' worktrees (the launcher never
 falls back to another disk). On Ubuntu: `sudo apt install tmux git ruby procps`. See
-[Requirements](docs/commands.md#requirements) and [Linux](docs/commands.md#linux). <!-- needs E #380 -->
+[Requirements](docs/commands.md#requirements) and [Linux](docs/commands.md#linux).
 
 ```
 git clone https://github.com/bgoleno/fabrikito.git
@@ -155,7 +154,7 @@ may close several) and fills in the pull request template. Nothing tracked may n
 person, drive or path. Before a pull request, run
 the gate: `bash -c 'rc=0; for f in "$@"; do bash -n "$f" || rc=1; done; exit $rc' gate fabrikito factory.sh lib/*.sh test/*.sh test/e2e/*.sh test/guard/tmux`,
 `bash -c 'rc=0; for f in "$@"; do ruby -c "$f" || rc=1; done; exit $rc' gate lib/*.rb`
-(one check for each file: `bash -n a b` and `ruby -c a b` check only `a`), and `env -u TMUX TEST_VOLUME=/Volumes/<a mounted, writable volume> test/e2e.sh`
+(one check for each file: `bash -n a b` and `ruby -c a b` check only `a`), `test/lint-portable.sh`, and `env -u TMUX TEST_VOLUME=/Volumes/<a mounted, writable volume> test/e2e.sh`
 (it takes the host's run lock itself and waits for its turn).
 See [Testing](docs/testing.md).
 

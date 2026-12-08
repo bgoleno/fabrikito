@@ -9,7 +9,13 @@ macOS or Ubuntu 24.04 LTS, `tmux`, `claude` (Claude Code), `git` 2.36 or later (
 `git worktree list -z`), `gh`, and `ruby` (it parses the YAML: the system ruby on macOS, which ships
 with it; Ubuntu's `ruby` package on Linux). Optional: a wrapper program that runs claude (see
 `sessions.claude.wrapper`). A C compiler is needed only for `test/e2e.sh`.
-<!-- every Linux requirement in this paragraph needs E #380 -->
+
+`check` prints a `host` line: the platform, then the version of bash, ruby, tmux, git, perl and claude,
+each with the oldest version tested on that platform in brackets. It warns about a tool that is older
+than that or missing, and refuses nothing for it: an older one may work, but no test runs it. (git older
+than 2.36 is still refused where the worktrees are listed.) The oldest tested on macOS: bash 3.2,
+ruby 2.6, tmux 3.7b, git 2.36, perl 5.34; on Ubuntu 24.04: bash 5.2, ruby 3.2, tmux 3.4, git 2.43,
+perl 5.38; claude 2.1.316 on both.
 
 `fabrikito` finds out which platform it is on from `uname -s`, with no setting to change it, and stops
 on any other platform before it reads a team file: `error: unsupported platform: <name> (fabrikito runs
@@ -17,7 +23,7 @@ on macOS and Linux)`.
 
 ### Linux
 
-Ubuntu 24.04 LTS is the only Linux that is tested. Install its packages: <!-- "tested": the CI job (F #381) runs its cases on main since #395; E (#380) is still to land -->
+Ubuntu 24.04 LTS is the only Linux that is tested. Install its packages:
 
 ```
 sudo apt install tmux git ruby procps
@@ -26,15 +32,9 @@ sudo apt install build-essential      # only to run test/e2e.sh
 
 and `gh` and Claude Code as their own instructions say. `procps` gives `ps`: a standard install has it,
 a minimal or container image may not. `perl`, which `say` uses for its lock, comes with every Ubuntu
-install (`perl-base` is an essential package). Ubuntu 22.04 is not supported (its git, 2.34.1, is older
-than 2.36), nor is any other distribution or WSL 2.
-
-The Linux CI job runs the end-to-end test on GitHub's `ubuntu-24.04` runner, whose git is newer than
-the archive's. With the 24.04 archive's own versions (git 2.43.0, tmux 3.4, bash 5.2.21, ruby 3.2.3)
-the test fails one case, the bidi scan of a checkout owned by another user: its test helper gives git
-`safe.directory` a path through a link, which git 2.43.0 does not resolve. The fault is in the test,
-not in `fabrikito`. <!-- seen in an Ubuntu 24.04 container at E's head (#382); the test fix has no issue yet -->
-<!-- the tested versions: needs E #380 (host block); the CI job (F #381) prints them -->
+install (`perl-base` is an essential package). The versions tested are those of the 24.04 archive, the
+oldest `check` names ([Requirements](#requirements)). Ubuntu 22.04 is not supported (its git, 2.34.1, is
+older than 2.36), nor is any other distribution or WSL 2.
 
 What differs from macOS:
 
@@ -63,6 +63,9 @@ What differs from macOS:
   `migrate`, which removes files, refuses a worktree when such a process descends from the team's tmux
   server (or may: its chain of parents could not be read all the way), and names any other in a `note:`
   line.
+- **A UTF-8 locale.** `check` warns when the locale's character set is not UTF-8: `say` finds Claude
+  Code's input box by the box-drawing characters it draws, and could refuse every send. Set
+  `LANG=C.UTF-8`, or another UTF-8 locale, where `up` runs.
 - **Not checked yet on a Linux host:** cross-session messaging between seats, `say` against a real
   Claude Code, and the seats' hooks. The end-to-end test runs on Linux with a stand-in `claude`
   ([Testing](testing.md#on-linux)); the check with a real one is still to come

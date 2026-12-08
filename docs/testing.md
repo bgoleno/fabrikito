@@ -53,7 +53,7 @@ stand-in `claude` on a private tmux server. That is the one command, for a seat 
 
 The same suite runs on both platforms. A case that can run on one platform only prints
 `skip: <name> (<platform> only: <why>)` on the other and is counted in the result line
-([Its result](#its-result)). <!-- "runs on both": passes on Linux once E (#380) lands; the counted skips are on main (A #376) -->
+([Its result](#its-result)).
 
 `TEST_VOLUME` on Linux names a real mount point you can write to, mounted with `exec`, as on macOS it
 names a mounted volume. A tmpfs does, and is what the CI job uses:
@@ -64,11 +64,12 @@ sudo mount -t tmpfs -o "size=2g,exec,mode=0755,uid=$(id -u),gid=$(id -g)" fab-e2
 env -u TMUX TEST_VOLUME=/mnt/fab-e2e test/e2e.sh
 ```
 
-The run takes the host's run lock as it does on macOS ([One heavy run at a time](gate.md#one-heavy-run-at-a-time)). <!-- the lock folder is C #378, on main (Platform.lock_dir); the CI job still sets E2E_NO_LOCK=1 until E #380, so the lock on Linux is not exercised there yet -->
+The run takes the host's run lock as it does on macOS ([One heavy run at a time](gate.md#one-heavy-run-at-a-time)).
 
-A GitHub Actions job (`.github/workflows/linux.yml`) runs the syntax checks and the whole end-to-end
-test on `ubuntu-24.04` when started by hand (`gh workflow run linux.yml --ref <branch>`). It is not a
-required check. <!-- the job is on main (F #381) and runs its cases since #395; E #380 adds the pull_request and push-to-main triggers and removes E2E_NO_LOCK=1 from the job -->
+A GitHub Actions job (`.github/workflows/linux.yml`) runs the syntax checks, `test/lint-portable.sh`
+and the whole end-to-end test on `ubuntu-24.04`, on every pull request and every push to `main`, and by
+hand (`gh workflow run linux.yml --ref <branch>`). Its check, `gate`, is required before a merge to
+`main`.
 
 ### One run at a time
 
