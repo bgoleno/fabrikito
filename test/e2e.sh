@@ -106,9 +106,10 @@ if [ "${E2E_NO_LOCK:-}" != 1 ]; then
       fi
       # Said in the log, so a run's log shows it held the host's lock (#380: the Linux CI job runs with it).
       # A lock under the home folder is shown from ~, so the line names no account when quoted in public.
+      # Only run-exclusive sets the variable, so the line is printed only when it holds the lock for this run.
       e2e_held=${FABRIKITO_RUN_EXCLUSIVE_HELD:-}; e2e_held=${e2e_held%:*}
       case $e2e_held in "$HOME"/*) e2e_held="~${e2e_held#"$HOME"}" ;; esac
-      echo "test/e2e.sh: running under the host's run lock ($e2e_held)" ;;
+      if [ -n "$e2e_held" ]; then echo "test/e2e.sh: running under the host's run lock ($e2e_held)"; fi ;;
     *) E2E_LOCK_PID=$$ E2E_LOCK_TREE=$(e2e_tree) exec "$S" run-exclusive -- "$BASH" "$SRC/test/e2e.sh" ${1+"$@"} ;;
   esac
 else

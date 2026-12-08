@@ -79,9 +79,11 @@ host_version() {
 # which has found claude already; its absence is reported on check's own claude line.
 host_block() {
   local name="" t v m list="" warn=""
+  # fabrikito runs under set -e: a tool that fails here leaves the name or the character set unknown, and
+  # must not end check (#380).
   case $FAB_OS in
-    macos) name=$(sw_vers -productVersion 2>/dev/null) ;;
-    linux) [ -r /etc/os-release ] && name=$(. /etc/os-release 2>/dev/null && printf '%s' "${PRETTY_NAME:-}") ;;
+    macos) name=$(sw_vers -productVersion 2>/dev/null) || name="" ;;
+    linux) if [ -r /etc/os-release ]; then name=$(. /etc/os-release 2>/dev/null && printf '%s' "${PRETTY_NAME:-}") || name=""; fi ;;
   esac
   for t in bash ruby tmux git perl claude; do
     if [ "$t" = claude ]; then v=${1:-}; else v=$(host_version "$t"); fi
@@ -94,7 +96,7 @@ host_block() {
     fi
   done
   if [ "$FAB_OS" = linux ]; then
-    v=$(locale charmap 2>/dev/null)
+    v=$(locale charmap 2>/dev/null) || v=""
     case $v in
       UTF-8 | utf-8 | UTF8 | utf8) ;;
       *) warn="${warn}warning: the locale's character set is ${v:-unknown}, not UTF-8 (LANG=${LANG:-}, LC_ALL=${LC_ALL:-}, LC_CTYPE=${LC_CTYPE:-}): say finds Claude Code's input box by the box-drawing characters it draws, and could refuse every send; set LANG=C.UTF-8, or another UTF-8 locale, where up runs"$'\n' ;;

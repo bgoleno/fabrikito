@@ -234,7 +234,10 @@ passed "the guard reached through a link, with no other tmux on PATH" -S "$OWN" 
 # the guard would then pass the call on to. Up to its refusal the guard runs nothing but the shell's own
 # builtins, so it needs none of them.
 : > "$LOG"; limited env -i PATH="$X/via" "TMUX_GUARD_ROOTS=$R" "TMUX_TMPDIR=$R/tmux" tmux ls; rec=$(cat "$LOG"); allerr="$allerr$err"$'\n'
-refused; check "refused, no tmux but the guard on PATH and none named" $?
+# Its reason too: with no system folder there is no id either, and a guard without this refusal would
+# refuse later, at id -u, for another reason.
+refused && case $err in *"no tmux but this guard is on PATH, and TMUX_GUARD_REAL names none"*) true ;; *) false ;; esac
+check "refused, no tmux but the guard on PATH and none named" $?
 g TMUX_TMPDIR= -- kill-server
 [ "$(cat "$X/refused.log")" = "$err" ] && [ -n "$err" ]; check "a refusal is appended to TMUX_GUARD_LOG, as printed" $?
 g TMUX_TMPDIR= "TMUX_GUARD_LOG=$X/gone/refused.log" -- kill-server; refused && [ "$(printf '%s\n' "$err" | wc -l | tr -d ' ')" = 1 ]; check "refused all the same when TMUX_GUARD_LOG cannot be written, with one line printed" $?

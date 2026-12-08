@@ -46,6 +46,17 @@ else
   skip "check on Linux warns when the locale is not UTF-8 (LC_ALL=C)" "Linux only: section 6 asks for it there"
 fi
 [ "$FAB_OS" = linux ] || skip "check on Linux gives no locale warning under C.UTF-8" "Linux only: section 6 asks for it there"
+# The tools check asks for the platform's name and the character set fail (stand-ins print an answer and
+# exit 1): fabrikito runs under set -e, and check must go on to its role table all the same, the name left
+# out and the character set unknown.
+mkdir -p $T/hostfail
+for c in sw_vers locale; do printf '#!/bin/sh\necho UTF-8\nexit 1\n' > $T/hostfail/$c; chmod +x $T/hostfail/$c; done
+hb=$(PATH=$T/hostfail:$PATH $S -c $T/team.yaml check 2>&1); rc=$?
+# On Linux the name comes from /etc/os-release, not from a tool, so it stays.
+if [ "$FAB_OS" = linux ]; then hw="the locale's character set is unknown, not UTF-8" hn="( \(.*\))?"; else hw="" hn=""; fi
+echo "$hb" | grep -qE "^host      : $FAB_OS$hn; each tool's version" && echo "$hb" | grep -q "^ROLE " && { [ -z "$hw" ] || echo "$hb" | grep -qF "warning: $hw"; } \
+  && ok "check goes on to its role table when the tool for the platform's name or the locale's character set fails${hw:+, and warns that $hw}" \
+  || { bad "check with a failing sw_vers and locale (rc=$rc)"; echo "$hb" | grep -E '^(host|warning|ROLE|error)'; }
 
 echo "--- the portability lint (#380)"
 lo=$($SRC/test/lint-portable.sh 2>&1); rc=$?
