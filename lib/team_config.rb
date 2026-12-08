@@ -134,8 +134,10 @@ PREFIX_RE = /\A[a-z0-9][a-z0-9-]*\z/.freeze
 # A skill as the Skill tool names it: a bare name, or plugin:name.
 SKILL_RE = /\A[A-Za-z0-9][A-Za-z0-9._-]*(:[A-Za-z0-9][A-Za-z0-9._-]*)?\z/.freeze
 
-# The folder fabrikito and this file are installed in.
-INSTALL = utf8(spelled('..', __dir__), 'the install folder')
+# The folder fabrikito and this file are installed in. __dir__ is tagged by the locale (see above), so it is
+# made UTF-8 before spelled reads it: outside a UTF-8 locale a folder name with a non-ASCII byte made
+# spelled's match raise at load, and every command died (#442).
+INSTALL = spelled('..', utf8(__dir__, 'the install folder'))
 
 # Fabrikito's own plugin (skills, later agents and hooks). Each seat loads it with --plugin-dir, so it
 # reaches exactly the sessions fabrikito starts: seats work in the target project's folders, where this
