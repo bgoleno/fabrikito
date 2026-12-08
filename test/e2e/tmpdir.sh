@@ -64,7 +64,7 @@ TEAM_STATE_DIR=$T/state-ta $S -c $T/td-ta.yaml up --no-view >$T/td-ta.out 2>&1; 
 TEAM_STATE_DIR=$T/state-tb $S -c $T/td-tb.yaml up --no-view >$T/td-tb.out 2>&1; rcb=$?
 [ $rca -eq 0 ] && [ $rcb -eq 0 ] && tmux has-session -t '=ta-w1' && tmux has-session -t '=ta-w2' && tmux has-session -t '=tb-w1' && ok "two teams with a role of one name and different tmpdir values start on one tmux server" || { bad "two teams start (rc=$rca,$rcb)"; tail -3 $T/td-ta.out $T/td-tb.out; }
 grep -qxF "export TMPDIR=$TA" $T/state-ta/launch/w1.sh && grep -qxF "export CLAUDE_CODE_TMPDIR=$TA/claude" $T/state-ta/launch/w1.sh && ok "tmpdir: the launch script exports TMPDIR and CLAUDE_CODE_TMPDIR from the one key" || { bad "tmpdir: launch script"; cat $T/state-ta/launch/w1.sh; }
-[ "$(stat -f %Lp $TA)" = 700 ] && [ "$(stat -f %Lp $TA/claude)" = 700 ] && ok "up makes the temp folder and its claude/ owner-only" || { bad "mode of the temp folder"; ls -ld $TA $TA/claude; }
+[ "$(fs_mode $TA)" = 700 ] && [ "$(fs_mode $TA/claude)" = 700 ] && ok "up makes the temp folder and its claude/ owner-only" || { bad "mode of the temp folder"; ls -ld $TA $TA/claude; }
 [ -z "$(find $TA $TB -name '.write-test*')" ] && ok "up leaves no write-test file in a temp folder" || { bad "a write-test file was left"; ls -la $TA $TB; }
 td_ask ta-w1 $T/td-ta-w1.out; td_ask tb-w1 $T/td-tb-w1.out; td_ask ta-w2 $T/td-ta-w2.out
 [ "$(td_line $T/td-ta-w1.out 1)" = "$TA" ] && [ "$(td_line $T/td-ta-w1.out 2)" = "$TA/claude" ] && ok "a seat with tmpdir has both variables as set, whatever the tmux server's global environment says" || { bad "the variables in ta's w1"; cat $T/td-ta-w1.out; }
@@ -79,14 +79,14 @@ echo "$out" | grep -qxF "  w1    $TA" && echo "$out" | grep -qxF "  w2    (inher
 # up on a running seat leaves it alone: what it would do to the folder waits for the seat's next start.
 chmod 755 "$TA"
 out=$(TEAM_STATE_DIR=$T/state-ta $S -c $T/td-ta.yaml up --no-view w1 2>&1); rc=$?
-[ $rc -eq 0 ] && echo "$out" | grep -qF "skip   w1" && [ "$(stat -f %Lp $TA)" = 755 ] && ok "up skips a running seat without touching its temp folder" || { bad "up on a running seat (rc=$rc)"; echo "$out" | tail -2; ls -ld $TA; }
+[ $rc -eq 0 ] && echo "$out" | grep -qF "skip   w1" && [ "$(fs_mode $TA)" = 755 ] && ok "up skips a running seat without touching its temp folder" || { bad "up on a running seat (rc=$rc)"; echo "$out" | tail -2; ls -ld $TA; }
 TEAM_STATE_DIR=$T/state-ta $S -c $T/td-ta.yaml down --yes >/dev/null 2>&1; TEAM_STATE_DIR=$T/state-tb $S -c $T/td-tb.yaml down --yes >/dev/null 2>&1
 tmux set-environment -gu CLAUDE_CODE_TMPDIR
 case $td_tmpdir_was in TMPDIR=*) tmux set-environment -g TMPDIR "${td_tmpdir_was#TMPDIR=}" ;; *) tmux set-environment -gu TMPDIR ;; esac
 tmux kill-session -t '=td-hold'
 # An existing folder gets the mode too, once the seat starts again.
 out=$(TEAM_STATE_DIR=$T/state-ta $S -c $T/td-ta.yaml up --no-view w1 2>&1); rc=$?
-[ $rc -eq 0 ] && [ "$(stat -f %Lp $TA)" = 700 ] && [ "$(td_files $TA)" = "$fa" ] && ok "up gives an existing temp folder the mode, and keeps what is in it" || { bad "up on an existing temp folder (rc=$rc)"; echo "$out" | tail -2; ls -la $TA; }
+[ $rc -eq 0 ] && [ "$(fs_mode $TA)" = 700 ] && [ "$(td_files $TA)" = "$fa" ] && ok "up gives an existing temp folder the mode, and keeps what is in it" || { bad "up on an existing temp folder (rc=$rc)"; echo "$out" | tail -2; ls -la $TA; }
 TEAM_STATE_DIR=$T/state-ta $S -c $T/td-ta.yaml down --yes >/dev/null 2>&1
 
 echo "--- temp folders: where the path really leads"
@@ -116,10 +116,10 @@ TL=$TD/ta/w1; rm -rf "$TL"; mkdir -p "$TD/keep" "$TD/ta"; chmod 755 "$TD/keep"
 ln -s "$TD/keep" "$TL"
 td_team ta "$TL"
 out=$(TEAM_STATE_DIR=$T/state-tu $S -c $T/td-ta.yaml up --no-view 2>&1); rc=$?
-[ $rc -ne 0 ] && echo "$out" | grep -qF "$TL is not a real folder" && [ "$(stat -f %Lp $TD/keep)" = 755 ] && [ ! -e $TD/keep/claude ] && ok "up refuses a symlink at the temp folder and leaves what it points at alone" || { bad "up with a link at the temp folder (rc=$rc)"; echo "$out" | tail -2; }
+[ $rc -ne 0 ] && echo "$out" | grep -qF "$TL is not a real folder" && [ "$(fs_mode $TD/keep)" = 755 ] && [ ! -e $TD/keep/claude ] && ok "up refuses a symlink at the temp folder and leaves what it points at alone" || { bad "up with a link at the temp folder (rc=$rc)"; echo "$out" | tail -2; }
 rm "$TL"; mkdir -p "$TL"; ln -s "$TD/keep" "$TL/claude"
 out=$(TEAM_STATE_DIR=$T/state-tu $S -c $T/td-ta.yaml up --no-view 2>&1); rc=$?
-[ $rc -ne 0 ] && echo "$out" | grep -qF "$TL/claude is not a real folder" && [ "$(stat -f %Lp $TD/keep)" = 755 ] && ok "up refuses a symlink at the temp folder's claude/ and leaves what it points at alone" || { bad "up with a link at claude/ (rc=$rc)"; echo "$out" | tail -2; }
+[ $rc -ne 0 ] && echo "$out" | grep -qF "$TL/claude is not a real folder" && [ "$(fs_mode $TD/keep)" = 755 ] && ok "up refuses a symlink at the temp folder's claude/ and leaves what it points at alone" || { bad "up with a link at claude/ (rc=$rc)"; echo "$out" | tail -2; }
 out=$($S -c $T/td-ta.yaml check 2>&1); rc=$?
 [ $rc -ne 0 ] && echo "$out" | grep -qF "$TL/claude is not a real folder" && ok "check refuses a symlink at the temp folder's claude/" || { bad "check with a link at claude/ (rc=$rc)"; echo "$out" | tail -2; }
 rm "$TL/claude"; rm -rf "$TD"; ! tmux has-session -t '=ta-w1' 2>/dev/null || tmux kill-session -t '=ta-w1'
@@ -163,7 +163,7 @@ a1=$(tdz_allow w1); a3=$(tdz_allow w3)
 [ "$a1" = "Edit(/$TD/tz/w1/**)" ] && ok "a seat with a tmpdir gets an Edit allow on everything in its own temp folder" || { bad "own tmpdir allow"; echo "$a1"; }
 ! echo "$a1" | grep -q 'tz/w2' && [ "$(tdz_allow w2)" = "Edit(/$TD/tz/w2/**)" ] && ok "a seat gets no allow on another role's temp folder in the same team" || { bad "allow on another role's tmpdir"; echo "$a1"; }
 [ -z "$a3" ] && ok "a seat without a tmpdir gets no temp folder allow" || { bad "allow without tmpdir"; echo "$a3"; }
-sed -i '' 's/^team: tz/team: ty/' $T/td-tz.yaml; sed -i '' "s#$TD/tz/#$TD/ty/#g" $T/td-tz.yaml
+sed_inplace 's/^team: tz/team: ty/' $T/td-tz.yaml; sed_inplace "s#$TD/tz/#$TD/ty/#g" $T/td-tz.yaml
 ! TEAM_STATE_DIR=$T/state-tz ruby $SRC/lib/team_config.rb $T/td-tz.yaml settings w1 | grep -qF "$TD/tz/" && ok "a second team's seat gets no allow on the first team's temp folder" || bad "allow on another team's tmpdir"
 tdz_team
 out=$(TEAM_STATE_DIR=$T/state-tz $S -c $T/td-tz.yaml check 2>&1)
@@ -181,7 +181,7 @@ tdo() {
   local what=$1 t=$2 more=$3 script=$4 out rc m good=1 e=; shift 4
   mk "" "" ", tmpdir: \"$t\""
   [ -z "$more" ] || echo "$more" >> $T/v.yaml
-  [ -z "$script" ] || sed -i '' "$script" $T/v.yaml
+  [ -z "$script" ] || sed_inplace "$script" $T/v.yaml
   local parts=(); while [ $# -gt 0 ] && [ "$1" != -- ]; do parts+=("$1"); shift; done
   [ $# -eq 0 ] || shift
   out=$(env "$@" $S -c $T/v.yaml check 2>&1); rc=$?
@@ -278,9 +278,9 @@ own_refused "say all from the second team file puts nothing into the first one's
 own_refused "flush from the second team file sends no key to the first one's seat" $S -c $OB flush oa
 own_refused "titles from the second team file leaves the first one's seat's title" $S -c $OB titles
 own_refused "attach from the second team file does not attach to the first one's seat" $S -c $OB attach oa
-own_n=$(cat $T/osascript.log 2>/dev/null | wc -l | tr -d ' ')
+own_n=$(cat $T/osascript.log 2>/dev/null | wc -l | tr -d ' ') # portable-ok: the log of the e2e stand-in osascript
 own_refused "view from the second team file opens no view of the first one's seat" env TEAM_VIEW=1 $S -c $OB view
-[ "$(cat $T/osascript.log 2>/dev/null | wc -l | tr -d ' ')" = "$own_n" ] || bad "the refused view called osascript"
+[ "$(cat $T/osascript.log 2>/dev/null | wc -l | tr -d ' ')" = "$own_n" ] || bad "the refused view called osascript" # portable-ok: the log of the e2e stand-in osascript
 own_refused "down without --yes from the second team file lists none of the first one's seats as its own" $S -c $OB down
 own_refused "down --yes from the second team file stops none of the first one's seats" $S -c $OB down --yes
 # --default-socket lets a team file outside teams/ reach the default server. It says nothing about whose

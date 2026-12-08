@@ -35,12 +35,19 @@ if [ -d /tmp/tmux-$(id -u) ]; then
 else
   ok "up and a linked tmux-<uid>: no /tmp/tmux-$(id -u) here, so not checked"
 fi
-mkdir -p -m 700 $T/lnk2/tmux-$(id -u); ln -s $DEFSOCK $T/lnk2/tmux-$(id -u)/default
-lt TMUX_TMPDIR=$T/lnk2 $S -c $T/lt.yaml up --no-view
-refused_default && ok "up refuses a private TMUX_TMPDIR whose socket links to the default one" || { bad "up with a linked socket (rc=$rc, calls=$calls)"; echo "$out"; }
-ln -s $DEFSOCK $T/lnk3
-lt TMUX_TMPDIR=$T/tmux TMUX=$T/lnk3,1,0 $S -c $T/lt.yaml up --no-view
-refused_default && ok "up refuses TMUX naming a link to the default socket" || { bad "up with TMUX through a link (rc=$rc, calls=$calls)"; echo "$out"; }
+# These two need the default socket to be there: a link to a socket that is not there leads nowhere
+# real_path can follow (the default server is not running on a CI runner). Counted skips then.
+if [ -S $DEFSOCK ]; then
+  mkdir -p -m 700 $T/lnk2/tmux-$(id -u); ln -s $DEFSOCK $T/lnk2/tmux-$(id -u)/default
+  lt TMUX_TMPDIR=$T/lnk2 $S -c $T/lt.yaml up --no-view
+  refused_default && ok "up refuses a private TMUX_TMPDIR whose socket links to the default one" || { bad "up with a linked socket (rc=$rc, calls=$calls)"; echo "$out"; }
+  ln -s $DEFSOCK $T/lnk3
+  lt TMUX_TMPDIR=$T/tmux TMUX=$T/lnk3,1,0 $S -c $T/lt.yaml up --no-view
+  refused_default && ok "up refuses TMUX naming a link to the default socket" || { bad "up with TMUX through a link (rc=$rc, calls=$calls)"; echo "$out"; }
+else
+  skip "up refuses a private TMUX_TMPDIR whose socket links to the default one" "no default tmux socket here ($DEFSOCK)"
+  skip "up refuses TMUX naming a link to the default socket" "no default tmux socket here ($DEFSOCK)"
+fi
 lt TMUX_TMPDIR=$T/tmux $S -c $T/lt.yaml up --no-view
 [ "$calls" -gt 0 ] && ! echo "$out" | grep -qF "default tmux server" && ok "up goes ahead on a private TMUX_TMPDIR" || { bad "up on a private server was refused (rc=$rc, calls=$calls)"; echo "$out"; }
 lt CDPATH=/ TMUX_TMPDIR=tmp sh -c 'cd / && exec "$@"' sh $S -c $T/lt.yaml up --no-view
@@ -65,7 +72,7 @@ printf 'team: fw\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { 
 TEAM_STATE_DIR=$T/fwstate TEAM_VIEW=0 $S -c $T/fw.yaml up --no-view >/dev/null 2>&1
 mkdir -p $T/fwdtmux; printf '#!/bin/sh\necho "$*" >> %s/fwd.log\nexec %s -S %s "$@"\n' $T "$(command -v tmux)" $PRIV > $T/fwdtmux/tmux; chmod +x $T/fwdtmux/tmux
 # The copy names its seats differently, so a titles call that is not refused would relabel them.
-cp $T/fw.yaml $T/copy.yaml && sed -i '' 's/title: FA,/title: COPY-A,/; s/title: FB,/title: COPY-B,/' $T/copy.yaml
+cp $T/fw.yaml $T/copy.yaml && sed_inplace 's/title: FA,/title: COPY-A,/; s/title: FB,/title: COPY-B,/' $T/copy.yaml
 seats() { tmux -S $PRIV list-sessions -F '#{session_name} #{session_created} #{pane_pid}' 2>/dev/null | grep '^fw-' | sort; }
 keys() { cat $T/keys-fa.log $T/keys-fb.log 2>/dev/null | cksum; }
 ttl() { for s in fw-fa fw-fb; do tmux -S $PRIV show-options -v -t "=$s:" set-titles-string 2>/dev/null; done; }
@@ -102,7 +109,7 @@ TEAM_STATE_DIR=$T/fwstate $S -c $T/fw.yaml down --yes >/dev/null 2>&1
 # test/live-env.sh: new makes a private environment, run runs a command in it, down removes it.
 LE=$SRC/test/live-env.sh
 le=$(env -u TMUX $LE new 2>&1); rc=$?
-[ $rc = 0 ] && [ -d "$le/tmux" ] && [ -d "$le/state" ] && [ -f "$le/.live-env" ] && [ "$(stat -f %Lp "$le")" = 700 ] && ok "live-env new: a private folder (0700) with tmux/ and state/" || { bad "live-env new (rc=$rc)"; echo "$le"; }
+[ $rc = 0 ] && [ -d "$le/tmux" ] && [ -d "$le/state" ] && [ -f "$le/.live-env" ] && [ "$(fs_mode "$le")" = 700 ] && ok "live-env new: a private folder (0700) with tmux/ and state/" || { bad "live-env new (rc=$rc)"; echo "$le"; }
 lereal=$(cd "$le" 2>/dev/null && pwd -P)
 got=$(TMUX=$DEFSOCK,1,0 TMUX_TMPDIR=/tmp TEAM_STATE_DIR=/somewhere $LE run "$le" sh -c 'printf "%s|%s|%s|%s" "${TMUX-unset}" "$TMUX_TMPDIR" "$TEAM_STATE_DIR" "$TEAM_VIEW"' 2>&1)
 [ "$got" = "unset|$lereal/tmux|$lereal/state|0" ] && ok "live-env run: TMUX unset, TMUX_TMPDIR and TEAM_STATE_DIR (resolved) in the environment, TEAM_VIEW=0, whatever the caller had" || bad "live-env run environment: $got"
