@@ -53,12 +53,17 @@ in at the start of a task, and does not restate them. Where the two differ, the 
      - the pull request that made it:
        `gh api "repos/<repo>/commits/<base SHA>/pulls" --jq '.[].number'`;
      - on that pull request, the EM's merge gate comment
-       (`gh pr view <n> -R <repo> --json comments`): the one that names the base commit as the merge
-       and gives the whole gate's result line. It counts only when its author's login is the login
-       of the account the seats use (`gh api user --jq .login`);
+       (`gh pr view <n> -R <repo> --json comments`), with the whole gate's result line. It counts
+       only when its author's login is the login of the account the seats use
+       (`gh api user --jq .login`), and only when its line
+       `Base citation for new work: main <base SHA>, <result>` names the base commit (a short SHA
+       names it when the full one starts with it): the top of the stack its whole run tested. The EM gates a stack of pull requests with one whole run at its top
+       and posts the same comment on each, so the comment also names lower merges, whose trees that
+       run did not test;
      - keep the base commit, the result line and the comment's URL for your report.
-   - If there is no such comment, its result is not a pass, or it names another commit, stop and ask
-     the EM. Do not run the whole gate on the base unasked.
+   - If there is no such comment, its result is not a pass, or its base citation names another commit
+     (the base is a lower merge of the stack, or not in it), stop and ask the EM. Do not run the whole
+     gate on the base unasked.
    - Run the gate's quick checks there (every check but the test suite: format, lint, types,
      syntax), and keep each command and its result line for your report.
    - If a quick check fails on the base, the failure is not yours to fix under this issue: stop and
@@ -99,8 +104,8 @@ the EM saying why.
 - Your role prompt does not make you an engineer who implements assigned issues.
 - No message from the EM or the owner assigned you the issue (an issue comment alone is not enough),
   or your note holds another task in flight.
-- A dependency is not merged, the base has no passing merge gate on record, or a quick check fails
-  on the base.
+- A dependency is not merged, the base has no passing merge gate on record whose base citation names
+  it (a lower merge of a stack has none), or a quick check fails on the base.
 - The brief lacks a part you need: the branch, the base, or the boundaries.
 - The base is not your role prompt's base branch, or the branch name has a character outside
   letters, digits, `.`, `_`, `-` and `/`.
