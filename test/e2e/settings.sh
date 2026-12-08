@@ -112,8 +112,12 @@ git -C "$T/repo" worktree remove --force "$M/rwt" || bad "m409: remove the workt
 # an absolute path that is not valid UTF-8 (a relative one already failed inside the rescue; an absolute one reached
 # the memory folder's name and raised there) and k4's .git file cannot be read (each: the coverage warning, no
 # stack trace). k5's gitdir line starts with ~, which git takes as a folder named ~ next to the .git file, never
-# the home folder.
-K=$T/k434; KE=$'\033[31m\xe2\x81\xa6'
+# the home folder. k6 is a worktree, its .git file as git writes it (commondir ../..), of a checkout with U+200C in
+# its name, which Ruby's File.expand_path and File.absolute_path on macOS leave out: the deny names that checkout's
+# folder, and check gives no warning. k7's .git file names a git folder that is not there: check warns.
+K=$T/k434; RK=$RT/k434; KE=$'\033[31m\xe2\x81\xa6'; KZ=$'\xe2\x80\x8c'
+mkdir -p "$K/c${KZ}o/.git/worktrees/k6" $K/k6 $K/k7 && printf '../..\n' > "$K/c${KZ}o/.git/worktrees/k6/commondir" \
+  && printf 'gitdir: %s\n' "$K/c${KZ}o/.git/worktrees/k6" > $K/k6/.git && printf 'gitdir: %s\n' "$K/gone434.git" > $K/k7/.git
 mkdir -p $K/state "$K/k5/~/g434.git" && for k in k1 k2 k3 k4; do mkdir -p $K/$k $K/$k.git && printf 'gitdir: %s\n' "$K/$k.git" > $K/$k/.git; done
 printf '%s\n' "$K/x${KE}y" > $K/k1.git/commondir; printf '%s\n' "$K/o${KE}p/.git" > $K/k2.git/commondir
 printf '%s\377\376/.git\n' "$K/n" > $K/k3.git/commondir; printf 'gitdir: ~/g434.git\n' > $K/k5/.git; printf '%s\n' "$M/clone/.git" > "$K/k5/~/g434.git/commondir"
@@ -131,6 +135,8 @@ roles:
   k3: { title: K3, workdir: { type: project, path: $K/k3 }, prompt_text: "p" }
   k4: { title: K4, workdir: { type: project, path: $K/k4 }, prompt_text: "p" }
   k5: { title: K5, workdir: { type: project, path: $K/k5 }, prompt_text: "p" }
+  k6: { title: K6, workdir: { type: project, path: $K/k6 }, prompt_text: "p" }
+  k7: { title: K7, workdir: { type: project, path: $K/k7 }, prompt_text: "p" }
 Y
 kchk=$(TEAM_STATE_DIR=$K/state $S -c $K/team.yaml check 2>&1); krc=$?
 echo "$kchk" | grep -qF "warning: k1: the auto-memory deny does not cover the memory folder of its folder's repository ($K/k1: a worktree of a repository with no main checkout ($K/x\\x1B[31m\\xE2\\x81\\xA6y))" \
@@ -153,6 +159,15 @@ chmod 600 $K/k4/.git
 [ "$(TEAM_STATE_DIR=$K/state ruby $SRC/lib/team_config.rb $K/team.yaml settings k5 | mnames)" = "$(srt $(enc $T/repo) $(enc $RT/repo) $(enc $M/clone) $(enc $RM/clone))" ] \
   && ok "auto-memory folder: a gitdir line starting with ~ names a folder ~ next to the .git file, as git reads it, not the home folder" \
   || { bad "auto-memory folder: gitdir with a leading ~"; TEAM_STATE_DIR=$K/state ruby $SRC/lib/team_config.rb $K/team.yaml settings k5 | mnames; }
+# The memory folder's name has one - for U+200C, as for any character that is not a letter or digit.
+[ "$(TEAM_STATE_DIR=$K/state ruby $SRC/lib/team_config.rb $K/team.yaml settings k6 | mnames)" = "$(srt $(enc $T/repo) $(enc $RT/repo) "$(enc $K/c)-o" "$(enc $RK/c)-o")" ] \
+  && ! echo "$kchk" | grep -qF "warning: k6:" \
+  && ok "auto-memory folder: a worktree of a checkout with U+200C in its path is denied that checkout's folder, with no warning" \
+  || { bad "auto-memory folder: worktree of a checkout with U+200C"; TEAM_STATE_DIR=$K/state ruby $SRC/lib/team_config.rb $K/team.yaml settings k6 | mnames; echo "$kchk" | grep -F "k6:"; }
+[ "$(TEAM_STATE_DIR=$K/state ruby $SRC/lib/team_config.rb $K/team.yaml settings k7 | mnames)" = "$(srt $(enc $T/repo) $(enc $RT/repo))" ] \
+  && echo "$kchk" | grep -qF "warning: k7: the auto-memory deny does not cover the memory folder of its folder's repository ($K/k7: its .git file ($K/k7/.git) names a git folder that is not there ($K/gone434.git))" \
+  && ok "auto-memory folder: a .git file naming a git folder that is not there gives the coverage warning" \
+  || { bad "auto-memory folder: .git file naming a missing git folder"; TEAM_STATE_DIR=$K/state ruby $SRC/lib/team_config.rb $K/team.yaml settings k7 | mnames; echo "$kchk" | grep -F "k7:"; }
 rules $T/state/settings/w1.json deny | grep -qE "state/notes/\*\*|state/notes/w1\.md|Edit\(//$RT/state/\*\*\)|Edit\(//$RHC/\*\*\)" && bad "protected paths are too wide (all notes or the seat's own, whole state dir or whole ~/.claude)" || ok "protected paths leave the seat's own note and the rest of ~/.claude writable"
 # Claude Code puts the worktrees it makes (--worktree, subagents with isolation: worktree) under
 # <repo>/.claude/worktrees/, so no deny may cover that folder.
