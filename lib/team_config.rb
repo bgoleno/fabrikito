@@ -502,7 +502,32 @@ class TeamConfig
       'PROJECT_NAME' => project['name'].to_s, 'PROJECT_URL' => project['url'].to_s, 'TEAM' => @c['team'].to_s, 'OWNER' => owner, 'ROSTER' => roster,
       'GATE_MAX_BLOCKS' => gate_max_blocks.to_s, 'NOTE' => note_real_path(id),
       'DOCS_REPOS' => docs_repos.empty? ? 'none' : docs_repos.join(', ')
-    }
+    }.merge(workdir_vars(id))
+  end
+
+  # The shared prompt told every seat not to work in the main checkout, and rule 6 allowed git reset
+  # --hard and git clean in "your own worktree", which for a project seat in repo.path read as the
+  # owner's checkout (#407). Such a seat is told its folder is the main checkout, and rule 6 never
+  # allows those two there (the owner's decision). Every other seat gets the text it had, byte for byte.
+  def workdir_vars(id)
+    w = workdir(id)
+    unless in_main_checkout?(id)
+      return { 'WORKDIR_RULE' => "Do not work in it. Your working directory is `#{w}`.", 'DESTRUCTIVE_SCOPE' => 'outside your own worktree' }
+    end
+    { 'WORKDIR_RULE' => "Your working directory, `#{w}`, is in this main checkout, which the owner uses too: change only " \
+                        'what your task needs there, and never run `git reset --hard` or `git clean` in it (hard rule 6).',
+      'DESTRUCTIVE_SCOPE' => 'outside your own folder, and never `git reset --hard` or `git clean` in the main checkout, ' \
+                       'which your folder is in' }
+  end
+
+  # A project seat whose folder is repo.path or inside it, compared as written (expanded) and as real
+  # paths, so a seat that names the checkout through a link counts. A worktree seat has its own worktree.
+  def in_main_checkout?(id)
+    return false unless workdir_type(id) == 'project'
+    w = workdir(id)
+    [[File.expand_path(w), File.expand_path(repo_path)], [real_path(w), real_path(repo_path)]].any? do |a, b|
+      a == b || a.start_with?(File.join(b, ''))
+    end
   end
 
   # Every value is checked as UTF-8 before it goes in, whatever produced it, so a value from a new
