@@ -82,4 +82,43 @@ printf 'x=1 # portable-ok:\n' > $T/lint/test/e2e/zz.sh
 printf 'y=$(sha256sum < /dev/null) # portable-ok:\n' >> $T/lint/test/e2e/zz.sh # portable-ok: the case's own added line
 lo=$($SRC/test/lint-portable.sh $T/lint 2>&1); rc=$?
 [ $rc = 1 ] && echo "$lo" | grep -qF "test/e2e/zz.sh:2: sha256sum:" && ok "a marker with no reason does not count" || { bad "a marker with no reason (rc=$rc)"; echo "$lo" | head -5; } # portable-ok: the case's own words
+# The spellings the first lint missed (#438), each added to a fresh tree and expected at its own line.
+mkdir -p $T/lint2
+cp -R $SRC/fabrikito $SRC/lib $T/lint2/
+lf=$T/lint2/fabrikito
+l0=$(wc -l < $lf | tr -d ' ')
+# Combined flags, and a flag after others or after an option's argument.
+printf '%s\n' 'n=$(stat -Lf %z "$0")' 'mv -fn "$0" "$0.x"' 't=$(date -u -r "$0" +%s)' "sed -e x -i '' \"\$0\"" >> $lf # portable-ok: the case's own added lines
+lw=$(printf '%s\n' "fabrikito:$((l0 + 1)): stat -f: n=\$(stat -Lf %z \"\$0\")" "fabrikito:$((l0 + 2)): mv -n: mv -fn \"\$0\" \"\$0.x\"" \
+  "fabrikito:$((l0 + 3)): date -r: t=\$(date -u -r \"\$0\" +%s)" "fabrikito:$((l0 + 4)): sed -i: sed -e x -i '' \"\$0\"") # portable-ok: the lines the lint must print
+# A form on a continuation line, and on a heredoc line that starts with # (not a comment there). The
+# heredoc's opening is built from two parts, so this file has none of its own. The comment line after
+# the heredoc's end is still skipped.
+hd='<''<'
+printf '%s\n' 'n=$(stat \' '  -c %s "$0")' "cat > \"\$0.x\" ${hd}'EOF'" '# x=$(stat -f %z "$0")' 'EOF' '# y=$(stat -f %z "$0")' >> $lf # portable-ok: the case's own added lines
+# A marker followed by more text: here it closes a string, so the line does not end with it.
+printf '%s\n' 'echo "# portable-ok: a string"; n=$(stat -f %z "$0")' >> $lf # portable-ok: the case's own added line
+# A heredoc that writes a script: a line of it that starts with # is that script's comment.
+printf '%s\n' "cat > \"\$0.y\" ${hd}EOF" '#!/bin/sh' '# z=$(stat -f %z "$0")' 'EOF' >> $lf # portable-ok: the case's own added lines
+# An option with its argument attached, which the first lint found too: date -r0, sed -i2, stat -c%s.
+printf '%s\n' 't=$(date -r0 +%s)' 't=$(date -r1700000000 +%s)' 't=$(date -d1 +%s)' 'sed -i2 x "$0"' 'n=$(stat -c%s "$0")' >> $lf # portable-ok: the case's own added lines
+printf '%s\n' 'n=$(stat -f %z "$0")' > $T/lint2/lib/zz.sh # portable-ok: the case's own added line
+lo=$($SRC/test/lint-portable.sh $T/lint2 2>&1); rc=$?
+[ $rc = 1 ] && [ "$(echo "$lo" | grep -F "fabrikito:$((l0 + 1)):" -A3 | head -4)" = "$lw" ] \
+  && ok "the lint fails on stat -Lf %z, mv -fn, date -u -r and sed -e x -i '', naming the file and line of each" || { bad "the lint on combined and later flags (rc=$rc)"; echo "$lo" | head -12; } # portable-ok: the case's name
+[ $rc = 1 ] && echo "$lo" | grep -qxF "fabrikito:$((l0 + 5)): stat -c: n=\$(stat -c %s \"\$0\")" \
+  && ok "the lint fails on a form on a continuation line, naming the line the command starts on" || { bad "the lint on a continuation line (rc=$rc)"; echo "$lo" | head -12; } # portable-ok: the case's name
+[ $rc = 1 ] && echo "$lo" | grep -qxF "fabrikito:$((l0 + 8)): stat -f: # x=\$(stat -f %z \"\$0\")" && ! echo "$lo" | grep -qF "fabrikito:$((l0 + 10)):" \
+  && ok "the lint fails on a form in a heredoc line that starts with #, and skips a comment line after the heredoc" || { bad "the lint on a heredoc line (rc=$rc)"; echo "$lo" | head -12; } # portable-ok: the case's name
+[ $rc = 1 ] && echo "$lo" | grep -qF "fabrikito:$((l0 + 11)): stat -f: " \
+  && ok "a marker followed by more text does not mark its line" || { bad "a marker not at the end of its line (rc=$rc)"; echo "$lo" | head -12; } # portable-ok: the case's own words
+[ $rc = 1 ] && ! echo "$lo" | grep -qF "fabrikito:$((l0 + 14)):" \
+  && ok "the lint skips a line that starts with # in a heredoc that writes a script (#! first), a comment of that script" || { bad "the lint on a script heredoc's comment (rc=$rc)"; echo "$lo" | head -12; }
+la=$(printf '%s\n' "fabrikito:$((l0 + 16)): date -r: t=\$(date -r0 +%s)" "fabrikito:$((l0 + 17)): date -r: t=\$(date -r1700000000 +%s)" \
+  "fabrikito:$((l0 + 18)): date -d: t=\$(date -d1 +%s)" "fabrikito:$((l0 + 19)): sed -i: sed -i2 x \"\$0\"" "fabrikito:$((l0 + 20)): stat -c: n=\$(stat -c%s \"\$0\")") # portable-ok: the lines the lint must print
+[ $rc = 1 ] && [ "$(echo "$lo" | grep -F "fabrikito:$((l0 + 16)):" -A4 | head -5)" = "$la" ] \
+  && ok "the lint fails on an option with its argument attached: date -r0, date -r1700000000, date -d1, sed -i2 and stat -c%s" || { bad "the lint on an option with its argument attached (rc=$rc)"; echo "$lo" | grep -F "fabrikito:" | tail -6; } # portable-ok: the case's name
+ls=$($SRC/test/lint-portable.sh $T/lint2/ 2>&1)
+echo "$lo" | grep -qxF "lib/zz.sh:1: stat -f: n=\$(stat -f %z \"\$0\")" && [ "$ls" = "$lo" ] \
+  && ok "the lint reports the same paths for a tree given with a trailing slash" || { bad "the lint with a trailing slash on the tree"; diff <(echo "$lo") <(echo "$ls") | head -6; } # portable-ok: the line the lint must print
 e2e_end=host # the last line: test/e2e.sh checks that the file ran to here
