@@ -10,9 +10,11 @@
 #   ruby lib/platform.rb os                         macos or linux
 #   ruby lib/platform.rb mounted <path>             exit 0 when <path> is a mount point (volume_mounted)
 #   ruby lib/platform.rb mount-points               this host's mount points, one a line
+#   ruby lib/platform.rb mount-entry <path>         "<type> <option,...>" of the mount point <path> (exit 1: none)
 # and, for the e2e's unit cases only (the decisions above always read this host's own table and
 # platform; these take a file or a platform so each platform's answer can be checked on either):
 #   ruby lib/platform.rb parse-mountinfo <file>     the mount points of a mountinfo file, decoded
+#   ruby lib/platform.rb parse-mount-entry <file> <path> [os]  mount-entry, from a mountinfo (linux) or mount (macos) file
 #   ruby lib/platform.rb lock-dir <home> [os]       Platform.lock_dir
 #   ruby lib/platform.rb removable-root <path> [os] Platform.removable_root (exit 1 when there is none)
 #   ruby lib/platform.rb fold <path>                Platform.fold
@@ -88,6 +90,49 @@ module Platform
     false
   end
 
+  # The file-system type and the mount options of the mount point <path> (as written, or on Linux as its
+  # real path), as [type, [option, ...]], or nil when it is not a mount point. For `check` (#379): the
+  # warnings a volume's type and options call for. Where one folder is mounted more than once, the last
+  # entry is the mount on top, the one a path there reaches.
+  # Linux: /proc/self/mountinfo, its own per-mount options (field 6, where noexec is) and the type after
+  # the " - " separator. macOS: `mount`, whose parenthesis starts with the type ("(apfs, local, ...)").
+  def mount_entry(path, text = nil, on = os)
+    p = path.to_s.b
+    want = [p]
+    want << File.realpath(path).b if on == :linux && text.nil? && File.exist?(path)
+    entries = if on == :macos
+                text ||= IO.popen(['mount'], err: File::NULL, &:read).to_s
+                parse_mount_entries(text)
+              else
+                parse_mountinfo_entries(text || File.binread('/proc/self/mountinfo'))
+              end
+    entries.reverse_each { |m, type, opts| return [type, opts] if want.include?(m) }
+    nil
+  rescue SystemCallError
+    nil
+  end
+
+  # [mount point, type, options] for each line of `mount` on macOS.
+  def parse_mount_entries(text)
+    text.b.each_line.map { |l| l.chomp.match(/\A.*? on (.*) \(([^()]*)\)\z/n) }.compact.map do |m|
+      type, *opts = m[2].split(', ')
+      [m[1], type.to_s, opts]
+    end
+  end
+
+  # [mount point, type, options] for each line of a mountinfo file: the mount point decoded as
+  # parse_mountinfo does, the per-mount options of field 6, and the type, the first field after " - ".
+  def parse_mountinfo_entries(text)
+    text.b.each_line.map do |l|
+      f = l.chomp.split(' ')
+      sep = f.index('-')
+      next if f.length < 6 || sep.nil? || sep < 6 || f[sep + 1].nil?
+
+      m = f[4].gsub(/\\([0-7]{3})/n) { [Regexp.last_match(1).to_i(8)].pack('C') }
+      [m, f[sep + 1], f[5].split(',')]
+    end.compact
+  end
+
   # The removable-volume folder <path> is on, or nil: where a drive that may be missing is mounted, so
   # that a path under it must not be made while it is not. macOS: /Volumes/<name>. Linux: udisks'
   # /media/<user>/<name> and /run/media/<user>/<name>, and /mnt/<name>.
@@ -139,8 +184,8 @@ end
 
 if $PROGRAM_NAME == __FILE__
   usage = lambda do
-    warn 'usage: ruby lib/platform.rb os | mounted <path> | mount-points | parse-mountinfo <file> | ' \
-         'lock-dir <home> [os] | removable-root <path> [os] | fold <path>'
+    warn 'usage: ruby lib/platform.rb os | mounted <path> | mount-points | mount-entry <path> | parse-mountinfo <file> | ' \
+         'parse-mount-entry <file> <path> [os] | lock-dir <home> [os] | removable-root <path> [os] | fold <path>'
     exit 64
   end
   on = lambda do |name|
@@ -157,6 +202,16 @@ if $PROGRAM_NAME == __FILE__
   when 'parse-mountinfo'
     usage.call unless a
     Platform.parse_mountinfo(File.binread(a)).each { |p| $stdout.write(p, "\n") }
+  when 'mount-entry', 'parse-mount-entry'
+    # mount-entry <path>: this host's table. parse-mount-entry <file> <path> [os]: a table from a file.
+    usage.call unless a
+    e = if cmd == 'mount-entry' then Platform.mount_entry(a)
+        else
+          usage.call unless b
+          Platform.mount_entry(b, File.binread(a), on.call(ARGV[3]))
+        end
+    exit 1 unless e
+    $stdout.write(e[0], ' ', e[1].join(','), "\n")
   when 'lock-dir' then a ? puts(Platform.lock_dir(a, on.call(b))) : usage.call
   when 'removable-root'
     usage.call unless a

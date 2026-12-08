@@ -54,3 +54,11 @@ Nothing else needs a step. The third old variable of step 1, `FACTORY_RUN_EXCLUS
   (`tmux kill-ser`, `tmux kill-ses` and the spellings between) and a typed `pkill tmux` or
   `killall tmux`. `check` names them on each seat's line: 108 tmux patterns and 8 for `pkill` and
   `killall`. What is still not covered is in [Safety](safety.md), "What the rules cannot do".
+
+**A push of the base written `git -C <dir> push` is asked too** ([#346](../../../issues/346))
+
+- The ask on a push to the base branch now also matches `git -C <dir> push ...`, the form a writer
+  uses in a docs clone. It covers a docs repository only when that repository's default branch has
+  the base's name; for one named otherwise, a team adds its own ask ([Safety](safety.md)). `check`
+  counts 16 push patterns, not 8. A commit in such a clone whose `-m` message names a push to the
+  base can be asked too, so the writer prompt commits there with `-F <file>`.
