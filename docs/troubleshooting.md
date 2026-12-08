@@ -221,9 +221,10 @@ These cost time when changing `fabrikito` or its tests.
   and on Ubuntu 24.04's bash 5.2 and Ruby 3.2, so it uses nothing newer than bash 3.2 and Ruby 2.6.
 - **A command whose form differs between macOS and Linux** (`stat -f` and `stat -c`, `date -r`,
   `shasum`, `lsof`, `/proc`, a `/Volumes/` path) goes behind a function in `lib/platform.sh` or
-  `lib/platform.rb`, never in a caller. GNU `stat -f` does not fail where it is written: it prints a
-  file system's details and exits 0, so a caller that reads its output gets a wrong answer (the old
-  hard-link check read 255, the name-length limit, as a link count).
+  `lib/platform.rb`, never in a caller. GNU `stat -f %l f` reads `%l` as a second file name: it
+  prints the file system's details for `f` and exits 1, so a caller that reads its output gets text,
+  not a number (the old hard-link check got that text and failed open: the guard was off for a file
+  with two links).
 - **A view window stretched across every display** comes from sizing it with Finder's desktop
   bounds, which span all displays. Window sizing uses NSScreen (`lib/screen_bounds.js`) instead.
 - **Scripting iTerm needs a macOS Automation grant,** and a pending prompt blocks `osascript`
