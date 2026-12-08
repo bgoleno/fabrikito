@@ -130,6 +130,42 @@ heredoc that never ends, a top-level `return`, `continue` or `break`), so no par
 in silence. Every assertion prints a name of its own: a name printed twice fails the run
 ([#163](../../../issues/163)), because a diff of two runs' PASS lines could not tell the two apart.
 
+An area relies on what the areas before it leave: a helper one of them defines, a seat it left running, a
+file in the scratch folder, a role it added to the team file. So a new area also states what it needs, in
+`E2E_NEEDS` in `test/e2e.sh`, one line `<area>: <the areas it needs>` ([#429](../../../issues/429)). The run
+checks that every name there is an area and that each area comes after what it needs in `AREAS`.
+
+### A run of some areas
+
+`E2E_AREAS` runs only the areas it names, and the areas they need, which the run adds itself:
+
+```
+E2E_AREAS="say boxtext" env -u TMUX TEST_VOLUME=/Volumes/YourDrive test/e2e.sh
+```
+
+The areas run in the order of `AREAS`, after the same setup as a whole run, and the run says which it added
+as needed. It takes the host's run lock as a whole run does, for less time. A name that is not an area (a
+file `test/e2e/<area>.sh` other than `lib.sh`) is refused at once, exit 64, before the run waits for the
+lock or makes anything. Without `E2E_AREAS`, or with it empty, the run is the whole suite. Setting `AREAS`
+in the environment changes nothing: `test/e2e.sh` sets its own list.
+
+Each area marks where it starts, `=== area <name> (at <n>s)`, and a narrowed run ends its result line with
+the areas it ran:
+
+```
+RESULT pass=<n> fail=0 skip=<n> (narrowed by E2E_AREAS: ran only launch settings say)
+```
+
+so it cannot pass for a whole run. A narrowed run is a check on the way, for the areas a change touches. The
+merge gate always runs the whole suite: a narrowed run does not stand in for it.
+
+`E2E_NEEDS` was checked by running each area alone, with what it needs, and comparing its PASS, FAIL and
+skip lines (from its `=== area` line to the next) with those of the same area in a whole run of the same
+commit, on macOS. To check a new area, or a change to what an area relies on, do the same: the same lines
+in both runs means the area has what it needs, on that platform. An area that needs something not in its
+line usually stops with `unbound variable` or `command not found`, or fails a case that passes in a whole
+run.
+
 ### What it covers
 
 Each area file says what it covers in the comment at its top, under the line that says it is sourced

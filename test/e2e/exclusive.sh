@@ -99,7 +99,7 @@ touch $rx/go; rx_wait $h; hrc=$?; rx_wait $pW1; w1rc=$?; rx_wait $pW2; w2rc=$?
 pairs=$(awk '{ if (NR % 2) { r = $1; if ($2 != "start") bad = 1 } else if ($1 != r || $2 != "end") bad = 1 } END { print (bad || NR != 6) ? "overlap" : "ok" }' $m 2>/dev/null)
 [ $waiting = 0 ] && [ "$before" = "H start" ] && [ $hrc = 0 ] && [ $w1rc = 0 ] && [ $w2rc = 0 ] && [ "$pairs" = ok ] && [ "$(head -n 1 $m)" = "H start" ] \
   && ok "run-exclusive: two runs wait for the holder, then run one at a time, none overlapping" || { bad "run-exclusive: two waiting runs (waiting=$waiting h=$hrc w1=$w1rc w2=$w2rc)"; cat $m; cat $rx/W1.err $rx/W2.err; }
-grep -q "held by hx[^(]* (pid [0-9]*, in .*), holding since [0-9-]*T[0-9:]*: $rx/hold H" $rx/W1.err && grep -q 'got the lock after' $rx/W1.err \
+grep -q "held by hx[^(]* (pid [0-9]*, in .*), holding since [0-9-]*T[0-9:]*: $rx/hold H" $rx/W1.err && grep -q 'got the lock after' $rx/W1.err && ! grep -q -e 'not started' -e 'old-name' $rx/W1.err \
   && ok "run-exclusive: a waiting run says who holds the lock, since when, and when it got it" || { bad "run-exclusive: the waiting message"; cat $rx/W1.err; }
 
 # A killed holder: TERM ends its command too, and releases the lock.
@@ -799,6 +799,94 @@ touch $rx/go; rx_wait $po; rx_wait $pa; ra=$?; rx_wait $pb; rb=$?
   && ok "run-exclusive: while a run of this version waits in the old queue, a second one waits for the new lock and has no place in the old queue" || { bad "run-exclusive: two runs of this version behind an older one (waiting=$waiting old tickets=$tickets rc $ra $rb marks: $(tr '\n' ' ' < $m))"; cat $rx/leg7-b.err; }
 grep -qF "waiting for the lock ($newlock), held by " $rx/leg7-b.err && grep -q "), held by [^(]* (pid [0-9][0-9]*, in " $rx/leg7-b.err && ! grep -q "an unknown holder" $rx/leg7-b.err \
   && ok "run-exclusive: a run waiting for the new lock is told who holds it, also while that holder still waits for the old lock" || { bad "run-exclusive: the holder of the new lock is not named while it waits for the old one"; cat $rx/leg7-b.err; }
+# What a waiting run says while that holder still waits for the old lock (#390): that the holder has not
+# started its command yet, and who holds the old lock, in the first line and in each "still waiting" line;
+# then, once the holder has both locks and runs its command, the holder alone, as for any holder. C starts
+# through remind-shim.rb, which sets the interval of the "still waiting" lines to a second (it is 300), and
+# otherwise works as the shim. Goes with the old names after 0.4.0.
+printf 'REMIND = 1\nload File.join(__dir__, "shim.rb")\n' > $rx/remind-shim.rb
+m=$rx/leg9.marks; rm -f "$rx/go" "$rx/go9" "$m"
+TEAM_ROLE=oldseat rx_old $rx/hold O $m $rx/go 2>/dev/null &
+po=$!
+rx_until "grep -q 'O start' $m 2>/dev/null"
+TEAM_ROLE=newseat rx_def $rx/hold A $m $rx/go9 2>$rx/leg9-a.err &
+pa=$!
+rx_until "grep -q 'old-name lock' $rx/leg9-a.err"
+TEAM_ROLE=third env -u FABRIKITO_RUN_LOCK -u FACTORY_RUN_LOCK -u FABRIKITO_RUN_EXCLUSIVE_HELD -u FACTORY_RUN_EXCLUSIVE_HELD FAKE_HOME=$fh ruby $rx/remind-shim.rb $SRC/lib/run_exclusive.rb -- $rx/hold C $m $rx/go9 2>$rx/leg9-c.err &
+pc=$!
+rx_until "[ \$(grep -c 'still waiting' $rx/leg9-c.err) -ge 2 ]"; reminded=$?
+c_first=$(grep -m 1 "waiting for the lock ($newlock)" $rx/leg9-c.err); c_before=$(grep 'still waiting' $rx/leg9-c.err)
+touch $rx/go
+rx_until "grep -q 'A start' $m 2>/dev/null"
+n0=$(grep -c 'still waiting' $rx/leg9-c.err)
+rx_until "[ \$(grep -c 'still waiting' $rx/leg9-c.err) -ge $((n0 + 2)) ]"; reminded_after=$?
+c_after=$(grep 'still waiting' $rx/leg9-c.err | tail -n 1)
+touch $rx/go9; rx_wait $po; ro=$?; rx_wait $pa; ra=$?; rx_wait $pc; rc=$?
+leg9_both() { echo "$1" | grep -q " newseat[^(]* (pid [0-9][0-9]*, in .*: $rx/hold A $m $rx/go9\. It has not started its command yet: it is waiting for the old-name lock ($legacy, the lock of a checkout from before the rename), held by oldseat[^(]* (pid [0-9][0-9]*, in .*: $rx/hold O $m $rx/go$"; }
+leg9_each=0; while IFS= read -r l; do leg9_both "$l" || leg9_each=1; done <<EOF
+$c_before
+EOF
+[ $reminded = 0 ] && leg9_both "$c_first" && [ $leg9_each = 0 ] \
+  && ok "run-exclusive: while the holder of the new lock waits for the old-name lock, a waiting run's first and still-waiting lines say it has not started its command and name who holds the old-name lock" \
+  || { bad "run-exclusive: the waiting lines while the new lock's holder waits for the old-name lock (reminded=$reminded)"; cat $rx/leg9-c.err; }
+[ $reminded_after = 0 ] && echo "$c_after" | grep -q "for newseat[^(]* (pid [0-9][0-9]*, in .*: $rx/hold A $m $rx/go9$" && ! echo "$c_after" | grep -q -e 'not started' -e oldseat -e 'old-name' \
+  && [ $ro = 0 ] && [ $ra = 0 ] && [ $rc = 0 ] && [ "$(tr '\n' ' ' < $m)" = "O start O end A start A end C start C end " ] \
+  && ok "run-exclusive: once the holder of the new lock has the old-name lock too and runs its command, a waiting run's still-waiting lines name it as a plain holder" \
+  || { bad "run-exclusive: the still-waiting line once the holder runs (reminded=$reminded_after rc $ro $ra $rc marks: $(tr '\n' ' ' < $m))"; cat $rx/leg9-c.err; }
+# The same when the old lock's holder left no record to read: the old lock is held by an unknown holder,
+# and the holder of the new lock is still said not to have started its command.
+printf 'f = File.open(ARGV[0], File::RDWR | File::CREAT, 0o600); f.flock(File::LOCK_EX)\nFile.open(ARGV[1], "a") { |o| o.puts "R start" }\nsleep 0.1 until File.exist?(ARGV[2])\nFile.open(ARGV[1], "a") { |o| o.puts "R end" }\n' > $rx/norecord.rb
+m=$rx/leg10.marks; rm -f "$rx/go" "$m"
+ruby $rx/norecord.rb "$legacy" $m $rx/go 2>/dev/null &
+po=$!
+rx_until "grep -q 'R start' $m 2>/dev/null"
+TEAM_ROLE=newseat rx_def $rx/hold A $m $rx/go 2>$rx/leg10-a.err &
+pa=$!
+rx_until "grep -q 'old-name lock' $rx/leg10-a.err"
+TEAM_ROLE=third rx_def $rx/hold C $m $rx/go 2>$rx/leg10-c.err &
+pc=$!
+rx_until "grep -q 'waiting for the lock' $rx/leg10-c.err"; waiting=$?
+touch $rx/go; rx_wait $po; rx_wait $pa; ra=$?; rx_wait $pc; rc=$?
+[ $waiting = 0 ] && grep -q "held by newseat[^(]* (pid [0-9][0-9]*, in .*\. It has not started its command yet: it is waiting for the old-name lock ($legacy, the lock of a checkout from before the rename), held by an unknown holder$" $rx/leg10-c.err \
+  && [ $ra = 0 ] && [ $rc = 0 ] && [ "$(tr '\n' ' ' < $m)" = "R start R end A start A end C start C end " ] \
+  && ok "run-exclusive: when the old-name lock's holder has no record to read, a waiting run says the new lock's holder has not started and waits for the old-name lock, held by an unknown holder" \
+  || { bad "run-exclusive: the waiting line with no old-name record (waiting=$waiting rc $ra $rc marks: $(tr '\n' ' ' < $m))"; cat $rx/leg10-c.err; }
+# A holder that finds the old lock free is never reported as waiting for it, not even while it checks the
+# old folder before it tries that lock (tl on #441). slow-shim.rb holds the holder in that check, at the
+# ACL of the old folder (the only folder named software-factory), until the case lets it go; it marks
+# that it got there, and otherwise works as the shim. C queues for the new lock in that window.
+cat > $rx/slow-shim.rb <<R
+require File.realpath("$SRC/lib/platform.rb")
+module Platform
+  class << self
+    alias_method :rx_slow_acl_text, :acl_text
+    def acl_text(path, *rest)
+      if File.basename(path.to_s) == "software-factory"
+        File.write("$rx/leg11.in", "")
+        sleep 0.05 until File.exist?("$rx/leg11.go")
+      end
+      rx_slow_acl_text(path, *rest)
+    end
+  end
+end
+load File.join(__dir__, "shim.rb")
+R
+m=$rx/leg11.marks; rm -f "$rx/go" "$rx/leg11.in" "$rx/leg11.go" "$m"
+TEAM_ROLE=newseat env -u FABRIKITO_RUN_LOCK -u FACTORY_RUN_LOCK -u FABRIKITO_RUN_EXCLUSIVE_HELD -u FACTORY_RUN_EXCLUSIVE_HELD FAKE_HOME=$fh ruby $rx/slow-shim.rb $SRC/lib/run_exclusive.rb -- $rx/hold A $m $rx/go 2>$rx/leg11-a.err &
+pa=$!
+rx_until "[ -e $rx/leg11.in ]"; inwin=$?
+TEAM_ROLE=third rx_def $rx/hold C $m $rx/go 2>$rx/leg11-c.err &
+pc=$!
+rx_until "grep -q 'waiting for the lock' $rx/leg11-c.err"; waiting=$?
+c_first=$(grep -m 1 "waiting for the lock ($newlock)" $rx/leg11-c.err)
+touch $rx/leg11.go
+rx_until "grep -q 'A start' $m 2>/dev/null"
+touch $rx/go; rx_wait $pa; ra=$?; rx_wait $pc; rc=$?
+[ $inwin = 0 ] && [ $waiting = 0 ] && echo "$c_first" | grep -q "held by newseat[^(]* (pid [0-9][0-9]*, in .*: $rx/hold A $m $rx/go$" \
+  && ! echo "$c_first" | grep -q -e 'not started' -e 'old-name' && ! grep -q 'old-name lock' $rx/leg11-a.err \
+  && [ $ra = 0 ] && [ $rc = 0 ] && [ "$(tr '\n' ' ' < $m)" = "A start A end C start C end " ] \
+  && ok "run-exclusive: a holder that finds the old-name lock free is not reported as waiting for it, even while it checks the old folder" \
+  || { bad "run-exclusive: a holder that finds the old-name lock free (in window=$inwin waiting=$waiting rc $ra $rc marks: $(tr '\n' ' ' < $m))"; cat $rx/leg11-a.err $rx/leg11-c.err; }
 # TERM to a run of this version while it waits in the old queue: it ends with 143 and its command never
 # ran, and it leaves nothing: no place in the old queue, the new lock free, no holder record of its own.
 # The older run is untouched, and a later run of this version goes ahead once it has ended. Started
@@ -839,6 +927,10 @@ else
   skip "run-exclusive: a second run of this version waits for the new lock with no place in the old queue yet" "$rx_mac"
   skip "run-exclusive: while a run of this version waits in the old queue, a second one waits for the new lock and has no place in the old queue" "$rx_mac"
   skip "run-exclusive: a run waiting for the new lock is told who holds it, also while that holder still waits for the old lock" "$rx_mac"
+  skip "run-exclusive: while the holder of the new lock waits for the old-name lock, a waiting run's first and still-waiting lines say it has not started its command and name who holds the old-name lock" "$rx_mac"
+  skip "run-exclusive: once the holder of the new lock has the old-name lock too and runs its command, a waiting run's still-waiting lines name it as a plain holder" "$rx_mac"
+  skip "run-exclusive: when the old-name lock's holder has no record to read, a waiting run says the new lock's holder has not started and waits for the old-name lock, held by an unknown holder" "$rx_mac"
+  skip "run-exclusive: a holder that finds the old-name lock free is not reported as waiting for it, even while it checks the old folder" "$rx_mac"
   skip "run-exclusive: TERM to a run waiting in the old queue ends it with 143 and leaves no ticket, no record and a free new lock; the older run and a later run are unaffected" "$rx_mac"
   skip "run-exclusive: a run with only the old names, started inside a run of this version on the default lock, starts without waiting for its parent" "$rx_mac"
   skip "run-exclusive: the old lock is named by its normal path, so an old-name run nested in this version's run finds its parent when the home folder's path is not normal" "$rx_mac"
