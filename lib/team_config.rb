@@ -1413,7 +1413,10 @@ class TeamConfig
 
     found = [File.expand_path(workdir(id)), real_path(workdir(id))].uniq.map { |p| memory_root(p) }
     found.map(&:first).compact.each { |r| out += [r, real_path(r)] }
-    [out.uniq, found.map(&:last).compact.first]
+    # The third value says the checkout was guessed ([dir, why] from #memory_root) rather than missing; a
+    # spelling with none outweighs one with a guess.
+    w = found.find { |r, why| why && r.nil? } || found.find { |_, why| why }
+    [out.uniq, w && w[1], !w.nil? && !w[0].nil?]
   end
 
   # The checkout Claude Code names the auto-memory folder after for a session started in dir: "The
@@ -1426,7 +1429,9 @@ class TeamConfig
   # folder, and the checkout is the folder holding that. Without commondir (a submodule, a clone with
   # a separate git folder) the checkout is the folder holding the .git file. No .git up to / means
   # outside git: dir itself. Returns [checkout, nil], or [nil, why] when there is no checkout to name:
-  # a worktree of a bare repository, or a .git file that cannot be read.
+  # a worktree of a bare repository, or a .git file that cannot be read. A .git file naming a git folder
+  # that is not there gives [the folder holding it, why] (#434): git fails there, so the project root
+  # names the memory folder, as main took it, and check still says the checkout cannot be told.
   def memory_root(dir)
     d = dir
     loop do
@@ -1447,10 +1452,10 @@ class TeamConfig
     # Joined as text (#joined), never through File.expand_path or File.absolute_path (#434): those read a
     # leading ~ as the home folder, where git reads a folder named ~, and on macOS they leave some invisible
     # characters (U+200C-U+200F, U+202A-U+202E, U+FEFF) out of the path they return, so a git folder with
-    # one in its path was missed and this folder taken as the checkout. A git folder that is not there
-    # names no checkout: check says so rather than guess.
+    # one in its path was missed and this folder taken as the checkout silently. A git folder that is not
+    # there keeps this folder as the checkout, and check says so.
     gd = joined(d, gd)
-    return [nil, "its .git file (#{log_field(g)}) names a git folder that is not there (#{log_field(gd)})"] unless File.directory?(gd)
+    return [d, "its .git file (#{log_field(g)}) names a git folder that is not there (#{log_field(gd)})"] unless File.directory?(gd)
 
     cf = File.join(gd, 'commondir')
     return [d, nil] unless File.file?(cf)
@@ -1913,8 +1918,13 @@ class TeamConfig
   # repository's memory folder denied; the owner's sessions in its folder may load another.
   def memory_warnings
     roles.keys.reject { |id| auto_memory?(id) }.map do |id|
-      why = memory_checkouts(id)[1]
+      _, why, guessed = memory_checkouts(id)
       next unless why
+
+      if guessed
+        next "warning: #{id}: the checkout of its folder's repository cannot be told (#{workdir(id)}: #{why}). " \
+             "The auto-memory deny names its own folder's memory folder, as outside a git repository, and the repository's (#{repo_path})."
+      end
 
       "warning: #{id}: the auto-memory deny does not cover the memory folder of its folder's repository (#{workdir(id)}: #{why}). " \
         "Only the repository's own folder (#{repo_path}) is denied."
