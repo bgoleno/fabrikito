@@ -237,9 +237,10 @@ foreign_session() {
 # The seats this team started under an older team file (#412): sessions on the server that up started
 # for this team, under a name the team file gives no seat now (a role removed or renamed, or the prefix
 # or a session name changed). One per line: session, role and the team file that started it, by tabs.
-# A session is this team's only when all three of the values up stores match: TEAM_STATE_REAL is this
-# team's state folder, TEAM_GITHUB its repository, and TEAM_ROLE is set. A session matching in part
-# (another repository with the same state folder, no role) is not, nor is another team's. Like
+# A session is this team's only when all four of the values up stores match: TEAM_CONFIG is this team
+# file, TEAM_STATE_REAL this team's state folder, TEAM_GITHUB its repository, and TEAM_ROLE is set. A
+# session matching in part (another repository with the same state folder, no role, another team file
+# with the same state folder and repository) is not, nor is another team's. Like
 # foreign_session this guards against a mistake, not an attack: whoever can run tmux can set the
 # values. Nothing is printed when tmux cannot list the sessions (no server, or the tests' guard). A bare
 # has-session asks first whether the server answers at all, so a status that cannot reach tmux still
@@ -259,7 +260,7 @@ leftover_sessions() {
 }
 
 # leftover_values <session>: 0, with LO_ROLE and LO_FILE set from the session's environment, when the
-# session carries this team's state folder, its repository and a role (leftover_sessions); 1 otherwise.
+# session carries this team file, its state folder, its repository and a role (leftover_sessions); 1 otherwise.
 # down asks it again just before each kill, so a session whose values changed since the list is left.
 leftover_values() {
   local env line st="" gh="" mine
@@ -274,7 +275,14 @@ leftover_values() {
       TEAM_CONFIG=*) LO_FILE=${line#*=} ;;
     esac
   done <<<"$env"
-  [ -n "$LO_ROLE" ] && [ -n "$st" ] && [ "$gh" = "$GITHUB" ] || return 1
+  [ -n "$LO_ROLE" ] && [ -n "$st" ] && [ -n "$LO_FILE" ] && [ "$gh" = "$GITHUB" ] || return 1
+  # The same team file too: teams may share one state folder and repository (TEAM_STATE_DIR set for
+  # several, as the e2e run does), and to another team's file these seats are not leftovers. A seat
+  # started from a file since moved or renamed is not found; status and down name the file they read.
+  if [ "$LO_FILE" != "$CONFIG" ]; then
+    mine=$(real_path "$CONFIG") || return 1
+    [ "$(real_path "$LO_FILE")" = "$mine" ] || return 1
+  fi
   [ "$st" = "$STATE" ] && return 0
   mine=$(real_path "$STATE") || mine=""
   [ -n "$mine" ] && [ "$st" = "$mine" ]

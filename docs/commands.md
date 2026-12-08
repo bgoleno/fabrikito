@@ -39,7 +39,8 @@ Options:
 - `down` stops the seats the team file names now. A seat started from an older version of the file
   (a role since removed or renamed, or a prefix or session name since changed) has a session name the
   file no longer gives. `down` and `status` find such a seat by the values `up` stores in each session:
-  this team's state folder, its `repo.github` and a role, all three. `status` names it on a `LEFTOVER`
+  this team file's path, this team's state folder, its `repo.github` and a role, all four (a seat
+  started from the file at another path, before it was moved or renamed, is not found). `status` names it on a `LEFTOVER`
   line with the team file that started it, `down` lists it, and `down --yes` stops it. `down --yes`
   with roles named stops those seats only. A session that matches in part, or is another team's, is
   left alone and not named. Better still, run `down` before such an edit and `up` after it.
