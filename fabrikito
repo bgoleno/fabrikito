@@ -241,9 +241,12 @@ foreign_session() {
 # team's state folder, TEAM_GITHUB its repository, and TEAM_ROLE is set. A session matching in part
 # (another repository with the same state folder, no role) is not, nor is another team's. Like
 # foreign_session this guards against a mistake, not an attack: whoever can run tmux can set the
-# values. Nothing is printed when tmux cannot list the sessions (no server, or the tests' guard).
+# values. Nothing is printed when tmux cannot list the sessions (no server, or the tests' guard). A bare
+# has-session asks first whether the server answers at all, so a status that cannot reach tmux still
+# makes no call but has-session (cmd_status).
 leftover_sessions() {
   local names own="" r sess
+  tmux has-session 2>/dev/null || return 0
   names=$(tmux -u list-sessions -F '#{session_name}' 2>/dev/null) || return 0
   [ -n "$names" ] || return 0
   for r in $ROLES; do own="$own$(session "$r")"$'\n'; done

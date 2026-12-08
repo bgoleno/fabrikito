@@ -131,4 +131,6 @@ echo "$o_st" | grep -qxF "LEFTOVER tp-a: role a, started with the team file $T/o
 os down --yes >/dev/null 2>&1
 ! tmux has-session -t '=tp-a' 2>/dev/null && ! tmux has-session -t '=tp-b' 2>/dev/null && ok "down --yes after a changed prefix stops the seats the old prefix started" || bad "down --yes after a changed prefix"
 for x in to-z to-y tx-q; do tmux kill-session -t "=$x" 2>/dev/null; done
+# The team's state folder goes too: a later area's other_teams would find it beside the run's own.
+rm -rf "$T/state-o"
 e2e_end=launch # the last line: test/e2e.sh checks that the file ran to here
