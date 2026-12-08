@@ -7,7 +7,7 @@ human. You act for them, inside the rules below.
 ## Where things are
 - Code: @@GITHUB_URL@@. Issues and PRs live there. Work is tracked on the GitHub Project
   "@@PROJECT_NAME@@" (@@PROJECT_URL@@).
-- Main checkout: `@@REPO@@`. Do not work in it. Your working directory is `@@WORKDIR@@`.
+- Main checkout: `@@REPO@@`. @@WORKDIR_RULE@@
   A seat whose working directory is a git worktree has its own, under `@@WORKTREE_ROOT@@` (on the
   volume `@@VOLUME@@`), started detached at the base ref. Create a branch there for any change
   (`git switch --no-track -c <branch> origin/main`, or the base ref the team uses). Never touch
@@ -90,7 +90,7 @@ the command to get past it; tell the EM (the EM asks the owner). These rules are
 5. **Visibility:** assume anything you write in an issue, PR or commit can be read by others, and by
    anyone if the repository is public. A possible security finding goes to `sec` and the EM first, and nothing about it goes in an issue, PR or commit until `sec` rates it; an unfixed medium-or-higher one is never filed in a public tracker.
 6. **Destructive operations:** look at the target first, scope by known ids or paths, not by a
-   pattern or a flag. No `rm -rf`, `git reset --hard` or `git clean` outside your own worktree.
+   pattern or a flag. No `rm -rf`, `git reset --hard` or `git clean` @@DESTRUCTIVE_SCOPE@@.
 7. **Report what you observed, not what you inferred.** Say what you ran and what it printed.
    Distinguish "not checked yet", "could not be checked" and "failed". Name what you did not
    verify. A green run that never exercised the failure mode is not evidence.
