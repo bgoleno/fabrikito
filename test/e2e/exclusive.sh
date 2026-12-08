@@ -662,16 +662,17 @@ else
 fi
 # On Linux an ACL's mask shows in the mode's group bits (#430): a folder whose ACL gives write to the user
 # who runs the lock alone shows mode 770, and is accepted, since its group's own entry gives no write. Its
-# group's own entry giving write is still refused as the group's, and a named group's entry as the ACL's.
+# group's own entry giving write, under a mask (an entry for the user makes one), is still refused by the
+# ACL check, and a named group's entry too.
 if [ "$FAB_OS" = linux ] && command -v setfacl >/dev/null 2>&1 && mkdir -m 700 $lo/pself $lo/pgo $lo/pgn && setfacl -m "u:$(id -un):rwx" $lo/pself 2>/dev/null \
-   && setfacl -m g::rwx $lo/pgo && setfacl -m "g:$(id -gn):rwx" $lo/pgn; then
+   && setfacl -m "g::rwx,u:$(id -un):rwx" $lo/pgo && setfacl -m "g:$(id -gn):rwx" $lo/pgn; then
   mkdir -m 700 $lo/pself/d $lo/pgo/d $lo/pgn/d
   rx_lo pgo $lo/pgo/d/lock; lo_rc_pgo=$rc; lo_runs_pgo=$runs; lo_out_pgo=$out
   rx_lo pgn $lo/pgn/d/lock; lo_rc_pgn=$rc; lo_runs_pgn=$runs; lo_out_pgn=$out
   rx_lo pself $lo/pself/d/lock
   [ "$(fs_mode $lo/pself)" = 770 ] && [ $rc = 0 ] && [ "$runs" = 1 ] \
     && ok "run-exclusive: on Linux, a lock folder in a folder whose ACL gives write to the user alone (mode 770, its mask) is accepted, and the run starts" || { bad "run-exclusive: a lock folder in a folder whose ACL gives write to the user alone (mode $(fs_mode $lo/pself), rc=$rc runs=$runs)"; echo "$out" | tail -2; }
-  [ $lo_rc_pgo = 1 ] && [ "$lo_runs_pgo" = 0 ] && echo "$lo_out_pgo" | grep -qF "$lo/pgo/d is in $lo/pgo, which its group or others can write" && [ ! -e $lo/pgo/d/lock ] \
+  [ $lo_rc_pgo = 1 ] && [ "$lo_runs_pgo" = 0 ] && echo "$lo_out_pgo" | grep -qF "$lo/pgo/d is in $lo/pgo, whose ACL lets others add or remove a folder there (group::rwx)" && [ ! -e $lo/pgo/d/lock ] \
     && [ $lo_rc_pgn = 1 ] && [ "$lo_runs_pgn" = 0 ] && echo "$lo_out_pgn" | grep -qF "$lo/pgn/d is in $lo/pgn, whose ACL lets others add or remove a folder there (group:$(id -g):rwx)" && [ ! -e $lo/pgn/d/lock ] \
     && ok "run-exclusive: on Linux, a lock folder in a folder whose ACL gives write to its own group, or to a named group, is still refused" || { bad "run-exclusive: a lock folder in a folder whose ACL gives a group write (group:: rc=$lo_rc_pgo runs=$lo_runs_pgo; named rc=$lo_rc_pgn runs=$lo_runs_pgn)"; echo "$lo_out_pgo" | tail -2; echo "$lo_out_pgn" | tail -2; }
 else
