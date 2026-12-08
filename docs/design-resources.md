@@ -1,7 +1,10 @@
 # Design: keeping a team within the host's memory
 
-Status: **proposed** ([#374](../../../issues/374)). Nothing on this page is built yet. The owner approves
-the design, and the implementation issues at the end are filed only after that.
+Status: **approved; being built** ([#374](../../../issues/374)). The owner approved the design. Its
+implementation issues (section 12) are memory A [#414](../../../issues/414), B
+[#422](../../../issues/422), C [#423](../../../issues/423), D [#424](../../../issues/424), E
+[#425](../../../issues/425), F [#426](../../../issues/426), G [#427](../../../issues/427) and H
+[#428](../../../issues/428). A's measurements are in: sections 3 and 6 give the results.
 
 The problem: twice, a team running fabrikito v0.3.0 kept processes and jobs running overnight until the
 host ran out of memory and every process stopped (the seats, their jobs and the terminal). fabrikito sets
@@ -140,7 +143,7 @@ figure was its own scrollback.
 | C2 | Seats keep starting work while the host is short: no seat is told until something has already been stopped. | Shown (items 1 and 2) | Host-level hold: the run lock waits, and every seat is told to start nothing until the host recovers. | 4, 5 |
 | C3 | Many seats hold heavy work at once. The run lock orders the runs that go through it, but servers, browsers, watches and subagents stay resident beside it, and a run outside it still happens. | Shown (items 1 and 4) [team log] | Seat and team limits stop the largest job when the total is too high. The prompt asks for every test run to go through the run lock, and for a server to be stopped when its run is done. | 3, 5 |
 | C4 | Jobs outlive what started them, or are left running between runs, so nobody stops them. | Shown (item 4) | Detached-job detection and `limits.job.max_age`. | 4 |
-| C5 | The view's terminal keeps every line forever. | Setting shown (item 6); its growth not measured | A bounded profile for the view's panes, a set tmux `history-limit`, and a measurement first (issue A). | 6 |
+| C5 | The view's terminal keeps every line forever. | Setting shown (item 6); its growth measured by issue A (section 6) | A bounded profile for the view's panes, and a set tmux `history-limit`. | 6 |
 | C6 | Two teams and the owner's own apps share one 16 GB host, and nothing adds up what the teams may use. | Shown | A host reserve, and `check` warns when the teams' limits add up to more than the host has. | 3 |
 
 ## 3. The limits and the team file
@@ -155,9 +158,9 @@ limits:
   team:
     memory: auto          # auto: (RAM - reserve) / the teams check adds up (own, other_teams, found)
   seat:
-    memory: auto          # auto: half the team's limit
+    memory: auto          # auto: max(half the team's limit, job + an allowance for claude), at most the team's
   job:
-    memory: (measured)    # one process tree a seat started; default from issue A's measurement
+    memory: 2.5G          # one process tree a seat started; a judgement from issue A's measurements (below)
     max_age: 4h           # a detached job (no live parent but launchd) for longer than this is stopped
     env: {}               # variables for each seat, e.g. a runtime's heap limit (JAVA_TOOL_OPTIONS)
   watch:
@@ -165,7 +168,7 @@ limits:
 ```
 
 On the 16 GB host with two teams that each list or find the other, the defaults give a reserve of 4 GB,
-6 GB for each team and 3 GB for each seat. The seat limits add up to more than the team's on purpose: most seats are idle at any moment
+6 GB for each team and 3 GB for each seat, or the job limit plus the allowance for `claude` if that is more (below). The seat limits add up to more than the team's on purpose: most seats are idle at any moment
 (the 45 `claude` processes on this host had about 3 GB resident in all while twelve seats ran [ran:
 `ps`]; that is RSS, which leaves out compressed and swapped memory, so it is a lower bound), so one or
 two seats can run a test suite, and the team limit is the one that binds when too many do. An `auto`
@@ -176,15 +179,38 @@ finds the other counts only itself, and `check` warns on the sum. The value is w
 starts the watcher; `status` and the watcher's log show the value in force, and it does not change under
 a running team. A team added to the host later is counted at each team's next `up`.
 
-The job limit has no default on this page, because none was measured. A job is the whole tree of one
-command, so a gate run (formatter, linter, type check and a test runner with its workers) or a set of
-browser drivers is one job, and item 3 of section 1 says such a run can take several heaps' worth. A
-default picked without a measurement could stop every team's normal gate, which is the opposite of
-"defaults that leave the host usable". So issue A measures the peak footprint of normal heavy runs, and
-issue B sets the job default from it, with headroom. If a normal heavy run does not fit beside a seat's
-`claude` within the seat default, B raises the seat default (and so lowers how many seats may run heavy
-work at once) rather than set a job limit that stops normal work. A role can override `memory` and `job`
-under `roles.<id>.limits`.
+A job is the whole tree of one command, so a gate run (formatter, linter, type check and a test runner
+with its workers) or a set of browser drivers is one job, and item 3 of section 1 says such a run can
+take several heaps' worth. A job default that stopped every team's normal gate would be the opposite of
+"defaults that leave the host usable". So issue A ([#414](../../../issues/414#issuecomment-7497999549))
+measured the peak footprint, summed over the whole process tree, of heavy runs [ran]:
+
+| Run | Peak |
+|---|---|
+| This repository's whole e2e | 335 MB, over 108 processes |
+| A synthetic runner: 4 workers of 256 MB | 1.0 GB |
+| A synthetic runner: 4 workers of 512 MB, or 8 of 256 MB | 2.1 GB |
+
+Each peak is a lower bound: the e2e was sampled every second and the runners every half second, and a
+process that starts and ends between two samples is not seen.
+
+The default job limit, **2.5 GB**, is a judgement from these figures, not a measurement of a normal run.
+The only real run measured is this repository's e2e. The synthetic runners stand in for a test runner
+with workers, and issue A chose their sizes. The largest of them fits with about 20% headroom. A team
+whose normal runs are larger sets `job.memory` higher.
+
+The `auto` seat limit is the larger of half the team's limit and the job limit plus an allowance for the
+seat's `claude`, and never more than the team's limit. So, as long as the team's limit is at least the job
+limit plus the allowance, a job at the default limit fits beside the seat's `claude`, and the seat limit
+rises rather than the job limit falls: fewer seats may then run heavy work at once, but none has its
+normal work stopped. Below that, the team's limit stops a job of the default size before it reaches its
+own limit: on the 16 GB host, five teams get an `auto` team limit of 2.4 GB each, under the 2.5 GB job
+default, and four teams (3 GB each) do too once the allowance is over 0.5 GB. The owner's `check` warning
+covers only a seat limit set in the team file, so nothing warns in this case yet (an open point for
+issue B, under Not verified). The job limit is not capped at the seat's: the
+watcher already stops the largest job when the seat is over its limit. Issue B sets the allowance. The
+footprint of a running `claude` was not measured (issue A did not measure the team's running seats). A
+role can override `memory` and `job` under `roles.<id>.limits`.
 
 `job.env` is empty by default: setting a runtime's options for every process in a seat changes how the
 project's own tools run, which is the team's decision. It refuses the names fabrikito and Claude Code
@@ -193,6 +219,8 @@ rely on or that change what a shell or the loader runs: `TEAM_*`, `FABRIKITO_*`,
 
 `check` prints the host's RAM, the reserve and each seat's limits, and warns when the team limits of the
 teams on this host (its own, `other_teams`, and those it finds) add up to more than RAM minus the reserve.
+It says when an `auto` seat limit is the job limit plus the allowance rather than half the team's, and
+warns when a seat limit set in the team file is below the job limit plus the allowance.
 It refuses a size it cannot read, a reserve under 10% or over 75%, a job limit under 64 MB and an
 interval under 1 s.
 
@@ -378,8 +406,21 @@ tmux draws, kept forever when the profile has unlimited scrollback.
   bounded and stated.
 - `check` warns when the view would use a profile with unlimited scrollback.
 
-How much the unlimited setting actually grew iTerm2 is not measured. Issue A measures it before the rest
-is built.
+Issue A ([#414](../../../issues/414#issuecomment-7497999549)) measured it [ran]. The view's four panes
+each attached to a seat whose stand-in `claude` wrote 10 lines a second and erased and redrew a 5-line
+box 10 times a second:
+
+| iTerm2 profile | iTerm2's growth |
+|---|---|
+| Unlimited scrollback | 36 MB a minute (about 2.2 GB an hour), every row kept (69,643 rows after 14.6 minutes) |
+| 1000 lines | about 0.75 MB a minute after the first minute, no more than iTerm2's drift with no test window open (0.89 MB a minute) |
+
+The unlimited run was stopped after 14.6 minutes because the host was short of memory. Its growth was
+steady from the second minute on, so the hourly figure is extrapolated. Opening the view cost about
+200 MB, with either profile. Closing the window gave all of it back within half a minute. The tmux server
+stayed at 13 to 14 MB throughout, at tmux's default `history-limit` of 2000. A real seat writes less
+than the stand-in most of the time, and the growth follows the rows drawn: about 7.6 MB per 1000 rows in
+the view.
 
 ## 7. A team left unattended
 
@@ -658,8 +699,9 @@ Acceptance criteria:
   survives from any of the nights. The 115 GB for iTerm2 is the owner's report.
 - **What the 115 GB counted.** Whether it was iTerm2's own footprint or the whole group of processes macOS
   counts as iTerm2's was not established.
-- **iTerm2's growth from scrollback.** The setting is unlimited. The growth it causes under `tmux
-  attach` was not measured (issue A).
+- **iTerm2's growth from scrollback, over a whole hour.** Issue A's unlimited run lasted 14.6 minutes,
+  and the owner accepted its steady growth in place of the hour (section 6).
+- **tmux at a `history-limit` of 10000.** Issue A's tmux server ran at tmux's default of 2000.
 - **Why the external volume went away** at 01:20 on the third night, and how full the internal disk was (swap
   grows on it).
 - **The watcher's own cost** in CPU and memory at a 5 s interval on a team of twelve seats.
@@ -668,6 +710,12 @@ Acceptance criteria:
 - **The process layout of other Claude Code versions.** That MCP servers share `claude`'s process group
   and that the Bash tool's shell has no controlling terminal was seen on running seats of one version on
   this host. Issue C checks it again when it is built.
-- **The default job limit.** No normal heavy run's footprint was measured (issue A does it).
+- **The default job limit against real projects.** Issue A measured this repository's e2e and synthetic
+  runners of sizes it chose, not any other project's test suite or a browser-test run (section 3).
+- **The footprint of a running `claude`,** which the seat limit's allowance assumes. Issue A did not
+  measure the team's running seats.
+- **A team limit below the job limit plus the allowance** (section 3): an `auto` seat cannot rise above
+  it, so a job of the default size is stopped before its own limit, and no `check` warning covers it.
+  Whether `check` should warn there is the owner's call, for issue B.
 - **The process-title rewrite** was seen with one probe (by the second security reviewer): `ps -E` read the
   environment of 0 of 1 such processes.

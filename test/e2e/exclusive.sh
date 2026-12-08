@@ -20,7 +20,8 @@ rx_wait() { local i=0; while kill -0 $1 2>/dev/null; do i=$((i + 1)); [ $i -ge 3
 rx_bound() { perl -e 'alarm 60; exec @ARGV' "$@"; }
 # Runs a run_exclusive.rb with the user database's home replaced by the folder FAKE_HOME names, so its
 # default lock is under that folder and not the real one: ruby $rx/shim.rb <run_exclusive.rb> -- <command>.
-printf 'require "etc"\nmodule Etc; def self.getpwuid(*) Struct.new(:dir).new(ENV["FAKE_HOME"]) end; end\nload ARGV.shift\n' > $rx/shim.rb
+# As in guard.rb below, the user's name stays the real one.
+printf 'require "etc"\nmodule Etc; class << self; alias_method :rx_shim_real_getpwuid, :getpwuid; end; def self.getpwuid(*a) Struct.new(:dir, :name).new(ENV["FAKE_HOME"], rx_shim_real_getpwuid(*a).name) end; end\nload ARGV.shift\n' > $rx/shim.rb
 # rx_sup <home>: the folder that holds the default lock's folder under that home (#378, Platform.lock_dir):
 # <home>/Library/Application Support on macOS, <home>/.local/state on Linux. A stand-in home has it made
 # first, so that a default lock made there is the only thing in it.
@@ -35,7 +36,9 @@ rx_sup() { dirname "$(ruby $SRC/lib/platform.rb lock-dir "$1")"; }
 # no RUBYOPT; those cases name their lock, and test/e2e.sh gives the server both names), and a library
 # that finds its default some other way than the user database.
 rx_gh=$rx/guard-home; rx_ghs=$(rx_sup $rx_gh); mkdir -p "$rx_ghs"
-printf 'if File.basename($0) == "run_exclusive.rb"\n  require "etc"\n  module Etc; def self.getpwuid(*) Struct.new(:dir).new(ENV["RX_GUARD_HOME"]) end; end\nend\n' > $rx/guard.rb
+# Only the home is replaced: the user's name stays the real one, which the ACL checks compare entries
+# with (#405).
+printf 'if File.basename($0) == "run_exclusive.rb"\n  require "etc"\n  module Etc; class << self; alias_method :rx_guard_real_getpwuid, :getpwuid; end; def self.getpwuid(*a) Struct.new(:dir, :name).new(ENV["RX_GUARD_HOME"], rx_guard_real_getpwuid(*a).name) end; end\nend\n' > $rx/guard.rb
 rx_rubyopt=${RUBYOPT-}; [ -n "${RUBYOPT+x}" ] && rx_rubyopt_set=1 || rx_rubyopt_set=0
 export RX_GUARD_HOME=$rx_gh RUBYOPT="-r$rx/guard.rb${RUBYOPT:+ $RUBYOPT}"
 # A holder (a script: run-exclusive runs a program) that records its start, then waits for a go file
@@ -96,7 +99,7 @@ touch $rx/go; rx_wait $h; hrc=$?; rx_wait $pW1; w1rc=$?; rx_wait $pW2; w2rc=$?
 pairs=$(awk '{ if (NR % 2) { r = $1; if ($2 != "start") bad = 1 } else if ($1 != r || $2 != "end") bad = 1 } END { print (bad || NR != 6) ? "overlap" : "ok" }' $m 2>/dev/null)
 [ $waiting = 0 ] && [ "$before" = "H start" ] && [ $hrc = 0 ] && [ $w1rc = 0 ] && [ $w2rc = 0 ] && [ "$pairs" = ok ] && [ "$(head -n 1 $m)" = "H start" ] \
   && ok "run-exclusive: two runs wait for the holder, then run one at a time, none overlapping" || { bad "run-exclusive: two waiting runs (waiting=$waiting h=$hrc w1=$w1rc w2=$w2rc)"; cat $m; cat $rx/W1.err $rx/W2.err; }
-grep -q "held by hx[^(]* (pid [0-9]*, in .*), holding since [0-9-]*T[0-9:]*: $rx/hold H" $rx/W1.err && grep -q 'got the lock after' $rx/W1.err \
+grep -q "held by hx[^(]* (pid [0-9]*, in .*), holding since [0-9-]*T[0-9:]*: $rx/hold H" $rx/W1.err && grep -q 'got the lock after' $rx/W1.err && ! grep -q -e 'not started' -e 'old-name' $rx/W1.err \
   && ok "run-exclusive: a waiting run says who holds the lock, since when, and when it got it" || { bad "run-exclusive: the waiting message"; cat $rx/W1.err; }
 
 # A killed holder: TERM ends its command too, and releases the lock.
@@ -494,6 +497,160 @@ else
   skip "run-exclusive: the old-name lock's folder open to its group is refused, no run starts, and no holder record is left" "the old-name lock is macOS's only"
 fi
 
+# An ACL can let others write in a folder whose mode bits are owner-only (#405), so it is read too, through
+# the platform layer: macOS's chmod +a, and Linux's setfacl, which shows in the mode's group bits as its
+# mask and so was refused before, but named as a mode. The refusal names the ACL's entries and the fix
+# for the platform; the fix, pasted, lets the next run start. An ACL that only lets others read, or that
+# denies them, is no reason to refuse.
+echo "--- run-exclusive: a lock folder that an ACL opens to others (#405)"
+lo_acl_w=; lo_acl_r=
+if [ "$FAB_OS" = macos ]; then
+  lo_acl_w="group:everyone allow add_file,delete_child"; lo_acl_fix="chmod -R -N"
+  mkdir -m 700 $lo/acw && chmod +a "$lo_acl_w" $lo/acw
+  # The deny entry names another user: one for everyone would deny the owner too, and the e2e's cleanup
+  # could not remove the folder.
+  mkdir -m 700 $lo/acr && chmod +a "group:everyone allow list,search,readattr" $lo/acr && chmod +a "user:nobody deny delete" $lo/acr && lo_acl_r=1
+elif command -v setfacl >/dev/null 2>&1 && mkdir -m 700 $lo/acw $lo/acr && setfacl -m u:nobody:rwx $lo/acw 2>/dev/null; then
+  lo_acl_w="user:nobody:rwx"; lo_acl_fix="setfacl -b"
+  setfacl -m u:nobody:r-x $lo/acr && lo_acl_r=1
+fi
+if [ -n "$lo_acl_w" ]; then
+  rx_lo acw $lo/acw/lock; lo_rc_acw=$rc; lo_runs_acw=$runs; lo_out_acw=$out
+  lo_fix=$(echo "$out" | LC_ALL=C sed -n "s/.*(\($lo_acl_fix .*\)), or move it aside.*/\1/p")
+  [ -n "$lo_fix" ] && sh -c "$lo_fix" 2>/dev/null; rx_lo acw $lo/acw/lock
+  [ $lo_rc_acw = 1 ] && [ "$lo_runs_acw" = 0 ] && echo "$lo_out_acw" | grep -qF "$lo/acw has an ACL that lets others write in it ($lo_acl_w), and the lock is never taken in it" \
+    && [ "$lo_fix" = "$lo_acl_fix $lo/acw" ] && [ $rc = 0 ] && [ "$runs" = 1 ] \
+    && ok "run-exclusive: a lock folder whose ACL lets others write in it is refused, naming the entry and the fix, and the fix pasted lets the next run start" || { bad "run-exclusive: a lock folder whose ACL lets others write in it (rc1=$lo_rc_acw runs1=$lo_runs_acw fix=[$lo_fix] rc=$rc runs=$runs)"; echo "$lo_out_acw" | tail -2; echo "$out" | tail -2; }
+else
+  skip "run-exclusive: a lock folder whose ACL lets others write in it is refused, naming the entry and the fix, and the fix pasted lets the next run start" "this host has no setfacl, or this filesystem takes no ACL"
+fi
+if [ -n "$lo_acl_r" ]; then
+  rx_lo acr $lo/acr/lock
+  [ $rc = 0 ] && [ "$runs" = 1 ] \
+    && ok "run-exclusive: a lock folder whose ACL only lets others read it, or denies them, is accepted, and the run starts" || { bad "run-exclusive: a lock folder whose ACL only lets others read (rc=$rc runs=$runs)"; echo "$out" | tail -2; }
+else
+  skip "run-exclusive: a lock folder whose ACL only lets others read it, or denies them, is accepted, and the run starts" "this host has no setfacl, or this filesystem takes no ACL"
+fi
+# Each platform's reading of an ACL, on either platform (the cases above see only this host's): the text
+# its tool prints, given as a file. Only allow entries that let someone else add, remove or rename an
+# entry, or change the ACL or the owner, count; the owner's own entries do not.
+printf '%s\n' "drwx------+ 2 me  staff  64 Dec  7 07:24 /x/a" " 0: user:me allow add_file,delete_child" " 1: group:everyone deny delete" \
+  " 2: group:staff allow list,search,readattr" " 3: FFFFEEEE-DDDD-CCCC-BBBB-AAAAFFFFFFFE allow add_subdirectory,file_inherit,directory_inherit" \
+  " 4: group:everyone allow readattr,writesecurity" > $lo/acl-mac.txt
+printf '%s\n' "user::rwx" "user:me:rwx" "user:nobody:rwx" "group::r-x" "group:adm:rwx	#effective:r-x" "mask::r-x" "other::---" > $lo/acl-lin-masked.txt
+printf '%s\n' "user::rwx" "user:nobody:rwx" "group::---" "group:adm:-wx" "mask::rwx" "other::---" > $lo/acl-lin.txt
+lo_pm=$(ruby $SRC/lib/platform.rb parse-acl $lo/acl-mac.txt macos me 2>&1 | tr '\n' '|')
+lo_plm=$(ruby $SRC/lib/platform.rb parse-acl $lo/acl-lin-masked.txt linux me 2>&1 | tr '\n' '|')
+lo_pl=$(ruby $SRC/lib/platform.rb parse-acl $lo/acl-lin.txt linux me 2>&1 | tr '\n' '|')
+[ "$lo_pm" = "FFFFEEEE-DDDD-CCCC-BBBB-AAAAFFFFFFFE allow add_subdirectory,file_inherit,directory_inherit|group:everyone allow readattr,writesecurity|" ] && [ "$lo_plm" = "" ] && [ "$lo_pl" = "user:nobody:rwx|group:adm:-wx|" ] \
+  && ok "platform: an ACL's entries that let others write are read from macOS's ls -le and Linux's getfacl, on either platform" || bad "platform: reading an ACL's entries (mac=[$lo_pm] linux-masked=[$lo_plm] linux=[$lo_pl])"
+# For the folder the lock folder is in, what counts is adding or removing a folder: add_file alone does not.
+lo_pp=$(ruby $SRC/lib/platform.rb parse-acl $lo/acl-mac.txt macos me parent 2>&1 | tr '\n' '|')
+printf '%s\n' " 0: group:everyone allow list,add_file" " 1: group:staff allow delete_child" > $lo/acl-mac-p.txt
+lo_pp2=$(ruby $SRC/lib/platform.rb parse-acl $lo/acl-mac-p.txt macos me parent 2>&1 | tr '\n' '|')
+[ "$lo_pp" = "FFFFEEEE-DDDD-CCCC-BBBB-AAAAFFFFFFFE allow add_subdirectory,file_inherit,directory_inherit|group:everyone allow readattr,writesecurity|" ] && [ "$lo_pp2" = "group:staff allow delete_child|" ] \
+  && ok "platform: for the folder a lock folder is in, an ACL counts when it lets others add or remove a folder, not a file" || bad "platform: reading a parent folder's ACL (pp=[$lo_pp] pp2=[$lo_pp2])"
+# macOS prints an entry a folder inherited with "inherited" after its name: the owner's own inherited entry
+# is still the owner's, so a lock folder made in a folder whose ACL the owner gave inheritable rights is no
+# reason to refuse. A lock file's own ACL counts when it lets others remove the file, or change its ACL or
+# owner (macOS's delete right on a file needs no write on its folder). On Linux only the folder's w lets
+# a user remove a file, and the folder is read above, so a file's ACL there counts for nothing.
+printf '%s\n' " 0: user:me inherited allow add_file,delete_child,file_inherit,directory_inherit" " 1: group:staff inherited allow add_file" > $lo/acl-mac-i.txt
+printf '%s\n' "-rw-------+ 1 me  staff  0 Dec  7 07:24 /x/a/lock" " 0: user:me allow delete" " 1: group:everyone allow read,write,append" \
+  " 2: group:staff inherited allow delete" " 3: user:nobody allow writesecurity" " 4: group:everyone deny chown" > $lo/acl-mac-f.txt
+lo_pi=$(ruby $SRC/lib/platform.rb parse-acl $lo/acl-mac-i.txt macos me 2>&1 | tr '\n' '|')
+lo_pf=$(ruby $SRC/lib/platform.rb parse-acl $lo/acl-mac-f.txt macos me file 2>&1 | tr '\n' '|')
+lo_plf=$(ruby $SRC/lib/platform.rb parse-acl $lo/acl-lin.txt linux me file 2>&1 | tr '\n' '|')
+[ "$lo_pi" = "group:staff inherited allow add_file|" ] && [ "$lo_pf" = "group:staff inherited allow delete|user:nobody allow writesecurity|" ] && [ "$lo_plf" = "" ] \
+  && ok "platform: the owner's own inherited ACL entry is the owner's, and a lock file's ACL counts when it lets others remove it or change its ACL or owner" || bad "platform: inherited entries and a lock file's ACL (inherited=[$lo_pi] file=[$lo_pf] linux-file=[$lo_plf])"
+# The parent is read with two names that do not count: its owner and the user who runs the lock, who is
+# no threat to it. A root-owned folder whose ACL gives that user rights (as Finder's Sharing & Permissions
+# does) is no reason to refuse; the same entry for anyone else is. The owner's inherited entry is the
+# owner's there too.
+printf '%s\n' " 0: user:me allow list,add_file,search,delete,add_subdirectory,delete_child,file_inherit,directory_inherit" " 1: group:staff allow delete_child" > $lo/acl-mac-r.txt
+printf '%s\n' "user::rwx" "user:me:rwx" "group::r-x" "mask::rwx" "other::r-x" > $lo/acl-lin-r.txt
+lo_prm=$(ruby $SRC/lib/platform.rb parse-acl $lo/acl-mac-r.txt macos root,me parent 2>&1 | tr '\n' '|')
+lo_prm0=$(ruby $SRC/lib/platform.rb parse-acl $lo/acl-mac-r.txt macos root parent 2>&1 | tr '\n' '|')
+lo_prl=$(ruby $SRC/lib/platform.rb parse-acl $lo/acl-lin-r.txt linux root,me parent 2>&1 | tr '\n' '|')
+lo_prl0=$(ruby $SRC/lib/platform.rb parse-acl $lo/acl-lin-r.txt linux root parent 2>&1 | tr '\n' '|')
+lo_pip=$(ruby $SRC/lib/platform.rb parse-acl $lo/acl-mac-i.txt macos me parent 2>&1 | tr '\n' '|')
+[ "$lo_prm" = "group:staff allow delete_child|" ] && [ "$lo_prm0" = "user:me allow list,add_file,search,delete,add_subdirectory,delete_child,file_inherit,directory_inherit|group:staff allow delete_child|" ] \
+  && [ "$lo_prl" = "" ] && [ "$lo_prl0" = "user:me:rwx|" ] && [ "$lo_pip" = "" ] \
+  && ok "platform: a parent's ACL entry for the user who runs the lock, or the owner's inherited one, does not count; the same entry for another user does" || bad "platform: a parent's ACL with the user's own entries (mac=[$lo_prm] mac-root-only=[$lo_prm0] linux=[$lo_prl] linux-root-only=[$lo_prl0] inherited=[$lo_pip])"
+if [ "$FAB_OS" = macos ]; then
+  # A lock folder made in a folder whose ACL gives its owner inheritable rights gets the owner's entry,
+  # marked inherited, and runs. The listing shows the case did make such an entry.
+  mkdir -m 700 $lo/inh && chmod +a "user:$(id -un) allow list,search,add_file,add_subdirectory,delete_child,file_inherit,directory_inherit" $lo/inh
+  rx_lo inh $lo/inh/d/lock
+  [ $rc = 0 ] && [ "$runs" = 1 ] && /bin/ls -lde $lo/inh/d | grep -qF "user:$(id -un) inherited allow" \
+    && ok "run-exclusive: a lock folder with the owner's own inherited ACL entry is accepted, and the run starts" || { bad "run-exclusive: a lock folder with the owner's own inherited ACL entry (rc=$rc runs=$runs)"; echo "$out" | tail -2; /bin/ls -lde $lo/inh/d; }
+  # A lock file whose ACL lets others remove it is refused, naming the file, the entry and the fix for
+  # its folder, which clears the file's ACL too; the fix, pasted, lets the next run start.
+  mkdir -m 700 $lo/acf && : > $lo/acf/lock && chmod 600 $lo/acf/lock && chmod +a "group:everyone allow delete" $lo/acf/lock
+  rx_lo acf $lo/acf/lock; lo_rc_acf=$rc; lo_runs_acf=$runs; lo_out_acf=$out
+  lo_fix=$(echo "$out" | LC_ALL=C sed -n "s/.*(\(chmod -R -N .*\)), or move it aside.*/\1/p")
+  [ -n "$lo_fix" ] && sh -c "$lo_fix" 2>/dev/null; rx_lo acf $lo/acf/lock
+  [ $lo_rc_acf = 1 ] && [ "$lo_runs_acf" = 0 ] && echo "$lo_out_acf" | grep -qF "$lo/acf/lock has an ACL that lets others remove or replace it (group:everyone allow delete), and the lock is never taken through it" \
+    && [ "$lo_fix" = "chmod -R -N $lo/acf" ] && [ $rc = 0 ] && [ "$runs" = 1 ] \
+    && ok "run-exclusive: a lock file whose ACL lets others remove it is refused, naming the file, the entry and the fix, and the fix pasted lets the next run start" || { bad "run-exclusive: a lock file whose ACL lets others remove it (rc1=$lo_rc_acf runs1=$lo_runs_acf fix=[$lo_fix] rc=$rc runs=$runs)"; echo "$lo_out_acf" | tail -2; echo "$out" | tail -2; }
+else
+  skip "run-exclusive: a lock folder with the owner's own inherited ACL entry is accepted, and the run starts" "macOS only: Linux prints no inherited entry"
+  skip "run-exclusive: a lock file whose ACL lets others remove it is refused, naming the file, the entry and the fix, and the fix pasted lets the next run start" "macOS only: on Linux a file's ACL does not let others remove it"
+fi
+# A lock file another user owns is refused: its owner can always change its ACL, and so give itself the
+# right to remove it. Making such a file needs root, and a volume mounted noowners shows every file as the
+# user's own, so a stand-in File.lstat (loaded as guard.rb is) reports another uid for that one file; the
+# same file, seen as the user's own, then runs.
+printf 'class << File\n  alias_method :rx_real_lstat, :lstat\n  def lstat(p) st = rx_real_lstat(p); st.define_singleton_method(:uid) { Process.uid + 1 } if File.expand_path(p.to_s) == File.expand_path(ENV["RX_OTHER_OWNER"].to_s); st end\nend\n' > $rx/other-owner.rb
+mkdir -m 700 $lo/own && : > $lo/own/lock && chmod 600 $lo/own/lock
+lo_ro=$RUBYOPT; export RX_OTHER_OWNER=$lo/own/lock RUBYOPT="$RUBYOPT -r$rx/other-owner.rb"
+rx_lo own $lo/own/lock; lo_rc_own=$rc; lo_runs_own=$runs; lo_out_own=$out
+export RUBYOPT=$lo_ro; unset RX_OTHER_OWNER
+rx_lo own $lo/own/lock
+[ $lo_rc_own = 1 ] && [ "$lo_runs_own" = 0 ] && echo "$lo_out_own" | grep -qF "$lo/own/lock is owned by another user, and the lock is never taken through it" && [ $rc = 0 ] && [ "$runs" = 1 ] \
+  && ok "run-exclusive: a lock file another user owns is refused, naming the file, and no run starts" || { bad "run-exclusive: a lock file another user owns (rc1=$lo_rc_own runs1=$lo_runs_own rc=$rc runs=$runs)"; echo "$lo_out_own" | tail -2; echo "$out" | tail -2; }
+
+# The folder the lock folder is in (#405): whoever can add or remove a folder there can move the lock folder
+# aside and put another in its place. Refused when its group or others can write it without the sticky bit
+# (which keeps each entry to its owner), or when its ACL lets others add or remove a folder. Only that one
+# folder is read, not the ones above it.
+echo "--- run-exclusive: the folder the lock folder is in (#405)"
+mkdir -m 777 $lo/p777 && mkdir -m 700 $lo/p777/d; rx_lo p777 $lo/p777/d/lock
+[ "$(fs_mode $lo/p777)" = 777 ] && [ $rc = 1 ] && [ "$runs" = 0 ] && echo "$out" | grep -qF "$lo/p777/d is in $lo/p777, which its group or others can write (mode 777) without the sticky bit, and the lock is never taken there" \
+  && echo "$out" | grep -qF "chmod go-w $lo/p777" && echo "$out" | grep -qF "chmod +t $lo/p777" && [ ! -e $lo/p777/d/lock ] \
+  && ok "run-exclusive: a lock folder in a folder others can write without the sticky bit is refused, naming that folder and the fix, and no run starts" || { bad "run-exclusive: a lock folder in a folder others can write (rc=$rc runs=$runs)"; echo "$out" | tail -2; }
+mkdir -m 777 $lo/p1777 && chmod 1777 $lo/p1777 && mkdir -m 700 $lo/p1777/d; rx_lo p1777 $lo/p1777/d/lock
+[ $rc = 0 ] && [ "$runs" = 1 ] \
+  && ok "run-exclusive: a lock folder in a folder others can write with the sticky bit set (as /tmp) is accepted, and the run starts" || { bad "run-exclusive: a lock folder in a sticky folder (rc=$rc runs=$runs)"; echo "$out" | tail -2; }
+lo_pacl=
+if [ "$FAB_OS" = macos ]; then
+  mkdir -m 700 $lo/pacl $lo/paclr && chmod +a "group:everyone allow delete_child" $lo/pacl && chmod +a "group:everyone allow list,add_file" $lo/paclr && lo_pacl="group:everyone allow delete_child"
+elif command -v setfacl >/dev/null 2>&1 && mkdir -m 700 $lo/pacl $lo/paclr && setfacl -m u:nobody:rwx $lo/pacl 2>/dev/null && setfacl -m u:nobody:r-x $lo/paclr; then
+  lo_pacl="user:nobody:rwx"
+fi
+if [ -n "$lo_pacl" ]; then
+  mkdir -m 700 $lo/pacl/d $lo/paclr/d; rx_lo pacl $lo/pacl/d/lock; lo_rc_pacl=$rc; lo_runs_pacl=$runs; lo_out_pacl=$out
+  rx_lo paclr $lo/paclr/d/lock
+  [ $lo_rc_pacl = 1 ] && [ "$lo_runs_pacl" = 0 ] && echo "$lo_out_pacl" | grep -qF "$lo/pacl/d is in $lo/pacl, whose ACL lets others add or remove a folder there ($lo_pacl), and the lock is never taken there" && [ ! -e $lo/pacl/d/lock ] \
+    && [ $rc = 0 ] && [ "$runs" = 1 ] \
+    && ok "run-exclusive: a lock folder in a folder whose ACL lets others add or remove a folder is refused, naming the entry, and one whose ACL only lets them read or add a file is accepted" || { bad "run-exclusive: a lock folder in a folder with an ACL (rc1=$lo_rc_pacl runs1=$lo_runs_pacl rc=$rc runs=$runs)"; echo "$lo_out_pacl" | tail -2; echo "$out" | tail -2; }
+else
+  skip "run-exclusive: a lock folder in a folder whose ACL lets others add or remove a folder is refused, naming the entry, and one whose ACL only lets them read or add a file is accepted" "this host has no setfacl, or this filesystem takes no ACL"
+fi
+# An ACL tool that is missing or fails (Linux's getfacl is a package a minimal host may lack) leaves the
+# other checks in force, and a refusal says the ACL was not read. macOS's tool is /bin/ls, by its full path,
+# which a case cannot replace: there this is a counted skip.
+if [ "$FAB_OS" = linux ]; then
+  mkdir -m 700 $lo/nogf $lo/nogf700 && mkdir -m 770 $lo/nogf770 && printf '#!/bin/sh\nexit 1\n' > $lo/nogf/getfacl && chmod +x $lo/nogf/getfacl
+  PATH=$lo/nogf:$PATH rx_lo nogf770 $lo/nogf770/lock; lo_rc_ng=$rc; lo_runs_ng=$runs; lo_out_ng=$out
+  PATH=$lo/nogf:$PATH rx_lo nogf700 $lo/nogf700/lock
+  [ $lo_rc_ng = 1 ] && [ "$lo_runs_ng" = 0 ] && echo "$lo_out_ng" | grep -qF "$lo/nogf770 can be written by its group or by others (mode 770)" && echo "$lo_out_ng" | grep -qF "its ACL was not read (getfacl failed)" \
+    && [ $rc = 0 ] && [ "$runs" = 1 ] \
+    && ok "run-exclusive: when the ACL tool fails, a folder open by its mode is still refused, saying the ACL was not read, and an owner-only one runs" || { bad "run-exclusive: a failing ACL tool (rc1=$lo_rc_ng runs1=$lo_runs_ng rc=$rc runs=$runs)"; echo "$lo_out_ng" | tail -2; echo "$out" | tail -2; }
+else
+  skip "run-exclusive: when the ACL tool fails, a folder open by its mode is still refused, saying the ACL was not read, and an owner-only one runs" "macOS's ACL tool is /bin/ls, which a case cannot replace"
+fi
+
 # On the default lock the lock is also taken at the old place. The e2e must not touch the real folders, so
 # run_exclusive.rb runs here with the user database's home replaced by a folder of its own.
 fh=$rx/fh; fh_sup=$(rx_sup $fh); legacy="$fh_sup/software-factory/run-exclusive.lock"; newlock="$fh_sup/fabrikito/run-exclusive.lock"
@@ -642,6 +799,94 @@ touch $rx/go; rx_wait $po; rx_wait $pa; ra=$?; rx_wait $pb; rb=$?
   && ok "run-exclusive: while a run of this version waits in the old queue, a second one waits for the new lock and has no place in the old queue" || { bad "run-exclusive: two runs of this version behind an older one (waiting=$waiting old tickets=$tickets rc $ra $rb marks: $(tr '\n' ' ' < $m))"; cat $rx/leg7-b.err; }
 grep -qF "waiting for the lock ($newlock), held by " $rx/leg7-b.err && grep -q "), held by [^(]* (pid [0-9][0-9]*, in " $rx/leg7-b.err && ! grep -q "an unknown holder" $rx/leg7-b.err \
   && ok "run-exclusive: a run waiting for the new lock is told who holds it, also while that holder still waits for the old lock" || { bad "run-exclusive: the holder of the new lock is not named while it waits for the old one"; cat $rx/leg7-b.err; }
+# What a waiting run says while that holder still waits for the old lock (#390): that the holder has not
+# started its command yet, and who holds the old lock, in the first line and in each "still waiting" line;
+# then, once the holder has both locks and runs its command, the holder alone, as for any holder. C starts
+# through remind-shim.rb, which sets the interval of the "still waiting" lines to a second (it is 300), and
+# otherwise works as the shim. Goes with the old names after 0.4.0.
+printf 'REMIND = 1\nload File.join(__dir__, "shim.rb")\n' > $rx/remind-shim.rb
+m=$rx/leg9.marks; rm -f "$rx/go" "$rx/go9" "$m"
+TEAM_ROLE=oldseat rx_old $rx/hold O $m $rx/go 2>/dev/null &
+po=$!
+rx_until "grep -q 'O start' $m 2>/dev/null"
+TEAM_ROLE=newseat rx_def $rx/hold A $m $rx/go9 2>$rx/leg9-a.err &
+pa=$!
+rx_until "grep -q 'old-name lock' $rx/leg9-a.err"
+TEAM_ROLE=third env -u FABRIKITO_RUN_LOCK -u FACTORY_RUN_LOCK -u FABRIKITO_RUN_EXCLUSIVE_HELD -u FACTORY_RUN_EXCLUSIVE_HELD FAKE_HOME=$fh ruby $rx/remind-shim.rb $SRC/lib/run_exclusive.rb -- $rx/hold C $m $rx/go9 2>$rx/leg9-c.err &
+pc=$!
+rx_until "[ \$(grep -c 'still waiting' $rx/leg9-c.err) -ge 2 ]"; reminded=$?
+c_first=$(grep -m 1 "waiting for the lock ($newlock)" $rx/leg9-c.err); c_before=$(grep 'still waiting' $rx/leg9-c.err)
+touch $rx/go
+rx_until "grep -q 'A start' $m 2>/dev/null"
+n0=$(grep -c 'still waiting' $rx/leg9-c.err)
+rx_until "[ \$(grep -c 'still waiting' $rx/leg9-c.err) -ge $((n0 + 2)) ]"; reminded_after=$?
+c_after=$(grep 'still waiting' $rx/leg9-c.err | tail -n 1)
+touch $rx/go9; rx_wait $po; ro=$?; rx_wait $pa; ra=$?; rx_wait $pc; rc=$?
+leg9_both() { echo "$1" | grep -q " newseat[^(]* (pid [0-9][0-9]*, in .*: $rx/hold A $m $rx/go9\. It has not started its command yet: it is waiting for the old-name lock ($legacy, the lock of a checkout from before the rename), held by oldseat[^(]* (pid [0-9][0-9]*, in .*: $rx/hold O $m $rx/go$"; }
+leg9_each=0; while IFS= read -r l; do leg9_both "$l" || leg9_each=1; done <<EOF
+$c_before
+EOF
+[ $reminded = 0 ] && leg9_both "$c_first" && [ $leg9_each = 0 ] \
+  && ok "run-exclusive: while the holder of the new lock waits for the old-name lock, a waiting run's first and still-waiting lines say it has not started its command and name who holds the old-name lock" \
+  || { bad "run-exclusive: the waiting lines while the new lock's holder waits for the old-name lock (reminded=$reminded)"; cat $rx/leg9-c.err; }
+[ $reminded_after = 0 ] && echo "$c_after" | grep -q "for newseat[^(]* (pid [0-9][0-9]*, in .*: $rx/hold A $m $rx/go9$" && ! echo "$c_after" | grep -q -e 'not started' -e oldseat -e 'old-name' \
+  && [ $ro = 0 ] && [ $ra = 0 ] && [ $rc = 0 ] && [ "$(tr '\n' ' ' < $m)" = "O start O end A start A end C start C end " ] \
+  && ok "run-exclusive: once the holder of the new lock has the old-name lock too and runs its command, a waiting run's still-waiting lines name it as a plain holder" \
+  || { bad "run-exclusive: the still-waiting line once the holder runs (reminded=$reminded_after rc $ro $ra $rc marks: $(tr '\n' ' ' < $m))"; cat $rx/leg9-c.err; }
+# The same when the old lock's holder left no record to read: the old lock is held by an unknown holder,
+# and the holder of the new lock is still said not to have started its command.
+printf 'f = File.open(ARGV[0], File::RDWR | File::CREAT, 0o600); f.flock(File::LOCK_EX)\nFile.open(ARGV[1], "a") { |o| o.puts "R start" }\nsleep 0.1 until File.exist?(ARGV[2])\nFile.open(ARGV[1], "a") { |o| o.puts "R end" }\n' > $rx/norecord.rb
+m=$rx/leg10.marks; rm -f "$rx/go" "$m"
+ruby $rx/norecord.rb "$legacy" $m $rx/go 2>/dev/null &
+po=$!
+rx_until "grep -q 'R start' $m 2>/dev/null"
+TEAM_ROLE=newseat rx_def $rx/hold A $m $rx/go 2>$rx/leg10-a.err &
+pa=$!
+rx_until "grep -q 'old-name lock' $rx/leg10-a.err"
+TEAM_ROLE=third rx_def $rx/hold C $m $rx/go 2>$rx/leg10-c.err &
+pc=$!
+rx_until "grep -q 'waiting for the lock' $rx/leg10-c.err"; waiting=$?
+touch $rx/go; rx_wait $po; rx_wait $pa; ra=$?; rx_wait $pc; rc=$?
+[ $waiting = 0 ] && grep -q "held by newseat[^(]* (pid [0-9][0-9]*, in .*\. It has not started its command yet: it is waiting for the old-name lock ($legacy, the lock of a checkout from before the rename), held by an unknown holder$" $rx/leg10-c.err \
+  && [ $ra = 0 ] && [ $rc = 0 ] && [ "$(tr '\n' ' ' < $m)" = "R start R end A start A end C start C end " ] \
+  && ok "run-exclusive: when the old-name lock's holder has no record to read, a waiting run says the new lock's holder has not started and waits for the old-name lock, held by an unknown holder" \
+  || { bad "run-exclusive: the waiting line with no old-name record (waiting=$waiting rc $ra $rc marks: $(tr '\n' ' ' < $m))"; cat $rx/leg10-c.err; }
+# A holder that finds the old lock free is never reported as waiting for it, not even while it checks the
+# old folder before it tries that lock (tl on #441). slow-shim.rb holds the holder in that check, at the
+# ACL of the old folder (the only folder named software-factory), until the case lets it go; it marks
+# that it got there, and otherwise works as the shim. C queues for the new lock in that window.
+cat > $rx/slow-shim.rb <<R
+require File.realpath("$SRC/lib/platform.rb")
+module Platform
+  class << self
+    alias_method :rx_slow_acl_text, :acl_text
+    def acl_text(path, *rest)
+      if File.basename(path.to_s) == "software-factory"
+        File.write("$rx/leg11.in", "")
+        sleep 0.05 until File.exist?("$rx/leg11.go")
+      end
+      rx_slow_acl_text(path, *rest)
+    end
+  end
+end
+load File.join(__dir__, "shim.rb")
+R
+m=$rx/leg11.marks; rm -f "$rx/go" "$rx/leg11.in" "$rx/leg11.go" "$m"
+TEAM_ROLE=newseat env -u FABRIKITO_RUN_LOCK -u FACTORY_RUN_LOCK -u FABRIKITO_RUN_EXCLUSIVE_HELD -u FACTORY_RUN_EXCLUSIVE_HELD FAKE_HOME=$fh ruby $rx/slow-shim.rb $SRC/lib/run_exclusive.rb -- $rx/hold A $m $rx/go 2>$rx/leg11-a.err &
+pa=$!
+rx_until "[ -e $rx/leg11.in ]"; inwin=$?
+TEAM_ROLE=third rx_def $rx/hold C $m $rx/go 2>$rx/leg11-c.err &
+pc=$!
+rx_until "grep -q 'waiting for the lock' $rx/leg11-c.err"; waiting=$?
+c_first=$(grep -m 1 "waiting for the lock ($newlock)" $rx/leg11-c.err)
+touch $rx/leg11.go
+rx_until "grep -q 'A start' $m 2>/dev/null"
+touch $rx/go; rx_wait $pa; ra=$?; rx_wait $pc; rc=$?
+[ $inwin = 0 ] && [ $waiting = 0 ] && echo "$c_first" | grep -q "held by newseat[^(]* (pid [0-9][0-9]*, in .*: $rx/hold A $m $rx/go$" \
+  && ! echo "$c_first" | grep -q -e 'not started' -e 'old-name' && ! grep -q 'old-name lock' $rx/leg11-a.err \
+  && [ $ra = 0 ] && [ $rc = 0 ] && [ "$(tr '\n' ' ' < $m)" = "A start A end C start C end " ] \
+  && ok "run-exclusive: a holder that finds the old-name lock free is not reported as waiting for it, even while it checks the old folder" \
+  || { bad "run-exclusive: a holder that finds the old-name lock free (in window=$inwin waiting=$waiting rc $ra $rc marks: $(tr '\n' ' ' < $m))"; cat $rx/leg11-a.err $rx/leg11-c.err; }
 # TERM to a run of this version while it waits in the old queue: it ends with 143 and its command never
 # ran, and it leaves nothing: no place in the old queue, the new lock free, no holder record of its own.
 # The older run is untouched, and a later run of this version goes ahead once it has ended. Started
@@ -682,6 +927,10 @@ else
   skip "run-exclusive: a second run of this version waits for the new lock with no place in the old queue yet" "$rx_mac"
   skip "run-exclusive: while a run of this version waits in the old queue, a second one waits for the new lock and has no place in the old queue" "$rx_mac"
   skip "run-exclusive: a run waiting for the new lock is told who holds it, also while that holder still waits for the old lock" "$rx_mac"
+  skip "run-exclusive: while the holder of the new lock waits for the old-name lock, a waiting run's first and still-waiting lines say it has not started its command and name who holds the old-name lock" "$rx_mac"
+  skip "run-exclusive: once the holder of the new lock has the old-name lock too and runs its command, a waiting run's still-waiting lines name it as a plain holder" "$rx_mac"
+  skip "run-exclusive: when the old-name lock's holder has no record to read, a waiting run says the new lock's holder has not started and waits for the old-name lock, held by an unknown holder" "$rx_mac"
+  skip "run-exclusive: a holder that finds the old-name lock free is not reported as waiting for it, even while it checks the old folder" "$rx_mac"
   skip "run-exclusive: TERM to a run waiting in the old queue ends it with 143 and leaves no ticket, no record and a free new lock; the older run and a later run are unaffected" "$rx_mac"
   skip "run-exclusive: a run with only the old names, started inside a run of this version on the default lock, starts without waiting for its parent" "$rx_mac"
   skip "run-exclusive: the old lock is named by its normal path, so an old-name run nested in this version's run finds its parent when the home folder's path is not normal" "$rx_mac"

@@ -94,9 +94,10 @@ Say these as the docs say them. Do not strengthen them.
 - Session names and `[from ...]` labels on messages are claims, not identities: nothing authenticates a
   sender. Source: [How seats talk](how-it-works.md#how-seats-talk).
 - Auto memory is off in every seat by default, and such a seat also gets an `Edit` deny (which covers
-  the Write tool too) on the repository's auto-memory folder. Reading the folder is not denied, a
-  script that opens the file itself is not stopped, and the deny covers only Claude Code's default
-  folder, not one named by `autoMemoryDirectory`. Source: [Safety](safety.md), the paragraphs on auto
+  the Write tool too) on the repository's auto-memory folder; a project seat outside the repository
+  also on its own folder's (`check` warns when it cannot tell that folder). Reading the folder is not
+  denied, a script that opens the file itself is not stopped, and the deny covers only Claude Code's
+  default folders, not one named by `autoMemoryDirectory`. Source: [Safety](safety.md), the paragraphs on auto
   memory.
 - The hard rules in the shared prompt (never merge, confirm the remote, no secrets in anything written,
   no change without an issue, and the rest) are prompt text. Only the ones a team file also writes as

@@ -62,3 +62,11 @@ Nothing else needs a step. The third old variable of step 1, `FACTORY_RUN_EXCLUS
   the base's name; for one named otherwise, a team adds its own ask ([Safety](safety.md)). `check`
   counts 16 push patterns, not 8. A commit in such a clone whose `-m` message names a push to the
   base can be asked too, so the writer prompt commits there with `-F <file>`.
+
+**The auto-memory deny covers a project seat's own repository** ([#409](../../../issues/409))
+
+- A project seat whose folder is not part of the repository (another clone, a worktree of one,
+  another repository, a folder outside git) is also denied editing the auto-memory folder Claude
+  Code names after that folder's main checkout, which your sessions there load. `check` names that
+  checkout on the seat's `added:` line, and warns when it cannot tell it (a worktree of a bare
+  repository). Worktree seats are unchanged ([Safety](safety.md)).

@@ -25,7 +25,11 @@ disable=disable'
 [ "$(fs_mode $T/state/settings/em.json)" = 444 ] && ok "settings file is read-only (0444)" || bad "settings file mode $(fs_mode $T/state/settings/em.json)"
 # Edit denies the launcher adds for files that change a seat's next start or its live rules. Paths
 # are real paths: $T runs through a link that test/e2e.sh makes, so its real path $RT always differs (#249).
-RT=$(cd $T && pwd -P); RSRC=$(cd $SRC && pwd -P); RW1=$(cd $VOL/$ROOT/team-w1 && pwd -P); RHC=$(cd ~/.claude && pwd -P); RH=$(cd ~ && pwd -P)
+RT=$(cd $T && pwd -P); RSRC=$(cd $SRC && pwd -P); RW1=$(cd $VOL/$ROOT/team-w1 && pwd -P); RH=$(cd ~ && pwd -P)
+# ~/.claude as the rules name it: its real path, or as written where it is not there (a CI runner has none).
+RHC=$(cd ~/.claude 2>/dev/null && pwd -P) || RHC=$RH/.claude
+# /tmp's real path, the second spelling of a rule under /tmp: /private/tmp on macOS, /tmp itself on Linux.
+RTMP=$(cd /tmp && pwd -P)
 case $RT in "$e2e_real"/*) [ "$T" != "$RT" ] && ok "the scratch path has two spellings, both under TMPDIR" || bad "the scratch path has one spelling: $T" ;; *) bad "the scratch folder's real path $RT is not under TMPDIR $e2e_real" ;; esac
 missing=""
 for p in "$RT/state/settings/**" "$RT/state/launch/**" "$RT/state/prompts/**" "$RT/state/messages.log" "$RT/team.yaml" \
@@ -45,6 +49,66 @@ missing=""; for r in em w1; do for p in "$MEMA" "$MEMB"; do rules $T/state/setti
 [ -z "$missing" ] && [ "$MEMA" != "$MEMB" ] && ok "auto-memory folder: Edit deny for em and w1 (auto memory off), both spellings of the repo path" || { bad "auto-memory folder deny missing:$missing"; rules $T/state/settings/w1.json deny | grep memory; }
 w2mem=$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/team.yaml settings w2 | grep -c '/memory/\*\*')
 [ "$w2mem" = 0 ] && ok "auto-memory folder: no deny for w2 (auto_memory: true)" || bad "auto-memory folder denied for w2 ($w2mem rules)"
+# A project seat whose folder is not in repo.path has another memory folder (#409): Claude Code names it
+# after the main checkout of the folder's repository, and outside git after the folder itself. mnames
+# <settings json on stdin>: the sorted folder names its memory denies cover under ~/.claude (real spelling).
+mnames() { ruby -rjson -e 'puts JSON.parse(STDIN.read)["permissions"]["deny"].grep(%r{\AEdit\(/(.*)/projects/([^/]*)/memory/\*\*\)\z}) { ($1 == ARGV[0] ? $2 : nil) }.compact.sort.uniq' "$RHC"; }
+srt() { printf '%s\n' "$@" | sort -u; }
+if git -C $T/proj rev-parse --git-dir >/dev/null 2>&1; then skip "auto-memory folder: em's own folder outside git" "$T/proj is inside a git repository here"
+else [ "$(mnames < $T/state/settings/em.json)" = "$(srt $(enc $T/repo) $(enc $RT/repo) $(enc $T/proj) $(enc $RT/proj))" ] \
+  && ok "auto-memory folder: em (a project seat outside git) also gets the deny on the folder named after its own folder, both spellings" || { bad "auto-memory folder: em's own folder"; mnames < $T/state/settings/em.json; }
+fi
+[ "$(mnames < $T/state/settings/w1.json)" = "$(srt $(enc $T/repo) $(enc $RT/repo))" ] && ok "auto-memory folder: w1 (a worktree seat) is denied the repository's folder only, as before" || { bad "auto-memory folder: w1's folders"; mnames < $T/state/settings/w1.json; }
+# A team of project seats in other repositories, every one with auto memory off: a second clone of the project
+# (c1), a folder inside it (c2), a worktree of that clone (c3: named after the clone, the main checkout), a
+# clone with a separate git folder (c4: the folder holding the .git file), a worktree of a bare repository
+# (c5: no main checkout, so check says the deny does not cover it), a folder outside git (c6: itself), a
+# worktree of repo.path (c7) and a worktree seat (w): those two get the repository's folder only.
+M=$T/m409; RM=$RT/m409
+mkdir -p $M/state $M/plain
+# The origin's HEAD names git's default branch, which the run never pushes: every clone names main.
+git clone -q -b main $T/local/origin.git $M/clone && mkdir -p $M/clone/sub && git -C $M/clone worktree add -q --detach $M/wt main \
+  && git clone -q -b main --separate-git-dir $M/sep.git $T/local/origin.git $M/sep && git clone -q --bare $T/local/origin.git $M/b.git \
+  && git -C $M/b.git worktree add -q --detach $M/bwt main && git -C $T/repo worktree add -q --detach $M/rwt origin/main || bad "m409: git fixtures"
+cat > $M/team.yaml <<Y
+team: tm
+repo: { path: $T/repo, github: local/origin.git, base: origin/main }
+project: { name: TestBoard, url: "https://github.com/users/x/projects/9" }
+storage: { volume: $VOL, root: $ROOT }
+sessions: { prefix: tm }
+prompts: { common: $SRC/roles/common.md }
+roles:
+  c1: { title: C1, workdir: { type: project, path: $M/clone }, prompt_text: "p" }
+  c2: { title: C2, workdir: { type: project, path: $M/clone/sub }, prompt_text: "p" }
+  c3: { title: C3, workdir: { type: project, path: $M/wt }, prompt_text: "p" }
+  c4: { title: C4, workdir: { type: project, path: $M/sep }, prompt_text: "p" }
+  c5: { title: C5, workdir: { type: project, path: $M/bwt }, prompt_text: "p" }
+  c6: { title: C6, workdir: { type: project, path: $M/plain }, prompt_text: "p" }
+  c7: { title: C7, workdir: { type: project, path: $M/rwt }, prompt_text: "p" }
+  w: { title: W, workdir: { type: worktree, name: m409-w }, prompt_text: "p" }
+Y
+mset() { TEAM_STATE_DIR=$M/state ruby $SRC/lib/team_config.rb $M/team.yaml settings $1 | mnames; }
+REPO2=$(srt $(enc $T/repo) $(enc $RT/repo))
+mm=""
+[ "$(mset c1)" = "$(srt $(enc $T/repo) $(enc $RT/repo) $(enc $M/clone) $(enc $RM/clone))" ] || mm="$mm c1"
+[ "$(mset c2)" = "$(mset c1)" ] || mm="$mm c2"
+[ "$(mset c3)" = "$(srt $(enc $T/repo) $(enc $RT/repo) $(enc $RM/clone))" ] || mm="$mm c3"
+[ "$(mset c4)" = "$(srt $(enc $T/repo) $(enc $RT/repo) $(enc $M/sep) $(enc $RM/sep))" ] || mm="$mm c4"
+[ "$(mset c5)" = "$REPO2" ] || mm="$mm c5"
+[ "$(mset c7)" = "$REPO2" ] || mm="$mm c7"
+[ "$(mset w)" = "$REPO2" ] || mm="$mm w"
+if git -C $M/plain rev-parse --git-dir >/dev/null 2>&1; then skip "auto-memory folder: a project seat outside git (c6)" "$M/plain is inside a git repository here"
+else [ "$(mset c6)" = "$(srt $(enc $T/repo) $(enc $RT/repo) $(enc $M/plain) $(enc $RM/plain))" ] || mm="$mm c6"; fi
+[ -z "$mm" ] && ok "auto-memory folder: a project seat in another clone, a folder of it, a worktree of it, a clone with a separate git folder or a folder outside git also gets the deny on its own repository's folder; a worktree seat and a worktree of repo.path do not" \
+  || { bad "auto-memory folders of project seats:$mm"; for r in c1 c2 c3 c4 c5 c6 c7 w; do echo "[$r]"; mset $r; done; }
+mchk=$(TEAM_STATE_DIR=$M/state $S -c $M/team.yaml check 2>&1)
+echo "$mchk" | grep -qF "warning: c5: the auto-memory deny does not cover the memory folder of its folder's repository ($M/bwt" \
+  && [ "$(echo "$mchk" | grep -c 'auto-memory deny does not cover')" = 1 ] && ok "check: says the auto-memory deny does not cover c5 (a worktree of a bare repository), and no other seat" \
+  || { bad "check: auto-memory coverage warning"; echo "$mchk" | grep -i memory; }
+echo "$mchk" | sed -n '/^\[c1\]/,/^\[/p' | grep -qF "Edit deny on the repository's auto-memory folder and on that of $M/clone (" \
+  && ! echo "$mchk" | sed -n '/^\[w\]/,/^\[/p' | grep -qF "auto-memory folder and on" && ok "check: c1's added line names its clone's auto-memory folder, w's does not" \
+  || { bad "check: c1 auto-memory line"; echo "$mchk" | grep -F "auto-memory"; }
+git -C "$T/repo" worktree remove --force "$M/rwt" || bad "m409: remove the worktree of repo.path"
 rules $T/state/settings/w1.json deny | grep -qE "state/notes/\*\*|state/notes/w1\.md|Edit\(//$RT/state/\*\*\)|Edit\(//$RHC/\*\*\)" && bad "protected paths are too wide (all notes or the seat's own, whole state dir or whole ~/.claude)" || ok "protected paths leave the seat's own note and the rest of ~/.claude writable"
 # Claude Code puts the worktrees it makes (--worktree, subagents with isolation: worktree) under
 # <repo>/.claude/worktrees/, so no deny may cover that folder.
@@ -58,7 +122,7 @@ done
 rules $T/state/settings/w1.json deny | grep -E "^Edit\(/($RT|$T)/repo/\.claude/(\*\*|worktrees)" && bad "a deny covers <repo>/.claude/worktrees" || ok "no deny covers <repo>/.claude/worktrees (Claude Code's own worktrees stay editable)"
 rules $T/state/settings/em.json deny | grep -qxF "Edit(/$RT/proj/.claude/settings.json)" && ok "em.json: protects em's own workdir settings" || bad "em.json: workdir settings deny"
 esc=$(TEAM_STATE_DIR='/tmp/sf-e2e-no[such]*dir' ruby $SRC/lib/team_config.rb $T/team.yaml settings em | ruby -rjson -e 'puts JSON.parse(STDIN.read)["permissions"]["deny"]' | grep "sf-e2e-no")
-echo "$esc" | grep -qxF 'Edit(//private/tmp/sf-e2e-no\[such\]\*dir/settings/**)' && echo "$esc" | grep -qxF 'Edit(//tmp/sf-e2e-no\[such\]\*dir/settings/**)' && ok "glob characters in a protected path are escaped" || { bad "glob escaping"; echo "$esc"; }
+echo "$esc" | grep -qxF "Edit(/$RTMP/sf-e2e-no\\[such\\]\\*dir/settings/**)" &&echo "$esc" | grep -qxF 'Edit(//tmp/sf-e2e-no\[such\]\*dir/settings/**)' && ok "glob characters in a protected path are escaped" || { bad "glob escaping"; echo "$esc"; }
 base_rules='Bash(git push * main)
 Bash(git push * main *)
 Bash(git push *:main)
@@ -207,9 +271,8 @@ tk_caught 'env -u TMUX test/live-env.sh run /tmp/sf-live.abc tmux kill-session -
 for c in 'grep -rn "tmux kill-server" docs test' 'git log --grep "tmux kill-session"' 'git commit -m "docs: tmux kill-server is denied for a seat"' \
   '# tmux kill-server' 'echo "tmux kill-session -t a"' 'tmux ls' 'tmux has-session -t =tt-em' 'env -u TMUX tmux -L y ls' \
   'test/live-env.sh down /tmp/sf-live.abc' 'test/live-env.sh run /tmp/sf-live.abc tmux kill-session -t =lt-em' './fabrikito -c /tmp/t.yaml down --yes' \
-  'env -u TMUX TEST_VOLUME=/Volumes/x test/e2e.sh' \
   'pkill node' 'pkill -f tmuxinator' 'killall tmuxinator' 'killall -9 tmuxinator' 'grep -rn pkill lib' 'grep -n "killall tmux" docs/safety.md' \
-  'git commit -m "fix: pkill tmux and killall tmux and tmux kill-ser are denied"' 'tmux kill-s' 'tmux kill-se'; do # portable-ok: a command line as text, matched against the rules
+  'git commit -m "fix: pkill tmux and killall tmux and tmux kill-ser are denied"' 'tmux kill-s' 'tmux kill-se' 'env -u TMUX TEST_VOLUME=/Volumes/x test/e2e.sh'; do # portable-ok: a command line as text, matched against the rules
   [ -z "$(tk "$c")" ] && ok "not caught by a tmux kill deny: $c" || { bad "caught by a rule: $c"; tk "$c"; }
 done
 # A team's own ask or allow on one of these patterns would do nothing under the deny, so it is refused,
@@ -238,7 +301,9 @@ echo "$chk" | grep -qE "^em .* off +- " && echo "$chk" | grep -qE "^w1 .* off +o
 CP=$T/state/bin/claude-9.9.9/claude
 [ -x $CP ] && grep -qx "em $CP" $T/bin.log && grep -qx "w1 $CP" $T/bin.log && ok "seats run the team's copy of claude ($CP), made by up" || { bad "seats' claude copy"; cat $T/bin.log; ls -la $T/state/bin 2>&1; }
 ! grep -qF -e "$T/bin/claude" -e "$RT/bin/claude" $T/state/launch/em.sh $T/state/launch/w1.sh && grep -qF "$CP" $T/state/launch/em.sh && ok "the launch script names the copy, never the shared install" || { bad "launch script claude path"; grep claude_bin $T/state/launch/em.sh; }
-echo "$chk" | grep -qF "claude    : $RT/bin/claude, version 9.9.9" && echo "$chk" | grep -qF "$T/state/bin/claude-9.9.9 (clone): em w1" && ok "check: the shared claude, its version, and each copy with the seats running it" || { bad "check: claude lines"; echo "$chk" | grep -A3 "^claude"; }
+# How up made the copy: an APFS clone on macOS; a copy on Linux, where check cannot tell a reflink (lib/platform.sh).
+[ "$FAB_OS" = macos ] && cpy=clone || cpy=copy
+echo "$chk" | grep -qF "claude    : $RT/bin/claude, version 9.9.9" && echo "$chk" | grep -qF "$T/state/bin/claude-9.9.9 ($cpy): em w1" && ok "check: the shared claude, its version, and each copy with the seats running it" || { bad "check: claude lines"; echo "$chk" | grep -A3 "^claude"; }
 # The shared install is replaced the way npm does it (a new file in its place): the seats keep theirs.
 # The new file is built under the name claude, so its bytes are the old one's, as a reinstall of the
 # same version brings: cc writes the output's name into the binary's ad hoc signature, and up refuses a
@@ -361,7 +426,7 @@ done
   && ok "triage folder: a team with no sec role gets none (up made none), and every seat is denied writing there" || { bad "triage folder without a sec role:$nt"; ls -la $T/state; }
 # The folder is glob-escaped and the ** after it is not.
 tesc=$(TEAM_STATE_DIR='/tmp/sf-e2e-no[such]*dir' ruby $SRC/lib/team_config.rb $T/sec.yaml settings sec | ruby -rjson -e 'puts JSON.parse(STDIN.read)["permissions"]["allow"]' | grep triage)
-printf '%s\n' "$tesc" | grep -qxF 'Edit(//tmp/sf-e2e-no\[such\]\*dir/triage/**)' && printf '%s\n' "$tesc" | grep -qxF 'Read(//private/tmp/sf-e2e-no\[such\]\*dir/triage/**)' \
+printf '%s\n' "$tesc" | grep -qxF 'Edit(//tmp/sf-e2e-no\[such\]\*dir/triage/**)' && printf '%s\n' "$tesc" | grep -qxF "Read(/$RTMP/sf-e2e-no\\[such\\]\\*dir/triage/**)" \
   && ok "triage folder: glob characters in the state path are escaped, the trailing ** is not" || { bad "triage folder glob escaping"; echo "$tesc"; }
 # The skill keeps sec on the tools its allows cover: a Bash write or read of a record would prompt
 # outside bypass, which is what the folder's rules exist to prevent (#138, as #90 for the notes).
@@ -749,7 +814,7 @@ rejenv "TEAM_STATE_DIR: a path with .." "TEAM_STATE_DIR must not contain .." "$T
 rejenv "TEAM_STATE_DIR: the filesystem root" "TEAM_STATE_DIR: / is or holds the home folder" "/"
 rejenv "TEAM_STATE_DIR: the home folder" "TEAM_STATE_DIR: $HOME is or holds the home folder" "$HOME"
 rejenv "TEAM_STATE_DIR: a file" "TEAM_STATE_DIR: $T/ksfile is a file, not a folder" "$T/ksfile"
-rejenv "TEAM_STATE_DIR: a volume that is not mounted" "TEAM_STATE_DIR: /Volumes/NoSuchVolume-e2e/st is on /Volumes/NoSuchVolume-e2e, which is not mounted" "/Volumes/NoSuchVolume-e2e/st"
+rejenv "TEAM_STATE_DIR: a volume that is not mounted" "TEAM_STATE_DIR: $nv/st is on $nv, which is not mounted" "$nv/st"
 rejenv "TEAM_STATE_DIR: inside the repository" "TEAM_STATE_DIR: $T/repo/st is, holds or sits inside this team's repository (repo.path)" "$T/repo/st"
 rejenv "TEAM_STATE_DIR: inside a seat's working directory" "TEAM_STATE_DIR: $T/proj/st is, holds or sits inside seat em's working directory" "$T/proj/st"
 rejenv "TEAM_STATE_DIR: inside the worktree folder" "TEAM_STATE_DIR: $VOL/$ROOT/st is, holds or sits inside this team's worktree folder" "$VOL/$ROOT/st"

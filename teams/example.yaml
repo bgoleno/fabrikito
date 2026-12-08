@@ -133,6 +133,9 @@ prompts:
                                # @@WORKDIR@@ @@WORKTREE_ROOT@@ @@VOLUME@@ @@ROSTER@@ @@GATE_MAX_BLOCKS@@
                                # @@NOTE@@ (the seat's progress note, <state>/notes/<role>.md)
                                # @@DOCS_REPOS@@ (repo.docs_repos, one line, or none)
+                               # @@WORKDIR_RULE@@ @@DESTRUCTIVE_SCOPE@@ (where the seat works, and where
+                               # rule 6 allows git reset --hard and git clean: a project seat in
+                               # repo.path is told its folder is the main checkout, #407)
   # project: ../projects/myapp/project.md
                                # optional: your project's specifics (what the product is, folders
                                # that are off limits, a running instance never to touch, the gate,
