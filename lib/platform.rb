@@ -16,7 +16,7 @@
 #   ruby lib/platform.rb lock-dir <home> [os]       Platform.lock_dir
 #   ruby lib/platform.rb removable-root <path> [os] Platform.removable_root (exit 1 when there is none)
 #   ruby lib/platform.rb fold <path>                Platform.fold
-#   ruby lib/platform.rb parse-acl <file> <os> <owner> [folder|parent]
+#   ruby lib/platform.rb parse-acl <file> <os> <owner>[,<user>...] [folder|parent|file]
 #                                                   Platform.parse_acl of an ACL's text, one entry a line
 # Written for Ruby 2.6 (macOS's system Ruby), and runs under 3.2.
 
@@ -142,10 +142,14 @@ module Platform
   # folder (:folder), add, remove or rename any entry in it; for the folder it is in (:parent), add or remove
   # a folder there, which is enough to move the lock folder aside or put another in its place. On both,
   # changing the ACL itself or the owner counts, since that grants the rest. macOS names the rights; Linux
-  # has only w, and a named entry's w counts only where the mask has w too.
+  # has only w, and a named entry's w counts only where the mask has w too. For the lock file (:file),
+  # removing it, which macOS's delete right on a file allows with no write on its folder, or changing
+  # its ACL or owner. On Linux only the folder's w lets a user remove a file, so a file's ACL counts for
+  # nothing there.
   MAC_ACL_OPENS = {
     folder: %w[add_file add_subdirectory delete_child delete writesecurity chown write append],
-    parent: %w[add_subdirectory delete_child writesecurity chown]
+    parent: %w[add_subdirectory delete_child writesecurity chown],
+    file: %w[delete writesecurity chown]
   }.freeze
 
   # The ACL of <path> as its tool prints it, as bytes: [text, nil], or [nil, why it was not read]. macOS:
@@ -160,17 +164,21 @@ module Platform
     [nil, "#{File.basename(cmd[0])} was not found"]
   end
 
-  # The entries of an ACL's text (as acl_text gives it) that open the folder to users other than <owner>
-  # (a user name), as the tool writes them, bytes: allow entries only, since a deny entry takes rights away.
+  # The entries of an ACL's text (as acl_text gives it) that open the folder to users other than <owners>
+  # (user names: the owner, and the user who runs the lock, who is no threat to it), as the tool writes
+  # them, bytes: allow entries only, since a deny entry takes rights away.
   # An entry that only a folder made later inherits (only_inherit) counts too: the lock file is made later.
-  def parse_acl(text, on, owner, kind = :folder)
+  # macOS prints an inherited entry as "<name> inherited allow ...": the owner's own is still the owner's.
+  def parse_acl(text, on, owners, kind = :folder)
     text = text.to_s.b
-    own = "user:#{owner}".b
+    own = Array(owners).map { |o| "user:#{o}".b }
     if on == :macos
       opens = MAC_ACL_OPENS.fetch(kind)
       text.each_line.map { |l| l.chomp.match(/\A *\d+: (.+) (allow|deny) ([a-z_,]+)\z/n) }.compact.select do |m|
-        m[2] == 'allow' && m[1] != own && !(m[3].split(',') & opens).empty?
+        m[2] == 'allow' && !own.include?(m[1].sub(/ inherited\z/n, '')) && !(m[3].split(',') & opens).empty?
       end.map { |m| "#{m[1]} #{m[2]} #{m[3]}".b }
+    elsif kind == :file
+      []
     else
       # One entry a line, type:qualifier:rwx, then a #effective: comment when the mask takes rights away
       # (worked out here from the mask, not read from the comment). default: entries are for what is made
@@ -181,21 +189,24 @@ module Platform
       mask_w = mask[1][1] == 'w'
       ents.select do |e|
         m = e.match(/\A(user|group):([^:]*):([r-][w-][x-])\z/n)
-        # The owner, as user:: or by name, is not someone else; group:: (the folder's group) is.
-        m &&!(m[1] == 'user' && (m[2].empty? || "user:#{m[2]}".b == own)) && m[3][1] == 'w' && mask_w
+        # The owners, as user:: or by name, are not someone else; group:: (the folder's group) is.
+        m && !(m[1] == 'user' && (m[2].empty? || own.include?("user:#{m[2]}".b))) && m[3][1] == 'w' && mask_w
       end
     end
   end
 
   # The entries of <path>'s ACL that open it to others: [entries, nil], or [nil, why the ACL was not read].
-  def acl_opening(path, owner, kind = :folder, on = os)
+  # A file's ACL is not read on Linux, where it counts for nothing (see MAC_ACL_OPENS).
+  def acl_opening(path, owners, kind = :folder, on = os)
+    return [[], nil] if kind == :file && on != :macos
     text, why = acl_text(path, on)
-    text ? [parse_acl(text, on, owner, kind), nil] : [nil, why]
+    text ? [parse_acl(text, on, owners, kind), nil] : [nil, why]
   end
 
-  # The command that removes a folder's whole ACL, for a message.
+  # The command that removes a folder's whole ACL, for a message. On macOS it clears the files in it too,
+  # the lock file's included, since a file's own ACL can let others remove it.
   def acl_clear(on = os)
-    on == :macos ? 'chmod -N' : 'setfacl -b'
+    on == :macos ? 'chmod -R -N' : 'setfacl -b'
   end
 end
 
@@ -203,7 +214,7 @@ if $PROGRAM_NAME == __FILE__
   usage = lambda do
     warn 'usage: ruby lib/platform.rb os | mounted <path> | mount-points | parse-mountinfo <file> | ' \
          'lock-dir <home> [os] | removable-root <path> [os] | fold <path> | ' \
-         'parse-acl <file> <os> <owner> [folder|parent]'
+         'parse-acl <file> <os> <owner>[,<user>...] [folder|parent|file]'
     exit 64
   end
   on = lambda do |name|
@@ -228,8 +239,8 @@ if $PROGRAM_NAME == __FILE__
   # An argument comes in the locale's encoding, which is ASCII where LANG is unset (CI): a path is UTF-8.
   when 'fold' then a ? puts(Platform.fold(a.dup.force_encoding(Encoding::UTF_8))) : usage.call
   when 'parse-acl'
-    usage.call unless a && b && c && %w[folder parent].include?(d || 'folder')
-    Platform.parse_acl(File.binread(a), on.call(b), c, (d || 'folder').to_sym).each { |e| $stdout.write(e, "\n") }
+    usage.call unless a && b && c && %w[folder parent file].include?(d || 'folder')
+    Platform.parse_acl(File.binread(a), on.call(b), c.split(','), (d || 'folder').to_sym).each { |e| $stdout.write(e, "\n") }
   else usage.call
   end
 end

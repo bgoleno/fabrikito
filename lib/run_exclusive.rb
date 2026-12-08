@@ -168,7 +168,7 @@ def lock_dir!(dir, parents = false)
   # the platform layer; where its tool is missing or fails, the other checks still hold and a refusal says
   # the ACL was not read. On Linux an ACL grants write to others only through its mask, which the mode's
   # group bits show, so the mode check below refuses such a folder even then.
-  ents, acl_why = Platform.acl_opening(dir, owner_name(st.uid), :folder)
+  ents, acl_why = Platform.acl_opening(dir, [owner_name(st.uid)], :folder)
   if ents && !ents.empty?
     die(format("%s has an ACL that lets others write in it (%s), and the lock is never taken in it: remove the ACL (%s %s), or move it aside", dir, acl_shown(ents), Platform.acl_clear, quoted(dir)))
   end
@@ -191,7 +191,9 @@ def parent_dir!(dir)
   if pst.uid != Process.uid && pst.uid != 0
     die("#{dir} is in #{parent}, which another user owns, and the lock is never taken there: that user could move the lock folder aside. Name a lock in a folder of your own with FABRIKITO_RUN_LOCK")
   end
-  ents, acl_why = Platform.acl_opening(real, owner_name(pst.uid), :parent)
+  # The user who runs the lock is no threat to it: an entry for that user in a root-owned folder's ACL
+  # (Finder's Sharing & Permissions writes one) does not count.
+  ents, acl_why = Platform.acl_opening(real, [owner_name(pst.uid), owner_name(Process.uid)].uniq, :parent)
   if ents && !ents.empty?
     die(format("%s is in %s, whose ACL lets others add or remove a folder there (%s), and the lock is never taken there: they could move the lock folder aside. Remove those entries from it, or name a lock in another folder with FABRIKITO_RUN_LOCK", dir, parent, acl_shown(ents)))
   end
@@ -226,7 +228,25 @@ end
 def acl_unread(why)
   why ? "; its ACL was not read (#{why})" : ""
 end
+
+# The lock file's own ACL, when the file is there (#405): on macOS a file's delete right lets a user remove
+# it with no write on its folder, and the next run would take a lock on a new file while this one is
+# held. Entries for the user who runs the lock do not count. A link or a file that is not regular is left
+# to open_lock, which refuses it by name; where the ACL tool fails, the folder's checks still hold.
+def lock_file!(lock)
+  st = File.lstat(lock)
+  return if st.symlink? || !st.file?
+  ents, = Platform.acl_opening(lock, [owner_name(Process.uid)], :file)
+  if ents && !ents.empty?
+    die(format("%s has an ACL that lets others remove or replace it (%s), and the lock is never taken through it: remove the ACL (%s %s), or move it aside", lock, acl_shown(ents), Platform.acl_clear, quoted(File.dirname(lock))))
+  end
+rescue Errno::ENOENT
+  nil
+rescue SystemCallError => e
+  die("cannot read #{lock}: #{e.message}")
+end
 lock_dir!(File.dirname(lock), default_lock)
+lock_file!(lock)
 
 def unsafe?(path)
   st = File.lstat(path)
@@ -477,6 +497,7 @@ write_record.call(holder)
 # elsewhere in a queue would not hold up (docs/gate.md).
 if legacy
   lock_dir!(File.dirname(legacy), true)
+  lock_file!(legacy)
   legacy_f, legacy_waited = wait_for(legacy, legacy_holder, started, true)
   waited ||= legacy_waited
   write_record.call(legacy_holder)

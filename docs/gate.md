@@ -104,10 +104,13 @@ does not wait a second time.
   would then hold two different locks. This holds for the default folder, the old-name one and one named by
   `FABRIKITO_RUN_LOCK`. The run exits 1 before its command starts, naming the folder and the fix (`chmod
   go-w <folder>`, or a lock in a folder of your own). An ACL that lets others write in the lock folder is
-  refused too, naming its entries and the fix (`chmod -N <folder>` on macOS, `setfacl -b <folder>` on
-  Linux), and so is a lock folder in a folder that others could move it out of: one owned by another user
+  refused too, naming its entries and the fix (`chmod -R -N <folder>` on macOS, which clears the lock
+  file's ACL as well, `setfacl -b <folder>` on Linux). On macOS, so is a lock file whose own ACL lets
+  others remove it, change its ACL or change its owner, since a file's delete right needs no write on its
+  folder. So is a lock folder in a folder that others could move it out of: one owned by another user
   (root aside), one whose group or others can write it without the sticky bit, or one whose ACL lets others
-  add or remove a folder there ([#405](../../../issues/405)). Only that one folder is read, not the
+  add or remove a folder there ([#405](../../../issues/405)). An ACL entry for the owner, inherited or
+  not, or for the user who runs the lock, does not count. Only that one folder is read, not the
   folders above it. Linux reads an ACL with `getfacl`; on a host without it, the other checks still hold,
   and a refusal says the ACL was not read. These checks read owners and modes, and so keep out nobody on a
   volume mounted `noowners` (Finder's "ignore ownership on this volume"), where every user is the owner: a
