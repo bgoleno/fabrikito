@@ -217,7 +217,7 @@ its limit. The allowance is 1 GB, a constant (issue B): a judgement, since the f
 `job.env` is empty by default: setting a runtime's options for every process in a seat changes how the
 project's own tools run, which is the team's decision. It refuses the names fabrikito and Claude Code
 rely on or that change what a shell or the loader runs: `TEAM_*`, `FABRIKITO_*`,
-`CLAUDE_CODE_MESSAGING_*`, `TMUX*`, `DYLD_*`, `LD_*`, `BASH_ENV` and `ENV`, compared without case.
+`CLAUDE_CODE_MESSAGING_*`, `TMUX*`, `DYLD_*`, `LD_*`, `BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS` and `PS4`, compared without case.
 
 `check` prints the host's RAM, the reserve and each seat's limits, and warns when the team limits of the
 teams on this host (its own, `other_teams`, and those it finds) add up to more than RAM minus the reserve.

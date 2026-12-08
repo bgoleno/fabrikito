@@ -213,7 +213,8 @@ permissions:
 #     memory: 2.5G      # one process tree a seat started (a gate run, a test runner); at least 64M
 #     max_age: 4h       # a detached job older than this is to be stopped (s, m or h)
 #     env: {}           # variables for each job, e.g. { JAVA_TOOL_OPTIONS: "-Xmx1g" }. Refused:
-#                       # TEAM_*, FABRIKITO_*, CLAUDE_CODE_MESSAGING_*, TMUX*, DYLD_*, LD_*, BASH_ENV, ENV
+#                       # TEAM_*, FABRIKITO_*, CLAUDE_CODE_MESSAGING_*, TMUX*, DYLD_*, LD_*, BASH_ENV, ENV,
+#                       # SHELLOPTS, BASHOPTS, PS4 (compared without case)
 #   watch:
 #     interval: 5s      # at least 1s
 # A role overrides its seat's memory and job under roles.<id>.limits:

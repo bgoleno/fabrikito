@@ -219,7 +219,7 @@ RESERVE_MIN = 10
 RESERVE_MAX = 75
 # job.env names that fabrikito and Claude Code rely on, or that change what a shell or the loader runs.
 # Compared in upper case, so a spelling in another case is refused too.
-JOB_ENV_REFUSED = [/\ATEAM_/, /\AFABRIKITO_/, /\ACLAUDE_CODE_MESSAGING_/, /\ATMUX/, /\ADYLD_/, /\ALD_/, /\ABASH_ENV\z/, /\AENV\z/].freeze
+JOB_ENV_REFUSED = [/\ATEAM_/, /\AFABRIKITO_/, /\ACLAUDE_CODE_MESSAGING_/, /\ATMUX/, /\ADYLD_/, /\ALD_/, /\ABASH_ENV\z/, /\AENV\z/, /\ASHELLOPTS\z/, /\ABASHOPTS\z/, /\APS4\z/].freeze
 # Role ids taken by the memory watcher (memory C): its tmux session is <prefix>-watch, and its notices
 # carry the label [from fabrikito], which say would give a seat of that id.
 RESERVED_IDS = {

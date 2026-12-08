@@ -590,7 +590,7 @@ reject "an unknown limits section" "unknown key(s) under 'limits': hosts" "" "li
 reject "an unknown limits key" "unknown key(s) under limits.job: memroy" "" "limits: { job: { memroy: 1G } }"
 reject "an unknown role limits key" "unknown key(s) under roles.em.limits: cpu" "" "" ", limits: { cpu: 2 }"
 reject "auto as a job limit" "limits.job.memory: cannot read the size \"auto\"" "" "limits: { job: { memory: auto } }"
-for n in TEAM_ROLE FABRIKITO_X CLAUDE_CODE_MESSAGING_SOCKET TMUX TMUX_TMPDIR DYLD_INSERT_LIBRARIES LD_PRELOAD ld_library_path BASH_ENV ENV; do
+for n in TEAM_ROLE FABRIKITO_X CLAUDE_CODE_MESSAGING_SOCKET TMUX TMUX_TMPDIR DYLD_INSERT_LIBRARIES LD_PRELOAD ld_library_path BASH_ENV ENV SHELLOPTS BASHOPTS PS4; do
   reject "the job.env name $n" "limits.job.env: $n is refused" "" "limits: { job: { env: { $n: x } } }"
 done
 reject "a refused job.env name in a role" "roles.em.limits.job.env: BASH_ENV is refused" "" "" ", limits: { job: { env: { BASH_ENV: /x } } }"
