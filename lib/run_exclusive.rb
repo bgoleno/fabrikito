@@ -125,7 +125,11 @@ def holder_shown(holder, old_lock)
   rec = record(holder)
   plain = who(rec)
   return plain unless old_lock && rec.is_a?(Hash) && rec["waiting_for_old_lock"] == true && alive?(rec["pid"])
-  "#{plain}. It has not started its command yet: it is waiting for the old-name lock (#{old_lock}, the lock of a checkout from before the rename), held by #{who(record("#{old_lock}.holder"))}"
+  old = record("#{old_lock}.holder")
+  # The two records are read one after the other. If the holder took the old lock and wrote both in
+  # between, the old record is its own: it is not waiting any more, so it reads as a plain holder (tl on #441).
+  return plain if old.is_a?(Hash) && old["pid"] == rec["pid"]
+  "#{plain}. It has not started its command yet: it is waiting for the old-name lock (#{old_lock}, the lock of a checkout from before the rename), held by #{who(old)}"
 end
 
 # Nesting: a run-exclusive inside the command of another (a gate script that calls it again) would wait
@@ -401,7 +405,8 @@ end
 # Waits for one lock in the order of its queue (#283), and returns the open file with the lock on it and
 # whether this run had to wait. old_name: the lock is the old default lock (#273), and the messages say so.
 # old_lock: the old-name lock its holder may still be waiting for (holder_shown), or nil.
-def wait_for(lock, holder, started, old_name, old_lock = nil)
+# on_wait: called once, when this run finds it must wait, before its first "waiting for" line.
+def wait_for(lock, holder, started, old_name, old_lock = nil, on_wait = nil)
   what = old_name ? "the old-name lock" : "the lock"
   waited = false
   reminded = Time.now
@@ -445,6 +450,7 @@ def wait_for(lock, holder, started, old_name, old_lock = nil)
     now = Time.now
     line = n.zero? ? "" : "; #{n} earlier run#{n == 1 ? " is" : "s are"} waiting ahead of this one"
     if !waited
+      on_wait.call if on_wait
       say "waiting for #{what} (#{lock}), held by #{holder_shown(holder, old_lock)}#{line}#{old_name ? " (the lock of a checkout from before the rename)" : ""}"
       waited = true
     elsif now - reminded >= REMIND
@@ -471,9 +477,6 @@ rec = {
   "cwd" => utf8(Dir.pwd).scrub,
   "cmd" => utf8(args.join(" ")).scrub[0, 300],
 }
-# Until this run also holds the old-name lock it has not started its command, and the record says so for
-# the runs waiting for the new lock (holder_shown, #390). Goes with the old names after 0.4.0.
-rec["waiting_for_old_lock"] = true if legacy
 # Each record is written as soon as its lock is held. The new one therefore exists while this run still
 # waits for the old lock, which can be a whole run of an older checkout: a run of this version that
 # waits for the new lock meanwhile is told who holds it, not "an unknown holder" (tl on #361).
@@ -522,12 +525,21 @@ write_record.call(holder)
 if legacy
   lock_dir!(File.dirname(legacy), true)
   lock_file!(legacy)
-  legacy_f, legacy_waited = wait_for(legacy, legacy_holder, started, true)
+  # While this run waits for the old lock it holds the new one but has not started its command, and the
+  # new record says so for the runs waiting for the new lock (holder_shown, #390). The record says it only
+  # once the old lock is found busy, from wait_for: a run that takes a free old lock is never reported as
+  # waiting for it, however long its checks of the old folder above take (tl on #441). Goes with the old
+  # names after 0.4.0.
+  mark_waiting = lambda do
+    rec["waiting_for_old_lock"] = true
+    write_record.call(holder)
+  end
+  legacy_f, legacy_waited = wait_for(legacy, legacy_holder, started, true, nil, mark_waiting)
   waited ||= legacy_waited
-  # Both locks are held: the new record no longer says this run waits (#390). It is rewritten before the
-  # old record is written, so a waiting run never reads "waiting" with this run's own record at the old name.
-  rec.delete("waiting_for_old_lock")
-  write_record.call(holder)
+  # Both locks are held: the new record no longer says this run waits. It is rewritten before the old
+  # record is written, so the two are not both on disk with the new one still saying it waits (a waiting
+  # run that reads them in between can still pair them: holder_shown leaves that out).
+  write_record.call(holder) if rec.delete("waiting_for_old_lock")
   write_record.call(legacy_holder)
 end
 say "got the lock after #{(Time.now - started).round}s" if waited

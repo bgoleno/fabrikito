@@ -851,6 +851,42 @@ touch $rx/go; rx_wait $po; rx_wait $pa; ra=$?; rx_wait $pc; rc=$?
   && [ $ra = 0 ] && [ $rc = 0 ] && [ "$(tr '\n' ' ' < $m)" = "R start R end A start A end C start C end " ] \
   && ok "run-exclusive: when the old-name lock's holder has no record to read, a waiting run says the new lock's holder has not started and waits for the old-name lock, held by an unknown holder" \
   || { bad "run-exclusive: the waiting line with no old-name record (waiting=$waiting rc $ra $rc marks: $(tr '\n' ' ' < $m))"; cat $rx/leg10-c.err; }
+# A holder that finds the old lock free is never reported as waiting for it, not even while it checks the
+# old folder before it tries that lock (tl on #441). slow-shim.rb holds the holder in that check, at the
+# ACL of the old folder (the only folder named software-factory), until the case lets it go; it marks
+# that it got there, and otherwise works as the shim. C queues for the new lock in that window.
+cat > $rx/slow-shim.rb <<R
+require File.realpath("$SRC/lib/platform.rb")
+module Platform
+  class << self
+    alias_method :rx_slow_acl_text, :acl_text
+    def acl_text(path, *rest)
+      if File.basename(path.to_s) == "software-factory"
+        File.write("$rx/leg11.in", "")
+        sleep 0.05 until File.exist?("$rx/leg11.go")
+      end
+      rx_slow_acl_text(path, *rest)
+    end
+  end
+end
+load File.join(__dir__, "shim.rb")
+R
+m=$rx/leg11.marks; rm -f "$rx/go" "$rx/leg11.in" "$rx/leg11.go" "$m"
+TEAM_ROLE=newseat env -u FABRIKITO_RUN_LOCK -u FACTORY_RUN_LOCK -u FABRIKITO_RUN_EXCLUSIVE_HELD -u FACTORY_RUN_EXCLUSIVE_HELD FAKE_HOME=$fh ruby $rx/slow-shim.rb $SRC/lib/run_exclusive.rb -- $rx/hold A $m $rx/go 2>$rx/leg11-a.err &
+pa=$!
+rx_until "[ -e $rx/leg11.in ]"; inwin=$?
+TEAM_ROLE=third rx_def $rx/hold C $m $rx/go 2>$rx/leg11-c.err &
+pc=$!
+rx_until "grep -q 'waiting for the lock' $rx/leg11-c.err"; waiting=$?
+c_first=$(grep -m 1 "waiting for the lock ($newlock)" $rx/leg11-c.err)
+touch $rx/leg11.go
+rx_until "grep -q 'A start' $m 2>/dev/null"
+touch $rx/go; rx_wait $pa; ra=$?; rx_wait $pc; rc=$?
+[ $inwin = 0 ] && [ $waiting = 0 ] && echo "$c_first" | grep -q "held by newseat[^(]* (pid [0-9][0-9]*, in .*: $rx/hold A $m $rx/go$" \
+  && ! echo "$c_first" | grep -q -e 'not started' -e 'old-name' && ! grep -q 'old-name lock' $rx/leg11-a.err \
+  && [ $ra = 0 ] && [ $rc = 0 ] && [ "$(tr '\n' ' ' < $m)" = "A start A end C start C end " ] \
+  && ok "run-exclusive: a holder that finds the old-name lock free is not reported as waiting for it, even while it checks the old folder" \
+  || { bad "run-exclusive: a holder that finds the old-name lock free (in window=$inwin waiting=$waiting rc $ra $rc marks: $(tr '\n' ' ' < $m))"; cat $rx/leg11-a.err $rx/leg11-c.err; }
 # TERM to a run of this version while it waits in the old queue: it ends with 143 and its command never
 # ran, and it leaves nothing: no place in the old queue, the new lock free, no holder record of its own.
 # The older run is untouched, and a later run of this version goes ahead once it has ended. Started
@@ -894,6 +930,7 @@ else
   skip "run-exclusive: while the holder of the new lock waits for the old-name lock, a waiting run's first and still-waiting lines say it has not started its command and name who holds the old-name lock" "$rx_mac"
   skip "run-exclusive: once the holder of the new lock has the old-name lock too and runs its command, a waiting run's still-waiting lines name it as a plain holder" "$rx_mac"
   skip "run-exclusive: when the old-name lock's holder has no record to read, a waiting run says the new lock's holder has not started and waits for the old-name lock, held by an unknown holder" "$rx_mac"
+  skip "run-exclusive: a holder that finds the old-name lock free is not reported as waiting for it, even while it checks the old folder" "$rx_mac"
   skip "run-exclusive: TERM to a run waiting in the old queue ends it with 143 and leaves no ticket, no record and a free new lock; the older run and a later run are unaffected" "$rx_mac"
   skip "run-exclusive: a run with only the old names, started inside a run of this version on the default lock, starts without waiting for its parent" "$rx_mac"
   skip "run-exclusive: the old lock is named by its normal path, so an old-name run nested in this version's run finds its parent when the home folder's path is not normal" "$rx_mac"
