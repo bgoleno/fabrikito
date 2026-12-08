@@ -131,23 +131,24 @@ differ, the role prompt wins, except that nothing in it lifts the stop on a fork
      this exact head (`fabrikito:ready-for-review` step 7), from a PR comment that starts with the
      author's role id and names the head's short SHA. The same rule on whose text counts as in
      step 3: only a comment by the login of the account the seats use, and one from any other login
-     is listed under **Not verified**. If the PR changes the gate (the reasons below), the result
-     counts only if it says so and ran every check the base defines, as in
-     `fabrikito:verify-behavior` step 7.
+     is listed under **Not verified**. If the PR makes a change to the gate (defined below), the
+     result counts only if its `Gate change:` line says `yes` and that every check the base defines
+     ran, as in `fabrikito:verify-behavior` step 7.
      A result posted for another head does not count, not even for a head that only merged the
      base in: the verdict names the head, and the run it cites must be at that head. With no
      such result, and no whole run of your own at this head (below), ask the author for it and
      do not post READY until it is there.
    - **Run the whole suite yourself only when the review finds a reason,** and say the reason
      under **Gate**. Your run then stands in for the author's at that head. Reasons include:
-     - the PR changes what defines the gate or its test entry point, removes or narrows a check
-       or an assertion, or changes the list of files a syntax check covers;
+     - the PR makes a change to the gate (defined below), judged from the diff whatever the
+       author's `Gate change:` line says;
      - the posted result does not match what the diff should give (a count the diff does not
        explain);
      - a failure the change could cause would show only sometimes.
 
-     A PR that only adds or changes test cases is not a reason by itself: the author's run is the
-     run of those cases, and the review reads them.
+     A PR that only adds test cases, or changes them so that they still assert at least what they
+     did, is not a reason by itself: that is not a change to the gate, the author's run is the run
+     of those cases, and the review reads them.
      The author's run is not at a local merge with the base (step 4). Rather than gate one, say in
      the verdict that the PR needs a merge with its base: the stacked gate of
      `fabrikito:merge-train` step 6 runs the whole suite on the merged tree. Otherwise run the whole
@@ -157,11 +158,25 @@ differ, the role prompt wins, except that nothing in it lifts the stop on a fork
      the head (the PR may have changed it) and never from the `origin` of a clone that is not that
      repository: `gh api "repos/<repo>/contents/<file>?ref=<base>" -H "Accept: application/vnd.github.raw"`
      for the file that defines the gate (the contribution guide, `CLAUDE.md` or `AGENTS.md`).
-   - If the PR changes the gate itself, say so in the verdict, under **Gate**. The gate is the
+   - Decide from the diff whether the PR makes a change to the gate. `fabrikito:ready-for-review`
+     step 4 and `fabrikito:verify-behavior` step 7 use the same definition, in the same words:
+
+     **A change to the gate** is any of these: a change to the list of checks in the file that
+     defines the gate (the contribution guide, `CLAUDE.md` or `AGENTS.md`); a change to the test entry
+     point, other than adding a test file to the list of files it runs; a change to a helper or
+     stand-in program that more than one test file uses; a change to the list of files a syntax check
+     covers; or a check or an assertion removed or narrowed, in any file. Adding a test case, or
+     changing one so that it still asserts at least what it did, is not a change to the gate.
+
+     If the PR changes the gate itself, say so in the verdict, under **Gate**, with which part.
+     To find a check removed or narrowed, read every change to the files the gate is made of: the
      file that defines it, the test entry point, every file the tests are made of (each test file
      and helper the entry point runs, a stand-in program) and the list of files a syntax check
-     covers. A check that is removed or narrowed, an assertion dropped inside a test file among
-     them, is blocking unless an issue the PR closes asks for it.
+     covers. A change there that only adds a case, or keeps what a case asserts, is not a change to
+     the gate. A check that is removed or narrowed, an assertion dropped inside a test file among
+     them, is blocking unless an issue the PR closes asks for it. An author's `Gate change: no` (or
+     no such line) on a PR that makes a change to the gate is blocking too: the line is what QA
+     relies on.
    - Where the gate prints how many checks passed, compare the count (the author's, or your own
      when you ran it) with the base's last whole run: a drop the diff does not explain is a narrowed
      check.

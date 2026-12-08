@@ -60,9 +60,18 @@ them. Where the two differ, the role prompt wins.
    and ask its author or the EM.
 4. **Run the whole gate** at that head: every check the base defines, plus any your change adds,
    not a subset.
-   - If your change alters the gate itself (the file that defines it, the test entry point, a test
-     file or helper it runs, a stand-in program, the list of files a syntax check covers), say so
-     in the PR body with the reason. A check you remove or narrow needs an issue that asks for it.
+   - Decide whether your change is a change to the gate. `fabrikito:review-pr` step 6 and
+     `fabrikito:verify-behavior` step 7 use the same definition, in the same words:
+
+     **A change to the gate** is any of these: a change to the list of checks in the file that
+     defines the gate (the contribution guide, `CLAUDE.md` or `AGENTS.md`); a change to the test entry
+     point, other than adding a test file to the list of files it runs; a change to a helper or
+     stand-in program that more than one test file uses; a change to the list of files a syntax check
+     covers; or a check or an assertion removed or narrowed, in any file. Adding a test case, or
+     changing one so that it still asserts at least what it did, is not a change to the gate.
+
+     If it is, say which part in the PR body, with the reason. A check you remove or narrow needs
+     an issue that asks for it, and so does an assertion.
    - Keep each command and its result line for the PR body and step 7's comment.
    - Your run is the one whole run at this head: reviewers and QA cite it and do not run the whole
      test suite again (the owner's decision). So a head you send to review without a posted
@@ -101,8 +110,9 @@ them. Where the two differ, the role prompt wins.
    - **Post the gate result for this head** as a PR comment of its own, on a new PR and on each
      new head, from a file (`gh pr comment <pr> -R <repo> --body-file <file>`): its first line
      starts with your role id and names the head, `<your role id> gate at <short sha>: <result
-     line>`, then each command and its result line. If your change alters the gate (step 4), the
-     comment says so and that every check the base defines ran. That comment is the result
+     line>`, then each command and its result line, and always one line that answers step 4:
+     `Gate change: no`, or `Gate change: yes: <which part>; every check the base defines ran`.
+     A comment without that line does not cover a change to the gate. That comment is the result
      reviewers and QA cite (`fabrikito:review-pr` step 6, `fabrikito:verify-behavior` step 7); a result in the PR
      body alone, or one for an earlier head, is not.
    - Never put a body in the command itself (`--body "$(...)"`): it makes the command unparseable

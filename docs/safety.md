@@ -169,9 +169,21 @@ the main checkout's path ([#108](../../../issues/108)). Claude Code names the fo
 every non-alphanumeric character turned into `-`; a name over 200 characters is matched by its first
 200 and a `*`, because Claude Code appends a hash to it. As with the other denies, Bash redirects, `tee`
 and `cp` into the folder are stopped too, and a script that opens the file itself is not (checked on
-Claude Code 2.1.314). `check` names the deny in each seat's `added:` line. The deny covers only that
-default folder: if you set `autoMemoryDirectory` in your settings, your sessions load memory from the
-folder it names, and the deny keeps protecting a folder nobody reads, with no warning.
+Claude Code 2.1.314). `check` names the deny in each seat's `added:` line.
+
+A project seat whose folder is not part of the repository (another clone, a worktree of one, another
+repository, or a folder outside git) has a memory folder of its own, which your sessions in that folder
+load ([#409](../../../issues/409)). That seat's deny covers it too, in the same spellings. Claude Code
+names it after the main checkout of the folder's repository, or, outside git, after the folder itself.
+fabrikito finds that checkout by reading the `.git` files from the seat's folder up, without running
+git there. In a submodule, or a clone made with `--separate-git-dir`, it takes the folder that holds
+the `.git` file (not checked against Claude Code). `check` names that checkout in the seat's `added:` line. For a worktree of a
+bare repository, which has no main checkout, or a `.git` file that cannot be read, `check` warns that
+the deny does not cover the seat's folder. Worktree seats, and project seats inside the repository or
+in a worktree of it, share the repository's folder, so they get only that deny. The deny covers only
+these default folders: if you set `autoMemoryDirectory` in your settings, or
+`CLAUDE_CODE_PROJECT_DIR_NAME` beside `CLAUDE_CONFIG_DIR`, your sessions load memory from another
+folder, and the deny keeps protecting a folder nobody reads, with no warning.
 
 These rules are an accident guard, not a security boundary: every seat runs as the owner's OS user,
 with the owner's GitHub credential, and can change what loads. [#29](../../../issues/29) tracks making
