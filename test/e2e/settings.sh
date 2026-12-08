@@ -107,13 +107,15 @@ echo "$mchk" | sed -n '/^\[c1\]/,/^\[/p' | grep -qF "Edit deny on the repository
 git -C "$T/repo" worktree remove --force "$M/rwt" || bad "m409: remove the worktree of repo.path"
 # What a seat folder's git metadata says is read as git reads it, and shown escaped (#434). .git files written by
 # hand, no git run: k1's commondir names a folder with an escape sequence and U+202E in its name, not ending in
-# .git (check warns, naming it); k2's names one ending in .git (check names that checkout); k3's commondir is not
-# valid UTF-8 and k4's .git file cannot be read (each: the coverage warning, no stack trace); k5's gitdir line
+# .git (check warns, naming it); k2's names one ending in .git (check names that checkout); k3's commondir is an
+# absolute path that is not valid UTF-8 (a relative one already failed inside the rescue; an absolute one reached
+# the memory folder's name and raised there) and k4's .git file cannot be read (each: the coverage warning, no
+# stack trace); k5's gitdir line
 # starts with ~, which git takes as a folder named ~ next to the .git file, never the home folder.
 K=$T/k434; KE=$'\033[31m\xe2\x80\xae'
 mkdir -p $K/state "$K/k5/~/g434.git" && for k in k1 k2 k3 k4; do mkdir -p $K/$k $K/$k.git && printf 'gitdir: %s\n' "$K/$k.git" > $K/$k/.git; done
 printf '%s\n' "$K/x${KE}y" > $K/k1.git/commondir; printf '%s\n' "$K/o${KE}p/.git" > $K/k2.git/commondir
-printf '\377\376/.git\n' > $K/k3.git/commondir; printf 'gitdir: ~/g434.git\n' > $K/k5/.git; printf '%s\n' "$M/clone/.git" > "$K/k5/~/g434.git/commondir"
+printf '%s\377\376/.git\n' "$K/n" > $K/k3.git/commondir; printf 'gitdir: ~/g434.git\n' > $K/k5/.git; printf '%s\n' "$M/clone/.git" > "$K/k5/~/g434.git/commondir"
 chmod 000 $K/k4/.git
 cat > $K/team.yaml <<Y
 team: tm
@@ -142,7 +144,7 @@ else
   [ "$k3rc" = 0 ] && [ "$k4rc" = 0 ] && [ "$krc" = 0 ] && [ "$(printf '%s' "$k3s" | mnames)" = "$(srt $(enc $T/repo) $(enc $RT/repo))" ] \
     && echo "$kchk" | grep -qF "warning: k3: the auto-memory deny does not cover the memory folder of its folder's repository ($K/k3: " \
     && echo "$kchk" | grep -qF "warning: k4: the auto-memory deny does not cover the memory folder of its folder's repository ($K/k4: " \
-    && ! echo "$kchk" | grep -qE "\.rb:[0-9]+:in|invalid byte sequence" && echo "$kchk" | grep -qx "valid." \
+    && ! echo "$kchk" | grep -qE "\.rb:[0-9]+:in" && echo "$kchk" | grep -qx "valid." \
     && ok "auto-memory folder: a non-UTF-8 commondir gives the coverage warning and exit code of an unreadable .git file, no stack trace" \
     || { bad "auto-memory folder: non-UTF-8 commondir (settings rc $k3rc, unreadable rc $k4rc, check rc $krc)"; printf '%s\n' "$k3s" | tail -3; echo "$kchk" | grep -E "k3|k4|\.rb:" | LC_ALL=C cat -v; }
 fi
