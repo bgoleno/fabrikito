@@ -1346,9 +1346,10 @@ class TeamConfig
   # computed here, so such a name is matched by its first 200 characters and a *. Both spellings
   # of the checkout's path (as configured and real) give a name, and both spellings of each config
   # folder are denied. A seat with auto memory off still has its file tools; this keeps them out
-  # of the folder the owner's own sessions load at every start.
-  def memory_paths
-    names = [File.expand_path(repo_path), real_path(repo_path)].uniq.map do |p|
+  # of the folder the owner's own sessions load at every start. A project seat's folder outside the
+  # repository has a folder of its own as well (#409, see #memory_checkouts), denied to that seat.
+  def memory_paths(id)
+    names = memory_checkouts(id)[0].map do |p|
       n = p.gsub(/[^A-Za-z0-9]/, '-')
       n.length > 200 ? "#{n[0, 200]}*" : n
     end.uniq
@@ -1360,7 +1361,61 @@ class TeamConfig
   end
 
   def memory_rules(id)
-    auto_memory?(id) ? [] : memory_paths.map { |p| "Edit(/#{p})" }
+    auto_memory?(id) ? [] : memory_paths(id).map { |p| "Edit(/#{p})" }
+  end
+
+  # The checkouts a seat's memory deny names folders after, every spelling, and why one is missing, if
+  # it is (#409): the repository's main checkout, and for a project seat the checkout its own sessions
+  # name their memory folder after. A project seat's folder may be another clone, a worktree of one,
+  # or another repository, and the owner's own sessions there load that folder's MEMORY.md, as they
+  # load the repository's (#108). A worktree seat is a worktree of the repository: nothing to add.
+  def memory_checkouts(id)
+    out = [File.expand_path(repo_path), real_path(repo_path)]
+    return [out.uniq, nil] unless workdir_type(id) == 'project'
+
+    found = [File.expand_path(workdir(id)), real_path(workdir(id))].uniq.map { |p| memory_root(p) }
+    found.map(&:first).compact.each { |r| out += [r, real_path(r)] }
+    [out.uniq, found.map(&:last).compact.first]
+  end
+
+  # The checkout Claude Code names the auto-memory folder after for a session started in dir: "The
+  # <project> path is derived from the git repository, so all worktrees and subdirectories within the
+  # same repo share one auto memory directory. Outside a git repo, the project root is used instead"
+  # (https://code.claude.com/docs/en/memory#storage-location). Found by reading .git files as git
+  # writes them, from dir up, so nothing runs in a folder fabrikito does not own (no git, whose config
+  # there could name programs to run): a .git folder makes the folder holding it the checkout. A .git
+  # file names the git folder; a worktree's has a commondir file leading to the main repository's git
+  # folder, and the checkout is the folder holding that. Without commondir (a submodule, a clone with
+  # a separate git folder) the checkout is the folder holding the .git file. No .git up to / means
+  # outside git: dir itself. Returns [checkout, nil], or [nil, why] when there is no checkout to name:
+  # a worktree of a bare repository, or a .git file that cannot be read.
+  def memory_root(dir)
+    d = dir
+    loop do
+      g = File.join(d, '.git')
+      return [d, nil] if File.directory?(g)
+      return memory_root_from_file(d, g) if File.file?(g)
+      return [dir, nil] if d == '/'
+
+      d = File.dirname(d)
+    end
+  end
+
+  def memory_root_from_file(d, g)
+    text = File.read(g, mode: 'rb').force_encoding(Encoding::UTF_8)
+    gd = text.valid_encoding? ? text[/\Agitdir: *([^\r\n]+)/, 1] : nil
+    return [nil, "its .git file (#{g}) names no git folder"] if gd.nil?
+
+    gd = File.expand_path(gd, d)
+    cf = File.join(gd, 'commondir')
+    return [d, nil] unless File.file?(cf)
+
+    common = File.expand_path(File.read(cf, mode: 'rb').force_encoding(Encoding::UTF_8).strip, gd)
+    return [File.dirname(common), nil] if File.basename(common) == '.git'
+
+    [nil, "a worktree of a repository with no main checkout (#{common})"]
+  rescue SystemCallError, ArgumentError => e
+    [nil, "its .git file (#{g}) cannot be read: #{e.message}"]
   end
 
   def prompts_common_path
@@ -1562,7 +1617,11 @@ class TeamConfig
              end
       note = merged['allow'].any? { |r| note_rules(id).include?(r) } ? ', Edit allow on its own progress note and deny on the other seats\'' : ''
       tmp = merged['allow'].any? { |r| tmpdir_rules(id).include?(r) } ? ", Edit allow on its own temp folder (#{tmpdir(id)})" : ''
-      memo = mem.empty? ? '' : ", Edit deny on the repository's auto-memory folder (#{mem.size} spellings)"
+      # A project seat's own checkout (#409) is named in the spelling found first: as configured, or as git wrote it.
+      own = memory_checkouts(id)[0] - [File.expand_path(repo_path), real_path(repo_path)]
+      memo = if mem.empty? then ''
+             else ", Edit deny on the repository's auto-memory folder#{own.empty? ? '' : " and on that of #{own.first}"} (#{mem.size} spellings)"
+             end
       log = (merged['deny'] & logs).empty? ? '' : ', Read deny on the message log'
       triage = if id == TRIAGE_WRITER then ', Edit and Read allow on the triage record folder'
                elsif id == LOG_READER then ', Read allow and Edit deny on the triage record folder'
@@ -1790,7 +1849,19 @@ class TeamConfig
 
   # What `check` warns about. Warnings do not stop a start.
   def warnings
-    held_message_warnings + merge_warnings + triage_warnings + state_warnings + note_deny_warnings
+    held_message_warnings + merge_warnings + triage_warnings + state_warnings + note_deny_warnings + memory_warnings
+  end
+
+  # A project seat whose folder's checkout cannot be told (#409, see #memory_root) has only the
+  # repository's memory folder denied; the owner's sessions in its folder may load another.
+  def memory_warnings
+    roles.keys.reject { |id| auto_memory?(id) }.map do |id|
+      why = memory_checkouts(id)[1]
+      next unless why
+
+      "warning: #{id}: the auto-memory deny does not cover the memory folder of its folder's repository (#{workdir(id)}: #{why}). " \
+        "Only the repository's own folder (#{repo_path}) is denied."
+    end.compact
   end
 
   # A role other than TRIAGE_WRITER that lists the security-triage skill would write its records

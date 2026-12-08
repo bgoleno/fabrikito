@@ -45,6 +45,66 @@ missing=""; for r in em w1; do for p in "$MEMA" "$MEMB"; do rules $T/state/setti
 [ -z "$missing" ] && [ "$MEMA" != "$MEMB" ] && ok "auto-memory folder: Edit deny for em and w1 (auto memory off), both spellings of the repo path" || { bad "auto-memory folder deny missing:$missing"; rules $T/state/settings/w1.json deny | grep memory; }
 w2mem=$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/team.yaml settings w2 | grep -c '/memory/\*\*')
 [ "$w2mem" = 0 ] && ok "auto-memory folder: no deny for w2 (auto_memory: true)" || bad "auto-memory folder denied for w2 ($w2mem rules)"
+# A project seat whose folder is not in repo.path has another memory folder (#409): Claude Code names it
+# after the main checkout of the folder's repository, and outside git after the folder itself. mnames
+# <settings json on stdin>: the sorted folder names its memory denies cover under ~/.claude (real spelling).
+mnames() { ruby -rjson -e 'puts JSON.parse(STDIN.read)["permissions"]["deny"].grep(%r{\AEdit\(/(.*)/projects/([^/]*)/memory/\*\*\)\z}) { ($1 == ARGV[0] ? $2 : nil) }.compact.sort.uniq' "$RHC"; }
+srt() { printf '%s\n' "$@" | sort -u; }
+if git -C $T/proj rev-parse --git-dir >/dev/null 2>&1; then skip "auto-memory folder: em's own folder outside git" "$T/proj is inside a git repository here"
+else [ "$(mnames < $T/state/settings/em.json)" = "$(srt $(enc $T/repo) $(enc $RT/repo) $(enc $T/proj) $(enc $RT/proj))" ] \
+  && ok "auto-memory folder: em (a project seat outside git) also gets the deny on the folder named after its own folder, both spellings" || { bad "auto-memory folder: em's own folder"; mnames < $T/state/settings/em.json; }
+fi
+[ "$(mnames < $T/state/settings/w1.json)" = "$(srt $(enc $T/repo) $(enc $RT/repo))" ] && ok "auto-memory folder: w1 (a worktree seat) is denied the repository's folder only, as before" || { bad "auto-memory folder: w1's folders"; mnames < $T/state/settings/w1.json; }
+# A team of project seats in other repositories, every one with auto memory off: a second clone of the project
+# (c1), a folder inside it (c2), a worktree of that clone (c3: named after the clone, the main checkout), a
+# clone with a separate git folder (c4: the folder holding the .git file), a worktree of a bare repository
+# (c5: no main checkout, so check says the deny does not cover it), a folder outside git (c6: itself), a
+# worktree of repo.path (c7) and a worktree seat (w): those two get the repository's folder only.
+M=$T/m409; RM=$RT/m409
+mkdir -p $M/state $M/plain
+# The origin's HEAD names git's default branch, which the run never pushes: every clone names main.
+git clone -q -b main $T/local/origin.git $M/clone && mkdir -p $M/clone/sub && git -C $M/clone worktree add -q --detach $M/wt main \
+  && git clone -q -b main --separate-git-dir $M/sep.git $T/local/origin.git $M/sep && git clone -q --bare $T/local/origin.git $M/b.git \
+  && git -C $M/b.git worktree add -q --detach $M/bwt main && git -C $T/repo worktree add -q --detach $M/rwt origin/main || bad "m409: git fixtures"
+cat > $M/team.yaml <<Y
+team: tm
+repo: { path: $T/repo, github: local/origin.git, base: origin/main }
+project: { name: TestBoard, url: "https://github.com/users/x/projects/9" }
+storage: { volume: $VOL, root: $ROOT }
+sessions: { prefix: tm }
+prompts: { common: $SRC/roles/common.md }
+roles:
+  c1: { title: C1, workdir: { type: project, path: $M/clone }, prompt_text: "p" }
+  c2: { title: C2, workdir: { type: project, path: $M/clone/sub }, prompt_text: "p" }
+  c3: { title: C3, workdir: { type: project, path: $M/wt }, prompt_text: "p" }
+  c4: { title: C4, workdir: { type: project, path: $M/sep }, prompt_text: "p" }
+  c5: { title: C5, workdir: { type: project, path: $M/bwt }, prompt_text: "p" }
+  c6: { title: C6, workdir: { type: project, path: $M/plain }, prompt_text: "p" }
+  c7: { title: C7, workdir: { type: project, path: $M/rwt }, prompt_text: "p" }
+  w: { title: W, workdir: { type: worktree, name: m409-w }, prompt_text: "p" }
+Y
+mset() { TEAM_STATE_DIR=$M/state ruby $SRC/lib/team_config.rb $M/team.yaml settings $1 | mnames; }
+REPO2=$(srt $(enc $T/repo) $(enc $RT/repo))
+mm=""
+[ "$(mset c1)" = "$(srt $(enc $T/repo) $(enc $RT/repo) $(enc $M/clone) $(enc $RM/clone))" ] || mm="$mm c1"
+[ "$(mset c2)" = "$(mset c1)" ] || mm="$mm c2"
+[ "$(mset c3)" = "$(srt $(enc $T/repo) $(enc $RT/repo) $(enc $RM/clone))" ] || mm="$mm c3"
+[ "$(mset c4)" = "$(srt $(enc $T/repo) $(enc $RT/repo) $(enc $M/sep) $(enc $RM/sep))" ] || mm="$mm c4"
+[ "$(mset c5)" = "$REPO2" ] || mm="$mm c5"
+[ "$(mset c7)" = "$REPO2" ] || mm="$mm c7"
+[ "$(mset w)" = "$REPO2" ] || mm="$mm w"
+if git -C $M/plain rev-parse --git-dir >/dev/null 2>&1; then skip "auto-memory folder: a project seat outside git (c6)" "$M/plain is inside a git repository here"
+else [ "$(mset c6)" = "$(srt $(enc $T/repo) $(enc $RT/repo) $(enc $M/plain) $(enc $RM/plain))" ] || mm="$mm c6"; fi
+[ -z "$mm" ] && ok "auto-memory folder: a project seat in another clone, a folder of it, a worktree of it, a clone with a separate git folder or a folder outside git also gets the deny on its own repository's folder; a worktree seat and a worktree of repo.path do not" \
+  || { bad "auto-memory folders of project seats:$mm"; for r in c1 c2 c3 c4 c5 c6 c7 w; do echo "[$r]"; mset $r; done; }
+mchk=$(TEAM_STATE_DIR=$M/state $S -c $M/team.yaml check 2>&1)
+echo "$mchk" | grep -qF "warning: c5: the auto-memory deny does not cover the memory folder of its folder's repository ($M/bwt" \
+  && [ "$(echo "$mchk" | grep -c 'auto-memory deny does not cover')" = 1 ] && ok "check: says the auto-memory deny does not cover c5 (a worktree of a bare repository), and no other seat" \
+  || { bad "check: auto-memory coverage warning"; echo "$mchk" | grep -i memory; }
+echo "$mchk" | sed -n '/^\[c1\]/,/^\[/p' | grep -qF "Edit deny on the repository's auto-memory folder and on that of $M/clone (" \
+  && ! echo "$mchk" | sed -n '/^\[w\]/,/^\[/p' | grep -qF "auto-memory folder and on" && ok "check: c1's added line names its clone's auto-memory folder, w's does not" \
+  || { bad "check: c1 auto-memory line"; echo "$mchk" | grep -F "auto-memory"; }
+git -C "$T/repo" worktree remove --force "$M/rwt" || bad "m409: remove the worktree of repo.path"
 rules $T/state/settings/w1.json deny | grep -qE "state/notes/\*\*|state/notes/w1\.md|Edit\(//$RT/state/\*\*\)|Edit\(//$RHC/\*\*\)" && bad "protected paths are too wide (all notes or the seat's own, whole state dir or whole ~/.claude)" || ok "protected paths leave the seat's own note and the rest of ~/.claude writable"
 # Claude Code puts the worktrees it makes (--worktree, subagents with isolation: worktree) under
 # <repo>/.claude/worktrees/, so no deny may cover that folder.
