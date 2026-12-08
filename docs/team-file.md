@@ -54,6 +54,19 @@ the reference for each key, and the file to copy.
   `observers` allowed to read its log and notes. That log does not hold the body of a message to or from
   `sec` (#227), but it can still carry private security reports sent to the EM, so an observer treats it
   under rule 5 and sends `sec` and the EM only a pointer: see [Safety](safety.md).
+- `limits` (optional): memory limits for the host's reserve, the team, each seat and each job, the age
+  at which a detached job is to be stopped, variables for each job, and the watch interval
+  ([design, section 3](design-resources.md#3-the-limits-and-the-team-file)). Nothing is enforced yet:
+  `check` reads them, refuses a value it cannot use (naming the key), and prints the host's RAM (from
+  `sysctl` on macOS, `/proc/meminfo` on Linux), the reserve, the team's limit and each seat's memory and
+  job limits. Sizes take `M`, `G` or a percentage of RAM. The defaults: a reserve of 25%; an `auto` team
+  limit of RAM minus the reserve, divided by the teams `check` adds up (this one, `other_teams` and the
+  ones it finds, up or not); an `auto` seat limit of the larger of half the team's limit and the job limit
+  plus 1 GB for the seat's `claude`, never more than the team's; a job limit of 2.5 GB. `check` warns when
+  the teams' limits add up to more than RAM minus the reserve (it counts another team at its `auto`
+  share, as it cannot read that team's file), and when a team or seat limit set in the file is under the
+  job limit plus 1 GB. `roles.<id>.limits` overrides `memory` and `job` for one seat. The role ids
+  `watch` and `fabrikito`, and a session named `<prefix>-watch`, are reserved for the memory watcher.
 - `prompts.common` and a per-role `prompt` (file) or `prompt_text` (inline). Placeholders such as
   `@@ROSTER@@`, `@@GITHUB_REPO@@`, `@@PROJECT_URL@@` and `@@WORKTREE_ROOT@@` are filled in per seat.
 - `prompts.project` (optional): a file with your project's specifics, such as what the product is,

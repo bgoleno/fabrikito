@@ -2001,8 +2001,7 @@ class TeamConfig
       die "#{where}: #{k.inspect} is not a variable name" unless k.is_a?(String) && k =~ /\A[A-Za-z_][A-Za-z0-9_]*\z/
       die "#{where}: #{k} is refused: fabrikito or Claude Code relies on it, or it changes what a shell or the loader runs" if JOB_ENV_REFUSED.any? { |re| k.upcase =~ re }
       die "#{where}: #{k} must be a string" unless val.is_a?(String)
-      die "#{where}: #{k} holds a NUL character" if val.include?("  # What `check` warns about. Warnings do not stop a start.
-")
+      die "#{where}: #{k} holds a NUL character" if val.include?("\0")
     end
     v
   end
@@ -2098,8 +2097,10 @@ class TeamConfig
       out << "warning: memory: the team limits of the #{teams_counted} team#{teams_counted == 1 ? '' : 's'} on this host add up to " \
              "#{fmt_size(sum)}, more than RAM minus the reserve (#{fmt_size(teams_free)}): #{parts.join(', ')}#{other_teams.size > 1 ? ' each' : ''}#{note}"
     end
+    # Only a team limit set in the team file, as for a seat (the owner's ruling on #414): an auto limit
+    # falls with the number of teams check finds, which the file does not set.
     tj = size_bytes(limit('job', 'memory'), 'limits.job.memory')
-    if own < tj + CLAUDE_ALLOWANCE
+    if size_bytes(limit('team', 'memory'), 'limits.team.memory', auto: true) != :auto && own < tj + CLAUDE_ALLOWANCE
       out << "warning: memory: the team's limit, #{fmt_size(own)}, is under the job limit plus the allowance for claude " \
              "(#{fmt_size(tj)} + #{fmt_size(CLAUDE_ALLOWANCE)}): a job of the default size is stopped by the team's limit before its own"
     end

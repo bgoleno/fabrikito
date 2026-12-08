@@ -531,7 +531,7 @@ oa=$(lim_check $T/lim/two/ta $T/lim/a.yaml); mkdir -p $T/lim/two/tb/settings $T/
 ob=$(lim_check $T/lim/two/tb $T/lim/b.yaml); mkdir -p $T/lim/two/ta/settings $T/lim/two/ta/launch $T/lim/two/ta/prompts
 oa2=$(lim_check $T/lim/two/ta $T/lim/a.yaml)
 echo "$oa" | grep -qxF "            teams added up: 2: this one, $T/lim/two/tb (listed; not found yet)" &&
-  echo "$ob" | grep -qxF "            teams added up: 2: this one, $T/lim/two/ta (listed)" &&
+  echo "$ob" | grep -qxF "            teams added up: 2: this one, $T/lim/two/ta (listed; not found yet)" &&
   echo "$oa2" | grep -qxF "            teams added up: 2: this one, $T/lim/two/tb (found)" &&
   lim_all "            team limit: $lim_share (auto: $(lim_gb $lim_free) / 2 teams)" "$oa" "$ob" "$oa2" &&
   ! echo "$oa$ob$oa2" | grep -q "add up to" &&
@@ -554,6 +554,15 @@ mk "" "limits: { team: { memory: 3G } }"; out=$(lim_check $T/lim/one/tv $T/v.yam
 mk "" "limits: { team: { memory: 5G } }"; out=$(lim_check $T/lim/one/tv $T/v.yaml); rc=$?
 [ $rc = 0 ] && echo "$out" | grep -qE "^em +3\.5 GB +2\.5 GB +4h +- +auto: job \+ allowance, more than half the team's limit \(2\.5 GB\)$" && ! echo "$out" | grep -q "warning: memory" &&
   ok "limits: an auto seat limit that is the job limit plus the allowance says so" || { bad "limits: auto seat as job + allowance (rc=$rc)"; echo "$out" | grep -E "^em |warning: memory|error"; }
+# An auto team limit is not warned about, however low: it falls with the teams check finds, which the
+# file does not set. Enough teams are found beside this one to bring the share under 3.5 GB on this host.
+lim_n=$(ruby -e 'puts Integer(ARGV[0]) / (3584 << 20) + 1' "$lim_free"); mkdir -p $T/lim/many
+for i in $(seq 2 $lim_n); do mkdir -p $T/lim/many/o$i/settings $T/lim/many/o$i/launch $T/lim/many/o$i/prompts; done
+mk; out=$(lim_check $T/lim/many/tv $T/v.yaml); rc=$?
+[ $rc = 0 ] && echo "$out" | grep -qxF "            team limit: $(lim_gb $((lim_free / lim_n))) (auto: $(lim_gb $lim_free) / $lim_n teams)" &&
+  [ $((lim_free / lim_n)) -lt $((3584 << 20)) ] && ! echo "$out" | grep -q "warning: memory" &&
+  ok "limits: an auto team limit under the job limit plus the allowance is not warned about, as the team file does not set it" ||
+  { bad "limits: a low auto team limit (rc=$rc, $lim_n teams)"; echo "$out" | grep -E "team limit|teams added|warning: memory|error"; }
 mk "" "limits: { job: { max_age: 2h, env: { JAVA_TOOL_OPTIONS: \"-Xmx1g\" } } }" ", limits: { memory: 3G, job: { memory: 1500M, env: { GOMAXPROCS: \"2\", ENVIRONMENT: x, MY_TMUX: y } } }"
 out=$(lim_check $T/lim/one/tv $T/v.yaml); rc=$?
 [ $rc = 0 ] && echo "$out" | grep -qE "^em +3\.0 GB +1\.5 GB +2h +ENVIRONMENT, GOMAXPROCS, MY_TMUX +set for this role$" &&
@@ -585,6 +594,7 @@ done
 reject "a refused job.env name in a role" "roles.em.limits.job.env: BASH_ENV is refused" "" "" ", limits: { job: { env: { BASH_ENV: /x } } }"
 reject "a job.env name a shell cannot hold" "limits.job.env: \"A-B\" is not a variable name" "" "limits: { job: { env: { A-B: x } } }"
 reject "a job.env value that is not a string" "limits.job.env: JAVA_TOOL_OPTIONS must be a string" "" "limits: { job: { env: { JAVA_TOOL_OPTIONS: [a] } } }"
+reject "a job.env value with a NUL character" "limits.job.env: JAVA_TOOL_OPTIONS holds a NUL character" "" "limits: { job: { env: { JAVA_TOOL_OPTIONS: \"a\\0b\" } } }"
 for id in watch fabrikito; do
   mk; sed_inplace "s/^  em: /  $id: /" $T/v.yaml
   out=$($S -c $T/v.yaml check 2>&1); rc=$?
