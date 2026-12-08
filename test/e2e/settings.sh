@@ -25,7 +25,11 @@ disable=disable'
 [ "$(fs_mode $T/state/settings/em.json)" = 444 ] && ok "settings file is read-only (0444)" || bad "settings file mode $(fs_mode $T/state/settings/em.json)"
 # Edit denies the launcher adds for files that change a seat's next start or its live rules. Paths
 # are real paths: $T runs through a link that test/e2e.sh makes, so its real path $RT always differs (#249).
-RT=$(cd $T && pwd -P); RSRC=$(cd $SRC && pwd -P); RW1=$(cd $VOL/$ROOT/team-w1 && pwd -P); RHC=$(cd ~/.claude && pwd -P); RH=$(cd ~ && pwd -P)
+RT=$(cd $T && pwd -P); RSRC=$(cd $SRC && pwd -P); RW1=$(cd $VOL/$ROOT/team-w1 && pwd -P); RH=$(cd ~ && pwd -P)
+# ~/.claude as the rules name it: its real path, or as written where it is not there (a CI runner has none).
+RHC=$(cd ~/.claude 2>/dev/null && pwd -P) || RHC=$RH/.claude
+# /tmp's real path, the second spelling of a rule under /tmp: /private/tmp on macOS, /tmp itself on Linux.
+RTMP=$(cd /tmp && pwd -P)
 case $RT in "$e2e_real"/*) [ "$T" != "$RT" ] && ok "the scratch path has two spellings, both under TMPDIR" || bad "the scratch path has one spelling: $T" ;; *) bad "the scratch folder's real path $RT is not under TMPDIR $e2e_real" ;; esac
 missing=""
 for p in "$RT/state/settings/**" "$RT/state/launch/**" "$RT/state/prompts/**" "$RT/state/messages.log" "$RT/team.yaml" \
@@ -188,7 +192,7 @@ done
 rules $T/state/settings/w1.json deny | grep -E "^Edit\(/($RT|$T)/repo/\.claude/(\*\*|worktrees)" && bad "a deny covers <repo>/.claude/worktrees" || ok "no deny covers <repo>/.claude/worktrees (Claude Code's own worktrees stay editable)"
 rules $T/state/settings/em.json deny | grep -qxF "Edit(/$RT/proj/.claude/settings.json)" && ok "em.json: protects em's own workdir settings" || bad "em.json: workdir settings deny"
 esc=$(TEAM_STATE_DIR='/tmp/sf-e2e-no[such]*dir' ruby $SRC/lib/team_config.rb $T/team.yaml settings em | ruby -rjson -e 'puts JSON.parse(STDIN.read)["permissions"]["deny"]' | grep "sf-e2e-no")
-echo "$esc" | grep -qxF 'Edit(//private/tmp/sf-e2e-no\[such\]\*dir/settings/**)' && echo "$esc" | grep -qxF 'Edit(//tmp/sf-e2e-no\[such\]\*dir/settings/**)' && ok "glob characters in a protected path are escaped" || { bad "glob escaping"; echo "$esc"; }
+echo "$esc" | grep -qxF "Edit(/$RTMP/sf-e2e-no\\[such\\]\\*dir/settings/**)" &&echo "$esc" | grep -qxF 'Edit(//tmp/sf-e2e-no\[such\]\*dir/settings/**)' && ok "glob characters in a protected path are escaped" || { bad "glob escaping"; echo "$esc"; }
 base_rules='Bash(git push * main)
 Bash(git push * main *)
 Bash(git push *:main)
@@ -337,9 +341,8 @@ tk_caught 'env -u TMUX test/live-env.sh run /tmp/sf-live.abc tmux kill-session -
 for c in 'grep -rn "tmux kill-server" docs test' 'git log --grep "tmux kill-session"' 'git commit -m "docs: tmux kill-server is denied for a seat"' \
   '# tmux kill-server' 'echo "tmux kill-session -t a"' 'tmux ls' 'tmux has-session -t =tt-em' 'env -u TMUX tmux -L y ls' \
   'test/live-env.sh down /tmp/sf-live.abc' 'test/live-env.sh run /tmp/sf-live.abc tmux kill-session -t =lt-em' './fabrikito -c /tmp/t.yaml down --yes' \
-  'env -u TMUX TEST_VOLUME=/Volumes/x test/e2e.sh' \
   'pkill node' 'pkill -f tmuxinator' 'killall tmuxinator' 'killall -9 tmuxinator' 'grep -rn pkill lib' 'grep -n "killall tmux" docs/safety.md' \
-  'git commit -m "fix: pkill tmux and killall tmux and tmux kill-ser are denied"' 'tmux kill-s' 'tmux kill-se'; do # portable-ok: a command line as text, matched against the rules
+  'git commit -m "fix: pkill tmux and killall tmux and tmux kill-ser are denied"' 'tmux kill-s' 'tmux kill-se' 'env -u TMUX TEST_VOLUME=/Volumes/x test/e2e.sh'; do # portable-ok: a command line as text, matched against the rules
   [ -z "$(tk "$c")" ] && ok "not caught by a tmux kill deny: $c" || { bad "caught by a rule: $c"; tk "$c"; }
 done
 # A team's own ask or allow on one of these patterns would do nothing under the deny, so it is refused,
@@ -368,7 +371,9 @@ echo "$chk" | grep -qE "^em .* off +- " && echo "$chk" | grep -qE "^w1 .* off +o
 CP=$T/state/bin/claude-9.9.9/claude
 [ -x $CP ] && grep -qx "em $CP" $T/bin.log && grep -qx "w1 $CP" $T/bin.log && ok "seats run the team's copy of claude ($CP), made by up" || { bad "seats' claude copy"; cat $T/bin.log; ls -la $T/state/bin 2>&1; }
 ! grep -qF -e "$T/bin/claude" -e "$RT/bin/claude" $T/state/launch/em.sh $T/state/launch/w1.sh && grep -qF "$CP" $T/state/launch/em.sh && ok "the launch script names the copy, never the shared install" || { bad "launch script claude path"; grep claude_bin $T/state/launch/em.sh; }
-echo "$chk" | grep -qF "claude    : $RT/bin/claude, version 9.9.9" && echo "$chk" | grep -qF "$T/state/bin/claude-9.9.9 (clone): em w1" && ok "check: the shared claude, its version, and each copy with the seats running it" || { bad "check: claude lines"; echo "$chk" | grep -A3 "^claude"; }
+# How up made the copy: an APFS clone on macOS; a copy on Linux, where check cannot tell a reflink (lib/platform.sh).
+[ "$FAB_OS" = macos ] && cpy=clone || cpy=copy
+echo "$chk" | grep -qF "claude    : $RT/bin/claude, version 9.9.9" && echo "$chk" | grep -qF "$T/state/bin/claude-9.9.9 ($cpy): em w1" && ok "check: the shared claude, its version, and each copy with the seats running it" || { bad "check: claude lines"; echo "$chk" | grep -A3 "^claude"; }
 # The shared install is replaced the way npm does it (a new file in its place): the seats keep theirs.
 # The new file is built under the name claude, so its bytes are the old one's, as a reinstall of the
 # same version brings: cc writes the output's name into the binary's ad hoc signature, and up refuses a
@@ -491,7 +496,7 @@ done
   && ok "triage folder: a team with no sec role gets none (up made none), and every seat is denied writing there" || { bad "triage folder without a sec role:$nt"; ls -la $T/state; }
 # The folder is glob-escaped and the ** after it is not.
 tesc=$(TEAM_STATE_DIR='/tmp/sf-e2e-no[such]*dir' ruby $SRC/lib/team_config.rb $T/sec.yaml settings sec | ruby -rjson -e 'puts JSON.parse(STDIN.read)["permissions"]["allow"]' | grep triage)
-printf '%s\n' "$tesc" | grep -qxF 'Edit(//tmp/sf-e2e-no\[such\]\*dir/triage/**)' && printf '%s\n' "$tesc" | grep -qxF 'Read(//private/tmp/sf-e2e-no\[such\]\*dir/triage/**)' \
+printf '%s\n' "$tesc" | grep -qxF 'Edit(//tmp/sf-e2e-no\[such\]\*dir/triage/**)' && printf '%s\n' "$tesc" | grep -qxF "Read(/$RTMP/sf-e2e-no\\[such\\]\\*dir/triage/**)" \
   && ok "triage folder: glob characters in the state path are escaped, the trailing ** is not" || { bad "triage folder glob escaping"; echo "$tesc"; }
 # The skill keeps sec on the tools its allows cover: a Bash write or read of a record would prompt
 # outside bypass, which is what the folder's rules exist to prevent (#138, as #90 for the notes).
@@ -879,7 +884,7 @@ rejenv "TEAM_STATE_DIR: a path with .." "TEAM_STATE_DIR must not contain .." "$T
 rejenv "TEAM_STATE_DIR: the filesystem root" "TEAM_STATE_DIR: / is or holds the home folder" "/"
 rejenv "TEAM_STATE_DIR: the home folder" "TEAM_STATE_DIR: $HOME is or holds the home folder" "$HOME"
 rejenv "TEAM_STATE_DIR: a file" "TEAM_STATE_DIR: $T/ksfile is a file, not a folder" "$T/ksfile"
-rejenv "TEAM_STATE_DIR: a volume that is not mounted" "TEAM_STATE_DIR: /Volumes/NoSuchVolume-e2e/st is on /Volumes/NoSuchVolume-e2e, which is not mounted" "/Volumes/NoSuchVolume-e2e/st"
+rejenv "TEAM_STATE_DIR: a volume that is not mounted" "TEAM_STATE_DIR: $nv/st is on $nv, which is not mounted" "$nv/st"
 rejenv "TEAM_STATE_DIR: inside the repository" "TEAM_STATE_DIR: $T/repo/st is, holds or sits inside this team's repository (repo.path)" "$T/repo/st"
 rejenv "TEAM_STATE_DIR: inside a seat's working directory" "TEAM_STATE_DIR: $T/proj/st is, holds or sits inside seat em's working directory" "$T/proj/st"
 rejenv "TEAM_STATE_DIR: inside the worktree folder" "TEAM_STATE_DIR: $VOL/$ROOT/st is, holds or sits inside this team's worktree folder" "$VOL/$ROOT/st"
