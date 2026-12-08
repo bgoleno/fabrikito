@@ -104,6 +104,14 @@ tmux new-session -d -s to-z -e TEAM_ROLE=z -e TEAM_STATE_REAL=$o_real -e TEAM_GI
 tmux new-session -d -s to-y -e TEAM_STATE_REAL=$o_real -e TEAM_GITHUB=local/origin.git -e TEAM_CONFIG=$T/o.yaml "sleep 600"
 tmux new-session -d -s tx-q -e TEAM_ROLE=q -e TEAM_STATE_REAL=$T/state-other -e TEAM_GITHUB=local/origin.git -e TEAM_CONFIG=$T/other.yaml "sleep 600"
 tmux has-session -t '=to-a' 2>/dev/null && tmux has-session -t '=to-b' 2>/dev/null || bad "test setup: up did not start to-a and to-b"
+# Another team file, at another path, with the same state folder and repository (as this run's own
+# teams share TEAM_STATE_DIR): to it, this team's seats are not leftovers, so its status names none and
+# its down --yes stops none.
+sed -e 's/^team: to$/team: tw/' -e 's/prefix: to }/prefix: tw }/' $T/o.yaml > $T/o2.yaml
+o_st=$(TEAM_STATE_DIR=$T/state-o $S -c $T/o2.yaml status 2>&1); o_dn=$(TEAM_STATE_DIR=$T/state-o $S -c $T/o2.yaml down --yes 2>&1)
+tmux has-session -t '=to-a' 2>/dev/null && tmux has-session -t '=to-b' 2>/dev/null && ! echo "$o_st$o_dn" | grep -qE 'to-a|to-b' \
+  && ok "another team file with the same state folder and repository leaves this team's seats alone and does not name them" || { bad "another team file's down --yes or status reached this team's seats"; echo "$o_st$o_dn" | grep -E 'to-a|to-b'; }
+tmux has-session -t '=to-a' 2>/dev/null && tmux has-session -t '=to-b' 2>/dev/null || { ow to a b; os up --no-view >/dev/null 2>&1; }
 ow to a
 o_st=$(os status 2>&1)
 echo "$o_st" | grep -qxF "LEFTOVER to-b: role b, started with the team file $T/o.yaml; this team file names no seat with that session (a role removed or renamed, or a changed prefix or session name): down --yes stops it" \
