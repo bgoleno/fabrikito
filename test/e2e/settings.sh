@@ -106,13 +106,14 @@ echo "$mchk" | sed -n '/^\[c1\]/,/^\[/p' | grep -qF "Edit deny on the repository
   || { bad "check: c1 auto-memory line"; echo "$mchk" | grep -F "auto-memory"; }
 git -C "$T/repo" worktree remove --force "$M/rwt" || bad "m409: remove the worktree of repo.path"
 # What a seat folder's git metadata says is read as git reads it, and shown escaped (#434). .git files written by
-# hand, no git run: k1's commondir names a folder with an escape sequence and U+202E in its name, not ending in
-# .git (check warns, naming it); k2's names one ending in .git (check names that checkout); k3's commondir is an
-# absolute path that is not valid UTF-8 (a relative one already failed inside the rescue; an absolute one reached
+# hand, no git run: k1's commondir names a folder with an escape sequence and U+2066 in its name, not ending in
+# .git (check warns, naming it), and k2's one ending in .git (check names that checkout). U+2066, a bidirectional
+# isolate, because Ruby's path functions on macOS drop U+202A-U+202E: those never reach check. k3's commondir is
+# an absolute path that is not valid UTF-8 (a relative one already failed inside the rescue; an absolute one reached
 # the memory folder's name and raised there) and k4's .git file cannot be read (each: the coverage warning, no
-# stack trace); k5's gitdir line
-# starts with ~, which git takes as a folder named ~ next to the .git file, never the home folder.
-K=$T/k434; KE=$'\033[31m\xe2\x80\xae'
+# stack trace). k5's gitdir line starts with ~, which git takes as a folder named ~ next to the .git file, never
+# the home folder.
+K=$T/k434; KE=$'\033[31m\xe2\x81\xa6'
 mkdir -p $K/state "$K/k5/~/g434.git" && for k in k1 k2 k3 k4; do mkdir -p $K/$k $K/$k.git && printf 'gitdir: %s\n' "$K/$k.git" > $K/$k/.git; done
 printf '%s\n' "$K/x${KE}y" > $K/k1.git/commondir; printf '%s\n' "$K/o${KE}p/.git" > $K/k2.git/commondir
 printf '%s\377\376/.git\n' "$K/n" > $K/k3.git/commondir; printf 'gitdir: ~/g434.git\n' > $K/k5/.git; printf '%s\n' "$M/clone/.git" > "$K/k5/~/g434.git/commondir"
@@ -132,9 +133,9 @@ roles:
   k5: { title: K5, workdir: { type: project, path: $K/k5 }, prompt_text: "p" }
 Y
 kchk=$(TEAM_STATE_DIR=$K/state $S -c $K/team.yaml check 2>&1); krc=$?
-echo "$kchk" | grep -qF "warning: k1: the auto-memory deny does not cover the memory folder of its folder's repository ($K/k1: a worktree of a repository with no main checkout ($K/x\\x1B[31m\\xE2\\x80\\xAEy))" \
-  && echo "$kchk" | sed -n '/^\[k2\]/,/^\[/p' | grep -qF "and on that of $K/o\\x1B[31m\\xE2\\x80\\xAEp (" \
-  && ! printf '%s' "$kchk" | LC_ALL=C grep -q $'\033' && ! printf '%s' "$kchk" | LC_ALL=C grep -qF $'\xe2\x80\xae' \
+echo "$kchk" | grep -qF "warning: k1: the auto-memory deny does not cover the memory folder of its folder's repository ($K/k1: a worktree of a repository with no main checkout ($K/x\\x1B[31m\\xE2\\x81\\xA6y))" \
+  && echo "$kchk" | sed -n '/^\[k2\]/,/^\[/p' | grep -qF "and on that of $K/o\\x1B[31m\\xE2\\x81\\xA6p (" \
+  && ! printf '%s' "$kchk" | LC_ALL=C grep -q $'\033' && ! printf '%s' "$kchk" | LC_ALL=C grep -qF $'\xe2\x81\xa6' \
   && ok "check: a path read from a commondir file is shown escaped, in the coverage warning and in the added line, never raw" \
   || { bad "check: paths from git metadata escaped"; echo "$kchk" | grep -E "^\[k[12]\]|auto-memory" | LC_ALL=C cat -v; }
 if [ -r $K/k4/.git ]; then skip "auto-memory folder: a non-UTF-8 commondir is handled as an unreadable .git file" "a file with mode 000 is readable here"
