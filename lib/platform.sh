@@ -88,6 +88,10 @@ sed_inplace() {
   rm -f -- "$2$bak"
 }
 
+# sed_lines <sed args...>: sed that passes each line on as it comes, not when its buffer fills (BSD -l,
+# GNU -u), for output shown while a program runs. A filter: it prints what sed prints.
+sed_lines() { if [ "$FAB_OS" = macos ]; then sed -l "$@"; else sed -u "$@"; fi; }
+
 # clone_copy <src> <dst>: copy a file, sharing its blocks where the file system can (an APFS clone, a
 # reflink), and print how: clone or copy. Linux prints copy either way: `cp --reflink=auto` does not say
 # which it did. A failed clone attempt's partial file is removed before the plain copy; on failure the
@@ -368,4 +372,14 @@ cwd_match() {
 volume_mounted() {
   [ -n "${1:-}" ] || return 1
   ruby "$FAB_PLATFORM_RB" mounted "$1" >/dev/null 2>&1
+}
+
+# volume_fs <path>: "<type> <option,...>" of the mount point <path>, its file-system type and its mount
+# options (lib/platform.rb, Platform.mount_entry), for the warnings of `check` (#379). Fails, printing
+# nothing, when <path> is not a mount point or the table cannot be read.
+volume_fs() {
+  local v
+  [ -n "${1:-}" ] || return 1
+  v=$(ruby "$FAB_PLATFORM_RB" mount-entry "$1" 2>/dev/null) || return 1
+  pf_out '[^ ]+ [^ ]*' "$v"
 }

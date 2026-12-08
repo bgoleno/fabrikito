@@ -48,10 +48,17 @@ jobs:
       - name: Mount a tmpfs as the test volume
         # TEST_VOLUME must be a real mount point the run can write to. A tmpfs holds owners and modes
         # and allows exec. It belongs to the runner's user, as a second disk mounted for a user would.
+        # Two more for check's warnings on Linux (#379): a noexec tmpfs, and a small vfat image. The e2e
+        # cases that use them run only where they are mounted, and are counted skips elsewhere.
         run: |
-          sudo mkdir -p /mnt/fab-e2e
+          sudo mkdir -p /mnt/fab-e2e /mnt/fab-noexec /mnt/fab-vfat
           sudo mount -t tmpfs -o "size=2g,exec,mode=0755,uid=$(id -u),gid=$(id -g)" fab-e2e /mnt/fab-e2e
-          grep ' /mnt/fab-e2e ' /proc/self/mountinfo
+          sudo mount -t tmpfs -o "size=16m,noexec,mode=0755,uid=$(id -u),gid=$(id -g)" fab-noexec /mnt/fab-noexec
+          sudo sh -c "command -v mkfs.vfat" >/dev/null || sudo apt-get install -y --no-install-recommends dosfstools
+          truncate -s 32M "$RUNNER_TEMP/fab-vfat.img"
+          sudo mkfs.vfat "$RUNNER_TEMP/fab-vfat.img"
+          sudo mount -o "loop,uid=$(id -u),gid=$(id -g)" "$RUNNER_TEMP/fab-vfat.img" /mnt/fab-vfat
+          grep -E ' /mnt/fab-(e2e|noexec|vfat) ' /proc/self/mountinfo
 
       - name: Syntax gate (bash -n)
         run: bash -c 'rc=0; for f in "$@"; do bash -n "$f" || rc=1; done; exit $rc' gate fabrikito factory.sh lib/*.sh test/*.sh test/e2e/*.sh test/guard/tmux
