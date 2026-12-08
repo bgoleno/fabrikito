@@ -53,6 +53,18 @@ def utf8(s, source)
   die "#{source} is not valid UTF-8: #{u.scrub('?')}"
 end
 
+# Text read from a file fabrikito does not own (a seat folder's .git file and its commondir, #434),
+# escaped as the launcher's log_field escapes a field before check prints it: a backslash, a control
+# character and a line or bidirectional formatting character (U+2028-U+202E, U+2066-U+2069) as \xHH
+# by byte (\\, \n, \r and \t by name), and in text that is not valid UTF-8 every byte from 0x80 up,
+# so nothing in it acts on the terminal that reads it.
+def log_field(s)
+  s = s.to_s.dup.force_encoding('UTF-8')
+  re = s.valid_encoding? ? /[\\\u0000-\u001f\u007f-\u009f -‮⁦-⁩]/ : (s = s.b; /[\\\x00-\x1f\x7f-\xff]/n)
+  esc = { '\\' => '\\\\', "\n" => '\n', "\r" => '\r', "\t" => '\t' }
+  s.gsub(re) { |c| esc[c] || c.bytes.map { |b| format('\x%02X', b) }.join }
+end
+
 def env_utf8(name, default = nil)
   ENV.key?(name) ? utf8(ENV[name], "the environment variable #{name}") : default
 end
@@ -1404,18 +1416,25 @@ class TeamConfig
   def memory_root_from_file(d, g)
     text = File.read(g, mode: 'rb').force_encoding(Encoding::UTF_8)
     gd = text.valid_encoding? ? text[/\Agitdir: *([^\r\n]+)/, 1] : nil
-    return [nil, "its .git file (#{g}) names no git folder"] if gd.nil?
+    return [nil, "its .git file (#{log_field(g)}) names no git folder"] if gd.nil?
 
-    gd = File.expand_path(gd, d)
+    # absolute_path, not expand_path: git reads a leading ~ in either file as a folder named ~, never
+    # the home folder (#434).
+    gd = File.absolute_path(gd, d)
     cf = File.join(gd, 'commondir')
     return [d, nil] unless File.file?(cf)
 
-    common = File.expand_path(File.read(cf, mode: 'rb').force_encoding(Encoding::UTF_8).strip, gd)
+    # A commondir that is not UTF-8 names no checkout this can spell; read on, its path would make the
+    # memory folder's name raise in #memory_paths, outside this rescue (#434).
+    text = File.read(cf, mode: 'rb').force_encoding(Encoding::UTF_8)
+    return [nil, "its git folder's commondir file (#{log_field(cf)}) is not valid UTF-8"] unless text.valid_encoding?
+
+    common = File.absolute_path(text.strip, gd)
     return [File.dirname(common), nil] if File.basename(common) == '.git'
 
-    [nil, "a worktree of a repository with no main checkout (#{common})"]
+    [nil, "a worktree of a repository with no main checkout (#{log_field(common)})"]
   rescue SystemCallError, ArgumentError => e
-    [nil, "its .git file (#{g}) cannot be read: #{e.message}"]
+    [nil, "its .git file (#{log_field(g)}) cannot be read: #{log_field(e.message)}"]
   end
 
   def prompts_common_path
@@ -1617,10 +1636,11 @@ class TeamConfig
              end
       note = merged['allow'].any? { |r| note_rules(id).include?(r) } ? ', Edit allow on its own progress note and deny on the other seats\'' : ''
       tmp = merged['allow'].any? { |r| tmpdir_rules(id).include?(r) } ? ", Edit allow on its own temp folder (#{tmpdir(id)})" : ''
-      # A project seat's own checkout (#409) is named in the spelling found first: as configured, or as git wrote it.
+      # A project seat's own checkout (#409) is named in the spelling found first: as configured, or as git
+      # wrote it, so escaped (#434).
       own = memory_checkouts(id)[0] - [File.expand_path(repo_path), real_path(repo_path)]
       memo = if mem.empty? then ''
-             else ", Edit deny on the repository's auto-memory folder#{own.empty? ? '' : " and on that of #{own.first}"} (#{mem.size} spellings)"
+             else ", Edit deny on the repository's auto-memory folder#{own.empty? ? '' : " and on that of #{log_field(own.first)}"} (#{mem.size} spellings)"
              end
       log = (merged['deny'] & logs).empty? ? '' : ', Read deny on the message log'
       triage = if id == TRIAGE_WRITER then ', Edit and Read allow on the triage record folder'
