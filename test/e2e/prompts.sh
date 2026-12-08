@@ -202,4 +202,14 @@ case "$st" in *'Run the gate'"'"'s quick checks there'*) ;; *) bg_bad="$bg_bad q
 case "$st" in *"Run the project's whole gate (every check the repository defines) there."*) bg_bad="$bg_bad old";; esac
 [ -z "$bg_bad" ] && ok "start-task cites the EM's merge gate comment on the pull request that made the base, found from the base commit, and runs the quick checks" \
   || bad "start-task's base check:$bg_bad"
+# The EM gates a stack of pull requests with one whole run at its top and posts the same comment on
+# each, naming every merge. A base that is a lower merge of the stack was not the tree that run tested,
+# so the comment counts only when its base citation names the base; otherwise the seat asks the EM.
+bg_bad=
+case "$st" in *'Base citation for new work: main <base SHA>'*) ;; *) bg_bad="$bg_bad citation";; esac
+case "$st" in *'the top of the stack its whole run tested'*) ;; *) bg_bad="$bg_bad top";; esac
+case "$st" in *'a lower merge of the stack'*'stop and ask the EM'*) ;; *) bg_bad="$bg_bad lower";; esac
+case "$st" in *'names the base commit as the merge'*) bg_bad="$bg_bad old";; esac
+[ -z "$bg_bad" ] && ok "start-task counts a merge gate comment only when its base citation names the base, and asks the EM when the base is a lower merge of a stack" \
+  || bad "start-task's base citation:$bg_bad"
 e2e_end=prompts # the last line: test/e2e.sh checks that the file ran to here
