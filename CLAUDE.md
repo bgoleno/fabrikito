@@ -17,8 +17,8 @@ together in one iTerm tab. Read `README.md` for the overview, `docs/` for use, a
   with the shared setup, count and cleanup.
 - `test/e2e/`: the e2e cases by area, sourced by `test/e2e.sh` in the order of its `AREAS`; `lib.sh` (helpers
   more than one area uses) and `fake-claude.c` (the stand-in). A new case goes in its area's file, with a
-  name no other assertion prints (the run fails on a repeat); a new area file goes in `AREAS` and ends with
-  `e2e_end=<its name>`.
+  name no other assertion prints (the run fails on a repeat); a new area file goes in `AREAS`, states what it
+  needs in `E2E_NEEDS` (#429), and ends with `e2e_end=<its name>`.
 - `test/e2e-exit-trap.sh`: checks that the exit trap and the cleanup of `test/e2e.sh` reach no tmux server but
   the run's own (#306). Stand-in tmux only, so it starts no server and can run alone; one e2e case runs it.
 - `test/e2e-entry.sh`: checks what `test/e2e.sh` refuses at entry (a volume, temp or checkout path with
