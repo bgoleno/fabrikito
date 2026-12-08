@@ -11,7 +11,7 @@ Roles without the switch never run it. The example gives it to the engineers and
 ## How it behaves
 
 - Only uncommitted work is gated at a stop: a clean tree, including committed but unpushed work, ends
-  the turn normally. Committed work is gated again when the author runs the whole gate on the PR's head. A
+  the turn normally. Committed work is gated again when the author runs the gate on the PR's head. A
   `git status` that fails (a corrupt index, say) counts as uncommitted work: the gate runs, and a
   send-back says status failed. The hook's git calls do not run a repository's fsmonitor program;
   clean filters stay on, because status needs them for a correct answer ([#104](../../../issues/104)).
@@ -24,9 +24,8 @@ Roles without the switch never run it. The example gives it to the engineers and
   passes and what runs at its next stop, so for a seat that is not in bypass mode, permission to edit
   its tree becomes commands that run unprompted at the stop. The real check is on the pull request:
   the review, where a check removed or narrowed is blocking unless an issue asks for it, and the whole
-  gate the engineering manager runs on exactly what lands before every merge it makes through
-  `fabrikito:merge-train`. The author runs the whole
-  gate at each head and reviewers cite that run ([A pull request in review](workflow.md#a-pull-request-in-review)).
+  gate the engineering manager runs once on the stack of cleared pull requests before the merges it
+  makes through `fabrikito:merge-train` ([On a pull request](#on-a-pull-request)).
 - A seat also stops on purpose: to wait for an answer or a review, or with a test red before the fix.
   After `repo.gate_max_blocks` (default 3) failed gates in a row in one turn, the next stop in that turn
   goes through without running the gate again, with a note that the gate is still failing. Every
@@ -63,6 +62,29 @@ Roles without the switch never run it. The example gives it to the engineers and
   that takes the lock itself, as this repository's `test/e2e.sh` does
   ([#309](../../../issues/309)): while another heavy run holds the lock, such a gate waits inside its
   time limit.
+
+## On a pull request
+
+The Stop hook gates uncommitted work in a seat. A pull request is gated by its author and by the
+engineering manager, and the review skills and [A pull request in
+review](workflow.md#a-pull-request-in-review) say so in the same words:
+
+**The gate at each head** (the owner's decision, #431): at each head the author runs every check the
+base defines, with the test suite narrowed to the parts the change touches, by the repository's own
+option for that (for this launcher, `E2E_AREAS`: the areas whose files the change edits or that read a
+file it edits; the run adds the areas they need), and posts the result with the parts it ran and its
+counts. Where the suite cannot be narrowed, and for a change to the gate, the author runs it whole.
+Reviewers and QA cite that run and do not run the suite again unless the review finds a reason. Before
+merging, the engineering manager stacks the cleared pull requests on the base and runs the whole gate
+once on the stack; on a failure it runs the gate on part of the stack to find the pull request at fault
+(`fabrikito:merge-train` step 6).
+
+This repository's gate is four checks, listed in `CLAUDE.md` and the pull request template: `bash -n`
+over every bash file, `ruby -c` over `lib/*.rb` (one call per file), `test/lint-portable.sh` (no
+platform's own form outside `lib/platform.sh` and `lib/platform.rb`, [The portability
+lint](testing.md#the-portability-lint)), and the end-to-end test, which `E2E_AREAS` narrows to some
+areas ([A run of some areas](testing.md#a-run-of-some-areas)). The Linux CI job
+(`.github/workflows/linux.yml`) runs all four on every pull request.
 
 ## One heavy run at a time
 

@@ -139,8 +139,8 @@ Where each part lives:
 
 ## A pull request in review
 
-Four rules keep a head that a reviewer has judged from changing under the review, and keep one whole
-test run per head. They are prompt and skill text: nothing in the launcher enforces them.
+Four rules keep a head that a reviewer has judged from changing under the review, and keep one run
+of the gate per head. They are prompt and skill text: nothing in the launcher enforces them.
 
 - **No push to a judged head without notice.** Once a reviewer has posted READY or PASS at a pull
   request's head, QA or `sec` says it is checking that head, or the engineering manager says it is
@@ -156,30 +156,45 @@ test run per head. They are prompt and skill text: nothing in the launcher enfor
   [`fabrikito:review-pr`](../plugin/skills/review-pr/SKILL.md) and
   [`fabrikito:verify-behavior`](../plugin/skills/verify-behavior/SKILL.md), each under "A follow-up about
   a head you already" judged or checked. A comment in neither form still stops the merge.
-- **One whole test run per head, by the author** (the owner's decision,
-  [#394](../../../issues/394)). The author runs the whole gate at each head and posts its result as a
-  pull request comment that starts with the author's role id and names the head
+- **One run of the gate per head, by the author** (the owner's decisions, [#394](../../../issues/394)
+  and [#431](../../../issues/431)). The three review skills, [Gate](gate.md#on-a-pull-request) and this
+  page say it in the same words: **The gate at each head** (the owner's decision, #431): at each head
+  the author runs every check the base defines, with the test suite narrowed to the parts the change
+  touches, by the repository's own option for that (for this launcher, `E2E_AREAS`: the areas whose
+  files the change edits or that read a file it edits; the run adds the areas they need), and posts the
+  result with the parts it ran and its counts. Where the suite cannot be narrowed, and for a change to
+  the gate, the author runs it whole. Reviewers and QA cite that run and do not run the suite again
+  unless the review finds a reason. Before merging, the engineering manager stacks the cleared pull
+  requests on the base and runs the whole gate once on the stack; on a failure it runs the gate on part
+  of the stack to find the pull request at fault (`fabrikito:merge-train` step 6). In this repository
+  the narrowed run is `E2E_AREAS` ([A run of some areas](testing.md#a-run-of-some-areas)), and its
+  result line names the areas it ran. The author posts the result as a pull request comment that starts
+  with the author's role id and names the head
   ([`fabrikito:ready-for-review`](../plugin/skills/ready-for-review/SKILL.md) step 7). The tech lead and
-  `sec` run the gate's quick checks themselves (in this repository, `bash -n` and `ruby -c`) and cite
-  the author's run in their verdict (`e2e: author's run at <sha>, <result line>`); they run the whole
-  test suite only when the review finds a reason, and say why
-  ([`fabrikito:review-pr`](../plugin/skills/review-pr/SKILL.md) step 6). A change to the gate is such
-  a reason. The three skills define it in the same words ([#416](../../../issues/416)): **a change to
-  the gate** is any of these: a change to the list of checks in the file that defines the gate (the
-  contribution guide, `CLAUDE.md` or `AGENTS.md`); a change to the test entry point, other than adding a
-  test file to the list of files it runs; a change to a helper or stand-in program that more than one
-  test file uses; a change to the list of files a syntax check covers; or a check or an assertion
-  removed or narrowed, in any file. Adding a test case, or changing one so that it still asserts at
-  least what it did, is not a change to the gate. The author's gate comment says which with a line of
-  its own, `Gate change: no` or `Gate change: yes: <which part>`; reviewers and QA judge from the diff,
-  and a `no` that the diff contradicts is blocking. A result posted for another head does not count.
-  QA runs the red and green of the new cases and its live checks, not the whole suite
-  again ([`fabrikito:verify-behavior`](../plugin/skills/verify-behavior/SKILL.md) step 7). Before every
-  merge it makes through [`fabrikito:merge-train`](../plugin/skills/merge-train/SKILL.md), the
-  engineering manager runs the whole gate on exactly what lands, the pull request merged onto the base
-  and the pull requests merged before it (step 6), so that run, not a reviewer's, is the last whole
-  run before such a merge. A pull request the owner merges by hand has only the author's run behind it. A failure that shows only sometimes gets fewer runs
-  to show in.
+  `sec` run the gate's quick checks themselves (in this repository, `bash -n`, `ruby -c` and
+  `test/lint-portable.sh`) and cite the author's run in their verdict (`e2e: author's run at <sha>,
+  <result line>`); they run the whole test suite only when the review finds a reason, and say why
+  ([`fabrikito:review-pr`](../plugin/skills/review-pr/SKILL.md) step 6). A change to the gate is such a
+  reason. The three skills define it in the same words ([#416](../../../issues/416)): **a change to the
+  gate** is any of these: a change to the list of checks in the file that defines the gate (the
+  contribution guide, `CLAUDE.md` or `AGENTS.md`), or to the command of any of them; a change to the
+  test entry point, other than adding a test file to the list of files it runs; a change to a helper or
+  stand-in program that more than one test file uses; a change to the list of files a syntax check
+  covers; or a check or an assertion removed or narrowed, in any file. Adding a test case, or changing
+  one so that it still asserts at least what it did, is not a change to the gate, unless it also changes
+  what other cases or the count rely on (where cases share one shell: a counter, a helper or a
+  variable). The author's gate comment says which with a line of its own, `Gate change: no` or `Gate
+  change: yes: <which part>; every check the base defines ran, the suite whole`; reviewers and QA judge
+  from the diff, and a `no` that the diff contradicts is blocking. A result posted for another head does
+  not count. QA runs the red and green of the new cases and its live checks, not the suite again
+  ([`fabrikito:verify-behavior`](../plugin/skills/verify-behavior/SKILL.md) step 7). Before the merges
+  it makes through [`fabrikito:merge-train`](../plugin/skills/merge-train/SKILL.md), the engineering
+  manager merges the cleared pull requests in order onto the base in a scratch clone and runs the whole
+  gate once on that stack (step 6), so that run, not a reviewer's, is the last whole run before those
+  merges; each merge must then land exactly the tree the stack had at that pull request (step 9). On a
+  failure it runs the gate on part of the stack to find the first pull request at fault, and merges only
+  those below it. A pull request the owner merges by hand has only the author's run behind it. A failure
+  that shows only sometimes gets fewer runs to show in.
 - **A closing keyword only before an issue the pull request completes:** see
   [Issues first](#issues-first).
 
