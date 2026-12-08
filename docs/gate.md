@@ -95,17 +95,28 @@ does not wait a second time.
   nothing that blocks the ones behind it or a later run. The waiting message says how many runs are
   ahead. The folder is removed when the last waiting run leaves. A run started before this was added
   does not take a ticket and can still pass the queue, until it ends.
-- **The lock** is one file per user, `~/Library/Application Support/fabrikito/run-exclusive.lock`,
-  outside every team's state and checkout. Teams on one machine share the user, so they share the lock.
+- **The lock** is one file per user, `~/Library/Application Support/fabrikito/run-exclusive.lock` on
+  macOS and `~/.local/state/fabrikito/run-exclusive.lock` on Linux, outside every team's state and
+  checkout. Teams on one machine share the user, so they share the lock.
   `FABRIKITO_RUN_LOCK` names another file, by an absolute path (the e2e uses its own). The folder is made
   owner-only when it is created, and a lock file or folder that is a symlink, or a lock file that is a
   hard link, is refused. So is a lock folder that another user owns, or that its group or others can
   write ([#392](../../../issues/392)): whoever can write in it could replace the lock file, and two runs
   would then hold two different locks. This holds for the default folder, the old-name one and one named by
   `FABRIKITO_RUN_LOCK`. The run exits 1 before its command starts, naming the folder and the fix (`chmod
-  go-w <folder>`, or a lock in a folder of your own). Only the owner and the mode bits are read: an ACL
-  that lets others write in the folder, and a folder above it that others can write, are not checked yet
-  ([#405](../../../issues/405)). Never remove the lock file while a run holds it: a run that starts after that
+  go-w <folder>`, or a lock in a folder of your own). An ACL that lets others write in the lock folder is
+  refused too, naming its entries and the fix (`chmod -R -N <folder>` on macOS, which clears the lock
+  file's ACL as well, `setfacl -b <folder>` on Linux). On macOS, so is a lock file whose own ACL lets
+  others remove it, change its ACL or change its owner, since a file's delete right needs no write on its
+  folder. So is a lock file another user owns, who could give themselves that right. So is a lock folder
+  in a folder that others could move it out of: one owned by another user (root aside), one whose group or others can write it without the sticky bit, or one whose ACL lets others
+  add or remove a folder there ([#405](../../../issues/405)). An ACL entry for the owner, inherited or
+  not, or for the user who runs the lock, does not count. Only that one folder is read, not the
+  folders above it. Linux reads an ACL with `getfacl`; on a host without it, the other checks still hold,
+  and a refusal says the ACL was not read. These checks read owners and modes, and so keep out nobody on a
+  volume mounted `noowners` (Finder's "ignore ownership on this volume"), where every user is the owner: a
+  lock that `FABRIKITO_RUN_LOCK` names on such a volume is not protected by any of them. Use the default
+  lock there, or a volume that keeps ownership. Never remove the lock file while a run holds it: a run that starts after that
   does not wait for the one holding it, and the holder can only say so when it ends. If the holder
   record next to the lock (`run-exclusive.lock.holder`) cannot be written (a full disk), nothing runs:
   the run exits 1 and says why, since a nested run could not otherwise see that its parent holds the lock.
@@ -131,7 +142,8 @@ does not wait a second time.
   themselves, but only while the run that holds the lock is alive. A program left running from an
   earlier run keeps its variable, and that alone does not skip the lock.
 - **The old names** ([#273](../../../issues/273)). Before the rename to fabrikito the lock folder was
-  `~/Library/Application Support/software-factory/` and the variables were `FACTORY_RUN_LOCK` and
+  `~/Library/Application Support/software-factory/` (macOS only: no Linux host had a lock before the
+  rename, so on Linux there is no old folder to hold) and the variables were `FACTORY_RUN_LOCK` and
   `FACTORY_RUN_EXCLUSIVE_HELD`. In 0.4.0, the first release with the new names, the old ones still work,
   so that a checkout that has not been updated and one that has still exclude each other and nest. The
   release after 0.4.0 is to remove them:
@@ -145,7 +157,10 @@ does not wait a second time.
     new lock, not from its arrival, so runs of an older checkout that came in meanwhile go first. While
     it waits there, its messages name the old-name lock and who holds it.
   - While it waits there it already holds the new lock, and its holder record is written, so a run of
-    this version that arrives is told who it waits for. A run stopped at that point (Ctrl-Z) therefore
+    this version that arrives is told who it waits for. Its waiting lines also say that this holder has
+    not started its command yet, and who holds the old-name lock (an unknown holder when that record
+    cannot be read); once the holder has both locks they name it as any holder
+    ([#390](../../../issues/390)). A run stopped at that point (Ctrl-Z) therefore
     keeps the new lock, and runs of this version wait for it, where a stopped run that only waits in a
     queue holds nobody up.
   - A lock named by a variable is one file for both versions only when the old variable names it, or

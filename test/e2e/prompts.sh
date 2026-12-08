@@ -133,4 +133,50 @@ echo "$out" | grep -qF "warning: em (205) render prompts over 199 lines" && ok "
   || { bad "no warning for a long prompts.project"; echo "$out" | grep -F prompts; }
 mk "" "prompts: { common: $T/pc.md, project: $T/pp.md }"
 $S -c $T/v.yaml check 2>&1 | grep -q "render prompts over" && bad "check warns for a short prompt" || ok "check does not warn for a short prompt"
+echo "--- a seat whose folder is the main checkout is told so (#407)"
+# The shared line told every seat not to work in the main checkout, and rule 6 allowed git reset --hard
+# and git clean in "your own worktree": for a project seat at repo.path, that read as the owner's
+# checkout. Such a seat (at repo.path, a folder inside it, or either through another spelling) is told
+# its folder is the main checkout and that rule 6 never allows those two there. A worktree seat
+# and a project seat elsewhere keep the lines they had.
+mkdir -p "$T/repo/sub407"; mc_rt=$(cd "$T" && pwd -P)
+cat > "$T/mc.yaml" <<Y
+team: tm7
+repo: { path: $T/repo, github: local/origin.git }
+project: { name: B, url: "https://github.com/users/x/projects/9" }
+storage: { volume: $VOL, root: $ROOT }
+sessions: { prefix: tm7 }
+prompts: { common: $SRC/roles/common.md }
+roles:
+  at: { title: At, workdir: { type: project, path: $T/repo }, prompt_text: "p" }
+  sub: { title: Sub, workdir: { type: project, path: $T/repo/sub407 }, prompt_text: "p" }
+  real: { title: Real, workdir: { type: project, path: $mc_rt/repo/ }, prompt_text: "p" }
+  out: { title: Out, workdir: { type: project, path: $T/proj }, prompt_text: "p" }
+  near: { title: Near, workdir: { type: project, path: $T/repo-sibling }, prompt_text: "p" }
+  w: { title: W, workdir: { type: worktree }, prompt_text: "p" }
+Y
+mcr() { TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/mc.yaml render "$1" 2>&1 | tr '\n' ' ' | tr -s ' '; }
+mc_old_line="Main checkout: \`$T/repo\`. Do not work in it. Your working directory is \`"
+mc_old_rule='No `rm -rf`, `git reset --hard` or `git clean` outside your own worktree.'
+mc_new_rule='never `git reset --hard` or `git clean` in the main checkout'
+mc_bad=
+for r in at sub real; do
+  p=$(mcr $r)
+  case "$p" in *@@*) mc_bad="$mc_bad $r(placeholder left)";; esac
+  case "$p" in *"$mc_old_line"*|*"$mc_old_rule"*|*"Do not work in it"*) mc_bad="$mc_bad $r(old)";; esac
+  case "$p" in *"Main checkout: \`$T/repo\`. Your working directory, \`"*"\`, is in this main checkout"*) ;; *) mc_bad="$mc_bad $r(line)";; esac
+  case "$p" in *"$mc_new_rule"*) ;; *) mc_bad="$mc_bad $r(rule6)";; esac
+done
+[ -z "$mc_bad" ] && ok "a project seat at repo.path, in a folder inside it or at its other spelling is told its folder is the main checkout, and rule 6 forbids git reset --hard and git clean there" \
+  || { bad "main-checkout seats' prompt lines:$mc_bad"; mcr at | grep -o 'Main checkout:.\{0,240\}' | head -1; }
+mc_bad=
+for r in out near w; do
+  p=$(mcr $r)
+  case "$p" in *@@*) mc_bad="$mc_bad $r(placeholder left)";; esac
+  case "$p" in *"$mc_old_line"*) ;; *) mc_bad="$mc_bad $r(line)";; esac
+  case "$p" in *"$mc_old_rule"*) ;; *) mc_bad="$mc_bad $r(rule6)";; esac
+  case "$p" in *"is in this main checkout"*|*"$mc_new_rule"*) mc_bad="$mc_bad $r(new)";; esac
+done
+[ -z "$mc_bad" ] && ok "a project seat outside repo.path (one with a name that starts the same included) and a worktree seat keep the old main-checkout line and rule 6" \
+  || bad "other seats' main-checkout line or rule 6 changed:$mc_bad"
 e2e_end=prompts # the last line: test/e2e.sh checks that the file ran to here

@@ -360,6 +360,61 @@ stops failinit "git init fails" "git init" clone
 stops failclone "git clone fails" "git clone" commit
 stops elsewhere "the new repository's git folder is outside the run's scratch folder" "is not inside" commit
 
+# A narrowed run (#429): E2E_AREAS="<area> ..." runs the areas named and what they need, as E2E_NEEDS in the
+# file under test states it. Here in a tree of its own, a copy of the one above, whose stub areas each write
+# their name to $X/ran as they are sourced, and whose E2E_NEEDS is a list of this test's: the first four
+# areas of AREAS, the fourth needing the third and the third the first. So the cases hold whatever the
+# real list says, and on the old code, which reads no E2E_AREAS, they fail.
+read -r xa1 xa2 xa3 xa4 _ <<< "$areas"
+cp -R "$X/tree" "$X/narrow" || exit 2
+for a in $areas; do printf 'echo %s >> "%s/ran"\ne2e_end=%s\n' "$a" "$X" "$a" > "$X/narrow/test/e2e/$a.sh"; done
+# xn_needs <the list, one "<area>: <areas>" per line>: the file under test with its E2E_NEEDS replaced.
+xn_needs() { ruby -e 's = File.read(ARGV[0]); s.sub!(/^E2E_NEEDS="\n.*?^"\n/m) { "E2E_NEEDS=\"\n#{ARGV[1]}\n\"\n" }; File.write(ARGV[2], s)' "$UNDER" "$1" "$X/narrow/test/e2e.sh"; }
+# xn_narrow [NAME=value ...]: one nested run in that tree; sets ran, the areas sourced, in order.
+xn_narrow() { rm -f "$X/ran"; run "$X/narrow/test/e2e.sh" pass real ${1+"$@"}; ran=$(cat "$X/ran" 2>/dev/null | tr '\n' ' '); ran=${ran% }; }
+xn_needs "$xa3: $xa1
+$xa4: $xa3"
+echo "--- a narrowed run: E2E_AREAS=$xa4 runs it and what it needs, in the order of AREAS"
+xn_narrow E2E_AREAS="$xa4"
+[ "$rc" = 0 ] && [ "$ran" = "$xa1 $xa3 $xa4" ]; check "E2E_AREAS=$xa4, which needs $xa3, which needs $xa1: those three run, in the order of AREAS, and $xa2 does not (ran: $ran; exit $rc)" $?
+printf '%s\n' "$out" | grep -qxF "test/e2e.sh: a narrowed run (E2E_AREAS=$xa4): the areas $xa1 $xa3 $xa4, of which $xa1 $xa3 only as needed; not the whole suite"; check "the narrowed run names the areas it adds as needed" $?
+printf '%s\n' "$out" | grep -qE "^RESULT pass=[1-9][0-9]* fail=0 \(narrowed by E2E_AREAS: ran only $xa1 $xa3 $xa4\)$"; check "its RESULT line says the run was narrowed, and which areas ran" $?
+gone; check "the narrowed run removes its scratch folder" $?
+finish
+echo "--- without E2E_AREAS, or with it empty, the run is the whole suite"
+for xv in unset "E2E_AREAS=" "E2E_AREAS=  "; do
+  if [ "$xv" = unset ]; then xn_narrow; else xn_narrow "$xv"; fi
+  [ "$ran" = "$(echo $areas)" ] && ended; check "$xv: every area of AREAS runs, in order, and the RESULT line is a whole run's (exit $rc)" $?
+  finish
+done
+xn_narrow E2E_AREAS="$areas"
+[ "$ran" = "$(echo $areas)" ] && ended; check "E2E_AREAS naming every area: a whole run, whose RESULT line says nothing more (exit $rc)" $?
+finish
+# A name that is no area is refused at once: before the lock step (no fabrikito run-exclusive call) and
+# before anything is made (no mktemp), so a run that would be refused never waits in the queue. A name in
+# upper case is refused in the run's locale and, where the host has it, under en_US.UTF-8 too: there bash
+# 3.2's range a-z takes upper-case letters, and on a case-insensitive disk a test for the area's file finds
+# platform.sh for PLATFORM, so the old check let the name in (#429).
+xu=$(echo "$xa1" | LC_ALL=C tr a-z A-Z) xlc=
+locale -a 2>/dev/null | grep -qx 'en_US.UTF-8' && xlc=en_US.UTF-8
+for xv in "$xa1 nosuch" "lib" "$xa1 *" "$xu" ${xlc:+"$xu@$xlc" "$xa1 $xu@$xlc"}; do
+  xl=; case $xv in *@*) xl=${xv##*@}; xv=${xv%@*} ;; esac
+  echo "--- E2E_AREAS=\"$xv\"${xl:+ under LC_ALL=$xl}: refused"
+  xn_narrow E2E_AREAS="$xv" ${xl:+LC_ALL=$xl}
+  w=${xv##* }; [ "$xv" = "$xa1 *" ] && w="$xa1 *"
+  [ "$rc" = 64 ] && [ -z "$ran" ] && ! printf '%s\n' "$out" | grep -q '^RESULT ' && printf '%s\n' "$out" | grep -qF -- "$w"; check "E2E_AREAS=\"$xv\"${xl:+ under LC_ALL=$xl}: exit 64, naming $w, and no area runs (exit $rc)" $?
+  [ "$(calls mktemp)" = 0 ] && [ "$(calls fabrikito)" = 0 ]; check "E2E_AREAS=\"$xv\"${xl:+ under LC_ALL=$xl}: refused before the lock step and before anything is made" $?
+  finish
+done
+# The list itself is checked on every run, a whole one too: each name in it an area, each area after what it needs.
+for xl in "$xa1: $xa2" "nosuch: $xa1" "$xa2: nosuch"; do
+  echo "--- E2E_NEEDS with \"$xl\": the run stops"
+  xn_needs "$xl"; xn_narrow
+  [ "$rc" = 2 ] && [ -z "$ran" ] && ! printf '%s\n' "$out" | grep -q '^RESULT ' && printf '%s\n' "$out" | grep -qF "E2E_NEEDS in test/e2e.sh"; check "E2E_NEEDS with \"$xl\": exit 2, naming the list, before any area runs (exit $rc)" $?
+  gone; check "E2E_NEEDS with \"$xl\": the run removes what it had made" $?
+  finish
+done
+
 # The refusal at entry is what protects; this is the second line. A remove whose argument is an expansion
 # without quotes takes whatever that expansion is cut or globbed into, so no rm, rmdir or git worktree
 # remove of the run has one:

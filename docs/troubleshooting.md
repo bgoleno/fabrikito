@@ -8,7 +8,20 @@ the mechanism and has the exact rules.
 ### `up` stops: "storage volume ... is not mounted"
 
 The launcher never puts a worktree on another disk. Mount the volume named in `storage.volume`, then
-run `up` again. See [The team file](team-file.md).
+run `up` again. See [The team file](team-file.md). On a Linux server, a drive under `/media/<user>` is
+mounted only when someone logs in to a desktop: mount it through `/etc/fstab` instead
+([Storage on Linux](team-file.md#storage-on-linux)).
+
+### `fabrikito` stops: "unsupported platform"
+
+fabrikito runs on macOS and Linux, and stops on any other platform before it reads a team file. See
+[Requirements](commands.md#requirements).
+
+### `view` exits 1 on Linux: "no view on Linux"
+
+There is no iTerm view on Linux. Attach to a seat with `./fabrikito attach <role>`, or arrange the seats
+in your own terminal. `up` prints the same line and starts the seats anyway. See
+[Linux](commands.md#linux).
 
 ### `up` stops: "refusing to start seats for ... on the default tmux server"
 
@@ -50,14 +63,14 @@ dialog, and detach with ctrl-b d. See [Safety](safety.md).
 
 ### The iTerm view does not open: "osascript timed out after 30s"
 
-The first run asks macOS for permission to control iTerm, and a permission prompt that nobody has
+macOS only. The first run asks macOS for permission to control iTerm, and a permission prompt that nobody has
 answered blocks AppleScript. Answer the prompt (or allow your terminal to control iTerm under
 System Settings, Privacy & Security, Automation), then run `./fabrikito view`. The seats are running
 either way. See [The iTerm view](commands.md#the-iterm-view).
 
 ### A seat gets "Operation not permitted" on `~/Downloads` or a removable volume
 
-A seat started from tmux has no responsible app, so macOS does not give it the privacy grants your
+macOS only. A seat started from tmux has no responsible app, so macOS does not give it the privacy grants your
 terminal has. Set `sessions.claude.wrapper` to a program that holds the grants and runs claude. A
 shell function in `~/.zshrc` does not help: the seat's launch script runs under bash. See
 [The team file](team-file.md).
@@ -204,7 +217,14 @@ These cost time when changing `fabrikito` or its tests.
   runs from the processes on the pane's tty instead.
 - **`say` must refuse a pane at a shell** (the text would run) **and one at a startup dialog** (the
   Enter would pick "No, exit").
-- **System ruby is 2.6:** no endless method definitions.
+- **System ruby is 2.6:** no endless method definitions. The code runs on macOS's bash 3.2 and Ruby 2.6
+  and on Ubuntu 24.04's bash 5.2 and Ruby 3.2, so it uses nothing newer than bash 3.2 and Ruby 2.6.
+- **A command whose form differs between macOS and Linux** (`stat -f` and `stat -c`, `date -r`,
+  `shasum`, `lsof`, `/proc`, a `/Volumes/` path) goes behind a function in `lib/platform.sh` or
+  `lib/platform.rb`, never in a caller. GNU `stat -f %l f` reads `%l` as a second file name: it
+  prints the file system's details for `f` and exits 1, so a caller that reads its output gets text,
+  not a number (the old hard-link check got that text and failed open: the guard was off for a file
+  with two links).
 - **A view window stretched across every display** comes from sizing it with Finder's desktop
   bounds, which span all displays. Window sizing uses NSScreen (`lib/screen_bounds.js`) instead.
 - **Scripting iTerm needs a macOS Automation grant,** and a pending prompt blocks `osascript`

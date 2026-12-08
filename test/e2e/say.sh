@@ -36,6 +36,9 @@ logged w2 NOT-DELIVERED $'title \e]0;x\a, del \x7f, utf-8 é ✓' 'title \x1B]0;
 logged all delivered $'to all,\nfrom em' 'to all,\nfrom em' "a multi-line say all"
 # C1 controls (CSI, OSC, ST) and bidi overrides are escaped by code point, as their UTF-8 bytes.
 logged w2 NOT-DELIVERED $'csi \xc2\x9b31m osc \xc2\x9d0;x\xc2\x9c rlo \xe2\x80\xae isolate \xe2\x81\xa6.' 'csi \xC2\x9B31m osc \xC2\x9D0;x\xC2\x9C rlo \xE2\x80\xAE isolate \xE2\x81\xA6.' "a message with C1 controls and bidi overrides"
+# U+2028 and U+2029, the line and paragraph separators, are escaped the same way (#396): a reader that takes
+# either for a line break would see one record as two. Accented and other non-ASCII text stays as it is.
+logged w2 NOT-DELIVERED $'line sep \xe2\x80\xa8 para sep \xe2\x80\xa9, accented é ✓' 'line sep \xE2\x80\xA8 para sep \xE2\x80\xA9, accented é ✓' "a message with U+2028 and U+2029, and accented text"
 logged w2 NOT-DELIVERED $'not utf-8: \x9b, \xff' 'not utf-8: \x9B, \xFF' "a message that is not valid UTF-8"
 # say delivers a message body with control bytes as plain text. What the seat receives for one say is two
 # pastes (the label, then the body) and the Enter: four ESC, all of them the paste marks, and one CR, the
@@ -103,7 +106,9 @@ no_message "spaces and an empty argument to one seat" em w1 "   " ""
 # empty, fails the case (#399). A checkout (a .git in the folder) is listed by git ls-files, which leaves
 # out the untracked files a user keeps there (teams/, projects/). It runs under the run's own git config
 # (#395), with safe.directory given for this one folder on its command line: the run reads no host config,
-# and a checkout owned by another user is still listed. safe.directory makes git trust the config of the
+# and a checkout owned by another user is still listed. The folder is given by its real path (pwd -P): git
+# 2.43, Ubuntu 24.04's, compares safe.directory with the repository's real path and refuses one reached
+# through a link, as every folder of a run is ($T is <scratch>/l -> r), where newer git resolves it (#445). safe.directory makes git trust the config of the
 # repository the folder's .git names, which for a worktree can be outside the folder and another account's,
 # and ls-files runs the program that config names in core.fsmonitor. So the command line also sets
 # core.fsmonitor=false: ls-files then runs nothing that repository names. An export (no .git, as git archive makes it) holds tracked files only, so
@@ -111,11 +116,12 @@ no_message "spaces and an empty argument to one seat" em w1 "   " ""
 # bidi_scan <folder>: sets bidi_rc (0 none found, 1 found, 2 nothing could be scanned) and bidi_msg (what
 # was scanned and how, the places found, or why nothing was scanned).
 bidi_scan() {
-  local d=$1 l=$T/bidi.list how err out n
+  local d=$1 l=$T/bidi.list how err out n rd
   bidi_rc=2
   if [ -e "$d/.git" ]; then
     how="git ls-files"
-    err=$(git -C "$d" -c safe.directory="$d" -c core.fsmonitor=false ls-files -z 2>&1 > "$l") || { bidi_msg="$how failed in $d, so nothing was scanned: $err"; return; }
+    rd=$(cd "$d" && pwd -P) || { bidi_msg="$d could not be entered, so nothing was scanned"; return; }
+    err=$(git -C "$d" -c safe.directory="$rd" -c core.fsmonitor=false ls-files -z 2>&1 > "$l") || { bidi_msg="$how failed in $d, so nothing was scanned: $err"; return; }
   else
     how="every file of an export (no .git)"
     err=$(cd "$d" && find . -type f -print0 2>&1 > "$l") || { bidi_msg="the files of $d could not be listed, so nothing was scanned: $err"; return; }
@@ -146,6 +152,10 @@ printf '#!/bin/sh\n: > "%s/fsmonitor-ran"\nexit 1\n' "$bd" > "$bd/fsmonitor" && 
 GIT_TEST_ASSUME_DIFFERENT_OWNER=1 bidi_scan "$bd/repo"
 [ ! -e "$bd/fsmonitor-ran" ] && ok "bidi scan: the listing of a checkout runs no core.fsmonitor program its repository config names" || bad "bidi scan: git ls-files ran the core.fsmonitor program of the checkout it listed"
 [ $bidi_rc = 1 ] && [ "$bidi_msg" = "untracked.sh:2" ] && ok "bidi scan: a checkout owned by another user is listed under the run's own git config, and a tracked override fails it" || bad "bidi scan of a checkout owned by another user: rc $bidi_rc, $bidi_msg"
+# The same checkout through a link of its own: listed all the same (#445).
+ln -s repo "$bd/via"
+GIT_TEST_ASSUME_DIFFERENT_OWNER=1 bidi_scan "$bd/via"
+[ $bidi_rc = 1 ] && [ "$bidi_msg" = "untracked.sh:2" ] && ok "bidi scan: a checkout owned by another user and reached through a link is listed, its real path given as safe.directory" || bad "bidi scan of a linked checkout owned by another user: rc $bidi_rc, $bidi_msg"
 printf 'gitdir: %s\n' "$bd/nowhere" > "$bd/broken/.git"
 bidi_scan "$bd/broken"
 [ $bidi_rc = 2 ] && case $bidi_msg in "git ls-files failed in $bd/broken, so nothing was scanned: "?*) true ;; *) false ;; esac && ok "bidi scan: a listing that fails fails the case, and says why" || bad "bidi scan where git ls-files fails: rc $bidi_rc, $bidi_msg"
@@ -290,12 +300,12 @@ printf '/dev/disk8s1 on /Volumes/e2e-\377 (apfs, local)\n' > "$NA/mounts" # port
 nsame "state: a volume missing from a mount table that holds a name that is not valid UTF-8 is not mounted" "$NA/vol.yaml" "validate: status 1
 state: /Volumes/e2e-V$E/st is on /Volumes/e2e-V$E, which is not mounted" PATH="$NA/bin:$PATH" # portable-ok: macOS only, the BSD mount table
 else
-  skip "state: on a mounted volume with a non-ASCII name (C)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks"
-  skip "state: on a mounted volume with a non-ASCII name (none)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks"
-  skip "state: the volume is found in a mount table that holds a name that is not valid UTF-8 (C)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks"
-  skip "state: the volume is found in a mount table that holds a name that is not valid UTF-8 (none)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks"
-  skip "state: a volume missing from a mount table that holds a name that is not valid UTF-8 is not mounted (C)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks"
-  skip "state: a volume missing from a mount table that holds a name that is not valid UTF-8 is not mounted (none)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks"
+  skip "state: on a mounted volume with a non-ASCII name (C)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks" # portable-ok: a skip message that names Linux's mount table
+  skip "state: on a mounted volume with a non-ASCII name (none)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks" # portable-ok: a skip message that names Linux's mount table
+  skip "state: the volume is found in a mount table that holds a name that is not valid UTF-8 (C)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks" # portable-ok: a skip message that names Linux's mount table
+  skip "state: the volume is found in a mount table that holds a name that is not valid UTF-8 (none)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks" # portable-ok: a skip message that names Linux's mount table
+  skip "state: a volume missing from a mount table that holds a name that is not valid UTF-8 is not mounted (C)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks" # portable-ok: a skip message that names Linux's mount table
+  skip "state: a volume missing from a mount table that holds a name that is not valid UTF-8 is not mounted (none)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks" # portable-ok: a skip message that names Linux's mount table
 fi
 # Platform.fold with no locale at all (#378), as on a minimal Linux host where LANG is unset: a path the
 # locale tags US-ASCII (a command-line argument), one tagged binary, and one that is not valid UTF-8 (a

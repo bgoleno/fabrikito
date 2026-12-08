@@ -39,7 +39,9 @@ require_relative "platform"
 
 LOCK_POLL = 2       # seconds between tries while the lock is busy
 TICKET_STALE = 10   # seconds: a waiting run touches its ticket every poll; one untouched this long is not waiting (#283)
-REMIND = 300        # seconds between "still waiting" lines
+# Seconds between "still waiting" lines. A test's stand-in that loads this file can set it lower first
+# (test/e2e/exclusive.sh, #390): at 300 no case would see one.
+REMIND = 300 unless defined?(REMIND)
 
 def say(msg)
   $stderr.puts "run-exclusive: #{msg}"
@@ -113,6 +115,23 @@ def who(rec)
   "#{shown(rec["who"])} (pid #{rec["pid"]}, in #{shown(rec["cwd"])}), holding since #{shown(rec["since"])}: #{shown(rec["cmd"])}"
 end
 
+# The holder of a lock as a waiting run reports it. In 0.4.0 the holder of the new default lock also
+# takes the old-name lock (#273), and while it waits for that one its record says so: it holds the new
+# lock but has not started its command, which can take a whole run of an older checkout. A waiting run
+# then says so and names who holds the old-name lock, rather than reporting a plain holder that seems
+# hung (#390). old_lock: the old-name lock, on the default lock only (nil for a lock named by a
+# variable, whose holder never takes the old one). This part goes with the old names after 0.4.0.
+def holder_shown(holder, old_lock)
+  rec = record(holder)
+  plain = who(rec)
+  return plain unless old_lock && rec.is_a?(Hash) && rec["waiting_for_old_lock"] == true && alive?(rec["pid"])
+  old = record("#{old_lock}.holder")
+  # The two records are read one after the other. If the holder took the old lock and wrote both in
+  # between, the old record is its own: it is not waiting any more, so it reads as a plain holder (tl on #441).
+  return plain if old.is_a?(Hash) && old["pid"] == rec["pid"]
+  "#{plain}. It has not started its command yet: it is waiting for the old-name lock (#{old_lock}, the lock of a checkout from before the rename), held by #{who(old)}"
+end
+
 # Nesting: a run-exclusive inside the command of another (a gate script that calls it again) would wait
 # for itself forever. The holder hands its command FABRIKITO_RUN_EXCLUSIVE_HELD=<lock>:<its pid>, and an
 # inner call on the same lock runs its command directly, but only while the record names that pid and
@@ -161,22 +180,97 @@ def lock_dir!(dir, parents = false)
   # replace the lock file with another, and a run that opened the new one would not wait for a run that
   # holds the old one. Checked for every lock folder this run takes a lock in: the variable's, the
   # default one and the old-name one. A folder made above is owner-only and passes.
-  # Not checked yet (#405): an ACL that lets others write in the folder (only the mode bits are read), and
-  # a folder above it that others can write (one that could rename the lock folder aside).
   if st.uid != Process.uid
     die("#{dir} is owned by another user, and the lock is never taken in it: name a lock in a folder of your own with FABRIKITO_RUN_LOCK, or have that folder moved aside")
   end
-  if (st.mode & 0o022) != 0
-    # The command is quoted for a shell, to be pasted: macOS's default and old-name folders are under
-    # "Application Support". Shellwords.escape raises on a name that is not UTF-8 (a Linux filesystem
-    # takes one), and the refusal would end in a stack trace (see utf8 above), so such a name is quoted
-    # as bytes. A valid name is not: quoting a letter's bytes one by one splits it on the screen, and
-    # what the screen shows is what gets pasted.
-    q = dir.valid_encoding? ? Shellwords.escape(dir) : Shellwords.escape(dir.b).force_encoding(dir.encoding)
-    die(format("%s can be written by its group or by others (mode %o), and the lock is never taken in it: make it yours alone (chmod go-w %s), or move it aside", dir, st.mode & 0o777, q))
+  # Its ACL too (#405), which can let others write in a folder whose mode bits are owner-only. Read through
+  # the platform layer; where its tool is missing or fails, the other checks still hold and a refusal says
+  # the ACL was not read. On Linux an ACL grants write to others only through its mask, which the mode's
+  # group bits show, so the mode check below refuses such a folder even then.
+  ents, acl_why = Platform.acl_opening(dir, [owner_name(st.uid)], :folder)
+  if ents && !ents.empty?
+    die(format("%s has an ACL that lets others write in it (%s), and the lock is never taken in it: remove the ACL (%s %s), or move it aside", dir, acl_shown(ents), Platform.acl_clear, quoted(dir)))
   end
+  if (st.mode & 0o022) != 0
+    die(format("%s can be written by its group or by others (mode %o), and the lock is never taken in it: make it yours alone (chmod go-w %s), or move it aside%s", dir, st.mode & 0o777, quoted(dir), acl_unread(acl_why)))
+  end
+  parent_dir!(dir)
+end
+
+# The folder the lock folder is in (#405): whoever can add or remove a folder there can move the lock folder
+# aside and make another in its place, and the next run would take a lock in that one. Refused when it is
+# owned by a user other than this one and root, when its ACL lets others add or remove a folder, or when its
+# group or others can write it without the sticky bit (which keeps each name to its owner, as /tmp's).
+# Only that one folder is read: a folder above it that others can write could still move it aside, and
+# that is not checked. Read at its real path, so the ACL tool reads the folder and not a link to it.
+def parent_dir!(dir)
+  parent = File.dirname(dir)
+  real = File.realpath(parent)
+  pst = File.stat(real)
+  if pst.uid != Process.uid && pst.uid != 0
+    die("#{dir} is in #{parent}, which another user owns, and the lock is never taken there: that user could move the lock folder aside. Name a lock in a folder of your own with FABRIKITO_RUN_LOCK")
+  end
+  # The user who runs the lock is no threat to it: an entry for that user in a root-owned folder's ACL
+  # (Finder's Sharing & Permissions writes one) does not count.
+  ents, acl_why = Platform.acl_opening(real, [owner_name(pst.uid), owner_name(Process.uid)].uniq, :parent)
+  if ents && !ents.empty?
+    die(format("%s is in %s, whose ACL lets others add or remove a folder there (%s), and the lock is never taken there: they could move the lock folder aside. Remove those entries from it, or name a lock in another folder with FABRIKITO_RUN_LOCK", dir, parent, acl_shown(ents)))
+  end
+  if (pst.mode & 0o022) != 0 && (pst.mode & 0o1000).zero?
+    die(format("%s is in %s, which its group or others can write (mode %o) without the sticky bit, and the lock is never taken there: they could move the lock folder aside. Close it (chmod go-w %s) or make it sticky (chmod +t %s), or name a lock in another folder with FABRIKITO_RUN_LOCK%s", dir, parent, pst.mode & 0o777, quoted(parent), quoted(parent), acl_unread(acl_why)))
+  end
+rescue SystemCallError => e
+  die("cannot read #{File.dirname(dir)}: #{e.message}")
+end
+
+def owner_name(uid)
+  Etc.getpwuid(uid).name
+rescue StandardError
+  uid.to_s
+end
+
+# A folder for a command in a message, quoted for a shell, to be pasted: macOS's default and old-name
+# folders are under "Application Support". Shellwords.escape raises on a name that is not UTF-8 (a Linux
+# filesystem takes one), and the refusal would end in a stack trace (see utf8 above), so such a name is
+# quoted as bytes. A valid name is not: quoting a letter's bytes one by one splits it on the screen, and
+# what the screen shows is what gets pasted.
+def quoted(path)
+  path.valid_encoding? ? Shellwords.escape(path) : Shellwords.escape(path.b).force_encoding(path.encoding)
+end
+
+# An ACL's entries as the tool wrote them (bytes), for a message: as UTF-8, with anything that is not
+# shown as "?", so a name in an entry neither breaks the message nor reaches the terminal raw.
+def acl_shown(ents)
+  ents.map { |e| shown(utf8(e).scrub("?")) }.join("; ")
+end
+
+def acl_unread(why)
+  why ? "; its ACL was not read (#{why})" : ""
+end
+
+# The lock file's owner and its own ACL, when the file is there (#405): a file another user owns is refused.
+# On macOS a file's delete right lets a user remove
+# it with no write on its folder, and the next run would take a lock on a new file while this one is
+# held. Entries for the user who runs the lock do not count. A link or a file that is not regular is left
+# to open_lock, which refuses it by name; where the ACL tool fails, the folder's checks still hold.
+def lock_file!(lock)
+  st = File.lstat(lock)
+  return if st.symlink? || !st.file?
+  # A file's owner can always change its ACL, and so give itself the right to remove the file.
+  if st.uid != Process.uid
+    die("#{lock} is owned by another user, and the lock is never taken through it: that user could remove it, or let others do so. Move it aside, or name a lock in a folder of your own with FABRIKITO_RUN_LOCK")
+  end
+  ents, = Platform.acl_opening(lock, [owner_name(Process.uid)], :file)
+  if ents && !ents.empty?
+    die(format("%s has an ACL that lets others remove or replace it (%s), and the lock is never taken through it: remove the ACL (%s %s), or move it aside", lock, acl_shown(ents), Platform.acl_clear, quoted(File.dirname(lock))))
+  end
+rescue Errno::ENOENT
+  nil
+rescue SystemCallError => e
+  die("cannot read #{lock}: #{e.message}")
 end
 lock_dir!(File.dirname(lock), default_lock)
+lock_file!(lock)
 
 def unsafe?(path)
   st = File.lstat(path)
@@ -310,7 +404,9 @@ end
 
 # Waits for one lock in the order of its queue (#283), and returns the open file with the lock on it and
 # whether this run had to wait. old_name: the lock is the old default lock (#273), and the messages say so.
-def wait_for(lock, holder, started, old_name)
+# old_lock: the old-name lock its holder may still be waiting for (holder_shown), or nil.
+# on_wait: called once, when this run finds it must wait, before its first "waiting for" line.
+def wait_for(lock, holder, started, old_name, old_lock = nil, on_wait = nil)
   what = old_name ? "the old-name lock" : "the lock"
   waited = false
   reminded = Time.now
@@ -354,10 +450,11 @@ def wait_for(lock, holder, started, old_name)
     now = Time.now
     line = n.zero? ? "" : "; #{n} earlier run#{n == 1 ? " is" : "s are"} waiting ahead of this one"
     if !waited
-      say "waiting for #{what} (#{lock}), held by #{who(record(holder))}#{line}#{old_name ? " (the lock of a checkout from before the rename)" : ""}"
+      on_wait.call if on_wait
+      say "waiting for #{what} (#{lock}), held by #{holder_shown(holder, old_lock)}#{line}#{old_name ? " (the lock of a checkout from before the rename)" : ""}"
       waited = true
     elsif now - reminded >= REMIND
-      say "still waiting#{old_name ? " for #{what}" : ""}, since #{started.strftime("%H:%M:%S")} (#{(now - started).round}s), for #{who(record(holder))}#{line}"
+      say "still waiting#{old_name ? " for #{what}" : ""}, since #{started.strftime("%H:%M:%S")} (#{(now - started).round}s), for #{holder_shown(holder, old_lock)}#{line}"
       reminded = now
     end
     sleep LOCK_POLL
@@ -368,7 +465,7 @@ def wait_for(lock, holder, started, old_name)
 end
 
 started = Time.now
-f, waited = wait_for(lock, holder, started, false)
+f, waited = wait_for(lock, holder, started, false, legacy)
 legacy_f = nil
 
 me = Process.pid
@@ -393,7 +490,7 @@ write_record = lambda do |path|
     File.unlink(tmp) if File.symlink?(tmp) || File.exist?(tmp)
     File.open(tmp, File::WRONLY | File::CREAT | File::EXCL | File::NOFOLLOW, 0o600) { |o| o.write(JSON.generate(rec)) }
     File.rename(tmp, path)
-    recorded << path
+    recorded << path unless recorded.include?(path)
   rescue SystemCallError => e
     # Without the record, a run-exclusive inside this command could not tell that its parent holds the
     # lock, and would wait for it forever, with every other run on the host behind it (tl on #240). So
@@ -427,8 +524,22 @@ write_record.call(holder)
 # elsewhere in a queue would not hold up (docs/gate.md).
 if legacy
   lock_dir!(File.dirname(legacy), true)
-  legacy_f, legacy_waited = wait_for(legacy, legacy_holder, started, true)
+  lock_file!(legacy)
+  # While this run waits for the old lock it holds the new one but has not started its command, and the
+  # new record says so for the runs waiting for the new lock (holder_shown, #390). The record says it only
+  # once the old lock is found busy, from wait_for: a run that takes a free old lock is never reported as
+  # waiting for it, however long its checks of the old folder above take (tl on #441). Goes with the old
+  # names after 0.4.0.
+  mark_waiting = lambda do
+    rec["waiting_for_old_lock"] = true
+    write_record.call(holder)
+  end
+  legacy_f, legacy_waited = wait_for(legacy, legacy_holder, started, true, nil, mark_waiting)
   waited ||= legacy_waited
+  # Both locks are held: the new record no longer says this run waits. It is rewritten before the old
+  # record is written, so the two are not both on disk with the new one still saying it waits (a waiting
+  # run that reads them in between can still pair them: holder_shown leaves that out).
+  write_record.call(holder) if rec.delete("waiting_for_old_lock")
   write_record.call(legacy_holder)
 end
 say "got the lock after #{(Time.now - started).round}s" if waited

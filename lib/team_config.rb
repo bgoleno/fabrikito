@@ -23,6 +23,7 @@
 # default would put worktrees on the wrong disk.
 require 'yaml'
 require 'json'
+require 'pathname'
 require_relative 'platform'
 
 def die(msg)
@@ -51,6 +52,18 @@ def utf8(s, source)
   return u if u.valid_encoding?
 
   die "#{source} is not valid UTF-8: #{u.scrub('?')}"
+end
+
+# Text read from a file fabrikito does not own (a seat folder's .git file and its commondir, #434),
+# escaped as the launcher's log_field escapes a field before check prints it: a backslash, a control
+# character and a line or bidirectional formatting character (U+2028-U+202E, U+2066-U+2069) as \xHH
+# by byte (\\, \n, \r and \t by name), and in text that is not valid UTF-8 every byte from 0x80 up,
+# so nothing in it acts on the terminal that reads it.
+def log_field(s)
+  s = s.to_s.dup.force_encoding('UTF-8')
+  re = s.valid_encoding? ? /[\\\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/ : (s = s.b; /[\\\x00-\x1f\x7f-\xff]/n)
+  esc = { '\\' => '\\\\', "\n" => '\n', "\r" => '\r', "\t" => '\t' }
+  s.gsub(re) { |c| esc[c] || c.bytes.map { |b| format('\x%02X', b) }.join }
 end
 
 def env_utf8(name, default = nil)
@@ -502,7 +515,32 @@ class TeamConfig
       'PROJECT_NAME' => project['name'].to_s, 'PROJECT_URL' => project['url'].to_s, 'TEAM' => @c['team'].to_s, 'OWNER' => owner, 'ROSTER' => roster,
       'GATE_MAX_BLOCKS' => gate_max_blocks.to_s, 'NOTE' => note_real_path(id),
       'DOCS_REPOS' => docs_repos.empty? ? 'none' : docs_repos.join(', ')
-    }
+    }.merge(workdir_vars(id))
+  end
+
+  # The shared prompt told every seat not to work in the main checkout, and rule 6 allowed git reset
+  # --hard and git clean in "your own worktree", which for a project seat in repo.path read as the
+  # owner's checkout (#407). Such a seat is told its folder is the main checkout, and rule 6 never
+  # allows those two there (the owner's decision). Every other seat gets the text it had, byte for byte.
+  def workdir_vars(id)
+    w = workdir(id)
+    unless in_main_checkout?(id)
+      return { 'WORKDIR_RULE' => "Do not work in it. Your working directory is `#{w}`.", 'DESTRUCTIVE_SCOPE' => 'outside your own worktree' }
+    end
+    { 'WORKDIR_RULE' => "Your working directory, `#{w}`, is in this main checkout, which the owner uses too: change only " \
+                        'what your task needs there, and never run `git reset --hard` or `git clean` in it (hard rule 6).',
+      'DESTRUCTIVE_SCOPE' => 'outside your own folder, and never `git reset --hard` or `git clean` in the main checkout, ' \
+                       'which your folder is in' }
+  end
+
+  # A project seat whose folder is repo.path or inside it, compared as written (expanded) and as real
+  # paths, so a seat that names the checkout through a link counts. A worktree seat has its own worktree.
+  def in_main_checkout?(id)
+    return false unless workdir_type(id) == 'project'
+    w = workdir(id)
+    [[File.expand_path(w), File.expand_path(repo_path)], [real_path(w), real_path(repo_path)]].any? do |a, b|
+      a == b || a.start_with?(File.join(b, ''))
+    end
   end
 
   # Every value is checked as UTF-8 before it goes in, whatever produced it, so a value from a new
@@ -1346,9 +1384,10 @@ class TeamConfig
   # computed here, so such a name is matched by its first 200 characters and a *. Both spellings
   # of the checkout's path (as configured and real) give a name, and both spellings of each config
   # folder are denied. A seat with auto memory off still has its file tools; this keeps them out
-  # of the folder the owner's own sessions load at every start.
-  def memory_paths
-    names = [File.expand_path(repo_path), real_path(repo_path)].uniq.map do |p|
+  # of the folder the owner's own sessions load at every start. A project seat's folder outside the
+  # repository has a folder of its own as well (#409, see #memory_checkouts), denied to that seat.
+  def memory_paths(id)
+    names = memory_checkouts(id)[0].map do |p|
       n = p.gsub(/[^A-Za-z0-9]/, '-')
       n.length > 200 ? "#{n[0, 200]}*" : n
     end.uniq
@@ -1360,7 +1399,84 @@ class TeamConfig
   end
 
   def memory_rules(id)
-    auto_memory?(id) ? [] : memory_paths.map { |p| "Edit(/#{p})" }
+    auto_memory?(id) ? [] : memory_paths(id).map { |p| "Edit(/#{p})" }
+  end
+
+  # The checkouts a seat's memory deny names folders after, every spelling, and why one is missing, if
+  # it is (#409): the repository's main checkout, and for a project seat the checkout its own sessions
+  # name their memory folder after. A project seat's folder may be another clone, a worktree of one,
+  # or another repository, and the owner's own sessions there load that folder's MEMORY.md, as they
+  # load the repository's (#108). A worktree seat is a worktree of the repository: nothing to add.
+  def memory_checkouts(id)
+    out = [File.expand_path(repo_path), real_path(repo_path)]
+    return [out.uniq, nil] unless workdir_type(id) == 'project'
+
+    found = [File.expand_path(workdir(id)), real_path(workdir(id))].uniq.map { |p| memory_root(p) }
+    found.map(&:first).compact.each { |r| out += [r, real_path(r)] }
+    # The third value says the checkout was guessed ([dir, why] from #memory_root) rather than missing; a
+    # spelling with none outweighs one with a guess.
+    w = found.find { |r, why| why && r.nil? } || found.find { |_, why| why }
+    [out.uniq, w && w[1], !w.nil? && !w[0].nil?]
+  end
+
+  # The checkout Claude Code names the auto-memory folder after for a session started in dir: "The
+  # <project> path is derived from the git repository, so all worktrees and subdirectories within the
+  # same repo share one auto memory directory. Outside a git repo, the project root is used instead"
+  # (https://code.claude.com/docs/en/memory#storage-location). Found by reading .git files as git
+  # writes them, from dir up, so nothing runs in a folder fabrikito does not own (no git, whose config
+  # there could name programs to run): a .git folder makes the folder holding it the checkout. A .git
+  # file names the git folder; a worktree's has a commondir file leading to the main repository's git
+  # folder, and the checkout is the folder holding that. Without commondir (a submodule, a clone with
+  # a separate git folder) the checkout is the folder holding the .git file. No .git up to / means
+  # outside git: dir itself. Returns [checkout, nil], or [nil, why] when there is no checkout to name:
+  # a worktree of a bare repository, or a .git file that cannot be read. A .git file naming a git folder
+  # that is not there gives [the folder holding it, why] (#434): git fails there, so the project root
+  # names the memory folder, as main took it, and check still says the checkout cannot be told.
+  def memory_root(dir)
+    d = dir
+    loop do
+      g = File.join(d, '.git')
+      return [d, nil] if File.directory?(g)
+      return memory_root_from_file(d, g) if File.file?(g)
+      return [dir, nil] if d == '/'
+
+      d = File.dirname(d)
+    end
+  end
+
+  def memory_root_from_file(d, g)
+    text = File.read(g, mode: 'rb').force_encoding(Encoding::UTF_8)
+    gd = text.valid_encoding? ? text[/\Agitdir: *([^\r\n]+)/, 1] : nil
+    return [nil, "its .git file (#{log_field(g)}) names no git folder"] if gd.nil?
+
+    # Joined as text (#joined), never through File.expand_path or File.absolute_path (#434): those read a
+    # leading ~ as the home folder, where git reads a folder named ~, and on macOS they leave some invisible
+    # characters (U+200C-U+200F, U+202A-U+202E, U+FEFF) out of the path they return, so a git folder with
+    # one in its path was missed and this folder taken as the checkout silently. A git folder that is not
+    # there keeps this folder as the checkout, and check says so.
+    gd = joined(d, gd)
+    return [d, "its .git file (#{log_field(g)}) names a git folder that is not there (#{log_field(gd)})"] unless File.directory?(gd)
+
+    cf = File.join(gd, 'commondir')
+    return [d, nil] unless File.file?(cf)
+
+    # A commondir that is not UTF-8 names no checkout this can spell; read on, its path would make the
+    # memory folder's name raise in #memory_paths, outside this rescue (#434).
+    text = File.read(cf, mode: 'rb').force_encoding(Encoding::UTF_8)
+    return [nil, "its git folder's commondir file (#{log_field(cf)}) is not valid UTF-8"] unless text.valid_encoding?
+
+    common = joined(gd, text.strip)
+    return [File.dirname(common), nil] if File.basename(common) == '.git'
+
+    [nil, "a worktree of a repository with no main checkout (#{log_field(common)})"]
+  rescue SystemCallError, ArgumentError => e
+    [nil, "its .git file (#{log_field(g)}) cannot be read: #{log_field(e.message)}"]
+  end
+
+  # A path in a .git or commondir file, taken as git takes it: absolute, or relative to dir, with . and ..
+  # resolved as text and every character kept; a leading ~ is a folder named ~.
+  def joined(dir, path)
+    (Pathname.new(dir) + path).cleanpath.to_s
   end
 
   def prompts_common_path
@@ -1562,7 +1678,12 @@ class TeamConfig
              end
       note = merged['allow'].any? { |r| note_rules(id).include?(r) } ? ', Edit allow on its own progress note and deny on the other seats\'' : ''
       tmp = merged['allow'].any? { |r| tmpdir_rules(id).include?(r) } ? ", Edit allow on its own temp folder (#{tmpdir(id)})" : ''
-      memo = mem.empty? ? '' : ", Edit deny on the repository's auto-memory folder (#{mem.size} spellings)"
+      # A project seat's own checkout (#409) is named in the spelling found first: as configured, or as git
+      # wrote it, so escaped (#434).
+      own = memory_checkouts(id)[0] - [File.expand_path(repo_path), real_path(repo_path)]
+      memo = if mem.empty? then ''
+             else ", Edit deny on the repository's auto-memory folder#{own.empty? ? '' : " and on that of #{log_field(own.first)}"} (#{mem.size} spellings)"
+             end
       log = (merged['deny'] & logs).empty? ? '' : ', Read deny on the message log'
       triage = if id == TRIAGE_WRITER then ', Edit and Read allow on the triage record folder'
                elsif id == LOG_READER then ', Read allow and Edit deny on the triage record folder'
@@ -1790,7 +1911,24 @@ class TeamConfig
 
   # What `check` warns about. Warnings do not stop a start.
   def warnings
-    held_message_warnings + merge_warnings + triage_warnings + state_warnings + note_deny_warnings
+    held_message_warnings + merge_warnings + triage_warnings + state_warnings + note_deny_warnings + memory_warnings
+  end
+
+  # A project seat whose folder's checkout cannot be told (#409, see #memory_root) has only the
+  # repository's memory folder denied; the owner's sessions in its folder may load another.
+  def memory_warnings
+    roles.keys.reject { |id| auto_memory?(id) }.map do |id|
+      _, why, guessed = memory_checkouts(id)
+      next unless why
+
+      if guessed
+        next "warning: #{id}: the checkout of its folder's repository cannot be told (#{workdir(id)}: #{why}). " \
+             "The auto-memory deny names its own folder's memory folder, as outside a git repository, and the repository's (#{repo_path})."
+      end
+
+      "warning: #{id}: the auto-memory deny does not cover the memory folder of its folder's repository (#{workdir(id)}: #{why}). " \
+        "Only the repository's own folder (#{repo_path}) is denied."
+    end.compact
   end
 
   # A role other than TRIAGE_WRITER that lists the security-triage skill would write its records
