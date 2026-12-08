@@ -185,13 +185,12 @@ def lock_dir!(dir, parents = false)
   end
   # Its ACL too (#405), which can let others write in a folder whose mode bits are owner-only. Read through
   # the platform layer; where its tool is missing or fails, the other checks still hold and a refusal says
-  # the ACL was not read. On Linux an ACL grants write to others only through its mask, which the mode's
-  # group bits show, so the mode check below refuses such a folder even then.
-  ents, acl_why = Platform.acl_opening(dir, [owner_name(st.uid)], :folder)
+  # the ACL was not read, and the mode below is read as it shows.
+  ents, acl_why, group = Platform.acl_opening(dir, [owner_name(st.uid)], :folder)
   if ents && !ents.empty?
     die(format("%s has an ACL that lets others write in it (%s), and the lock is never taken in it: remove the ACL (%s %s), or move it aside", dir, acl_shown(ents), Platform.acl_clear, quoted(dir)))
   end
-  if (st.mode & 0o022) != 0
+  if open_bits(st, group) != 0
     die(format("%s can be written by its group or by others (mode %o), and the lock is never taken in it: make it yours alone (chmod go-w %s), or move it aside%s", dir, st.mode & 0o777, quoted(dir), acl_unread(acl_why)))
   end
   parent_dir!(dir)
@@ -216,15 +215,21 @@ def parent_dir!(dir)
   if ents && !ents.empty?
     die(format("%s is in %s, whose ACL lets others add or remove a folder there (%s), and the lock is never taken there: they could move the lock folder aside. Remove those entries from it, or name a lock in another folder with FABRIKITO_RUN_LOCK", dir, parent, acl_shown(ents)))
   end
-  # Under a Linux ACL the mode's group bits are the ACL's mask (#430): the group's own write is then its
-  # group:: entry (acl_group), and every other entry the mask lets write was refused just above.
-  open_bits = pst.mode & 0o022
-  open_bits = (open_bits & 0o002) | (group[1] == 'w' ? 0o020 : 0) if group
-  if open_bits != 0 && (pst.mode & 0o1000).zero?
+  if open_bits(pst, group) != 0 && (pst.mode & 0o1000).zero?
     die(format("%s is in %s, which its group or others can write (mode %o) without the sticky bit, and the lock is never taken there: they could move the lock folder aside. Close it (chmod go-w %s) or make it sticky (chmod +t %s), or name a lock in another folder with FABRIKITO_RUN_LOCK%s", dir, parent, pst.mode & 0o777, quoted(parent), quoted(parent), acl_unread(acl_why)))
   end
 rescue SystemCallError => e
   die("cannot read #{File.dirname(dir)}: #{e.message}")
+end
+
+# The group and other write bits of a folder's mode (0o022 at most), with its group's own write taken from
+# <group>, Platform.acl_group's answer, when there is one. Under a Linux ACL the mode's group bits are the
+# ACL's mask (#430, #459), not the group's own rights; every other entry the mask lets write is refused by
+# the ACL check before this. Where the ACL was not read, or the mode's bits are the group's own, group is
+# nil and the mode is read as it shows.
+def open_bits(st, group)
+  bits = st.mode & 0o022
+  group ? (bits & 0o002) | (group[1] == 'w' ? 0o020 : 0) : bits
 end
 
 def owner_name(uid)
