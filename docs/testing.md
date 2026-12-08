@@ -304,7 +304,9 @@ green rerun is not evidence.
 form of a command (`stat -f`, `sed -i` and the like, [design-linux.md](design-linux.md), section 2) anywhere
 but `lib/platform.sh` and `lib/platform.rb`, where such forms belong, so a BSD or GNU form cannot come back
 into shared code unseen. It reads `fabrikito` and every file under `lib/` and `test/`, and skips a line
-that is only a comment of the file; a heredoc's lines are read, unless the heredoc writes a script
+that is only a comment of the file. A heredoc's lines are not the file's comments: in a heredoc that
+writes a script (its first line starts with `#!`) only the lines that start with `#` are skipped, as
+that script's comments, and its other lines, and every line of any other heredoc, are read
 ([#438](../../../issues/438)). A line that must name the form (a message that names a tool, a stand-in, a
 case that proves a helper matches the raw form) ends with a marker a reviewer sees in the diff,
 `# portable-ok: <why>` (`// portable-ok:` in a `.js` or `.c` file); the marker counts only at the end of

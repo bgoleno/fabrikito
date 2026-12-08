@@ -154,6 +154,32 @@ sk_has "$mt" "the way step 1's instruction is given, and no other way: in this s
 sk_has "$mt" "run the merged tree's list for that PR and for the PRs stacked after it in this run" && sk_has "$mt" "The report shows both lists, the owner's line as given, and each removed or narrowed check on a line of its own" \
   && sk_has "$mt" 'Without it, never run a list a PR made shorter.' \
   && ok "merge-train: with the owner's word the train runs the merged tree's list and reports both lists, the owner's line and each removed check; without it, never a shorter list" || bad "merge-train: step 6 does not say which list runs once the owner named the change"
+# One whole run per stacked batch (the owner's pace ruling, #453): the stack is gated first, the test
+# suite runs once at its top before anything merges, and the merge gate comment that start-task cites
+# names the top merge as the one the run belongs to. A failure there is bisected (#431): the PRs below
+# the one at fault merge, cleared by the bisection's passing run.
+sk_has "$mt" 'Run steps 4 to 6 for each PR in the order given, one PR at a time, each stacked on the ones before it.' && sk_has "$mt" 'Nothing merges before a whole run clears it' \
+  && sk_has "$mt" 'the passing run of the bisection (step 6), which clears only the PRs below the one at fault' \
+  && sk_has "$mt" 'Then run steps 7 to 9 for each PR in the same order, one PR at a time' \
+  && ok "merge-train: the PRs are gated as one stack, and merged in order only after the whole run at its top passes" || bad "merge-train: step 3 does not gate the stack before any merge"
+sk_has "$mt" 'until you find the first PR whose tree fails while the tree just below it passed (or is `B0`)' && sk_has "$mt" 'A lower merge of the stack has no whole run of its own: its tree is never run in full.' \
+  && sk_has "$mt" 'fails in a way the top'"'"'s run did not, or you cannot tell where the failure starts, stop the train before any merge and report every run' \
+  && sk_has "$mt" 'Start it with `env -u E2E_AREAS`' && sk_has "$mt" 'a result line that names the parts it ran is a failure of the train, never a whole run' \
+  && ok "merge-train: the whole run is once, on the top of the stack, whole, a lower merge has none of its own, and a failure is bisected" || bad "merge-train: step 6 does not say where the whole run is or how a failure is bisected"
+# The counts of the run that clears the train are compared with the base's last whole run before any
+# merge (#431): a drop no PR explains stops the train, and the comparison is never skipped.
+sk_has "$mt" 'with `B0`'"'"'s last whole run: the counts on the `Base citation for new work:` line' && sk_has "$mt" 'A drop that no such PR explains stops the train before any merge.' \
+  && sk_has "$mt" 'use the newest whole run on record' && sk_has "$mt" 'If no whole run is on record, stop before any merge and ask the owner. Never skip this comparison.' \
+  && ok "merge-train: the clearing run's counts are compared with the base's last whole run, and an unexplained drop stops the train" || bad "merge-train: step 6 does not compare the counts with the base's last whole run"
+sk_has "$mt" 'starts with the exact words `em merge gate`, whatever your role id' && sk_has "$mt" 'Base citation for new work: <base> <merge commit>, <pass>/<fail>/<skip>' \
+  && sk_has "$mt" '`whole run: none, a lower merge of this stack`' && sk_has "$mt" 'the line is `Base citation for new work: none`' \
+  && sk_has "$mt" 'a seat whose base is a lower merge of the stack, or any commit the line does not name, stops and asks you' \
+  && ok "merge-train: the merge gate comment's fixed lines name the top merge as the one the whole run belongs to, and none when the top did not merge" || bad "merge-train: step 10 does not define the merge gate comment"
+gd=$(sk_flat $SRC/docs/gate.md)
+sk_has "$gd" 'one whole run per stacked batch' && sk_has "$gd" 'Base citation for new work: main <merge commit>, <pass>/<fail>/<skip>' && sk_has "$gd" 'A lower merge of the stack has no whole run of its own.' \
+  && ok "docs/gate.md: one whole run per stacked batch, and the base citation line of the merge gate comment" || bad "docs/gate.md does not describe the stacked gate and its comment"
+sk_has "$(sk_flat $SRC/docs/workflow.md)" 'and the whole test suite once, on the top of the stack, before any of them merges' && ! sk_has "$(sk_flat $SRC/docs/workflow.md)" 'engineering manager runs the whole gate on exactly what lands, the pull request merged onto the base' \
+  && ok "docs/workflow.md: the merge gate is one whole run per stacked batch, not one per merge" || bad "docs/workflow.md still says the whole gate runs before every merge"
 sk_has "$(sk_flat $SRC/plugin/skills/assign/SKILL.md)" "always when it touches a file on \`fabrikito:merge-train\`'s list of security-sensitive changes" \
   && ok "assign: a change to a file on merge-train's security-sensitive list gets the security reviewer at assignment" || bad "assign: the Reviewers line does not point at merge-train's list"
 

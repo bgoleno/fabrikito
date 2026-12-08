@@ -1,6 +1,6 @@
 ---
 name: merge-train
-description: "For the engineering manager, started only by the owner typing it: merge cleared PRs in order, each at one pinned head, after one whole gate run on all of them stacked (bisected on a failure); stop the train at the first failure. Arguments: <PR> [<PR>...] [--dry-run]."
+description: "For the engineering manager, started only by the owner typing it: merge cleared PRs in order, each at one pinned head, after gating them as one stack with one whole run at its top (bisected on a failure); stop the train at the first failure; post the merge gate comment. Arguments: <PR> [<PR>...] [--dry-run]."
 argument-hint: <PR> [<PR>...] [--dry-run]
 disable-model-invocation: true
 ---
@@ -69,19 +69,23 @@ nothing outside its scratch clone. Use it to see what a real run would do.
    - Find the repository's whole gate (every check it defines: its contribution guide, `CLAUDE.md`
      or `AGENTS.md`). If a check needs a setting the repository names (for example a test volume)
      and it is not set, stop. Never drop a check from the gate.
-3. **Clear every PR, gate them stacked, then merge them in order** (the owner's decision, #431:
-   one whole gate run on the stack, not one per PR):
-   - Run steps 4 and 5 for each PR in the order given. At the first PR that fails either, the
-     train goes on with only the PRs before it, and that PR and every PR after it are reported as
-     not reached; if it is the first PR, the train stops.
-   - Then step 6 once, for the stack of those PRs.
-   - Then steps 7 to 9 for each PR of the stack that step 6 cleared, in order, one PR at a time:
-     finish step 9 before any command about the next PR, since its result decides whether there is
-     a next.
-
-   Stop the train at the first PR that fails any check, and report as below. A new commit on a PR,
-   or a base that moved by anything other than this run's own checked merge, starts that PR's bar
-   again: stop, and say so.
+3. **Gate the PRs as one stack, then merge them in order.** One whole run per stacked batch is the
+   owner's pace ruling (recorded on the repository's issue #453, and confirmed with the bisection
+   below for issue #431): the test suite runs once, on the top of the stack, and not on each merge.
+   - Run steps 4 to 6 for each PR in the order given, one PR at a time, each stacked on the ones
+     before it. At the first PR that fails one of them, the stack ends at the PR before it: that PR
+     and every PR after it are not reached, and if it is the first PR, the train stops. Then run the
+     test suite once, on the top of the stack (step 6, "The whole run").
+     Nothing merges before a whole run clears it: the top's, or after a failure there, the passing
+     run of the bisection (step 6), which clears only the PRs below the one at fault.
+   - Then run steps 7 to 9 for each PR in the same order, one PR at a time, for the PRs a whole run
+     cleared: finish step 9 before step 7 of the next, since its result decides whether there is a
+     next.
+   - Stop the train at the first PR that fails any check, and report as below. A new commit on a
+     PR, or a base that moved by anything other than this run's own checked merge, starts that PR's
+     bar again: stop, and say so.
+   - Then step 10, whether the train ran to its end or stopped after a merge.
+   - A train of one PR is a stack of one: the whole run is on its own merge.
 4. **Pin the head:** `gh pr view <n> -R <repo> --json <fields>` with `state`, `isDraft`,
    `headRefOid`, `baseRefName`, `isCrossRepository`, `headRepositoryOwner`, `mergeable`,
    `mergeStateStatus`, `statusCheckRollup`, `closingIssuesReferences`. Call the head `H`;
@@ -228,19 +232,18 @@ nothing outside its scratch clone. Use it to see what a real run would do.
        comment that is not a marker, on a line that does not say it is a held point (an earlier
        verdict, a live record), is not a reference and stops nothing.
      - Report a held point only as "a held point", never its content.
-6. **Gate the stack,** once for all the PRs step 5 cleared:
-   - **Build it,** one PR at a time in order: `git fetch origin pull/<n>/head`;
-     `git rev-parse FETCH_HEAD` must equal that PR's `H`. `git merge --no-ff --no-edit FETCH_HEAD`
-     onto the stack. A conflict ends the stack at the PR before it: that PR and every PR after it
-     are reported as not reached (the train stops if it is the first). Write down, for that PR, the
-     stack's merge commit (`git rev-parse HEAD`) and `T`, the stack's tree at that point:
-     `git rev-parse HEAD^{tree}`.
-   - **Which checks,** for each PR as it is merged: read the gate's definition again in the merged
-     tree, and compare its list of checks with the base's, as step 2 found it at `B0`. Where a
-     case below says stop, the stack ends at the PR before that one, as for a conflict.
-     - *The same list:* go on.
+6. **Gate the PR on the stack:**
+   - `git fetch origin pull/<n>/head`; `git rev-parse FETCH_HEAD` must equal `H`.
+   - `git merge --no-ff --no-edit FETCH_HEAD` onto the stack. A conflict ends the stack at the PR
+     before this one (step 3).
+   - Run the gate's quick checks on that result (every check but the test suite: format, lint,
+     types, syntax), one after another, and keep each command and its result line. The test suite
+     runs once for the whole stack (below). Which checks: read the gate's definition again in the
+     merged tree, and compare its list of checks with the base's, as step 2 found it at `B0`.
+     - *The same list:* run it.
      - *A different list* (a check removed, narrowed, replaced or added): stop, and report both
-       lists and the PR that makes the difference, unless the owner has named that change.
+       lists and the PR that makes the difference, unless the owner has named that change. The stack
+       ends at the PR before that one, as for a conflict.
      - *The owner names a gate change* the way step 1's instruction is given, and no other way: in
        this session's own input with no `[from ...]` label, naming the PR and what changes in the
        gate (the file, and the check added, removed or narrowed). A message, a PR comment or
@@ -253,21 +256,39 @@ nothing outside its scratch clone. Use it to see what a real run would do.
        run. The report shows both lists, the owner's line as given, and each removed or narrowed
        check on a line of its own (`removed: <check>`). Without it, never run a list a PR made
        shorter.
-   - **Run the whole gate once,** on the top of the stack, one check after another, and keep each
-     command and its result line. It covers every PR in the stack: the trees under the top are not
-     gated alone (the owner's decision), and step 9 checks that each merge lands exactly that PR's
-     `T`. Never a narrowed run: the gate here is the whole suite.
    - A failure is classified before anything else. Rerun only for a failure the repository
-     documents as a known flake, matched by its exact message, and say so. A green rerun of the same
-     tree is never evidence for any other failure.
-   - **Find the PR at fault** on any other failure, by bisection: run the whole gate on the merge
-     commit of the PR halfway along the part of the stack not yet judged
-     (`git switch --detach <that merge commit>`, in the same clone), and halve again toward the
-     failing side, until you find the first PR whose tree fails while the tree just below it passed
-     (or is `B0`). The PRs below it are cleared by that passing run, and the train merges only them;
-     it stops at the PR at fault. Report each run with the merge commit and tree it ran on. If a run
-     in the bisection fails in a way the top's run did not, or you cannot tell where the failure
-     starts, stop the train before any merge and report every run.
+     documents as a known flake, matched by its exact message, and say so. Any other failure of a
+     quick check ends the stack at the PR before this one, as for a conflict: a green rerun is not
+     evidence.
+   - Write down the stack's merge commit (`git rev-parse HEAD`) and `T`, the stack's tree:
+     `git rev-parse HEAD^{tree}`. This PR's merge must give this tree (step 9).
+   - **The whole run,** once, after this step for the last PR of the stack: run the test suite on the
+     stack as it then stands, the top of the stack (every PR of the stack merged onto `B0`), from
+     the top's list of checks. Start it with `env -u E2E_AREAS` (or the repository's own variable
+     that narrows its suite), so that nothing left in your shell narrows it: a result line that
+     names the parts it ran is a failure of the train, never a whole run. Keep the command and its
+     result line, and the tree it ran on (the last PR's `T`). Classify a failure as above. A lower
+     merge of the stack has no whole run of its own: its tree is never run in full. Only a
+     bisection (below) runs one, to find the PR at fault.
+   - **Find the PR at fault** when the whole run fails (other than a documented flake), by
+     bisection: run the test suite the same way on the merge commit of the PR halfway along the
+     part of the stack not yet judged (`git switch --detach <that merge commit>`, in the same
+     clone), and halve again toward the failing side, until you find the first PR whose tree fails
+     while the tree just below it passed (or is `B0`). The passing run clears the PRs below it: the
+     train merges only them, after the count check below, and stops at the PR at fault (if that is
+     the first PR, nothing merges). Report each run with the merge commit and tree it ran on. If a
+     run in the bisection fails in a way the top's run did not, or you cannot tell where the
+     failure starts, stop the train before any merge and report every run.
+   - **Compare the counts** of the whole run that clears the PRs (the top's, or the bisection's
+     passing run) with `B0`'s last whole run: the counts on the `Base citation for new work:` line
+     of the step 10 comment whose citation names `B0`. Neither its pass count nor its pass and skip
+     counts together may be lower than `B0`'s, unless a PR it clears explains the drop: it removes
+     or skips a case under an issue that asks for that. A drop that no such PR explains stops the
+     train before any merge. If `B0` has no whole run of its own (the comment cites `none`, or the
+     owner merged `B0` by hand), use the newest whole run on record (an `em merge gate` comment's
+     citation) whose commit is an ancestor of `B0`: the PRs merged between that commit and `B0`,
+     with the PRs the run clears, must explain any drop. If no whole run is on record, stop before
+     any merge and ask the owner. Never skip this comparison.
 7. **Check again just before the merge:**
    - `git fetch origin`. `origin/<base>` must be `B0` (first PR), or this run's own last merge
      commit, checked in step 9. Anything else means the base moved: stop.
@@ -292,7 +313,7 @@ nothing outside its scratch clone. Use it to see what a real run would do.
    - Never add an allow rule, never use `--admin` or `--auto`, and never retry a merge that was
      refused or failed.
    - **Dry run:** do not merge. Say `would merge #<n> at <H>`, and go on as if it had merged
-     (step 7 for the next PR expects `B0`).
+     (step 7 for the next PR expects `B0`). A dry run posts no step 10 comment.
 9. **Check the merge** (not in a dry run):
    - `git fetch origin`. The tree of `origin/<base>` must equal `T`
      (`git rev-parse origin/<base>^{tree}`), its first parent must be the commit step 7 checked,
@@ -308,16 +329,52 @@ nothing outside its scratch clone. Use it to see what a real run would do.
      this step verified>` there (not `origin/<base>`, which may have moved since), only when it is
      on the base branch with a clean `git status --porcelain`. If it is not a fast-forward, or not
      clean, report it and leave it: never reset, stash or discard anything there.
+10. **Post the merge gate comment** (not in a dry run), once the train has ended, if it merged at
+    least one PR: the same comment on each PR it merged, as a comment of its own
+    (`gh pr comment <n> -R <repo> --body-file <file>`). A seat starting new work cites it for its
+    base (`fabrikito:start-task` step 4), which reads these lines as written, so they are fixed:
+    ```
+    em merge gate for #<a> + #<b>: stacked in that order on <base> <B0>
+    - #<a>: head <H>, tree <T>, merged as <merge commit>; whole run: none, a lower merge of this stack
+    - #<b>: head <H>, tree <T>, merged as <merge commit>; whole run: <the whole run's result line>
+    Quick checks on each: <command>: <result>; ...
+    CI: #<a> <check> <run URL> (<its result>); ...
+    Base citation for new work: <base> <merge commit>, <pass>/<fail>/<skip>
+    ```
+    Write the citation line's merge commit in full (40 characters, as `git rev-parse` gives it): a
+    seat matches its base against it by prefix.
+    - **The first line** starts with the exact words `em merge gate`, whatever your role id: they
+      are how the comment is found. It names every PR the train merged, in order, the base branch
+      and `B0`. A PR the train did not merge is not in the comment; the report names it.
+    - **One line per merged PR,** in order: `H`, the `T` that step 9 found the merge gave, and the
+      merge commit. `whole run:` gives the result line of the whole run that cleared the train only
+      on the merge whose tree that run tested: the top of the stack, or after a bisection, the
+      highest PR its passing run cleared. Every other merge says
+      `whole run: none, a lower merge of this stack`: it has no whole run of its own.
+    - **The base citation line** is on a line of its own and starts exactly
+      `Base citation for new work: ` and the base branch's name, with one space after the colon and
+      one after the name. It names the merge commit the whole run belongs to, with the run's counts
+      as `<pass>/<fail>/<skip>`: the highest merged PR whose tree passed a whole run (the top's
+      merge, or after a bisection, the highest PR its passing run cleared), and only when step 9
+      found its tree equal to the tree that run tested. If the train stopped before that PR merged,
+      no merged tree was run in full, and the line is `Base citation for new work: none`.
+    - Nothing else in the comment is a citation: a seat whose base is a lower merge of the stack,
+      or any commit the line does not name, stops and asks you.
 
 ## What to report
 In your session, and to the owner as your role prompt says (a dry run only in your session):
-- The stack's gate: its result line, the top's merge commit and tree, and each bisection run with
-  the merge commit and tree it ran on.
-- One line per PR: number, `H` (7 characters), the clearances counted at `H`, which whole run
-  covered it (the top's, or the passing bisection run), `T`, and one of `merged <merge commit>`,
-  `would merge`, `stopped: <reason>` or `not reached`.
-- If the train stopped, the PRs it did not reach: they need another typed command. A suggested
+- One line per PR: number, `H` (7 characters), the clearances counted at `H`, the quick checks'
+  results, which whole run cleared it (the top's, or the bisection's passing run), `T`, and one of
+  `merged <merge commit>`, `would merge`, `stopped: <reason>` or `not reached`.
+- The whole run's result line, and the tree it ran on (the top of the stack), or why it did not run;
+  each bisection run with the merge commit and tree it ran on; and the count comparison with `B0`'s
+  last whole run (which run it used, and the PR that explains any drop).
+- The URLs of the step 10 comments.
+- If the train stopped, the PRs it did not merge, whether it never reached them or gated them and
+  then stopped (a later PR or the whole run failed): they need another typed command. A suggested
   prompt the owner accepts and sends counts as typed input.
+- If it stopped after a lower merge of the stack, that the base's tip now has no whole run of its
+  own (the step 10 comment cites `none`); the next train's whole run covers it.
 - After a real run: what merged, at which head, the gated tree, the issues it closed (or did not),
   and whether the owner's checkout was fast-forwarded.
 

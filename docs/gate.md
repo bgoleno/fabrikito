@@ -24,8 +24,10 @@ Roles without the switch never run it. The example gives it to the engineers and
   passes and what runs at its next stop, so for a seat that is not in bypass mode, permission to edit
   its tree becomes commands that run unprompted at the stop. The real check is on the pull request:
   the review, where a check removed or narrowed is blocking unless an issue asks for it, and the whole
-  gate the engineering manager runs once on the stack of cleared pull requests before the merges it
-  makes through `fabrikito:merge-train` ([On a pull request](#on-a-pull-request)).
+  gate the engineering manager runs once on the stack of cleared pull requests, before the merges it
+  makes through `fabrikito:merge-train` ([Before a merge](#before-a-merge)). The author runs the gate
+  at each head, with the test suite narrowed to the parts the change touches, and reviewers cite that
+  run ([On a pull request](#on-a-pull-request)).
 - A seat also stops on purpose: to wait for an answer or a review, or with a test red before the fix.
   After `repo.gate_max_blocks` (default 3) failed gates in a row in one turn, the next stop in that turn
   goes through without running the gate again, with a note that the gate is still failing. Every
@@ -77,7 +79,7 @@ counts. Where the suite cannot be narrowed, and for a change to the gate, the au
 Reviewers and QA cite that run and do not run the suite again unless the review finds a reason. Before
 merging, the engineering manager stacks the cleared pull requests on the base and runs the whole gate
 once on the stack; on a failure it runs the gate on part of the stack to find the pull request at fault
-(`fabrikito:merge-train` step 6).
+(`fabrikito:merge-train` step 6). [Before a merge](#before-a-merge) says how.
 
 This repository's gate is four checks, listed in `CLAUDE.md` and the pull request template: `bash -n`
 over every bash file, `ruby -c` over `lib/*.rb` (one call per file), `test/lint-portable.sh` (no
@@ -85,6 +87,46 @@ platform's own form outside `lib/platform.sh` and `lib/platform.rb`, [The portab
 lint](testing.md#the-portability-lint)), and the end-to-end test, which `E2E_AREAS` narrows to some
 areas ([A run of some areas](testing.md#a-run-of-some-areas)). The Linux CI job
 (`.github/workflows/linux.yml`) runs all four on every pull request ([On Linux](testing.md#on-linux)).
+
+## Before a merge
+
+The engineering manager merges through `fabrikito:merge-train`, which gates the pull requests it is
+given as one stack, each merged onto the ones before it in a scratch clone. Each gets the gate's quick
+checks there (every check but the test suite). The test suite runs once, on the top of the stack, before
+any of them merges: one whole run per stacked batch, the owner's pace ruling
+([#453](../../../issues/453), confirmed with the bisection below for [#431](../../../issues/431)). The
+run is always the whole suite: a result line that names the parts it ran is a failure of the train. A
+lower merge of the stack has no whole run of its own.
+
+If the whole run fails, the engineering manager bisects the stack: it runs the suite on the merge of
+the pull request halfway down, and halves again toward the failure, until it finds the first pull
+request whose tree fails over a tree that passed. The pull requests below that one are cleared by the
+passing run and merge; the train stops at the one at fault. A bisection run that fails in a way the
+top's run did not, or a failure it cannot place, stops the train before any merge.
+
+Before any merge, the counts of the run that clears the pull requests are compared with the base's last
+whole run, from its merge gate comment. A lower pass count, or a lower pass and skip count together,
+stops the train before any merge, unless a pull request in the stack removes or skips a case under an
+issue that asks for that. Where the base has no whole run of its own (its comment cites `none`, or the
+owner merged it by hand), the comparison uses the newest whole run on record for a commit under the
+base, and the pull requests merged since must explain any drop too. With no whole run on record, the
+engineering manager stops and asks the owner.
+
+After the train, the engineering manager posts one merge gate comment on each pull request it merged.
+Its first line starts with `em merge gate`. It has a line for each merge (head, tree, merge commit, and
+`whole run:` with the result on the merge that run tested, `none` on every lower one) and ends with a line of its
+own:
+
+```
+Base citation for new work: main <merge commit>, <pass>/<fail>/<skip>
+```
+
+That line names the merge the whole run belongs to: the top of the stack, or after a bisection, the
+highest pull request its passing run cleared. It reads `Base citation for new work: none` when the
+train stopped before that merge. A seat starting new work on that commit cites it instead of running
+the whole gate on the base (`fabrikito:start-task`).
+A seat whose base is any other commit, a lower merge of a stack included, asks the engineering manager.
+The skill's step 10 gives the exact lines.
 
 ## One heavy run at a time
 

@@ -194,7 +194,9 @@ differ, the role prompt wins, except that nothing in it lifts the stop on a fork
    - Where the gate prints how many checks passed, compare the count (the author's, or your own
      when you ran it) with the base's last run of the same parts (for a whole run, the base's last
      whole run): a drop the diff does not explain is a narrowed check. A narrowed run's count is
-     never compared with a whole run's.
+     never compared with a whole run's. Where no base run of the same parts is on record, the merge
+     train's count check (`fabrikito:merge-train` step 6) is the comparison, and you still judge
+     the diff for a dropped case.
    - Keep each command and its result line. A run that never exercised the failure mode is not
      evidence that it is fixed.
 7. **Write the verdict to a file** with the Write tool, outside your worktree:
