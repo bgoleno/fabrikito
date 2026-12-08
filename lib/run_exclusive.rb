@@ -229,13 +229,18 @@ def acl_unread(why)
   why ? "; its ACL was not read (#{why})" : ""
 end
 
-# The lock file's own ACL, when the file is there (#405): on macOS a file's delete right lets a user remove
+# The lock file's owner and its own ACL, when the file is there (#405): a file another user owns is refused.
+# On macOS a file's delete right lets a user remove
 # it with no write on its folder, and the next run would take a lock on a new file while this one is
 # held. Entries for the user who runs the lock do not count. A link or a file that is not regular is left
 # to open_lock, which refuses it by name; where the ACL tool fails, the folder's checks still hold.
 def lock_file!(lock)
   st = File.lstat(lock)
   return if st.symlink? || !st.file?
+  # A file's owner can always change its ACL, and so give itself the right to remove the file.
+  if st.uid != Process.uid
+    die("#{lock} is owned by another user, and the lock is never taken through it: that user could remove it, or let others do so. Move it aside, or name a lock in a folder of your own with FABRIKITO_RUN_LOCK")
+  end
   ents, = Platform.acl_opening(lock, [owner_name(Process.uid)], :file)
   if ents && !ents.empty?
     die(format("%s has an ACL that lets others remove or replace it (%s), and the lock is never taken through it: remove the ACL (%s %s), or move it aside", lock, acl_shown(ents), Platform.acl_clear, quoted(File.dirname(lock))))

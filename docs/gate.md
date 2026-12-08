@@ -107,8 +107,8 @@ does not wait a second time.
   refused too, naming its entries and the fix (`chmod -R -N <folder>` on macOS, which clears the lock
   file's ACL as well, `setfacl -b <folder>` on Linux). On macOS, so is a lock file whose own ACL lets
   others remove it, change its ACL or change its owner, since a file's delete right needs no write on its
-  folder. So is a lock folder in a folder that others could move it out of: one owned by another user
-  (root aside), one whose group or others can write it without the sticky bit, or one whose ACL lets others
+  folder. So is a lock file another user owns, who could give themselves that right. So is a lock folder
+  in a folder that others could move it out of: one owned by another user (root aside), one whose group or others can write it without the sticky bit, or one whose ACL lets others
   add or remove a folder there ([#405](../../../issues/405)). An ACL entry for the owner, inherited or
   not, or for the user who runs the lock, does not count. Only that one folder is read, not the
   folders above it. Linux reads an ACL with `getfacl`; on a host without it, the other checks still hold,
