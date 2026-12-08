@@ -210,6 +210,30 @@ rx_until "grep -q 'waiting for the lock' $rx/c.err"
 touch $rx/go; rx_wait $h; rx_wait $w
 grep -qF 'a\x1B[31mb' $rx/c.err && ! LC_ALL=C grep -q "$(printf '\033')" $rx/c.err \
   && ok "run-exclusive: control characters in a holder record are shown escaped" || { bad "run-exclusive: control characters in a holder record"; cat -v $rx/c.err; }
+# Unicode's format characters (bidi controls, zero-width ones) and its line and paragraph separators
+# would reorder or split the waiting line: they are shown escaped too, as bytes, and ordinary text
+# (é, ✓, CJK) is shown as it is (#443).
+rm -f "$rx/go"
+$S run-exclusive -- $rx/hold F $rx/f.marks $rx/go 2>/dev/null &
+h=$!
+rx_until "grep -q 'F start' $rx/f.marks 2>/dev/null"
+printf '{"pid":%s,"who":"a\\u202eb\\u2066c","since":"x","cwd":"/d\\u200be\\u200ef","cmd":"g\\u2028h\\u2029i \\u00e9 \\u2713 \\u6f22\\u5b57"}' $h > $FABRIKITO_RUN_LOCK.holder
+$S run-exclusive -- true 2>$rx/f.err &
+w=$!
+rx_until "grep -q 'waiting for the lock' $rx/f.err"
+touch $rx/go; rx_wait $h; rx_wait $w
+f_line=$(grep 'waiting for the lock' $rx/f.err)
+f_raw=0
+for f_c in '\342\200\256' '\342\201\246' '\342\200\213' '\342\200\216' '\342\200\250' '\342\200\251'; do
+  LC_ALL=C grep -q "$(printf "$f_c")" $rx/f.err && f_raw=1
+done
+case $f_line in
+  *'a\xE2\x80\xAEb\xE2\x81\xA6c'*'/d\xE2\x80\x8Be\xE2\x80\x8Ef'*'g\xE2\x80\xA8h\xE2\x80\xA9i é ✓ 漢字'*) f_esc=0 ;;
+  *) f_esc=1 ;;
+esac
+[ $f_raw = 0 ] && [ $f_esc = 0 ] \
+  && ok "run-exclusive: Unicode format characters and line separators in a holder record are shown escaped, on one line" \
+  || { bad "run-exclusive: Unicode format characters in a holder record (raw=$f_raw escaped=$f_esc)"; LC_ALL=C cat -v $rx/f.err; }
 
 # Nesting: a run-exclusive inside the command of another runs at once, instead of waiting for itself.
 out=$(rx_bound $S run-exclusive -- $S run-exclusive -- sh -c 'echo nested' 2>&1); rc=$?
