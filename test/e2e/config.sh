@@ -232,6 +232,11 @@ echo "$flat" | grep -qF 'Hard rules 2 and 8 apply to every listed repository' &&
   && echo "$flat" | grep -qF 'never commit to or push to anything else' && echo "$flat" | grep -qF 'Have an issue in the repository you change before you change it there' \
   && echo "$flat" | grep -qF "Push a branch, never the repository's default branch" && echo "$flat" | grep -qF 'Never merge.' && echo "$flat" | grep -qF 'Clone it under your own `$TMPDIR`' \
   && ok "docs_repos: the writer prompt restates rules 2 and 8 for each listed repository, never merges, and clones under TMPDIR" || bad "docs_repos: the writer prompt lacks the restated rules 2 and 8"
+# A push of the base written git -C <clone> push is asked (#346), and so is a commit whose -m message names one:
+# the writer commits in a clone with -F <file>, and the prompt says which clones the ask covers.
+echo "$flat" | grep -qF 'git -C <clone> commit -F <file>' && echo "$flat" | grep -qF "only when that repository's default branch has the same name as this project's base" \
+  && echo "$flat" | grep -qF "The real control is a ruleset on that repository's default branch" \
+  && ok "docs_repos: the writer prompt commits in a clone with -F <file>, says when the push ask covers it and that a ruleset is the real control" || bad "docs_repos: the writer prompt lacks commit -F, what the push ask covers or the ruleset"
 REPO_EXTRA='docs_repos: [acme/a]' dwmk; $S -c $T/v.yaml check 2>&1 | grep -qxF "docs repos : acme/a" && ok "docs_repos: check lists them" || bad "docs_repos: check does not list them"
 REPO_EXTRA='docs_repos: [acme/a, acme/b]' mk; $S -c $T/v.yaml check 2>&1 | grep -qxF "docs repos : acme/a, acme/b" && ok "docs_repos: check lists two joined by a comma" || bad "docs_repos: check does not list two"
 mk; $S -c $T/v.yaml check 2>&1 | grep -q "^docs repos" && bad "docs_repos: check prints a line without the key" || ok "docs_repos: check prints no line without the key"
