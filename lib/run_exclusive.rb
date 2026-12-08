@@ -212,11 +212,15 @@ def parent_dir!(dir)
   end
   # The user who runs the lock is no threat to it: an entry for that user in a root-owned folder's ACL
   # (Finder's Sharing & Permissions writes one) does not count.
-  ents, acl_why = Platform.acl_opening(real, [owner_name(pst.uid), owner_name(Process.uid)].uniq, :parent)
+  ents, acl_why, group = Platform.acl_opening(real, [owner_name(pst.uid), owner_name(Process.uid)].uniq, :parent)
   if ents && !ents.empty?
     die(format("%s is in %s, whose ACL lets others add or remove a folder there (%s), and the lock is never taken there: they could move the lock folder aside. Remove those entries from it, or name a lock in another folder with FABRIKITO_RUN_LOCK", dir, parent, acl_shown(ents)))
   end
-  if (pst.mode & 0o022) != 0 && (pst.mode & 0o1000).zero?
+  # Under a Linux ACL the mode's group bits are the ACL's mask (#430): the group's own write is then its
+  # group:: entry (acl_group), and every other entry the mask lets write was refused just above.
+  open_bits = pst.mode & 0o022
+  open_bits = (open_bits & 0o002) | (group[1] == 'w' ? 0o020 : 0) if group
+  if open_bits != 0 && (pst.mode & 0o1000).zero?
     die(format("%s is in %s, which its group or others can write (mode %o) without the sticky bit, and the lock is never taken there: they could move the lock folder aside. Close it (chmod go-w %s) or make it sticky (chmod +t %s), or name a lock in another folder with FABRIKITO_RUN_LOCK%s", dir, parent, pst.mode & 0o777, quoted(parent), quoted(parent), acl_unread(acl_why)))
   end
 rescue SystemCallError => e

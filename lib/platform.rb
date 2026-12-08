@@ -20,6 +20,7 @@
 #   ruby lib/platform.rb fold <path>                Platform.fold
 #   ruby lib/platform.rb parse-acl <file> <os> <owner>[,<user>...] [folder|parent|file]
 #                                                   Platform.parse_acl of an ACL's text, one entry a line
+#   ruby lib/platform.rb acl-group <file> <os>      Platform.acl_group of an ACL's text (exit 1: none)
 # Written for Ruby 2.6 (macOS's system Ruby), and runs under 3.2.
 
 require 'etc'
@@ -240,12 +241,29 @@ module Platform
     end
   end
 
-  # The entries of <path>'s ACL that open it to others: [entries, nil], or [nil, why the ACL was not read].
-  # A file's ACL is not read on Linux, where it counts for nothing (see MAC_ACL_OPENS).
+  # The rights of a folder's own group under its ACL (#430), as the mask lets them through ('r-x'), or nil
+  # when the mode's group bits are the group's own: on macOS, and on Linux where the ACL has no mask (no
+  # entry beyond the mode's). On Linux a folder with an ACL shows the mask in its mode's group bits, so a
+  # folder whose ACL gives write to its owner alone reads as group-writable there; its group:: entry,
+  # limited by the mask, is what the group can do.
+  def acl_group(text, on)
+    return nil if on == :macos
+
+    ents = text.to_s.b.each_line.map { |l| l.sub(/#.*/n, '').strip }.reject { |l| l.start_with?('default:') }
+    mask = ents.map { |e| e.match(/\Amask::([r-][w-][x-])\z/n) }.compact.first
+    grp = ents.map { |e| e.match(/\Agroup::([r-][w-][x-])\z/n) }.compact.first
+    return nil unless mask && grp
+
+    grp[1].chars.zip(mask[1].chars).map { |g, m| m == '-' ? '-' : g }.join
+  end
+
+  # The entries of <path>'s ACL that open it to others: [entries, nil, group], or [nil, why the ACL was not
+  # read, nil]. group is acl_group's answer for the same text. A file's ACL is not read on Linux, where it
+  # counts for nothing (see MAC_ACL_OPENS).
   def acl_opening(path, owners, kind = :folder, on = os)
-    return [[], nil] if kind == :file && on != :macos
+    return [[], nil, nil] if kind == :file && on != :macos
     text, why = acl_text(path, on)
-    text ? [parse_acl(text, on, owners, kind), nil] : [nil, why]
+    text ? [parse_acl(text, on, owners, kind), nil, acl_group(text, on)] : [nil, why, nil]
   end
 
   # The command that removes a folder's whole ACL, for a message. On macOS it clears the files in it too,
@@ -259,7 +277,7 @@ if $PROGRAM_NAME == __FILE__
   usage = lambda do
     warn 'usage: ruby lib/platform.rb os | mounted <path> | mount-points | mount-entry <path> | parse-mountinfo <file> | ' \
          'parse-mount-entry <file> <path> [os] | lock-dir <home> [os] | removable-root <path> [os] | fold <path> | ' \
-         'parse-acl <file> <os> <owner>[,<user>...] [folder|parent|file]'
+         'parse-acl <file> <os> <owner>[,<user>...] [folder|parent|file] | acl-group <file> <os>'
     exit 64
   end
   on = lambda do |name|
@@ -296,6 +314,10 @@ if $PROGRAM_NAME == __FILE__
   when 'parse-acl'
     usage.call unless a && b && c && %w[folder parent file].include?(d || 'folder')
     Platform.parse_acl(File.binread(a), on.call(b), c.split(','), (d || 'folder').to_sym).each { |e| $stdout.write(e, "\n") }
+  when 'acl-group'
+    usage.call unless a && b
+    g = Platform.acl_group(File.binread(a), on.call(b))
+    g ? $stdout.write(g, "\n") : exit(1)
   else usage.call
   end
 end
