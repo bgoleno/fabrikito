@@ -206,7 +206,7 @@ case "$st" in *"Run the project's whole gate (every check the repository defines
 # each, naming every merge. A base that is a lower merge of the stack was not the tree that run tested,
 # so the comment counts only when its base citation names the base; otherwise the seat asks the EM.
 bg_bad=
-case "$st" in *'Base citation for new work: main <base SHA>'*) ;; *) bg_bad="$bg_bad citation";; esac
+case "$st" in *'Base citation for new work: <base> <base SHA>'*) ;; *) bg_bad="$bg_bad citation";; esac
 case "$st" in *'the top of the stack its whole run tested'*) ;; *) bg_bad="$bg_bad top";; esac
 case "$st" in *'a lower merge of the stack'*'stop and ask the EM'*) ;; *) bg_bad="$bg_bad lower";; esac
 case "$st" in *'names the base commit as the merge'*) bg_bad="$bg_bad old";; esac
