@@ -191,15 +191,23 @@ measured the peak footprint, summed over the whole process tree, of heavy runs [
 | A synthetic runner: 4 workers of 256 MB | 1.0 GB |
 | A synthetic runner: 4 workers of 512 MB, or 8 of 256 MB | 2.1 GB |
 
+Each peak is a lower bound: the e2e was sampled every second and the runners every half second, and a
+process that starts and ends between two samples is not seen.
+
 The default job limit, **2.5 GB**, is a judgement from these figures, not a measurement of a normal run.
 The only real run measured is this repository's e2e. The synthetic runners stand in for a test runner
 with workers, and issue A chose their sizes. The largest of them fits with about 20% headroom. A team
 whose normal runs are larger sets `job.memory` higher.
 
 The `auto` seat limit is the larger of half the team's limit and the job limit plus an allowance for the
-seat's `claude`, and never more than the team's limit. So a job at the default limit fits beside the
-seat's `claude`, and the seat limit rises rather than the job limit falls: fewer seats may then run heavy
-work at once, but none has its normal work stopped. The job limit is not capped at the seat's: the
+seat's `claude`, and never more than the team's limit. So, as long as the team's limit is at least the job
+limit plus the allowance, a job at the default limit fits beside the seat's `claude`, and the seat limit
+rises rather than the job limit falls: fewer seats may then run heavy work at once, but none has its
+normal work stopped. Below that, the team's limit stops a job of the default size before it reaches its
+own limit: on the 16 GB host, five teams get an `auto` team limit of 2.4 GB each, under the 2.5 GB job
+default, and four teams (3 GB each) do too once the allowance is over 0.5 GB. The owner's `check` warning
+covers only a seat limit set in the team file, so nothing warns in this case yet (an open point for
+issue B, under Not verified). The job limit is not capped at the seat's: the
 watcher already stops the largest job when the seat is over its limit. Issue B sets the allowance. The
 footprint of a running `claude` was not measured (issue A did not measure the team's running seats). A
 role can override `memory` and `job` under `roles.<id>.limits`.
@@ -399,8 +407,8 @@ tmux draws, kept forever when the profile has unlimited scrollback.
 - `check` warns when the view would use a profile with unlimited scrollback.
 
 Issue A ([#414](../../../issues/414#issuecomment-7497999549)) measured it [ran]. The view's four panes
-each attached to a seat whose stand-in `claude` wrote 10 lines a second and redrew its screen 10 times a
-second:
+each attached to a seat whose stand-in `claude` wrote 10 lines a second and erased and redrew a 5-line
+box 10 times a second:
 
 | iTerm2 profile | iTerm2's growth |
 |---|---|
@@ -706,5 +714,8 @@ Acceptance criteria:
   runners of sizes it chose, not any other project's test suite or a browser-test run (section 3).
 - **The footprint of a running `claude`,** which the seat limit's allowance assumes. Issue A did not
   measure the team's running seats.
+- **A team limit below the job limit plus the allowance** (section 3): an `auto` seat cannot rise above
+  it, so a job of the default size is stopped before its own limit, and no `check` warning covers it.
+  Whether `check` should warn there is the owner's call, for issue B.
 - **The process-title rewrite** was seen with one probe (by the second security reviewer): `ps -E` read the
   environment of 0 of 1 such processes.
