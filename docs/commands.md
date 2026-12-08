@@ -9,7 +9,7 @@ macOS or Ubuntu 24.04 LTS, `tmux`, `claude` (Claude Code), `git` 2.36 or later (
 `git worktree list -z`), `gh`, and `ruby` (it parses the YAML: the system ruby on macOS, which ships
 with it; Ubuntu's `ruby` package on Linux). Optional: a wrapper program that runs claude (see
 `sessions.claude.wrapper`). A C compiler is needed only for `test/e2e.sh`.
-<!-- every Linux requirement in this paragraph needs D and E (#379, #380) -->
+<!-- every Linux requirement in this paragraph needs E #380 -->
 
 `fabrikito` finds out which platform it is on from `uname -s`, with no setting to change it, and stops
 on any other platform before it reads a team file: `error: unsupported platform: <name> (fabrikito runs
@@ -17,7 +17,7 @@ on macOS and Linux)`.
 
 ### Linux
 
-Ubuntu 24.04 LTS is the only Linux that is tested. Install its packages: <!-- "tested": the CI job (F #381) runs its cases on main since #395; D and E (#379, #380) are still to land -->
+Ubuntu 24.04 LTS is the only Linux that is tested. Install its packages: <!-- "tested": the CI job (F #381) runs its cases on main since #395; E (#380) is still to land -->
 
 ```
 sudo apt install tmux git ruby
@@ -35,10 +35,10 @@ What differs from macOS:
   prints one line saying there is no view and how to attach, and exits 0; `view` exits 1 and prints the
   `attach` command for each running seat. `view --print` prints the layout on both platforms, and
   `display.iterm` is ignored on Linux, so one team file works on either. Use `./fabrikito attach <role>`,
-  or arrange the seats in your own terminal. `titles` works as on macOS. <!-- needs D #379 -->
+  or arrange the seats in your own terminal. `titles` works as on macOS.
 - **The storage volume** is any mount point in the kernel's mount table: a second disk under `/mnt`
   (on a server, mount it through `/etc/fstab`), a drive under `/media/<user>`, or `/home` or `/` on a
-  host with one disk. See [Storage on Linux](team-file.md#storage-on-linux). <!-- needs D #379 (the volume proof; C #378's state: refusal is on main) -->
+  host with one disk. See [Storage on Linux](team-file.md#storage-on-linux).
 - **The wrapper** (`sessions.claude.wrapper`) is used as on macOS when it is set. Linux has no privacy
   grants for it to hold, so a team does not need one; it is still a way to run claude through another
   program (`nice`, for example).

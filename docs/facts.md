@@ -29,7 +29,7 @@ Source: [How it works](how-it-works.md), first paragraph; the [README](../README
 | Runs one heavy command at a time across every team on the host, in arrival order (`run-exclusive`). | [One heavy run at a time](gate.md#one-heavy-run-at-a-time) |
 | Loads a plugin of skills into every seat: procedures such as assigning an issue, starting a task, reviewing a pull request, verifying behaviour and merging a reviewed stack. | [The fabrikito plugin](plugin.md); the folders under `plugin/skills/` |
 | Runs every seat on the team's own copy of the `claude` executable, so an update elsewhere does not replace the file under a running seat. | [Updating Claude Code](updating-claude-code.md) |
-| On macOS, shows every running seat in one iTerm tab, one pane per seat. There is no view on Linux. <!-- needs D #379 --> | [The iTerm view](commands.md#the-iterm-view); [Linux](commands.md#linux) |
+| On macOS, shows every running seat in one iTerm tab, one pane per seat. There is no view on Linux. | [The iTerm view](commands.md#the-iterm-view); [Linux](commands.md#linux) |
 | Can run a team from a checkout fixed at a release, with its state folder kept outside that checkout. | [Pinned releases](pinned-release.md) |
 
 The commands are `check`, `up`, `status`, `view`, `titles`, `say`, `flush`, `attach`, `migrate`, `down`
@@ -41,7 +41,7 @@ and `run-exclusive`. Source: [Commands](commands.md); the `case` at the end of `
   gems: the system ruby on macOS, Ubuntu's `ruby` package on Linux). Ubuntu 24.04 is the only Linux
   tested; 22.04 is not supported (its git is too old). Any other platform is refused before a team file
   is read. Source: [Requirements](commands.md#requirements); [Linux](commands.md#linux); the `case` at
-  the top of `lib/platform.sh`. <!-- needs D and E (#379, #380) -->
+  the top of `lib/platform.sh`. <!-- needs E #380 -->
 - iTerm is optional, and macOS only. It is used only for the view of all seats: `up --no-view`, or `display.iterm:
   false` in the team file, runs a team without it, and `attach` works in any terminal. Source:
   [The iTerm view](commands.md#the-iterm-view); `cmd_view` in `fabrikito`.
@@ -108,7 +108,7 @@ Say these as the docs say them. Do not strengthen them.
 
 - **macOS and Ubuntu 24.04 only.** Every other platform is refused; WSL 2 and other Linux distributions
   report `Linux`, so they are not refused, and are untested. Linux has no view of all seats. Source: [Requirements](commands.md#requirements);
-  [Linux](commands.md#linux). <!-- needs D and E (#379, #380) -->
+  [Linux](commands.md#linux). <!-- needs E #380 -->
 - **On Linux, nothing has run with a real Claude Code yet.** Cross-session messaging between seats, `say`
   against Claude Code's input box and the seats' hooks are checked on macOS; on Linux the end-to-end
   test runs them with a stand-in `claude` only. Source: [Linux](commands.md#linux);

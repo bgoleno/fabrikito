@@ -10,7 +10,7 @@ the mechanism and has the exact rules.
 The launcher never puts a worktree on another disk. Mount the volume named in `storage.volume`, then
 run `up` again. See [The team file](team-file.md). On a Linux server, a drive under `/media/<user>` is
 mounted only when someone logs in to a desktop: mount it through `/etc/fstab` instead
-([Storage on Linux](team-file.md#storage-on-linux)). <!-- needs D #379 -->
+([Storage on Linux](team-file.md#storage-on-linux)).
 
 ### `fabrikito` stops: "unsupported platform"
 
@@ -21,7 +21,7 @@ fabrikito runs on macOS and Linux, and stops on any other platform before it rea
 
 There is no iTerm view on Linux. Attach to a seat with `./fabrikito attach <role>`, or arrange the seats
 in your own terminal. `up` prints the same line and starts the seats anyway. See
-[Linux](commands.md#linux). <!-- needs D #379; the message text is the design's, check it against D's code -->
+[Linux](commands.md#linux).
 
 ### `up` stops: "refusing to start seats for ... on the default tmux server"
 

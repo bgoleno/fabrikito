@@ -18,7 +18,9 @@ the reference for each key, and the file to copy.
   clones are in one known folder a rule can name.
 - `storage`: `volume` and `root`. Every worktree is created under `<volume>/<root>/`. The volume must be
   mounted, checked from the mount table when a worktree is created; the launcher never falls back to
-  another disk. On Linux, see [Storage on Linux](#storage-on-linux).
+  another disk. It must be a mount point itself, as written, not a link to one: on macOS the
+  `/Volumes/<name>` link to the boot disk does not qualify as `storage.volume`, though a `state:` path
+  may use it. On Linux, see [Storage on Linux](#storage-on-linux).
 - `state` (optional): the team's state folder (settings, launch scripts, prompts, message log, progress
   notes, triage records), an absolute path or `~/...`. Without it, `<install>/.state/<team>`. `up`,
   `check`, `say`, the hooks and every seat read it from the team file, so a team run from a pinned
@@ -84,9 +86,8 @@ prompts, kickoffs and settings. Invalid UTF-8 in any of them is an error that na
 
 ## Storage on Linux
 
-<!-- This section needs D #379 (the volume proof, check's notes). state: and case folding are C #378, on main (Platform.removable_root, Platform.fold). -->
 On Linux, `storage.volume` names a mount point: a path that is the target of an entry in the kernel's
-mount table (`/proc/self/mountinfo`), as written or as its real path. That is a second disk under
+mount table (`/proc/self/mountinfo`), as written, not a link to one. That is a second disk under
 `/mnt/<name>`, a drive mounted at `/media/<user>/<label>` (or `/run/media/<user>/<label>`), or on a host
 with one disk, `/home` when it is a file system of its own, or `/` itself. The danger is the same as on
 macOS: a drive meant for `/mnt/data` that is not mounted leaves `/mnt/data` an empty folder on the root
@@ -148,7 +149,7 @@ included: run `check` with the new version before a restart ([#300](../../../iss
 
 `up` makes the folder and its `claude/`, owner-only, before it starts anything, for each seat it is about
 to start. It refuses if the volume is not mounted, the same as for a worktree, and creates nothing: `mkdir`
-under an unmounted `/Volumes` path (or `/mnt/<name>` on Linux) <!-- needs D #379 --> would land on the internal disk. It also refuses a symlink at either
+under an unmounted `/Volumes` path (or `/mnt/<name>` on Linux) would land on the internal disk. It also refuses a symlink at either
 folder. A running seat keeps what it started with and picks up a change at its next start.
 
 Owner-only (mode 700) guards against other OS users, and only on a volume that honours ownership. It
