@@ -105,6 +105,51 @@ echo "$mchk" | sed -n '/^\[c1\]/,/^\[/p' | grep -qF "Edit deny on the repository
   && ! echo "$mchk" | sed -n '/^\[w\]/,/^\[/p' | grep -qF "auto-memory folder and on" && ok "check: c1's added line names its clone's auto-memory folder, w's does not" \
   || { bad "check: c1 auto-memory line"; echo "$mchk" | grep -F "auto-memory"; }
 git -C "$T/repo" worktree remove --force "$M/rwt" || bad "m409: remove the worktree of repo.path"
+# What a seat folder's git metadata says is read as git reads it, and shown escaped (#434). .git files written by
+# hand, no git run: k1's commondir names a folder with an escape sequence and U+202E in its name, not ending in
+# .git (check warns, naming it); k2's names one ending in .git (check names that checkout); k3's commondir is not
+# valid UTF-8 and k4's .git file cannot be read (each: the coverage warning, no stack trace); k5's gitdir line
+# starts with ~, which git takes as a folder named ~ next to the .git file, never the home folder.
+K=$T/k434; KE=$'\033[31m\xe2\x80\xae'
+mkdir -p $K/state "$K/k5/~/g434.git" && for k in k1 k2 k3 k4; do mkdir -p $K/$k $K/$k.git && printf 'gitdir: %s\n' "$K/$k.git" > $K/$k/.git; done
+printf '%s\n' "$K/x${KE}y" > $K/k1.git/commondir; printf '%s\n' "$K/o${KE}p/.git" > $K/k2.git/commondir
+printf '\377\376/.git\n' > $K/k3.git/commondir; printf 'gitdir: ~/g434.git\n' > $K/k5/.git; printf '%s\n' "$M/clone/.git" > "$K/k5/~/g434.git/commondir"
+chmod 000 $K/k4/.git
+cat > $K/team.yaml <<Y
+team: tm
+repo: { path: $T/repo, github: local/origin.git, base: origin/main }
+project: { name: TestBoard, url: "https://github.com/users/x/projects/9" }
+storage: { volume: $VOL, root: $ROOT }
+sessions: { prefix: tm }
+prompts: { common: $SRC/roles/common.md }
+roles:
+  k1: { title: K1, workdir: { type: project, path: $K/k1 }, prompt_text: "p" }
+  k2: { title: K2, workdir: { type: project, path: $K/k2 }, prompt_text: "p" }
+  k3: { title: K3, workdir: { type: project, path: $K/k3 }, prompt_text: "p" }
+  k4: { title: K4, workdir: { type: project, path: $K/k4 }, prompt_text: "p" }
+  k5: { title: K5, workdir: { type: project, path: $K/k5 }, prompt_text: "p" }
+Y
+kchk=$(TEAM_STATE_DIR=$K/state $S -c $K/team.yaml check 2>&1); krc=$?
+echo "$kchk" | grep -qF "warning: k1: the auto-memory deny does not cover the memory folder of its folder's repository ($K/k1: a worktree of a repository with no main checkout ($K/x\\x1B[31m\\xE2\\x80\\xAEy))" \
+  && echo "$kchk" | sed -n '/^\[k2\]/,/^\[/p' | grep -qF "and on that of $K/o\\x1B[31m\\xE2\\x80\\xAEp (" \
+  && ! printf '%s' "$kchk" | LC_ALL=C grep -q $'\033' && ! printf '%s' "$kchk" | LC_ALL=C grep -qF $'\xe2\x80\xae' \
+  && ok "check: a path read from a commondir file is shown escaped, in the coverage warning and in the added line, never raw" \
+  || { bad "check: paths from git metadata escaped"; echo "$kchk" | grep -E "^\[k[12]\]|auto-memory" | LC_ALL=C cat -v; }
+if [ -r $K/k4/.git ]; then skip "auto-memory folder: a non-UTF-8 commondir is handled as an unreadable .git file" "a file with mode 000 is readable here"
+else
+  k3s=$(TEAM_STATE_DIR=$K/state ruby $SRC/lib/team_config.rb $K/team.yaml settings k3 2>&1); k3rc=$?
+  k4s=$(TEAM_STATE_DIR=$K/state ruby $SRC/lib/team_config.rb $K/team.yaml settings k4 2>&1); k4rc=$?
+  [ "$k3rc" = 0 ] && [ "$k4rc" = 0 ] && [ "$krc" = 0 ] && [ "$(printf '%s' "$k3s" | mnames)" = "$(srt $(enc $T/repo) $(enc $RT/repo))" ] \
+    && echo "$kchk" | grep -qF "warning: k3: the auto-memory deny does not cover the memory folder of its folder's repository ($K/k3: " \
+    && echo "$kchk" | grep -qF "warning: k4: the auto-memory deny does not cover the memory folder of its folder's repository ($K/k4: " \
+    && ! echo "$kchk" | grep -qE "\.rb:[0-9]+:in|invalid byte sequence" && echo "$kchk" | grep -qx "valid." \
+    && ok "auto-memory folder: a non-UTF-8 commondir gives the coverage warning and exit code of an unreadable .git file, no stack trace" \
+    || { bad "auto-memory folder: non-UTF-8 commondir (settings rc $k3rc, unreadable rc $k4rc, check rc $krc)"; printf '%s\n' "$k3s" | tail -3; echo "$kchk" | grep -E "k3|k4|\.rb:" | LC_ALL=C cat -v; }
+fi
+chmod 600 $K/k4/.git
+[ "$(TEAM_STATE_DIR=$K/state ruby $SRC/lib/team_config.rb $K/team.yaml settings k5 | mnames)" = "$(srt $(enc $T/repo) $(enc $RT/repo) $(enc $M/clone) $(enc $RM/clone))" ] \
+  && ok "auto-memory folder: a gitdir line starting with ~ names a folder ~ next to the .git file, as git reads it, not the home folder" \
+  || { bad "auto-memory folder: gitdir with a leading ~"; TEAM_STATE_DIR=$K/state ruby $SRC/lib/team_config.rb $K/team.yaml settings k5 | mnames; }
 rules $T/state/settings/w1.json deny | grep -qE "state/notes/\*\*|state/notes/w1\.md|Edit\(//$RT/state/\*\*\)|Edit\(//$RHC/\*\*\)" && bad "protected paths are too wide (all notes or the seat's own, whole state dir or whole ~/.claude)" || ok "protected paths leave the seat's own note and the rest of ~/.claude writable"
 # Claude Code puts the worktrees it makes (--worktree, subagents with isolation: worktree) under
 # <repo>/.claude/worktrees/, so no deny may cover that folder.
