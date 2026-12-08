@@ -301,7 +301,9 @@ echo "$chk" | grep -qE "^em .* off +- " && echo "$chk" | grep -qE "^w1 .* off +o
 CP=$T/state/bin/claude-9.9.9/claude
 [ -x $CP ] && grep -qx "em $CP" $T/bin.log && grep -qx "w1 $CP" $T/bin.log && ok "seats run the team's copy of claude ($CP), made by up" || { bad "seats' claude copy"; cat $T/bin.log; ls -la $T/state/bin 2>&1; }
 ! grep -qF -e "$T/bin/claude" -e "$RT/bin/claude" $T/state/launch/em.sh $T/state/launch/w1.sh && grep -qF "$CP" $T/state/launch/em.sh && ok "the launch script names the copy, never the shared install" || { bad "launch script claude path"; grep claude_bin $T/state/launch/em.sh; }
-echo "$chk" | grep -qF "claude    : $RT/bin/claude, version 9.9.9" && { echo "$chk" | grep -qF "$T/state/bin/claude-9.9.9 (clone): em w1" || echo "$chk" | grep -qF "$T/state/bin/claude-9.9.9 (copy): em w1"; } && ok "check: the shared claude, its version, and each copy with the seats running it" || { bad "check: claude lines"; echo "$chk" | grep -A3 "^claude"; }
+# How up made the copy: an APFS clone on macOS; a copy on Linux, where check cannot tell a reflink (lib/platform.sh).
+[ "$FAB_OS" = macos ] && cpy=clone || cpy=copy
+echo "$chk" | grep -qF "claude    : $RT/bin/claude, version 9.9.9" && echo "$chk" | grep -qF "$T/state/bin/claude-9.9.9 ($cpy): em w1" && ok "check: the shared claude, its version, and each copy with the seats running it" || { bad "check: claude lines"; echo "$chk" | grep -A3 "^claude"; }
 # The shared install is replaced the way npm does it (a new file in its place): the seats keep theirs.
 # The new file is built under the name claude, so its bytes are the old one's, as a reinstall of the
 # same version brings: cc writes the output's name into the binary's ad hoc signature, and up refuses a
