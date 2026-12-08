@@ -66,6 +66,8 @@ HERE=$(cd "$(dirname "$src")" && pwd)
 # The platform layer (#376): FAB_OS, and the helpers for what differs between macOS and Linux. On any
 # other platform it prints the refusal, and nothing else runs: no team file is looked for or read.
 . "$HERE/lib/platform.sh" || exit 1
+# The host's requirements (#380): check's host block, and how to get a missing tool on this platform.
+. "$HERE/lib/host.sh" || exit 1
 SELF="$HERE/fabrikito"
 RB="$HERE/lib/team_config.rb"
 
@@ -112,7 +114,7 @@ case ${1:-} in
     fi
     ;;
 esac
-command -v ruby >/dev/null || die "ruby not found (it parses the team file; it ships with macOS)"
+command -v ruby >/dev/null || die "ruby not found (it parses the team file$(host_hint ruby))"
 [ -f "$CONFIG" ] || die "team file not found: $CONFIG (copy teams/example.yaml to teams/team.yaml and edit it, or pass -c <file>)"
 CONFIG=$(cd "$(dirname "$CONFIG")" && pwd)/$(basename "$CONFIG")
 export TEAM_CONFIG=$CONFIG
@@ -752,6 +754,7 @@ cmd_check() {
     echo "            $d ($(cat "$d/.how" 2>/dev/null || echo '?')):${users:- no running seat}"
   done
   echo "state     : $STATE ($(cfg get state.source))"
+  host_block "${CLAUDE_VERSION:-}"
   printf '%-5s %-36s %-18s %-12s %-9s %-24s %-9s %-7s %s\n' ROLE SEAT SESSION MODEL EFFORT MODE MEMORY GATE WORKDIR
   for r in $ROLES; do
     printf '%-5s %-36s %-18s %-12s %-9s %-24s %-9s %-7s %s\n' "$r" "$(title "$r")" "$(session "$r")" "$(cfg role "$r" model)" \
@@ -799,7 +802,7 @@ cmd_up() {
     echo "ATTENTION the state folder comes from TEAM_STATE_DIR in the environment, not from the team file $CONFIG, which is in $HERE/teams/ (where real teams are kept): settings, prompts, notes and the message log go there, and the seats' rules are computed from it. If that is not meant: stop the seats this up starts ($SELF -c $CONFIG down --yes, from this same shell and with the same flags), unset TEAM_STATE_DIR, and run up again."
   fi
   roles=${args:-$ROLES}
-  command -v tmux >/dev/null || die "tmux not found"
+  command -v tmux >/dev/null || die "tmux not found$(host_hint tmux)"
   resolve_claude || die "$CLAUDE_ERR"
   for r in $roles; do check_role "$r"; done
   # A session with a seat's name that is another team's is not this team's seat to skip
