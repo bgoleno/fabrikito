@@ -1,13 +1,75 @@
 # Commands
 
-What fabrikito needs, every `fabrikito` command and its options, which team file a command
-uses, and the iTerm view. For what `up` does step by step, see [How it works](how-it-works.md).
+What fabrikito needs, on macOS and on Linux, every `fabrikito` command and its options, which team file
+a command uses, and the iTerm view. For what `up` does step by step, see [How it works](how-it-works.md).
 
 ## Requirements
 
-macOS, `tmux`, `claude` (Claude Code), `git` 2.36 or later (for `git worktree list -z`), `gh`, and the
-system `ruby` (it parses the YAML; it ships with macOS). Optional: a wrapper program that runs claude (see
+macOS or Ubuntu 24.04 LTS, `tmux`, `claude` (Claude Code), `git` 2.36 or later (for
+`git worktree list -z`), `gh`, and `ruby` (it parses the YAML: the system ruby on macOS, which ships
+with it; Ubuntu's `ruby` package on Linux). Optional: a wrapper program that runs claude (see
 `sessions.claude.wrapper`). A C compiler is needed only for `test/e2e.sh`.
+
+`check` prints a `host` line: the platform, then the version of bash, ruby, tmux, git, perl and claude,
+each with the oldest version tested on that platform in brackets. It warns about a tool that is older
+than that or missing, and refuses nothing for it: an older one may work, but no test runs it. (git older
+than 2.36 is still refused where the worktrees are listed.) The oldest tested on macOS: bash 3.2,
+ruby 2.6, tmux 3.7b, git 2.36, perl 5.34; on Ubuntu 24.04: bash 5.2, ruby 3.2, tmux 3.4, git 2.43,
+perl 5.38; claude 2.1.316 on both.
+
+`fabrikito` finds out which platform it is on from `uname -s`, with no setting to change it, and stops
+on any other platform before it reads a team file: `error: unsupported platform: <name> (fabrikito runs
+on macOS and Linux)`.
+
+### Linux
+
+Ubuntu 24.04 LTS is the only Linux that is tested. Install its packages:
+
+```
+sudo apt install tmux git ruby procps
+sudo apt install build-essential      # only to run test/e2e.sh
+```
+
+and `gh` and Claude Code as their own instructions say. `procps` gives `ps`: a standard install has it,
+a minimal or container image may not. `perl`, which `say` uses for its lock, comes with every Ubuntu
+install (`perl-base` is an essential package). The versions tested are those of the 24.04 archive, the
+oldest `check` names ([Requirements](#requirements)). Ubuntu 22.04 is not supported (its git, 2.34.1, is
+older than 2.36), nor is any other distribution or WSL 2.
+
+What differs from macOS:
+
+- **No view.** There is no iTerm on Linux, so there is no view of all seats: `up` starts the seats,
+  prints its `Attach with:` line as on macOS, then (unless `--no-view` or `display.iterm: false`) one
+  line saying there is no view on Linux and how to attach, and exits 0. `view` exits 1: with no seat
+  running it says so and names `up`; otherwise it prints the `attach` command for each running seat.
+  `view --print` prints iTerm's AppleScript for the layout on both platforms and opens nothing, and
+  `display.iterm` is otherwise ignored on Linux, so one team file works on either. Use
+  `./fabrikito attach <role>`, or arrange the seats in your own terminal. `titles` works as on macOS.
+- **The storage volume** is any mount point in the kernel's mount table: a second disk under `/mnt`
+  (on a server, mount it through `/etc/fstab`), a drive under `/media/<user>`, or `/home` or `/` on a
+  host with one disk. See [Storage on Linux](team-file.md#storage-on-linux).
+- **The wrapper** (`sessions.claude.wrapper`) is used as on macOS when it is set. Linux has no privacy
+  grants for it to hold, so a team does not need one; it is still a way to run claude through another
+  program (`nice`, for example).
+- **The team's own copy of `claude`** is kept on Linux too. macOS's privacy grants are not a reason
+  there, but the others are: every seat runs one known version, and `status` can tell when a seat's
+  file was replaced ([Updating Claude Code](updating-claude-code.md)). On Linux it is a copy
+  (`cp --reflink=auto`, a clone where the file system can make one), and `status` finds the running
+  file through `/proc/<pid>/exe`.
+- **No `lsof`.** `up` and `migrate` find the processes at work in a worktree from `/proc/<pid>/cwd`,
+  and `status` reads `/proc/<pid>/exe`, so Linux needs no `lsof` and that check has no time limit.
+  `/proc` hides the working folder of some of your own processes (those that are not dumpable, such as
+  `ssh-agent` and `gpg-agent`). `up` names each one on a `note:` line and does not count it.
+  `migrate`, which removes files, refuses a worktree when such a process descends from the team's tmux
+  server (or may: its chain of parents could not be read all the way), and names any other in a `note:`
+  line.
+- **A UTF-8 locale.** `check` warns when the locale's character set is not UTF-8: `say` finds Claude
+  Code's input box by the box-drawing characters it draws, and could refuse every send. Set
+  `LANG=C.UTF-8`, or another UTF-8 locale, where `up` runs.
+- **Not checked yet on a Linux host:** cross-session messaging between seats, `say` against a real
+  Claude Code, and the seats' hooks. The end-to-end test runs on Linux with a stand-in `claude`
+  ([Testing](testing.md#on-linux)); the check with a real one is still to come
+  ([#382](../../../issues/382)).
 
 ## The commands
 
@@ -38,8 +100,9 @@ Options:
 - `down` without `--yes` lists the seats it would kill and kills nothing.
 - `up` starts no seat in an existing worktree where a process is already at work: a seat of the same
   team on another tmux server looks down from here, and a second session would start in its worktree.
-  It asks `lsof` once, with a time limit, for the roles it would start (not for a seat that is up, nor
-  for a `project` folder, where your own editor normally works), before it makes or starts anything.
+  It asks `lsof` once, with a time limit (on Linux it reads `/proc` instead: see [Linux](#linux)),
+  for the roles it would start (not for a seat that is up, nor for a `project` folder, where your own
+  editor normally works), before it makes or starts anything.
   When a process works in one, it looks again a few times, a second apart (a seat that was just stopped
   takes a moment to go, and `down` followed by `up` is how a seat is restarted), then stops with the
   role, the folder and the pids, and starts none of the roles. It also stops when `lsof` gives no answer,
@@ -113,6 +176,8 @@ other folder, and every seat's rules computed from it. So:
   records), as for another team's, so it cannot reach the real team's records by accident.
 
 ## The iTerm view
+
+The view is macOS only: on Linux there is none ([Linux](#linux)).
 
 `up` opens a new iTerm tab showing every running seat, unless `--no-view` is given or `display.iterm`
 is `false`; `view` opens it any time. The primary seat (`display.primary`, default the first role) is

@@ -10,7 +10,10 @@ nothing keeps two sessions out of each other's files or stops one from pushing s
 
 `fabrikito` sets that up from one YAML file. Each role becomes a persistent Claude Code session in a tmux
 session of its own, in a git worktree of its own, told what its role is and who else is on the team. The
-seats message each other, and one iTerm tab shows them all.
+seats message each other, and on macOS one iTerm tab shows them all. It runs on macOS. On Ubuntu 24.04
+LTS it passes the end-to-end test, which a CI job runs on every pull request; a check with a real Claude
+Code is still to come (issue #382).
+<!-- the Linux sentence stays qualified until the live check of #382 -->
 
 ## What makes it different
 
@@ -47,7 +50,7 @@ seats message each other, and one iTerm tab shows them all.
 
 ## What using it looks like
 
-You write a team file for your project and run `./fabrikito up`. A new iTerm tab opens with the manager's
+You write a team file for your project and run `./fabrikito up`. On macOS, a new iTerm tab opens with the manager's
 seat on the left at full height, since it is the one you talk to, and the other seats in rows beside it.
 You tell the manager what you want. It turns the request into issues with acceptance criteria and hands
 each to a seat as a written brief. The engineers work in their own worktrees and open pull requests, the
@@ -94,17 +97,18 @@ can change any prompt.
 
 ## Quick start
 
-**You need** macOS, `tmux`, `claude` (Claude Code), `git` 2.36 or later, `gh` and the system `ruby`, iTerm2
-for `view`, and a mounted volume for the seats' worktrees (the launcher never falls back to another disk).
-See [Requirements](docs/commands.md#requirements).
+**You need** macOS or Ubuntu 24.04 LTS, `tmux`, `claude` (Claude Code), `git` 2.36 or later, `gh` and
+`ruby`, iTerm2 for `view` (macOS only), and a mounted volume for the seats' worktrees (the launcher never
+falls back to another disk). On Ubuntu: `sudo apt install tmux git ruby procps`. See
+[Requirements](docs/commands.md#requirements) and [Linux](docs/commands.md#linux).
 
 ```
 git clone https://github.com/bgoleno/fabrikito.git
 cd fabrikito
 cp teams/example.yaml teams/team.yaml     # edit it: repo.path, repo.github, storage, project, the roles
 ./fabrikito check                        # validate the team file and show where everything lives
-./fabrikito up                           # start the team (and open the iTerm tab)
-./fabrikito view                         # open the iTerm tab again, any time
+./fabrikito up                           # start the team (and, on macOS, open the iTerm tab)
+./fabrikito view                         # open the iTerm tab again, any time (macOS only)
 ./fabrikito say em "What is the plan for today?"
 ./fabrikito down --yes                   # stop the seats (worktrees are kept)
 ```
@@ -150,7 +154,7 @@ may close several) and fills in the pull request template. Nothing tracked may n
 person, drive or path. Before a pull request, run
 the gate: `bash -c 'rc=0; for f in "$@"; do bash -n "$f" || rc=1; done; exit $rc' gate fabrikito factory.sh lib/*.sh test/*.sh test/e2e/*.sh test/guard/tmux`,
 `bash -c 'rc=0; for f in "$@"; do ruby -c "$f" || rc=1; done; exit $rc' gate lib/*.rb`
-(one check for each file: `bash -n a b` and `ruby -c a b` check only `a`), and `env -u TMUX TEST_VOLUME=/Volumes/<a mounted, writable volume> test/e2e.sh`
+(one check for each file: `bash -n a b` and `ruby -c a b` check only `a`), `test/lint-portable.sh`, and `env -u TMUX TEST_VOLUME=/Volumes/<a mounted, writable volume> test/e2e.sh`
 (it takes the host's run lock itself and waits for its turn).
 See [Testing](docs/testing.md).
 

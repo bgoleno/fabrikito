@@ -85,9 +85,11 @@ session names, unknown placeholders and invalid UTF-8 stop the command before an
 5. **Reports seats that need a human.** A seat started in a folder Claude Code has not seen stops at
    a trust dialog until someone answers it once; `up` prints an `ATTENTION` line for each seat whose
    screen is not its input box.
-6. **Opens the iTerm view,** a tab with every running seat in a pane, when it started at least one
-   seat, unless `--no-view` is given, `display.iterm` is `false` or `TEAM_VIEW=0` is set
-   (the tests use it). See [The iTerm view](commands.md#the-iterm-view).
+6. **Opens the iTerm view** on macOS, a tab with every running seat in a pane, when it started at
+   least one seat, unless `--no-view` is given, `display.iterm` is `false` or `TEAM_VIEW=0` is set
+   (the tests use it). See [The iTerm view](commands.md#the-iterm-view). On Linux, in the same case,
+   it opens nothing and prints one line saying there is no view and how to attach
+   ([Linux](commands.md#linux)).
 
 A seat's tmux session is a shell that runs claude. Quitting claude leaves the shell and the session
 alive, and `up` then skips that seat; run `down --yes <role>` first to start it fresh. `down` kills the

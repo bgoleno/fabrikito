@@ -1,8 +1,7 @@
 # The whole gate on Linux (docs/design-linux.md, section 7; #381).
 #
-# Not a required check yet. Making it required is a branch-protection setting, the owner's to change
-# now that the job is green (#380). The team's merge procedure stops on any failed check at a PR's
-# head all the same.
+# A required check: the repository's ruleset for main requires its check, gate. The team's merge
+# procedure also stops on any failed check at a PR's head.
 #
 # Safe for a fork's PR: the event is pull_request (never pull_request_target), the token can only
 # read the repository's contents, and the job uses no secret. No step expands text from the event
