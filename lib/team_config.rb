@@ -15,6 +15,7 @@
 #   team_config.rb <team.yaml> settings <id>       the seat's generated Claude Code settings (JSON)
 #   team_config.rb <team.yaml> permissions_report  each seat's mode and rules, for `check`
 #   team_config.rb <team.yaml> warnings            what `check` warns about (held messages, merging)
+#   team_config.rb <team.yaml> limits_report       the memory limits block of `check` (#422)
 #   team_config.rb <team.yaml> matching_rules <id> <command>  the seat's deny/ask rules a command
 #                                                  matches (an approximation, see #rule_matches?)
 #
@@ -82,7 +83,7 @@ $VERBOSE = nil
 Encoding.default_external = Encoding::UTF_8
 $VERBOSE = verbose
 
-TOP_KEYS = %w[team owner repo project storage state sessions display prompts kickoff permissions roles other_teams].freeze
+TOP_KEYS = %w[team owner repo project storage state sessions display prompts kickoff permissions roles other_teams limits].freeze
 DISPLAY_KEYS = %w[iterm primary window].freeze
 PROJECT_KEYS = %w[name url].freeze
 EFFORTS = %w[low medium high xhigh max].freeze
@@ -97,7 +98,7 @@ PROMPT_KEYS = %w[common project].freeze
 # The #117 budget for one seat's rendered prompt: every line is loaded on every task.
 PROMPT_MAX_LINES = 199
 ROLE_KEYS = %w[title summary workdir prompt prompt_text kickoff session model effort permission_mode permissions
-               gate_on_stop skills may_merge auto_memory tmpdir].freeze
+               gate_on_stop skills may_merge auto_memory tmpdir limits].freeze
 WORKDIR_KEYS = %w[type path name].freeze
 ID_RE = /\A[a-z][a-z0-9]*\z/.freeze
 PREFIX_RE = /\A[a-z0-9][a-z0-9-]*\z/.freeze
@@ -187,6 +188,31 @@ TRIAGE_DIR = 'triage'.freeze
 # Where each seat keeps its progress note, <state>/notes/<role>.md (#5). Outside the worktree, so it
 # survives the worktree being recreated, and in neither list above, so a seat may write it.
 NOTES_DIR = 'notes'.freeze
+
+# Memory limits (#422, docs/design-resources.md section 3): the keys under `limits:`, and the defaults
+# for a key that is missing. Nothing enforces them yet: check reads, validates, shows and adds them up,
+# and the watcher (memory C) will enforce them. A role may override `memory` and `job` under
+# roles.<id>.limits, `job` key by key (an env given there replaces the team's).
+LIMIT_KEYS = { 'host' => %w[reserve], 'team' => %w[memory], 'seat' => %w[memory],
+               'job' => %w[memory max_age env], 'watch' => %w[interval] }.freeze
+ROLE_LIMIT_KEYS = %w[memory job].freeze
+LIMIT_DEFAULTS = { 'host' => { 'reserve' => '25%' }, 'team' => { 'memory' => 'auto' }, 'seat' => { 'memory' => 'auto' },
+                   'job' => { 'memory' => '2.5G', 'max_age' => '4h', 'env' => {} }, 'watch' => { 'interval' => '5s' } }.freeze
+# What each seat's claude is allowed beside its job, in the auto seat limit and the warnings about a
+# limit under the job limit plus this. A judgement: issue A (#414) did not measure a running claude.
+CLAUDE_ALLOWANCE = 1 << 30
+JOB_MIN = 64 << 20
+RESERVE_MIN = 10
+RESERVE_MAX = 75
+# job.env names that fabrikito and Claude Code rely on, or that change what a shell or the loader runs.
+# Compared in upper case, so a spelling in another case is refused too.
+JOB_ENV_REFUSED = [/\ATEAM_/, /\AFABRIKITO_/, /\ACLAUDE_CODE_MESSAGING_/, /\ATMUX/, /\ADYLD_/, /\ABASH_ENV\z/, /\AENV\z/].freeze
+# Role ids taken by the memory watcher (memory C): its tmux session is <prefix>-watch, and its notices
+# carry the label [from fabrikito], which say would give a seat of that id.
+RESERVED_IDS = {
+  'watch' => "the memory watcher's tmux session is <prefix>-watch",
+  'fabrikito' => "the memory watcher's notices carry the label [from fabrikito]"
+}.freeze
 
 # other_teams entries (#197), and the folders up makes in every team's state folder, by which one is
 # recognised beside this team's own (see other_teams_found).
@@ -1847,9 +1873,250 @@ class TeamConfig
     end
   end
 
+  # ---- Memory limits (#422) ----
+  # The host's RAM in bytes and where it was read, through the platform layer.
+  def host_ram
+    @host_ram ||= Platform.ram || die("the host's RAM cannot be read (#{Platform.os == :macos ? 'sysctl hw.memsize' : '/proc/meminfo'}), and limits: needs it")
+  end
+
+  def limits_spec
+    v = @c['limits']
+    return {} if v.nil?
+
+    die "limits must be a mapping of #{LIMIT_KEYS.keys.join(', ')}" unless v.is_a?(Hash)
+    v
+  end
+
+  def role_limits(id)
+    v = role(id)['limits']
+    return {} if v.nil?
+
+    die "roles.#{id}.limits must be a mapping of #{ROLE_LIMIT_KEYS.join(', ')}" unless v.is_a?(Hash)
+    v
+  end
+
+  # The team's value of limits.<sec>.<key>, or its default.
+  def limit(sec, key)
+    s = limits_spec[sec]
+    s.is_a?(Hash) && s.key?(key) ? s[key] : LIMIT_DEFAULTS[sec][key]
+  end
+
+  # [value, where] of a job key for seat id: the role's, else the team's.
+  def job_limit(id, key)
+    j = role_limits(id)['job']
+    return [j[key], "roles.#{id}.limits.job.#{key}"] if j.is_a?(Hash) && j.key?(key)
+
+    [limit('job', key), "limits.job.#{key}"]
+  end
+
+  # Bytes of a size: M or G (1024-based), or a percentage of the host's RAM. With auto: true, 'auto' is
+  # returned as :auto. where names the key in a refusal.
+  def size_bytes(v, where, auto: false)
+    s = v.is_a?(String) ? v.strip : nil
+    return :auto if auto && s == 'auto'
+
+    b = case s
+        when /\A(\d+(?:\.\d+)?)([MG])\z/i then (Float(Regexp.last_match(1)) * (Regexp.last_match(2).casecmp('G').zero? ? 1 << 30 : 1 << 20)).round
+        when /\A(\d+(?:\.\d+)?)%\z/
+          pc = Float(Regexp.last_match(1))
+          die "#{where}: #{s} is over 100% of RAM" if pc > 100
+          (host_ram[0] * pc / 100).round
+        else
+          die "#{where}: cannot read the size #{v.inspect}: give M, G or a percentage of RAM#{auto ? ', or auto' : ''} (such as 512M, 2.5G or 25%)"
+        end
+    die "#{where}: #{s} is no memory at all" unless b.positive?
+    b
+  end
+
+  # Seconds of a duration: s, m or h. where names the key in a refusal.
+  def duration_seconds(v, where)
+    m = v.is_a?(String) && v.strip.match(/\A(\d+(?:\.\d+)?)([smh])\z/)
+    die "#{where}: cannot read the duration #{v.inspect}: give seconds, minutes or hours (such as 5s, 10m or 4h)" unless m
+    Float(m[1]) * { 's' => 1, 'm' => 60, 'h' => 3600 }[m[2]]
+  end
+
+  # The reserve as a percentage of RAM; a size is turned into one.
+  def reserve_percent
+    v = limit('host', 'reserve')
+    m = v.is_a?(String) && v.strip.match(/\A(\d+(?:\.\d+)?)%\z/)
+    pc = m ? Float(m[1]) : size_bytes(v, 'limits.host.reserve') * 100.0 / host_ram[0]
+    die "limits.host.reserve: #{v} is under #{RESERVE_MIN}% of RAM" if pc < RESERVE_MIN
+    die "limits.host.reserve: #{v} is over #{RESERVE_MAX}% of RAM" if pc > RESERVE_MAX
+    pc
+  end
+
+  def reserve_bytes
+    (host_ram[0] * reserve_percent / 100).round
+  end
+
+  # RAM minus the reserve: what the teams on this host may count on.
+  def teams_free
+    host_ram[0] - reserve_bytes
+  end
+
+  # The teams check adds up: this one, its other_teams and those it finds (other_teams has both, once).
+  def teams_counted
+    1 + other_teams.size
+  end
+
+  def auto_team_share
+    teams_free / teams_counted
+  end
+
+  def team_memory
+    v = size_bytes(limit('team', 'memory'), 'limits.team.memory', auto: true)
+    v == :auto ? auto_team_share : v
+  end
+
+  def job_memory(id)
+    v, where = job_limit(id, 'memory')
+    b = size_bytes(v, where)
+    die "#{where}: #{fmt_size(b)} is under #{fmt_size(JOB_MIN)}" if b < JOB_MIN
+    b
+  end
+
+  # [bytes, how it was set, set in the team file?] of seat id's limit. The auto limit is the larger of
+  # half the team's limit and the job limit plus the allowance, never more than the team's limit.
+  def seat_memory(id)
+    rl = role_limits(id)
+    v, where, from = rl.key?('memory') ? [rl['memory'], "roles.#{id}.limits.memory", 'set for this role'] : [limit('seat', 'memory'), 'limits.seat.memory', 'set for every seat']
+    b = size_bytes(v, where, auto: true)
+    return [b, from, true] unless b == :auto
+
+    team = team_memory
+    half = team / 2
+    need = job_memory(id) + CLAUDE_ALLOWANCE
+    return [half, "auto: half the team's limit", false] if half >= need
+    return [team, "auto: job + allowance (#{fmt_size(need)}), capped at the team's limit", false] if need > team
+
+    [need, "auto: job + allowance, more than half the team's limit (#{fmt_size(half)})", false]
+  end
+
+  # The env names of seat id's jobs, checked.
+  def job_env(id)
+    v, where = job_limit(id, 'env')
+    v = {} if v.nil?
+    die "#{where} must be a mapping of variable names to values" unless v.is_a?(Hash)
+    v.each do |k, val|
+      die "#{where}: #{k.inspect} is not a variable name" unless k.is_a?(String) && k =~ /\A[A-Za-z_][A-Za-z0-9_]*\z/
+      die "#{where}: #{k} is refused: fabrikito or Claude Code relies on it, or it changes what a shell or the loader runs" if JOB_ENV_REFUSED.any? { |re| k.upcase =~ re }
+      die "#{where}: #{k} must be a string" unless val.is_a?(String)
+      die "#{where}: #{k} holds a NUL character" if val.include?("  # What `check` warns about. Warnings do not stop a start.
+")
+    end
+    v
+  end
+
+  def fmt_size(b)
+    b >= 1 << 30 ? format('%.1f GB', b / 1073741824.0) : "#{(b / 1048576.0).round} MB"
+  end
+
+  def fmt_duration(sec)
+    s = sec == sec.to_i ? sec.to_i : sec
+    return "#{s / 3600}h" if s.is_a?(Integer) && s >= 3600 && (s % 3600).zero?
+    return "#{s / 60}m" if s.is_a?(Integer) && s >= 60 && (s % 60).zero?
+
+    "#{s}s"
+  end
+
+  # Every refusal of limits: and roles.<id>.limits; validate runs it once the roles themselves are checked.
+  def validate_limits
+    limits_spec.each do |sec, h|
+      die "unknown key(s) under 'limits': #{sec} (allowed: #{LIMIT_KEYS.keys.join(', ')})" unless LIMIT_KEYS.key?(sec)
+      die "limits.#{sec} must be a mapping" unless h.is_a?(Hash)
+      bad = h.keys - LIMIT_KEYS[sec]
+      die "unknown key(s) under limits.#{sec}: #{bad.join(', ')} (allowed: #{LIMIT_KEYS[sec].join(', ')})" unless bad.empty?
+    end
+    roles.each_key do |id|
+      rl = role_limits(id)
+      bad = rl.keys - ROLE_LIMIT_KEYS
+      die "unknown key(s) under roles.#{id}.limits: #{bad.join(', ')} (allowed: #{ROLE_LIMIT_KEYS.join(', ')})" unless bad.empty?
+      if rl.key?('job')
+        die "roles.#{id}.limits.job must be a mapping" unless rl['job'].is_a?(Hash)
+        bad = rl['job'].keys - LIMIT_KEYS['job']
+        die "unknown key(s) under roles.#{id}.limits.job: #{bad.join(', ')} (allowed: #{LIMIT_KEYS['job'].join(', ')})" unless bad.empty?
+      end
+    end
+    # Each value is read once here, so a bad one stops every command, as any other key does. Sizes in a
+    # percentage, and a reserve given as a size, read the host's RAM; the defaults do not.
+    reserve_percent
+    size_bytes(limit('team', 'memory'), 'limits.team.memory', auto: true)
+    size_bytes(limit('seat', 'memory'), 'limits.seat.memory', auto: true)
+    iv = duration_seconds(limit('watch', 'interval'), 'limits.watch.interval')
+    die "limits.watch.interval: #{limit('watch', 'interval')} is under 1 s" if iv < 1
+    roles.each_key do |id|
+      size_bytes(role_limits(id)['memory'], "roles.#{id}.limits.memory", auto: true) if role_limits(id).key?('memory')
+      job_memory(id)
+      v, where = job_limit(id, 'max_age')
+      die "#{where}: #{v} is no time at all" unless duration_seconds(v, where).positive?
+      job_env(id)
+    end
+  end
+
+  # check's limits block (fabrikito's cmd_check prints it): the host, the teams added up, the team's
+  # limit, and a row per seat.
+  def limits_report
+    out = []
+    out << "limits    : RAM #{fmt_size(host_ram[0])} (#{host_ram[1]}), reserve #{fmt_pc(reserve_percent)} (#{fmt_size(reserve_bytes)}): " \
+           "#{fmt_size(teams_free)} for the teams on this host"
+    others = other_teams.map { |t| "#{t['path']} (#{t['how']})" }
+    out << "            teams added up: #{teams_counted}: #{['this one', *others].join(', ')}"
+    tv = size_bytes(limit('team', 'memory'), 'limits.team.memory', auto: true)
+    how = if tv == :auto
+            "auto: #{fmt_size(teams_free)} / #{teams_counted} team#{teams_counted == 1 ? '' : 's'}"
+          else
+            "set in the team file: #{limit('team', 'memory')}"
+          end
+    out << "            team limit: #{fmt_size(team_memory)} (#{how})"
+    out << "            each seat's claude is allowed #{fmt_size(CLAUDE_ALLOWANCE)} beside its job; watch interval " \
+           "#{fmt_duration(duration_seconds(limit('watch', 'interval'), 'limits.watch.interval'))}; nothing is enforced yet"
+    row = '%-5s %-11s %-10s %-8s %-24s %s'
+    out << format(row, 'ROLE', 'SEAT LIMIT', 'JOB LIMIT', 'MAX AGE', 'JOB ENV', 'SEAT LIMIT FROM')
+    roles.each_key do |id|
+      seat, from, = seat_memory(id)
+      age = fmt_duration(duration_seconds(*job_limit(id, 'max_age')))
+      env = job_env(id).keys.sort
+      out << format(row, id, fmt_size(seat), fmt_size(job_memory(id)), age, env.empty? ? '-' : env.join(', '), from).rstrip
+    end
+    out
+  end
+
+  def fmt_pc(pc)
+    "#{pc == pc.to_i ? pc.to_i : pc.round(1)}%"
+  end
+
+  # What check warns about the limits: the teams' limits adding up to more than RAM minus the reserve,
+  # and a team or seat limit under the job limit plus the allowance (the owner's rulings on #414 and #422).
+  def limit_warnings
+    out = []
+    own = team_memory
+    share = auto_team_share
+    sum = own + (share * other_teams.size)
+    if sum > teams_free
+      parts = ["this team #{fmt_size(own)}"] + other_teams.map { |t| "#{t['path']} #{fmt_size(share)}" }
+      note = other_teams.empty? ? '' : " (its auto share: check cannot read another team's file)"
+      out << "warning: memory: the team limits of the #{teams_counted} team#{teams_counted == 1 ? '' : 's'} on this host add up to " \
+             "#{fmt_size(sum)}, more than RAM minus the reserve (#{fmt_size(teams_free)}): #{parts.join(', ')}#{other_teams.size > 1 ? ' each' : ''}#{note}"
+    end
+    tj = size_bytes(limit('job', 'memory'), 'limits.job.memory')
+    if own < tj + CLAUDE_ALLOWANCE
+      out << "warning: memory: the team's limit, #{fmt_size(own)}, is under the job limit plus the allowance for claude " \
+             "(#{fmt_size(tj)} + #{fmt_size(CLAUDE_ALLOWANCE)}): a job of the default size is stopped by the team's limit before its own"
+    end
+    roles.each_key do |id|
+      seat, _, explicit = seat_memory(id)
+      job = job_memory(id)
+      next unless explicit && seat < job + CLAUDE_ALLOWANCE
+
+      out << "warning: memory: #{id}'s seat limit, #{fmt_size(seat)} (set in the team file), is under its job limit plus the " \
+             "allowance for claude (#{fmt_size(job)} + #{fmt_size(CLAUDE_ALLOWANCE)})"
+    end
+    out
+  end
+
   # What `check` warns about. Warnings do not stop a start.
   def warnings
-    held_message_warnings + merge_warnings + triage_warnings + state_warnings + note_deny_warnings + memory_warnings
+    held_message_warnings + merge_warnings + triage_warnings + state_warnings + note_deny_warnings + memory_warnings + limit_warnings
   end
 
   # A project seat whose folder's checkout cannot be told (#409, see #memory_root) has only the
@@ -1962,6 +2229,7 @@ class TeamConfig
       die "role id '#{id}' must match #{ID_RE.source}" unless id.to_s =~ ID_RE
       die "role id 'launcher' is reserved: a seat's say messages would carry the kickoff's #{KICKOFF_LABEL} label" if id.to_s == 'launcher'
       die "role id 'owner' is reserved: a seat's say messages would carry the owner's [from owner] label" if id.to_s == 'owner'
+      die "role id '#{id}' is reserved: #{RESERVED_IDS[id.to_s]}" if RESERVED_IDS.key?(id.to_s)
       die "role '#{id}' must be a mapping" unless r.is_a?(Hash)
       bad = r.keys - ROLE_KEYS
       die "unknown key(s) under roles.#{id}: #{bad.join(', ')} (allowed: #{ROLE_KEYS.join(', ')})" unless bad.empty?
@@ -1991,6 +2259,7 @@ class TeamConfig
         die "roles.#{id}.permission_mode must be one of #{PERMISSION_MODES.join(', ')}"
       end
       s = session(id)
+      die "roles.#{id}.session: #{s} is reserved: #{RESERVED_IDS['watch']}" if s == "#{prefix}-watch"
       die "session name '#{s}' is used by both '#{seen[s]}' and '#{id}'" if seen[s]
       seen[s] = id
       role_prompt(id)
@@ -1998,6 +2267,7 @@ class TeamConfig
     end
     validate_state_work
     validate_tmpdir_overlap
+    validate_limits
     prompts_common
     prompts_project
     roles.each_key { |id| render(id) } # unknown @@placeholders and a project label fail here, not at launch
@@ -2081,6 +2351,7 @@ when 'kickoff' then puts cfg.kickoff(args.fetch(0) { die 'kickoff needs a role i
 when 'settings' then puts JSON.pretty_generate(cfg.settings(args.fetch(0) { die 'settings needs a role id' }))
 when 'permissions_report' then puts cfg.permissions_report
 when 'warnings' then puts cfg.warnings
+when 'limits_report' then puts cfg.limits_report
 # Whether a path is a mount point of this host (#378): the launcher proves storage.volume with it.
 when 'mounted' then exit(Platform.mounted?(args.fetch(0) { die 'mounted needs a path' }) ? 0 : 1)
 when 'matching_rules' then puts cfg.matching_rules(args.fetch(0) { die 'matching_rules needs a role id' }, args.fetch(1) { die 'matching_rules needs a command' })

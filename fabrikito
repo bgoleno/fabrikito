@@ -701,6 +701,8 @@ cmd_check() {
   done
   echo "state     : $STATE ($(cfg get state.source))"
   host_block "${CLAUDE_VERSION:-}"
+  # Memory limits (#422): read, validated and added up here; nothing enforces them yet (memory C).
+  cfg limits_report
   printf '%-5s %-36s %-18s %-12s %-9s %-24s %-9s %-7s %s\n' ROLE SEAT SESSION MODEL EFFORT MODE MEMORY GATE WORKDIR
   for r in $ROLES; do
     printf '%-5s %-36s %-18s %-12s %-9s %-24s %-9s %-7s %s\n' "$r" "$(title "$r")" "$(session "$r")" "$(cfg role "$r" model)" \

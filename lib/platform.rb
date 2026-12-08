@@ -11,6 +11,7 @@
 #   ruby lib/platform.rb mounted <path>             exit 0 when <path> is a mount point (volume_mounted)
 #   ruby lib/platform.rb mount-points               this host's mount points, one a line
 #   ruby lib/platform.rb mount-entry <path>         "<type> <option,...>" of the mount point <path> (exit 1: none)
+#   ruby lib/platform.rb ram                        "<bytes> <source>" of this host's RAM (exit 1: cannot be read)
 # and, for the e2e's unit cases only (the decisions above always read this host's own table and
 # platform; these take a file or a platform so each platform's answer can be checked on either):
 #   ruby lib/platform.rb parse-mountinfo <file>     the mount points of a mountinfo file, decoded
@@ -18,6 +19,7 @@
 #   ruby lib/platform.rb lock-dir <home> [os]       Platform.lock_dir
 #   ruby lib/platform.rb removable-root <path> [os] Platform.removable_root (exit 1 when there is none)
 #   ruby lib/platform.rb fold <path>                Platform.fold
+#   ruby lib/platform.rb parse-meminfo <file>       MemTotal of a /proc/meminfo file, in bytes (exit 1: none)
 #   ruby lib/platform.rb parse-acl <file> <os> <owner>[,<user>...] [folder|parent|file]
 #                                                   Platform.parse_acl of an ACL's text, one entry a line
 # Written for Ruby 2.6 (macOS's system Ruby), and runs under 3.2.
@@ -248,6 +250,34 @@ module Platform
     text ? [parse_acl(text, on, owners, kind), nil] : [nil, why]
   end
 
+  # The host's physical memory in bytes, and where it was read (#422); nil when it cannot be read.
+  # macOS: sysctl hw.memsize. Linux: MemTotal in /proc/meminfo, which is the whole host's memory even in
+  # a container with a cgroup limit (memory C may read that limit; B only adds up the teams' limits).
+  def ram(on = os)
+    if on == :macos
+      out = begin
+        IO.popen(['/usr/sbin/sysctl', '-n', 'hw.memsize'], err: File::NULL, &:read)
+      rescue SystemCallError
+        nil
+      end
+      n = out.to_s.strip
+      n =~ /\A[1-9][0-9]*\z/ ? [n.to_i, 'sysctl hw.memsize'] : nil
+    else
+      text = begin
+        File.read('/proc/meminfo')
+      rescue SystemCallError
+        nil
+      end
+      (b = parse_meminfo(text.to_s)) ? [b, 'MemTotal in /proc/meminfo'] : nil
+    end
+  end
+
+  # MemTotal of a /proc/meminfo text, in bytes (the file gives kB, meaning KiB); nil when it has none.
+  def parse_meminfo(text)
+    m = text.to_s.match(/^MemTotal:\s+([1-9][0-9]*) kB$/)
+    m && m[1].to_i * 1024
+  end
+
   # The command that removes a folder's whole ACL, for a message. On macOS it clears the files in it too,
   # the lock file's included, since a file's own ACL can let others remove it.
   def acl_clear(on = os)
@@ -257,7 +287,7 @@ end
 
 if $PROGRAM_NAME == __FILE__
   usage = lambda do
-    warn 'usage: ruby lib/platform.rb os | mounted <path> | mount-points | mount-entry <path> | parse-mountinfo <file> | ' \
+    warn 'usage: ruby lib/platform.rb os | mounted <path> | mount-points | mount-entry <path> | ram | parse-mountinfo <file> | parse-meminfo <file> | ' \
          'parse-mount-entry <file> <path> [os] | lock-dir <home> [os] | removable-root <path> [os] | fold <path> | ' \
          'parse-acl <file> <os> <owner>[,<user>...] [folder|parent|file]'
     exit 64
@@ -286,6 +316,12 @@ if $PROGRAM_NAME == __FILE__
         end
     exit 1 unless e
     $stdout.write(e[0], ' ', e[1].join(','), "\n")
+  when 'ram'
+    r = Platform.ram
+    r ? puts("#{r[0]} #{r[1]}") : exit(1)
+  when 'parse-meminfo'
+    usage.call unless a
+    (b = Platform.parse_meminfo(File.read(a))) ? puts(b) : exit(1)
   when 'lock-dir' then a ? puts(Platform.lock_dir(a, on.call(b))) : usage.call
   when 'removable-root'
     usage.call unless a
