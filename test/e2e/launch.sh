@@ -84,4 +84,51 @@ self_rel=$(cd $T/selflink/sub && ./rel -c $T/team.yaml check 2>&1)
 mkdir -p $T/selflink/real/a $T/selflink/L/m && ln -s ../abs $T/selflink/real/rel2 && ln -s $T/selflink/real/a $T/selflink/L/m/dl && ln -s dl/../rel2 $T/selflink/L/m/k
 self_dl=$(cd / && $T/selflink/L/m/k -c $T/team.yaml check 2>&1); self_dl_rc=$?
 [ "$self_dl_rc" = 0 ] && [ "$self_dl" = "$self_direct" ] && ok "fabrikito through a relative link whose target goes up through a symlinked folder" || { bad "fabrikito through dl/../rel2 (rc=$self_dl_rc)"; echo "$self_dl" | tail -3; }
+echo "--- down and status: the seats a team started under an older team file (#412)"
+# A team of its own (prefix to, its own state folder), whose file is written again with a role removed
+# or another prefix while its seats run. Its sessions carry the values up stores (TEAM_ROLE,
+# TEAM_STATE_REAL, TEAM_GITHUB), by which down and status find them.
+mkdir -p $T/proj
+# ow <prefix> <role...>: the team file $T/o.yaml. os: fabrikito on it, with the team's state folder.
+ow() {
+  { printf 'team: to\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\n' "$T"
+    printf 'storage: { volume: %s, root: %s }\nsessions: { prefix: %s }\nroles:\n' "$VOL" "$ROOT" "$1"; shift
+    for r in "$@"; do printf '  %s: { title: R %s, workdir: { type: project, path: %s/proj }, prompt_text: "p" }\n' "$r" "$r" "$T"; done
+  } > $T/o.yaml
+}
+os() { TEAM_STATE_DIR=$T/state-o $S -c $T/o.yaml "$@"; }
+ow to a b; os up --no-view >/dev/null 2>&1
+o_real=$(cd $T/state-o && pwd -P)
+# Sessions that match only in part, or are another team's, on the same server: none is this team's.
+tmux new-session -d -s to-z -e TEAM_ROLE=z -e TEAM_STATE_REAL=$o_real -e TEAM_GITHUB=other/repo.git -e TEAM_CONFIG=$T/o.yaml "sleep 600"
+tmux new-session -d -s to-y -e TEAM_STATE_REAL=$o_real -e TEAM_GITHUB=local/origin.git -e TEAM_CONFIG=$T/o.yaml "sleep 600"
+tmux new-session -d -s tx-q -e TEAM_ROLE=q -e TEAM_STATE_REAL=$T/state-other -e TEAM_GITHUB=local/origin.git -e TEAM_CONFIG=$T/other.yaml "sleep 600"
+tmux has-session -t '=to-a' 2>/dev/null && tmux has-session -t '=to-b' 2>/dev/null || bad "test setup: up did not start to-a and to-b"
+ow to a
+o_st=$(os status 2>&1)
+echo "$o_st" | grep -qxF "LEFTOVER to-b: role b, started with the team file $T/o.yaml; this team file names no seat with that session (a role removed or renamed, or a changed prefix or session name): down --yes stops it" \
+  && echo "$o_st" | grep -qE '^a +R a +to-a +up ' && [ "$(echo "$o_st" | grep -c '^LEFTOVER')" = 1 ] \
+  && ok "status names a seat of this team whose role the team file no longer has, and the team file that started it" || { bad "status after a role was removed"; echo "$o_st" | tail -4; }
+o_dn=$(os down 2>&1)
+echo "$o_dn" | grep -qxF "would kill to-b (role b, started with the team file $T/o.yaml, a seat this team file no longer names); rerun with --yes" && tmux has-session -t '=to-b' 2>/dev/null \
+  && ok "down without --yes lists that seat too, and stops nothing" || { bad "down's dry run after a role was removed"; echo "$o_dn"; }
+o_dn=$(os down --yes a 2>&1)
+! tmux has-session -t '=to-a' 2>/dev/null && tmux has-session -t '=to-b' 2>/dev/null && ! echo "$o_dn" | grep -qF to-b \
+  && ok "down --yes with a role named stops that seat only, and no seat the file no longer names" || { bad "down --yes a, with a leftover"; echo "$o_dn"; }
+os up --no-view a >/dev/null 2>&1
+o_dn=$(os down --yes 2>&1)
+! tmux has-session -t '=to-a' 2>/dev/null && ! tmux has-session -t '=to-b' 2>/dev/null && echo "$o_dn" | grep -qxF "killed to-b (role b, a seat this team file no longer names)" \
+  && ok "down --yes stops the team's seats and the seat whose role the team file no longer has" || { bad "down --yes after a role was removed"; echo "$o_dn"; }
+tmux has-session -t '=to-z' 2>/dev/null && tmux has-session -t '=to-y' 2>/dev/null && tmux has-session -t '=tx-q' 2>/dev/null && ! echo "$o_st$o_dn" | grep -qE 'to-z|to-y|tx-q' \
+  && ok "down --yes and status leave alone, and do not name, a session with this team's state folder but another repository, one with no role, and another team's" || bad "down or status reached a session that is not this team's"
+# A changed prefix: every seat the old file started is a leftover, and the new names are down.
+ow tp a b; os up --no-view >/dev/null 2>&1
+ow tq a b
+o_st=$(os status 2>&1)
+echo "$o_st" | grep -qxF "LEFTOVER tp-a: role a, started with the team file $T/o.yaml; this team file names no seat with that session (a role removed or renamed, or a changed prefix or session name): down --yes stops it" \
+  && echo "$o_st" | grep -qF "LEFTOVER tp-b: role b," && echo "$o_st" | grep -qE '^a +R a +tq-a +down ' \
+  && ok "status after a changed prefix names both seats the old prefix started, and shows the new names down" || { bad "status after a changed prefix"; echo "$o_st" | tail -4; }
+os down --yes >/dev/null 2>&1
+! tmux has-session -t '=tp-a' 2>/dev/null && ! tmux has-session -t '=tp-b' 2>/dev/null && ok "down --yes after a changed prefix stops the seats the old prefix started" || bad "down --yes after a changed prefix"
+for x in to-z to-y tx-q; do tmux kill-session -t "=$x" 2>/dev/null; done
 e2e_end=launch # the last line: test/e2e.sh checks that the file ran to here
