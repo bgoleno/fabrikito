@@ -20,7 +20,8 @@ rx_wait() { local i=0; while kill -0 $1 2>/dev/null; do i=$((i + 1)); [ $i -ge 3
 rx_bound() { perl -e 'alarm 60; exec @ARGV' "$@"; }
 # Runs a run_exclusive.rb with the user database's home replaced by the folder FAKE_HOME names, so its
 # default lock is under that folder and not the real one: ruby $rx/shim.rb <run_exclusive.rb> -- <command>.
-printf 'require "etc"\nmodule Etc; def self.getpwuid(*) Struct.new(:dir).new(ENV["FAKE_HOME"]) end; end\nload ARGV.shift\n' > $rx/shim.rb
+# As in guard.rb below, the user's name stays the real one.
+printf 'require "etc"\nmodule Etc; class << self; alias_method :rx_shim_real_getpwuid, :getpwuid; end; def self.getpwuid(*a) Struct.new(:dir, :name).new(ENV["FAKE_HOME"], rx_shim_real_getpwuid(*a).name) end; end\nload ARGV.shift\n' > $rx/shim.rb
 # rx_sup <home>: the folder that holds the default lock's folder under that home (#378, Platform.lock_dir):
 # <home>/Library/Application Support on macOS, <home>/.local/state on Linux. A stand-in home has it made
 # first, so that a default lock made there is the only thing in it.
@@ -35,7 +36,9 @@ rx_sup() { dirname "$(ruby $SRC/lib/platform.rb lock-dir "$1")"; }
 # no RUBYOPT; those cases name their lock, and test/e2e.sh gives the server both names), and a library
 # that finds its default some other way than the user database.
 rx_gh=$rx/guard-home; rx_ghs=$(rx_sup $rx_gh); mkdir -p "$rx_ghs"
-printf 'if File.basename($0) == "run_exclusive.rb"\n  require "etc"\n  module Etc; def self.getpwuid(*) Struct.new(:dir).new(ENV["RX_GUARD_HOME"]) end; end\nend\n' > $rx/guard.rb
+# Only the home is replaced: the user's name stays the real one, which the ACL checks compare entries
+# with (#405).
+printf 'if File.basename($0) == "run_exclusive.rb"\n  require "etc"\n  module Etc; class << self; alias_method :rx_guard_real_getpwuid, :getpwuid; end; def self.getpwuid(*a) Struct.new(:dir, :name).new(ENV["RX_GUARD_HOME"], rx_guard_real_getpwuid(*a).name) end; end\nend\n' > $rx/guard.rb
 rx_rubyopt=${RUBYOPT-}; [ -n "${RUBYOPT+x}" ] && rx_rubyopt_set=1 || rx_rubyopt_set=0
 export RX_GUARD_HOME=$rx_gh RUBYOPT="-r$rx/guard.rb${RUBYOPT:+ $RUBYOPT}"
 # A holder (a script: run-exclusive runs a program) that records its start, then waits for a go file
