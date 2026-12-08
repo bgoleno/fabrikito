@@ -300,12 +300,12 @@ printf '/dev/disk8s1 on /Volumes/e2e-\377 (apfs, local)\n' > "$NA/mounts" # port
 nsame "state: a volume missing from a mount table that holds a name that is not valid UTF-8 is not mounted" "$NA/vol.yaml" "validate: status 1
 state: /Volumes/e2e-V$E/st is on /Volumes/e2e-V$E, which is not mounted" PATH="$NA/bin:$PATH" # portable-ok: macOS only, the BSD mount table
 else
-  skip "state: on a mounted volume with a non-ASCII name (C)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks"
-  skip "state: on a mounted volume with a non-ASCII name (none)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks"
-  skip "state: the volume is found in a mount table that holds a name that is not valid UTF-8 (C)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks"
-  skip "state: the volume is found in a mount table that holds a name that is not valid UTF-8 (none)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks"
-  skip "state: a volume missing from a mount table that holds a name that is not valid UTF-8 is not mounted (C)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks"
-  skip "state: a volume missing from a mount table that holds a name that is not valid UTF-8 is not mounted (none)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks"
+  skip "state: on a mounted volume with a non-ASCII name (C)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks" # portable-ok: a skip message that names Linux's mount table
+  skip "state: on a mounted volume with a non-ASCII name (none)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks" # portable-ok: a skip message that names Linux's mount table
+  skip "state: the volume is found in a mount table that holds a name that is not valid UTF-8 (C)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks" # portable-ok: a skip message that names Linux's mount table
+  skip "state: the volume is found in a mount table that holds a name that is not valid UTF-8 (none)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks" # portable-ok: a skip message that names Linux's mount table
+  skip "state: a volume missing from a mount table that holds a name that is not valid UTF-8 is not mounted (C)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks" # portable-ok: a skip message that names Linux's mount table
+  skip "state: a volume missing from a mount table that holds a name that is not valid UTF-8 is not mounted (none)" "macOS only: a stand-in mount in the BSD format; Linux reads /proc/self/mountinfo, whose parsing the platform area checks" # portable-ok: a skip message that names Linux's mount table
 fi
 # Platform.fold with no locale at all (#378), as on a minimal Linux host where LANG is unset: a path the
 # locale tags US-ASCII (a command-line argument), one tagged binary, and one that is not valid UTF-8 (a

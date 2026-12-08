@@ -84,17 +84,17 @@ TEAM_STATE_DIR=$T/statee $S -c $T/tc.yaml down --yes x >/dev/null 2>&1
 # the move. mv -n then leaves the temp file, and GNU coreutils 9.4 exits 1 ("not replacing"), where macOS
 # and older GNU exit 0. A stand-in mv does both, so the case runs the same on either platform: the up
 # that lost uses the other's copy, as it does on macOS.
-mkdir -p $T/mvn; printf '#!/bin/bash\n# stand-in: mv -n as GNU coreutils 9.4, after another up made the copy\nif [ "$1" = -n ]; then cp "$2" "$3" && chmod 0555 "$3"; echo "mv: not replacing '"'"'$3'"'"'" >&2; exit 1; fi\nexec /bin/mv "$@"\n' > $T/mvn/mv; chmod +x $T/mvn/mv
+mkdir -p $T/mvn; printf '#!/bin/bash\n# stand-in: mv -n as GNU coreutils 9.4, after another up made the copy\nif [ "$1" = -n ]; then cp "$2" "$3" && chmod 0555 "$3"; echo "mv: not replacing '"'"'$3'"'"'" >&2; exit 1; fi\nexec /bin/mv "$@"\n' > $T/mvn/mv; chmod +x $T/mvn/mv # portable-ok: stand-ins of mv -n as GNU and a failing one, and their cases
 fc=$(PATH=$T/mvn:$PATH TEAM_STATE_DIR=$T/statef TEAM_VIEW=0 $S -c $T/tc.yaml up --no-view 2>&1); rc=$?
 [ $rc = 0 ] && tmux has-session -t '=tc-x' 2>/dev/null && cmp -s $T/statef/bin/$cv/claude $T/bin/claude && ! echo "$fc" | grep -qF "copied claude" \
   && [ -z "$(ls -A $T/statef/bin/$cv | grep partial)" ] \
-  && ok "an up that loses the race to make the copy uses the other up's copy, even when mv -n exits 1 (GNU 9.4)" || { bad "the lost race for the copy (rc=$rc)"; echo "$fc" | tail -3; ls -la $T/statef/bin/$cv; }
+  && ok "an up that loses the race to make the copy uses the other up's copy, even when mv -n exits 1 (GNU 9.4)" || { bad "the lost race for the copy (rc=$rc)"; echo "$fc" | tail -3; ls -la $T/statef/bin/$cv; } # portable-ok: stand-ins of mv -n as GNU and a failing one, and their cases
 TEAM_STATE_DIR=$T/statef $S -c $T/tc.yaml down --yes x >/dev/null 2>&1
 # An mv -n that fails and moves nothing: up stops, and says why, in mv's own words (tl on #387).
-mkdir -p $T/mvx; printf '#!/bin/bash\n# stand-in: mv -n that fails, moving nothing\nif [ "$1" = -n ]; then echo "mv: no space left on device (stand-in)" >&2; exit 1; fi\nexec /bin/mv "$@"\n' > $T/mvx/mv; chmod +x $T/mvx/mv
+mkdir -p $T/mvx; printf '#!/bin/bash\n# stand-in: mv -n that fails, moving nothing\nif [ "$1" = -n ]; then echo "mv: no space left on device (stand-in)" >&2; exit 1; fi\nexec /bin/mv "$@"\n' > $T/mvx/mv; chmod +x $T/mvx/mv # portable-ok: stand-ins of mv -n as GNU and a failing one, and their cases
 fc=$(PATH=$T/mvx:$PATH TEAM_STATE_DIR=$T/statemx TEAM_VIEW=0 $S -c $T/tc.yaml up --no-view 2>&1); rc=$?
 [ $rc != 0 ] && ! tmux has-session -t '=tc-x' 2>/dev/null && echo "$fc" | grep -F "could not copy claude to" | grep -qF "mv: no space left on device (stand-in)" && [ ! -e $T/statemx/bin/$cv/claude ] && [ -z "$(ls -A $T/statemx/bin/$cv 2>/dev/null | grep -v '^\.how$')" ] \
-  && ok "an mv -n that fails stops up with mv's own reason, and leaves no partial copy" || { bad "a failing mv -n (rc=$rc)"; echo "$fc" | tail -3; ls -la $T/statemx/bin/$cv 2>&1; }
+  && ok "an mv -n that fails stops up with mv's own reason, and leaves no partial copy" || { bad "a failing mv -n (rc=$rc)"; echo "$fc" | tail -3; ls -la $T/statemx/bin/$cv 2>&1; } # portable-ok: stand-ins of mv -n as GNU and a failing one, and their cases
 TEAM_STATE_DIR=$T/statemx $S -c $T/tc.yaml down --yes x >/dev/null 2>&1
 echo "--- up, say and the stop hook make the state the same under umask 0002 as under 0022 (#377)"
 # Ubuntu logs a user in with umask 0002, macOS with 0022. Whatever up, say and the stop hook make in the
