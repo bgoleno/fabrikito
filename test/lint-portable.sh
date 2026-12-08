@@ -10,8 +10,10 @@
 # skipped: one starting with # in any file but a .c file, and in a .js or .c file one starting with //, /*
 # or *. A heredoc's lines are not the file's comments (#438): one that starts with # is read, unless the
 # heredoc writes a script (its first line starts with #!), where such a line is that script's comment.
-# Any other line with one of the forms below is either converted to a helper of the layer, or ends with a marker that a reviewer sees
-# in the diff:
+# A heredoc opens with << and its word with no space between (cat <<EOF): one written with a space is
+# not taken for a heredoc, so its lines are read as the file's own. Any other line with one of the forms
+# below is either converted to a helper of the layer, or ends with a marker that a reviewer sees in the
+# diff:
 #
 #   x=$(stat -f %z "$f") # portable-ok: <why this line may name the form>
 #
@@ -39,17 +41,19 @@ tree = ARGV[0]
 # option is found in a cluster, after other options and after an option's argument, as well as alone
 # (#438). A quoted word may hold any of those characters.
 WORD = %q{(?:'[^']*'|"[^"]*"|[^\s|;&)`'"])+}
-def opt(tool, letter, long = nil)
-  flag = "-[A-Za-z]*#{letter}[A-Za-z]*(?![\\w-])"
+# An option that takes an argument may have it attached, a number or a format right after the letter: for
+# those (arg), anything may follow the letter. Any other option's letters must end the word.
+def opt(tool, letter, long = nil, arg: false)
+  flag = arg ? "-[A-Za-z]*#{letter}" : "-[A-Za-z]*#{letter}[A-Za-z]*\\b"
   flag = "(?:#{flag}|#{Regexp.escape(long)})" if long
-  /(?<![\w$-])#{tool}(?:\s+#{WORD})*?\s+#{flag}/
+  /\b#{tool}(?:\s+#{WORD})*?\s+#{flag}/
 end
 FORMS = [
-  ["stat -f", opt("stat", "f")], # portable-ok: the lint's own list
-  ["stat -c", opt("stat", "c")], # portable-ok: the lint's own list
-  ["date -r", opt("date", "r")], # portable-ok: the lint's own list
-  ["date -d", opt("date", "d")], # portable-ok: the lint's own list
-  ["sed -i", opt("sed", "i", "--in-place")], # portable-ok: the lint's own list
+  ["stat -f", opt("stat", "f", arg: true)], # portable-ok: the lint's own list
+  ["stat -c", opt("stat", "c", arg: true)], # portable-ok: the lint's own list
+  ["date -r", opt("date", "r", arg: true)], # portable-ok: the lint's own list
+  ["date -d", opt("date", "d", arg: true)], # portable-ok: the lint's own list
+  ["sed -i", opt("sed", "i", "--in-place", arg: true)], # portable-ok: the lint's own list
   ["mv -n", opt("mv", "n")], # portable-ok: the lint's own list
   ["cp -c", opt("cp", "c")], # portable-ok: the lint's own list
   ["--reflink", /--reflink/], # portable-ok: the lint's own list
@@ -68,7 +72,8 @@ LAYER = %w[lib/platform.sh lib/platform.rb].freeze
 # At the end of the line only: see the header.
 MARK = %r{(#|//)\s*portable-ok:\s*(?:[^\s"`']|\w'\w)(?:[^"`']|(?<=\w)'(?=\w))*\z}
 # A heredoc's opening: << (or <<- or Ruby's <<~) and its word, quoted or not, with no space between,
-# which leaves out Ruby's `list << item`; <<< is a here-string, not a heredoc.
+# which leaves out Ruby's `list << item`; <<< is a here-string, not a heredoc. So a shell heredoc written
+# with a space (`cat << EOF`) is not read as one either: its lines are read as the file's own.
 HEREDOC = /(?<!<)<<([-~]?)(['"]?)([A-Za-z_]\w*)\2/
 
 files = []

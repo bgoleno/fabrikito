@@ -100,6 +100,8 @@ printf '%s\n' 'n=$(stat \' '  -c %s "$0")' "cat > \"\$0.x\" ${hd}'EOF'" '# x=$(s
 printf '%s\n' 'echo "# portable-ok: a string"; n=$(stat -f %z "$0")' >> $lf # portable-ok: the case's own added line
 # A heredoc that writes a script: a line of it that starts with # is that script's comment.
 printf '%s\n' "cat > \"\$0.y\" ${hd}EOF" '#!/bin/sh' '# z=$(stat -f %z "$0")' 'EOF' >> $lf # portable-ok: the case's own added lines
+# An option with its argument attached, which the first lint found too: date -r0, sed -i2, stat -c%s.
+printf '%s\n' 't=$(date -r0 +%s)' 't=$(date -r1700000000 +%s)' 't=$(date -d1 +%s)' 'sed -i2 x "$0"' 'n=$(stat -c%s "$0")' >> $lf # portable-ok: the case's own added lines
 printf '%s\n' 'n=$(stat -f %z "$0")' > $T/lint2/lib/zz.sh # portable-ok: the case's own added line
 lo=$($SRC/test/lint-portable.sh $T/lint2 2>&1); rc=$?
 [ $rc = 1 ] && [ "$(echo "$lo" | grep -F "fabrikito:$((l0 + 1)):" -A3 | head -4)" = "$lw" ] \
@@ -112,6 +114,10 @@ lo=$($SRC/test/lint-portable.sh $T/lint2 2>&1); rc=$?
   && ok "a marker followed by more text does not mark its line" || { bad "a marker not at the end of its line (rc=$rc)"; echo "$lo" | head -12; } # portable-ok: the case's own words
 [ $rc = 1 ] && ! echo "$lo" | grep -qF "fabrikito:$((l0 + 14)):" \
   && ok "the lint skips a line that starts with # in a heredoc that writes a script (#! first), a comment of that script" || { bad "the lint on a script heredoc's comment (rc=$rc)"; echo "$lo" | head -12; }
+la=$(printf '%s\n' "fabrikito:$((l0 + 16)): date -r: t=\$(date -r0 +%s)" "fabrikito:$((l0 + 17)): date -r: t=\$(date -r1700000000 +%s)" \
+  "fabrikito:$((l0 + 18)): date -d: t=\$(date -d1 +%s)" "fabrikito:$((l0 + 19)): sed -i: sed -i2 x \"\$0\"" "fabrikito:$((l0 + 20)): stat -c: n=\$(stat -c%s \"\$0\")") # portable-ok: the lines the lint must print
+[ $rc = 1 ] && [ "$(echo "$lo" | grep -F "fabrikito:$((l0 + 16)):" -A4 | head -5)" = "$la" ] \
+  && ok "the lint fails on an option with its argument attached: date -r0, date -r1700000000, date -d1, sed -i2 and stat -c%s" || { bad "the lint on an option with its argument attached (rc=$rc)"; echo "$lo" | grep -F "fabrikito:" | tail -6; } # portable-ok: the case's name
 ls=$($SRC/test/lint-portable.sh $T/lint2/ 2>&1)
 echo "$lo" | grep -qxF "lib/zz.sh:1: stat -f: n=\$(stat -f %z \"\$0\")" && [ "$ls" = "$lo" ] \
   && ok "the lint reports the same paths for a tree given with a trailing slash" || { bad "the lint with a trailing slash on the tree"; diff <(echo "$lo") <(echo "$ls") | head -6; } # portable-ok: the line the lint must print
