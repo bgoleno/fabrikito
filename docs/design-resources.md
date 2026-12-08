@@ -205,12 +205,14 @@ limit plus the allowance, a job at the default limit fits beside the seat's `cla
 rises rather than the job limit falls: fewer seats may then run heavy work at once, but none has its
 normal work stopped. Below that, the team's limit stops a job of the default size before it reaches its
 own limit: on the 16 GB host, five teams get an `auto` team limit of 2.4 GB each, under the 2.5 GB job
-default, and four teams (3 GB each) do too once the allowance is over 0.5 GB. The owner's `check` warning
-covers only a seat limit set in the team file, so nothing warns in this case yet (an open point for
-issue B, under Not verified). The job limit is not capped at the seat's: the
-watcher already stops the largest job when the seat is over its limit. Issue B sets the allowance. The
-footprint of a running `claude` was not measured (issue A did not measure the team's running seats). A
-role can override `memory` and `job` under `roles.<id>.limits`.
+default, and four teams (3 GB each) do too with the 1 GB allowance. `check` warns about a team limit set
+in the team file that is under the job limit plus the allowance, as it does for a seat limit. It does not
+warn about an `auto` team limit, which falls with the number of teams `check` finds and which the file
+does not set; it shows that limit and the teams it was divided by (an open point, under Not verified).
+The job limit is not capped at the seat's: the watcher already stops the largest job when the seat is over
+its limit. The allowance is 1 GB, a constant (issue B): a judgement, since the footprint of a running
+`claude` was not measured (issue A did not measure the team's running seats). A role can override
+`memory` and `job` under `roles.<id>.limits`.
 
 `job.env` is empty by default: setting a runtime's options for every process in a seat changes how the
 project's own tools run, which is the team's decision. It refuses the names fabrikito and Claude Code
@@ -219,8 +221,8 @@ rely on or that change what a shell or the loader runs: `TEAM_*`, `FABRIKITO_*`,
 
 `check` prints the host's RAM, the reserve and each seat's limits, and warns when the team limits of the
 teams on this host (its own, `other_teams`, and those it finds) add up to more than RAM minus the reserve.
-It says when an `auto` seat limit is the job limit plus the allowance rather than half the team's, and
-warns when a seat limit set in the team file is below the job limit plus the allowance.
+It cannot read another team's file, so it counts every other team at its `auto` share. It says when an `auto` seat limit is the job limit plus the allowance rather than half the team's, and
+warns when a team or seat limit set in the team file is below the job limit plus the allowance.
 It refuses a size it cannot read, a reserve under 10% or over 75%, a job limit under 64 MB and an
 interval under 1 s.
 
@@ -712,10 +714,11 @@ Acceptance criteria:
   this host. Issue C checks it again when it is built.
 - **The default job limit against real projects.** Issue A measured this repository's e2e and synthetic
   runners of sizes it chose, not any other project's test suite or a browser-test run (section 3).
-- **The footprint of a running `claude`,** which the seat limit's allowance assumes. Issue A did not
-  measure the team's running seats.
-- **A team limit below the job limit plus the allowance** (section 3): an `auto` seat cannot rise above
-  it, so a job of the default size is stopped before its own limit, and no `check` warning covers it.
-  Whether `check` should warn there is the owner's call, for issue B.
+- **The footprint of a running `claude`,** which the seat limit's allowance (1 GB) assumes. Issue A did
+  not measure the team's running seats.
+- **An `auto` team limit below the job limit plus the allowance** (section 3): an `auto` seat cannot rise
+  above it, so a job of the default size is stopped before its own limit. `check` warns about such a limit
+  only when the team file sets it (issue B); for an `auto` one it shows the limit and the teams counted.
+  Whether it should warn there too is the owner's call.
 - **The process-title rewrite** was seen with one probe (by the second security reviewer): `ps -E` read the
   environment of 0 of 1 such processes.
