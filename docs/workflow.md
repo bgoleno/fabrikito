@@ -163,9 +163,17 @@ test run per head. They are prompt and skill text: nothing in the launcher enfor
   `sec` run the gate's quick checks themselves (in this repository, `bash -n` and `ruby -c`) and cite
   the author's run in their verdict (`e2e: author's run at <sha>, <result line>`); they run the whole
   test suite only when the review finds a reason, and say why
-  ([`fabrikito:review-pr`](../plugin/skills/review-pr/SKILL.md) step 6). A pull request that only adds or
-  changes test cases is not such a reason; one that changes what defines the gate, or removes or narrows
-  a check, is. A result posted for another head does not count. QA runs the red and green of the new cases and its live checks, not the whole suite
+  ([`fabrikito:review-pr`](../plugin/skills/review-pr/SKILL.md) step 6). A change to the gate is such
+  a reason. The three skills define it in the same words ([#416](../../../issues/416)): **a change to
+  the gate** is any of these: a change to the list of checks in the file that defines the gate (the
+  contribution guide, `CLAUDE.md` or `AGENTS.md`); a change to the test entry point, other than adding a
+  test file to the list of files it runs; a change to a helper or stand-in program that more than one
+  test file uses; a change to the list of files a syntax check covers; or a check or an assertion
+  removed or narrowed, in any file. Adding a test case, or changing one so that it still asserts at
+  least what it did, is not a change to the gate. The author's gate comment says which with a line of
+  its own, `Gate change: no` or `Gate change: yes: <which part>`; reviewers and QA judge from the diff,
+  and a `no` that the diff contradicts is blocking. A result posted for another head does not count.
+  QA runs the red and green of the new cases and its live checks, not the whole suite
   again ([`fabrikito:verify-behavior`](../plugin/skills/verify-behavior/SKILL.md) step 7). Before every
   merge it makes through [`fabrikito:merge-train`](../plugin/skills/merge-train/SKILL.md), the
   engineering manager runs the whole gate on exactly what lands, the pull request merged onto the base
