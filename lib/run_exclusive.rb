@@ -161,22 +161,97 @@ def lock_dir!(dir, parents = false)
   # replace the lock file with another, and a run that opened the new one would not wait for a run that
   # holds the old one. Checked for every lock folder this run takes a lock in: the variable's, the
   # default one and the old-name one. A folder made above is owner-only and passes.
-  # Not checked yet (#405): an ACL that lets others write in the folder (only the mode bits are read), and
-  # a folder above it that others can write (one that could rename the lock folder aside).
   if st.uid != Process.uid
     die("#{dir} is owned by another user, and the lock is never taken in it: name a lock in a folder of your own with FABRIKITO_RUN_LOCK, or have that folder moved aside")
   end
-  if (st.mode & 0o022) != 0
-    # The command is quoted for a shell, to be pasted: macOS's default and old-name folders are under
-    # "Application Support". Shellwords.escape raises on a name that is not UTF-8 (a Linux filesystem
-    # takes one), and the refusal would end in a stack trace (see utf8 above), so such a name is quoted
-    # as bytes. A valid name is not: quoting a letter's bytes one by one splits it on the screen, and
-    # what the screen shows is what gets pasted.
-    q = dir.valid_encoding? ? Shellwords.escape(dir) : Shellwords.escape(dir.b).force_encoding(dir.encoding)
-    die(format("%s can be written by its group or by others (mode %o), and the lock is never taken in it: make it yours alone (chmod go-w %s), or move it aside", dir, st.mode & 0o777, q))
+  # Its ACL too (#405), which can let others write in a folder whose mode bits are owner-only. Read through
+  # the platform layer; where its tool is missing or fails, the other checks still hold and a refusal says
+  # the ACL was not read. On Linux an ACL grants write to others only through its mask, which the mode's
+  # group bits show, so the mode check below refuses such a folder even then.
+  ents, acl_why = Platform.acl_opening(dir, [owner_name(st.uid)], :folder)
+  if ents && !ents.empty?
+    die(format("%s has an ACL that lets others write in it (%s), and the lock is never taken in it: remove the ACL (%s %s), or move it aside", dir, acl_shown(ents), Platform.acl_clear, quoted(dir)))
   end
+  if (st.mode & 0o022) != 0
+    die(format("%s can be written by its group or by others (mode %o), and the lock is never taken in it: make it yours alone (chmod go-w %s), or move it aside%s", dir, st.mode & 0o777, quoted(dir), acl_unread(acl_why)))
+  end
+  parent_dir!(dir)
+end
+
+# The folder the lock folder is in (#405): whoever can add or remove a folder there can move the lock folder
+# aside and make another in its place, and the next run would take a lock in that one. Refused when it is
+# owned by a user other than this one and root, when its ACL lets others add or remove a folder, or when its
+# group or others can write it without the sticky bit (which keeps each name to its owner, as /tmp's).
+# Only that one folder is read: a folder above it that others can write could still move it aside, and
+# that is not checked. Read at its real path, so the ACL tool reads the folder and not a link to it.
+def parent_dir!(dir)
+  parent = File.dirname(dir)
+  real = File.realpath(parent)
+  pst = File.stat(real)
+  if pst.uid != Process.uid && pst.uid != 0
+    die("#{dir} is in #{parent}, which another user owns, and the lock is never taken there: that user could move the lock folder aside. Name a lock in a folder of your own with FABRIKITO_RUN_LOCK")
+  end
+  # The user who runs the lock is no threat to it: an entry for that user in a root-owned folder's ACL
+  # (Finder's Sharing & Permissions writes one) does not count.
+  ents, acl_why = Platform.acl_opening(real, [owner_name(pst.uid), owner_name(Process.uid)].uniq, :parent)
+  if ents && !ents.empty?
+    die(format("%s is in %s, whose ACL lets others add or remove a folder there (%s), and the lock is never taken there: they could move the lock folder aside. Remove those entries from it, or name a lock in another folder with FABRIKITO_RUN_LOCK", dir, parent, acl_shown(ents)))
+  end
+  if (pst.mode & 0o022) != 0 && (pst.mode & 0o1000).zero?
+    die(format("%s is in %s, which its group or others can write (mode %o) without the sticky bit, and the lock is never taken there: they could move the lock folder aside. Close it (chmod go-w %s) or make it sticky (chmod +t %s), or name a lock in another folder with FABRIKITO_RUN_LOCK%s", dir, parent, pst.mode & 0o777, quoted(parent), quoted(parent), acl_unread(acl_why)))
+  end
+rescue SystemCallError => e
+  die("cannot read #{File.dirname(dir)}: #{e.message}")
+end
+
+def owner_name(uid)
+  Etc.getpwuid(uid).name
+rescue StandardError
+  uid.to_s
+end
+
+# A folder for a command in a message, quoted for a shell, to be pasted: macOS's default and old-name
+# folders are under "Application Support". Shellwords.escape raises on a name that is not UTF-8 (a Linux
+# filesystem takes one), and the refusal would end in a stack trace (see utf8 above), so such a name is
+# quoted as bytes. A valid name is not: quoting a letter's bytes one by one splits it on the screen, and
+# what the screen shows is what gets pasted.
+def quoted(path)
+  path.valid_encoding? ? Shellwords.escape(path) : Shellwords.escape(path.b).force_encoding(path.encoding)
+end
+
+# An ACL's entries as the tool wrote them (bytes), for a message: as UTF-8, with anything that is not
+# shown as "?", so a name in an entry neither breaks the message nor reaches the terminal raw.
+def acl_shown(ents)
+  ents.map { |e| shown(utf8(e).scrub("?")) }.join("; ")
+end
+
+def acl_unread(why)
+  why ? "; its ACL was not read (#{why})" : ""
+end
+
+# The lock file's owner and its own ACL, when the file is there (#405): a file another user owns is refused.
+# On macOS a file's delete right lets a user remove
+# it with no write on its folder, and the next run would take a lock on a new file while this one is
+# held. Entries for the user who runs the lock do not count. A link or a file that is not regular is left
+# to open_lock, which refuses it by name; where the ACL tool fails, the folder's checks still hold.
+def lock_file!(lock)
+  st = File.lstat(lock)
+  return if st.symlink? || !st.file?
+  # A file's owner can always change its ACL, and so give itself the right to remove the file.
+  if st.uid != Process.uid
+    die("#{lock} is owned by another user, and the lock is never taken through it: that user could remove it, or let others do so. Move it aside, or name a lock in a folder of your own with FABRIKITO_RUN_LOCK")
+  end
+  ents, = Platform.acl_opening(lock, [owner_name(Process.uid)], :file)
+  if ents && !ents.empty?
+    die(format("%s has an ACL that lets others remove or replace it (%s), and the lock is never taken through it: remove the ACL (%s %s), or move it aside", lock, acl_shown(ents), Platform.acl_clear, quoted(File.dirname(lock))))
+  end
+rescue Errno::ENOENT
+  nil
+rescue SystemCallError => e
+  die("cannot read #{lock}: #{e.message}")
 end
 lock_dir!(File.dirname(lock), default_lock)
+lock_file!(lock)
 
 def unsafe?(path)
   st = File.lstat(path)
@@ -427,6 +502,7 @@ write_record.call(holder)
 # elsewhere in a queue would not hold up (docs/gate.md).
 if legacy
   lock_dir!(File.dirname(legacy), true)
+  lock_file!(legacy)
   legacy_f, legacy_waited = wait_for(legacy, legacy_holder, started, true)
   waited ||= legacy_waited
   write_record.call(legacy_holder)
