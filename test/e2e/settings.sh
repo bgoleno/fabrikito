@@ -114,7 +114,9 @@ git -C "$T/repo" worktree remove --force "$M/rwt" || bad "m409: remove the workt
 # stack trace). k5's gitdir line starts with ~, which git takes as a folder named ~ next to the .git file, never
 # the home folder. k6 is a worktree, its .git file as git writes it (commondir ../..), of a checkout with U+200C in
 # its name, which Ruby's File.expand_path and File.absolute_path on macOS leave out: the deny names that checkout's
-# folder, and check gives no warning. k7's .git file names a git folder that is not there: check warns.
+# folder, and check gives no warning. k7's .git file names a git folder that is not there: the deny keeps the seat's
+# own folder, as main gave it (git fails there, and outside a git repository the project root names the memory
+# folder), and check warns that the checkout cannot be told.
 K=$T/k434; RK=$RT/k434; KE=$'\033[31m\xe2\x81\xa6'; KZ=$'\xe2\x80\x8c'
 mkdir -p "$K/c${KZ}o/.git/worktrees/k6" $K/k6 $K/k7 && printf '../..\n' > "$K/c${KZ}o/.git/worktrees/k6/commondir" \
   && printf 'gitdir: %s\n' "$K/c${KZ}o/.git/worktrees/k6" > $K/k6/.git && printf 'gitdir: %s\n' "$K/gone434.git" > $K/k7/.git
@@ -144,16 +146,20 @@ echo "$kchk" | grep -qF "warning: k1: the auto-memory deny does not cover the me
   && ! printf '%s' "$kchk" | LC_ALL=C grep -q $'\033' && ! printf '%s' "$kchk" | LC_ALL=C grep -qF $'\xe2\x81\xa6' \
   && ok "check: a path read from a commondir file is shown escaped, in the coverage warning and in the added line, never raw" \
   || { bad "check: paths from git metadata escaped"; echo "$kchk" | grep -E "^\[k[12]\]|auto-memory" | LC_ALL=C cat -v; }
+# k3 runs everywhere; only its comparison with k4 needs a mode-000 file that cannot be read (not as root).
+k3s=$(TEAM_STATE_DIR=$K/state ruby $SRC/lib/team_config.rb $K/team.yaml settings k3 2>&1); k3rc=$?
+k4s=$(TEAM_STATE_DIR=$K/state ruby $SRC/lib/team_config.rb $K/team.yaml settings k4 2>&1); k4rc=$?
+[ "$k3rc" = 0 ] && [ "$krc" = 0 ] && [ "$(printf '%s' "$k3s" | mnames)" = "$(srt $(enc $T/repo) $(enc $RT/repo))" ] \
+  && echo "$kchk" | grep -qF "warning: k3: the auto-memory deny does not cover the memory folder of its folder's repository ($K/k3: " \
+  && ! echo "$kchk" | grep -qE "\.rb:[0-9]+:in" && echo "$kchk" | grep -qx "valid." \
+  && ok "auto-memory folder: a non-UTF-8 commondir gives the coverage warning and exit code 0, no stack trace" \
+  || { bad "auto-memory folder: non-UTF-8 commondir (settings rc $k3rc, check rc $krc)"; printf '%s\n' "$k3s" | tail -3; echo "$kchk" | grep -E "k3|\.rb:" | LC_ALL=C cat -v; }
 if [ -r $K/k4/.git ]; then skip "auto-memory folder: a non-UTF-8 commondir is handled as an unreadable .git file" "a file with mode 000 is readable here"
 else
-  k3s=$(TEAM_STATE_DIR=$K/state ruby $SRC/lib/team_config.rb $K/team.yaml settings k3 2>&1); k3rc=$?
-  k4s=$(TEAM_STATE_DIR=$K/state ruby $SRC/lib/team_config.rb $K/team.yaml settings k4 2>&1); k4rc=$?
-  [ "$k3rc" = 0 ] && [ "$k4rc" = 0 ] && [ "$krc" = 0 ] && [ "$(printf '%s' "$k3s" | mnames)" = "$(srt $(enc $T/repo) $(enc $RT/repo))" ] \
-    && echo "$kchk" | grep -qF "warning: k3: the auto-memory deny does not cover the memory folder of its folder's repository ($K/k3: " \
+  [ "$k4rc" = 0 ] && [ "$(printf '%s' "$k4s" | mnames)" = "$(printf '%s' "$k3s" | mnames)" ] \
     && echo "$kchk" | grep -qF "warning: k4: the auto-memory deny does not cover the memory folder of its folder's repository ($K/k4: " \
-    && ! echo "$kchk" | grep -qE "\.rb:[0-9]+:in" && echo "$kchk" | grep -qx "valid." \
-    && ok "auto-memory folder: a non-UTF-8 commondir gives the coverage warning and exit code of an unreadable .git file, no stack trace" \
-    || { bad "auto-memory folder: non-UTF-8 commondir (settings rc $k3rc, unreadable rc $k4rc, check rc $krc)"; printf '%s\n' "$k3s" | tail -3; echo "$kchk" | grep -E "k3|k4|\.rb:" | LC_ALL=C cat -v; }
+    && ok "auto-memory folder: a non-UTF-8 commondir is handled as an unreadable .git file: the same deny and the same warning" \
+    || { bad "auto-memory folder: non-UTF-8 commondir against unreadable (settings rc $k4rc)"; echo "$kchk" | grep -E "k4" | LC_ALL=C cat -v; }
 fi
 chmod 600 $K/k4/.git
 [ "$(TEAM_STATE_DIR=$K/state ruby $SRC/lib/team_config.rb $K/team.yaml settings k5 | mnames)" = "$(srt $(enc $T/repo) $(enc $RT/repo) $(enc $M/clone) $(enc $RM/clone))" ] \
@@ -164,9 +170,10 @@ chmod 600 $K/k4/.git
   && ! echo "$kchk" | grep -qF "warning: k6:" \
   && ok "auto-memory folder: a worktree of a checkout with U+200C in its path is denied that checkout's folder, with no warning" \
   || { bad "auto-memory folder: worktree of a checkout with U+200C"; TEAM_STATE_DIR=$K/state ruby $SRC/lib/team_config.rb $K/team.yaml settings k6 | mnames; echo "$kchk" | grep -F "k6:"; }
-[ "$(TEAM_STATE_DIR=$K/state ruby $SRC/lib/team_config.rb $K/team.yaml settings k7 | mnames)" = "$(srt $(enc $T/repo) $(enc $RT/repo))" ] \
-  && echo "$kchk" | grep -qF "warning: k7: the auto-memory deny does not cover the memory folder of its folder's repository ($K/k7: its .git file ($K/k7/.git) names a git folder that is not there ($K/gone434.git))" \
-  && ok "auto-memory folder: a .git file naming a git folder that is not there gives the coverage warning" \
+[ "$(TEAM_STATE_DIR=$K/state ruby $SRC/lib/team_config.rb $K/team.yaml settings k7 | mnames)" = "$(srt $(enc $T/repo) $(enc $RT/repo) $(enc $K/k7) $(enc $RK/k7))" ] \
+  && echo "$kchk" | grep -qF "warning: k7: the checkout of its folder's repository cannot be told ($K/k7: its .git file ($K/k7/.git) names a git folder that is not there ($K/gone434.git)). The auto-memory deny names its own folder's memory folder, as outside a git repository, and the repository's ($T/repo)." \
+  && ! echo "$kchk" | grep -qF "warning: k7: the auto-memory deny does not cover" \
+  && ok "auto-memory folder: a .git file naming a git folder that is not there keeps the seat's own folder denied, and check warns that its checkout cannot be told" \
   || { bad "auto-memory folder: .git file naming a missing git folder"; TEAM_STATE_DIR=$K/state ruby $SRC/lib/team_config.rb $K/team.yaml settings k7 | mnames; echo "$kchk" | grep -F "k7:"; }
 rules $T/state/settings/w1.json deny | grep -qE "state/notes/\*\*|state/notes/w1\.md|Edit\(//$RT/state/\*\*\)|Edit\(//$RHC/\*\*\)" && bad "protected paths are too wide (all notes or the seat's own, whole state dir or whole ~/.claude)" || ok "protected paths leave the seat's own note and the rest of ~/.claude writable"
 # Claude Code puts the worktrees it makes (--worktree, subagents with isolation: worktree) under
