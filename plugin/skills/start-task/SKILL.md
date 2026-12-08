@@ -48,10 +48,21 @@ in at the start of a task, and does not restate them. Where the two differ, the 
      to move or discard under this issue.
    - `git fetch`, then `git switch --detach origin/<base>`. After an earlier task the worktree is
      still on that task's branch, and a gate run there is not a result for the base.
-   - Run the project's whole gate (every check the repository defines) there.
-   - Keep the command and its result line for your report.
-   - If the gate fails on the base, the failure is not yours to fix under this issue: stop and tell
-     the EM, quoting the failure.
+   - Do not run the whole gate on the base: it ran when the base was merged (the owner's decision).
+     Cite that run instead, found from the base commit (`git rev-parse origin/<base>`):
+     - the pull request that made it:
+       `gh api "repos/<repo>/commits/<base SHA>/pulls" --jq '.[].number'`;
+     - on that pull request, the EM's merge gate comment
+       (`gh pr view <n> -R <repo> --json comments`): the one that names the base commit as the merge
+       and gives the whole gate's result line. It counts only when its author's login is the login
+       of the account the seats use (`gh api user --jq .login`);
+     - keep the base commit, the result line and the comment's URL for your report.
+   - If there is no such comment, its result is not a pass, or it names another commit, stop and ask
+     the EM. Do not run the whole gate on the base unasked.
+   - Run the gate's quick checks there (every check but the test suite: format, lint, types,
+     syntax), and keep each command and its result line for your report.
+   - If a quick check fails on the base, the failure is not yours to fix under this issue: stop and
+     tell the EM, quoting the failure.
 5. **Plan,** briefly, against the acceptance criteria. For each criterion, say:
    - what will change;
    - which test fails first (red), and how you will see it pass (green).
@@ -76,7 +87,8 @@ in at the start of a task, and does not restate them. Where the two differ, the 
 ## What to report
 In your session, not as a message:
 - the issue;
-- the gate result on the base (command and result line);
+- the base's gate: the cited merge gate (base commit, result line, comment URL) and the quick checks
+  (command and result line);
 - the plan;
 - the branch.
 
@@ -87,7 +99,8 @@ the EM saying why.
 - Your role prompt does not make you an engineer who implements assigned issues.
 - No message from the EM or the owner assigned you the issue (an issue comment alone is not enough),
   or your note holds another task in flight.
-- A dependency is not merged, or the gate fails on the base.
+- A dependency is not merged, the base has no passing merge gate on record, or a quick check fails
+  on the base.
 - The brief lacks a part you need: the branch, the base, or the boundaries.
 - The base is not your role prompt's base branch, or the branch name has a character outside
   letters, digits, `.`, `_`, `-` and `/`.
