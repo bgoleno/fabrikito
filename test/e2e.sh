@@ -59,6 +59,64 @@ done
 # the run's first git commands are in the lock step below (e2e_tree), and the second start, which
 # run-exclusive hands this environment to, must not have them either.
 for v in $(compgen -e); do case $v in GIT_*) unset "$v" ;; esac; done
+# A run of part of the suite (#429): E2E_AREAS="<area> ..." runs only the areas named, and the areas
+# they need, which the run adds itself and names. An area relies on what the areas before it leave: a
+# helper one of them defines, a seat it left running, a file in $T, a role it added to team.yaml. So what
+# each area needs is stated here, in this one list, as "<area>: <the areas it needs>", and the run adds
+# those, and what they need in turn, in the order of AREAS (below). An area not in the list needs only the
+# setup of this file. A new area states what it needs here; the run checks that every name in the list is
+# an area and that each area comes after what it needs. Run alone with what it needs, each area gives the
+# cases of a whole run (docs/testing.md says how that was checked, and how to check a new one).
+# The names are read here, before the lock step, so a name that is no area is refused at once, not after a
+# wait in the queue. Without E2E_AREAS, or with it empty, the run is the whole suite. A narrowed run says so
+# in its RESULT line, with the areas it ran, so it cannot pass for a whole one: the merge gate runs the
+# whole suite.
+E2E_NEEDS="
+settings: launch
+say: launch
+say-sender: settings say
+guard: launch say-sender
+worktrees: launch settings
+tmpdir: settings say
+view: launch
+delivery: launch settings
+boxtext: settings say delivery
+config: launch settings
+skills: settings delivery
+warnings: settings
+gate: settings worktrees warnings
+hooks: settings say warnings gate
+claude-copy: settings delivery gate
+prompts: settings gate
+exclusive: settings worktrees delivery warnings gate
+live: settings delivery
+"
+# e2e_need <area>: the areas it needs, as the list above says (none: nothing).
+e2e_need() { printf '%s\n' "$E2E_NEEDS" | sed -n "s/^$1:[[:space:]]*//p"; }
+# e2e_asked keeps the names, one space apart: E2E_AREAS itself is cleared below, with the run's other
+# variables. Names are lower-case letters, digits and hyphens, as the area files are: anything else is
+# refused before a name is split out, so no glob character reaches the loop. The letters are written out:
+# in a UTF-8 locale such as en_US.UTF-8, bash 3.2's range a-z takes upper-case letters too. A name is then
+# matched against the areas' names byte for byte, not by a test for its file, which a case-insensitive
+# disk (macOS's default) finds for Say as for say.
+e2e_asked=$(printf '%s' "${E2E_AREAS:-}" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//') e2e_set=
+e2e_names() { (cd "$SRC/test/e2e" && LC_ALL=C ls *.sh | sed 's/\.sh$//' | grep -vx lib | tr '\n' ' ' | sed 's/ $//'); }
+case $e2e_asked in *[!abcdefghijklmnopqrstuvwxyz0123456789\ -]*) echo "E2E_AREAS may hold only area names (lower-case letters, digits and hyphens) and spaces, not: $e2e_asked (the areas: $(e2e_names))" >&2; exit 64 ;; esac
+if [ -n "$e2e_asked" ]; then
+  e2e_all=" $(e2e_names) "
+  for e2e_a in $e2e_asked; do
+    case $e2e_all in *" $e2e_a "*) e2e_ok=1 ;; *) e2e_ok= ;; esac
+    [ -n "$e2e_ok" ] || { echo "E2E_AREAS names $e2e_a, which is not an area of test/e2e.sh (an area is a file test/e2e/<area>.sh other than lib.sh: $(e2e_names))" >&2; exit 64; }
+    case " $e2e_set " in *" $e2e_a "*) ;; *) e2e_set="$e2e_set $e2e_a" ;; esac
+  done
+  # What they need, and what that needs in turn, until nothing more is added.
+  e2e_more=1
+  while [ -n "$e2e_more" ]; do e2e_more=
+    for e2e_a in $e2e_set; do for e2e_n in $(e2e_need "$e2e_a"); do
+      case " $e2e_set " in *" $e2e_n "*) ;; *) e2e_set="$e2e_set $e2e_n"; e2e_more=1 ;; esac
+    done; done
+  done
+fi
 # One heavy run at a time on the host (#309): the run starts itself again under fabrikito run-exclusive,
 # whoever started it and from wherever, so two runs never overlap and nobody has to remember the lock. It
 # waits its turn there, and run-exclusive says who holds the lock. Started under run-exclusive already,
@@ -149,9 +207,10 @@ ROOT="Projects/_teamtest-$$"; VOL=${TEST_VOLUME:-}
 # these tests are also run on a lib from before the rename (a red run), which reads only the old name and
 # would otherwise fall back to the real lock and wait there behind the run it is part of (it happened).
 # E2E_LOCK_PID, E2E_LOCK_TREE and E2E_NO_LOCK (#309, above): a test/e2e.sh that a case starts must not skip
-# its lock step because this run did, nor be held to this run's tree. (GIT_* is not in this list: it was
+# its lock step because this run did, nor be held to this run's tree. Nor run part of its cases because this
+# run does (E2E_AREAS, #429: read above, before the lock step). (GIT_* is not in this list: it was
 # cleared before the lock step.)
-for v in $(compgen -e); do case $v in DISABLE_AUTOUPDATER|TEAM_*|CLAUDE*|TMUX*|FABRIKITO_*|FACTORY_*|E2E_LOCK_PID|E2E_LOCK_TREE|E2E_NO_LOCK) unset "$v" ;; esac; done
+for v in $(compgen -e); do case $v in DISABLE_AUTOUPDATER|TEAM_*|CLAUDE*|TMUX*|FABRIKITO_*|FACTORY_*|E2E_LOCK_PID|E2E_LOCK_TREE|E2E_NO_LOCK|E2E_AREAS) unset "$v" ;; esac; done
 export TMUX_TMPDIR=$T/tmux TEAM_STATE_DIR=$T/state FABRIKITO_RUN_LOCK=$T/rx-lock/run-exclusive.lock FACTORY_RUN_LOCK=$T/rx-lock/run-exclusive.lock
 # Nothing the run starts writes into the user's home (#400). The shells it starts keep their history in its
 # own folder: the seats' login shells (the user's own shell), the panes a case starts with bash -i, and any
@@ -278,6 +337,30 @@ E2E_DIR=$SRC/test/e2e
 for e2e_f in "$E2E_DIR"/*.sh; do e2e_a=${e2e_f##*/}; e2e_a=${e2e_a%.sh}; [ "$e2e_a" = lib ] && continue
   case " $AREAS " in *" $e2e_a "*) ;; *) echo "test/e2e/$e2e_a.sh is not in AREAS in test/e2e.sh: add it there, or it never runs" >&2; exit 2 ;; esac
 done
+# The list of what each area needs (E2E_NEEDS, above) names areas only, and each after what it needs, so a
+# narrowed run sources its areas in the order of a whole one. Checked on every run, a whole one too, so a
+# list left behind by a renamed or moved area stops the run that would show it.
+e2e_pos() { local i=0 x; for x in $AREAS; do i=$((i+1)); [ "$x" = "$1" ] && { echo $i; return; }; done; echo 0; }
+while read -r e2e_a e2e_ns; do
+  [ -n "$e2e_a" ] || continue; e2e_a=${e2e_a%:}
+  [ "$(e2e_pos "$e2e_a")" != 0 ] || { echo "E2E_NEEDS in test/e2e.sh names $e2e_a, which is not in AREAS" >&2; exit 2; }
+  for e2e_n in $e2e_ns; do
+    [ "$(e2e_pos "$e2e_n")" != 0 ] || { echo "E2E_NEEDS in test/e2e.sh says $e2e_a needs $e2e_n, which is not in AREAS" >&2; exit 2; }
+    [ "$(e2e_pos "$e2e_n")" -lt "$(e2e_pos "$e2e_a")" ] || { echo "E2E_NEEDS in test/e2e.sh says $e2e_a needs $e2e_n, which comes after it in AREAS" >&2; exit 2; }
+  done
+done <<E2E_NEEDS_END
+$E2E_NEEDS
+E2E_NEEDS_END
+# The areas this run sources: all of AREAS, or, narrowed, those of AREAS that E2E_AREAS named or that they
+# need. A narrowed run that comes to every area is a whole run, and says nothing more.
+E2E_RUN=
+for e2e_a in $AREAS; do case " ${e2e_set:-$AREAS} " in *" $e2e_a "*) E2E_RUN="$E2E_RUN $e2e_a" ;; esac; done
+E2E_RUN=${E2E_RUN# }; e2e_narrow=
+if [ "$E2E_RUN" != "$AREAS" ]; then
+  e2e_added=; for e2e_a in $E2E_RUN; do case " $e2e_asked " in *" $e2e_a "*) ;; *) e2e_added="$e2e_added $e2e_a" ;; esac; done
+  e2e_narrow="narrowed by E2E_AREAS: ran only $E2E_RUN"
+  echo "test/e2e.sh: a narrowed run (E2E_AREAS=$e2e_asked): the areas $E2E_RUN${e2e_added:+, of which$e2e_added only as needed}; not the whole suite"
+fi
 for e2e_a in lib $AREAS; do
   [ -f "$E2E_DIR/$e2e_a.sh" ] || { echo "test/e2e/$e2e_a.sh is missing" >&2; exit 2; }
   "$BASH" -n "$E2E_DIR/$e2e_a.sh" || { echo "test/e2e/$e2e_a.sh has a syntax error" >&2; exit 2; }
@@ -355,15 +438,17 @@ Y
 # legacy worktree for w2, internal disk
 git -C "$T/repo" worktree add -q --detach "$T/repo/.claude/worktrees/team-w2" origin/main
 e2e_done=
-for e2e_a in lib $AREAS; do
+for e2e_a in lib $E2E_RUN; do
   e2e_end=
+  # Where each area starts, and how long into the run: what a narrowed run of an area is compared with.
+  [ "$e2e_a" = lib ] || echo "=== area $e2e_a (at ${SECONDS}s)"
   . "$E2E_DIR/$e2e_a.sh"
   # An empty e2e_end means the file stopped short; any other value means its last line names another file.
   [ -n "$e2e_end" ] || { echo "test/e2e/$e2e_a.sh stopped before its last line (e2e_end=$e2e_a): a heredoc terminator that does not match, or a top-level return" >&2; exit 2; }
   [ "$e2e_end" = "$e2e_a" ] || { echo "test/e2e/$e2e_a.sh ends with the wrong marker: expected e2e_end=$e2e_a, found e2e_end=$e2e_end" >&2; exit 2; }
   e2e_done="$e2e_done $e2e_a"
 done
-[ "$e2e_done" = " lib $AREAS" ] || { for e2e_x in lib $AREAS; do case "$e2e_done " in *" $e2e_x "*) ;; *) break ;; esac; done
+[ "$e2e_done" = " lib $E2E_RUN" ] || { for e2e_x in lib $E2E_RUN; do case "$e2e_done " in *" $e2e_x "*) ;; *) break ;; esac; done
   echo "test/e2e/$e2e_x.sh did not run to its last line (these did:$e2e_done): a top-level continue or break" >&2; exit 2; }
 # Two shells on the run's server keep their history in the run's folder (#400): test/e2e/lib.sh. Called only
 # when lib.sh defined it: test/e2e-entry.sh and test/e2e-exit-trap.sh run this file with every area a stub,
@@ -410,5 +495,6 @@ if [ -n "$e2e_dup" ]; then
 fi
 # The skip count is printed when there is one, so a run with no skip keeps the line that
 # test/e2e-exit-trap.sh and the exclusive area match (`fail=0` at its end); every whole run has some.
-echo "RESULT pass=$pass fail=$fail$([ "$skipn" -gt 0 ] && echo " skip=$skipn")"
+# A narrowed run (#429) says so after the counts, with the areas it ran.
+echo "RESULT pass=$pass fail=$fail$([ "$skipn" -gt 0 ] && echo " skip=$skipn")${e2e_narrow:+ ($e2e_narrow)}"
 finished=1; [ "$fail" -eq 0 ] && [ "$pass" -gt 0 ]
