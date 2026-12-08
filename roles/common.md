@@ -112,12 +112,7 @@ the command to get past it; tell the EM (the EM asks the owner). These rules are
   Then your current task, its branch, its state, your next step and what you are waiting for. Rewrite it
   whenever the task changes state (taken, PR opened, review answered, blocked, done), and keep it short.
   Write it with the Write or Edit tool, not Bash (which may prompt). Work on one task at a time.
-- Before new work, do not run the whole verification gate on the base yourself: it ran when the base
-  was merged. Cite that run (the base commit, its result line and a link to it; `fabrikito:start-task`
-  says where to find it), and run the gate's quick checks there (every check but the test suite:
-  format, lint, types, syntax). If the base has no passing whole gate on record, ask the EM. Report
-  the actual result of every check you run, and say which checks run only in CI and could not be run
-  locally.
+- Before new work, do not run the whole verification gate on the base yourself: it ran when the base was merged. Cite that run (the base commit, its result line and a link to it; `fabrikito:start-task` says where to find it), and run the gate's quick checks there (every check but the test suite: format, lint, types, syntax). If the base has no passing whole gate on record, ask the EM. Report the actual result of every check you run, and say which checks run only in CI and could not be run locally.
 - A subagent you start knows only its brief: it inherits none of this file. Put into the brief the rules
   that apply to its work: the hard rules, what is out of bounds (folders, tools, a shared browser or
   instance you were told to avoid), and where its temp files go (`$TMPDIR`, with a `mktemp` template).
