@@ -312,6 +312,8 @@ nothing outside its scratch clone. Use it to see what a real run would do.
     CI: #<a> <check> <run URL> (<its result>); ...
     Base citation for new work: <base> <merge commit>, <pass>/<fail>/<skip>
     ```
+    Write the citation line's merge commit in full (40 characters, as `git rev-parse` gives it): a
+    seat matches its base against it by prefix.
     - **The first line** starts with the exact words `em merge gate`, whatever your role id: they
       are how the comment is found. It names every PR the train merged, in order, the base branch
       and `B0`. A PR the train did not merge is not in the comment; the report names it.
@@ -334,8 +336,11 @@ In your session, and to the owner as your role prompt says (a dry run only in yo
   results, `T`, and one of `merged <merge commit>`, `would merge` or `stopped: <reason>`.
 - The whole run's result line, and the tree it ran on (the top of the stack), or why it did not run.
 - The URLs of the step 10 comments.
-- If the train stopped, the PRs it did not reach: they need another typed command. A suggested
+- If the train stopped, the PRs it did not merge, whether it never reached them or gated them and
+  then stopped (a later PR or the whole run failed): they need another typed command. A suggested
   prompt the owner accepts and sends counts as typed input.
+- If it stopped after a lower merge of the stack, that the base's tip now has no whole run of its
+  own (the step 10 comment cites `none`); the next train's whole run covers it.
 - After a real run: what merged, at which head, the gated tree, the issues it closed (or did not),
   and whether the owner's checkout was fast-forwarded.
 
