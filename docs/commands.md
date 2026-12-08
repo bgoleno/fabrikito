@@ -20,22 +20,31 @@ on macOS and Linux)`.
 Ubuntu 24.04 LTS is the only Linux that is tested. Install its packages: <!-- "tested": the CI job (F #381) runs its cases on main since #395; E (#380) is still to land -->
 
 ```
-sudo apt install tmux git ruby
+sudo apt install tmux git ruby procps
 sudo apt install build-essential      # only to run test/e2e.sh
 ```
 
-and `gh` and Claude Code as their own instructions say. The versions tested are those of the 24.04
-archive: git 2.43.0, tmux 3.4, bash 5.2.21, ruby 3.2.3. Ubuntu 22.04 is not supported (its git, 2.34.1,
-is older than 2.36), nor is any other distribution or WSL 2.
+and `gh` and Claude Code as their own instructions say. `procps` gives `ps`: a standard install has it,
+a minimal or container image may not. `perl`, which `say` uses for its lock, comes with every Ubuntu
+install (`perl-base` is an essential package). Ubuntu 22.04 is not supported (its git, 2.34.1, is older
+than 2.36), nor is any other distribution or WSL 2.
+
+The Linux CI job runs the end-to-end test on GitHub's `ubuntu-24.04` runner, whose git is newer than
+the archive's. With the 24.04 archive's own versions (git 2.43.0, tmux 3.4, bash 5.2.21, ruby 3.2.3)
+the test fails one case, the bidi scan of a checkout owned by another user: its test helper gives git
+`safe.directory` a path through a link, which git 2.43.0 does not resolve. The fault is in the test,
+not in `fabrikito`. <!-- seen in an Ubuntu 24.04 container at E's head (#382); the test fix has no issue yet -->
 <!-- the tested versions: needs E #380 (host block); the CI job (F #381) prints them -->
 
 What differs from macOS:
 
 - **No view.** There is no iTerm on Linux, so there is no view of all seats: `up` starts the seats,
-  prints one line saying there is no view and how to attach, and exits 0; `view` exits 1 and prints the
-  `attach` command for each running seat. `view --print` prints the layout on both platforms, and
-  `display.iterm` is ignored on Linux, so one team file works on either. Use `./fabrikito attach <role>`,
-  or arrange the seats in your own terminal. `titles` works as on macOS.
+  prints its `Attach with:` line as on macOS, then (unless `--no-view` or `display.iterm: false`) one
+  line saying there is no view on Linux and how to attach, and exits 0. `view` exits 1: with no seat
+  running it says so and names `up`; otherwise it prints the `attach` command for each running seat.
+  `view --print` prints iTerm's AppleScript for the layout on both platforms and opens nothing, and
+  `display.iterm` is otherwise ignored on Linux, so one team file works on either. Use
+  `./fabrikito attach <role>`, or arrange the seats in your own terminal. `titles` works as on macOS.
 - **The storage volume** is any mount point in the kernel's mount table: a second disk under `/mnt`
   (on a server, mount it through `/etc/fstab`), a drive under `/media/<user>`, or `/home` or `/` on a
   host with one disk. See [Storage on Linux](team-file.md#storage-on-linux).
