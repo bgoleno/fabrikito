@@ -257,22 +257,30 @@ tmux_socket() {
 default_tmux_socket() { real_path "/tmp/tmux-$(id -u)/default"; }
 
 # Path $1 with every link in it resolved, as far as it exists (the socket or its folder may not exist
-# yet); the rest is appended as written. A relative path is taken from the current folder, as tmux does.
+# yet); the rest is appended. A relative path is taken from the current folder, as tmux does.
 # A link whose target is not there is followed too (#418): a link to where the default server's socket
-# will be is a link to that socket, which tmux reaches once the server starts. 40 links at most, as the
-# kernel allows: past that (a loop), a link is taken as a name, as before, and tmux fails on it anyway.
+# will be is a link to that socket, which tmux reaches once the server starts. 40 links at most, as Linux
+# allows: past that (a loop), a link is taken as a name, as before, and tmux fails on it anyway. In the
+# part that is not there, . is dropped and name/.. cancelled, as the kernel will once the folders are made
+# (a name that is not there is no link), and a .. with no name before it goes up from the real folder. Bytes
+# throughout (.b), so non-ASCII names join in any locale: in the C locale the join raised and printed nothing.
 real_path() {
-  ruby -e 'p = ARGV[0]; rest = []; links = 0
+  ruby -e 'p = ARGV[0].b; rest = []; links = 0
     until File.exist?(p) || p == File.dirname(p)
       if links < 40 && File.symlink?(p)
         links += 1
-        t = File.readlink(p)
+        t = File.readlink(p).b
         p = File.join(t.start_with?("/") ? t : File.join(File.dirname(p), t), *rest); rest = []
         next
       end
       rest.unshift(File.basename(p)); p = File.dirname(p)
     end
-    puts File.join(File.realpath(p), *rest)' -- "$1"
+    base = File.realpath(p).b; parts = []
+    rest.each do |x|
+      next if x == "."
+      if x != ".." then parts << x elsif parts.empty? then base = File.dirname(base) else parts.pop end
+    end
+    puts File.join(base, *parts)' -- "$1"
 }
 
 # A team file outside teams/ next to this script is taken for a throwaway one (a test), which must
