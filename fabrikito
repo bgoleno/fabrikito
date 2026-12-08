@@ -267,8 +267,10 @@ leftover_sessions() {
 leftover_values() {
   local env line st="" gh="" mine
   LO_ROLE="" LO_FILE=""
-  # -u: see foreign_session (a value with a non-ASCII character comes back whole).
-  env=$(tmux -u show-environment -t "=$1" 2>/dev/null) || return 1
+  # -u: see foreign_session (a value with a non-ASCII character comes back whole). =<name>: with the colon,
+  # as for the kill in cmd_down: tmux reads a dot in a target as a pane separator, so a session named
+  # a.b is missed as =a.b (#461 has the other targets).
+  env=$(tmux -u show-environment -t "=$1:" 2>/dev/null) || return 1
   while IFS= read -r line; do
     case $line in
       TEAM_STATE_REAL=*) st=${line#*=} ;;
@@ -2419,7 +2421,7 @@ cmd_down() {
     [ -n "$lo_s" ] || continue
     if [ $yes -eq 1 ]; then
       if leftover_values "$lo_s" && [ "$LO_ROLE" = "$lo_r" ]; then
-        tmux kill-session -t "=$lo_s"
+        tmux kill-session -t "=$lo_s:"
         echo "killed $(log_field "$lo_s") (role $(log_field "$lo_r"), a seat this team file no longer names)"
       else
         echo "left $(log_field "$lo_s") alone: its values changed after down read them, so it is no longer known to be this team's"
