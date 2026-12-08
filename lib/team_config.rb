@@ -23,6 +23,7 @@
 # default would put worktrees on the wrong disk.
 require 'yaml'
 require 'json'
+require 'pathname'
 require_relative 'platform'
 
 def die(msg)
@@ -1443,9 +1444,14 @@ class TeamConfig
     gd = text.valid_encoding? ? text[/\Agitdir: *([^\r\n]+)/, 1] : nil
     return [nil, "its .git file (#{log_field(g)}) names no git folder"] if gd.nil?
 
-    # absolute_path, not expand_path: git reads a leading ~ in either file as a folder named ~, never
-    # the home folder (#434).
-    gd = File.absolute_path(gd, d)
+    # Joined as text (#joined), never through File.expand_path or File.absolute_path (#434): those read a
+    # leading ~ as the home folder, where git reads a folder named ~, and on macOS they leave some invisible
+    # characters (U+200C-U+200F, U+202A-U+202E, U+FEFF) out of the path they return, so a git folder with
+    # one in its path was missed and this folder taken as the checkout. A git folder that is not there
+    # names no checkout: check says so rather than guess.
+    gd = joined(d, gd)
+    return [nil, "its .git file (#{log_field(g)}) names a git folder that is not there (#{log_field(gd)})"] unless File.directory?(gd)
+
     cf = File.join(gd, 'commondir')
     return [d, nil] unless File.file?(cf)
 
@@ -1454,12 +1460,18 @@ class TeamConfig
     text = File.read(cf, mode: 'rb').force_encoding(Encoding::UTF_8)
     return [nil, "its git folder's commondir file (#{log_field(cf)}) is not valid UTF-8"] unless text.valid_encoding?
 
-    common = File.absolute_path(text.strip, gd)
+    common = joined(gd, text.strip)
     return [File.dirname(common), nil] if File.basename(common) == '.git'
 
     [nil, "a worktree of a repository with no main checkout (#{log_field(common)})"]
   rescue SystemCallError, ArgumentError => e
     [nil, "its .git file (#{log_field(g)}) cannot be read: #{log_field(e.message)}"]
+  end
+
+  # A path in a .git or commondir file, taken as git takes it: absolute, or relative to dir, with . and ..
+  # resolved as text and every character kept; a leading ~ is a folder named ~.
+  def joined(dir, path)
+    (Pathname.new(dir) + path).cleanpath.to_s
   end
 
   def prompts_common_path
