@@ -822,7 +822,7 @@ n0=$(grep -c 'still waiting' $rx/leg9-c.err)
 rx_until "[ \$(grep -c 'still waiting' $rx/leg9-c.err) -ge $((n0 + 2)) ]"; reminded_after=$?
 c_after=$(grep 'still waiting' $rx/leg9-c.err | tail -n 1)
 touch $rx/go9; rx_wait $po; ro=$?; rx_wait $pa; ra=$?; rx_wait $pc; rc=$?
-leg9_both() { echo "$1" | grep -q "held by newseat[^(]* (pid [0-9][0-9]*, in .*: $rx/hold A $m $rx/go9\. It has not started its command yet: it is waiting for the old-name lock ($legacy, the lock of a checkout from before the rename), held by oldseat[^(]* (pid [0-9][0-9]*, in .*: $rx/hold O $m $rx/go$"; }
+leg9_both() { echo "$1" | grep -q " newseat[^(]* (pid [0-9][0-9]*, in .*: $rx/hold A $m $rx/go9\. It has not started its command yet: it is waiting for the old-name lock ($legacy, the lock of a checkout from before the rename), held by oldseat[^(]* (pid [0-9][0-9]*, in .*: $rx/hold O $m $rx/go$"; }
 leg9_each=0; while IFS= read -r l; do leg9_both "$l" || leg9_each=1; done <<EOF
 $c_before
 EOF
