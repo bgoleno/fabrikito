@@ -65,6 +65,25 @@ else
   skip "up refuses a private TMUX_TMPDIR whose socket is a link to the default socket's path, with no default server yet" "this file system made no link"
   skip "up refuses TMUX naming a link to the default socket's path, with no default server yet" "this file system made no link"
 fi
+# The same path spelt with . and name/.. in its missing part (sec and tl on #462): once the folders are
+# made, the kernel resolves those names and tmux reaches the default socket, so up must too. And in the C
+# locale, a link whose target and the part below it hold non-ASCII text: real_path must still resolve it,
+# where joining the two raised and printed nothing (an empty path is not the default one).
+lt_e=$(printf '\303\251'); lt_u=$(printf '\303\274')
+if [ -e /tmp/tmux-$lt_fu ]; then
+  skip "up refuses a private TMUX_TMPDIR whose socket links to the default socket's path spelt with . and name/.., with no default server yet" "/tmp/tmux-$lt_fu is there"
+  skip "up in the C locale refuses TMUX naming a path through a link, both with non-ASCII names, that leads to the default socket's path" "/tmp/tmux-$lt_fu is there"
+elif mkdir -p -m 700 $T/lnk6/tmux-$lt_fu && ln -s /tmp/tmux-$lt_fu/./x/../default $T/lnk6/tmux-$lt_fu/default && ln -s "/tmp/tmux-$lt_fu/$lt_e/.." $T/lnk7; then
+  lt "PATH=$T/notmux:$T/fakeid:$PATH" TMUX_TMPDIR=$T/lnk6 $S -c $T/lt.yaml up --no-view
+  [ "${lt_dang:-0}" = 1 ] && refused_default && echo "$out" | grep -qF "tmux-$lt_fu/default" \
+    && ok "up refuses a private TMUX_TMPDIR whose socket links to the default socket's path spelt with . and name/.., with no default server yet" || { bad "up with a link to the default socket's path through . and name/.. (dangling=${lt_dang:-0} rc=$rc, calls=$calls)"; echo "$out"; }
+  lt "PATH=$T/notmux:$T/fakeid:$PATH" LC_ALL=C TMUX_TMPDIR=$T/tmux "TMUX=$T/lnk7/$lt_u/../default,1,0" $S -c $T/lt.yaml up --no-view
+  [ "${lt_dang:-0}" = 1 ] && refused_default && echo "$out" | grep -qF "tmux-$lt_fu/default" \
+    && ok "up in the C locale refuses TMUX naming a path through a link, both with non-ASCII names, that leads to the default socket's path" || { bad "up in the C locale with a non-ASCII link and path (dangling=${lt_dang:-0} rc=$rc, calls=$calls)"; echo "$out"; }
+else
+  skip "up refuses a private TMUX_TMPDIR whose socket links to the default socket's path spelt with . and name/.., with no default server yet" "this file system made no link"
+  skip "up in the C locale refuses TMUX naming a path through a link, both with non-ASCII names, that leads to the default socket's path" "this file system made no link"
+fi
 lt TMUX_TMPDIR=$T/tmux $S -c $T/lt.yaml up --no-view
 [ "$calls" -gt 0 ] && ! echo "$out" | grep -qF "default tmux server" && ok "up goes ahead on a private TMUX_TMPDIR" || { bad "up on a private server was refused (rc=$rc, calls=$calls)"; echo "$out"; }
 lt CDPATH=/ TMUX_TMPDIR=tmp sh -c 'cd / && exec "$@"' sh $S -c $T/lt.yaml up --no-view
