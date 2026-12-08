@@ -309,5 +309,5 @@ that is only a comment of the file; a heredoc's lines are read, unless the hered
 case that proves a helper matches the raw form) ends with a marker a reviewer sees in the diff,
 `# portable-ok: <why>` (`// portable-ok:` in a `.js` or `.c` file); the marker counts only at the end of
 the line. It prints `file:line: form: text` for each line it finds and exits 1, or exits 0 when there is
-none. A form it does not know still fails the
-Linux CI job, which runs the whole gate on Linux.
+none. A form it does not know still fails the Linux CI job, which runs the whole gate on Linux
+([On Linux](#on-linux)).

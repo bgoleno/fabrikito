@@ -84,7 +84,7 @@ over every bash file, `ruby -c` over `lib/*.rb` (one call per file), `test/lint-
 platform's own form outside `lib/platform.sh` and `lib/platform.rb`, [The portability
 lint](testing.md#the-portability-lint)), and the end-to-end test, which `E2E_AREAS` narrows to some
 areas ([A run of some areas](testing.md#a-run-of-some-areas)). The Linux CI job
-(`.github/workflows/linux.yml`) runs all four on every pull request.
+(`.github/workflows/linux.yml`) runs all four on every pull request ([On Linux](testing.md#on-linux)).
 
 ## One heavy run at a time
 
