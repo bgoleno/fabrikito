@@ -1,17 +1,19 @@
 # The whole gate on Linux (docs/design-linux.md, section 7; #381).
 #
-# Not a required check. Making it required is a branch-protection setting, the owner's to change
-# once the job is green.
+# Not a required check yet. Making it required is a branch-protection setting, the owner's to change
+# now that the job is green (#380). The team's merge procedure stops on any failed check at a PR's
+# head all the same.
 #
-# The token can only read the repository's contents, and the job uses no secret. No step expands
-# text from the event (a title, a branch name) into a command. It never runs on pull_request_target.
+# Safe for a fork's PR: the event is pull_request (never pull_request_target), the token can only
+# read the repository's contents, and the job uses no secret. No step expands text from the event
+# (a title, a branch name) into a command.
 name: linux
 
-# Started by hand only, until issue E (#380) adds pull_request and push to main back. Until B to E
-# land the run is red, and the team's merge procedure stops on any failed check at a PR's head, so
-# on every PR it would block all merges (the owner's decision on #381). To run it on a branch's copy
-# of this file: gh workflow run linux.yml --ref <branch>.
+# On every PR and every push to main (#380). By hand as well: gh workflow run linux.yml --ref <branch>.
 on:
+  pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
