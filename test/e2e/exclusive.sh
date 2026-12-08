@@ -597,6 +597,18 @@ else
   skip "run-exclusive: a lock folder with the owner's own inherited ACL entry is accepted, and the run starts" "macOS only: Linux prints no inherited entry"
   skip "run-exclusive: a lock file whose ACL lets others remove it is refused, naming the file, the entry and the fix, and the fix pasted lets the next run start" "macOS only: on Linux a file's ACL does not let others remove it"
 fi
+# A lock file another user owns is refused: its owner can always change its ACL, and so give itself the
+# right to remove it. Making such a file needs root, and a volume mounted noowners shows every file as the
+# user's own, so a stand-in File.lstat (loaded as guard.rb is) reports another uid for that one file; the
+# same file, seen as the user's own, then runs.
+printf 'class << File\n  alias_method :rx_real_lstat, :lstat\n  def lstat(p) st = rx_real_lstat(p); st.define_singleton_method(:uid) { Process.uid + 1 } if File.expand_path(p.to_s) == File.expand_path(ENV["RX_OTHER_OWNER"].to_s); st end\nend\n' > $rx/other-owner.rb
+mkdir -m 700 $lo/own && : > $lo/own/lock && chmod 600 $lo/own/lock
+lo_ro=$RUBYOPT; export RX_OTHER_OWNER=$lo/own/lock RUBYOPT="$RUBYOPT -r$rx/other-owner.rb"
+rx_lo own $lo/own/lock; lo_rc_own=$rc; lo_runs_own=$runs; lo_out_own=$out
+export RUBYOPT=$lo_ro; unset RX_OTHER_OWNER
+rx_lo own $lo/own/lock
+[ $lo_rc_own = 1 ] && [ "$lo_runs_own" = 0 ] && echo "$lo_out_own" | grep -qF "$lo/own/lock is owned by another user, and the lock is never taken through it" && [ $rc = 0 ] && [ "$runs" = 1 ] \
+  && ok "run-exclusive: a lock file another user owns is refused, naming the file, and no run starts" || { bad "run-exclusive: a lock file another user owns (rc1=$lo_rc_own runs1=$lo_runs_own rc=$rc runs=$runs)"; echo "$lo_out_own" | tail -2; echo "$out" | tail -2; }
 
 # The folder the lock folder is in (#405): whoever can add or remove a folder there can move the lock folder
 # aside and put another in its place. Refused when its group or others can write it without the sticky bit
