@@ -36,6 +36,13 @@ Options:
 - `view --print` prints the AppleScript that would build the view, for every role in the team file,
   running or not, and opens nothing.
 - `down` without `--yes` lists the seats it would kill and kills nothing.
+- `down` stops the seats the team file names now. A seat started from an older version of the file
+  (a role since removed or renamed, or a prefix or session name since changed) has a session name the
+  file no longer gives. `down` and `status` find such a seat by the values `up` stores in each session:
+  this team's state folder, its `repo.github` and a role, all three. `status` names it on a `LEFTOVER`
+  line with the team file that started it, `down` lists it, and `down --yes` stops it. `down --yes`
+  with roles named stops those seats only. A session that matches in part, or is another team's, is
+  left alone and not named. Better still, run `down` before such an edit and `up` after it.
 - `up` starts no seat in an existing worktree where a process is already at work: a seat of the same
   team on another tmux server looks down from here, and a second session would start in its worktree.
   It asks `lsof` once, with a time limit, for the roles it would start (not for a seat that is up, nor

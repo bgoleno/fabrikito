@@ -48,6 +48,10 @@ the reference for each key, and the file to copy.
   session over (a session started before these were stored has neither, and is taken for the seat
   until it next starts). One team file run with another state folder (`TEAM_STATE_DIR` on `up` and
   not on `down`) is stopped the same way.
+- **Removing or renaming a role, or changing `sessions.prefix` or a role's `session`,** changes the
+  session names the file gives, while the seats started from the old file keep running under their old
+  names. Run `down` before the edit and `up` after it. If the file was edited first, `status` names each
+  such seat on a `LEFTOVER` line and `down --yes` stops it ([Commands](commands.md#the-commands)).
 - `permissions` (`deny`, `ask`, `allow`), at the top level and per role: see
   [Safety](safety.md).
 - `other_teams`: other teams' state folders that aren't beside this team's own, each with the
