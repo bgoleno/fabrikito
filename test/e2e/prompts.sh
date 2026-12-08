@@ -179,4 +179,27 @@ for r in out near w; do
 done
 [ -z "$mc_bad" ] && ok "a project seat outside repo.path (one with a name that starts the same included) and a worktree seat keep the old main-checkout line and rule 6" \
   || bad "other seats' main-checkout line or rule 6 changed:$mc_bad"
+echo "--- before a task, a seat cites the base's merge gate instead of a whole run of its own (#419)"
+# The owner's decision: the base was gated by the merge that made it, so a seat starting a task cites
+# that run and runs the quick checks, instead of queueing a whole e2e on the host's lock. The shared
+# prompt says so for every seat, and start-task says where the base's result is.
+bg_bad=
+for r in $(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml ids); do
+  flat=$(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml render "$r" 2>&1 | tr '\n' ' ' | tr -s ' ')
+  case "$flat" in *'Before new work, do not run the whole verification gate on the base yourself'*) ;; *) bg_bad="$bg_bad $r(rule)";; esac
+  case "$flat" in *'`fabrikito:start-task` says where to find it'*) ;; *) bg_bad="$bg_bad $r(where)";; esac
+  case "$flat" in *'If the base has no passing whole gate on record, ask the EM.'*) ;; *) bg_bad="$bg_bad $r(none)";; esac
+  case "$flat" in *'not a subset, before new work'*) bg_bad="$bg_bad $r(old)";; esac
+done
+[ -z "$bg_bad" ] && ok "every example seat's prompt says to cite the base's merge gate and run the quick checks before new work, not a whole run" \
+  || bad "the shared prompt's pre-task gate line:$bg_bad"
+st=$(tr '\n' ' ' < $SRC/plugin/skills/start-task/SKILL.md | tr -s ' ')
+bg_bad=
+case "$st" in *'Do not run the whole gate on the base: it ran when the base was merged'*) ;; *) bg_bad="$bg_bad rule";; esac
+case "$st" in *'gh api "repos/<repo>/commits/<base SHA>/pulls"'*) ;; *) bg_bad="$bg_bad pr";; esac
+case "$st" in *"the EM's merge gate comment"*) ;; *) bg_bad="$bg_bad comment";; esac
+case "$st" in *'Run the gate'"'"'s quick checks there'*) ;; *) bg_bad="$bg_bad quick";; esac
+case "$st" in *"Run the project's whole gate (every check the repository defines) there."*) bg_bad="$bg_bad old";; esac
+[ -z "$bg_bad" ] && ok "start-task cites the EM's merge gate comment on the pull request that made the base, found from the base commit, and runs the quick checks" \
+  || bad "start-task's base check:$bg_bad"
 e2e_end=prompts # the last line: test/e2e.sh checks that the file ran to here
