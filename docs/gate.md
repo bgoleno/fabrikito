@@ -23,9 +23,9 @@ Roles without the switch never run it. The example gives it to the engineers and
   deny or ask rule, no auto-mode classifier. A seat that changes those files decides whether its gate
   passes and what runs at its next stop, so for a seat that is not in bypass mode, permission to edit
   its tree becomes commands that run unprompted at the stop. The real check is on the pull request:
-  the review, where a check removed or narrowed is blocking unless an issue asks for it, and the whole
-  gate the engineering manager runs on exactly what lands before every merge it makes through
-  `fabrikito:merge-train`. The author runs the whole
+  the review, where a check removed or narrowed is blocking unless an issue asks for it, and the gate
+  the engineering manager runs on exactly what lands, before the merges it makes through
+  `fabrikito:merge-train` ([Before a merge](#before-a-merge)). The author runs the whole
   gate at each head and reviewers cite that run ([A pull request in review](workflow.md#a-pull-request-in-review)).
 - A seat also stops on purpose: to wait for an answer or a review, or with a test red before the fix.
   After `repo.gate_max_blocks` (default 3) failed gates in a row in one turn, the next stop in that turn
@@ -63,6 +63,29 @@ Roles without the switch never run it. The example gives it to the engineers and
   that takes the lock itself, as this repository's `test/e2e.sh` does
   ([#309](../../../issues/309)): while another heavy run holds the lock, such a gate waits inside its
   time limit.
+
+## Before a merge
+
+The engineering manager merges through `fabrikito:merge-train`, which gates the pull requests it is
+given as one stack, each merged onto the ones before it in a scratch clone. Each gets the gate's quick
+checks there (every check but the test suite). The test suite runs once, on the top of the stack, before
+any of them merges: one whole run per stacked batch, the owner's pace ruling
+([#453](../../../issues/453)). A lower merge of the stack has no whole run of its own.
+
+After the train, the engineering manager posts one merge gate comment on each pull request it merged.
+Its first line starts with `em merge gate`. It has a line for each merge (head, tree, merge commit, and
+`whole run:` with the result on the top merge, `none` on every lower one) and ends with a line of its
+own:
+
+```
+Base citation for new work: main <merge commit>, <pass>/<fail>/<skip>
+```
+
+That line names the merge the whole run belongs to, the top of the stack, or reads
+`Base citation for new work: none` when the train stopped before its top merged. A seat starting
+new work on that commit cites it instead of running the whole gate on the base (`fabrikito:start-task`).
+A seat whose base is any other commit, a lower merge of a stack included, asks the engineering manager.
+The skill's step 10 gives the exact lines.
 
 ## One heavy run at a time
 
