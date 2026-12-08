@@ -153,12 +153,12 @@ out=$(PATH=$T/nostat2:$PATH TEAM_ROLE=em $S -c $T/tx.yaml say n1 "NOSTAT text" 2
 if [ "$FAB_OS" = linux ]; then
   mkdir -p $T/noshasum; printf '#!/bin/sh
 exit 127
-' > $T/noshasum/shasum; chmod +x $T/noshasum/shasum
+' > $T/noshasum/shasum; chmod +x $T/noshasum/shasum # portable-ok: a stand-in and a case for the layer's fallback when shasum is missing
   txsaynosha() { out=$(PATH=$T/noshasum:$PATH TEAM_ROLE=em $S -c $T/tx.yaml say "$1" "$2" 2>&1); rc=$?; sleep 0.5; }
   txsaynosha n1 "NOSHASUM text"; txsaynosha n1 "NOSHASUM text"
-  [ $rc -ne 0 ] && echo "$out" | grep -qF "exact text" && ok "with no shasum, a repeat of a refused text is still refused as a repeat" || { bad "the repeat refusal with no shasum (rc=$rc)"; echo "$out"; }
+  [ $rc -ne 0 ] && echo "$out" | grep -qF "exact text" && ok "with no shasum, a repeat of a refused text is still refused as a repeat" || { bad "the repeat refusal with no shasum (rc=$rc)"; echo "$out"; } # portable-ok: a stand-in and a case for the layer's fallback when shasum is missing
 else
-  skip "with no shasum, a repeat of a refused text is still refused as a repeat" "Linux only: macOS has shasum, which the layer uses there"
+  skip "with no shasum, a repeat of a refused text is still refused as a repeat" "Linux only: macOS has shasum, which the layer uses there" # portable-ok: a stand-in and a case for the layer's fallback when shasum is missing
 fi
 $S -c $T/tx.yaml down --yes >/dev/null 2>&1
 e2e_end=boxtext # the last line: test/e2e.sh checks that the file ran to here

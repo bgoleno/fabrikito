@@ -44,10 +44,10 @@ if [ "$FAB_OS" != macos ]; then
   mkdir -p $T/proj; mk "" "display: { iterm: true }"
   vl=$(TEAM_STATE_DIR=$T/state-vl TEAM_VIEW=1 $S -c $T/v.yaml up em 2>&1); rc=$?
   [ $rc -eq 0 ] && tmux has-session -t '=tv-em' 2>/dev/null && echo "$vl" | grep -qE "^no view on Linux \(the iTerm view is macOS only\): attach with .*/fabrikito attach <role>$" \
-    && [ ! -e $T/osascript.log ] && ok "${VL_CASES[0]}" || { bad "${VL_CASES[0]} (rc=$rc)"; echo "$vl" | tail -3; }
+    && [ ! -e $T/osascript.log ] && ok "${VL_CASES[0]}" || { bad "${VL_CASES[0]} (rc=$rc)"; echo "$vl" | tail -3; } # portable-ok: the stand-in osascript's log: the Linux view runs none
   vl=$(TEAM_STATE_DIR=$T/state-vl $S -c $T/v.yaml view 2>$T/vl.err); rc=$?
   [ $rc -eq 1 ] && grep -qF "no view on Linux (the iTerm view is macOS only)" $T/vl.err && [ "$(echo "$vl" | wc -l | tr -d " ")" = 1 ] && echo "$vl" | grep -qE "^  [^ ]*/fabrikito -c [^ ]*/v\.yaml attach em$" \
-    && [ ! -e $T/osascript.log ] && ok "${VL_CASES[1]}" || { bad "${VL_CASES[1]} (rc=$rc)"; echo "$vl"; cat $T/vl.err; }
+    && [ ! -e $T/osascript.log ] && ok "${VL_CASES[1]}" || { bad "${VL_CASES[1]} (rc=$rc)"; echo "$vl"; cat $T/vl.err; } # portable-ok: the stand-in osascript's log: the Linux view runs none
   vl=$(TEAM_STATE_DIR=$T/state-vl $S -c $T/v.yaml view --print); rc=$?
   [ $rc -eq 0 ] && echo "$vl" | grep -q "tell s0 to write text .*=tv-em" && ok "${VL_CASES[2]}" || { bad "${VL_CASES[2]} (rc=$rc)"; echo "$vl" | head -3; }
   TEAM_STATE_DIR=$T/state-vl $S -c $T/v.yaml down --yes >/dev/null 2>&1

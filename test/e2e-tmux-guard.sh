@@ -15,6 +15,8 @@
 set -u
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 UNDER=${1:-$SRC/test/guard/tmux}; UNDER_LE=${2:-$SRC/test/live-env.sh}
+# The platform layer (#376), for fs_mode: stat's own form differs between BSD and GNU (#380).
+. "$SRC/lib/platform.sh" || { echo "cannot load lib/platform.sh" >&2; exit 2; }
 [ $# -le 2 ] && [ -f "$UNDER" ] && [ -f "$UNDER_LE" ] || { echo "usage: test/e2e-tmux-guard.sh [guard [live-env.sh]]   ($UNDER or $UNDER_LE is not a file)" >&2; exit 64; }
 xt_tmp=${TMPDIR:-/tmp}; xt_tmp=${xt_tmp%/}
 X=$(mktemp -d "$xt_tmp/e2e-guard.XXXXXX") || { echo "cannot make a scratch folder under $xt_tmp" >&2; exit 2; }
@@ -96,7 +98,7 @@ xt_socket() { ruby -rsocket -e 'UNIXServer.new(ARGV[0])' "$1"; }
 
 echo "--- a call with no socket named: TMUX_TMPDIR, with none of tmux's fallback to /tmp"
 g -- ls; passed "TMUX_TMPDIR is the run's tmux folder: the socket in it, by -S" -S "$OWN" ls
-[ -d "${OWN%/*}" ] && [ ! -L "${OWN%/*}" ] && [ "$(stat -f %Lp "${OWN%/*}" 2>/dev/null || stat -c %a "${OWN%/*}")" = 700 ]; check "the guard made tmux-<uid> as tmux would have, mode 700" $?
+[ -d "${OWN%/*}" ] && [ ! -L "${OWN%/*}" ] && [ "$(fs_mode "${OWN%/*}")" = 700 ]; check "the guard made tmux-<uid> as tmux would have, mode 700" $?
 g -- kill-server; passed "kill-server with TMUX_TMPDIR the run's tmux folder" -S "$OWN" kill-server
 both "TMUX_TMPDIR is not set" -TMUX_TMPDIR
 both "TMUX_TMPDIR is empty" TMUX_TMPDIR=
@@ -228,8 +230,14 @@ passed "a stand-in before the guard on PATH that passes on to it: the real tmux 
 mkdir "$X/via"; ln -s "$X/g/tmux" "$X/via/tmux"
 : > "$LOG"; limited env -i PATH="$X/via:$sys" "TMUX_GUARD_ROOTS=$R" "TMUX_GUARD_REAL=$X/bin/tmux" "TMUX_TMPDIR=$R/tmux" tmux ls; rec=$(cat "$LOG"); call=ls
 passed "the guard reached through a link, with no other tmux on PATH" -S "$OWN" ls
-: > "$LOG"; limited env -i PATH="$X/via:$sys" "TMUX_GUARD_ROOTS=$R" "TMUX_TMPDIR=$R/tmux" tmux ls; rec=$(cat "$LOG"); allerr="$allerr$err"$'\n'
-refused; check "refused, no tmux but the guard on PATH and none named" $?
+# The guard alone on PATH: no system folder, as one may hold a real tmux (Ubuntu's is /usr/bin/tmux), which
+# the guard would then pass the call on to. Up to its refusal the guard runs nothing but the shell's own
+# builtins, so it needs none of them.
+: > "$LOG"; limited env -i PATH="$X/via" "TMUX_GUARD_ROOTS=$R" "TMUX_TMPDIR=$R/tmux" tmux ls; rec=$(cat "$LOG"); allerr="$allerr$err"$'\n'
+# Its reason too: with no system folder there is no id either, and a guard without this refusal would
+# refuse later, at id -u, for another reason.
+refused && case $err in *"no tmux but this guard is on PATH, and TMUX_GUARD_REAL names none"*) true ;; *) false ;; esac
+check "refused, no tmux but the guard on PATH and none named" $?
 g TMUX_TMPDIR= -- kill-server
 [ "$(cat "$X/refused.log")" = "$err" ] && [ -n "$err" ]; check "a refusal is appended to TMUX_GUARD_LOG, as printed" $?
 g TMUX_TMPDIR= "TMUX_GUARD_LOG=$X/gone/refused.log" -- kill-server; refused && [ "$(printf '%s\n' "$err" | wc -l | tr -d ' ')" = 1 ]; check "refused all the same when TMUX_GUARD_LOG cannot be written, with one line printed" $?

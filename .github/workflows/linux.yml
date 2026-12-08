@@ -1,17 +1,19 @@
 # The whole gate on Linux (docs/design-linux.md, section 7; #381).
 #
-# Not a required check. Making it required is a branch-protection setting, the owner's to change
-# once the job is green.
+# Not a required check yet. Making it required is a branch-protection setting, the owner's to change
+# now that the job is green (#380). The team's merge procedure stops on any failed check at a PR's
+# head all the same.
 #
-# The token can only read the repository's contents, and the job uses no secret. No step expands
-# text from the event (a title, a branch name) into a command. It never runs on pull_request_target.
+# Safe for a fork's PR: the event is pull_request (never pull_request_target), the token can only
+# read the repository's contents, and the job uses no secret. No step expands text from the event
+# (a title, a branch name) into a command.
 name: linux
 
-# Started by hand only, until issue E (#380) adds pull_request and push to main back. Until B to E
-# land the run is red, and the team's merge procedure stops on any failed check at a PR's head, so
-# on every PR it would block all merges (the owner's decision on #381). To run it on a branch's copy
-# of this file: gh workflow run linux.yml --ref <branch>.
+# On every PR and every push to main (#380). By hand as well: gh workflow run linux.yml --ref <branch>.
 on:
+  pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -22,7 +24,9 @@ jobs:
     # Pinned, not ubuntu-latest, so the tested Ubuntu is known and a runner image upgrade does not
     # change it unannounced.
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # The e2e alone takes 35 to 45 minutes on these runners (two runs of #380: 35, and over 45, when the
+    # limit stopped it), so the limit leaves room for a slow runner.
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -66,11 +70,16 @@ jobs:
       - name: Syntax gate (ruby -c)
         run: bash -c 'rc=0; for f in "$@"; do ruby -c "$f" || rc=1; done; exit $rc' gate lib/*.rb
 
+      - name: Portability lint
+        run: test/lint-portable.sh
+
       - name: e2e
-        # E2E_NO_LOCK=1 until issue E (#380) removes it: on Linux the host's run lock cannot be taken
-        # until C (#378) lands, and without the variable the run stops before its first case, with no
-        # RESULT line. Each job has a runner of its own, so there is no other run to wait for.
+        # On the host's run lock, as on any host (#380): the log says "running under the host's run lock".
+        # TMPDIR is outside the home folder: the e2e's other_teams cases refuse a home folder that holds the
+        # run's own state folder, and RUNNER_TEMP is under the runner's home. It runs after a failed lint too,
+        # so one run shows both; the job fails all the same.
+        if: ${{ !cancelled() }}
         run: |
-          export TMPDIR="$RUNNER_TEMP/e2e"
+          export TMPDIR=/tmp/fab-e2e-tmp
           mkdir -p "$TMPDIR"
-          env -u TMUX E2E_NO_LOCK=1 TEST_VOLUME=/mnt/fab-e2e test/e2e.sh
+          env -u TMUX TEST_VOLUME=/mnt/fab-e2e test/e2e.sh

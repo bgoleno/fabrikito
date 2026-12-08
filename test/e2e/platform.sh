@@ -11,7 +11,7 @@ pf_skip() { { skip "$1" "$2"; } >> $PF/skips; tail -1 $PF/skips; }
 pf_skips0=$skipn
 pf_f=$PF/file; printf 'hello\nworld\n' > $pf_f; ln $pf_f $PF/file2; chmod 640 $pf_f
 pf_none=$PF/not-there
-case $FAB_OS in macos | linux) ok "lib/platform.sh sets FAB_OS from uname -s ($FAB_OS)" ;; *) bad "lib/platform.sh sets FAB_OS (it is '${FAB_OS:-}')" ;; esac
+case $FAB_OS in macos | linux) ok "lib/platform.sh sets FAB_OS from uname -s ($FAB_OS)" ;; *) bad "lib/platform.sh sets FAB_OS (it is '${FAB_OS:-}')" ;; esac # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
 [ "$($PFRB os 2>&1)" = "$FAB_OS" ] && ok "lib/platform.rb names the same platform as lib/platform.sh" || bad "lib/platform.rb names another platform: $($PFRB os 2>&1)"
 
 # Each helper against the raw form it stands for. The raw forms are written out here on purpose (the
@@ -56,7 +56,7 @@ pf_quiet "clone_copy: a source that is not there prints nothing and fails" clone
 # A tool that answers with other text and exits 0 (GNU stat -f prints a file system's details): the
 # helper prints none of it. Stand-ins first on PATH, in a subshell so the area's PATH is untouched.
 mkdir -p $PF/liar
-for pf_t in stat date shasum sha256sum readlink lsof; do printf '#!/bin/sh\necho "  File: \\"%s\\" ID: 0 Namelen: 255 Type: apfs"\nexit 0\n' "$pf_t" > $PF/liar/$pf_t; chmod +x $PF/liar/$pf_t; done
+for pf_t in stat date shasum sha256sum readlink lsof; do printf '#!/bin/sh\necho "  File: \\"%s\\" ID: 0 Namelen: 255 Type: apfs"\nexit 0\n' "$pf_t" > $PF/liar/$pf_t; chmod +x $PF/liar/$pf_t; done # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
 for pf_h in fs_links fs_size fs_mode fs_dev_ino; do
   out=$(PATH=$PF/liar:$PATH; $pf_h $pf_f 2>/dev/null); rc=$?
   [ $rc -ne 0 ] && [ -z "$out" ] && ok "$pf_h: a stat that prints other text prints nothing through the helper, which fails" || bad "$pf_h passed on a stat's other text (rc=$rc): $out"
@@ -82,7 +82,7 @@ out=$(sed_inplace 's/gamma/delta/' $PF/sed.lnk 2>&1); rc=$?
 # The same with a sed that edits as GNU sed does (a new file put at the path, link or not), so the
 # helper's own refusal is what is checked on either platform.
 mkdir -p $PF/gnused; pf_sed=$(command -v sed)
-printf '#!/bin/bash\n# stand-in: sed -i<suffix> -e <script> -- <file>, GNU style\nf=$5; "%s" -e "$3" < "$f" > "$f.new" && cp "$f" "$f${1#-i}" && mv -f "$f.new" "$f"\n' "$pf_sed" > $PF/gnused/sed; chmod +x $PF/gnused/sed
+printf '#!/bin/bash\n# stand-in: sed -i<suffix> -e <script> -- <file>, GNU style\nf=$5; "%s" -e "$3" < "$f" > "$f.new" && cp "$f" "$f${1#-i}" && mv -f "$f.new" "$f"\n' "$pf_sed" > $PF/gnused/sed; chmod +x $PF/gnused/sed # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
 out=$(PATH=$PF/gnused:$PATH; sed_inplace 's/gamma/delta/' $PF/sed.lnk 2>&1); rc=$?
 [ $rc -ne 0 ] && [ -z "$out" ] && [ -L $PF/sed.lnk ] && ok "sed_inplace refuses a link with a sed that would replace it (GNU's way)" || bad "sed_inplace on a link, GNU-style sed (rc=$rc, link $([ -L $PF/sed.lnk ] && echo kept || echo replaced))"
 # A <file>.bak the caller keeps is not touched: the helper's own backup has another name.
@@ -106,7 +106,7 @@ done
 # sed_inplace when sed fails: a sed that moved the file to the backup's name and then failed (as GNU sed
 # can between its renames) must not cost the file; one that failed with the file in place leaves no backup.
 printf 'one\ntwo\n' > $PF/sedf.txt; cp $PF/sedf.txt $PF/sedf.want
-mkdir -p $PF/sedfail; printf '#!/bin/bash\n# stand-in: sed -i<suffix> -e <script> -- <file>: moves the file to the backup name, then fails\nmv "$5" "$5${1#-i}"; exit 4\n' > $PF/sedfail/sed; chmod +x $PF/sedfail/sed
+mkdir -p $PF/sedfail; printf '#!/bin/bash\n# stand-in: sed -i<suffix> -e <script> -- <file>: moves the file to the backup name, then fails\nmv "$5" "$5${1#-i}"; exit 4\n' > $PF/sedfail/sed; chmod +x $PF/sedfail/sed # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
 out=$(PATH=$PF/sedfail:$PATH; sed_inplace 's/one/uno/' $PF/sedf.txt 2>&1); rc=$?
 [ $rc -ne 0 ] && [ -z "$out" ] && cmp -s $PF/sedf.txt $PF/sedf.want && [ -z "$(ls -A $PF | grep -F sedf.txt.)" ] \
   && ok "sed_inplace: a sed that fails after moving the file to the backup's name leaves the file at its path, unchanged" || bad "sed_inplace after a failed sed (rc=$rc, out '$out'): $(ls -A $PF | grep -F sedf.txt)"
@@ -126,12 +126,12 @@ pf_b=$(ls "$PF/sedf3" | grep -F 'f.txt.fab-sed.')
 
 # run_osa: osascript with a time limit, from the layer. A stand-in osascript, so no iTerm is touched; the
 # run's own stand-in counts calls, and the run checks that nothing called it.
-mkdir -p $PF/osa; printf '#!/bin/sh\necho "osa args: $*"\nexit 3\n' > $PF/osa/osascript; chmod +x $PF/osa/osascript
+mkdir -p $PF/osa; printf '#!/bin/sh\necho "osa args: $*"\nexit 3\n' > $PF/osa/osascript; chmod +x $PF/osa/osascript # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
 out=$(PATH=$PF/osa:$PATH; run_osa -e 'x y' 2>&1); rc=$?
 if [ "$FAB_OS" = macos ]; then
-  [ $rc = 3 ] && [ "$out" = "osa args: -e x y" ] && ok "run_osa runs osascript and passes on its output and exit status (macOS)" || bad "run_osa (rc=$rc): '$out'"
+  [ $rc = 3 ] && [ "$out" = "osa args: -e x y" ] && ok "run_osa runs osascript and passes on its output and exit status (macOS)" || bad "run_osa (rc=$rc): '$out'" # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
 else
-  [ $rc -ne 0 ] && echo "$out" | grep -qF "macOS only" && ! echo "$out" | grep -qF "osa args" && ok "run_osa fails with 'macOS only' and runs no osascript (Linux)" || bad "run_osa on Linux (rc=$rc): '$out'"
+  [ $rc -ne 0 ] && echo "$out" | grep -qF "macOS only" && ! echo "$out" | grep -qF "osa args" && ok "run_osa fails with 'macOS only' and runs no osascript (Linux)" || bad "run_osa on Linux (rc=$rc): '$out'" # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
 fi
 
 # exe_of_pid: the path a process runs, then REPLACED once another file is put at that path.
@@ -156,11 +156,11 @@ if [ "$FAB_OS" = macos ]; then
   mkdir -p $PF/biglsof
   lsof -a -p $pf_pid -d txt -FDin > $PF/biglsof/rec 2>/dev/null # portable-ok: the raw form, for the stand-in
   awk 'BEGIN { for (i = 0; i < 4000; i++) printf "f%060d\n", i }' > $PF/biglsof/more
-  printf '#!/bin/sh\ncat "%s" "%s"\n' $PF/biglsof/rec $PF/biglsof/more > $PF/biglsof/lsof; chmod +x $PF/biglsof/lsof
+  printf '#!/bin/sh\ncat "%s" "%s"\n' $PF/biglsof/rec $PF/biglsof/more > $PF/biglsof/lsof; chmod +x $PF/biglsof/lsof # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
   out=$(set -o pipefail; PATH=$PF/biglsof:$PATH; exe_of_pid $pf_pid 2>&1); rc=$?
-  [ $rc = 0 ] && [ "$out" = "$pf_real" ] && ok "exe_of_pid answers under pipefail when lsof writes more than a pipe holds" || bad "exe_of_pid under pipefail (rc=$rc): '$out'"
+  [ $rc = 0 ] && [ "$out" = "$pf_real" ] && ok "exe_of_pid answers under pipefail when lsof writes more than a pipe holds" || bad "exe_of_pid under pipefail (rc=$rc): '$out'" # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
 else
-  pf_skip "exe_of_pid answers under pipefail when lsof writes more than a pipe holds" "macOS only: Linux reads /proc, not lsof"
+  pf_skip "exe_of_pid answers under pipefail when lsof writes more than a pipe holds" "macOS only: Linux reads /proc, not lsof" # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
 fi
 rm -f "$PF/slp"; cc -o $PF/slp $PF/slp.c
 [ "$(exe_of_pid $pf_pid 2>/dev/null)" = REPLACED ] && ok "exe_of_pid prints REPLACED when another file is at the path the process runs" || bad "exe_of_pid after a replacement: '$(exe_of_pid $pf_pid 2>&1)'"
@@ -202,42 +202,42 @@ done
 if [ "$FAB_OS" = macos ]; then
   # lsof from /usr/sbin when PATH holds none (a script's PATH of /usr/bin:/bin).
   out=$(PATH=/usr/bin:/bin; cwd_pids "$PF/cw2" 2>&1); rc=$?
-  [ $rc = 0 ] && [ "$out" = "$pf_hp" ] && ok "cwd_pids with no lsof on PATH takes /usr/sbin/lsof" || bad "cwd_pids with PATH=/usr/bin:/bin: '$out' (rc=$rc)"
+  [ $rc = 0 ] && [ "$out" = "$pf_hp" ] && ok "cwd_pids with no lsof on PATH takes /usr/sbin/lsof" || bad "cwd_pids with PATH=/usr/bin:/bin: '$out' (rc=$rc)" # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
   # An lsof that answers with other text and exits 0 is no answer: lsof lists itself, so its own pid
   # must be in the list.
   out=$(PATH=$PF/liar:$PATH; cwd_pids "$PF/cw2" 2>&1); rc=$?
-  [ $rc = 2 ] && [ -z "$out" ] && ok "cwd_pids: an lsof that prints other text is no answer (2, nothing printed)" || bad "cwd_pids with a lying lsof: rc=$rc, '$out'"
+  [ $rc = 2 ] && [ -z "$out" ] && ok "cwd_pids: an lsof that prints other text is no answer (2, nothing printed)" || bad "cwd_pids with a lying lsof: rc=$rc, '$out'" # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
   # A time limit: an lsof that hangs is stopped at TEAM_LSOF_TIMEOUT seconds, and there is no answer.
   # The stand-in writes its pid, so the check and the clean-up reach that process and no other.
-  mkdir -p "$PF/hang"; printf '#!/bin/sh\necho $$ > "%s/hang/pid"\nexec sleep 3232\n' "$PF" > "$PF/hang/lsof"; chmod +x "$PF/hang/lsof"; rm -f "$PF/hang/pid"
+  mkdir -p "$PF/hang"; printf '#!/bin/sh\necho $$ > "%s/hang/pid"\nexec sleep 3232\n' "$PF" > "$PF/hang/lsof"; chmod +x "$PF/hang/lsof"; rm -f "$PF/hang/pid" # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
   pf_t0=$SECONDS
   out=$(PATH=$PF/hang:$PATH; TEAM_LSOF_TIMEOUT=2 cwd_pids "$PF/cw2" 2>&1); rc=$?
   pf_dt=$((SECONDS - pf_t0)); pf_lp=$(cat "$PF/hang/pid" 2>/dev/null)
-  [ $rc = 2 ] && [ -z "$out" ] && [ $pf_dt -le 6 ] && [ -n "$pf_lp" ] && ! kill -0 "$pf_lp" 2>/dev/null && ok "cwd_pids stops an lsof that hangs at TEAM_LSOF_TIMEOUT: no answer (2), and the lsof is gone" || { bad "cwd_pids with a hanging lsof: rc=$rc, ${pf_dt}s, '$out', stand-in pid '$pf_lp'"; [ -z "$pf_lp" ] || kill "$pf_lp" 2>/dev/null; }
+  [ $rc = 2 ] && [ -z "$out" ] && [ $pf_dt -le 6 ] && [ -n "$pf_lp" ] && ! kill -0 "$pf_lp" 2>/dev/null && ok "cwd_pids stops an lsof that hangs at TEAM_LSOF_TIMEOUT: no answer (2), and the lsof is gone" || { bad "cwd_pids with a hanging lsof: rc=$rc, ${pf_dt}s, '$out', stand-in pid '$pf_lp'"; [ -z "$pf_lp" ] || kill "$pf_lp" 2>/dev/null; } # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
 else
   # Linux reads /proc: an lsof that fails, first on PATH, changes nothing.
-  mkdir -p "$PF/nolsof"; printf '#!/bin/sh\nexit 1\n' > "$PF/nolsof/lsof"; chmod +x "$PF/nolsof/lsof"
+  mkdir -p "$PF/nolsof"; printf '#!/bin/sh\nexit 1\n' > "$PF/nolsof/lsof"; chmod +x "$PF/nolsof/lsof" # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
   out=$(PATH=$PF/nolsof:$PATH; cwd_pids "$PF/cw2" 2>&1); rc=$?
-  [ $rc = 0 ] && [ "$out" = "$pf_hp" ] && ok "cwd_pids on Linux needs no lsof (/proc)" || bad "cwd_pids on Linux with a failing lsof: '$out' (rc=$rc)"
-  for pf_x in "cwd_pids with no lsof on PATH takes /usr/sbin/lsof" "cwd_pids: an lsof that prints other text is no answer (2, nothing printed)" "cwd_pids stops an lsof that hangs at TEAM_LSOF_TIMEOUT: no answer (2), and the lsof is gone"; do
-    pf_skip "$pf_x" "macOS only: Linux reads /proc, not lsof"
+  [ $rc = 0 ] && [ "$out" = "$pf_hp" ] && ok "cwd_pids on Linux needs no lsof (/proc)" || bad "cwd_pids on Linux with a failing lsof: '$out' (rc=$rc)" # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
+  for pf_x in "cwd_pids with no lsof on PATH takes /usr/sbin/lsof" "cwd_pids: an lsof that prints other text is no answer (2, nothing printed)" "cwd_pids stops an lsof that hangs at TEAM_LSOF_TIMEOUT: no answer (2), and the lsof is gone"; do # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
+    pf_skip "$pf_x" "macOS only: Linux reads /proc, not lsof" # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
   done
 fi
-if [ "$FAB_OS" = macos ]; then pf_skip "cwd_pids on Linux needs no lsof (/proc)" "Linux only: macOS has no /proc and reads lsof"; fi
+if [ "$FAB_OS" = macos ]; then pf_skip "cwd_pids on Linux needs no lsof (/proc)" "Linux only: macOS has no /proc and reads lsof"; fi # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
 if [ "$FAB_OS" = macos ]; then
   # An lsof that a signal ends after it printed its own entry: the list may stop before the folder that
   # matters, so it is no answer.
-  mkdir -p "$PF/termd"; printf '#!/bin/sh\nprintf "p%%s\\nn/\\n" $$\nkill -TERM $$\n' > "$PF/termd/lsof"; chmod +x "$PF/termd/lsof"
+  mkdir -p "$PF/termd"; printf '#!/bin/sh\nprintf "p%%s\\nn/\\n" $$\nkill -TERM $$\n' > "$PF/termd/lsof"; chmod +x "$PF/termd/lsof" # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
   out=$(PATH=$PF/termd:$PATH; cwd_pids "$PF/cw2" 2>&1); rc=$?
-  [ $rc = 2 ] && [ -z "$out" ] && ok "cwd_pids: an lsof that a signal ends after printing its own entry is no answer (2, nothing printed)" || bad "cwd_pids with an lsof ended by TERM: rc=$rc, '$out'"
+  [ $rc = 2 ] && [ -z "$out" ] && ok "cwd_pids: an lsof that a signal ends after printing its own entry is no answer (2, nothing printed)" || bad "cwd_pids with an lsof ended by TERM: rc=$rc, '$out'" # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
 else
-  pf_skip "cwd_pids: an lsof that a signal ends after printing its own entry is no answer (2, nothing printed)" "macOS only: Linux reads /proc, not lsof"
+  pf_skip "cwd_pids: an lsof that a signal ends after printing its own entry is no answer (2, nothing printed)" "macOS only: Linux reads /proc, not lsof" # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
 fi
 # Linux: one of this user's processes whose working folder cannot be read (a readlink that fails for
 # that pid, then a real process made non-dumpable) gets a u<pid> line in cwd_list (cwd_unread), and is
 # not counted: cwd_pids still answers.
 if [ "$FAB_OS" = linux ]; then
-  mkdir -p "$PF/rl"; printf '#!/bin/sh\n[ "$2" = "/proc/$PF_FAILPID/cwd" ] && exit 1\nexec %s "$@"\n' "$(command -v readlink)" > "$PF/rl/readlink"; chmod +x "$PF/rl/readlink"
+  mkdir -p "$PF/rl"; printf '#!/bin/sh\n[ "$2" = "/proc/$PF_FAILPID/cwd" ] && exit 1\nexec %s "$@"\n' "$(command -v readlink)" > "$PF/rl/readlink"; chmod +x "$PF/rl/readlink" # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
   out=$(PATH=$PF/rl:$PATH PF_FAILPID=$pf_hp; export PF_FAILPID; printf '%s\n' "$(cwd_list)" | cwd_unread); rc=$?
   pf_ans=$(PATH=$PF/rl:$PATH PF_FAILPID=$pf_hp; export PF_FAILPID; cwd_pids "$PF/cw2"); pf_rc=$?
   # The host's own agents (ssh-agent, gpg-agent) may be listed too: only pf_hp's presence is asked.
@@ -263,7 +263,7 @@ if [ "$FAB_OS" = linux ]; then
   # starts a child, writes its pid, and becomes a sleep that never reaps it.
   sh -c 'sleep 0 & echo $! > "$1"; exec sleep 30' sh "$PF/zpid" & pf_zh=$!
   sleep 0.5; pf_z=$(cat "$PF/zpid" 2>/dev/null)
-  if [ -n "$pf_z" ] && grep -q '^State:[[:space:]]*Z' "/proc/$pf_z/status" 2>/dev/null; then
+  if [ -n "$pf_z" ] && grep -q '^State:[[:space:]]*Z' "/proc/$pf_z/status" 2>/dev/null; then # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
     out=$(cwd_list | cwd_unread)
     case " $out " in *" $pf_z "*) bad "a zombie ($pf_z) is named by cwd_unread: '$out'" ;;
       *) ok "cwd_list does not name a zombie of this user's as a process whose folder cannot be read" ;; esac
@@ -276,7 +276,7 @@ if [ "$FAB_OS" = linux ]; then
   if cc -pthread -o "$PF/mt" "$PF/mt.c" 2>/dev/null; then
     "$PF/mt" "$PF/cw2" & pf_mt=$!
     sleep 0.5
-    if grep -q '^State:[[:space:]]*Z' "/proc/$pf_mt/status" 2>/dev/null; then
+    if grep -q '^State:[[:space:]]*Z' "/proc/$pf_mt/status" 2>/dev/null; then # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
       out=$(cwd_list | cwd_unread); pf_ans=$(cwd_pids "$PF/cw2")
       case " $out $pf_ans " in *" $pf_mt "*) ok "cwd_list does not skip as a zombie a process whose main thread has exited while another thread runs" ;;
         *) bad "a process with an exited main thread ($pf_mt) is neither named by cwd_unread ('$out') nor counted by cwd_pids ('$pf_ans')" ;; esac
@@ -285,7 +285,7 @@ if [ "$FAB_OS" = linux ]; then
   else bad "cc could not build the thread stand-in"; fi
 else
   for pf_x in "cwd_list names this user's process whose folder cannot be read (u<pid>), and cwd_pids still answers without it" "a real non-dumpable process of this user is named by cwd_unread and not counted by cwd_pids" "cwd_list with a readlink that fails for every pid is no answer (2), and so is cwd_pids" "cwd_list does not name a zombie of this user's as a process whose folder cannot be read" "cwd_list does not skip as a zombie a process whose main thread has exited while another thread runs"; do
-    pf_skip "$pf_x" "Linux only: macOS reads every folder of this user's through lsof"
+    pf_skip "$pf_x" "Linux only: macOS reads every folder of this user's through lsof" # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
   done
 fi
 # pid_under: a process under this shell, and not the other way round.
@@ -325,34 +325,34 @@ printf '%s\n' '22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw' '23 22 0:5
 
 # Section 2's paths, for each platform, through the test entry.
 pf_eq() { [ "$2" = "$3" ] && ok "$1" || bad "$1: got '$2'"; }
-pf_eq "Platform.lock_dir on macOS is <home>/Library/Application Support/fabrikito" "$($PFRB lock-dir /Users/u macos 2>&1)" "/Users/u/Library/Application Support/fabrikito"
+pf_eq "Platform.lock_dir on macOS is <home>/Library/Application Support/fabrikito" "$($PFRB lock-dir /Users/u macos 2>&1)" "/Users/u/Library/Application Support/fabrikito" # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
 pf_eq "Platform.lock_dir on Linux is <home>/.local/state/fabrikito" "$($PFRB lock-dir /home/u linux 2>&1)" "/home/u/.local/state/fabrikito"
 # The path written out, not lock-dir's answer for $FAB_OS: two equal errors would pass that comparison.
-case $FAB_OS in macos) pf_e="/h/Library/Application Support/fabrikito" ;; *) pf_e="/h/.local/state/fabrikito" ;; esac
+case $FAB_OS in macos) pf_e="/h/Library/Application Support/fabrikito" ;; *) pf_e="/h/.local/state/fabrikito" ;; esac # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
 pf_eq "Platform.lock_dir with no platform given is this platform's" "$($PFRB lock-dir /h 2>&1)" "$pf_e"
-pf_eq "Platform.removable_root on macOS: /Volumes/<name>" "$($PFRB removable-root '/Volumes/My Drive/a/b' macos 2>&1)" "/Volumes/My Drive"
+pf_eq "Platform.removable_root on macOS: /Volumes/<name>" "$($PFRB removable-root '/Volumes/My Drive/a/b' macos 2>&1)" "/Volumes/My Drive" # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
 pf_eq "Platform.removable_root on Linux: /media/<user>/<name>" "$($PFRB removable-root /media/u/Drive/x linux 2>&1)" "/media/u/Drive"
 pf_eq "Platform.removable_root on Linux: /run/media/<user>/<name>" "$($PFRB removable-root /run/media/u/Drive/x/y linux 2>&1)" "/run/media/u/Drive"
 pf_eq "Platform.removable_root on Linux: /mnt/<name>" "$($PFRB removable-root /mnt/data linux 2>&1)" "/mnt/data"
-out=$($PFRB removable-root /Volumes/Drive/x linux 2>&1); rc=$?
+out=$($PFRB removable-root /Volumes/Drive/x linux 2>&1); rc=$? # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
 out2=$($PFRB removable-root /mnt/data/x macos 2>&1); rc2=$?
 out3=$($PFRB removable-root /home/u/x linux 2>&1); rc3=$?
 [ $rc = 1 ] && [ $rc2 = 1 ] && [ $rc3 = 1 ] && [ -z "$out$out2$out3" ] && ok "Platform.removable_root: none for another platform's root or a path on no removable root" || bad "removable_root none: '$out' '$out2' '$out3' ($rc $rc2 $rc3)"
 pf_eq "Platform.fold: NFC and lower case" "$($PFRB fold "$(printf 'E\314\201COLE/Dir')" 2>&1)" "$(printf '\303\251cole/dir')"
 
 # fabrikito refuses an unknown platform before it reads a team file, and is unchanged on Darwin.
-for pf_n in FreeBSD Darwin; do mkdir -p $PF/uname-$pf_n; printf '#!/bin/sh\necho %s\n' $pf_n > $PF/uname-$pf_n/uname; chmod +x $PF/uname-$pf_n/uname; done
-out=$(PATH=$PF/uname-FreeBSD:$PATH $S -c $PF/no-team.yaml check 2>&1); rc=$?
+for pf_n in FreeBSD Darwin; do mkdir -p $PF/uname-$pf_n; printf '#!/bin/sh\necho %s\n' $pf_n > $PF/uname-$pf_n/uname; chmod +x $PF/uname-$pf_n/uname; done # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
+out=$(PATH=$PF/uname-FreeBSD:$PATH $S -c $PF/no-team.yaml check 2>&1); rc=$? # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
 [ $rc = 1 ] && [ "$out" = "error: unsupported platform: FreeBSD (fabrikito runs on macOS and Linux)" ] && ok "fabrikito check on FreeBSD exits 1 with unsupported platform, before looking for the team file" || bad "fabrikito check on FreeBSD (rc=$rc): $out"
-out=$(PATH=$PF/uname-FreeBSD:$PATH $S -c $T/team.yaml check 2>&1); rc=$?
+out=$(PATH=$PF/uname-FreeBSD:$PATH $S -c $T/team.yaml check 2>&1); rc=$? # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
 [ $rc = 1 ] && [ "$out" = "error: unsupported platform: FreeBSD (fabrikito runs on macOS and Linux)" ] && ok "fabrikito check on FreeBSD with a valid team file prints only the refusal" || bad "fabrikito check on FreeBSD with a team file (rc=$rc): $(echo "$out" | head -3)"
 # Darwin on macOS only: on Linux the stand-in would make bash say macos while Ruby says linux.
 if [ "$FAB_OS" = macos ]; then
   out=$($S -c $T/team.yaml check 2>&1); rc=$?
-  out2=$(PATH=$PF/uname-Darwin:$PATH $S -c $T/team.yaml check 2>&1); rc2=$?
-  [ $rc = $rc2 ] && [ "$out" = "$out2" ] && [ -n "$out" ] && ok "fabrikito check with a uname that prints Darwin prints what it prints on this host (rc=$rc)" || { bad "fabrikito check with Darwin differs (rc $rc, $rc2)"; diff <(echo "$out") <(echo "$out2") | head -5; }
+  out2=$(PATH=$PF/uname-Darwin:$PATH $S -c $T/team.yaml check 2>&1); rc2=$? # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
+  [ $rc = $rc2 ] && [ "$out" = "$out2" ] && [ -n "$out" ] && ok "fabrikito check with a uname that prints Darwin prints what it prints on this host (rc=$rc)" || { bad "fabrikito check with Darwin differs (rc $rc, $rc2)"; diff <(echo "$out") <(echo "$out2") | head -5; } # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
 else
-  pf_skip "fabrikito check with a uname that prints Darwin prints what it prints on this host" "macOS only: a Darwin uname on Linux mixes the two platforms"
+  pf_skip "fabrikito check with a uname that prints Darwin prints what it prints on this host" "macOS only: a Darwin uname on Linux mixes the two platforms" # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
 fi
 
 # The skips above: each printed its reason, and each was counted.
