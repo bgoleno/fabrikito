@@ -74,6 +74,23 @@ def home_utf8
   utf8(Dir.home, 'the home folder (HOME)')
 end
 
+# A path from the team file, the environment or the command line, made absolute as File.expand_path made
+# it: relative to base (the current folder when there is none), . and .. resolved as text, a leading ~ the
+# home folder and ~user that user's, but with every character kept (#442). On macOS File.expand_path and
+# File.absolute_path leave some invisible characters out of the path they return (U+200C-U+200F,
+# U+202A-U+202E, U+206A-U+206F and U+FEFF, which HFS+ ignored). APFS does not ignore them, so the path they
+# gave named another folder, usually one that is not there. Pathname keeps them. The one difference from
+# File.expand_path: a leading // is one /.
+def spelled(path, base = nil)
+  p = path.to_s
+  if (m = p.match(%r{\A~([^/]*)(?=/|\z)}))
+    p = (m[1].empty? ? home_utf8 : utf8(Dir.home(m[1]), "the home folder of #{m[1]}")) + m.post_match
+  end
+  return Pathname.new(p).cleanpath.to_s if p.start_with?('/')
+
+  (Pathname.new(base ? spelled(base) : utf8(Dir.pwd, 'the current folder')) + p).cleanpath.to_s
+end
+
 # What the file system returns is tagged by the locale as well: the names in a folder listing
 # (Dir.children), the output of a command (mount), a file read without an encoding. Outside a UTF-8
 # locale a listed name with a non-ASCII byte is a binary string: never equal to a UTF-8 path, not
@@ -118,7 +135,7 @@ PREFIX_RE = /\A[a-z0-9][a-z0-9-]*\z/.freeze
 SKILL_RE = /\A[A-Za-z0-9][A-Za-z0-9._-]*(:[A-Za-z0-9][A-Za-z0-9._-]*)?\z/.freeze
 
 # The folder fabrikito and this file are installed in.
-INSTALL = utf8(File.expand_path('..', __dir__), 'the install folder')
+INSTALL = utf8(spelled('..', __dir__), 'the install folder')
 
 # Fabrikito's own plugin (skills, later agents and hooks). Each seat loads it with --plugin-dir, so it
 # reaches exactly the sessions fabrikito starts: seats work in the target project's folders, where this
@@ -290,7 +307,7 @@ class TeamConfig
   def initialize(path)
     # The argument is read as UTF-8 before it is joined to the working folder: the locale tagged the one,
     # the default external encoding the other, and with a non-ASCII byte in each the join raised (#360).
-    @path = File.expand_path(utf8(path, 'the team file path'))
+    @path = spelled(utf8(path, 'the team file path'))
     @dir = File.dirname(@path)
     die "cannot read #{@path}" unless File.file?(@path)
     begin
@@ -302,7 +319,7 @@ class TeamConfig
   end
 
   def expand(p)
-    File.expand_path(p.to_s.sub(/\A~(?=\/|\z)/, home_utf8), @dir)
+    spelled(p.to_s, @dir)
   end
 
   def section(name, allowed, required: true)
@@ -393,7 +410,7 @@ class TeamConfig
 
   def volume
 
-    File.expand_path(storage['volume'].to_s.sub(/\A~(?=\/|\z)/, home_utf8))
+    spelled(storage['volume'].to_s)
 
   end
   def root
@@ -439,7 +456,7 @@ class TeamConfig
   # settings. Never relative to the team file: it is a place on the volume, like storage.volume.
   def tmpdir(id)
     t = role(id)['tmpdir']
-    t && File.expand_path(t.to_s.sub(/\A~(?=\/|\z)/, home_utf8))
+    t && spelled(t.to_s)
   end
 
   # The path as written. fabrikito proves where it really leads (a symlink, another mount), and only
@@ -538,7 +555,7 @@ class TeamConfig
   def in_main_checkout?(id)
     return false unless workdir_type(id) == 'project'
     w = workdir(id)
-    [[File.expand_path(w), File.expand_path(repo_path)], [real_path(w), real_path(repo_path)]].any? do |a, b|
+    [[spelled(w), spelled(repo_path)], [real_path(w), real_path(repo_path)]].any? do |a, b|
       a == b || a.start_with?(File.join(b, ''))
     end
   end
@@ -719,18 +736,18 @@ class TeamConfig
   # then <install>/.state/<team>. up, check, say, the hooks and every seat read the team file, so
   # they all name the same folder; a seat's session also gets TEAM_STATE_DIR when up had it.
   def state_dir
-    File.expand_path(state_env_path || state_key_path || default_state_dir)
+    spelled(state_env_path || state_key_path || default_state_dir)
   end
 
   # The team file's own state folder: its `state:` key, else the default. TEAM_STATE_DIR is not looked
   # at: this is where the team's state is when nothing in the environment says otherwise.
   def own_state_dir
-    File.expand_path(state_key_path || default_state_dir)
+    spelled(state_key_path || default_state_dir)
   end
 
   # TEAM_STATE_DIR, or nil when it is not set. It wins over the key, so its form is held to the key's
   # rules on every use (state_dir calls this), by every command: an empty value would make the folder
-  # the command runs in the state folder (File.expand_path('') is the current folder), and a relative
+  # the command runs in the state folder (spelled('') is the current folder), and a relative
   # one a different folder wherever it is run. validate_state_key and validate_state_work hold the
   # refusals that need the rest of the team file, for this folder as for the key's.
   def state_env_path
@@ -813,7 +830,7 @@ class TeamConfig
 
   # Edit rules for a seat's note: as configured and as its real path, glob characters escaped.
   def note_rules(id)
-    [File.expand_path(note_path(id)), real_path(note_path(id))].uniq.map { |p| "Edit(/#{glob_escape(p)})" }
+    [spelled(note_path(id)), real_path(note_path(id))].uniq.map { |p| "Edit(/#{glob_escape(p)})" }
   end
 
   # Edit allow on everything in the seat's own temp folder (roles.<id>.tmpdir, #252), in both
@@ -822,14 +839,14 @@ class TeamConfig
   # none for a seat without a tmpdir. An allow is the weakest list, so any deny above it still wins.
   def tmpdir_rules(id)
     t = tmpdir(id) or return []
-    [File.expand_path(t), real_path(t)].uniq.map { |p| "Edit(/#{glob_escape(p)}/**)" }
+    [spelled(t), real_path(t)].uniq.map { |p| "Edit(/#{glob_escape(p)}/**)" }
   end
 
   # <state>/triage/** in both spellings (as configured and real): the folder glob-escaped, then an
   # unescaped /** for everything in it.
   def triage_paths
     d = File.join(state_dir, TRIAGE_DIR)
-    [File.expand_path(d), real_path(d)].uniq.map { |p| "#{glob_escape(p)}/**" }
+    [spelled(d), real_path(d)].uniq.map { |p| "#{glob_escape(p)}/**" }
   end
 
   # The triage folder's rules for seat id, as { 'allow' => [...], 'deny' => [...] } (see TRIAGE_WRITER).
@@ -1133,7 +1150,7 @@ class TeamConfig
   # Read on the log and notes unless id observes that team, and Edit on all of it.
   def other_team_rules(id)
     other_teams.flat_map do |t|
-      [File.expand_path(t['path']), real_path(t['path'])].uniq.flat_map do |sp|
+      [spelled(t['path']), real_path(t['path'])].uniq.flat_map do |sp|
         e = glob_escape(sp)
         rules = ["Read(/#{e}/triage/**)", "Edit(/#{e}/**)"]
         rules += ["Read(/#{e}/messages.log)", "Read(/#{e}/notes/**)"] unless t['observers'].include?(id)
@@ -1153,7 +1170,7 @@ class TeamConfig
   # that names a new folder leaves the records made before it in the default one.
   def own_state_rules
     own_state_folders.flat_map do |own|
-      [File.expand_path(own), real_path(own)].uniq.flat_map do |sp|
+      [spelled(own), real_path(own)].uniq.flat_map do |sp|
         e = glob_escape(sp)
         ["Read(/#{e}/triage/**)", "Edit(/#{e}/**)", "Read(/#{e}/messages.log)", "Read(/#{e}/notes/**)", "Read(/#{e}/say/**)"]
       end
@@ -1167,7 +1184,7 @@ class TeamConfig
   # on a case-insensitive disk a spelling of it in another case is that folder, and gets no rules.
   def own_state_folders
     owns = []
-    [own_state_dir, (File.expand_path(default_state_dir) if @c.key?('state') && team_state?(default_state_dir))].compact.each do |o|
+    [own_state_dir, (spelled(default_state_dir) if @c.key?('state') && team_state?(default_state_dir))].compact.each do |o|
       owns << o unless owns.any? { |k| same_on_disk?(k, o) }
     end
     owns.reject { |o| disk_overlap?(o, state_dir) }
@@ -1182,7 +1199,7 @@ class TeamConfig
     # submitted, so it is the log's content under another name: the same deny, for the same seats
     # (sec on #292). say and flush run as the launcher, not through a seat's Read tool.
     say = File.join(state_dir, 'say')
-    spell = ->(f) { [File.expand_path(f), real_path(f)].uniq.map { |p| glob_escape(p) } }
+    spell = ->(f) { [spelled(f), real_path(f)].uniq.map { |p| glob_escape(p) } }
     spell.call(log).map { |e| "Read(/#{e})" } + spell.call(say).map { |e| "Read(/#{e}/**)" }
   end
 
@@ -1320,7 +1337,7 @@ class TeamConfig
     ].flat_map do |p|
       glob = p.end_with?('/**')
       base = glob ? p[0...-3] : p
-      [File.expand_path(base), real_path(base)].uniq.map { |b| glob ? "#{glob_escape(b)}/**" : glob_escape(b) }
+      [spelled(base), real_path(base)].uniq.map { |b| glob ? "#{glob_escape(b)}/**" : glob_escape(b) }
     end.uniq
   end
 
@@ -1335,7 +1352,7 @@ class TeamConfig
           end
       next if v.nil? || v.empty?
 
-      p = File.expand_path(v.sub(/\A~(?=\/|\z)/, home_utf8), workdir(id))
+      p = spelled(v, workdir(id))
       p.downcase.end_with?('.zip') ? p : File.join(p, '**')
     end.compact
   end
@@ -1362,7 +1379,7 @@ class TeamConfig
     dir = env_utf8('CLAUDE_CONFIG_DIR').to_s
     return [File.join(home_utf8, '.claude'), File.join(home_utf8, '.claude.json')] if dir.empty?
 
-    dir = File.expand_path(dir.sub(/\A~(?=\/|\z)/, home_utf8))
+    dir = spelled(dir)
     [dir, File.join(dir, '.claude.json')]
   end
 
@@ -1392,7 +1409,7 @@ class TeamConfig
       n.length > 200 ? "#{n[0, 200]}*" : n
     end.uniq
     claude_config_locations.flat_map do |home, _|
-      [File.expand_path(home), real_path(home)].uniq.flat_map do |h|
+      [spelled(home), real_path(home)].uniq.flat_map do |h|
         names.map { |n| "#{glob_escape(File.join(h, 'projects'))}/#{n}/memory/**" }
       end
     end.uniq
@@ -1408,10 +1425,10 @@ class TeamConfig
   # or another repository, and the owner's own sessions there load that folder's MEMORY.md, as they
   # load the repository's (#108). A worktree seat is a worktree of the repository: nothing to add.
   def memory_checkouts(id)
-    out = [File.expand_path(repo_path), real_path(repo_path)]
+    out = [spelled(repo_path), real_path(repo_path)]
     return [out.uniq, nil] unless workdir_type(id) == 'project'
 
-    found = [File.expand_path(workdir(id)), real_path(workdir(id))].uniq.map { |p| memory_root(p) }
+    found = [spelled(workdir(id)), real_path(workdir(id))].uniq.map { |p| memory_root(p) }
     found.map(&:first).compact.each { |r| out += [r, real_path(r)] }
     # The third value says the checkout was guessed ([dir, why] from #memory_root) rather than missing; a
     # spelling with none outweighs one with a guess.
@@ -1680,7 +1697,7 @@ class TeamConfig
       tmp = merged['allow'].any? { |r| tmpdir_rules(id).include?(r) } ? ", Edit allow on its own temp folder (#{tmpdir(id)})" : ''
       # A project seat's own checkout (#409) is named in the spelling found first: as configured, or as git
       # wrote it, so escaped (#434).
-      own = memory_checkouts(id)[0] - [File.expand_path(repo_path), real_path(repo_path)]
+      own = memory_checkouts(id)[0] - [spelled(repo_path), real_path(repo_path)]
       memo = if mem.empty? then ''
              else ", Edit deny on the repository's auto-memory folder#{own.empty? ? '' : " and on that of #{log_field(own.first)}"} (#{mem.size} spellings)"
              end
@@ -1863,7 +1880,7 @@ class TeamConfig
              "holds a team's state and is a different folder. Settings, prompts, notes and the message log go to the first, and the seats' rules are " \
              'computed from it. If that is not meant, unset TEAM_STATE_DIR.'
     end
-    return out if File.expand_path(here) == File.expand_path(d)
+    return out if spelled(here) == spelled(d)
 
     from = state_source
     # One folder as the disk says: folded spelling would skip the warning below for another folder.
