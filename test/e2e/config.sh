@@ -501,7 +501,7 @@ echo "--- memory limits: limits: in the team file, and check (#422)"
 lim_gb() { ruby -e 'b = Integer(ARGV[0]); puts(b >= 1 << 30 ? format("%.1f GB", b / 1073741824.0) : "#{(b / 1048576.0).round} MB")' "$1"; }
 lim_ram=$(ruby $SRC/lib/platform.rb ram); lim_src=${lim_ram#* }; lim_ram=${lim_ram%% *}
 lim_res=$(ruby -e 'puts((Integer(ARGV[0]) * 0.25).round)' "$lim_ram"); lim_free=$((lim_ram - lim_res))
-case $FAB_OS in macos) lim_want_src="sysctl hw.memsize" ;; *) lim_want_src="MemTotal in /proc/meminfo" ;; esac
+case $FAB_OS in macos) lim_want_src="sysctl hw.memsize" ;; *) lim_want_src="MemTotal in /proc/meminfo" ;; esac # portable-ok: the expected source, worked out apart from the layer it checks
 # Each case's state folder sits in a root of its own, so the teams check finds there are the case's.
 lim_check() { TEAM_STATE_DIR=$1 $S -c $2 check 2>&1; }
 mkdir -p $T/lim/one
@@ -517,7 +517,7 @@ mk; out=$(lim_check $T/lim/one/tv $T/v.yaml); rc=$?
 # ruby lib/platform.rb parse-meminfo: Linux's reading, checked on either platform.
 printf 'MemTotal:       16303512 kB\nMemFree:         1234 kB\n' > $T/lim/meminfo
 [ "$(ruby $SRC/lib/platform.rb parse-meminfo $T/lim/meminfo)" = $((16303512 * 1024)) ] && printf 'MemFree: 1 kB\n' > $T/lim/meminfo2 && ! ruby $SRC/lib/platform.rb parse-meminfo $T/lim/meminfo2 >/dev/null &&
-  ok "limits: Linux's RAM is MemTotal of /proc/meminfo in bytes, and a file without it reads as none" || bad "limits: parse-meminfo"
+  ok "limits: Linux's RAM is MemTotal of /proc/meminfo in bytes, and a file without it reads as none" || bad "limits: parse-meminfo" # portable-ok: a case for the layer's Linux reading, run on either platform
 # Two teams that list each other get the same share, whichever starts first: check on A before B has a
 # state folder, then on B once it has one (up makes settings/, launch/ and prompts/), then on A again,
 # which now both lists and finds B and counts it once.

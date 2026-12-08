@@ -1901,7 +1901,7 @@ class TeamConfig
   # ---- Memory limits (#422) ----
   # The host's RAM in bytes and where it was read, through the platform layer.
   def host_ram
-    @host_ram ||= Platform.ram || die("the host's RAM cannot be read (#{Platform.os == :macos ? 'sysctl hw.memsize' : '/proc/meminfo'}), and limits: needs it")
+    @host_ram ||= Platform.ram || die("the host's RAM cannot be read (#{Platform.ram_source}), and limits: needs it")
   end
 
   def limits_spec

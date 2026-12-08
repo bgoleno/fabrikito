@@ -250,6 +250,11 @@ module Platform
     text ? [parse_acl(text, on, owners, kind), nil] : [nil, why]
   end
 
+  # Where ram reads the host's memory, for a message (#422).
+  def ram_source(on = os)
+    on == :macos ? 'sysctl hw.memsize' : 'MemTotal in /proc/meminfo'
+  end
+
   # The host's physical memory in bytes, and where it was read (#422); nil when it cannot be read.
   # macOS: sysctl hw.memsize. Linux: MemTotal in /proc/meminfo, which is the whole host's memory even in
   # a container with a cgroup limit (memory C may read that limit; B only adds up the teams' limits).
@@ -261,14 +266,14 @@ module Platform
         nil
       end
       n = out.to_s.strip
-      n =~ /\A[1-9][0-9]*\z/ ? [n.to_i, 'sysctl hw.memsize'] : nil
+      n =~ /\A[1-9][0-9]*\z/ ? [n.to_i, ram_source(on)] : nil
     else
       text = begin
         File.read('/proc/meminfo')
       rescue SystemCallError
         nil
       end
-      (b = parse_meminfo(text.to_s)) ? [b, 'MemTotal in /proc/meminfo'] : nil
+      (b = parse_meminfo(text.to_s)) ? [b, ram_source(on)] : nil
     end
   end
 
