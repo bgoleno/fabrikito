@@ -247,16 +247,18 @@ REPO_EXTRA='docs_repos: acme/a' reject "a docs_repos that is not a list" "repo.d
 REPO_EXTRA='docs_repos: [a/1, a/2, a/3, a/4, a/5, a/6, a/7, a/8, a/9, a/10, a/11]' reject "more than 10 docs_repos" "repo.docs_repos lists 11 repositories (at most 10)"
 # The writer seat in teams/example.yaml is commented. Uncommented, it must be a valid seat that renders under the
 # #117 line limit, with the skills the issue lists, the merge denies and no warning about merging.
-mkdir -p $T/exw/teams; sed -e "s#/path/to/your/checkout#$T/repo#g" -e 's#^  \# \(dw:\)#  \1#; /^  #   /s/^  #   /    /' -e 's#^  \# docs_repos:#  docs_repos:#' -e "s#\.\./roles#$SRC/roles#" $SRC/teams/example.yaml > $T/exw/teams/t.yaml
-exc="ruby $SRC/lib/team_config.rb $T/exw/teams/t.yaml"; nw=$(TEAM_STATE_DIR=$T/state $exc render dw 2>&1 | wc -l | tr -d ' ')
+# Every call names a state folder of its own, alone in its root: the auto team limit (#422) counts the teams
+# beside it, and both the default (the checkout's .state, which earlier cases fill) and $T/state have others.
+mkdir -p $T/exw/teams $T/exw/state; sed -e "s#/path/to/your/checkout#$T/repo#g" -e 's#^  \# \(dw:\)#  \1#; /^  #   /s/^  #   /    /' -e 's#^  \# docs_repos:#  docs_repos:#' -e "s#\.\./roles#$SRC/roles#" $SRC/teams/example.yaml > $T/exw/teams/t.yaml
+exc="env TEAM_STATE_DIR=$T/exw/state ruby $SRC/lib/team_config.rb $T/exw/teams/t.yaml"; nw=$($exc render dw 2>&1 | wc -l | tr -d ' ')
 $exc validate >/dev/null 2>&1 && [ "$($exc role dw title)" = "Technical Writer" ] && [ "${nw:-0}" -gt 0 ] && [ "$nw" -lt 200 ] && ! $exc warnings 2>&1 | grep -q . \
-  && TEAM_STATE_DIR=$T/state $exc render dw 2>&1 | grep -qF 'Documentation repositories you may also change: owner/name-docs, owner/handbook.' \
+  && $exc render dw 2>&1 | grep -qF 'Documentation repositories you may also change: owner/name-docs, owner/handbook.' \
   && ok "the commented writer seat in the example team file, uncommented, validates, has no warning, and renders a prompt under 200 lines ($nw) with its docs repos" || { bad "the commented writer seat in teams/example.yaml (render $nw lines)"; $exc validate 2>&1 | tail -2; $exc warnings 2>&1 | tail -2; }
 for sk in fabrikito:start-task fabrikito:ready-for-review fabrikito:handoff superpowers:verification-before-completion superpowers:receiving-code-review; do
-  TEAM_STATE_DIR=$T/state $exc render dw 2>&1 | grep -qF -- "- \`$sk\`:" && ok "the example writer seat lists skill $sk" || bad "the example writer seat lacks skill $sk"
+  $exc render dw 2>&1 | grep -qF -- "- \`$sk\`:" && ok "the example writer seat lists skill $sk" || bad "the example writer seat lacks skill $sk"
 done
 for sk in fabrikito:merge-train fabrikito:review-pr fabrikito:verify-behavior fabrikito:security-triage fabrikito:assign; do
-  TEAM_STATE_DIR=$T/state $exc render dw 2>&1 | grep -qF "\`$sk\`" && bad "the example writer seat lists $sk, which a writer must not use" || ok "the example writer seat does not list $sk"
+  $exc render dw 2>&1 | grep -qF "\`$sk\`" && bad "the example writer seat lists $sk, which a writer must not use" || ok "the example writer seat does not list $sk"
 done
 # up sets up an existing, unmarked worktree again only when its tree is clean at a commit of the base: the
 # copy and the bootstrap act on what the tree holds, and run with the variables of the shell that runs up.
