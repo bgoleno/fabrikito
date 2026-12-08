@@ -502,7 +502,7 @@ fi
 echo "--- run-exclusive: a lock folder that an ACL opens to others (#405)"
 lo_acl_w=; lo_acl_r=
 if [ "$FAB_OS" = macos ]; then
-  lo_acl_w="group:everyone allow add_file,delete_child"; lo_acl_fix="chmod -N"
+  lo_acl_w="group:everyone allow add_file,delete_child"; lo_acl_fix="chmod -R -N"
   mkdir -m 700 $lo/acw && chmod +a "$lo_acl_w" $lo/acw
   # The deny entry names another user: one for everyone would deny the owner too, and the e2e's cleanup
   # could not remove the folder.
@@ -547,6 +547,53 @@ printf '%s\n' " 0: group:everyone allow list,add_file" " 1: group:staff allow de
 lo_pp2=$(ruby $SRC/lib/platform.rb parse-acl $lo/acl-mac-p.txt macos me parent 2>&1 | tr '\n' '|')
 [ "$lo_pp" = "FFFFEEEE-DDDD-CCCC-BBBB-AAAAFFFFFFFE allow add_subdirectory,file_inherit,directory_inherit|group:everyone allow readattr,writesecurity|" ] && [ "$lo_pp2" = "group:staff allow delete_child|" ] \
   && ok "platform: for the folder a lock folder is in, an ACL counts when it lets others add or remove a folder, not a file" || bad "platform: reading a parent folder's ACL (pp=[$lo_pp] pp2=[$lo_pp2])"
+# macOS prints an entry a folder inherited with "inherited" after its name: the owner's own inherited entry
+# is still the owner's, so a lock folder made in a folder whose ACL the owner gave inheritable rights is no
+# reason to refuse. A lock file's own ACL counts when it lets others remove the file, or change its ACL or
+# owner (macOS's delete right on a file needs no write on its folder). On Linux only the folder's w lets
+# a user remove a file, and the folder is read above, so a file's ACL there counts for nothing.
+printf '%s\n' " 0: user:me inherited allow add_file,delete_child,file_inherit,directory_inherit" " 1: group:staff inherited allow add_file" > $lo/acl-mac-i.txt
+printf '%s\n' "-rw-------+ 1 me  staff  0 Dec  7 07:24 /x/a/lock" " 0: user:me allow delete" " 1: group:everyone allow read,write,append" \
+  " 2: group:staff inherited allow delete" " 3: user:nobody allow writesecurity" " 4: group:everyone deny chown" > $lo/acl-mac-f.txt
+lo_pi=$(ruby $SRC/lib/platform.rb parse-acl $lo/acl-mac-i.txt macos me 2>&1 | tr '\n' '|')
+lo_pf=$(ruby $SRC/lib/platform.rb parse-acl $lo/acl-mac-f.txt macos me file 2>&1 | tr '\n' '|')
+lo_plf=$(ruby $SRC/lib/platform.rb parse-acl $lo/acl-lin.txt linux me file 2>&1 | tr '\n' '|')
+[ "$lo_pi" = "group:staff inherited allow add_file|" ] && [ "$lo_pf" = "group:staff inherited allow delete|user:nobody allow writesecurity|" ] && [ "$lo_plf" = "" ] \
+  && ok "platform: the owner's own inherited ACL entry is the owner's, and a lock file's ACL counts when it lets others remove it or change its ACL or owner" || bad "platform: inherited entries and a lock file's ACL (inherited=[$lo_pi] file=[$lo_pf] linux-file=[$lo_plf])"
+# The parent is read with two names that do not count: its owner and the user who runs the lock, who is
+# no threat to it. A root-owned folder whose ACL gives that user rights (as Finder's Sharing & Permissions
+# does) is no reason to refuse; the same entry for anyone else is. The owner's inherited entry is the
+# owner's there too.
+printf '%s\n' " 0: user:me allow list,add_file,search,delete,add_subdirectory,delete_child,file_inherit,directory_inherit" " 1: group:staff allow delete_child" > $lo/acl-mac-r.txt
+printf '%s\n' "user::rwx" "user:me:rwx" "group::r-x" "mask::rwx" "other::r-x" > $lo/acl-lin-r.txt
+lo_prm=$(ruby $SRC/lib/platform.rb parse-acl $lo/acl-mac-r.txt macos root,me parent 2>&1 | tr '\n' '|')
+lo_prm0=$(ruby $SRC/lib/platform.rb parse-acl $lo/acl-mac-r.txt macos root parent 2>&1 | tr '\n' '|')
+lo_prl=$(ruby $SRC/lib/platform.rb parse-acl $lo/acl-lin-r.txt linux root,me parent 2>&1 | tr '\n' '|')
+lo_prl0=$(ruby $SRC/lib/platform.rb parse-acl $lo/acl-lin-r.txt linux root parent 2>&1 | tr '\n' '|')
+lo_pip=$(ruby $SRC/lib/platform.rb parse-acl $lo/acl-mac-i.txt macos me parent 2>&1 | tr '\n' '|')
+[ "$lo_prm" = "group:staff allow delete_child|" ] && [ "$lo_prm0" = "user:me allow list,add_file,search,delete,add_subdirectory,delete_child,file_inherit,directory_inherit|group:staff allow delete_child|" ] \
+  && [ "$lo_prl" = "" ] && [ "$lo_prl0" = "user:me:rwx|" ] && [ "$lo_pip" = "" ] \
+  && ok "platform: a parent's ACL entry for the user who runs the lock, or the owner's inherited one, does not count; the same entry for another user does" || bad "platform: a parent's ACL with the user's own entries (mac=[$lo_prm] mac-root-only=[$lo_prm0] linux=[$lo_prl] linux-root-only=[$lo_prl0] inherited=[$lo_pip])"
+if [ "$FAB_OS" = macos ]; then
+  # A lock folder made in a folder whose ACL gives its owner inheritable rights gets the owner's entry,
+  # marked inherited, and runs. The listing shows the case did make such an entry.
+  mkdir -m 700 $lo/inh && chmod +a "user:$(id -un) allow list,search,add_file,add_subdirectory,delete_child,file_inherit,directory_inherit" $lo/inh
+  rx_lo inh $lo/inh/d/lock
+  [ $rc = 0 ] && [ "$runs" = 1 ] && /bin/ls -lde $lo/inh/d | grep -qF "user:$(id -un) inherited allow" \
+    && ok "run-exclusive: a lock folder with the owner's own inherited ACL entry is accepted, and the run starts" || { bad "run-exclusive: a lock folder with the owner's own inherited ACL entry (rc=$rc runs=$runs)"; echo "$out" | tail -2; /bin/ls -lde $lo/inh/d; }
+  # A lock file whose ACL lets others remove it is refused, naming the file, the entry and the fix for
+  # its folder, which clears the file's ACL too; the fix, pasted, lets the next run start.
+  mkdir -m 700 $lo/acf && : > $lo/acf/lock && chmod 600 $lo/acf/lock && chmod +a "group:everyone allow delete" $lo/acf/lock
+  rx_lo acf $lo/acf/lock; lo_rc_acf=$rc; lo_runs_acf=$runs; lo_out_acf=$out
+  lo_fix=$(echo "$out" | LC_ALL=C sed -n "s/.*(\(chmod -R -N .*\)), or move it aside.*/\1/p")
+  [ -n "$lo_fix" ] && sh -c "$lo_fix" 2>/dev/null; rx_lo acf $lo/acf/lock
+  [ $lo_rc_acf = 1 ] && [ "$lo_runs_acf" = 0 ] && echo "$lo_out_acf" | grep -qF "$lo/acf/lock has an ACL that lets others remove or replace it (group:everyone allow delete), and the lock is never taken through it" \
+    && [ "$lo_fix" = "chmod -R -N $lo/acf" ] && [ $rc = 0 ] && [ "$runs" = 1 ] \
+    && ok "run-exclusive: a lock file whose ACL lets others remove it is refused, naming the file, the entry and the fix, and the fix pasted lets the next run start" || { bad "run-exclusive: a lock file whose ACL lets others remove it (rc1=$lo_rc_acf runs1=$lo_runs_acf fix=[$lo_fix] rc=$rc runs=$runs)"; echo "$lo_out_acf" | tail -2; echo "$out" | tail -2; }
+else
+  skip "run-exclusive: a lock folder with the owner's own inherited ACL entry is accepted, and the run starts" "macOS only: Linux prints no inherited entry"
+  skip "run-exclusive: a lock file whose ACL lets others remove it is refused, naming the file, the entry and the fix, and the fix pasted lets the next run start" "macOS only: on Linux a file's ACL does not let others remove it"
+fi
 
 # The folder the lock folder is in (#405): whoever can add or remove a folder there can move the lock folder
 # aside and put another in its place. Refused when its group or others can write it without the sticky bit
