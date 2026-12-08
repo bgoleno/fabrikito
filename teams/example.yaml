@@ -56,7 +56,8 @@ project:
 
 # Where worktrees live. Every role with `workdir.type: worktree` is created under
 # <volume>/<root>/. The volume must be a mounted volume (checked from the mount table, at the
-# moment a worktree is created); the launcher never falls back to another disk.
+# moment a worktree is created); the launcher never falls back to another disk. On Linux it is a
+# mount point, for example /mnt/data (docs/team-file.md, Storage on Linux).
 storage:
   volume: /Volumes/YourDrive
   root: Projects/example-worktrees
@@ -77,7 +78,8 @@ sessions:
   prefix: example             # tmux session name is <prefix>-<role id> unless a role sets `session`
   claude:
     # Optional program that runs claude, for example an app that holds macOS privacy grants
-    # (Downloads, removable volumes) that a seat started from tmux would otherwise lack. It is
+    # (Downloads, removable volumes) that a seat started from tmux would otherwise lack. Linux has
+    # no such grants, so a Linux team does not need one, but one that is set is used there too. It is
     # called as: <wrapper> <path to claude> <args...>. Leave unset to run claude directly. If it
     # is set but the file is missing, claude runs directly.
     # wrapper: ~/Applications/SomeWrapper.app/Contents/MacOS/SomeWrapper
@@ -116,7 +118,8 @@ sessions:
 # iTerm tab with every running seat in a pane. The primary seat is on the left at the full height
 # of the tab (it is the one you talk to); the others are in rows on the right, two per row, and
 # an odd last seat gets a full-width row. Needs iTerm2 and, the first time, macOS Automation
-# permission for the program running fabrikito to control iTerm.
+# permission for the program running fabrikito to control iTerm. macOS only: on Linux there is no
+# view, display.iterm is ignored, and up says so in one line (docs/commands.md, Linux).
 display:
   iterm: true                 # false: do not open the tab (up --no-view skips it once)
   primary: em                 # role id shown on the left; default is the first role

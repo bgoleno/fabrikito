@@ -18,7 +18,9 @@ the reference for each key, and the file to copy.
   clones are in one known folder a rule can name.
 - `storage`: `volume` and `root`. Every worktree is created under `<volume>/<root>/`. The volume must be
   mounted, checked from the mount table when a worktree is created; the launcher never falls back to
-  another disk.
+  another disk. It must be a mount point itself, as written, not a link to one: on macOS the
+  `/Volumes/<name>` link to the boot disk does not qualify as `storage.volume`, though a `state:` path
+  may use it. On Linux, see [Storage on Linux](#storage-on-linux).
 - `state` (optional): the team's state folder (settings, launch scripts, prompts, message log, progress
   notes, triage records), an absolute path or `~/...`. Without it, `<install>/.state/<team>`. `up`,
   `check`, `say`, the hooks and every seat read it from the team file, so a team run from a pinned
@@ -95,6 +97,40 @@ values the launcher fills in from outside them (`TEAM_SCRIPT`, `TEAM_LOG`, `TEAM
 `CLAUDE_CONFIG_DIR`, the home folder, the team file's own path), so non-ASCII paths and names work in
 prompts, kickoffs and settings. Invalid UTF-8 in any of them is an error that names where it came from.
 
+## Storage on Linux
+
+On Linux, `storage.volume` names a mount point: a path that is the target of an entry in the kernel's
+mount table (`/proc/self/mountinfo`), as written, not a link to one. That is a second disk under
+`/mnt/<name>`, a drive mounted at `/media/<user>/<label>` (or `/run/media/<user>/<label>`), or on a host
+with one disk, `/home` when it is a file system of its own, or `/` itself. The danger is the same as on
+macOS: a drive meant for `/mnt/data` that is not mounted leaves `/mnt/data` an empty folder on the root
+file system, where `mkdir` succeeds. So, as on macOS, `up` checks that the volume is mounted, and that the
+folder it is about to use is on it, before it makes a worktree or a seat's temp folder, and makes nothing
+if not. A `state:` path under `/mnt/<name>`, `/media/<user>/<name>` or `/run/media/<user>/<name>` needs
+that mount point mounted.
+
+**On a server, mount the disk through `/etc/fstab`.** A drive under `/media/<user>` is mounted when
+someone logs in to a desktop, so on a host with no desktop login it is not there and `up` refuses. An
+`fstab` entry mounts it at boot, for example (the file system's `UUID` is in `blkid`'s output):
+
+```
+UUID=<uuid>  /mnt/data  ext4  defaults,nofail  0  2
+```
+
+Then `sudo mkdir /mnt/data`, `sudo mount /mnt/data`, and give your user the folders fabrikito uses
+there (`sudo chown <user> /mnt/data`, or a folder under it). <!-- fstab advice: not checked on a host yet (design-linux.md section 3) -->
+
+`check` adds, on Linux, the volume's file-system type and two warnings, neither a refusal:
+
+- the volume is mounted `noexec`: the gate, the bootstrap and the end-to-end test run programs from the
+  worktrees and temp folders;
+- the volume is vfat, exFAT or NTFS: these hold no Unix owners or modes, so the owner-only temp folders
+  protect nothing ([Temp files](#temp-files)).
+
+When the volume is `/`, `check` says so: there is no second disk that could be missing, so the check
+cannot fail and protects nothing. The overlap checks of `state:` and `other_teams` ignore case on both
+platforms, so two folders whose names differ only in case count as one, as they are on an exFAT drive.
+
 ## Temp files
 
 `roles.<id>.tmpdir` sets where a seat's temp files go. The launch script exports two variables from it,
@@ -126,7 +162,7 @@ included: run `check` with the new version before a restart ([#300](../../../iss
 
 `up` makes the folder and its `claude/`, owner-only, before it starts anything, for each seat it is about
 to start. It refuses if the volume is not mounted, the same as for a worktree, and creates nothing: `mkdir`
-under an unmounted `/Volumes` path would land on the internal disk. It also refuses a symlink at either
+under an unmounted `/Volumes` path (or `/mnt/<name>` on Linux) would land on the internal disk. It also refuses a symlink at either
 folder. A running seat keeps what it started with and picks up a change at its next start.
 
 Owner-only (mode 700) guards against other OS users, and only on a volume that honours ownership. It

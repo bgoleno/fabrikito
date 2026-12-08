@@ -49,6 +49,28 @@ and `test/live-env.sh run "$d" tmux kill-session -t <name>` ends one session on 
 `env -u TMUX TEST_VOLUME=/Volumes/YourDrive test/e2e.sh` runs the launcher against a throwaway repo with a
 stand-in `claude` on a private tmux server. That is the one command, for a seat and for anyone else.
 
+### On Linux
+
+The same suite runs on both platforms. A case that can run on one platform only prints
+`skip: <name> (<platform> only: <why>)` on the other and is counted in the result line
+([Its result](#its-result)).
+
+`TEST_VOLUME` on Linux names a real mount point you can write to, mounted with `exec`, as on macOS it
+names a mounted volume. A tmpfs does, and is what the CI job uses:
+
+```
+sudo mkdir -p /mnt/fab-e2e
+sudo mount -t tmpfs -o "size=2g,exec,mode=0755,uid=$(id -u),gid=$(id -g)" fab-e2e /mnt/fab-e2e
+env -u TMUX TEST_VOLUME=/mnt/fab-e2e test/e2e.sh
+```
+
+The run takes the host's run lock as it does on macOS ([One heavy run at a time](gate.md#one-heavy-run-at-a-time)).
+
+A GitHub Actions job (`.github/workflows/linux.yml`) runs the syntax checks, `test/lint-portable.sh`
+and the whole end-to-end test on `ubuntu-24.04`, on every pull request and every push to `main`, and by
+hand (`gh workflow run linux.yml --ref <branch>`). Its check, `gate`, is required before a merge to
+`main`.
+
 ### One run at a time
 
 The run takes the host's run lock itself ([#309](../../../issues/309)): after its first checks it starts
