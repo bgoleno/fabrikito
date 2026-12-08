@@ -1095,4 +1095,12 @@ done
 for c in cfg vol state repo seat; do printf '%s' "$zset" | grep -qF "$Q/$c" && zbad="$zbad shortened($c)"; done
 [ -z "$zbad" ] && ok "settings: the config folder, the note, the temp folder and the auto-memory folders of a team with U+200C in its paths keep the character" \
   || { bad "settings with U+200C paths:$zbad"; printf '%s' "$zset" | grep -E 'memory|cfg' | head -6 | LC_ALL=C cat -v; }
+# Outside a UTF-8 locale (LC_ALL=C, env -i, cron) this file's own folder is tagged US-ASCII: a copy installed in
+# a folder with é in its name must still load and spell the team's paths, as on main.
+mkdir -p "$Q/i"$'\xc3\xa9'"nst" && cp -R $SRC/lib $SRC/roles $SRC/plugin "$Q/i"$'\xc3\xa9'"nst/" || bad "z442: a copy in a folder with é"
+zic() { env -u TEAM_STATE_DIR LC_ALL=C CLAUDE_CONFIG_DIR="$Q/c${Z}fg" ruby "$Q/i"$'\xc3\xa9'"nst/lib/team_config.rb" "$Q/d${Z}ir/team.yaml" "$@"; }
+zout=$(zic validate 2>&1); zrc=$?
+[ "$zrc" = 0 ] && [ "$(zic get repo.path 2>&1)" = "$Q/r${Z}epo" ] && [ "$(zic get claude.config_dir 2>&1)" = "$Q/c${Z}fg" ] \
+  && ok "under LC_ALL=C, a copy installed in a folder with é in its name loads, validates and prints the team's paths with U+200C kept" \
+  || { bad "LC_ALL=C and an install folder with é (validate rc=$zrc)"; printf '%s\n' "$zout" | tail -2 | LC_ALL=C cat -v; zic get repo.path 2>&1 | tail -1 | LC_ALL=C cat -v; }
 e2e_end=settings # the last line: test/e2e.sh checks that the file ran to here
