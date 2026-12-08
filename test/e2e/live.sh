@@ -27,26 +27,43 @@ lt TMUX_TMPDIR=$T/no-such-dir $S -c $T/lt.yaml up --no-view
 refused_default && ok "up refuses a TMUX_TMPDIR that does not exist (tmux falls back to /tmp)" || { bad "up with a missing TMUX_TMPDIR (rc=$rc, calls=$calls)"; echo "$out"; }
 lt TMUX_TMPDIR=$T/tmux TMUX=$DEFSOCK,1,0 $S -c $T/lt.yaml up --no-view
 refused_default && ok "up refuses TMUX naming the default socket, even with a private TMUX_TMPDIR (tmux follows TMUX)" || { bad "up with TMUX on the default socket (rc=$rc, calls=$calls)"; echo "$out"; }
-# Links in the socket path: tmux connects through them, so up must judge where they lead.
-if [ -d /tmp/tmux-$(id -u) ]; then
-  mkdir -p $T/lnk1; ln -s /tmp/tmux-$(id -u) $T/lnk1/tmux-$(id -u)
+# Links in the socket path: tmux connects through them, so up must judge where they lead, whether or not
+# the default server is running (#418): a link to where its folder or socket will be is a link to it. So
+# these run on every host; a counted skip only where the file system cannot make the link.
+if mkdir -p $T/lnk1 && ln -s /tmp/tmux-$(id -u) $T/lnk1/tmux-$(id -u); then
   lt TMUX_TMPDIR=$T/lnk1 $S -c $T/lt.yaml up --no-view
   refused_default && ok "up refuses a private TMUX_TMPDIR whose tmux-<uid> links to the default one" || { bad "up with a linked tmux-<uid> (rc=$rc, calls=$calls)"; echo "$out"; }
 else
-  ok "up and a linked tmux-<uid>: no /tmp/tmux-$(id -u) here, so not checked"
+  skip "up refuses a private TMUX_TMPDIR whose tmux-<uid> links to the default one" "this file system made no link"
 fi
-# These two need the default socket to be there: a link to a socket that is not there leads nowhere
-# real_path can follow (the default server is not running on a CI runner). Counted skips then.
-if [ -S $DEFSOCK ]; then
-  mkdir -p -m 700 $T/lnk2/tmux-$(id -u); ln -s $DEFSOCK $T/lnk2/tmux-$(id -u)/default
+if mkdir -p -m 700 $T/lnk2/tmux-$(id -u) && ln -s $DEFSOCK $T/lnk2/tmux-$(id -u)/default && ln -s $DEFSOCK $T/lnk3; then
   lt TMUX_TMPDIR=$T/lnk2 $S -c $T/lt.yaml up --no-view
   refused_default && ok "up refuses a private TMUX_TMPDIR whose socket links to the default one" || { bad "up with a linked socket (rc=$rc, calls=$calls)"; echo "$out"; }
-  ln -s $DEFSOCK $T/lnk3
   lt TMUX_TMPDIR=$T/tmux TMUX=$T/lnk3,1,0 $S -c $T/lt.yaml up --no-view
   refused_default && ok "up refuses TMUX naming a link to the default socket" || { bad "up with TMUX through a link (rc=$rc, calls=$calls)"; echo "$out"; }
 else
-  skip "up refuses a private TMUX_TMPDIR whose socket links to the default one" "no default tmux socket here ($DEFSOCK)"
-  skip "up refuses TMUX naming a link to the default socket" "no default tmux socket here ($DEFSOCK)"
+  skip "up refuses a private TMUX_TMPDIR whose socket links to the default one" "this file system made no link"
+  skip "up refuses TMUX naming a link to the default socket" "this file system made no link"
+fi
+# The same links with no default server yet, on every host (the cases above meet one on a host where the
+# default server runs): a stand-in id answers -u with a uid that has no /tmp/tmux-<uid>, so each link
+# leads to a path that is not there. It is still the default socket's path, and refused.
+lt_fu=4242420; mkdir -p $T/fakeid
+printf '#!/bin/sh\n[ "$#" = 1 ] && [ "$1" = -u ] && { echo %s; exit 0; }\nexec %s "$@"\n' $lt_fu "$(command -v id)" > $T/fakeid/id; chmod +x $T/fakeid/id
+if [ -e /tmp/tmux-$lt_fu ]; then
+  skip "up refuses a private TMUX_TMPDIR whose socket is a link to the default socket's path, with no default server yet" "/tmp/tmux-$lt_fu is there"
+  skip "up refuses TMUX naming a link to the default socket's path, with no default server yet" "/tmp/tmux-$lt_fu is there"
+elif mkdir -p -m 700 $T/lnk4/tmux-$lt_fu && ln -s /tmp/tmux-$lt_fu/default $T/lnk4/tmux-$lt_fu/default && ln -s /tmp/tmux-$lt_fu/default $T/lnk5; then
+  [ "$($T/fakeid/id -u)" = $lt_fu ] && [ ! -e $T/lnk5 ] && [ -L $T/lnk5 ] && lt_dang=1 || lt_dang=0
+  lt "PATH=$T/notmux:$T/fakeid:$PATH" TMUX_TMPDIR=$T/lnk4 $S -c $T/lt.yaml up --no-view
+  [ $lt_dang = 1 ] && refused_default && echo "$out" | grep -qF "tmux-$lt_fu/default" \
+    && ok "up refuses a private TMUX_TMPDIR whose socket is a link to the default socket's path, with no default server yet" || { bad "up with a dangling link to the default socket's path (dangling=$lt_dang rc=$rc, calls=$calls)"; echo "$out"; }
+  lt "PATH=$T/notmux:$T/fakeid:$PATH" TMUX_TMPDIR=$T/tmux TMUX=$T/lnk5,1,0 $S -c $T/lt.yaml up --no-view
+  [ $lt_dang = 1 ] && refused_default \
+    && ok "up refuses TMUX naming a link to the default socket's path, with no default server yet" || { bad "up with TMUX through a dangling link (dangling=$lt_dang rc=$rc, calls=$calls)"; echo "$out"; }
+else
+  skip "up refuses a private TMUX_TMPDIR whose socket is a link to the default socket's path, with no default server yet" "this file system made no link"
+  skip "up refuses TMUX naming a link to the default socket's path, with no default server yet" "this file system made no link"
 fi
 lt TMUX_TMPDIR=$T/tmux $S -c $T/lt.yaml up --no-view
 [ "$calls" -gt 0 ] && ! echo "$out" | grep -qF "default tmux server" && ok "up goes ahead on a private TMUX_TMPDIR" || { bad "up on a private server was refused (rc=$rc, calls=$calls)"; echo "$out"; }
