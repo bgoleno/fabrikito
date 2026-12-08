@@ -1,6 +1,6 @@
 ---
 name: merge-train
-description: "For the engineering manager, started only by the owner typing it: merge cleared PRs in order, each at one pinned head, after gating them as one stack with one whole run at its top (bisected on a failure); stop the train at the first failure; post the merge gate comment. Arguments: <PR> [<PR>...] [--dry-run]."
+description: "For the engineering manager, started only by the owner typing it: merge cleared PRs in order, each at one pinned head, after one whole run at the top of their stack (bisected on a failure); stop the train at the first failure; post the merge gate comment. Arguments: <PR> [<PR>...] [--dry-run]."
 argument-hint: <PR> [<PR>...] [--dry-run]
 disable-model-invocation: true
 ---
