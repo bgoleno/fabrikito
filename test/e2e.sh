@@ -95,13 +95,17 @@ live: settings delivery
 e2e_need() { printf '%s\n' "$E2E_NEEDS" | sed -n "s/^$1:[[:space:]]*//p"; }
 # e2e_asked keeps the names, one space apart: E2E_AREAS itself is cleared below, with the run's other
 # variables. Names are lower-case letters, digits and hyphens, as the area files are: anything else is
-# refused before a name is split out, so no glob character reaches the loop.
+# refused before a name is split out, so no glob character reaches the loop. The letters are written out:
+# in a UTF-8 locale such as en_US.UTF-8, bash 3.2's range a-z takes upper-case letters too. A name is then
+# matched against the areas' names byte for byte, not by a test for its file, which a case-insensitive
+# disk (macOS's default) finds for Say as for say.
 e2e_asked=$(printf '%s' "${E2E_AREAS:-}" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//') e2e_set=
 e2e_names() { (cd "$SRC/test/e2e" && LC_ALL=C ls *.sh | sed 's/\.sh$//' | grep -vx lib | tr '\n' ' ' | sed 's/ $//'); }
-case $e2e_asked in *[!a-z0-9\ -]*) echo "E2E_AREAS may hold only area names (lower-case letters, digits and hyphens) and spaces, not: $e2e_asked (the areas: $(e2e_names))" >&2; exit 64 ;; esac
+case $e2e_asked in *[!abcdefghijklmnopqrstuvwxyz0123456789\ -]*) echo "E2E_AREAS may hold only area names (lower-case letters, digits and hyphens) and spaces, not: $e2e_asked (the areas: $(e2e_names))" >&2; exit 64 ;; esac
 if [ -n "$e2e_asked" ]; then
+  e2e_all=" $(e2e_names) "
   for e2e_a in $e2e_asked; do
-    case $e2e_a in lib | -*) e2e_ok= ;; *) [ -f "$SRC/test/e2e/$e2e_a.sh" ] && e2e_ok=1 || e2e_ok= ;; esac
+    case $e2e_all in *" $e2e_a "*) e2e_ok=1 ;; *) e2e_ok= ;; esac
     [ -n "$e2e_ok" ] || { echo "E2E_AREAS names $e2e_a, which is not an area of test/e2e.sh (an area is a file test/e2e/<area>.sh other than lib.sh: $(e2e_names))" >&2; exit 64; }
     case " $e2e_set " in *" $e2e_a "*) ;; *) e2e_set="$e2e_set $e2e_a" ;; esac
   done

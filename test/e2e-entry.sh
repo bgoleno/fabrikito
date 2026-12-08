@@ -391,13 +391,19 @@ xn_narrow E2E_AREAS="$areas"
 [ "$ran" = "$(echo $areas)" ] && ended; check "E2E_AREAS naming every area: a whole run, whose RESULT line says nothing more (exit $rc)" $?
 finish
 # A name that is no area is refused at once: before the lock step (no fabrikito run-exclusive call) and
-# before anything is made (no mktemp), so a run that would be refused never waits in the queue.
-for xv in "$xa1 nosuch" "lib" "$xa1 *" "$(echo "$xa1" | tr a-z A-Z)"; do
-  echo "--- E2E_AREAS=\"$xv\": refused"
-  xn_narrow E2E_AREAS="$xv"
+# before anything is made (no mktemp), so a run that would be refused never waits in the queue. A name in
+# upper case is refused in the run's locale and, where the host has it, under en_US.UTF-8 too: there bash
+# 3.2's range a-z takes upper-case letters, and on a case-insensitive disk a test for the area's file finds
+# platform.sh for PLATFORM, so the old check let the name in (#429).
+xu=$(echo "$xa1" | LC_ALL=C tr a-z A-Z) xlc=
+locale -a 2>/dev/null | grep -qx 'en_US.UTF-8' && xlc=en_US.UTF-8
+for xv in "$xa1 nosuch" "lib" "$xa1 *" "$xu" ${xlc:+"$xu@$xlc" "$xa1 $xu@$xlc"}; do
+  xl=; case $xv in *@*) xl=${xv##*@}; xv=${xv%@*} ;; esac
+  echo "--- E2E_AREAS=\"$xv\"${xl:+ under LC_ALL=$xl}: refused"
+  xn_narrow E2E_AREAS="$xv" ${xl:+LC_ALL=$xl}
   w=${xv##* }; [ "$xv" = "$xa1 *" ] && w="$xa1 *"
-  [ "$rc" = 64 ] && [ -z "$ran" ] && ! printf '%s\n' "$out" | grep -q '^RESULT ' && printf '%s\n' "$out" | grep -qF -- "$w"; check "E2E_AREAS=\"$xv\": exit 64, naming $w, and no area runs (exit $rc)" $?
-  [ "$(calls mktemp)" = 0 ] && [ "$(calls fabrikito)" = 0 ]; check "E2E_AREAS=\"$xv\": refused before the lock step and before anything is made" $?
+  [ "$rc" = 64 ] && [ -z "$ran" ] && ! printf '%s\n' "$out" | grep -q '^RESULT ' && printf '%s\n' "$out" | grep -qF -- "$w"; check "E2E_AREAS=\"$xv\"${xl:+ under LC_ALL=$xl}: exit 64, naming $w, and no area runs (exit $rc)" $?
+  [ "$(calls mktemp)" = 0 ] && [ "$(calls fabrikito)" = 0 ]; check "E2E_AREAS=\"$xv\"${xl:+ under LC_ALL=$xl}: refused before the lock step and before anything is made" $?
   finish
 done
 # The list itself is checked on every run, a whole one too: each name in it an area, each area after what it needs.
