@@ -207,8 +207,8 @@ permissions:
 #                       # the ones it finds, up or not. check warns when the teams' limits add up to more.
 #   seat:
 #     memory: auto      # auto: the larger of half the team's limit and the job limit plus 1 GB for the
-#                       # seat's claude, never more than the team's limit. check warns when a seat or
-#                       # team limit set here is under the job limit plus that 1 GB.
+#                       # seat's claude, never more than the team's limit. check warns when the team's
+#                       # limit (auto or not) or a seat limit set here is under the job limit plus 1 GB.
 #   job:
 #     memory: 2.5G      # one process tree a seat started (a gate run, a test runner); at least 64M
 #     max_age: 4h       # a detached job older than this is to be stopped (s, m or h)

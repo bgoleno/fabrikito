@@ -66,8 +66,8 @@ the reference for each key, and the file to copy.
   ones it finds, up or not); an `auto` seat limit of the larger of half the team's limit and the job limit
   plus 1 GB for the seat's `claude`, never more than the team's; a job limit of 2.5 GB. `check` warns when
   the teams' limits add up to more than RAM minus the reserve (it counts another team at its `auto`
-  share, as it cannot read that team's file), and when a team or seat limit set in the file is under the
-  job limit plus 1 GB. `roles.<id>.limits` overrides `memory` and `job` for one seat. The role ids
+  share, as it cannot read that team's file), and when the team's limit (`auto` or not) or a seat limit
+  set in the file is under the job limit plus 1 GB. `roles.<id>.limits` overrides `memory` and `job` for one seat. The role ids
   `watch` and `fabrikito`, and a session named `<prefix>-watch`, are reserved for the memory watcher.
 - `prompts.common` and a per-role `prompt` (file) or `prompt_text` (inline). Placeholders such as
   `@@ROSTER@@`, `@@GITHUB_REPO@@`, `@@PROJECT_URL@@` and `@@WORKTREE_ROOT@@` are filled in per seat.

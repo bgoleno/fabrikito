@@ -554,14 +554,16 @@ mk "" "limits: { team: { memory: 3G } }"; out=$(lim_check $T/lim/one/tv $T/v.yam
 mk "" "limits: { team: { memory: 5G } }"; out=$(lim_check $T/lim/one/tv $T/v.yaml); rc=$?
 [ $rc = 0 ] && echo "$out" | grep -qE "^em +3\.5 GB +2\.5 GB +4h +- +auto: job \+ allowance, more than half the team's limit \(2\.5 GB\)$" && ! echo "$out" | grep -q "warning: memory" &&
   ok "limits: an auto seat limit that is the job limit plus the allowance says so" || { bad "limits: auto seat as job + allowance (rc=$rc)"; echo "$out" | grep -E "^em |warning: memory|error"; }
-# An auto team limit is not warned about, however low: it falls with the teams check finds, which the
-# file does not set. Enough teams are found beside this one to bring the share under 3.5 GB on this host.
+# An auto team limit under the job limit plus the allowance is warned about too, saying it is the auto
+# share and of how many teams (the owner's ruling on #414; tl on #422). Enough teams are found beside
+# this one to bring the share under 3.5 GB on this host.
 lim_n=$(ruby -e 'puts Integer(ARGV[0]) / (3584 << 20) + 1' "$lim_free"); mkdir -p $T/lim/many
 for i in $(seq 2 $lim_n); do mkdir -p $T/lim/many/o$i/settings $T/lim/many/o$i/launch $T/lim/many/o$i/prompts; done
 mk; out=$(lim_check $T/lim/many/tv $T/v.yaml); rc=$?
 [ $rc = 0 ] && echo "$out" | grep -qxF "            team limit: $(lim_gb $((lim_free / lim_n))) (auto: $(lim_gb $lim_free) / $lim_n teams)" &&
-  [ $((lim_free / lim_n)) -lt $((3584 << 20)) ] && ! echo "$out" | grep -q "warning: memory" &&
-  ok "limits: an auto team limit under the job limit plus the allowance is not warned about, as the team file does not set it" ||
+  [ $((lim_free / lim_n)) -lt $((3584 << 20)) ] &&
+  echo "$out" | grep -qxF "warning: memory: the team's limit, $(lim_gb $((lim_free / lim_n))) (auto: $(lim_gb $lim_free) / $lim_n teams), is under the job limit plus the allowance for claude (2.5 GB + 1.0 GB): a job of the default size is stopped by the team's limit before its own" &&
+  ok "limits: an auto team limit under the job limit plus the allowance is warned about, naming the share and the teams" ||
   { bad "limits: a low auto team limit (rc=$rc, $lim_n teams)"; echo "$out" | grep -E "team limit|teams added|warning: memory|error"; }
 mk "" "limits: { job: { max_age: 2h, env: { JAVA_TOOL_OPTIONS: \"-Xmx1g\" } } }" ", limits: { memory: 3G, job: { memory: 1500M, env: { GOMAXPROCS: \"2\", ENVIRONMENT: x, MY_TMUX: y } } }"
 out=$(lim_check $T/lim/one/tv $T/v.yaml); rc=$?

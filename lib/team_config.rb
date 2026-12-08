@@ -2159,11 +2159,17 @@ class TeamConfig
       out << "warning: memory: the team limits of the #{teams_counted} team#{teams_counted == 1 ? '' : 's'} on this host add up to " \
              "#{fmt_size(sum)}, more than RAM minus the reserve (#{fmt_size(teams_free)}): #{parts.join(', ')}#{other_teams.size > 1 ? ' each' : ''}#{note}"
     end
-    # Only a team limit set in the team file, as for a seat (the owner's ruling on #414): an auto limit
-    # falls with the number of teams check finds, which the file does not set.
+    # A team limit under the job limit plus the allowance, set in the team file or auto: the owner's ruling
+    # on #414 gives five teams on 16 GB at 2.4 GB each, an auto share, as a case for it (tl on #422). An auto
+    # limit falls with the teams check finds, so the warning says it is the share and of how many teams.
     tj = size_bytes(limit('job', 'memory'), 'limits.job.memory')
-    if size_bytes(limit('team', 'memory'), 'limits.team.memory', auto: true) != :auto && own < tj + CLAUDE_ALLOWANCE
-      out << "warning: memory: the team's limit, #{fmt_size(own)}, is under the job limit plus the allowance for claude " \
+    if own < tj + CLAUDE_ALLOWANCE
+      how = if size_bytes(limit('team', 'memory'), 'limits.team.memory', auto: true) == :auto
+              " (auto: #{fmt_size(teams_free)} / #{teams_counted} team#{teams_counted == 1 ? '' : 's'})"
+            else
+              ''
+            end
+      out << "warning: memory: the team's limit, #{fmt_size(own)}#{how}, is under the job limit plus the allowance for claude " \
              "(#{fmt_size(tj)} + #{fmt_size(CLAUDE_ALLOWANCE)}): a job of the default size is stopped by the team's limit before its own"
     end
     roles.each_key do |id|
