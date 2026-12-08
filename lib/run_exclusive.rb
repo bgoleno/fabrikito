@@ -39,7 +39,9 @@ require_relative "platform"
 
 LOCK_POLL = 2       # seconds between tries while the lock is busy
 TICKET_STALE = 10   # seconds: a waiting run touches its ticket every poll; one untouched this long is not waiting (#283)
-REMIND = 300        # seconds between "still waiting" lines
+# Seconds between "still waiting" lines. A test's stand-in that loads this file can set it lower first
+# (test/e2e/exclusive.sh, #390): at 300 no case would see one.
+REMIND = 300 unless defined?(REMIND)
 
 def say(msg)
   $stderr.puts "run-exclusive: #{msg}"
@@ -111,6 +113,19 @@ end
 def who(rec)
   return "an unknown holder" unless rec.is_a?(Hash) && alive?(rec["pid"])
   "#{shown(rec["who"])} (pid #{rec["pid"]}, in #{shown(rec["cwd"])}), holding since #{shown(rec["since"])}: #{shown(rec["cmd"])}"
+end
+
+# The holder of a lock as a waiting run reports it. In 0.4.0 the holder of the new default lock also
+# takes the old-name lock (#273), and while it waits for that one its record says so: it holds the new
+# lock but has not started its command, which can take a whole run of an older checkout. A waiting run
+# then says so and names who holds the old-name lock, rather than reporting a plain holder that seems
+# hung (#390). old_lock: the old-name lock, on the default lock only (nil for a lock named by a
+# variable, whose holder never takes the old one). This part goes with the old names after 0.4.0.
+def holder_shown(holder, old_lock)
+  rec = record(holder)
+  plain = who(rec)
+  return plain unless old_lock && rec.is_a?(Hash) && rec["waiting_for_old_lock"] == true && alive?(rec["pid"])
+  "#{plain}. It has not started its command yet: it is waiting for the old-name lock (#{old_lock}, the lock of a checkout from before the rename), held by #{who(record("#{old_lock}.holder"))}"
 end
 
 # Nesting: a run-exclusive inside the command of another (a gate script that calls it again) would wait
@@ -385,7 +400,8 @@ end
 
 # Waits for one lock in the order of its queue (#283), and returns the open file with the lock on it and
 # whether this run had to wait. old_name: the lock is the old default lock (#273), and the messages say so.
-def wait_for(lock, holder, started, old_name)
+# old_lock: the old-name lock its holder may still be waiting for (holder_shown), or nil.
+def wait_for(lock, holder, started, old_name, old_lock = nil)
   what = old_name ? "the old-name lock" : "the lock"
   waited = false
   reminded = Time.now
@@ -429,10 +445,10 @@ def wait_for(lock, holder, started, old_name)
     now = Time.now
     line = n.zero? ? "" : "; #{n} earlier run#{n == 1 ? " is" : "s are"} waiting ahead of this one"
     if !waited
-      say "waiting for #{what} (#{lock}), held by #{who(record(holder))}#{line}#{old_name ? " (the lock of a checkout from before the rename)" : ""}"
+      say "waiting for #{what} (#{lock}), held by #{holder_shown(holder, old_lock)}#{line}#{old_name ? " (the lock of a checkout from before the rename)" : ""}"
       waited = true
     elsif now - reminded >= REMIND
-      say "still waiting#{old_name ? " for #{what}" : ""}, since #{started.strftime("%H:%M:%S")} (#{(now - started).round}s), for #{who(record(holder))}#{line}"
+      say "still waiting#{old_name ? " for #{what}" : ""}, since #{started.strftime("%H:%M:%S")} (#{(now - started).round}s), for #{holder_shown(holder, old_lock)}#{line}"
       reminded = now
     end
     sleep LOCK_POLL
@@ -443,7 +459,7 @@ def wait_for(lock, holder, started, old_name)
 end
 
 started = Time.now
-f, waited = wait_for(lock, holder, started, false)
+f, waited = wait_for(lock, holder, started, false, legacy)
 legacy_f = nil
 
 me = Process.pid
@@ -455,6 +471,9 @@ rec = {
   "cwd" => utf8(Dir.pwd).scrub,
   "cmd" => utf8(args.join(" ")).scrub[0, 300],
 }
+# Until this run also holds the old-name lock it has not started its command, and the record says so for
+# the runs waiting for the new lock (holder_shown, #390). Goes with the old names after 0.4.0.
+rec["waiting_for_old_lock"] = true if legacy
 # Each record is written as soon as its lock is held. The new one therefore exists while this run still
 # waits for the old lock, which can be a whole run of an older checkout: a run of this version that
 # waits for the new lock meanwhile is told who holds it, not "an unknown holder" (tl on #361).
@@ -468,7 +487,7 @@ write_record = lambda do |path|
     File.unlink(tmp) if File.symlink?(tmp) || File.exist?(tmp)
     File.open(tmp, File::WRONLY | File::CREAT | File::EXCL | File::NOFOLLOW, 0o600) { |o| o.write(JSON.generate(rec)) }
     File.rename(tmp, path)
-    recorded << path
+    recorded << path unless recorded.include?(path)
   rescue SystemCallError => e
     # Without the record, a run-exclusive inside this command could not tell that its parent holds the
     # lock, and would wait for it forever, with every other run on the host behind it (tl on #240). So
@@ -505,6 +524,10 @@ if legacy
   lock_file!(legacy)
   legacy_f, legacy_waited = wait_for(legacy, legacy_holder, started, true)
   waited ||= legacy_waited
+  # Both locks are held: the new record no longer says this run waits (#390). It is rewritten before the
+  # old record is written, so a waiting run never reads "waiting" with this run's own record at the old name.
+  rec.delete("waiting_for_old_lock")
+  write_record.call(holder)
   write_record.call(legacy_holder)
 end
 say "got the lock after #{(Time.now - started).round}s" if waited

@@ -155,7 +155,10 @@ does not wait a second time.
     new lock, not from its arrival, so runs of an older checkout that came in meanwhile go first. While
     it waits there, its messages name the old-name lock and who holds it.
   - While it waits there it already holds the new lock, and its holder record is written, so a run of
-    this version that arrives is told who it waits for. A run stopped at that point (Ctrl-Z) therefore
+    this version that arrives is told who it waits for. Its waiting lines also say that this holder has
+    not started its command yet, and who holds the old-name lock (an unknown holder when that record
+    cannot be read); once the holder has both locks they name it as any holder
+    ([#390](../../../issues/390)). A run stopped at that point (Ctrl-Z) therefore
     keeps the new lock, and runs of this version wait for it, where a stopped run that only waits in a
     queue holds nobody up.
   - A lock named by a variable is one file for both versions only when the old variable names it, or
