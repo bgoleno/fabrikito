@@ -242,4 +242,24 @@ for sk in merge-train review-pr verify-behavior team-status security-triage; do
 done
 skflat merge-train | sed -e 's/.* 5\. \*\*Check the clearances at `H`\.\*\*//' -e 's/ 6\. \*\*.*//' | grep -qF "$own" \
   && ok "merge-train says it in step 5, with the clearances" || bad "merge-train step 5 does not say whose comments and reviews count"
+echo "--- a held-point line that links the verdict which cleared the hold (#470)"
+# A verdict that explains a cleared hold may link the verdict or clearance that cleared it on a line that
+# says "held point". merge-train step 5 takes such a link as context when the comment is live, is not a
+# marker and was never edited; one that is gone or was edited still stops, as a missing or edited marker
+# does. A `held point:` line must still link a marker. review-pr tells a reviewer to link the marker itself.
+mt5=$(printf '%s' "$mt" | sed -e 's/.* 5\. \*\*Check the clearances at `H`\.\*\*//' -e 's/ 6\. \*\*.*//')
+sk_has "$mt5" 'is a live comment on this PR whose whole text is not a marker line and that was never edited (`includesCreatedEdit` is false for it in `gh pr view <n> --json comments`), it is context: list it in your report as context, by id. It stops nothing and clears nothing' \
+  && sk_has "$mt5" 'If that comment is gone, or was ever edited (`includesCreatedEdit` is true: it may once have been a marker), stop, as for a marker that is gone or edited' \
+  && sk_has "$mt5" 'A link on a `held point:` line is never context: it must be a marker, as above' \
+  && sk_has "$mt5" 'If one is missing (deleted) or its text is no longer exactly that line (edited), stop' \
+  && ok "merge-train step 5 takes a live, never-edited non-marker comment linked on an older held-point line as context, and still stops on one gone or edited, and on a held point: line that is not a marker" \
+  || bad "merge-train step 5 does not tell a cleared hold's context link from a marker reference"
+mt7=$(printf '%s' "$mt" | sed -e 's/.* 7\. \*\*Check again just before the merge:\*\*//' -e 's/ 8\. \*\*.*//')
+sk_has "$mt7" 'Every link step 5 took as context must still be live and never edited: one gone or edited stops' \
+  && ok "merge-train step 7 checks a context link again before the merge" || bad "merge-train step 7 does not check a context link again"
+sk_has "$mt" 'every link step 5 took as context, by id' \
+  && ok "merge-train reports each context link" || bad "merge-train does not report a context link"
+sk_has "$rp" 'On any line that mentions a held point, in this verdict or a later one (one that says the hold was cleared too), link the marker itself, never the verdict or clearance that cleared it' \
+  && ok "review-pr tells a reviewer to link the marker itself on any line that mentions a held point" \
+  || bad "review-pr does not say to link the marker itself on a held-point line"
 e2e_end=skills # the last line: test/e2e.sh checks that the file ran to here

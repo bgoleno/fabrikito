@@ -219,14 +219,22 @@ nothing outside its scratch clone. Use it to see what a real run would do.
      - **A reference to a marker that is gone or changed** stops the train. A reference is every id
        in a clearance line, and every link on a `held point: <URL>` line in a verdict or QA report
        (`fabrikito:review-pr` step 7, `fabrikito:verify-behavior` step 8; the line starts with
-       `held point:` in any case, after any list mark or bold). A link to a comment on this PR
+       `held point:` in any case, after any list mark or bold). Each must still be a comment on
+       this PR (in `gh pr view <n> --json comments` now) whose whole text is exactly a marker line.
+       If one is missing (deleted) or its text is no longer exactly that line (edited), stop, and
+       name the comment that refers to it and the id. A `held point:` line whose link is not to a
+       comment on this PR stops the train too. Never read a missing or edited marker as no hold.
+     - **A link on an older held-point line:** a link to a comment on this PR
        (`.../pull/<n>#issuecomment-<id>`) on another line of a verdict or QA report that says it is
-       a held point ("held point", "sent to sec" or "marker"), the form older reports use, is one
-       too. Each must still be a comment on this PR (in `gh pr view <n> --json comments` now) whose
-       whole text is exactly a marker line. If one is missing (deleted) or its text is no longer
-       exactly that line (edited), stop, and name the comment that refers to it and the id. A
-       `held point:` line whose link is not to a comment on this PR stops the train too. Never
-       read a missing or edited marker as no hold.
+       a held point ("held point", "sent to sec" or "marker"), the form older reports use. If that
+       comment is a marker, it is a reference, as above. If that comment is gone, or was ever
+       edited (`includesCreatedEdit` is true: it may once have been a marker), stop, as for a
+       marker that is gone or edited. If it is a live comment on this PR whose whole text is not a
+       marker line and that was never edited (`includesCreatedEdit` is false for it in
+       `gh pr view <n> --json comments`), it is context: list it in your report as context, by id.
+       It stops nothing and clears nothing: a verdict that cleared a hold, linked this way, is not
+       a clearance, and the markers on the PR are checked as above all the same. A link on a
+       `held point:` line is never context: it must be a marker, as above.
      - **Any link to a comment on this PR that is gone** stops the train too, wherever it sits in a
        verdict, QA report or clearance: what it pointed at cannot be checked. A link to a live
        comment that is not a marker, on a line that does not say it is a held point (an earlier
@@ -305,7 +313,8 @@ nothing outside its scratch clone. Use it to see what a real run would do.
      check), may change its result, and every comment and review step 5 counted must still have
      the text it had then: one edited or gone during the gate stops. A gate takes a while; a
      reviewer may have spoken during it. Check every marker reference again as step 5 says: a
-     marker deleted or edited during the gate stops.
+     marker deleted or edited during the gate stops. Every link step 5 took as context must still
+     be live and never edited: one gone or edited stops.
    - A message can reach you during the gate too: read your note's file again, and handle a
      security report about this PR that arrived since step 5 as step 5 says (with no marker on the
      PR yet: write the entry, ask for the marker, then stop).
@@ -370,8 +379,8 @@ nothing outside its scratch clone. Use it to see what a real run would do.
 
 ## What to report
 In your session, and to the owner as your role prompt says (a dry run only in your session):
-- One line per PR: number, `H` (7 characters), the clearances counted at `H`, the quick checks'
-  results, which whole run cleared it (the top's, or the bisection's passing run), `T`, and one of
+- One line per PR: number, `H` (7 characters), the clearances counted at `H`, every link step 5 took
+  as context, by id (or `none`), the quick checks' results, which whole run cleared it (the top's, or the bisection's passing run), `T`, and one of
   `merged <merge commit>`, `would merge`, `stopped: <reason>` or `not reached`.
 - The whole run's result line, and the tree it ran on (the top of the stack), or why it did not run;
   each bisection run with the merge commit and tree it ran on; and the count comparison with `B0`'s
