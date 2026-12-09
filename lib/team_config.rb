@@ -24,7 +24,14 @@
 require 'yaml'
 require 'json'
 require 'pathname'
-require_relative 'platform'
+# platform.rb is required by a path relative to this file's folder, made the working folder for that
+# require only (#465). On macOS, Ruby 2.6's File.expand_path drops U+200C (and the other characters #442
+# names) from an absolute path, and require_relative, require and load all expand the path they get: an
+# install folder whose name holds one failed to load here. A relative path is expanded against the working
+# folder as getcwd returns it, which keeps every character. Dir.chdir changes the process's folder for the
+# block (it warns when nested and is not thread-safe): this file is run only as a script, never required
+# from inside another chdir block, and no thread is started before this line.
+Dir.chdir(__dir__) { require './platform' }
 
 def die(msg)
   warn "team config error: #{msg}"
