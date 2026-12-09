@@ -79,6 +79,10 @@ if default_lock
   old = Platform.legacy_lock_dir(home)
   legacy = utf8(File.expand_path(File.join(old, "run-exclusive.lock"))) if old
 end
+# File.expand_path, not the Pathname spelling team_config.rb uses for configured paths (#442): on macOS it
+# leaves some invisible characters (U+200C-U+200F, U+202A-U+202E, U+FEFF) out of a FABRIKITO_RUN_LOCK that
+# holds one, but every fabrikito, an older checkout too, spells the lock this way, and one lock is shared only
+# when all of them name it alike. The home folder of the legacy lock above comes from the user database.
 lock = utf8(File.expand_path(lock))
 holder = "#{lock}.holder"
 legacy_holder = legacy && "#{legacy}.holder"
@@ -186,7 +190,7 @@ def lock_dir!(dir, parents = false)
   # Its ACL too (#405), which can let others write in a folder whose mode bits are owner-only. Read through
   # the platform layer; where its tool is missing or fails, the other checks still hold and a refusal says
   # the ACL was not read, and the mode below is read as it shows.
-  ents, acl_why, group = Platform.acl_opening(dir, [owner_name(st.uid)], :folder)
+  ents, acl_why, group = Platform.acl_opening(dir, [st.uid], :folder)
   if ents && !ents.empty?
     die(format("%s has an ACL that lets others write in it (%s), and the lock is never taken in it: remove the ACL (%s %s), or move it aside", dir, acl_shown(ents), Platform.acl_clear, quoted(dir)))
   end
@@ -211,7 +215,7 @@ def parent_dir!(dir)
   end
   # The user who runs the lock is no threat to it: an entry for that user in a root-owned folder's ACL
   # (Finder's Sharing & Permissions writes one) does not count.
-  ents, acl_why, group = Platform.acl_opening(real, [owner_name(pst.uid), owner_name(Process.uid)].uniq, :parent)
+  ents, acl_why, group = Platform.acl_opening(real, [pst.uid, Process.uid].uniq, :parent)
   if ents && !ents.empty?
     die(format("%s is in %s, whose ACL lets others add or remove a folder there (%s), and the lock is never taken there: they could move the lock folder aside. Remove those entries from it, or name a lock in another folder with FABRIKITO_RUN_LOCK", dir, parent, acl_shown(ents)))
   end
@@ -230,12 +234,6 @@ end
 def open_bits(st, group)
   bits = st.mode & 0o022
   group ? (bits & 0o002) | (group[1] == 'w' ? 0o020 : 0) : bits
-end
-
-def owner_name(uid)
-  Etc.getpwuid(uid).name
-rescue StandardError
-  uid.to_s
 end
 
 # A folder for a command in a message, quoted for a shell, to be pasted: macOS's default and old-name
@@ -269,7 +267,7 @@ def lock_file!(lock)
   if st.uid != Process.uid
     die("#{lock} is owned by another user, and the lock is never taken through it: that user could remove it, or let others do so. Move it aside, or name a lock in a folder of your own with FABRIKITO_RUN_LOCK")
   end
-  ents, = Platform.acl_opening(lock, [owner_name(Process.uid)], :file)
+  ents, = Platform.acl_opening(lock, [Process.uid], :file)
   if ents && !ents.empty?
     die(format("%s has an ACL that lets others remove or replace it (%s), and the lock is never taken through it: remove the ACL (%s %s), or move it aside", lock, acl_shown(ents), Platform.acl_clear, quoted(File.dirname(lock))))
   end
