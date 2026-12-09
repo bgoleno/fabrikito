@@ -79,6 +79,10 @@ if default_lock
   old = Platform.legacy_lock_dir(home)
   legacy = utf8(File.expand_path(File.join(old, "run-exclusive.lock"))) if old
 end
+# File.expand_path, not the Pathname spelling team_config.rb uses for configured paths (#442): on macOS it
+# leaves some invisible characters (U+200C-U+200F, U+202A-U+202E, U+FEFF) out of a FABRIKITO_RUN_LOCK that
+# holds one, but every fabrikito, an older checkout too, spells the lock this way, and one lock is shared only
+# when all of them name it alike. The home folder of the legacy lock above comes from the user database.
 lock = utf8(File.expand_path(lock))
 holder = "#{lock}.holder"
 legacy_holder = legacy && "#{legacy}.holder"
