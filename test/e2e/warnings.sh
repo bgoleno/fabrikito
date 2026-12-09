@@ -31,10 +31,14 @@ held "every seat inheriting its mode" no
 mk "" "$(rule ask "$guard")"; w9 "permission_mode: auto"
 held "one seat inheriting beside one with a mode" note "em"
 # Merging: every role needs a deny or an ask on each merge pattern, unless it may merge.
-mo=$(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml warnings 2>&1)
+# The two cases that expect no warning at all name a state folder alone in its root: the auto team limit
+# (#422) counts the teams beside the state folder, and $T, the root of the run's $T/state, has the states
+# earlier cases made, enough to bring the share under the job limit plus the allowance and warn about it.
+mkdir -p $T/wn1/state $T/wn2/state
+mo=$(TEAM_STATE_DIR=$T/wn1/state ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml warnings 2>&1)
 [ -z "$mo" ] && ok "the example team as shipped has no warnings" || { bad "example team warnings"; echo "$mo"; }
 mk "permission_mode: auto" "$(rule deny "$guard")"; w9
-$S -c $T/v.yaml check 2>&1 | grep -qF "warning: " && bad "team-wide merge deny: unexpected warning" || ok "a team-wide deny on the merge patterns: no merge warning"
+TEAM_STATE_DIR=$T/wn2/state $S -c $T/v.yaml check 2>&1 | grep -qF "warning: " && bad "team-wide merge deny: unexpected warning" || ok "a team-wide deny on the merge patterns: no merge warning"
 mk "permission_mode: auto" "" ", permissions: { ask: [$guard] }"; w9
 mw=$($S -c $T/v.yaml check 2>&1)
 echo "$mw" | grep -qF "warning: w9 could merge a PR without being asked: no deny or ask rule matches $all." && ! echo "$mw" | grep -q "warning: em could merge" && ok "a role added without a merge deny or ask is named, with every missing pattern" || { bad "merge warning for w9"; echo "$mw" | grep warning; }

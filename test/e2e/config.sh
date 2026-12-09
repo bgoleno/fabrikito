@@ -248,7 +248,7 @@ REPO_EXTRA='docs_repos: [a/1, a/2, a/3, a/4, a/5, a/6, a/7, a/8, a/9, a/10, a/11
 # The writer seat in teams/example.yaml is commented. Uncommented, it must be a valid seat that renders under the
 # #117 line limit, with the skills the issue lists, the merge denies and no warning about merging.
 # Every call names a state folder of its own, alone in its root: the auto team limit (#422) counts the teams
-# beside it, and both the default (the checkout's .state, which earlier cases fill) and $T/state have others.
+# beside it, and $T, the root of the run's $T/state, has the states earlier cases made.
 mkdir -p $T/exw/teams $T/exw/state; sed -e "s#/path/to/your/checkout#$T/repo#g" -e 's#^  \# \(dw:\)#  \1#; /^  #   /s/^  #   /    /' -e 's#^  \# docs_repos:#  docs_repos:#' -e "s#\.\./roles#$SRC/roles#" $SRC/teams/example.yaml > $T/exw/teams/t.yaml
 exc="env TEAM_STATE_DIR=$T/exw/state ruby $SRC/lib/team_config.rb $T/exw/teams/t.yaml"; nw=$($exc render dw 2>&1 | wc -l | tr -d ' ')
 $exc validate >/dev/null 2>&1 && [ "$($exc role dw title)" = "Technical Writer" ] && [ "${nw:-0}" -gt 0 ] && [ "$nw" -lt 200 ] && ! $exc warnings 2>&1 | grep -q . \
