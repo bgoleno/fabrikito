@@ -196,12 +196,17 @@ out=$($S -c $T/v.yaml check 2>&1); rc=$?
 [ $rc -ne 0 ] && echo "$out" | grep -qF "$T/v.yaml is not valid UTF-8 (line 9)" && ok "rejects a team file that is not UTF-8, naming the line" || { bad "rejects a team file that is not UTF-8 (rc=$rc)"; echo "$out" | tail -2; }
 # A configured folder reached through a link to a folder whose name is not valid UTF-8 (#472): no rule can name its
 # real path (the settings JSON holds UTF-8 only), so check refuses it before anything starts, naming the field and
-# the folder with the bytes escaped, and settings stops with one line and writes nothing, never a stack trace. A seat
-# folder and repo.path, each its own team file; a seat folder through a link to a UTF-8 name is the control and keeps
-# its deny on the real path. Linux file systems take such a name; APFS refuses it.
+# the folder with the bytes escaped, and settings stops with one line and writes nothing, never a stack trace. Each
+# its own team file: repo.path, and a seat folder in each layout the auto-memory deny reads (see memory_checkouts):
+# outside git (seat), its own checkout with a .git folder (seatgit), and under a folder whose .git file names a git
+# folder that is not there (held), where the seat's own spellings would otherwise be denied as guessed memory folders.
+# A seat folder through a link to a UTF-8 name is the control and keeps its deny on the real path. Linux file
+# systems take such a name; APFS refuses it.
 V=$T/v472; VX=$'\xff'
 if mkdir -p "$V/s$VX" 2>/dev/null; then
-  mkdir -p "$V/r$VX/.git" $V/ok-s && ln -s "$V/s$VX" $V/ls && ln -s "$V/r$VX" $V/lr && ln -s $V/ok-s $V/lok || bad "v472: fixtures"
+  mkdir -p "$V/r$VX/.git" "$V/g$VX/.git" "$V/hs$VX" $V/h $V/ok-s && ln -s "$V/s$VX" $V/ls && ln -s "$V/r$VX" $V/lr \
+    && ln -s "$V/g$VX" $V/lg && printf 'gitdir: %s\n' "$V/h/missing" > $V/h/.git && ln -s "$V/hs$VX" $V/h/ls \
+    && ln -s $V/ok-s $V/lok || bad "v472: fixtures"
   RV=$(cd $V && pwd -P)
   v472() {
     cat > $V/$1.yaml <<Y
@@ -214,21 +219,30 @@ roles:
   em: { title: M, workdir: { type: project, path: $3 }, prompt_text: "p" }
 Y
   }
-  v472 seat $T/repo $V/ls; v472 repo $V/lr $T/proj; v472 ok $T/repo $V/lok
+  v472 seat $T/repo $V/ls; v472 seatgit $T/repo $V/lg; v472 held $T/repo $V/h/ls; v472 repo $V/lr $T/proj
+  v472 ok $T/repo $V/lok
   vbad=
-  for k in seat repo; do
-    if [ $k = seat ]; then vf="roles.em.workdir.path ($V/ls)"; vr="$RV/s\\xFF"; else vf="repo.path ($V/lr)"; vr="$RV/r\\xFF"; fi
+  for k in seat seatgit held repo; do
+    case $k in
+      seat) vf="roles.em.workdir.path ($V/ls)"; vr="$RV/s\\xFF" ;;
+      seatgit) vf="roles.em.workdir.path ($V/lg)"; vr="$RV/g\\xFF" ;;
+      held) vf="roles.em.workdir.path ($V/h/ls)"; vr="$RV/hs\\xFF" ;;
+      repo) vf="repo.path ($V/lr)"; vr="$RV/r\\xFF" ;;
+    esac
     vout=$($S -c $V/$k.yaml check 2>&1); vrc=$?
     [ $vrc != 0 ] || vbad="$vbad $k-check(rc 0)"
     echo "$vout" | grep -qF "team config error: $vf leads to a folder whose name is not valid UTF-8 ($vr)" || vbad="$vbad $k-message"
     echo "$vout" | grep -qE '\.rb:[0-9]+:in' && vbad="$vbad $k-stack-trace"
     [ -n "$vbad" ] && { echo "$vout" | tail -3 | LC_ALL=C cat -v; }
   done
-  # settings does not validate first: its own backstop stops it, with one line on stderr and nothing on stdout.
-  vso=$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $V/seat.yaml settings em 2>"$V/settings.err"); vrc=$?
-  [ $vrc != 0 ] && [ -z "$vso" ] && [ "$(wc -l < "$V/settings.err" | tr -d ' ')" = 1 ] \
-    && grep -qF "team config error: the settings for em cannot be written: a path in its rules is not valid UTF-8" "$V/settings.err" \
-    || { vbad="$vbad settings(rc $vrc)"; head -3 "$V/settings.err" | LC_ALL=C cat -v; }
+  # settings does not validate first: its own backstop stops it, with one line on stderr and nothing on stdout,
+  # whether the bytes first meet the JSON writer or, in the held layout, the memory folder's name.
+  for k in seat held; do
+    vso=$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $V/$k.yaml settings em 2>"$V/settings.err"); vrc=$?
+    [ $vrc != 0 ] && [ -z "$vso" ] && [ "$(wc -l < "$V/settings.err" | tr -d ' ')" = 1 ] \
+      && grep -qF "team config error: the settings for em cannot be written: a path in its rules is not valid UTF-8" "$V/settings.err" \
+      || { vbad="$vbad $k-settings(rc $vrc)"; head -3 "$V/settings.err" | LC_ALL=C cat -v; }
+  done
   vout=$($S -c $V/ok.yaml check 2>&1) || { vbad="$vbad control-check"; echo "$vout" | tail -2; }
   TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $V/ok.yaml settings em | ruby -rjson -e 'puts JSON.parse(STDIN.read)["permissions"]["deny"]' \
     | grep -qxF "Edit(/$RV/ok-s/.claude/settings.json)" || vbad="$vbad control-deny"
