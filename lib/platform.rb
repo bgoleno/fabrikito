@@ -240,7 +240,8 @@ module Platform
       mask_w = mask[1][1] == 'w'
       ents.select do |e|
         m = e.match(/\A(user|group):([^:]*):([r-][w-][x-])\z/n)
-        # The owners, as user:: or by name, are not someone else; group:: (the folder's group) is.
+        # The owners, as user:: or by uid (getfacl --numeric), are not someone else; group:: (the folder's
+        # group) is.
         m && !(m[1] == 'user' && (m[2].empty? || own.include?("user:#{m[2]}".b))) && m[3][1] == 'w' && mask_w
       end
     end
