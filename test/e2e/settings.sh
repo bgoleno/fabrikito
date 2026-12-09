@@ -1080,4 +1080,59 @@ senv=$(tmux show-environment -t '=tk-em:' TEAM_STATE_DIR 2>&1)
 [ $rc = 0 ] && [ "$senv" = "TEAM_STATE_DIR=$T/ks4" ] && [ -f $T/ks4/settings/em.json ] \
   && ok "state: up with TEAM_STATE_DIR set passes the resolved folder to the seat's session" || { bad "state: TEAM_STATE_DIR passed to the seat (rc=$rc env=$senv)"; echo "$up" | tail -3; }
 TEAM_STATE_DIR=$T/ks4 $S -c $T/k.yaml down --yes >/dev/null 2>&1
+
+echo "--- a path from the team file or the environment keeps every character (#442)"
+# On macOS, Ruby's File.expand_path and File.absolute_path leave some invisible characters out of the
+# path they return (U+200C-U+200F, U+202A-U+202E, U+FEFF), which APFS does not ignore: the path named
+# another folder. U+200C (zero-width non-joiner) is common in Persian and Urdu words. Every value below
+# holds one: the team file's folder, repo.path, storage.volume and storage.root, state:, a project seat's
+# folder, roles.<id>.tmpdir (inside the volume and naming the team and the role, as validate asks) and CLAUDE_CONFIG_DIR. Linux keeps them on main too.
+Z=$'\xe2\x80\x8c'; Q=$T/z442; RQ=$RT/z442
+mkdir -p "$Q/d${Z}ir" "$Q/r${Z}epo" "$Q/s${Z}eat" "$Q/st${Z}ate" "$Q/v${Z}ol/t${Z}mp/tz/z1" "$Q/c${Z}fg" "$Q/v${Z}ol" \
+  && git init -q "$Q/r${Z}epo" && git init -q "$Q/s${Z}eat" || bad "z442: folders with U+200C in their names"
+cat > "$Q/d${Z}ir/team.yaml" <<Y
+team: tz
+repo: { path: "$Q/r${Z}epo", github: local/origin.git, base: origin/main }
+project: { name: TestBoard, url: "https://github.com/users/x/projects/9" }
+storage: { volume: "$Q/v${Z}ol", root: "r${Z}oot" }
+state: "$Q/st${Z}ate"
+sessions: { prefix: tz }
+prompts: { common: $SRC/roles/common.md }
+roles:
+  z1: { title: Z1, workdir: { type: project, path: "$Q/s${Z}eat" }, tmpdir: "$Q/v${Z}ol/t${Z}mp/tz/z1", prompt_text: "p" }
+Y
+ztc() { env -u TEAM_STATE_DIR CLAUDE_CONFIG_DIR="$Q/c${Z}fg" ruby $SRC/lib/team_config.rb "$Q/d${Z}ir/team.yaml" "$@"; }
+zout=$(ztc validate 2>&1); zrc=$?
+zbad=
+[ "$zrc" = 0 ] || zbad="$zbad validate"
+[ "$(ztc get repo.path 2>/dev/null)" = "$Q/r${Z}epo" ] || zbad="$zbad repo.path"
+[ "$(ztc get storage.volume 2>/dev/null)" = "$Q/v${Z}ol" ] || zbad="$zbad storage.volume"
+[ "$(ztc get storage.worktree_root 2>/dev/null)" = "$Q/v${Z}ol/r${Z}oot" ] || zbad="$zbad storage.worktree_root"
+[ "$(ztc get state.dir 2>/dev/null)" = "$Q/st${Z}ate" ] || zbad="$zbad state.dir"
+[ "$(ztc get state.own_dir 2>/dev/null)" = "$Q/st${Z}ate" ] || zbad="$zbad state.own_dir"
+[ "$(ztc get claude.config_dir 2>/dev/null)" = "$Q/c${Z}fg" ] || zbad="$zbad claude.config_dir"
+[ "$(ztc workdir z1 2>/dev/null)" = "$Q/s${Z}eat" ] || zbad="$zbad workdir"
+[ "$(ztc role z1 tmpdir 2>/dev/null)" = "$Q/v${Z}ol/t${Z}mp/tz/z1" ] || zbad="$zbad tmpdir"
+[ -z "$zbad" ] && ok "a path with U+200C in the team file or CLAUDE_CONFIG_DIR: validate passes, and get, workdir and tmpdir print it with the character kept" \
+  || { bad "paths with U+200C:$zbad"; printf '%s\n' "$zout" | tail -2; for k in repo.path storage.volume state.dir claude.config_dir; do ztc get $k | LC_ALL=C cat -v; done; }
+# settings: the config folder's rules, the seat's note and temp folder, and the auto-memory folders of the
+# repository and of the seat's folder, whose names have one - for U+200C, as Claude Code names them.
+zset=$(ztc settings z1 2>&1)
+zbad=
+for r in "Edit(/$Q/c${Z}fg/settings.json)" "Edit(/$Q/v${Z}ol/t${Z}mp/tz/z1/**)" "Edit(/$Q/st${Z}ate/notes/z1.md)" \
+  "Edit(/$Q/c${Z}fg/projects/$(enc $Q/r)-epo/memory/**)" "Edit(/$Q/c${Z}fg/projects/$(enc $Q/s)-eat/memory/**)" \
+  "Edit(/$Q/c${Z}fg/projects/$(enc $RQ/r)-epo/memory/**)" "Edit(/$Q/c${Z}fg/projects/$(enc $RQ/s)-eat/memory/**)"; do
+  printf '%s' "$zset" | ruby -rjson -e 'p = JSON.parse(STDIN.read)["permissions"]; exit((p["deny"] + p["allow"]).include?(ARGV[0]) ? 0 : 1)' "$r" 2>/dev/null || zbad="$zbad $r"
+done
+for c in cfg vol state repo seat; do printf '%s' "$zset" | grep -qF "$Q/$c" && zbad="$zbad shortened($c)"; done
+[ -z "$zbad" ] && ok "settings: the config folder, the note, the temp folder and the auto-memory folders of a team with U+200C in its paths keep the character" \
+  || { bad "settings with U+200C paths:$zbad"; printf '%s' "$zset" | grep -E 'memory|cfg' | head -6 | LC_ALL=C cat -v; }
+# Outside a UTF-8 locale (LC_ALL=C, env -i, cron) this file's own folder is tagged US-ASCII: a copy installed in
+# a folder with é in its name must still load and spell the team's paths, as on main.
+mkdir -p "$Q/i"$'\xc3\xa9'"nst" && cp -R $SRC/lib $SRC/roles $SRC/plugin "$Q/i"$'\xc3\xa9'"nst/" || bad "z442: a copy in a folder with é"
+zic() { env -u TEAM_STATE_DIR LC_ALL=C CLAUDE_CONFIG_DIR="$Q/c${Z}fg" ruby "$Q/i"$'\xc3\xa9'"nst/lib/team_config.rb" "$Q/d${Z}ir/team.yaml" "$@"; }
+zout=$(zic validate 2>&1); zrc=$?
+[ "$zrc" = 0 ] && [ "$(zic get repo.path 2>&1)" = "$Q/r${Z}epo" ] && [ "$(zic get claude.config_dir 2>&1)" = "$Q/c${Z}fg" ] \
+  && ok "under LC_ALL=C, a copy installed in a folder with é in its name loads, validates and prints the team's paths with U+200C kept" \
+  || { bad "LC_ALL=C and an install folder with é (validate rc=$zrc)"; printf '%s\n' "$zout" | tail -2 | LC_ALL=C cat -v; zic get repo.path 2>&1 | tail -1 | LC_ALL=C cat -v; }
 e2e_end=settings # the last line: test/e2e.sh checks that the file ran to here
