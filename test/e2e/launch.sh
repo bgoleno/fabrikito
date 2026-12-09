@@ -28,7 +28,7 @@ grep -qF "Reply with exactly one line, \`fabrikito plugin loaded\`, and nothing 
 # (it sits in every seat's skill list, so it costs context everywhere); no @@PLACEHOLDER@@ is left
 # (skills are not rendered); a skill only the owner may start sets disable-model-invocation; and no skill
 # has allowed-tools unless it is listed here, since that lets it use those tools without asking in every
-# seat. Names of projects or people cannot be told apart generically: the pre-commit git grep covers them.
+# seat. No skill runs a shell command when it loads or declares hooks (#476), with no list to allow one. Names of projects or people cannot be told apart generically: the pre-commit git grep covers them.
 # skill_check <plugin folder>: prints "ok <n>" for n skills that pass, else one line per refusal.
 skill_check() { ruby -ryaml -e '
   owner_only = %w[merge-train]
@@ -45,6 +45,10 @@ skill_check() { ruby -ryaml -e '
     errs << "#{s}: an @@PLACEHOLDER@@ is left" if t =~ /@@[A-Z_]+@@/
     errs << "#{s}: owner-only, needs disable-model-invocation: true" if owner_only.include?(s) && fm["disable-model-invocation"] != true
     errs << "#{s}: allowed-tools needs review (add the skill to may_allow_tools in test/e2e/launch.sh)" if fm.key?("allowed-tools") && !may_allow_tools.include?(s)
+    # Claude Code runs these when the skill loads, without asking (#476): the whole file is read, so a code
+    # block or the frontmatter hides none. A tilde fence is refused too, to fail closed.
+    errs << "#{s}: runs a shell command when it loads (!` at a line\x27s start or after whitespace, or a ```! fence)" if t =~ /(?:^|\s)!`/ || t =~ /^[ \t]*(?:`{3,}|~{3,})!/
+    errs << "#{s}: declares hooks, which run commands on a seat\x27s tool calls without asking" if fm.key?("hooks")
   end
   errs << "no skills found" if n.zero?
   puts errs.empty? ? "ok #{n}" : errs' "$1" 2>&1; }
