@@ -293,7 +293,8 @@ leftover_values() {
 }
 
 # The socket a plain `tmux` command run from here reaches, worked out the way tmux 3.7 picks it: the
-# one named in $TMUX when that is set, else tmux-<uid>/default under TMUX_TMPDIR. tmux falls back to
+# one named in $TMUX when that is set and its socket part is not empty (tmux, and test/guard/tmux,
+# ignore a value that starts with a comma, #469), else tmux-<uid>/default under TMUX_TMPDIR. tmux falls back to
 # /tmp, silently, when TMUX_TMPDIR is empty or names a folder that does not exist (seen 2026-10-30),
 # so those count as /tmp. A value with a colon is taken as /tmp too, since it cannot be told apart.
 # tmux connects through links, so the whole path is resolved (real_path): a private-looking
@@ -306,7 +307,7 @@ tmux_socket() {
 # The socket path tmux_socket resolves, as written (the . keeps a trailing newline the $( ) would drop).
 tmux_socket_path() {
   local d
-  if [ -n "${TMUX:-}" ]; then
+  if [ -n "${TMUX:-}" ] && [ "${TMUX#,}" = "$TMUX" ]; then
     printf '%s' "${TMUX%%,*}"
   else
     d=${TMUX_TMPDIR:-}
