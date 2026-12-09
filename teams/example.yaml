@@ -198,6 +198,9 @@ permissions:
 
 # Seats start in this order. Each needs: title, workdir, and one of `prompt` (a file) or
 # `prompt_text` (inline). `summary` is the line shown in the roster every seat sees.
+# To remove or rename a role, or change sessions.prefix or a role's `session`, run `down` before the
+# edit and `up` after it: seats started from the old file keep their old names (status names them as
+# LEFTOVER, and down --yes stops them). See docs/team-file.md.
 # Each seat costs tokens while it works, so start only the seats a task needs: docs/right-sizing.md.
 # Optional per role: `gate_on_stop:` (see repo.gate), `model:`, `effort:` and `permission_mode:` (override sessions.claude),
 # `permissions:` (added to the team's), `session:` (tmux name), `kickoff:` (first message),

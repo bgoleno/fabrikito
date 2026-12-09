@@ -33,13 +33,14 @@ grefused "with -S naming the socket in /tmp" tmux -S $GDEF ls
 grefused "with -L and TMUX_TMPDIR unset" env -u TMUX_TMPDIR tmux -L default ls
 # The launcher under test. status only reads the seats and is not among the commands that refuse the
 # default server themselves (#105), so with TMUX_TMPDIR gone or TMUX set its has-session calls went
-# wherever tmux took them. Now each fails at the guard, and status shows the seat as down.
+# wherever tmux took them. Now each fails at the guard, and status shows the seat as down. A bare
+# has-session (no target) is the scan for leftover seats asking whether the server answers (#412).
 $S -c $T/team.yaml status 2>&1 | grep -qE '^em +.* tt-em +up ' || bad "test setup: status does not show em as up"
 gstatus() {
   local how=$1 out; shift; : > $GREF
   gguard || { bad "status $how: not tried, as tmux here is $(command -v tmux) and not the guard"; return; }
   out=$(TMUX_GUARD_LOG=$GREF "$@" $S -c $T/team.yaml status 2>&1)
-  [ -s $GREF ] && ! grep -qv '^tmux-guard: refused: tmux has-session ' $GREF && echo "$out" | grep -qE '^em +.* tt-em +down ' \
+  [ -s $GREF ] && ! grep -qvE '^tmux-guard: refused: tmux has-session( |: )' $GREF && echo "$out" | grep -qE '^em +.* tt-em +down ' \
     && ok "the launcher's status $how: each of its tmux calls fails at the guard, and it shows em as down" || { bad "status $how"; echo "$out" | head -4 | cut -c1-200; head -3 $GREF | cut -c1-200; }
 }
 gstatus "with TMUX_TMPDIR naming a folder that is not there" env TMUX_TMPDIR=$T/no-such-dir
