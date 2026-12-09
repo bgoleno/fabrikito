@@ -84,6 +84,25 @@ else
   skip "up refuses a private TMUX_TMPDIR whose socket links to the default socket's path spelt with . and name/.., with no default server yet" "this file system made no link"
   skip "up in the C locale refuses TMUX naming a path through a link, both with non-ASCII names, that leads to the default socket's path" "this file system made no link"
 fi
+# When a socket path cannot be resolved, up cannot tell whether it is the default server's, so it
+# refuses (#463): an empty result, read as "not the default server", let it go ahead. A stand-in ruby
+# first on PATH fails real_path's script for paths under one prefix only (the other side still resolves,
+# and the team file is still parsed); it is checked first. Once for the private socket's path, once for
+# the default one's.
+mkdir -p $T/norp $T/norpd
+printf '#!/bin/sh\ncase "$1 $2" in "-e "*"File.realpath(p).b"*) case "$4" in "%s"*) exit 1 ;; esac ;; esac\nexec %s "$@"\n' "$T/tmux/" "$(command -v ruby)" > $T/norp/ruby; chmod +x $T/norp/ruby
+printf '#!/bin/sh\ncase "$1 $2" in "-e "*"File.realpath(p).b"*) case "$4" in /tmp/tmux-*) exit 1 ;; esac ;; esac\nexec %s "$@"\n' "$(command -v ruby)" > $T/norpd/ruby; chmod +x $T/norpd/ruby
+# norp_ok <stand-in folder> <path>: the stand-in fails real_path's script for path, and runs it for /
+norp_ok() { local s='p = ARGV[0]; (File.realpath(p).b rescue nil); print 1'
+  [ -z "$(PATH=$1:$PATH ruby -e "$s" -- "$2" 2>/dev/null)" ] && [ "$(PATH=$1:$PATH ruby -e "$s" -- /)" = 1 ]; }
+norp_ok $T/norp "$T/tmux/" && lt_norp=1 || lt_norp=0
+lt "PATH=$T/notmux:$T/norp:$PATH" TMUX_TMPDIR=$T/tmux $S -c $T/lt.yaml up --no-view
+[ $lt_norp = 1 ] && refused_default && echo "$out" | grep -qF "could not be resolved" && echo "$out" | grep -qF "$T/tmux/tmux-$(id -u)/default" \
+  && ok "up refuses when the tmux socket path cannot be resolved, naming the path, before any tmux call" || { bad "up with a socket path real_path cannot resolve (stand-in=$lt_norp rc=$rc, calls=$calls)"; echo "$out"; }
+norp_ok $T/norpd /tmp/tmux-x && lt_norp=1 || lt_norp=0
+lt "PATH=$T/notmux:$T/norpd:$PATH" TMUX_TMPDIR=$T/tmux $S -c $T/lt.yaml up --no-view
+[ $lt_norp = 1 ] && refused_default && echo "$out" | grep -qF "could not be resolved" && echo "$out" | grep -qF "/tmp/tmux-$(id -u)/default" \
+  && ok "up refuses when the default tmux socket path cannot be resolved, naming the path, before any tmux call" || { bad "up with a default socket path real_path cannot resolve (stand-in=$lt_norp rc=$rc, calls=$calls)"; echo "$out"; }
 lt TMUX_TMPDIR=$T/tmux $S -c $T/lt.yaml up --no-view
 [ "$calls" -gt 0 ] && ! echo "$out" | grep -qF "default tmux server" && ok "up goes ahead on a private TMUX_TMPDIR" || { bad "up on a private server was refused (rc=$rc, calls=$calls)"; echo "$out"; }
 lt CDPATH=/ TMUX_TMPDIR=tmp sh -c 'cd / && exec "$@"' sh $S -c $T/lt.yaml up --no-view

@@ -236,6 +236,62 @@ foreign_session() {
   echo "session $sess is another team's$from, not this team's ($CONFIG): $why. Two team files with the same sessions.prefix name the same sessions on one tmux server, and so does one team file run with two state folders (TEAM_STATE_DIR). Give this team a prefix of its own, or run the command as the session's team: with its team file (-c) and its state folder. If the session is this team's own (its state folder was moved, or its repository renamed, while the seat ran), hand it over: $fix"
 }
 
+# The seats this team started under an older team file (#412): sessions on the server that up started
+# for this team, under a name the team file gives no seat now (a role removed or renamed, or the prefix
+# or a session name changed). One per line: session, role and the team file that started it, by tabs.
+# A session is this team's only when all four of the values up stores match: TEAM_CONFIG is this team
+# file, TEAM_STATE_REAL this team's state folder, TEAM_GITHUB its repository, and TEAM_ROLE is set. A
+# session matching in part (another repository with the same state folder, no role, another team file
+# with the same state folder and repository) is not, nor is another team's. Like
+# foreign_session this guards against a mistake, not an attack: whoever can run tmux can set the
+# values. Nothing is printed when tmux cannot list the sessions (no server, or the tests' guard). A bare
+# has-session asks first whether the server answers at all, so a status that cannot reach tmux still
+# makes no call but has-session (cmd_status).
+leftover_sessions() {
+  local names own="" r sess
+  tmux has-session 2>/dev/null || return 0
+  names=$(tmux -u list-sessions -F '#{session_name}' 2>/dev/null) || return 0
+  [ -n "$names" ] || return 0
+  for r in $ROLES; do own="$own$(session "$r")"$'\n'; done
+  while IFS= read -r sess; do
+    [ -n "$sess" ] || continue
+    case $'\n'$own in *$'\n'"$sess"$'\n'*) continue ;; esac
+    leftover_values "$sess" || continue
+    printf '%s\t%s\t%s\n' "$sess" "$LO_ROLE" "$LO_FILE"
+  done <<<"$names"
+}
+
+# leftover_values <session>: 0, with LO_ROLE and LO_FILE set from the session's environment, when the
+# session carries this team file, its state folder, its repository and a role (leftover_sessions); 1 otherwise.
+# down asks it again just before each kill, so a session whose values changed since the list is left.
+leftover_values() {
+  local env line st="" gh="" mine
+  LO_ROLE="" LO_FILE=""
+  # -u: see foreign_session (a value with a non-ASCII character comes back whole). =<name>: with the colon,
+  # as for the kill in cmd_down: tmux reads a dot in a target as a pane separator, so a session named
+  # a.b is missed as =a.b (#461 has the other targets).
+  env=$(tmux -u show-environment -t "=$1:" 2>/dev/null) || return 1
+  while IFS= read -r line; do
+    case $line in
+      TEAM_STATE_REAL=*) st=${line#*=} ;;
+      TEAM_GITHUB=*) gh=${line#*=} ;;
+      TEAM_ROLE=*) LO_ROLE=${line#*=} ;;
+      TEAM_CONFIG=*) LO_FILE=${line#*=} ;;
+    esac
+  done <<<"$env"
+  [ -n "$LO_ROLE" ] && [ -n "$st" ] && [ -n "$LO_FILE" ] && [ "$gh" = "$GITHUB" ] || return 1
+  # The same team file too: teams may share one state folder and repository (TEAM_STATE_DIR set for
+  # several, as the e2e run does), and to another team's file these seats are not leftovers. A seat
+  # started from a file since moved or renamed is not found; status and down name the file they read.
+  if [ "$LO_FILE" != "$CONFIG" ]; then
+    mine=$(real_path "$CONFIG") || return 1
+    [ "$(real_path "$LO_FILE")" = "$mine" ] || return 1
+  fi
+  [ "$st" = "$STATE" ] && return 0
+  mine=$(real_path "$STATE") || mine=""
+  [ -n "$mine" ] && [ "$st" = "$mine" ]
+}
+
 # The socket a plain `tmux` command run from here reaches, worked out the way tmux 3.7 picks it: the
 # one named in $TMUX when that is set, else tmux-<uid>/default under TMUX_TMPDIR. tmux falls back to
 # /tmp, silently, when TMUX_TMPDIR is empty or names a folder that does not exist (seen 2026-10-30),
@@ -243,18 +299,34 @@ foreign_session() {
 # tmux connects through links, so the whole path is resolved (real_path): a private-looking
 # TMUX_TMPDIR whose tmux-<uid> folder or socket links to the default one is the default one.
 tmux_socket() {
-  local d s
+  local s
+  s=$(tmux_socket_path; printf .); s=${s%.}
+  real_path "$s"
+}
+# The socket path tmux_socket resolves, as written (the . keeps a trailing newline the $( ) would drop).
+tmux_socket_path() {
+  local d
   if [ -n "${TMUX:-}" ]; then
-    s=${TMUX%%,*}
+    printf '%s' "${TMUX%%,*}"
   else
     d=${TMUX_TMPDIR:-}
     case $d in "" | *:*) d=/tmp ;; esac
     [ -d "$d" ] || d=/tmp
-    s=$d/tmux-$(id -u)/default
+    printf '%s' "$d/tmux-$(id -u)/default"
   fi
-  real_path "$s"
 }
 default_tmux_socket() { real_path "/tmp/tmux-$(id -u)/default"; }
+
+# Whether the tmux socket is the default server's: 0 yes, 1 no, 2 a path could not be resolved
+# (real_path failed or printed nothing), which the callers take as "it may be", never as "no" (#463).
+# Sets DEFAULT_SOCK to the default socket's real path, and UNRESOLVED to the path that failed.
+on_default_tmux() {
+  local raw s
+  raw=$(tmux_socket_path; printf .); raw=${raw%.}
+  s=$(real_path "$raw") && [ -n "$s" ] || { UNRESOLVED=$raw; return 2; }
+  DEFAULT_SOCK=$(default_tmux_socket) && [ -n "$DEFAULT_SOCK" ] || { UNRESOLVED=/tmp/tmux-$(id -u)/default; return 2; }
+  [ "$s" = "$DEFAULT_SOCK" ]
+}
 
 # Path $1 with every link in it resolved, as far as it exists (the socket or its folder may not exist
 # yet); the rest is appended. A relative path is taken from the current folder, as tmux does.
@@ -293,10 +365,13 @@ real_path() {
 # --default-socket overrides it for a team that is meant to run there.
 # Usage: refuse_default_tmux <command> <what it would do>.
 refuse_default_tmux() {
-  local cmd=$1 what=$2
+  local cmd=$1 what=$2 rc=0 how
   ! config_in_teams || return 0
-  [ "$(tmux_socket)" = "$(default_tmux_socket)" ] || return 0
-  die "refusing to $what for $CONFIG on the default tmux server ($(default_tmux_socket)), where your real team runs: the team file is outside $HERE/teams/, so it looks like a throwaway team. Run it on a private server: d=\$($HERE/test/live-env.sh new); $HERE/test/live-env.sh run \"\$d\" $SELF -c $CONFIG $cmd (or unset TMUX, TEAM_CONFIG and TEAM_SCRIPT, point TMUX_TMPDIR at a folder that exists, and keep the -c). If this team is meant to run on the default server, pass $cmd --default-socket."
+  on_default_tmux || rc=$?
+  [ $rc != 1 ] || return 0
+  how="Run it on a private server: d=\$($HERE/test/live-env.sh new); $HERE/test/live-env.sh run \"\$d\" $SELF -c $CONFIG $cmd (or unset TMUX, TEAM_CONFIG and TEAM_SCRIPT, point TMUX_TMPDIR at a folder that exists, and keep the -c). If this team is meant to run on the default server, pass $cmd --default-socket."
+  [ $rc != 2 ] || die "refusing to $what for $CONFIG: the tmux socket path $(printf '%q' "$UNRESOLVED") could not be resolved, so this may be the default tmux server, where your real team runs, and the team file is outside $HERE/teams/, so it looks like a throwaway team. $how"
+  die "refusing to $what for $CONFIG on the default tmux server ($DEFAULT_SOCK), where your real team runs: the team file is outside $HERE/teams/, so it looks like a throwaway team. $how"
 }
 
 # Whether the team file is in teams/ next to this script (real paths), where real teams are kept.
@@ -1141,6 +1216,12 @@ cmd_status() {
     alive "$r" || continue
     d=$(foreign_session "$r"); [ -z "$d" ] || echo "NOTICE $r: $d"
   done
+  # This team's seats that the team file no longer names (#412): down --yes stops them.
+  local lo_s lo_r lo_f
+  while IFS=$'\t' read -r lo_s lo_r lo_f; do
+    [ -n "$lo_s" ] || continue
+    echo "LEFTOVER $(log_field "$lo_s"): role $(log_field "$lo_r"), started with the team file $(log_field "$lo_f"); this team file names no seat with that session (a role removed or renamed, or a changed prefix or session name): down --yes stops it"
+  done < <(leftover_sessions)
   status_box_notices
 }
 
@@ -1958,8 +2039,11 @@ sender_refusal() {
     owner) echo "TEAM_ROLE 'owner' is reserved: [from owner] is used only when TEAM_ROLE is unset, outside every seat"; return ;;
     launcher) echo "TEAM_ROLE 'launcher' is reserved for the kickoff's [from launcher] label"; return ;;
     live-test)
-      [ "$(tmux_socket)" != "$(default_tmux_socket)" ] ||
-        echo "TEAM_ROLE 'live-test' is for live tests on a private tmux server (test/live-env.sh run), and this say addresses the default tmux server ($(default_tmux_socket)), where the real team runs"
+      r=0; on_default_tmux || r=$?
+      case $r in
+        0) echo "TEAM_ROLE 'live-test' is for live tests on a private tmux server (test/live-env.sh run), and this say addresses the default tmux server ($DEFAULT_SOCK), where the real team runs" ;;
+        2) echo "TEAM_ROLE 'live-test' is for live tests on a private tmux server (test/live-env.sh run), and the tmux socket path of this say, $(printf '%q' "$UNRESOLVED"), could not be resolved, so it may address the default tmux server, where the real team runs" ;;
+      esac
       return ;;
   esac
   for r in $ROLES; do [ "$r" = "$1" ] && return; done
@@ -2350,6 +2434,9 @@ cmd_down() {
   # With or without --yes: even the dry run lists the real seats (#105).
   [ "$default_ok" = 1 ] || refuse_default_tmux down "stop seats"
   refuse_state_mismatch down "$state_ok"
+  # Only a down of the whole team reaches the seats an older team file started (#412): one that names
+  # roles stops those seats alone.
+  local named=$roles lo lo_s lo_r lo_f
   roles=${roles:-$ROLES}
   for r in $roles; do check_role "$r"; done
   # Nothing is stopped, or listed as this team's to stop, while a session down would reach is
@@ -2357,6 +2444,7 @@ cmd_down() {
   for r in $roles; do
     a=$(foreign_session "$r"); [ -z "$a" ] || die "refusing to stop seats: $a"
   done
+  [ -n "$named" ] && lo="" || lo=$(leftover_sessions)
   for r in $roles; do
     alive "$r" || continue
     if [ $yes -eq 1 ]; then
@@ -2366,6 +2454,21 @@ cmd_down() {
       echo "would kill $r ($(session "$r")); rerun with --yes"
     fi
   done
+  # Each by its exact name, and only if its values still say it is this team's: they are read again
+  # just before the kill, so a session that changed since the list was made is left alone.
+  while IFS=$'\t' read -r lo_s lo_r lo_f; do
+    [ -n "$lo_s" ] || continue
+    if [ $yes -eq 1 ]; then
+      if leftover_values "$lo_s" && [ "$LO_ROLE" = "$lo_r" ]; then
+        tmux kill-session -t "=$lo_s:"
+        echo "killed $(log_field "$lo_s") (role $(log_field "$lo_r"), a seat this team file no longer names)"
+      else
+        echo "left $(log_field "$lo_s") alone: its values changed after down read them, so it is no longer known to be this team's"
+      fi
+    else
+      echo "would kill $(log_field "$lo_s") (role $(log_field "$lo_r"), started with the team file $(log_field "$lo_f"), a seat this team file no longer names); rerun with --yes"
+    fi
+  done <<<"$lo"
 }
 
 case "${1:-}" in
