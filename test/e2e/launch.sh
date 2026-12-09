@@ -137,11 +137,20 @@ tmux has-session -t '=to-s' 2>/dev/null && ! echo "$o_st$o_dn" | grep -qF 'to-s'
   && ok "down --yes and status leave alone, and do not name, a session with this team file, its repository and a role but another state folder" || bad "down or status reached a session with another state folder"
 # A leftover whose session name holds a dot, which tmux reads as a pane separator in a target written
 # =<name>: it is found, named and stopped through =<name>: (#461 has the rest of fabrikito's targets).
-tmux new-session -d -s to.d -e TEAM_ROLE=d -e TEAM_STATE_REAL=$o_real -e TEAM_GITHUB=local/origin.git -e TEAM_CONFIG=$T/o.yaml "sleep 600"
-o_st=$(os status 2>&1); o_dn=$(os down --yes 2>&1); o_rc=$?
-echo "$o_st" | grep -qF "LEFTOVER to.d: role d, started with the team file $T/o.yaml;" && echo "$o_dn" | grep -qxF "killed to.d (role d, a seat this team file no longer names)" && [ $o_rc = 0 ] && ! tmux has-session -t '=to.d:' 2>/dev/null \
-  && ok "a leftover whose session name holds a dot is named by status and stopped by down --yes" || { bad "a leftover whose session name holds a dot (down rc=$o_rc)"; echo "$o_st" | grep -F to.d; echo "$o_dn" | tail -3; }
-tmux kill-session -t '=to.d:' 2>/dev/null
+# Some tmux builds (Ubuntu 24.04's) turn the dot into '_' when they make the session: the name is read
+# back by the session's id, and where it holds no dot the case is skipped, since no session name there
+# can hold one. The cleanup goes by the id, so no session of this case is left for later areas.
+o_did=$(tmux new-session -d -P -F '#{session_id}' -s to.d -e TEAM_ROLE=d -e TEAM_STATE_REAL=$o_real -e TEAM_GITHUB=local/origin.git -e TEAM_CONFIG=$T/o.yaml "sleep 600")
+o_dname=; [ -n "$o_did" ] && o_dname=$(tmux display-message -p -t "$o_did" '#{session_name}' 2>/dev/null)
+case $o_dname in
+  '') bad "a leftover whose session name holds a dot: tmux made no session to.d, or its name could not be read back (id [$o_did])" ;;
+  *.*)
+    o_st=$(os status 2>&1); o_dn=$(os down --yes 2>&1); o_rc=$?
+    echo "$o_st" | grep -qF "LEFTOVER $o_dname: role d, started with the team file $T/o.yaml;" && echo "$o_dn" | grep -qxF "killed $o_dname (role d, a seat this team file no longer names)" && [ $o_rc = 0 ] && ! tmux has-session -t "=$o_dname:" 2>/dev/null \
+      && ok "a leftover whose session name holds a dot is named by status and stopped by down --yes" || { bad "a leftover whose session name holds a dot (down rc=$o_rc)"; echo "$o_st" | grep -F "$o_dname"; echo "$o_dn" | tail -3; } ;;
+  *) skip "a leftover whose session name holds a dot is named by status and stopped by down --yes" "this tmux does not keep a dot in a session name: it made [$o_dname]" ;;
+esac
+[ -n "$o_did" ] && tmux kill-session -t "$o_did" 2>/dev/null
 # A changed prefix: every seat the old file started is a leftover, and the new names are down.
 ow tp a b; os up --no-view >/dev/null 2>&1
 ow tq a b
