@@ -520,26 +520,46 @@ class TeamConfig
 
   # The shared prompt told every seat not to work in the main checkout, and rule 6 allowed git reset
   # --hard and git clean in "your own worktree", which for a project seat in repo.path read as the
-  # owner's checkout (#407). Such a seat is told its folder is the main checkout, and rule 6 never
-  # allows those two there (the owner's decision). Every other seat gets the text it had, byte for byte.
+  # owner's checkout (#407). Such a seat is told its folder is the main checkout, and rule 6 there
+  # forbids rm -rf except on paths the seat made itself, and anything that discards uncommitted changes
+  # or switches the branch, not only those two commands (the owner's ruling on #439). Every other seat
+  # gets the text it had, byte for byte.
   def workdir_vars(id)
     w = workdir(id)
     unless in_main_checkout?(id)
       return { 'WORKDIR_RULE' => "Do not work in it. Your working directory is `#{w}`.", 'DESTRUCTIVE_SCOPE' => 'outside your own worktree' }
     end
     { 'WORKDIR_RULE' => "Your working directory, `#{w}`, is in this main checkout, which the owner uses too: change only " \
-                        'what your task needs there, and never run `git reset --hard` or `git clean` in it (hard rule 6).',
-      'DESTRUCTIVE_SCOPE' => 'outside your own folder, and never `git reset --hard` or `git clean` in the main checkout, ' \
-                       'which your folder is in' }
+                        'what your task needs there; never run `rm -rf` in it except on paths you created yourself, nor ' \
+                        'anything that discards uncommitted changes or switches the branch (hard rule 6).',
+      'DESTRUCTIVE_SCOPE' => 'outside your own folder. In the main checkout, which your folder is in, no `rm -rf` except on ' \
+                             'paths you created yourself, and nothing that discards uncommitted changes or switches the ' \
+                             'branch (such as `git checkout -- .`, `git restore`, `git stash`, `git switch`, ' \
+                             '`git reset --hard` or `git clean`)' }
   end
 
   # A project seat whose folder is repo.path or inside it, compared as written (expanded) and as real
   # paths, so a seat that names the checkout through a link counts. A worktree seat has its own worktree.
+  # Then as the disk says (#439): File.realpath keeps letter case, Unicode form and the firmlink
+  # (/System/Volumes/Data/...) as typed, so a folder on the seat's path, from its real path up, that is
+  # repo.path's folder (File.identical?: device and inode) counts too. On a case-sensitive disk another
+  # spelling is another folder and does not count. A folder not there yet is reached from the first one
+  # above it that is.
   def in_main_checkout?(id)
     return false unless workdir_type(id) == 'project'
     w = workdir(id)
-    [[File.expand_path(w), File.expand_path(repo_path)], [real_path(w), real_path(repo_path)]].any? do |a, b|
+    r = repo_path
+    written = [[File.expand_path(w), File.expand_path(r)], [real_path(w), real_path(r)]].any? do |a, b|
       a == b || a.start_with?(File.join(b, ''))
+    end
+    return true if written
+
+    d = real_path(w)
+    loop do
+      return true if File.identical?(d, r)
+      return false if d == File.dirname(d)
+
+      d = File.dirname(d)
     end
   end
 

@@ -201,7 +201,7 @@ mc439() {
 }
 mc439 $T/mc.yaml "$T/repo" at sub real && ok "a project seat at repo.path, in a folder inside it or at its real path is told rule 6 forbids rm -rf there except on its own paths, and anything that discards changes or switches the branch" \
   || { bad "main-checkout seats' #439 lines:$mc_bad"; mcr at | grep -o 'Main checkout:.\{0,320\}' | head -1; }
-mc_case=$(printf '%s' "$T/repo" | sed 's|/repo$|/REPO|'); mc_fl=/System/Volumes/Data$mc_rt/repo
+mc_case=$(printf '%s' "$T/repo" | sed 's|/repo$|/REPO|'); mc_fl=/System/Volumes/Data$mc_rt/repo # portable-ok: macOS firmlink spelling, tried only where -ef says it is repo.path
 mc_e=$(printf 'e\314\201'); mc_ec=$(printf '\303\251'); mkdir -p "$T/uni-$mc_ec/sub439"
 mc_roles=
 if [ "$mc_case" -ef "$T/repo" ]; then mc_roles="$mc_roles case casesub"
@@ -211,11 +211,11 @@ else mc_sp=; skip "a project seat at repo.path in other letter case gets the mai
 if [ -d "$mc_fl" ] && [ "$mc_fl" -ef "$T/repo" ]; then mc_roles="$mc_roles fl"
   mc_sp="$mc_sp
   fl: { title: Fl, workdir: { type: project, path: $mc_fl }, prompt_text: \"p\" }"
-else skip "a project seat at repo.path through the firmlink gets the main-checkout text" "no /System/Volumes/Data spelling of $mc_rt/repo here"; fi
+else skip "a project seat at repo.path through the firmlink gets the main-checkout text" "no /System/Volumes/Data spelling of $mc_rt/repo here"; fi # portable-ok: names the macOS firmlink in a skip reason
 sed -n '1,/^roles:$/p' $T/mc.yaml > $T/mcs.yaml
 printf '%s\n  out: { title: Out, workdir: { type: project, path: %s/proj }, prompt_text: "p" }\n' "$mc_sp" "$T" >> $T/mcs.yaml
 if [ -n "$mc_roles" ]; then
-  mc439 $T/mcs.yaml "$T/repo" $mc_roles && ok "a project seat at repo.path or inside it, spelt in other letter case or through the firmlink, gets the main-checkout text ($mc_roles )" \
+  mc439 $T/mcs.yaml "$T/repo" $mc_roles && ok "a project seat at repo.path or inside it, spelt in other letter case or through the firmlink, gets the main-checkout text (${mc_roles# })" \
     || { bad "main-checkout seats under another spelling:$mc_bad"; }
 fi
 if [ "$T/uni-$mc_e" -ef "$T/uni-$mc_ec" ]; then
