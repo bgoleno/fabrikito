@@ -896,6 +896,20 @@ other_teams: [{ state: $T/far/ksx }]"; ko=$($S -c $T/v.yaml check 2>&1); rc=$?
 mkdir -p $T/ksc; mk "" "other_teams: [{ state: $T/KSC }]"; ko=$(TEAM_STATE_DIR=$T/ksc $S -c $T/v.yaml check 2>&1); rc=$?
 [ $rc != 0 ] && echo "$ko" | grep -qF "other_teams: $T/KSC is this team's own state folder, holds it or sits inside it" \
   && ok "rejects an other_teams entry that is this team's own state folder spelt in another case" || { bad "rejects other_teams: own state in another case (rc=$rc)"; echo "$ko" | tail -2; }
+# The same two refusals with paths that do not exist yet, in a folder that exists and is empty (#401). The
+# refusals fold on every platform (path_overlap?), while the disk's comparison (inside_on_disk?) compares a
+# missing part by spelling wherever its folder shows no case-insensitive lookup: an empty folder shows
+# none, on macOS too. So these fail on every platform if a refusal stops folding, unlike the cases above,
+# which pass on a case-insensitive disk either way (qa on #388). The folder must stay empty for that:
+# checked before and after.
+mkdir -p $T/cs401a $T/cs401b
+mk "" "state: $T/cs401a/KSX/sub
+other_teams: [{ state: $T/cs401a/ksx }]"; e0=$(ls -A $T/cs401a); ko=$($S -c $T/v.yaml check 2>&1); rc=$?
+[ -z "$e0" ] && [ -z "$(ls -A $T/cs401a)" ] && [ $rc != 0 ] && echo "$ko" | grep -qF "state: $T/cs401a/KSX/sub is, holds or sits inside the state folder of another team (other_teams: $T/cs401a/ksx)" \
+  && ok "rejects state: inside another team's listed state folder whose name differs only in case, neither made yet, on any disk" || { bad "rejects state: inside a listed state, differing in case, neither made (rc=$rc)"; echo "$ko" | tail -2; ls -A $T/cs401a; }
+mk "" "other_teams: [{ state: $T/cs401b/ST }]"; e0=$(ls -A $T/cs401b); ko=$(TEAM_STATE_DIR=$T/cs401b/st $S -c $T/v.yaml check 2>&1); rc=$?
+[ -z "$e0" ] && [ -z "$(ls -A $T/cs401b)" ] && [ $rc != 0 ] && echo "$ko" | grep -qF "other_teams: $T/cs401b/ST is this team's own state folder, holds it or sits inside it" \
+  && ok "rejects an other_teams entry that is this team's own state folder spelt in another case, neither made yet, on any disk" || { bad "rejects other_teams: own state in another case, neither made (rc=$rc)"; echo "$ko" | tail -2; ls -A $T/cs401b; }
 # storage.volume's example names a mount point of this platform (#378).
 [ "$FAB_OS" = macos ] && vx="such as /Volumes/MyDrive" || vx="such as /mnt/data" # portable-ok: each platform's own example
 mk; sed 's|volume: [^,]*,|volume: "",|' $T/v.yaml > $T/novol.yaml
