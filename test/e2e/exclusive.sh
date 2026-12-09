@@ -533,10 +533,11 @@ else
 fi
 # On Linux an ACL's mask shows in the lock folder's own mode group bits too (#459, as #430 for its parent):
 # a lock folder whose ACL gives write to its owner alone shows mode 770 and is accepted, since its group's
-# own entry gives no write. Its group's own entry giving write is still refused as the group's, a named
-# group's entry as the ACL's, and with no ACL tool the mode is read as before.
+# own entry gives no write. Its group's own entry giving write, with a mask (a named user's entry makes
+# one), and a named group's entry are refused by the ACL check, naming the entry (by number: #430 reads
+# the ACL with getfacl --numeric), and with no ACL tool the mode is read as before.
 if [ "$FAB_OS" = linux ] && command -v setfacl >/dev/null 2>&1 && mkdir -m 700 $lo/lself $lo/lgo $lo/lgn $lo/lsng $lo/lsngbin && setfacl -m "u:$(id -un):rwx" $lo/lself 2>/dev/null \
-   && setfacl -m g::rwx $lo/lgo && setfacl -m "g:$(id -gn):rwx" $lo/lgn && setfacl -m "u:$(id -un):rwx" $lo/lsng; then
+   && setfacl -m "g::rwx,u:$(id -un):rwx" $lo/lgo && setfacl -m "g:$(id -gn):rwx" $lo/lgn && setfacl -m "u:$(id -un):rwx" $lo/lsng; then
   printf '#!/bin/sh\nexit 1\n' > $lo/lsngbin/getfacl && chmod +x $lo/lsngbin/getfacl
   rx_lo lgo $lo/lgo/lock; lo_rc_lgo=$rc; lo_runs_lgo=$runs; lo_out_lgo=$out
   rx_lo lgn $lo/lgn/lock; lo_rc_lgn=$rc; lo_runs_lgn=$runs; lo_out_lgn=$out
@@ -544,8 +545,8 @@ if [ "$FAB_OS" = linux ] && command -v setfacl >/dev/null 2>&1 && mkdir -m 700 $
   rx_lo lself $lo/lself/lock
   [ "$(fs_mode $lo/lself)" = 770 ] && [ $rc = 0 ] && [ "$runs" = 1 ] \
     && ok "run-exclusive: on Linux, a lock folder whose ACL gives write to its owner alone (mode 770, its mask) is accepted, and the run starts" || { bad "run-exclusive: a lock folder whose ACL gives write to its owner alone (mode $(fs_mode $lo/lself), rc=$rc runs=$runs)"; echo "$out" | tail -2; }
-  [ $lo_rc_lgo = 1 ] && [ "$lo_runs_lgo" = 0 ] && echo "$lo_out_lgo" | grep -qF "$lo/lgo can be written by its group or by others" \
-    && [ $lo_rc_lgn = 1 ] && [ "$lo_runs_lgn" = 0 ] && echo "$lo_out_lgn" | grep -qF "$lo/lgn has an ACL that lets others write in it (group:$(id -gn):rwx)" \
+  [ $lo_rc_lgo = 1 ] && [ "$lo_runs_lgo" = 0 ] && echo "$lo_out_lgo" | grep -qF "$lo/lgo has an ACL that lets others write in it (group::rwx)" \
+    && [ $lo_rc_lgn = 1 ] && [ "$lo_runs_lgn" = 0 ] && echo "$lo_out_lgn" | grep -qF "$lo/lgn has an ACL that lets others write in it (group:$(id -g):rwx)" \
     && [ $lo_rc_lsng = 1 ] && [ "$lo_runs_lsng" = 0 ] && echo "$lo_out_lsng" | grep -qF "$lo/lsng can be written by its group or by others (mode 770)" && echo "$lo_out_lsng" | grep -qF "its ACL was not read (getfacl failed)" \
     && ok "run-exclusive: on Linux, a lock folder whose ACL gives write to its own group or a named group is still refused, and with a failing ACL tool its mode is read as before" || { bad "run-exclusive: a lock folder whose ACL gives a group write, or a failing ACL tool (group:: rc=$lo_rc_lgo; named rc=$lo_rc_lgn; no tool rc=$lo_rc_lsng)"; echo "$lo_out_lgo" | tail -1; echo "$lo_out_lgn" | tail -1; echo "$lo_out_lsng" | tail -1; }
 else
