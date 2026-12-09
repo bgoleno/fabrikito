@@ -27,6 +27,16 @@ lt TMUX_TMPDIR=$T/no-such-dir $S -c $T/lt.yaml up --no-view
 refused_default && ok "up refuses a TMUX_TMPDIR that does not exist (tmux falls back to /tmp)" || { bad "up with a missing TMUX_TMPDIR (rc=$rc, calls=$calls)"; echo "$out"; }
 lt TMUX_TMPDIR=$T/tmux TMUX=$DEFSOCK,1,0 $S -c $T/lt.yaml up --no-view
 refused_default && ok "up refuses TMUX naming the default socket, even with a private TMUX_TMPDIR (tmux follows TMUX)" || { bad "up with TMUX on the default socket (rc=$rc, calls=$calls)"; echo "$out"; }
+# A TMUX whose socket part is empty (it starts with a comma) is ignored by tmux, which then takes
+# TMUX_TMPDIR, or /tmp (#469): up must judge that server, not an empty path.
+lt TMUX=,1,0 $S -c $T/lt.yaml up --no-view
+refused_default && ok "up refuses a TMUX with an empty socket part and TMUX_TMPDIR unset (tmux ignores it and takes the default server)" || { bad "up with TMUX=,1,0 and TMUX_TMPDIR unset (rc=$rc, calls=$calls)"; echo "$out"; }
+lt TMUX_TMPDIR=/tmp TMUX=,1,0 $S -c $T/lt.yaml up --no-view
+refused_default && ok "up refuses a TMUX with an empty socket part and TMUX_TMPDIR=/tmp" || { bad "up with TMUX=,1,0 and TMUX_TMPDIR=/tmp (rc=$rc, calls=$calls)"; echo "$out"; }
+lt TMUX_TMPDIR=$T/tmux TMUX=,1,0 $S -c $T/lt.yaml up --no-view
+[ "$calls" -gt 0 ] && ! echo "$out" | grep -qF "default tmux server" && ok "up goes ahead with a TMUX with an empty socket part and a private TMUX_TMPDIR" || { bad "up with TMUX=,1,0 and a private TMUX_TMPDIR was refused (rc=$rc, calls=$calls)"; echo "$out"; }
+lt "TMUX=$T/tmux/tmux-$(id -u)/default,1,0" $S -c $T/lt.yaml up --no-view
+[ "$calls" -gt 0 ] && ! echo "$out" | grep -qF "default tmux server" && ok "up goes ahead with TMUX naming a private socket and TMUX_TMPDIR unset (tmux follows TMUX)" || { bad "up with TMUX on a private socket was refused (rc=$rc, calls=$calls)"; echo "$out"; }
 # Links in the socket path: tmux connects through them, so up must judge where they lead, whether or not
 # the default server is running (#418): a link to where its folder or socket will be is a link to it. So
 # these run on every host; a counted skip only where the file system cannot make the link.
