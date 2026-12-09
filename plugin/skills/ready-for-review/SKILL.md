@@ -1,6 +1,6 @@
 ---
 name: ready-for-review
-description: "For an engineer whose change is done, or who has a new head to send back to review: run the whole gate, bring the branch up to date with the base, push by explicit branch, open or update the PR (closing keyword, template, what was not verified), and notify the reviewers. Argument: <issue>."
+description: "For an engineer whose change is done, or who has a new head to send back to review: run the gate, bring the branch up to date with the base, push by explicit branch, open or update the PR (closing keyword, template, what was not verified), and notify the reviewers. Argument: <issue>."
 argument-hint: <issue number or URL>
 ---
 
@@ -58,25 +58,39 @@ them. Where the two differ, the role prompt wins.
    `git merge --no-edit origin/<base>`. Merge, do not rebase: reviewers may already have read your
    commits. On a conflict, keep both sides' intent; if you cannot tell what one side meant, stop
    and ask its author or the EM.
-4. **Run the whole gate** at that head: every check the base defines, plus any your change adds,
-   not a subset.
+4. **Run the gate** at that head: every check the base defines, plus any your change adds, not a
+   subset of the checks. The test suite among them is narrowed as below:
+
+   **The gate at each head** (the owner's decision, #431): at each head the author runs every check the
+   base defines, with the test suite narrowed to the parts the change touches, by the repository's own
+   option for that (for this launcher, `E2E_AREAS`: the areas whose files the change edits or that read
+   a file it edits; the run adds the areas they need), and posts the result with the parts it ran and
+   its counts. Where the suite cannot be narrowed, and for a change to the gate, the author runs it
+   whole. Reviewers and QA cite that run and do not run the suite again unless the review finds a
+   reason. Before merging, the engineering manager stacks the cleared pull requests on the base and runs
+   the whole gate once on the stack; on a failure it runs the gate on part of the stack to find the pull
+   request at fault (`fabrikito:merge-train` step 6).
+
    - Decide whether your change is a change to the gate. `fabrikito:review-pr` step 6 and
      `fabrikito:verify-behavior` step 7 use the same definition, in the same words:
 
-     **A change to the gate** is any of these: a change to the list of checks in the file that
-     defines the gate (the contribution guide, `CLAUDE.md` or `AGENTS.md`); a change to the test entry
-     point, other than adding a test file to the list of files it runs; a change to a helper or
-     stand-in program that more than one test file uses; a change to the list of files a syntax check
-     covers; or a check or an assertion removed or narrowed, in any file. Adding a test case, or
-     changing one so that it still asserts at least what it did, is not a change to the gate.
+     **A change to the gate** is any of these: a change to the list of checks in the file that defines
+     the gate (the contribution guide, `CLAUDE.md` or `AGENTS.md`), or to the command of any of them; a
+     change to the test entry point, other than adding a test file to the list of files it runs; a
+     change to a helper or stand-in program that more than one test file uses; a change to the list of
+     files a syntax check covers; or a check or an assertion removed or narrowed, in any file. Adding a
+     test case, or changing one so that it still asserts at least what it did, is not a change to the
+     gate, unless it also changes what other cases or the count rely on (where cases share one shell: a
+     counter, a helper or a variable).
 
      If it is, say which part in the PR body, with the reason. A check you remove or narrow needs
      an issue that asks for it, and so does an assertion.
    - Keep each command and its result line for the PR body and step 7's comment.
-   - Your run is the one whole run at this head: reviewers and QA cite it and do not run the whole
-     test suite again (the owner's decision). So a head you send to review without a posted
-     result waits until you post one.
-   - If it fails, fix the cause with a new commit and run the whole gate again. Never open or
+   - The parts you narrow the suite to are yours to choose from the diff, and reviewers check them
+     against it: leave out a part only when nothing the change edits is in it or read by it. A
+     narrowed run is never a whole run: its result line names the parts it ran (this launcher's run
+     says so itself). A head you send to review without a posted result waits until you post one.
+   - If it fails, fix the cause with a new commit and run the gate again. Never open or
      update a PR on a red gate.
    - Any commit after the gate, a merge included, means running it again: the gate you quote must
      be the gate at the head you push.
@@ -111,7 +125,8 @@ them. Where the two differ, the role prompt wins.
      new head, from a file (`gh pr comment <pr> -R <repo> --body-file <file>`): its first line
      starts with your role id and names the head, `<your role id> gate at <short sha>: <result
      line>`, then each command and its result line, and always one line that answers step 4:
-     `Gate change: no`, or `Gate change: yes: <which part>; every check the base defines ran`.
+     `Gate change: no`, or `Gate change: yes: <which part>; every check the base defines ran, the
+     suite whole`.
      A comment without that line does not cover a change to the gate. That comment is the result
      reviewers and QA cite (`fabrikito:review-pr` step 6, `fabrikito:verify-behavior` step 7); a result in the PR
      body alone, or one for an earlier head, is not.

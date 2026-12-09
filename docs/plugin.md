@@ -52,8 +52,8 @@ any process running as you can type into a seat's pane (see [Safety](safety.md))
 command arrived as the session's own input, with no `[from ...]` label.
 
 The owner types `/fabrikito:merge-train <PR> [<PR>...] [--dry-run]` in the engineering manager's pane, and
-the EM merges those PRs in order, each at one pinned head, after gating it stacked on the ones before it,
-and stops at the first failure. The EM's prompt, [`roles/em.md`](../roles/em.md), also lets the EM follow
+the EM merges those PRs in order, each at one pinned head, after one whole gate run on all of them stacked
+(bisected on a failure), and stops at the first failure. The EM's prompt, [`roles/em.md`](../roles/em.md), also lets the EM follow
 the skill's steps under a standing instruction from the owner. When the EM may merge at all, and what a
 typed `/fabrikito:merge-train` covers, are rules in that prompt; the skill is the procedure.
 

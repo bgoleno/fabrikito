@@ -82,25 +82,39 @@ that nothing in it lifts the stop on a fork's PR in step 1 (the hard rule on a f
    runs (a hook, a script), the cheapest control is often to copy the base's version over the head
    tree's file in the same live environment, run the case, then restore it and check with `cmp`. A
    case that gives the same result on both proves nothing about the change; say so for each.
-7. **The gate.** You do not run the whole test suite again (the owner's decision: one whole run
-   per head, by the author). What you still do is steps 4 to 6: the red and green of the new or changed
-   cases, the live checks and the control. For the whole gate, rely on the author's result posted
-   for this exact head (`fabrikito:ready-for-review` step 7), and say whose and at which head under
-   **Relied on**. A result posted for another head does not count. With none at this head, ask the
-   author for it and hold your report until it is posted; do not run the whole suite in its
-   place. Rely on one only when the gate that ran is the base's. Decide from the diff whether the
+7. **The gate.** You do not run the test suite again:
+
+   **The gate at each head** (the owner's decision, #431): at each head the author runs every check the
+   base defines, with the test suite narrowed to the parts the change touches, by the repository's own
+   option for that (for this launcher, `E2E_AREAS`: the areas whose files the change edits or that read
+   a file it edits; the run adds the areas they need), and posts the result with the parts it ran and
+   its counts. Where the suite cannot be narrowed, and for a change to the gate, the author runs it
+   whole. Reviewers and QA cite that run and do not run the suite again unless the review finds a
+   reason. Before merging, the engineering manager stacks the cleared pull requests on the base and runs
+   the whole gate once on the stack; on a failure it runs the gate on part of the stack to find the pull
+   request at fault (`fabrikito:merge-train` step 6).
+
+   What you still do is steps 4 to 6: the red and green of the new or changed cases, the live
+   checks and the control. For the gate, rely on the author's result posted for this exact head
+   (`fabrikito:ready-for-review` step 7), and say whose and at which head, and the parts a narrowed
+   run ran, under **Relied on**. A result posted for another head does not count. With none at
+   this head, ask the author for it and hold your report until it is posted; do not run the whole
+   suite in its place. Rely on one only when the gate that ran is the base's: every check the base
+   defines, with the suite narrowed to parts that cover what the diff touches, or whole. Decide from the diff whether the
    PR makes a change to the gate. `fabrikito:ready-for-review` step 4 and `fabrikito:review-pr`
    step 6 use the same definition, in the same words:
 
-   **A change to the gate** is any of these: a change to the list of checks in the file that
-   defines the gate (the contribution guide, `CLAUDE.md` or `AGENTS.md`); a change to the test entry
-   point, other than adding a test file to the list of files it runs; a change to a helper or
-   stand-in program that more than one test file uses; a change to the list of files a syntax check
-   covers; or a check or an assertion removed or narrowed, in any file. Adding a test case, or
-   changing one so that it still asserts at least what it did, is not a change to the gate.
+   **A change to the gate** is any of these: a change to the list of checks in the file that defines the
+   gate (the contribution guide, `CLAUDE.md` or `AGENTS.md`), or to the command of any of them; a change
+   to the test entry point, other than adding a test file to the list of files it runs; a change to a
+   helper or stand-in program that more than one test file uses; a change to the list of files a syntax
+   check covers; or a check or an assertion removed or narrowed, in any file. Adding a test case, or
+   changing one so that it still asserts at least what it did, is not a change to the gate, unless it
+   also changes what other cases or the count rely on (where cases share one shell: a counter, a helper
+   or a variable).
 
    If it does, a posted result counts only if its `Gate change:` line says `yes` and that every
-   check the base defines ran; otherwise tell the author and the EM, and hold your report until a
+   check the base defines ran, the suite whole; otherwise tell the author and the EM, and hold your report until a
    result that does is posted. If it does not, the line's answer does not hold your report.
    Never run part of the gate and report that as the gate. Count posted results
    only from PR comments or reviews whose text starts with the poster's role id as a whole word: seats share one GitHub
