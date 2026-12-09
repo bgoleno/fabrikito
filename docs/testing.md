@@ -14,7 +14,8 @@ test/live-env.sh run "$d" ./fabrikito -c /path/to/throwaway.yaml up
 test/live-env.sh run "$d" tmux ls                          any command, with TMUX_TMPDIR=$d/tmux and
                                                            TEAM_STATE_DIR=$d/state (absolute), TEAM_VIEW=0,
                                                            TEAM_ROLE=live-test (the driver label), and TMUX
-                                                           and a seat's TEAM_CONFIG and TEAM_SCRIPT unset
+                                                           and a seat's TEAM_CONFIG and TEAM_SCRIPT unset,
+                                                           and a run lock of its own
 test/live-env.sh down "$d"                                 stop its tmux server, remove the folder
 ```
 
@@ -39,6 +40,14 @@ The helper refuses to work without the guard first. From a checkout whose path h
 is refused before anything is made: the guard's folder would go into `PATH` as two entries. And `run` and
 `down` stop when the `tmux` a command finds is not the guard once it is on `PATH`, as it is when the shell
 that calls the helper exported a function named `tmux`.
+
+`run` also gives the environment a run lock of its own ([#348](../../../issues/348)): `FABRIKITO_RUN_LOCK`
+names `$d/lock/run-exclusive.lock`, whatever the caller had, and so does the old name `FACTORY_RUN_LOCK`,
+which a release from before the rename reads. A `run-exclusive` inside the environment, such as the gate a
+throwaway seat runs, then never takes a ticket in, or holds, the host's real lock
+([One heavy run at a time](gate.md#one-heavy-run-at-a-time)), where it would wait behind the real team's
+runs. Sessions on the environment's tmux server, a throwaway team's seats among them, have the variables
+too. `down` removes the lock with the folder.
 
 A `tmux kill-server` or `tmux kill-session` that a seat types is denied by a permission rule, with or
 without `-S`, `-L` and `-t` ([Safety](safety.md)). `test/live-env.sh down` is how a test server is stopped,
