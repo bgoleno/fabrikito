@@ -161,6 +161,18 @@ n=$(wc -l < $T/state/messages.log)
 out=$(env -u TMUX -u TMUX_TMPDIR PATH="$T/rec:$PATH" TEAM_ROLE=live-test $S -c $T/team.yaml say --default-socket w1 "live-test to the default server" 2>&1); rc=$?
 [ $rc -ne 0 ] && [ ! -e $T/rec.log ] && lastlog live-test w1 'live-test to the default server' && echo "$out" | grep -q "default tmux server" &&
   ok "TEAM_ROLE=live-test addressed to the default tmux server is refused before any tmux command, logged NOT-DELIVERED" || { bad "live-test on the default server (rc=$rc)"; echo "$out"; cat $T/rec.log 2>&1; tail -1 $T/state/messages.log; }
+# 4b. When the socket path cannot be resolved, say cannot tell whether it addresses the default server,
+# so live-test is refused the same way (#463), here on the run's private TMUX_TMPDIR. A stand-in ruby
+# first on PATH fails real_path's script for that socket's path only (the default one still resolves);
+# it is checked first.
+mkdir -p $T/norp
+printf '#!/bin/sh\ncase "$1 $2" in "-e "*"File.realpath(p).b"*) case "$4" in "%s"*) exit 1 ;; esac ;; esac\nexec %s "$@"\n' "$T/tmux/" "$(command -v ruby)" > $T/norp/ruby; chmod +x $T/norp/ruby
+ss_s='p = ARGV[0]; (File.realpath(p).b rescue nil); print 1'
+[ -z "$(PATH=$T/norp:$PATH ruby -e "$ss_s" -- "$T/tmux/" 2>/dev/null)" ] && [ "$(PATH=$T/norp:$PATH ruby -e "$ss_s" -- /)" = 1 ] && ss_norp=1 || ss_norp=0
+rm -f "$T/rec.log"; n=$(wc -l < $T/state/messages.log)
+out=$(env -u TMUX TMUX_TMPDIR=$T/tmux PATH="$T/rec:$T/norp:$PATH" TEAM_ROLE=live-test $S -c $T/team.yaml say --default-socket w1 "live-test, socket path not resolved" 2>&1); rc=$?
+[ $ss_norp = 1 ] && [ $rc -ne 0 ] && [ ! -e $T/rec.log ] && lastlog live-test w1 'live-test, socket path not resolved' && echo "$out" | grep -qF "could not be resolved" && echo "$out" | grep -qF "$T/tmux/tmux-$(id -u)/default" &&
+  ok "TEAM_ROLE=live-test is refused before any tmux command when the tmux socket path cannot be resolved, naming the path" || { bad "live-test with a socket path real_path cannot resolve (stand-in=$ss_norp rc=$rc)"; echo "$out"; cat $T/rec.log 2>&1; tail -1 $T/state/messages.log; }
 # 5. This test's own process: when a tmux server is among its ancestors (run from a seat), say with
 # TEAM_ROLE unset from it is refused. Run from a plain terminal, it has none, and this is not asserted.
 anc_tmux() { local p=$$ pp c; while [ "$p" -gt 1 ]; do read -r pp c < <(ps -o ppid=,comm= -p "$p") || return 1
