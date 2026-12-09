@@ -170,6 +170,7 @@ sk_has "$mt" 'until you find the first PR whose tree fails while the tree just b
 # merge (#431): a drop no PR explains stops the train, and the comparison is never skipped.
 sk_has "$mt" 'with `B0`'"'"'s last whole run: the counts on the `Base citation for new work:` line' && sk_has "$mt" 'A drop that no such PR explains stops the train before any merge.' \
   && sk_has "$mt" 'use the newest whole run on record' && sk_has "$mt" 'If no whole run is on record, stop before any merge and ask the owner. Never skip this comparison.' \
+  && sk_has "$mt" 'count only a comment whose author'"'"'s login is the login of the account the seats use' && sk_has "$mt" 'If two such comments cite the same commit with different counts, stop before any merge and ask the owner.' \
   && ok "merge-train: the clearing run's counts are compared with the base's last whole run, and an unexplained drop stops the train" || bad "merge-train: step 6 does not compare the counts with the base's last whole run"
 sk_has "$mt" 'starts with the exact words `em merge gate`, whatever your role id' && sk_has "$mt" 'Base citation for new work: <base> <merge commit>, <pass>/<fail>/<skip>' \
   && sk_has "$mt" '`whole run: none, a lower merge of this stack`' && sk_has "$mt" 'the line is `Base citation for new work: none`' \
