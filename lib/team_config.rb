@@ -1448,7 +1448,8 @@ class TeamConfig
   # load the repository's (#108). A worktree seat is a worktree of the repository: nothing to add.
   #
   # Each spelling of the seat's folder (as configured, and real) is read on its own (#448):
-  # - A spelling that finds the checkout with no reason settles it: no warning. A link to a worktree whose .git
+  # - A spelling that finds the checkout with no reason settles it: no warning, unless the real spelling finds no
+  #   checkout at all ([nil, why]), as git reads the real one. A link to a worktree whose .git
   #   file has a relative gitdir line finds it only in the real spelling, which is the one git reads, since a
   #   session's current folder is its real path. Its checkout comes first, so check's added line names it.
   # - A spelling whose .git file, in its folder or one above, names a git folder that is not there ([holder,
@@ -1467,7 +1468,10 @@ class TeamConfig
     guessed = found.select { |_, r, why| r && why }
     sure.each { |_, r, _| out += [r, real_path(r)] }
     guessed.each { |p, r, _| out += [r, real_path(r), p, real_path(p)] }
-    return [out.uniq, nil] unless sure.empty?
+    # The real spelling (the last, or the only one) is the one git reads: when it finds no checkout, the other
+    # spelling cannot settle the seat, whether it is outside git or finds a checkout of its own (a link inside one).
+    real_missing = found.last[1].nil?
+    return [out.uniq, nil] unless sure.empty? || real_missing
 
     w = found.find { |_, r, why| why && r.nil? } || guessed.first
     [out.uniq, w && w[2], !w.nil? && !w[1].nil?, w && w[1] && w[1] != w[0] ? w[1] : nil]
