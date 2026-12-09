@@ -203,7 +203,8 @@ roles:
 Y
 nchk=$(TEAM_STATE_DIR=$N/state $S -c $N/team.yaml check 2>&1)
 nset() { TEAM_STATE_DIR=$N/state ruby $SRC/lib/team_config.rb $N/team.yaml settings $1 | mnames; }
-nset n1 | grep -qxF "$(enc $RN/c)" && ! echo "$nchk" | grep -qF "warning: n1:" \
+# -e: a folder name starts with -, which grep would read as options (macOS grep took -V..., printed its version and passed).
+nset n1 | grep -qxF -e "$(enc $RN/c)" && ! echo "$nchk" | grep -qF "warning: n1:" \
   && echo "$nchk" | sed -n '/^\[n1\]/,/^\[/p' | grep -qF "and on that of $RN/c (" \
   && ok "auto-memory folder: a link to a worktree with a relative gitdir line is denied the checkout its real folder finds, and check gives no warning (#448)" \
   || { bad "auto-memory folder: a link to a worktree with a relative gitdir line"; nset n1; echo "$nchk" | grep -F "n1"; }
