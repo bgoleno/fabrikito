@@ -299,18 +299,34 @@ leftover_values() {
 # tmux connects through links, so the whole path is resolved (real_path): a private-looking
 # TMUX_TMPDIR whose tmux-<uid> folder or socket links to the default one is the default one.
 tmux_socket() {
-  local d s
+  local s
+  s=$(tmux_socket_path; printf .); s=${s%.}
+  real_path "$s"
+}
+# The socket path tmux_socket resolves, as written (the . keeps a trailing newline the $( ) would drop).
+tmux_socket_path() {
+  local d
   if [ -n "${TMUX:-}" ]; then
-    s=${TMUX%%,*}
+    printf '%s' "${TMUX%%,*}"
   else
     d=${TMUX_TMPDIR:-}
     case $d in "" | *:*) d=/tmp ;; esac
     [ -d "$d" ] || d=/tmp
-    s=$d/tmux-$(id -u)/default
+    printf '%s' "$d/tmux-$(id -u)/default"
   fi
-  real_path "$s"
 }
 default_tmux_socket() { real_path "/tmp/tmux-$(id -u)/default"; }
+
+# Whether the tmux socket is the default server's: 0 yes, 1 no, 2 a path could not be resolved
+# (real_path failed or printed nothing), which the callers take as "it may be", never as "no" (#463).
+# Sets DEFAULT_SOCK to the default socket's real path, and UNRESOLVED to the path that failed.
+on_default_tmux() {
+  local raw s
+  raw=$(tmux_socket_path; printf .); raw=${raw%.}
+  s=$(real_path "$raw") && [ -n "$s" ] || { UNRESOLVED=$raw; return 2; }
+  DEFAULT_SOCK=$(default_tmux_socket) && [ -n "$DEFAULT_SOCK" ] || { UNRESOLVED=/tmp/tmux-$(id -u)/default; return 2; }
+  [ "$s" = "$DEFAULT_SOCK" ]
+}
 
 # Path $1 with every link in it resolved, as far as it exists (the socket or its folder may not exist
 # yet); the rest is appended. A relative path is taken from the current folder, as tmux does.
@@ -349,10 +365,13 @@ real_path() {
 # --default-socket overrides it for a team that is meant to run there.
 # Usage: refuse_default_tmux <command> <what it would do>.
 refuse_default_tmux() {
-  local cmd=$1 what=$2
+  local cmd=$1 what=$2 rc=0 how
   ! config_in_teams || return 0
-  [ "$(tmux_socket)" = "$(default_tmux_socket)" ] || return 0
-  die "refusing to $what for $CONFIG on the default tmux server ($(default_tmux_socket)), where your real team runs: the team file is outside $HERE/teams/, so it looks like a throwaway team. Run it on a private server: d=\$($HERE/test/live-env.sh new); $HERE/test/live-env.sh run \"\$d\" $SELF -c $CONFIG $cmd (or unset TMUX, TEAM_CONFIG and TEAM_SCRIPT, point TMUX_TMPDIR at a folder that exists, and keep the -c). If this team is meant to run on the default server, pass $cmd --default-socket."
+  on_default_tmux || rc=$?
+  [ $rc != 1 ] || return 0
+  how="Run it on a private server: d=\$($HERE/test/live-env.sh new); $HERE/test/live-env.sh run \"\$d\" $SELF -c $CONFIG $cmd (or unset TMUX, TEAM_CONFIG and TEAM_SCRIPT, point TMUX_TMPDIR at a folder that exists, and keep the -c). If this team is meant to run on the default server, pass $cmd --default-socket."
+  [ $rc != 2 ] || die "refusing to $what for $CONFIG: the tmux socket path $(printf '%q' "$UNRESOLVED") could not be resolved, so this may be the default tmux server, where your real team runs, and the team file is outside $HERE/teams/, so it looks like a throwaway team. $how"
+  die "refusing to $what for $CONFIG on the default tmux server ($DEFAULT_SOCK), where your real team runs: the team file is outside $HERE/teams/, so it looks like a throwaway team. $how"
 }
 
 # Whether the team file is in teams/ next to this script (real paths), where real teams are kept.
@@ -2020,8 +2039,11 @@ sender_refusal() {
     owner) echo "TEAM_ROLE 'owner' is reserved: [from owner] is used only when TEAM_ROLE is unset, outside every seat"; return ;;
     launcher) echo "TEAM_ROLE 'launcher' is reserved for the kickoff's [from launcher] label"; return ;;
     live-test)
-      [ "$(tmux_socket)" != "$(default_tmux_socket)" ] ||
-        echo "TEAM_ROLE 'live-test' is for live tests on a private tmux server (test/live-env.sh run), and this say addresses the default tmux server ($(default_tmux_socket)), where the real team runs"
+      r=0; on_default_tmux || r=$?
+      case $r in
+        0) echo "TEAM_ROLE 'live-test' is for live tests on a private tmux server (test/live-env.sh run), and this say addresses the default tmux server ($DEFAULT_SOCK), where the real team runs" ;;
+        2) echo "TEAM_ROLE 'live-test' is for live tests on a private tmux server (test/live-env.sh run), and the tmux socket path of this say, $(printf '%q' "$UNRESOLVED"), could not be resolved, so it may address the default tmux server, where the real team runs" ;;
+      esac
       return ;;
   esac
   for r in $ROLES; do [ "$r" = "$1" ] && return; done
