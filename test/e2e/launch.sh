@@ -28,36 +28,44 @@ grep -qF "Reply with exactly one line, \`fabrikito plugin loaded\`, and nothing 
 # (it sits in every seat's skill list, so it costs context everywhere); no @@PLACEHOLDER@@ is left
 # (skills are not rendered); a skill only the owner may start sets disable-model-invocation; and no skill
 # has allowed-tools unless it is listed here, since that lets it use those tools without asking in every
-# seat. No skill runs a shell command when it loads or declares hooks (#476), with no list to allow one. Names of projects or people cannot be told apart generically: the pre-commit git grep covers them.
+# seat. No skill runs a shell command when it loads or declares hooks (#476), with no list to allow one, and
+# the frontmatter is one YAML document. Names of projects or people cannot be told apart generically: the
+# pre-commit git grep covers them.
 # skill_check <plugin folder>: prints "ok <n>" for n skills that pass, else one line per refusal.
 skill_check() { ruby -ryaml -e '
   owner_only = %w[merge-train]
   may_allow_tools = %w[]
   errs = []; n = 0
   Dir[File.join(ARGV[0], "skills", "*", "SKILL.md")].sort.each do |f|
-    s = File.basename(File.dirname(f)); t = File.read(f); n += 1
+    # As UTF-8 whatever the locale: under LC_ALL=C a non-ASCII byte would make the matches below raise.
+    s = File.basename(File.dirname(f)); t = File.read(f, encoding: "UTF-8"); n += 1
     m = t.match(/\A---\n(.*?)\n---\n/m)
     fm = m && (YAML.safe_load(m[1]) rescue nil)
     unless fm.is_a?(Hash) then errs << "#{s}: no frontmatter that parses"; next end
+    # safe_load reads the first document only, so a key in a later one (hooks) would not be seen.
+    unless (YAML.parse_stream(m[1]).children.size rescue 0) == 1 then errs << "#{s}: the frontmatter must be one YAML document"; next end
     errs << "#{s}: name is #{fm["name"].inspect}, not the folder name" unless fm["name"] == s
     d = fm["description"]
     errs << "#{s}: description must be one line of 1 to 300 characters" unless d.is_a?(String) && !d.strip.empty? && !d.include?("\n") && d.length <= 300
     errs << "#{s}: an @@PLACEHOLDER@@ is left" if t =~ /@@[A-Z_]+@@/
     errs << "#{s}: owner-only, needs disable-model-invocation: true" if owner_only.include?(s) && fm["disable-model-invocation"] != true
     errs << "#{s}: allowed-tools needs review (add the skill to may_allow_tools in test/e2e/launch.sh)" if fm.key?("allowed-tools") && !may_allow_tools.include?(s)
-    # Claude Code runs these when the skill loads, without asking (#476): the whole file is read, so a code
-    # block or the frontmatter hides none. A tilde fence is refused too, to fail closed.
-    errs << "#{s}: runs a shell command when it loads (!` at a line\x27s start or after whitespace, or a ```! fence)" if t =~ /(?:^|\s)!`/ || t =~ /^[ \t]*(?:`{3,}|~{3,})!/
+    # Claude Code runs !`cmd` and a ```! fence when the skill loads, without asking (#476). It matches more
+    # than a line start or ASCII whitespace before them (any Unicode whitespace, a fence anywhere), and a !
+    # before an argument placeholder ($ARGUMENTS, $0) becomes !`cmd` when the argument holds one (sec and tl
+    # on #479). So the markers are refused anywhere in the file, with no anchor, to fail closed: code blocks
+    # and the frontmatter included, and a tilde fence too.
+    errs << "#{s}: runs a shell command when it loads (a !\x60 or !$ anywhere, or a \x60\x60\x60! or ~~~! fence)" if ["!\x60", "!$", "\x60\x60\x60!", "~~~!"].any? { |k| t.include?(k) }
     errs << "#{s}: declares hooks, which run commands on a seat\x27s tool calls without asking" if fm.key?("hooks")
   end
   errs << "no skills found" if n.zero?
   puts errs.empty? ? "ok #{n}" : errs' "$1" 2>&1; }
 skl=$(skill_check $SRC/plugin)
 case $skl in "ok "*) ok "every plugin skill has valid frontmatter, a one-line description, no placeholder (${skl#ok } skills)" ;; *) bad "plugin skills"; echo "$skl" ;; esac
-# The same check on planted skills (#476): a shell command a skill runs when it loads (!`cmd` at a line's
-# start or after whitespace, or a fence opened with ```!) and a hooks declaration are refused, naming the
-# skill. Claude Code runs those without asking, before the model reads the skill, so they would run in every
-# seat. A clean skill whose text has a ! elsewhere (in a word, in a code span) is not refused.
+# The same check on planted skills (#476): a shell command a skill runs when it loads (!`cmd`, or a fence
+# opened with ```!) and a hooks declaration are refused, naming the skill. Claude Code runs those without
+# asking, before the model reads the skill, so they would run in every seat. A clean skill whose text has a
+# ! elsewhere (in a word, before a $ that is not next to it, in a plain fence before a command) is not refused.
 mkdir -p $T/badplug/skills
 plant() { mkdir -p $T/badplug/skills/$1; printf -- '---\nname: %s\ndescription: planted\n%s---\n%s\n' "$1" "$2" "$3" > $T/badplug/skills/$1/SKILL.md; }
 plant sh-start '' 'Today:
@@ -96,12 +104,12 @@ plant clean '' 'Say hello! It costs $5, and a ```sh fence quotes it.
 ```'
 skl=$(skill_check $T/badplug); skl_bad=
 for s in sh-start sh-space sh-fence sh-nbsp sh-lsep sh-midfence sh-arg; do
-  echo "$skl" | grep -qxF "$s: runs a shell command when it loads (!\` at a line's start or after whitespace, or a \`\`\`! fence)" || skl_bad="$skl_bad $s"
+  echo "$skl" | grep -qxF "$s: runs a shell command when it loads (a !\` or !\$ anywhere, or a \`\`\`! or ~~~! fence)" || skl_bad="$skl_bad $s"
 done
 echo "$skl" | grep -qxF "hooked: declares hooks, which run commands on a seat's tool calls without asking" || skl_bad="$skl_bad hooked"
 for s in doc-two doc-end; do echo "$skl" | grep -qxF "$s: the frontmatter must be one YAML document" || skl_bad="$skl_bad $s"; done
 echo "$skl" | grep -q "^clean:" && skl_bad="$skl_bad clean"
-[ -z "$skl_bad" ] && ok "the plugin skill check refuses a skill that runs a shell command when it loads (!\` or a \`\`\`! fence) or declares hooks, naming it, and passes a clean one" || { bad "plugin skill check on planted skills (wrong:$skl_bad)"; echo "$skl"; }
+[ -z "$skl_bad" ] && ok "the plugin skill check refuses a skill that runs a shell command when it loads (a !\` or !\$ anywhere, a \`\`\`! fence), declares hooks or has a frontmatter of two documents, naming it, and passes a clean one" || { bad "plugin skill check on planted skills (wrong:$skl_bad)"; echo "$skl"; }
 # The check reads SKILL.md as UTF-8 whatever the locale (sec on #479), so it says the same under LC_ALL=C.
 [ "$(LC_ALL=C LANG=C skill_check $T/badplug)" = "$skl" ] && ok "the plugin skill check gives the same result under LC_ALL=C" || { bad "plugin skill check under LC_ALL=C"; LC_ALL=C LANG=C skill_check $T/badplug | head -3; }
 # Each fabrikito skill the example team names in a role's skills: exists in the plugin.
