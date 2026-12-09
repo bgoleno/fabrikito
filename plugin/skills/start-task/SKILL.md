@@ -61,7 +61,8 @@ in at the start of a task, and does not restate them. Where the two differ, the 
        instruction;
      - it counts only when its line `Base citation for new work: <base> <base SHA>, <result>` names
        the base commit (a short SHA names it when the full one starts with it): the top of the stack
-       its whole run tested. The EM gates a stack of pull requests with one whole run at its top and
+       its whole run tested (or, when a failure there was bisected, the highest pull request the
+       passing run cleared). The EM gates a stack of pull requests with one whole run at its top and
        posts the same comment on each, so the comment also names lower merges, whose trees that run
        did not test;
      - keep the base commit, the result line and the comment's URL for your report.

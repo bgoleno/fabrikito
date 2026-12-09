@@ -179,6 +179,59 @@ chmod 600 $K/k4/.git
   && ! echo "$kchk" | grep -qF "warning: k7: the auto-memory deny does not cover" \
   && ok "auto-memory folder: a .git file naming a git folder that is not there keeps the seat's own folder denied, and check warns that its checkout cannot be told" \
   || { bad "auto-memory folder: .git file naming a missing git folder"; TEAM_STATE_DIR=$K/state ruby $SRC/lib/team_config.rb $K/team.yaml settings k7 | mnames; echo "$kchk" | grep -F "k7:"; }
+# The coverage warning says what the deny covers (#448). .git files written by hand, no git run. n1 is configured
+# through a link (in another folder) to a worktree whose .git file has a relative gitdir line, as
+# `git worktree add --relative-paths` writes it: joined to the link's folder it names no git folder, joined to the
+# real folder it finds the checkout c. One spelling found the checkout, so the deny names it and check gives no
+# warning. n2's folder is below a folder holding a .git file that names a git folder that is not there: git fails
+# in n2 (outside a git repository), so the project root, n2 itself, names the memory folder. The deny names n2's
+# folder as well as the one holding the .git file, and the warning names both.
+N=$T/n448; RN=$RT/n448
+mkdir -p $N/state $N/c/.git/worktrees/n1 $N/n1 $N/links $N/d/n2 && printf '../..\n' > $N/c/.git/worktrees/n1/commondir \
+  && printf 'gitdir: ../c/.git/worktrees/n1\n' > $N/n1/.git && ln -s $N/n1 $N/links/n1 && printf 'gitdir: %s\n' "$N/gone448.git" > $N/d/.git \
+  && mkdir -p $N/b.git/worktrees/bw $N/bw/sub $N/oc/.git && printf '../..\n' > $N/b.git/worktrees/bw/commondir \
+  && printf 'gitdir: %s\n' "$N/b.git/worktrees/bw" > $N/bw/.git && ln -s $N/bw/sub $N/la && ln -s $N/bw/sub $N/oc/lb \
+  || bad "n448: fixtures"
+cat > $N/team.yaml <<Y
+team: tm
+repo: { path: $T/repo, github: local/origin.git, base: origin/main }
+project: { name: TestBoard, url: "https://github.com/users/x/projects/9" }
+storage: { volume: $VOL, root: $ROOT }
+sessions: { prefix: tm }
+prompts: { common: $SRC/roles/common.md }
+roles:
+  n1: { title: N1, workdir: { type: project, path: $N/links/n1 }, prompt_text: "p" }
+  n2: { title: N2, workdir: { type: project, path: $N/d/n2 }, prompt_text: "p" }
+  n3: { title: N3, workdir: { type: project, path: $N/la }, prompt_text: "p" }
+  n4: { title: N4, workdir: { type: project, path: $N/oc/lb }, prompt_text: "p" }
+Y
+nchk=$(TEAM_STATE_DIR=$N/state $S -c $N/team.yaml check 2>&1)
+nset() { TEAM_STATE_DIR=$N/state ruby $SRC/lib/team_config.rb $N/team.yaml settings $1 | mnames; }
+# -e: a folder name starts with -, which grep would read as options (macOS grep took -V..., printed its version and passed).
+nset n1 | grep -qxF -e "$(enc $RN/c)" && ! echo "$nchk" | grep -qF "warning: n1:" \
+  && [ "$(nset n1)" = "$(srt $(enc $T/repo) $(enc $RT/repo) $(enc $RN/c) $(enc $N/links/n1) $(enc $RN/n1))" ] \
+  && echo "$nchk" | sed -n '/^\[n1\]/,/^\[/p' | grep -qF "and on that of $RN/c (" \
+  && ok "auto-memory folder: a link to a worktree with a relative gitdir line is denied the checkout its real folder finds, and check gives no warning (#448)" \
+  || { bad "auto-memory folder: a link to a worktree with a relative gitdir line"; nset n1; echo "$nchk" | grep -F "n1"; }
+[ "$(nset n2)" = "$(srt $(enc $T/repo) $(enc $RT/repo) $(enc $N/d) $(enc $RN/d) $(enc $N/d/n2) $(enc $RN/d/n2))" ] \
+  && echo "$nchk" | grep -qxF "warning: n2: the checkout of its folder's repository cannot be told ($N/d/n2: its .git file ($N/d/.git) names a git folder that is not there ($N/gone448.git)). The auto-memory deny names its own folder's memory folder, as outside a git repository, that of the folder holding the .git file ($N/d), and the repository's ($T/repo)." \
+  && ok "auto-memory folder: a seat below a .git file naming a git folder that is not there is denied its own folder's memory folder and that of the folder holding the .git file, and the warning names both (#448)" \
+  || { bad "auto-memory folder: a seat below a .git file naming a missing git folder"; nset n2; echo "$nchk" | grep -F "n2:"; }
+# The real spelling is the one git reads, so when it finds no checkout the warning stays, whatever the configured one
+# finds (#448). n3 is a link outside any git tree, n4 a link inside a checkout (oc), each to a folder of a worktree of
+# a bare repository: the link's spelling is outside git (n3) or finds oc (n4), the real one has no main checkout.
+# Each keeps main's warning and main's deny.
+nb="a worktree of a repository with no main checkout ($N/b.git)). Only the repository's own folder ($T/repo) is denied."
+if git -C $N rev-parse --git-dir >/dev/null 2>&1; then skip "auto-memory folder: a link outside git to a folder of a worktree of a bare repository keeps the warning that the deny does not cover it (#448)" "$N is inside a git repository here"
+else [ "$(nset n3)" = "$(srt $(enc $T/repo) $(enc $RT/repo) $(enc $N/la) $(enc $RN/bw/sub))" ] \
+  && echo "$nchk" | grep -qxF "warning: n3: the auto-memory deny does not cover the memory folder of its folder's repository ($N/la: $nb" \
+  && ok "auto-memory folder: a link outside git to a folder of a worktree of a bare repository keeps the warning that the deny does not cover it (#448)" \
+  || { bad "auto-memory folder: a link outside git into a bare repository's worktree"; nset n3; echo "$nchk" | grep -F "n3:"; }
+fi
+[ "$(nset n4)" = "$(srt $(enc $T/repo) $(enc $RT/repo) $(enc $N/oc) $(enc $RN/oc))" ] \
+  && echo "$nchk" | grep -qxF "warning: n4: the auto-memory deny does not cover the memory folder of its folder's repository ($N/oc/lb: $nb" \
+  && ok "auto-memory folder: a link inside a checkout to a folder of a worktree of a bare repository keeps the warning that the deny does not cover it (#448)" \
+  || { bad "auto-memory folder: a link inside a checkout into a bare repository's worktree"; nset n4; echo "$nchk" | grep -F "n4:"; }
 rules $T/state/settings/w1.json deny | grep -qE "state/notes/\*\*|state/notes/w1\.md|Edit\(//$RT/state/\*\*\)|Edit\(//$RHC/\*\*\)" && bad "protected paths are too wide (all notes or the seat's own, whole state dir or whole ~/.claude)" || ok "protected paths leave the seat's own note and the rest of ~/.claude writable"
 # Claude Code puts the worktrees it makes (--worktree, subagents with isolation: worktree) under
 # <repo>/.claude/worktrees/, so no deny may cover that folder.
@@ -843,6 +896,20 @@ other_teams: [{ state: $T/far/ksx }]"; ko=$($S -c $T/v.yaml check 2>&1); rc=$?
 mkdir -p $T/ksc; mk "" "other_teams: [{ state: $T/KSC }]"; ko=$(TEAM_STATE_DIR=$T/ksc $S -c $T/v.yaml check 2>&1); rc=$?
 [ $rc != 0 ] && echo "$ko" | grep -qF "other_teams: $T/KSC is this team's own state folder, holds it or sits inside it" \
   && ok "rejects an other_teams entry that is this team's own state folder spelt in another case" || { bad "rejects other_teams: own state in another case (rc=$rc)"; echo "$ko" | tail -2; }
+# The same two refusals with paths that do not exist yet, in a folder that exists and is empty (#401). The
+# refusals fold on every platform (path_overlap?), while the disk's comparison (inside_on_disk?) compares a
+# missing part by spelling wherever its folder shows no case-insensitive lookup: an empty folder shows
+# none, on macOS too. So these fail on every platform if a refusal stops folding, unlike the cases above,
+# which pass on a case-insensitive disk either way (qa on #388). The folder must stay empty for that:
+# checked before and after.
+mkdir -p $T/cs401a $T/cs401b
+mk "" "state: $T/cs401a/KSX/sub
+other_teams: [{ state: $T/cs401a/ksx }]"; e0=$(ls -A $T/cs401a); ko=$($S -c $T/v.yaml check 2>&1); rc=$?
+[ -z "$e0" ] && [ -z "$(ls -A $T/cs401a)" ] && [ $rc != 0 ] && echo "$ko" | grep -qF "state: $T/cs401a/KSX/sub is, holds or sits inside the state folder of another team (other_teams: $T/cs401a/ksx)" \
+  && ok "rejects state: inside another team's listed state folder whose name differs only in case, neither made yet, on any disk" || { bad "rejects state: inside a listed state, differing in case, neither made (rc=$rc)"; echo "$ko" | tail -2; ls -A $T/cs401a; }
+mk "" "other_teams: [{ state: $T/cs401b/ST }]"; e0=$(ls -A $T/cs401b); ko=$(TEAM_STATE_DIR=$T/cs401b/st $S -c $T/v.yaml check 2>&1); rc=$?
+[ -z "$e0" ] && [ -z "$(ls -A $T/cs401b)" ] && [ $rc != 0 ] && echo "$ko" | grep -qF "other_teams: $T/cs401b/ST is this team's own state folder, holds it or sits inside it" \
+  && ok "rejects an other_teams entry that is this team's own state folder spelt in another case, neither made yet, on any disk" || { bad "rejects other_teams: own state in another case, neither made (rc=$rc)"; echo "$ko" | tail -2; ls -A $T/cs401b; }
 # storage.volume's example names a mount point of this platform (#378).
 [ "$FAB_OS" = macos ] && vx="such as /Volumes/MyDrive" || vx="such as /mnt/data" # portable-ok: each platform's own example
 mk; sed 's|volume: [^,]*,|volume: "",|' $T/v.yaml > $T/novol.yaml

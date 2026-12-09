@@ -210,6 +210,30 @@ rx_until "grep -q 'waiting for the lock' $rx/c.err"
 touch $rx/go; rx_wait $h; rx_wait $w
 grep -qF 'a\x1B[31mb' $rx/c.err && ! LC_ALL=C grep -q "$(printf '\033')" $rx/c.err \
   && ok "run-exclusive: control characters in a holder record are shown escaped" || { bad "run-exclusive: control characters in a holder record"; cat -v $rx/c.err; }
+# Unicode's format characters (bidi controls, zero-width ones) and its line and paragraph separators
+# would reorder or split the waiting line: they are shown escaped too, as bytes, and ordinary text
+# (é, ✓, CJK) is shown as it is (#443).
+rm -f "$rx/go"
+$S run-exclusive -- $rx/hold F $rx/f.marks $rx/go 2>/dev/null &
+h=$!
+rx_until "grep -q 'F start' $rx/f.marks 2>/dev/null"
+printf '{"pid":%s,"who":"a\\u202eb\\u2066c","since":"x","cwd":"/d\\u200be\\u200ef","cmd":"g\\u2028h\\u2029i \\u00e9 \\u2713 \\u6f22\\u5b57"}' $h > $FABRIKITO_RUN_LOCK.holder
+$S run-exclusive -- true 2>$rx/f.err &
+w=$!
+rx_until "grep -q 'waiting for the lock' $rx/f.err"
+touch $rx/go; rx_wait $h; rx_wait $w
+f_line=$(grep 'waiting for the lock' $rx/f.err)
+f_raw=0
+for f_c in '\342\200\256' '\342\201\246' '\342\200\213' '\342\200\216' '\342\200\250' '\342\200\251'; do
+  LC_ALL=C grep -q "$(printf "$f_c")" $rx/f.err && f_raw=1
+done
+case $f_line in
+  *'a\xE2\x80\xAEb\xE2\x81\xA6c'*'/d\xE2\x80\x8Be\xE2\x80\x8Ef'*'g\xE2\x80\xA8h\xE2\x80\xA9i é ✓ 漢字'*) f_esc=0 ;;
+  *) f_esc=1 ;;
+esac
+[ $f_raw = 0 ] && [ $f_esc = 0 ] \
+  && ok "run-exclusive: Unicode format characters and line separators in a holder record are shown escaped, on one line" \
+  || { bad "run-exclusive: Unicode format characters in a holder record (raw=$f_raw escaped=$f_esc)"; LC_ALL=C cat -v $rx/f.err; }
 
 # Nesting: a run-exclusive inside the command of another runs at once, instead of waiting for itself.
 out=$(rx_bound $S run-exclusive -- $S run-exclusive -- sh -c 'echo nested' 2>&1); rc=$?
@@ -530,6 +554,28 @@ if [ -n "$lo_acl_r" ]; then
     && ok "run-exclusive: a lock folder whose ACL only lets others read it, or denies them, is accepted, and the run starts" || { bad "run-exclusive: a lock folder whose ACL only lets others read (rc=$rc runs=$runs)"; echo "$out" | tail -2; }
 else
   skip "run-exclusive: a lock folder whose ACL only lets others read it, or denies them, is accepted, and the run starts" "this host has no setfacl, or this filesystem takes no ACL"
+fi
+# On Linux an ACL's mask shows in the lock folder's own mode group bits too (#459, as #430 for its parent):
+# a lock folder whose ACL gives write to its owner alone shows mode 770 and is accepted, since its group's
+# own entry gives no write. Its group's own entry giving write, with a mask (a named user's entry makes
+# one), and a named group's entry are refused by the ACL check, naming the entry (by number: #430 reads
+# the ACL with getfacl --numeric), and with no ACL tool the mode is read as before.
+if [ "$FAB_OS" = linux ] && command -v setfacl >/dev/null 2>&1 && mkdir -m 700 $lo/lself $lo/lgo $lo/lgn $lo/lsng $lo/lsngbin && setfacl -m "u:$(id -un):rwx" $lo/lself 2>/dev/null \
+   && setfacl -m "g::rwx,u:$(id -un):rwx" $lo/lgo && setfacl -m "g:$(id -gn):rwx" $lo/lgn && setfacl -m "u:$(id -un):rwx" $lo/lsng; then
+  printf '#!/bin/sh\nexit 1\n' > $lo/lsngbin/getfacl && chmod +x $lo/lsngbin/getfacl
+  rx_lo lgo $lo/lgo/lock; lo_rc_lgo=$rc; lo_runs_lgo=$runs; lo_out_lgo=$out
+  rx_lo lgn $lo/lgn/lock; lo_rc_lgn=$rc; lo_runs_lgn=$runs; lo_out_lgn=$out
+  PATH=$lo/lsngbin:$PATH rx_lo lsng $lo/lsng/lock; lo_rc_lsng=$rc; lo_runs_lsng=$runs; lo_out_lsng=$out
+  rx_lo lself $lo/lself/lock
+  [ "$(fs_mode $lo/lself)" = 770 ] && [ $rc = 0 ] && [ "$runs" = 1 ] \
+    && ok "run-exclusive: on Linux, a lock folder whose ACL gives write to its owner alone (mode 770, its mask) is accepted, and the run starts" || { bad "run-exclusive: a lock folder whose ACL gives write to its owner alone (mode $(fs_mode $lo/lself), rc=$rc runs=$runs)"; echo "$out" | tail -2; }
+  [ $lo_rc_lgo = 1 ] && [ "$lo_runs_lgo" = 0 ] && echo "$lo_out_lgo" | grep -qF "$lo/lgo has an ACL that lets others write in it (group::rwx)" \
+    && [ $lo_rc_lgn = 1 ] && [ "$lo_runs_lgn" = 0 ] && echo "$lo_out_lgn" | grep -qF "$lo/lgn has an ACL that lets others write in it (group:$(id -g):rwx)" \
+    && [ $lo_rc_lsng = 1 ] && [ "$lo_runs_lsng" = 0 ] && echo "$lo_out_lsng" | grep -qF "$lo/lsng can be written by its group or by others (mode 770)" && echo "$lo_out_lsng" | grep -qF "its ACL was not read (getfacl failed)" \
+    && ok "run-exclusive: on Linux, a lock folder whose ACL gives write to its own group or a named group is still refused, and with a failing ACL tool its mode is read as before" || { bad "run-exclusive: a lock folder whose ACL gives a group write, or a failing ACL tool (group:: rc=$lo_rc_lgo; named rc=$lo_rc_lgn; no tool rc=$lo_rc_lsng)"; echo "$lo_out_lgo" | tail -1; echo "$lo_out_lgn" | tail -1; echo "$lo_out_lsng" | tail -1; }
+else
+  skip "run-exclusive: on Linux, a lock folder whose ACL gives write to its owner alone (mode 770, its mask) is accepted, and the run starts" "Linux only, with setfacl and a filesystem that takes an ACL"
+  skip "run-exclusive: on Linux, a lock folder whose ACL gives write to its own group or a named group is still refused, and with a failing ACL tool its mode is read as before" "Linux only, with setfacl and a filesystem that takes an ACL"
 fi
 # Each platform's reading of an ACL, on either platform (the cases above see only this host's): the text
 # its tool prints, given as a file. Only allow entries that let someone else add, remove or rename an

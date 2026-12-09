@@ -290,16 +290,18 @@ REPO_EXTRA='docs_repos: acme/a' reject "a docs_repos that is not a list" "repo.d
 REPO_EXTRA='docs_repos: [a/1, a/2, a/3, a/4, a/5, a/6, a/7, a/8, a/9, a/10, a/11]' reject "more than 10 docs_repos" "repo.docs_repos lists 11 repositories (at most 10)"
 # The writer seat in teams/example.yaml is commented. Uncommented, it must be a valid seat that renders under the
 # #117 line limit, with the skills the issue lists, the merge denies and no warning about merging.
-mkdir -p $T/exw/teams; sed -e "s#/path/to/your/checkout#$T/repo#g" -e 's#^  \# \(dw:\)#  \1#; /^  #   /s/^  #   /    /' -e 's#^  \# docs_repos:#  docs_repos:#' -e "s#\.\./roles#$SRC/roles#" $SRC/teams/example.yaml > $T/exw/teams/t.yaml
-exc="ruby $SRC/lib/team_config.rb $T/exw/teams/t.yaml"; nw=$(TEAM_STATE_DIR=$T/state $exc render dw 2>&1 | wc -l | tr -d ' ')
+# Every call names a state folder of its own, alone in its root: the auto team limit (#422) counts the teams
+# beside it, and $T, the root of the run's $T/state, has the states earlier cases made.
+mkdir -p $T/exw/teams $T/exw/state; sed -e "s#/path/to/your/checkout#$T/repo#g" -e 's#^  \# \(dw:\)#  \1#; /^  #   /s/^  #   /    /' -e 's#^  \# docs_repos:#  docs_repos:#' -e "s#\.\./roles#$SRC/roles#" $SRC/teams/example.yaml > $T/exw/teams/t.yaml
+exc="env TEAM_STATE_DIR=$T/exw/state ruby $SRC/lib/team_config.rb $T/exw/teams/t.yaml"; nw=$($exc render dw 2>&1 | wc -l | tr -d ' ')
 $exc validate >/dev/null 2>&1 && [ "$($exc role dw title)" = "Technical Writer" ] && [ "${nw:-0}" -gt 0 ] && [ "$nw" -lt 200 ] && ! $exc warnings 2>&1 | grep -q . \
-  && TEAM_STATE_DIR=$T/state $exc render dw 2>&1 | grep -qF 'Documentation repositories you may also change: owner/name-docs, owner/handbook.' \
+  && $exc render dw 2>&1 | grep -qF 'Documentation repositories you may also change: owner/name-docs, owner/handbook.' \
   && ok "the commented writer seat in the example team file, uncommented, validates, has no warning, and renders a prompt under 200 lines ($nw) with its docs repos" || { bad "the commented writer seat in teams/example.yaml (render $nw lines)"; $exc validate 2>&1 | tail -2; $exc warnings 2>&1 | tail -2; }
 for sk in fabrikito:start-task fabrikito:ready-for-review fabrikito:handoff superpowers:verification-before-completion superpowers:receiving-code-review; do
-  TEAM_STATE_DIR=$T/state $exc render dw 2>&1 | grep -qF -- "- \`$sk\`:" && ok "the example writer seat lists skill $sk" || bad "the example writer seat lacks skill $sk"
+  $exc render dw 2>&1 | grep -qF -- "- \`$sk\`:" && ok "the example writer seat lists skill $sk" || bad "the example writer seat lacks skill $sk"
 done
 for sk in fabrikito:merge-train fabrikito:review-pr fabrikito:verify-behavior fabrikito:security-triage fabrikito:assign; do
-  TEAM_STATE_DIR=$T/state $exc render dw 2>&1 | grep -qF "\`$sk\`" && bad "the example writer seat lists $sk, which a writer must not use" || ok "the example writer seat does not list $sk"
+  $exc render dw 2>&1 | grep -qF "\`$sk\`" && bad "the example writer seat lists $sk, which a writer must not use" || ok "the example writer seat does not list $sk"
 done
 # up sets up an existing, unmarked worktree again only when its tree is clean at a commit of the base: the
 # copy and the bootstrap act on what the tree holds, and run with the variables of the shell that runs up.
@@ -538,4 +540,112 @@ else
     fi
   done
 fi
+echo "--- memory limits: limits: in the team file, and check (#422)"
+# Nothing here is enforced (memory C). The expected figures are worked out from this host's RAM as the
+# platform layer reads it, so the cases hold on any host: lim_gb prints a size as check does.
+lim_gb() { ruby -e 'b = Integer(ARGV[0]); puts(b >= 1 << 30 ? format("%.1f GB", b / 1073741824.0) : "#{(b / 1048576.0).round} MB")' "$1"; }
+lim_ram=$(ruby $SRC/lib/platform.rb ram); lim_src=${lim_ram#* }; lim_ram=${lim_ram%% *}
+lim_res=$(ruby -e 'puts((Integer(ARGV[0]) * 0.25).round)' "$lim_ram"); lim_free=$((lim_ram - lim_res))
+case $FAB_OS in macos) lim_want_src="sysctl hw.memsize" ;; *) lim_want_src="MemTotal in /proc/meminfo" ;; esac # portable-ok: the expected source, worked out apart from the layer it checks
+# Each case's state folder sits in a root of its own, so the teams check finds there are the case's.
+lim_check() { TEAM_STATE_DIR=$1 $S -c $2 check 2>&1; }
+mkdir -p $T/lim/one
+mk; out=$(lim_check $T/lim/one/tv $T/v.yaml); rc=$?
+[ $rc = 0 ] && [ "$lim_src" = "$lim_want_src" ] &&
+  echo "$out" | grep -qxF "limits    : RAM $(lim_gb $lim_ram) ($lim_want_src), reserve 25% ($(lim_gb $lim_res)): $(lim_gb $lim_free) for the teams on this host" &&
+  echo "$out" | grep -qxF "            teams added up: 1: this one" &&
+  echo "$out" | grep -qxF "            team limit: $(lim_gb $lim_free) (auto: $(lim_gb $lim_free) / 1 team)" &&
+  echo "$out" | grep -qxF "            each seat's claude is allowed 1.0 GB beside its job; watch interval 5s; nothing is enforced yet" &&
+  echo "$out" | grep -qE "^em +$(lim_gb $((lim_free / 2))) +2\.5 GB +4h +- +auto: half the team's limit$" &&
+  ok "limits: a team file without limits: gets the defaults, and check prints the RAM from the platform layer, the reserve and each seat's limits" ||
+  { bad "limits: the defaults in check (rc=$rc, ram source '$lim_src')"; echo "$out" | grep -E -A5 "^limits|error" | head -8; }
+# ruby lib/platform.rb parse-meminfo: Linux's reading, checked on either platform.
+printf 'MemTotal:       16303512 kB\nMemFree:         1234 kB\n' > $T/lim/meminfo
+[ "$(ruby $SRC/lib/platform.rb parse-meminfo $T/lim/meminfo)" = $((16303512 * 1024)) ] && printf 'MemFree: 1 kB\n' > $T/lim/meminfo2 && ! ruby $SRC/lib/platform.rb parse-meminfo $T/lim/meminfo2 >/dev/null &&
+  ok "limits: Linux's RAM is MemTotal of /proc/meminfo in bytes, and a file without it reads as none" || bad "limits: parse-meminfo" # portable-ok: a case for the layer's Linux reading, run on either platform
+# Two teams that list each other get the same share, whichever starts first: check on A before B has a
+# state folder, then on B once it has one (up makes settings/, launch/ and prompts/), then on A again,
+# which now both lists and finds B and counts it once.
+mkdir -p $T/lim/two
+mk "" "other_teams: [ { state: $T/lim/two/tb } ]"; cp $T/v.yaml $T/lim/a.yaml
+mk "" "other_teams: [ { state: $T/lim/two/ta } ]"; cp $T/v.yaml $T/lim/b.yaml
+lim_share=$(lim_gb $((lim_free / 2)))
+# lim_all <line> <output>...: every output has the line.
+lim_all() { local l=$1 o; shift; for o in "$@"; do echo "$o" | grep -qxF "$l" || return 1; done; }
+oa=$(lim_check $T/lim/two/ta $T/lim/a.yaml); mkdir -p $T/lim/two/tb/settings $T/lim/two/tb/launch $T/lim/two/tb/prompts
+ob=$(lim_check $T/lim/two/tb $T/lim/b.yaml); mkdir -p $T/lim/two/ta/settings $T/lim/two/ta/launch $T/lim/two/ta/prompts
+oa2=$(lim_check $T/lim/two/ta $T/lim/a.yaml)
+echo "$oa" | grep -qxF "            teams added up: 2: this one, $T/lim/two/tb (listed; not found yet)" &&
+  echo "$ob" | grep -qxF "            teams added up: 2: this one, $T/lim/two/ta (listed; not found yet)" &&
+  echo "$oa2" | grep -qxF "            teams added up: 2: this one, $T/lim/two/tb (found)" &&
+  lim_all "            team limit: $lim_share (auto: $(lim_gb $lim_free) / 2 teams)" "$oa" "$ob" "$oa2" &&
+  ! echo "$oa$ob$oa2" | grep -q "add up to" &&
+  ok "limits: two teams that list each other get the same auto share whichever starts first, a team listed and found counted once" ||
+  { bad "limits: two teams' shares"; printf '%s\n' "$oa" "$ob" "$oa2" | grep -E "teams added|team limit|error"; }
+# The teams' limits add up to more than RAM minus the reserve: this team's 50% beside B's auto share.
+mk "" "other_teams: [ { state: $T/lim/two/tb } ]
+limits: { team: { memory: 50% } }"; out=$(lim_check $T/lim/two/ta $T/v.yaml); rc=$?
+lim_half=$(ruby -e 'puts((Integer(ARGV[0]) * 0.5).round)' "$lim_ram")
+[ $rc = 0 ] && echo "$out" | grep -qxF "warning: memory: the team limits of the 2 teams on this host add up to $(lim_gb $((lim_half + lim_free / 2))), more than RAM minus the reserve ($(lim_gb $lim_free)): this team $(lim_gb $lim_half), $T/lim/two/tb $lim_share (its auto share: check cannot read another team's file)" &&
+  ok "limits: check warns when the teams' limits add up to more than RAM minus the reserve, naming each team's share" ||
+  { bad "limits: the sum warning (rc=$rc)"; echo "$out" | grep -E "warning: memory|team limit|error"; }
+# The owner's rulings: a team or seat limit under the job limit plus the allowance is warned about; an
+# auto seat limit says when it is the job plus the allowance, and never goes over the team's.
+mk "" "limits: { team: { memory: 3G } }"; out=$(lim_check $T/lim/one/tv $T/v.yaml); rc=$?
+[ $rc = 0 ] && echo "$out" | grep -qxF "warning: memory: the team's limit, 3.0 GB, is under the job limit plus the allowance for claude (2.5 GB + 1.0 GB): a job of the default size is stopped by the team's limit before its own" &&
+  echo "$out" | grep -qE "^em +3\.0 GB +2\.5 GB +4h +- +auto: job \+ allowance \(3\.5 GB\), capped at the team's limit$" &&
+  ok "limits: check warns when the team's limit is under the job limit plus the allowance, and caps the auto seat limit at the team's" ||
+  { bad "limits: a team limit under job + allowance (rc=$rc)"; echo "$out" | grep -E "^em |warning: memory|error"; }
+mk "" "limits: { team: { memory: 5G } }"; out=$(lim_check $T/lim/one/tv $T/v.yaml); rc=$?
+[ $rc = 0 ] && echo "$out" | grep -qE "^em +3\.5 GB +2\.5 GB +4h +- +auto: job \+ allowance, more than half the team's limit \(2\.5 GB\)$" && ! echo "$out" | grep -q "warning: memory" &&
+  ok "limits: an auto seat limit that is the job limit plus the allowance says so" || { bad "limits: auto seat as job + allowance (rc=$rc)"; echo "$out" | grep -E "^em |warning: memory|error"; }
+# An auto team limit under the job limit plus the allowance is warned about too, saying it is the auto
+# share and of how many teams (the owner's ruling on #414; tl on #422). Enough teams are found beside
+# this one to bring the share under 3.5 GB on this host.
+lim_n=$(ruby -e 'puts Integer(ARGV[0]) / (3584 << 20) + 1' "$lim_free"); mkdir -p $T/lim/many
+for i in $(seq 2 $lim_n); do mkdir -p $T/lim/many/o$i/settings $T/lim/many/o$i/launch $T/lim/many/o$i/prompts; done
+mk; out=$(lim_check $T/lim/many/tv $T/v.yaml); rc=$?
+[ $rc = 0 ] && echo "$out" | grep -qxF "            team limit: $(lim_gb $((lim_free / lim_n))) (auto: $(lim_gb $lim_free) / $lim_n teams)" &&
+  [ $((lim_free / lim_n)) -lt $((3584 << 20)) ] &&
+  echo "$out" | grep -qxF "warning: memory: the team's limit, $(lim_gb $((lim_free / lim_n))) (auto: $(lim_gb $lim_free) / $lim_n teams), is under the job limit plus the allowance for claude (2.5 GB + 1.0 GB): a job of the default size is stopped by the team's limit before its own" &&
+  ok "limits: an auto team limit under the job limit plus the allowance is warned about, naming the share and the teams" ||
+  { bad "limits: a low auto team limit (rc=$rc, $lim_n teams)"; echo "$out" | grep -E "team limit|teams added|warning: memory|error"; }
+mk "" "limits: { job: { max_age: 2h, env: { JAVA_TOOL_OPTIONS: \"-Xmx1g\" } } }" ", limits: { memory: 3G, job: { memory: 1500M, env: { GOMAXPROCS: \"2\", ENVIRONMENT: x, MY_TMUX: y } } }"
+out=$(lim_check $T/lim/one/tv $T/v.yaml); rc=$?
+[ $rc = 0 ] && echo "$out" | grep -qE "^em +3\.0 GB +1\.5 GB +2h +ENVIRONMENT, GOMAXPROCS, MY_TMUX +set for this role$" &&
+  ! echo "$out" | grep -q "warning: memory" &&
+  ok "limits: roles.<id>.limits overrides the seat's memory and job, and check shows the result" ||
+  { bad "limits: a role's limits (rc=$rc)"; echo "$out" | grep -E "^em |warning: memory|error"; }
+mk "" "limits: { seat: { memory: 2G } }"; out=$(lim_check $T/lim/one/tv $T/v.yaml); rc=$?
+[ $rc = 0 ] && echo "$out" | grep -qE "^em +2\.0 GB +2\.5 GB +4h +- +set for every seat$" &&
+  echo "$out" | grep -qxF "warning: memory: em's seat limit, 2.0 GB (set in the team file), is under its job limit plus the allowance for claude (2.5 GB + 1.0 GB)" &&
+  ok "limits: check warns when a seat limit set in the team file is under the job limit plus the allowance" ||
+  { bad "limits: an explicit seat limit under job + allowance (rc=$rc)"; echo "$out" | grep -E "^em |warning: memory|error"; }
+# Refusals, each naming its key.
+reject "an unreadable limits size" "limits.job.memory: cannot read the size \"lots\"" "" "limits: { job: { memory: lots } }"
+reject "a limits size with no unit" "limits.team.memory: cannot read the size 2048" "" "limits: { team: { memory: 2048 } }"
+reject "a role's unreadable limits size" "roles.em.limits.memory: cannot read the size \"2 GB\"" "" "" ", limits: { memory: \"2 GB\" }"
+reject "a reserve under 10%" "limits.host.reserve: 5% is under 10% of RAM" "" "limits: { host: { reserve: 5% } }"
+reject "a reserve over 75%" "limits.host.reserve: 80% is over 75% of RAM" "" "limits: { host: { reserve: 80% } }"
+reject "a job limit under 64 MB" "limits.job.memory: 32 MB is under 64 MB" "" "limits: { job: { memory: 32M } }"
+reject "a role's job limit under 64 MB" "roles.em.limits.job.memory: 10 MB is under 64 MB" "" "" ", limits: { job: { memory: 10M } }"
+reject "a watch interval under 1 s" "limits.watch.interval: 0.5s is under 1 s" "" "limits: { watch: { interval: 0.5s } }"
+reject "an unreadable max_age" "limits.job.max_age: cannot read the duration \"soon\"" "" "limits: { job: { max_age: soon } }"
+reject "an unknown limits section" "unknown key(s) under 'limits': hosts" "" "limits: { hosts: { reserve: 20% } }"
+reject "an unknown limits key" "unknown key(s) under limits.job: memroy" "" "limits: { job: { memroy: 1G } }"
+reject "an unknown role limits key" "unknown key(s) under roles.em.limits: cpu" "" "" ", limits: { cpu: 2 }"
+reject "auto as a job limit" "limits.job.memory: cannot read the size \"auto\"" "" "limits: { job: { memory: auto } }"
+for n in TEAM_ROLE FABRIKITO_X CLAUDE_CODE_MESSAGING_SOCKET TMUX TMUX_TMPDIR DYLD_INSERT_LIBRARIES LD_PRELOAD ld_library_path BASH_ENV ENV SHELLOPTS BASHOPTS PS4; do
+  reject "the job.env name $n" "limits.job.env: $n is refused" "" "limits: { job: { env: { $n: x } } }"
+done
+reject "a refused job.env name in a role" "roles.em.limits.job.env: BASH_ENV is refused" "" "" ", limits: { job: { env: { BASH_ENV: /x } } }"
+reject "a job.env name a shell cannot hold" "limits.job.env: \"A-B\" is not a variable name" "" "limits: { job: { env: { A-B: x } } }"
+reject "a job.env value that is not a string" "limits.job.env: JAVA_TOOL_OPTIONS must be a string" "" "limits: { job: { env: { JAVA_TOOL_OPTIONS: [a] } } }"
+reject "a job.env value with a NUL character" "limits.job.env: JAVA_TOOL_OPTIONS holds a NUL character" "" "limits: { job: { env: { JAVA_TOOL_OPTIONS: \"a\\0b\" } } }"
+for id in watch fabrikito; do
+  mk; sed_inplace "s/^  em: /  $id: /" $T/v.yaml
+  out=$($S -c $T/v.yaml check 2>&1); rc=$?
+  [ $rc != 0 ] && echo "$out" | grep -qF "role id '$id' is reserved" && ok "rejects a role named $id" || { bad "role named $id (rc=$rc)"; echo "$out" | tail -2; }
+done
+reject "a role session of <prefix>-watch" "roles.em.session: tv-watch is reserved" "" "" ", session: tv-watch"
 e2e_end=config # the last line: test/e2e.sh checks that the file ran to here
