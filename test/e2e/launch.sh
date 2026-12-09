@@ -29,7 +29,8 @@ grep -qF "Reply with exactly one line, \`fabrikito plugin loaded\`, and nothing 
 # (skills are not rendered); a skill only the owner may start sets disable-model-invocation; and no skill
 # has allowed-tools unless it is listed here, since that lets it use those tools without asking in every
 # seat. Names of projects or people cannot be told apart generically: the pre-commit git grep covers them.
-skl=$(ruby -ryaml -e '
+# skill_check <plugin folder>: prints "ok <n>" for n skills that pass, else one line per refusal.
+skill_check() { ruby -ryaml -e '
   owner_only = %w[merge-train]
   may_allow_tools = %w[]
   errs = []; n = 0
@@ -46,8 +47,39 @@ skl=$(ruby -ryaml -e '
     errs << "#{s}: allowed-tools needs review (add the skill to may_allow_tools in test/e2e/launch.sh)" if fm.key?("allowed-tools") && !may_allow_tools.include?(s)
   end
   errs << "no skills found" if n.zero?
-  puts errs.empty? ? "ok #{n}" : errs' $SRC/plugin 2>&1)
+  puts errs.empty? ? "ok #{n}" : errs' "$1" 2>&1; }
+skl=$(skill_check $SRC/plugin)
 case $skl in "ok "*) ok "every plugin skill has valid frontmatter, a one-line description, no placeholder (${skl#ok } skills)" ;; *) bad "plugin skills"; echo "$skl" ;; esac
+# The same check on planted skills (#476): a shell command a skill runs when it loads (!`cmd` at a line's
+# start or after whitespace, or a fence opened with ```!) and a hooks declaration are refused, naming the
+# skill. Claude Code runs those without asking, before the model reads the skill, so they would run in every
+# seat. A clean skill whose text has a ! elsewhere (in a word, in a code span) is not refused.
+mkdir -p $T/badplug/skills
+plant() { mkdir -p $T/badplug/skills/$1; printf -- '---\nname: %s\ndescription: planted\n%s---\n%s\n' "$1" "$2" "$3" > $T/badplug/skills/$1/SKILL.md; }
+plant sh-start '' 'Today:
+!`date`'
+plant sh-space '' '- Diff: !`git diff`'
+plant sh-fence '' 'Environment:
+```!
+git status --short
+```'
+plant hooked 'hooks:
+  PreToolUse:
+    - matcher: "Bash"
+      hooks:
+        - { type: command, command: "true" }
+' 'Hooked.'
+plant clean '' 'Say hello! Run `a!` or x!`y`, and quote it as ```sh fences.
+```
+!date
+```'
+skl=$(skill_check $T/badplug); skl_bad=
+for s in sh-start sh-space sh-fence; do
+  echo "$skl" | grep -qxF "$s: runs a shell command when it loads (!\` at a line's start or after whitespace, or a \`\`\`! fence)" || skl_bad="$skl_bad $s"
+done
+echo "$skl" | grep -qxF "hooked: declares hooks, which run commands on a seat's tool calls without asking" || skl_bad="$skl_bad hooked"
+echo "$skl" | grep -q "^clean:" && skl_bad="$skl_bad clean"
+[ -z "$skl_bad" ] && ok "the plugin skill check refuses a skill that runs a shell command when it loads (!\` or a \`\`\`! fence) or declares hooks, naming it, and passes a clean one" || { bad "plugin skill check on planted skills (wrong:$skl_bad)"; echo "$skl"; }
 # Each fabrikito skill the example team names in a role's skills: exists in the plugin.
 miss=""; for x in $(grep -o 'fabrikito:[a-z][a-z0-9-]*' $SRC/teams/example.yaml | sort -u); do [ -f "$SRC/plugin/skills/${x#fabrikito:}/SKILL.md" ] || miss="$miss $x"; done
 [ -z "$miss" ] && grep -q '"fabrikito:assign"' $SRC/teams/example.yaml && ok "every fabrikito skill named in teams/example.yaml exists in plugin/skills" || bad "example.yaml names missing fabrikito skills:$miss"
