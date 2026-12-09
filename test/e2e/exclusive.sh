@@ -699,12 +699,24 @@ fi
 # mask (770), so it is refused too, saying the ACL was not read.
 if [ "$FAB_OS" = linux ]; then
   mkdir -m 700 $lo/gfh $lo/gfo && mkdir -m 770 $lo/phash $lo/podd && mkdir -m 700 $lo/phash/d $lo/podd/d
-  printf '#!/bin/sh\nprintf "%%s\\n" "# file: x" "user::rwx" "user:a#b:rwx" "group::r-x" "group:c#d:rwx" "mask::rwx" "other::---"\n' > $lo/gfh/getfacl
-  printf '#!/bin/sh\nprintf "%%s\\n" "user::rwx" "user:x" "group::r-x" "mask::rwx" "other::---"\n' > $lo/gfo/getfacl
+  # Each stand-in prints its ACL for the parent only: the lock folder (.../d), whose ACL is read first, gets
+  # one with no entry beyond the mode's, so the parent's check is the one that answers.
+  cat > $lo/gfh/getfacl <<'EOF'
+#!/bin/sh
+for a; do p=$a; done
+case $p in */d) printf '%s\n' "user::rwx" "group::---" "other::---"; exit 0 ;; esac
+printf '%s\n' "# file: x" "user::rwx" "user:a#b:rwx" "group::r-x" "group:c#d:rwx" "mask::rwx" "other::---"
+EOF
+  cat > $lo/gfo/getfacl <<'EOF'
+#!/bin/sh
+for a; do p=$a; done
+case $p in */d) printf '%s\n' "user::rwx" "group::---" "other::---"; exit 0 ;; esac
+printf '%s\n' "user::rwx" "user:x" "group::r-x" "mask::rwx" "other::---"
+EOF
   chmod +x $lo/gfh/getfacl $lo/gfo/getfacl
   PATH=$lo/gfh:$PATH rx_lo phash $lo/phash/d/lock; lo_rc_ph=$rc; lo_runs_ph=$runs; lo_out_ph=$out
   PATH=$lo/gfo:$PATH rx_lo podd $lo/podd/d/lock
-  [ $lo_rc_ph = 1 ] && [ "$lo_runs_ph" = 0 ] && echo "$lo_out_ph" | grep -qF "$lo/phash/d is in $lo/phash, whose ACL lets others add or remove a folder there (user:a#b:rwx, group:c#d:rwx)" \
+  [ $lo_rc_ph = 1 ] && [ "$lo_runs_ph" = 0 ] && echo "$lo_out_ph" | grep -qF "$lo/phash/d is in $lo/phash, whose ACL lets others add or remove a folder there (user:a#b:rwx; group:c#d:rwx)" \
     && [ $rc = 1 ] && [ "$runs" = 0 ] && echo "$out" | grep -qF "$lo/podd/d is in $lo/podd, which its group or others can write (mode 770)" && echo "$out" | grep -qF "its ACL was not read" \
     && ok "run-exclusive: on Linux, a parent whose ACL gives write to a name holding '#' is refused naming it, and one whose ACL has a line of no known form is refused by its mode" || { bad "run-exclusive: a parent ACL with '#' names or an unknown line (hash rc=$lo_rc_ph runs=$lo_runs_ph; odd rc=$rc runs=$runs)"; echo "$lo_out_ph" | tail -1; echo "$out" | tail -1; }
 else
