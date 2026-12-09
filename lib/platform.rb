@@ -20,6 +20,8 @@
 #   ruby lib/platform.rb fold <path>                Platform.fold
 #   ruby lib/platform.rb parse-acl <file> <os> <owner>[,<user>...] [folder|parent|file]
 #                                                   Platform.parse_acl of an ACL's text, one entry a line
+#                                                   (exit 2: a line of no known form, so not read)
+#   ruby lib/platform.rb acl-group <file> <os>      Platform.acl_group of an ACL's text (exit 1: none)
 # Written for Ruby 2.6 (macOS's system Ruby), and runs under 3.2.
 
 require 'etc'
@@ -199,10 +201,14 @@ module Platform
 
   # The ACL of <path> as its tool prints it, as bytes: [text, nil], or [nil, why it was not read]. macOS:
   # ls -lde (its first line is the folder's own; each entry is a line of its own). Linux: getfacl, which a
-  # minimal host may not have (the acl package). LC_ALL=C, so neither tool translates or re-encodes a name,
-  # and the path is an argument, never a shell word: a name that is not UTF-8 (#404) reaches it whole.
+  # minimal host may not have (the acl package), with --numeric: users and groups by number, so no name
+  # (a directory service's may hold any character) reaches the parser, and owners are compared by uid
+  # (#430). LC_ALL=C, so neither tool translates or re-encodes a name, and the path is an argument, never
+  # a shell word: a name that is not UTF-8 (#404) reaches it whole.
   def acl_text(path, on = os)
-    cmd = on == :macos ? ['/bin/ls', '-lde', '--', path] : ['getfacl', '--omit-header', '--absolute-names', '--', path]
+    cmd = if on == :macos then ['/bin/ls', '-lde', '--', path]
+          else ['getfacl', '--omit-header', '--absolute-names', '--numeric', '--', path]
+          end
     text = IO.popen({ 'LC_ALL' => 'C' }, cmd, err: File::NULL) { |io| io.binmode.read }
     $?.success? ? [text, nil] : [nil, "#{cmd[0]} failed"]
   rescue SystemCallError
@@ -210,8 +216,9 @@ module Platform
   end
 
   # The entries of an ACL's text (as acl_text gives it) that open the folder to users other than <owners>
-  # (user names: the owner, and the user who runs the lock, who is no threat to it), as the tool writes
-  # them, bytes: allow entries only, since a deny entry takes rights away.
+  # (the owner, and the user who runs the lock, who is no threat to it: names on macOS, uids on Linux), as
+  # the tool writes them, bytes: allow entries only, since a deny entry takes rights away. nil on Linux
+  # when the ACL has a mask and a line of no known form: the ACL then counts as not read (#430).
   # An entry that only a folder made later inherits (only_inherit) counts too: the lock file is made later.
   # macOS prints an inherited entry as "<name> inherited allow ...": the owner's own is still the owner's.
   def parse_acl(text, on, owners, kind = :folder)
@@ -225,27 +232,71 @@ module Platform
     elsif kind == :file
       []
     else
-      # One entry a line, type:qualifier:rwx, then a #effective: comment when the mask takes rights away
-      # (worked out here from the mask, not read from the comment). default: entries are for what is made
-      # in the folder later, not the folder. user:: and other:: are the mode's own bits, read by the caller.
-      ents = text.each_line.map { |l| l.sub(/#.*/n, '').strip }.reject { |l| l.empty? || l.start_with?('default:') }
+      ents = linux_acl_entries(text)
       mask = ents.map { |e| e.match(/\Amask::([r-][w-][x-])\z/n) }.compact.first
       return [] unless mask
+      return nil unless ents.all? { |e| e.match?(LINUX_ACL_ENTRY) }
+
       mask_w = mask[1][1] == 'w'
       ents.select do |e|
         m = e.match(/\A(user|group):([^:]*):([r-][w-][x-])\z/n)
-        # The owners, as user:: or by name, are not someone else; group:: (the folder's group) is.
+        # The owners, as user:: or by uid (getfacl --numeric), are not someone else; group:: (the folder's
+        # group) is.
         m && !(m[1] == 'user' && (m[2].empty? || own.include?("user:#{m[2]}".b))) && m[3][1] == 'w' && mask_w
       end
     end
   end
 
-  # The entries of <path>'s ACL that open it to others: [entries, nil], or [nil, why the ACL was not read].
-  # A file's ACL is not read on Linux, where it counts for nothing (see MAC_ACL_OPENS).
-  def acl_opening(path, owners, kind = :folder, on = os)
-    return [[], nil] if kind == :file && on != :macos
+  # A Linux ACL entry, type:qualifier:rwx: a user or a group (by number, or the owner's with none), the mask
+  # or others.
+  LINUX_ACL_ENTRY = /\A(?:(?:user|group):[^:]*|mask:|other:):[r-][w-][x-]\z/n.freeze
+
+  # The lines of a Linux ACL's text that are entries of the folder's own ACL: a comment taken off (getfacl's
+  # #effective:, after whitespace, or a line that starts with #), and the default: entries left out, which
+  # are for what is made in the folder later. Only a # at a line's start or after whitespace starts a
+  # comment: a name may hold one, and getfacl escapes whitespace in names, not #.
+  def linux_acl_entries(text)
+    text.to_s.b.each_line.map { |l| l.sub(/(?:\A|[ \t])#.*/n, '').strip }
+        .reject { |l| l.empty? || l.start_with?('default:') }
+  end
+
+  # The rights of a folder's own group under its ACL (#430), as the mask lets them through ('r-x'), or nil
+  # when the mode's group bits are the group's own: on macOS, and on Linux where the ACL has no mask (no
+  # entry beyond the mode's). On Linux a folder with an ACL shows the mask in its mode's group bits, so a
+  # folder whose ACL gives write to its owner alone reads as group-writable there; its group:: entry,
+  # limited by the mask, is what the group can do.
+  def acl_group(text, on)
+    return nil if on == :macos
+
+    ents = linux_acl_entries(text)
+    mask = ents.map { |e| e.match(/\Amask::([r-][w-][x-])\z/n) }.compact.first
+    grp = ents.map { |e| e.match(/\Agroup::([r-][w-][x-])\z/n) }.compact.first
+    return nil unless mask && grp && ents.all? { |e| e.match?(LINUX_ACL_ENTRY) }
+
+    grp[1].chars.zip(mask[1].chars).map { |g, m| m == '-' ? '-' : g }.join
+  end
+
+  # The entries of <path>'s ACL that open it to users other than <owner uids>: [entries, nil, group], or
+  # [nil, why the ACL was not read, nil]. group is acl_group's answer for the same text. The owners are
+  # compared by name on macOS (ls -le prints names) and by uid on Linux (getfacl --numeric). A file's ACL
+  # is not read on Linux, where it counts for nothing (see MAC_ACL_OPENS).
+  def acl_opening(path, owner_uids, kind = :folder, on = os)
+    return [[], nil, nil] if kind == :file && on != :macos
     text, why = acl_text(path, on)
-    text ? [parse_acl(text, on, owners, kind), nil] : [nil, why]
+    return [nil, why, nil] unless text
+
+    owners = owner_uids.map { |u| on == :macos ? user_name(u) : u.to_s }
+    ents = parse_acl(text, on, owners, kind)
+    return [nil, 'getfacl printed a line of no known form', nil] unless ents
+
+    [ents, nil, acl_group(text, on)]
+  end
+
+  # A uid's user name, or the uid itself where it has none.
+  def user_name(uid)
+    Etc.getpwuid(uid).name
+  rescue StandardError
+    uid.to_s
   end
 
   # The command that removes a folder's whole ACL, for a message. On macOS it clears the files in it too,
@@ -259,7 +310,7 @@ if $PROGRAM_NAME == __FILE__
   usage = lambda do
     warn 'usage: ruby lib/platform.rb os | mounted <path> | mount-points | mount-entry <path> | parse-mountinfo <file> | ' \
          'parse-mount-entry <file> <path> [os] | lock-dir <home> [os] | removable-root <path> [os] | fold <path> | ' \
-         'parse-acl <file> <os> <owner>[,<user>...] [folder|parent|file]'
+         'parse-acl <file> <os> <owner>[,<user>...] [folder|parent|file] | acl-group <file> <os>'
     exit 64
   end
   on = lambda do |name|
@@ -295,7 +346,13 @@ if $PROGRAM_NAME == __FILE__
   when 'fold' then a ? puts(Platform.fold(a.dup.force_encoding(Encoding::UTF_8))) : usage.call
   when 'parse-acl'
     usage.call unless a && b && c && %w[folder parent file].include?(d || 'folder')
-    Platform.parse_acl(File.binread(a), on.call(b), c.split(','), (d || 'folder').to_sym).each { |e| $stdout.write(e, "\n") }
+    ents = Platform.parse_acl(File.binread(a), on.call(b), c.split(','), (d || 'folder').to_sym)
+    exit 2 unless ents
+    ents.each { |e| $stdout.write(e, "\n") }
+  when 'acl-group'
+    usage.call unless a && b
+    g = Platform.acl_group(File.binread(a), on.call(b))
+    g ? $stdout.write(g, "\n") : exit(1)
   else usage.call
   end
 end
