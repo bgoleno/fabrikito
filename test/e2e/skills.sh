@@ -244,16 +244,31 @@ skflat merge-train | sed -e 's/.* 5\. \*\*Check the clearances at `H`\.\*\*//' -
   && ok "merge-train says it in step 5, with the clearances" || bad "merge-train step 5 does not say whose comments and reviews count"
 echo "--- a held-point line that links the verdict which cleared the hold (#470)"
 # A verdict that explains a cleared hold may link the verdict or clearance that cleared it on a line that
-# says "held point". merge-train step 5 takes such a link as context when the comment is live, is not a
-# marker and was never edited; one that is gone or was edited still stops, as a missing or edited marker
-# does. A `held point:` line must still link a marker. review-pr tells a reviewer to link the marker itself.
+# says "held point". merge-train step 5 takes such a link as context only when the comment is live, never
+# edited, itself a verdict, QA check or sec clearance by the seats' login, and holds no marker's words; one that is gone or was edited still stops, as a
+# missing or edited marker does, and so does any other comment (a marker with a typo is one). A
+# `held point:` line must still link a marker. review-pr tells a reviewer to link the marker itself.
 mt5=$(printf '%s' "$mt" | sed -e 's/.* 5\. \*\*Check the clearances at `H`\.\*\*//' -e 's/ 6\. \*\*.*//')
-sk_has "$mt5" 'is a live comment on this PR whose whole text is not a marker line and that was never edited (`includesCreatedEdit` is false for it in `gh pr view <n> --json comments`), it is context: list it in your report as context, by id. It stops nothing and clears nothing' \
-  && sk_has "$mt5" 'If that comment is gone, or was ever edited (`includesCreatedEdit` is true: it may once have been a marker), stop, as for a marker that is gone or edited' \
+sk_has "$mt5" 'it is live, never edited, and all of these hold, it is context:' \
+  && sk_has "$mt5" 'List it in your report as context, by id. It stops nothing and clears nothing: a verdict that cleared a hold, linked this way, is not a clearance' \
+  && sk_has "$mt5" 'its whole text is exactly a marker line now: it is a reference, checked as above, whatever its edit history' \
+  && sk_has "$mt5" 'it is gone, or was ever edited (`includesCreatedEdit` is true for it in `gh pr view <n> --json comments`: it may once have been a marker): stop, as for a marker that is gone or edited' \
   && sk_has "$mt5" 'A link on a `held point:` line is never context: it must be a marker, as above' \
   && sk_has "$mt5" 'If one is missing (deleted) or its text is no longer exactly that line (edited), stop' \
-  && ok "merge-train step 5 takes a live, never-edited non-marker comment linked on an older held-point line as context, and still stops on one gone or edited, and on a held point: line that is not a marker" \
+  && ok "merge-train step 5 takes a live, never-edited verdict, QA check or clearance linked on an older held-point line as context, and still stops on one gone or edited, and on a held point: line that is not a marker" \
   || bad "merge-train step 5 does not tell a cleared hold's context link from a marker reference"
+sk_has "$mt5" 'it is itself a verdict or a QA check in the form "What counts" gives above (a comment that starts with a role id as a whole word and has one verdict line, or a QA check'"'"'s first line), or a comment that starts with `sec` as a whole word and has a clearance line (below);' \
+  && ok "merge-train step 5 takes as context only a linked verdict, QA check or sec clearance" \
+  || bad "merge-train step 5 does not limit a context link to a verdict, QA check or sec clearance"
+sk_has "$mt5" 'its author'"'"'s login is the login of the account the seats use, as for a verdict above;' \
+  && ok "merge-train step 5 takes as context only a linked comment by the seats' login" \
+  || bad "merge-train step 5 does not limit a context link to the seats' login"
+sk_has "$mt5" 'its text holds neither "one point sent to sec" nor "one change sent to the author" anywhere, in any case.' \
+  && ok "merge-train step 5 never takes as context a linked comment that holds a marker's words" \
+  || bad "merge-train step 5 does not refuse a context link that holds a marker's words"
+sk_has "$mt5" 'anything else stops the train, as a link to a comment that is not a marker does (fail closed). That includes a comment by another login, one that holds a marker'"'"'s words inside it, and a marker with a typo (a trailing period, backticks, bold): such a marker is not a marker line and holds nothing of its own' \
+  && ok "merge-train step 5 still stops on an older held-point line linking any other comment, a marker with a typo among them" \
+  || bad "merge-train step 5 takes a link to a comment that is neither a marker nor a verdict, QA check or clearance as context"
 mt7=$(printf '%s' "$mt" | sed -e 's/.* 7\. \*\*Check again just before the merge:\*\*//' -e 's/ 8\. \*\*.*//')
 sk_has "$mt7" 'Every link step 5 took as context must still be live and never edited: one gone or edited stops' \
   && ok "merge-train step 7 checks a context link again before the merge" || bad "merge-train step 7 does not check a context link again"

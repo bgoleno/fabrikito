@@ -226,15 +226,32 @@ nothing outside its scratch clone. Use it to see what a real run would do.
        comment on this PR stops the train too. Never read a missing or edited marker as no hold.
      - **A link on an older held-point line:** a link to a comment on this PR
        (`.../pull/<n>#issuecomment-<id>`) on another line of a verdict or QA report that says it is
-       a held point ("held point", "sent to sec" or "marker"), the form older reports use. If that
-       comment is a marker, it is a reference, as above. If that comment is gone, or was ever
-       edited (`includesCreatedEdit` is true: it may once have been a marker), stop, as for a
-       marker that is gone or edited. If it is a live comment on this PR whose whole text is not a
-       marker line and that was never edited (`includesCreatedEdit` is false for it in
-       `gh pr view <n> --json comments`), it is context: list it in your report as context, by id.
-       It stops nothing and clears nothing: a verdict that cleared a hold, linked this way, is not
-       a clearance, and the markers on the PR are checked as above all the same. A link on a
-       `held point:` line is never context: it must be a marker, as above.
+       a held point ("held point", "sent to sec" or "marker"), the form older reports use. Read the
+       comment it names, in this order:
+       - its whole text is exactly a marker line now: it is a reference, checked as above, whatever
+         its edit history;
+       - it is gone, or was ever edited (`includesCreatedEdit` is true for it in
+         `gh pr view <n> --json comments`: it may once have been a marker): stop, as for a marker
+         that is gone or edited;
+       - it is live, never edited, and all of these hold, it is context:
+         - it is itself a verdict or a QA check in the form "What counts" gives above (a comment
+           that starts with a role id as a whole word and has one verdict line, or a QA check's
+           first line), or a comment that starts with `sec` as a whole word and has a clearance
+           line (below);
+         - its author's login is the login of the account the seats use, as for a verdict above;
+         - its text holds neither "one point sent to sec" nor "one change sent to the author"
+           anywhere, in any case.
+
+         List it in your report as context, by id. It stops nothing and clears nothing: a verdict
+         that cleared a hold, linked this way, is not a clearance, and the markers on the PR are
+         checked as above all the same;
+       - anything else stops the train, as a link to a comment that is not a marker does (fail
+         closed). That includes a comment by another login, one that holds a marker's words inside
+         it, and a marker with a typo (a trailing period, backticks, bold): such a marker is not a
+         marker line and holds nothing of its own, so the line linking it is the only sign of the
+         point. Name the comment that refers to it and the id.
+
+       A link on a `held point:` line is never context: it must be a marker, as above.
      - **Any link to a comment on this PR that is gone** stops the train too, wherever it sits in a
        verdict, QA report or clearance: what it pointed at cannot be checked. A link to a live
        comment that is not a marker, on a line that does not say it is a held point (an earlier
