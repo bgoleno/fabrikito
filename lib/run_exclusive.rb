@@ -191,7 +191,7 @@ def lock_dir!(dir, parents = false)
   # the platform layer; where its tool is missing or fails, the other checks still hold and a refusal says
   # the ACL was not read. On Linux an ACL grants write to others only through its mask, which the mode's
   # group bits show, so the mode check below refuses such a folder even then.
-  ents, acl_why = Platform.acl_opening(dir, [owner_name(st.uid)], :folder)
+  ents, acl_why = Platform.acl_opening(dir, [st.uid], :folder)
   if ents && !ents.empty?
     die(format("%s has an ACL that lets others write in it (%s), and the lock is never taken in it: remove the ACL (%s %s), or move it aside", dir, acl_shown(ents), Platform.acl_clear, quoted(dir)))
   end
@@ -216,21 +216,19 @@ def parent_dir!(dir)
   end
   # The user who runs the lock is no threat to it: an entry for that user in a root-owned folder's ACL
   # (Finder's Sharing & Permissions writes one) does not count.
-  ents, acl_why = Platform.acl_opening(real, [owner_name(pst.uid), owner_name(Process.uid)].uniq, :parent)
+  ents, acl_why, group = Platform.acl_opening(real, [pst.uid, Process.uid].uniq, :parent)
   if ents && !ents.empty?
     die(format("%s is in %s, whose ACL lets others add or remove a folder there (%s), and the lock is never taken there: they could move the lock folder aside. Remove those entries from it, or name a lock in another folder with FABRIKITO_RUN_LOCK", dir, parent, acl_shown(ents)))
   end
-  if (pst.mode & 0o022) != 0 && (pst.mode & 0o1000).zero?
+  # Under a Linux ACL the mode's group bits are the ACL's mask (#430): the group's own write is then its
+  # group:: entry (acl_group), and every other entry the mask lets write was refused just above.
+  open_bits = pst.mode & 0o022
+  open_bits = (open_bits & 0o002) | (group[1] == 'w' ? 0o020 : 0) if group
+  if open_bits != 0 && (pst.mode & 0o1000).zero?
     die(format("%s is in %s, which its group or others can write (mode %o) without the sticky bit, and the lock is never taken there: they could move the lock folder aside. Close it (chmod go-w %s) or make it sticky (chmod +t %s), or name a lock in another folder with FABRIKITO_RUN_LOCK%s", dir, parent, pst.mode & 0o777, quoted(parent), quoted(parent), acl_unread(acl_why)))
   end
 rescue SystemCallError => e
   die("cannot read #{File.dirname(dir)}: #{e.message}")
-end
-
-def owner_name(uid)
-  Etc.getpwuid(uid).name
-rescue StandardError
-  uid.to_s
 end
 
 # A folder for a command in a message, quoted for a shell, to be pasted: macOS's default and old-name
@@ -264,7 +262,7 @@ def lock_file!(lock)
   if st.uid != Process.uid
     die("#{lock} is owned by another user, and the lock is never taken through it: that user could remove it, or let others do so. Move it aside, or name a lock in a folder of your own with FABRIKITO_RUN_LOCK")
   end
-  ents, = Platform.acl_opening(lock, [owner_name(Process.uid)], :file)
+  ents, = Platform.acl_opening(lock, [Process.uid], :file)
   if ents && !ents.empty?
     die(format("%s has an ACL that lets others remove or replace it (%s), and the lock is never taken through it: remove the ACL (%s %s), or move it aside", lock, acl_shown(ents), Platform.acl_clear, quoted(File.dirname(lock))))
   end
