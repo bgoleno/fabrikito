@@ -7,7 +7,7 @@
 #   test/live-env.sh new                 make one; prints its folder (/tmp/sf-live.XXXXXX)
 #   test/live-env.sh run <dir> <cmd...>  run cmd in it: TMUX_TMPDIR=<dir>/tmux, TEAM_STATE_DIR=<dir>/state
 #                                        (both absolute), TEAM_VIEW=0, TEAM_ROLE=live-test; TMUX, TEAM_CONFIG/SCRIPT unset;
-#                                        the tmux guard first on PATH, for <dir>
+#                                        the tmux guard first on PATH, for <dir>; a run lock of its own
 #   test/live-env.sh down <dir>          stop its tmux server and remove the folder
 #
 # For example:
@@ -31,6 +31,14 @@
 # tmux server. The private server inherits it from the up run under it, so say from a plain pane on
 # that server (not a seat: up gives each seat its own TEAM_ROLE) also sends as [from live-test].
 # That is expected, not a bug: to check the owner label from such a pane, run say with env -u TEAM_ROLE.
+#
+# run also gives the environment a run lock of its own (#348): FABRIKITO_RUN_LOCK, and the old name
+# FACTORY_RUN_LOCK that a release from before the rename reads (#273), both name <dir>/lock/run-exclusive.lock,
+# whatever the caller had. A run-exclusive inside the environment (a throwaway seat's gate, say) then never
+# takes a ticket in, or holds, the host's real lock, where it would wait behind the real team's runs.
+# run-exclusive makes the lock/ folder, owner-only, in <dir>, which is the caller's alone; down removes it.
+# Sessions on the environment's tmux server, a throwaway team's seats among them, have both variables too:
+# the server takes them from the run that starts it.
 #
 # Why the folder is checked and not just exported: tmux 3.7 uses $TMUX when it is set, and falls back to
 # /tmp, silently, when TMUX_TMPDIR is empty or names a folder that does not exist. A typo then reaches
@@ -120,6 +128,8 @@ case ${1:-} in
     s=$(cd -P -- "$r/state" && pwd -P) || die "$r/state does not exist"
     unset TMUX TEAM_CONFIG TEAM_SCRIPT
     export TMUX_TMPDIR=$r/tmux TEAM_STATE_DIR=$s TEAM_VIEW=0 TEAM_ROLE=live-test
+    # The environment's own run lock, under the new and the old name (see the top).
+    export FABRIKITO_RUN_LOCK=$r/lock/run-exclusive.lock FACTORY_RUN_LOCK=$r/lock/run-exclusive.lock
     guard_on "$r"
     exec "$@"
     ;;

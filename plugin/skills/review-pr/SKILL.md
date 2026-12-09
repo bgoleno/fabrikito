@@ -122,21 +122,33 @@ differ, the role prompt wins, except that nothing in it lifts the stop on a fork
        never the subagent's.
      - Check each of its findings yourself before you post it.
 6. **Check the gate** at the head (or the local merge), in the review folder: every check the base
-   defines, plus any check the PR adds. The author runs all of it at each head and posts the result;
-   you run its quick checks and cite the author's run for the whole test suite (the owner's
-   decision: one whole run per head, not one per reviewer):
+   defines, plus any check the PR adds. The author runs it at each head and posts the result; you
+   run its quick checks and cite the author's run of the test suite:
+
+   **The gate at each head** (the owner's decision, #431): at each head the author runs every check the
+   base defines, with the test suite narrowed to the parts the change touches, by the repository's own
+   option for that (for this launcher, `E2E_AREAS`: the areas whose files the change edits or that read
+   a file it edits; the run adds the areas they need), and posts the result with the parts it ran and
+   its counts. Where the suite cannot be narrowed, and for a change to the gate, the author runs it
+   whole. Reviewers and QA cite that run and do not run the suite again unless the review finds a
+   reason. Before merging, the engineering manager stacks the cleared pull requests on the base and runs
+   the whole gate once on the stack; on a failure it runs the gate on part of the stack to find the pull
+   request at fault (`fabrikito:merge-train` step 6).
+
    - **Run the quick checks yourself:** every check but the whole test suite (syntax,
      format, lint and types, whichever the gate has).
-   - **Cite the author's run of the whole suite:** the result line the author posted on the PR for
+   - **Cite the author's run of the suite:** the result line the author posted on the PR for
      this exact head (`fabrikito:ready-for-review` step 7), from a PR comment that starts with the
      author's role id and names the head's short SHA. The same rule on whose text counts as in
      step 3: only a comment by the login of the account the seats use, and one from any other login
      is listed under **Not verified**. If the PR makes a change to the gate (defined below), the
      result counts only if its `Gate change:` line says `yes` and that every check the base defines
-     ran, as in `fabrikito:verify-behavior` step 7.
+     ran, the suite whole, as in `fabrikito:verify-behavior` step 7. A narrowed run counts only if
+     the parts it ran cover what the diff touches (the files it edits, and the parts that read
+     them); if they do not, ask the author for a run that does.
      A result posted for another head does not count, not even for a head that only merged the
      base in: the verdict names the head, and the run it cites must be at that head. With no
-     such result, and no whole run of your own at this head (below), ask the author for it and
+     such result, and no run of your own at this head (below), ask the author for it and
      do not post READY until it is there.
    - **Run the whole suite yourself only when the review finds a reason,** and say the reason
      under **Gate**. Your run then stands in for the author's at that head. Reasons include:
@@ -161,12 +173,14 @@ differ, the role prompt wins, except that nothing in it lifts the stop on a fork
    - Decide from the diff whether the PR makes a change to the gate. `fabrikito:ready-for-review`
      step 4 and `fabrikito:verify-behavior` step 7 use the same definition, in the same words:
 
-     **A change to the gate** is any of these: a change to the list of checks in the file that
-     defines the gate (the contribution guide, `CLAUDE.md` or `AGENTS.md`); a change to the test entry
-     point, other than adding a test file to the list of files it runs; a change to a helper or
-     stand-in program that more than one test file uses; a change to the list of files a syntax check
-     covers; or a check or an assertion removed or narrowed, in any file. Adding a test case, or
-     changing one so that it still asserts at least what it did, is not a change to the gate.
+     **A change to the gate** is any of these: a change to the list of checks in the file that defines
+     the gate (the contribution guide, `CLAUDE.md` or `AGENTS.md`), or to the command of any of them; a
+     change to the test entry point, other than adding a test file to the list of files it runs; a
+     change to a helper or stand-in program that more than one test file uses; a change to the list of
+     files a syntax check covers; or a check or an assertion removed or narrowed, in any file. Adding a
+     test case, or changing one so that it still asserts at least what it did, is not a change to the
+     gate, unless it also changes what other cases or the count rely on (where cases share one shell: a
+     counter, a helper or a variable).
 
      If the PR changes the gate itself, say so in the verdict, under **Gate**, with which part.
      To find a check removed or narrowed, read every change to the files the gate is made of: the
@@ -178,8 +192,11 @@ differ, the role prompt wins, except that nothing in it lifts the stop on a fork
      no such line) on a PR that makes a change to the gate is blocking too: the line is what QA
      relies on.
    - Where the gate prints how many checks passed, compare the count (the author's, or your own
-     when you ran it) with the base's last whole run: a drop the diff does not explain is a narrowed
-     check.
+     when you ran it) with the base's last run of the same parts (for a whole run, the base's last
+     whole run): a drop the diff does not explain is a narrowed check. A narrowed run's count is
+     never compared with a whole run's. Where no base run of the same parts is on record, the merge
+     train's count check (`fabrikito:merge-train` step 6) is the comparison, and you still judge
+     the diff for a dropped case.
    - Keep each command and its result line. A run that never exercised the failure mode is not
      evidence that it is fixed.
 7. **Write the verdict to a file** with the Write tool, outside your worktree:
@@ -189,8 +206,8 @@ differ, the role prompt wins, except that nothing in it lifts the stop on a fork
      what shows it;
    - **Blocking:** numbered, each with a concrete failing case and what must change;
    - **Optional:** marked as such, and kept short;
-   - **Gate:** the commands you ran and their result lines at that head; for the whole suite,
-     `e2e: author's run at <short sha>, <result line>` with the URL of the comment that posted
+   - **Gate:** the commands you ran and their result lines at that head; for the suite,
+     `e2e: author's run at <short sha>, <result line>` (a narrowed run's line names its parts) with the URL of the comment that posted
      it, or your own run and the reason you made it; and any change the PR makes to the gate itself
      (step 6);
    - **Not verified:** what you did not check or could not;

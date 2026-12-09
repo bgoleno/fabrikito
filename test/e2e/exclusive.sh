@@ -511,7 +511,7 @@ if [ "$FAB_OS" = macos ]; then
   # could not remove the folder.
   mkdir -m 700 $lo/acr && chmod +a "group:everyone allow list,search,readattr" $lo/acr && chmod +a "user:nobody deny delete" $lo/acr && lo_acl_r=1
 elif command -v setfacl >/dev/null 2>&1 && mkdir -m 700 $lo/acw $lo/acr && setfacl -m u:nobody:rwx $lo/acw 2>/dev/null; then
-  lo_acl_w="user:nobody:rwx"; lo_acl_fix="setfacl -b"
+  lo_acl_w="user:$(id -u nobody):rwx"; lo_acl_fix="setfacl -b"
   setfacl -m u:nobody:r-x $lo/acr && lo_acl_r=1
 fi
 if [ -n "$lo_acl_w" ]; then
@@ -530,6 +530,28 @@ if [ -n "$lo_acl_r" ]; then
     && ok "run-exclusive: a lock folder whose ACL only lets others read it, or denies them, is accepted, and the run starts" || { bad "run-exclusive: a lock folder whose ACL only lets others read (rc=$rc runs=$runs)"; echo "$out" | tail -2; }
 else
   skip "run-exclusive: a lock folder whose ACL only lets others read it, or denies them, is accepted, and the run starts" "this host has no setfacl, or this filesystem takes no ACL"
+fi
+# On Linux an ACL's mask shows in the lock folder's own mode group bits too (#459, as #430 for its parent):
+# a lock folder whose ACL gives write to its owner alone shows mode 770 and is accepted, since its group's
+# own entry gives no write. Its group's own entry giving write, with a mask (a named user's entry makes
+# one), and a named group's entry are refused by the ACL check, naming the entry (by number: #430 reads
+# the ACL with getfacl --numeric), and with no ACL tool the mode is read as before.
+if [ "$FAB_OS" = linux ] && command -v setfacl >/dev/null 2>&1 && mkdir -m 700 $lo/lself $lo/lgo $lo/lgn $lo/lsng $lo/lsngbin && setfacl -m "u:$(id -un):rwx" $lo/lself 2>/dev/null \
+   && setfacl -m "g::rwx,u:$(id -un):rwx" $lo/lgo && setfacl -m "g:$(id -gn):rwx" $lo/lgn && setfacl -m "u:$(id -un):rwx" $lo/lsng; then
+  printf '#!/bin/sh\nexit 1\n' > $lo/lsngbin/getfacl && chmod +x $lo/lsngbin/getfacl
+  rx_lo lgo $lo/lgo/lock; lo_rc_lgo=$rc; lo_runs_lgo=$runs; lo_out_lgo=$out
+  rx_lo lgn $lo/lgn/lock; lo_rc_lgn=$rc; lo_runs_lgn=$runs; lo_out_lgn=$out
+  PATH=$lo/lsngbin:$PATH rx_lo lsng $lo/lsng/lock; lo_rc_lsng=$rc; lo_runs_lsng=$runs; lo_out_lsng=$out
+  rx_lo lself $lo/lself/lock
+  [ "$(fs_mode $lo/lself)" = 770 ] && [ $rc = 0 ] && [ "$runs" = 1 ] \
+    && ok "run-exclusive: on Linux, a lock folder whose ACL gives write to its owner alone (mode 770, its mask) is accepted, and the run starts" || { bad "run-exclusive: a lock folder whose ACL gives write to its owner alone (mode $(fs_mode $lo/lself), rc=$rc runs=$runs)"; echo "$out" | tail -2; }
+  [ $lo_rc_lgo = 1 ] && [ "$lo_runs_lgo" = 0 ] && echo "$lo_out_lgo" | grep -qF "$lo/lgo has an ACL that lets others write in it (group::rwx)" \
+    && [ $lo_rc_lgn = 1 ] && [ "$lo_runs_lgn" = 0 ] && echo "$lo_out_lgn" | grep -qF "$lo/lgn has an ACL that lets others write in it (group:$(id -g):rwx)" \
+    && [ $lo_rc_lsng = 1 ] && [ "$lo_runs_lsng" = 0 ] && echo "$lo_out_lsng" | grep -qF "$lo/lsng can be written by its group or by others (mode 770)" && echo "$lo_out_lsng" | grep -qF "its ACL was not read (getfacl failed)" \
+    && ok "run-exclusive: on Linux, a lock folder whose ACL gives write to its own group or a named group is still refused, and with a failing ACL tool its mode is read as before" || { bad "run-exclusive: a lock folder whose ACL gives a group write, or a failing ACL tool (group:: rc=$lo_rc_lgo; named rc=$lo_rc_lgn; no tool rc=$lo_rc_lsng)"; echo "$lo_out_lgo" | tail -1; echo "$lo_out_lgn" | tail -1; echo "$lo_out_lsng" | tail -1; }
+else
+  skip "run-exclusive: on Linux, a lock folder whose ACL gives write to its owner alone (mode 770, its mask) is accepted, and the run starts" "Linux only, with setfacl and a filesystem that takes an ACL"
+  skip "run-exclusive: on Linux, a lock folder whose ACL gives write to its own group or a named group is still refused, and with a failing ACL tool its mode is read as before" "Linux only, with setfacl and a filesystem that takes an ACL"
 fi
 # Each platform's reading of an ACL, on either platform (the cases above see only this host's): the text
 # its tool prints, given as a file. Only allow entries that let someone else add, remove or rename an
@@ -577,6 +599,29 @@ lo_pip=$(ruby $SRC/lib/platform.rb parse-acl $lo/acl-mac-i.txt macos me parent 2
 [ "$lo_prm" = "group:staff allow delete_child|" ] && [ "$lo_prm0" = "user:me allow list,add_file,search,delete,add_subdirectory,delete_child,file_inherit,directory_inherit|group:staff allow delete_child|" ] \
   && [ "$lo_prl" = "" ] && [ "$lo_prl0" = "user:me:rwx|" ] && [ "$lo_pip" = "" ] \
   && ok "platform: a parent's ACL entry for the user who runs the lock, or the owner's inherited one, does not count; the same entry for another user does" || bad "platform: a parent's ACL with the user's own entries (mac=[$lo_prm] mac-root-only=[$lo_prm0] linux=[$lo_prl] linux-root-only=[$lo_prl0] inherited=[$lo_pip])"
+# Linux's ACL is read by number (getfacl --numeric), and the owners are compared by uid. A name could hold
+# a '#', which getfacl does not escape, so only a '#' at a line's start or after whitespace starts a
+# comment. With a mask, a line of no known form makes the ACL count as not read (exit 2 here), so the mode
+# decides, as without an ACL tool.
+printf '%s\n' "user::rwx" "user:a#b:rwx" "group::r-x" "group:c#d:rwx	#effective:rwx" "mask::rwx" "other::---" > $lo/acl-lin-hash.txt
+printf '%s\n' "user::rwx" "user:x" "group::r-x" "mask::rwx" "other::---" > $lo/acl-lin-odd.txt
+printf '%s\n' "user::rwx" "user:1000:rwx" "user:1001:rwx" "group::r-x" "mask::rwx" "other::---" > $lo/acl-lin-num.txt
+lo_ph=$(ruby $SRC/lib/platform.rb parse-acl $lo/acl-lin-hash.txt linux me parent 2>&1 | tr '\n' '|')
+ruby $SRC/lib/platform.rb parse-acl $lo/acl-lin-odd.txt linux me parent >/dev/null 2>&1; lo_po=$?
+lo_pn=$(ruby $SRC/lib/platform.rb parse-acl $lo/acl-lin-num.txt linux 1000 parent 2>&1 | tr '\n' '|')
+[ "$lo_ph" = "user:a#b:rwx|group:c#d:rwx|" ] && [ $lo_po = 2 ] && [ "$lo_pn" = "user:1001:rwx|" ] \
+  && ok "platform: a Linux ACL entry whose name holds '#' is read whole, a line of no known form with a mask counts as unread, and the owners are compared by number" || bad "platform: names with '#', an unknown line, numeric owners (hash=[$lo_ph] odd rc=$lo_po num=[$lo_pn])"
+# On Linux a folder with an ACL shows the ACL's mask in its mode's group bits, not its group's own rights
+# (#430). The group's rights are its group:: entry, as the mask lets them through: none to give where the
+# ACL has no mask (the mode's group bits are then the group's own), and none on macOS.
+printf '%s\n' "user::rwx" "group::rwx" "mask::r-x" "other::---" > $lo/acl-lin-g.txt
+printf '%s\n' "user::rwx" "group::rwx" "other::---" > $lo/acl-lin-min.txt
+lo_g1=$(ruby $SRC/lib/platform.rb acl-group $lo/acl-lin-r.txt linux 2>&1); lo_g2=$(ruby $SRC/lib/platform.rb acl-group $lo/acl-lin.txt linux 2>&1)
+lo_g3=$(ruby $SRC/lib/platform.rb acl-group $lo/acl-lin-g.txt linux 2>&1)
+ruby $SRC/lib/platform.rb acl-group $lo/acl-lin-min.txt linux >/dev/null 2>&1; lo_g4=$?
+ruby $SRC/lib/platform.rb acl-group $lo/acl-mac-r.txt macos >/dev/null 2>&1; lo_g5=$?
+[ "$lo_g1" = r-x ] && [ "$lo_g2" = --- ] && [ "$lo_g3" = r-x ] && [ $lo_g4 = 1 ] && [ $lo_g5 = 1 ] \
+  && ok "platform: on Linux a folder's group rights are its group:: entry through the ACL's mask, not the mask; none without a mask, and none on macOS" || bad "platform: the group's own rights under an ACL (r=[$lo_g1] lin=[$lo_g2] masked=[$lo_g3] no-mask rc=$lo_g4 mac rc=$lo_g5)"
 if [ "$FAB_OS" = macos ]; then
   # A lock folder made in a folder whose ACL gives its owner inheritable rights gets the owner's entry,
   # marked inherited, and runs. The listing shows the case did make such an entry.
@@ -626,7 +671,7 @@ lo_pacl=
 if [ "$FAB_OS" = macos ]; then
   mkdir -m 700 $lo/pacl $lo/paclr && chmod +a "group:everyone allow delete_child" $lo/pacl && chmod +a "group:everyone allow list,add_file" $lo/paclr && lo_pacl="group:everyone allow delete_child"
 elif command -v setfacl >/dev/null 2>&1 && mkdir -m 700 $lo/pacl $lo/paclr && setfacl -m u:nobody:rwx $lo/pacl 2>/dev/null && setfacl -m u:nobody:r-x $lo/paclr; then
-  lo_pacl="user:nobody:rwx"
+  lo_pacl="user:$(id -u nobody):rwx"
 fi
 if [ -n "$lo_pacl" ]; then
   mkdir -m 700 $lo/pacl/d $lo/paclr/d; rx_lo pacl $lo/pacl/d/lock; lo_rc_pacl=$rc; lo_runs_pacl=$runs; lo_out_pacl=$out
@@ -636,6 +681,25 @@ if [ -n "$lo_pacl" ]; then
     && ok "run-exclusive: a lock folder in a folder whose ACL lets others add or remove a folder is refused, naming the entry, and one whose ACL only lets them read or add a file is accepted" || { bad "run-exclusive: a lock folder in a folder with an ACL (rc1=$lo_rc_pacl runs1=$lo_runs_pacl rc=$rc runs=$runs)"; echo "$lo_out_pacl" | tail -2; echo "$out" | tail -2; }
 else
   skip "run-exclusive: a lock folder in a folder whose ACL lets others add or remove a folder is refused, naming the entry, and one whose ACL only lets them read or add a file is accepted" "this host has no setfacl, or this filesystem takes no ACL"
+fi
+# On Linux an ACL's mask shows in the mode's group bits (#430): a folder whose ACL gives write to the user
+# who runs the lock alone shows mode 770, and is accepted, since its group's own entry gives no write. Its
+# group's own entry giving write, under a mask (an entry for the user makes one), is still refused by the
+# ACL check, and a named group's entry too.
+if [ "$FAB_OS" = linux ] && command -v setfacl >/dev/null 2>&1 && mkdir -m 700 $lo/pself $lo/pgo $lo/pgn && setfacl -m "u:$(id -un):rwx" $lo/pself 2>/dev/null \
+   && setfacl -m "g::rwx,u:$(id -un):rwx" $lo/pgo && setfacl -m "g:$(id -gn):rwx" $lo/pgn; then
+  mkdir -m 700 $lo/pself/d $lo/pgo/d $lo/pgn/d
+  rx_lo pgo $lo/pgo/d/lock; lo_rc_pgo=$rc; lo_runs_pgo=$runs; lo_out_pgo=$out
+  rx_lo pgn $lo/pgn/d/lock; lo_rc_pgn=$rc; lo_runs_pgn=$runs; lo_out_pgn=$out
+  rx_lo pself $lo/pself/d/lock
+  [ "$(fs_mode $lo/pself)" = 770 ] && [ $rc = 0 ] && [ "$runs" = 1 ] \
+    && ok "run-exclusive: on Linux, a lock folder in a folder whose ACL gives write to the user alone (mode 770, its mask) is accepted, and the run starts" || { bad "run-exclusive: a lock folder in a folder whose ACL gives write to the user alone (mode $(fs_mode $lo/pself), rc=$rc runs=$runs)"; echo "$out" | tail -2; }
+  [ $lo_rc_pgo = 1 ] && [ "$lo_runs_pgo" = 0 ] && echo "$lo_out_pgo" | grep -qF "$lo/pgo/d is in $lo/pgo, whose ACL lets others add or remove a folder there (group::rwx)" && [ ! -e $lo/pgo/d/lock ] \
+    && [ $lo_rc_pgn = 1 ] && [ "$lo_runs_pgn" = 0 ] && echo "$lo_out_pgn" | grep -qF "$lo/pgn/d is in $lo/pgn, whose ACL lets others add or remove a folder there (group:$(id -g):rwx)" && [ ! -e $lo/pgn/d/lock ] \
+    && ok "run-exclusive: on Linux, a lock folder in a folder whose ACL gives write to its own group, or to a named group, is still refused" || { bad "run-exclusive: a lock folder in a folder whose ACL gives a group write (group:: rc=$lo_rc_pgo runs=$lo_runs_pgo; named rc=$lo_rc_pgn runs=$lo_runs_pgn)"; echo "$lo_out_pgo" | tail -2; echo "$lo_out_pgn" | tail -2; }
+else
+  skip "run-exclusive: on Linux, a lock folder in a folder whose ACL gives write to the user alone (mode 770, its mask) is accepted, and the run starts" "Linux only, with setfacl and a filesystem that takes an ACL"
+  skip "run-exclusive: on Linux, a lock folder in a folder whose ACL gives write to its own group, or to a named group, is still refused" "Linux only, with setfacl and a filesystem that takes an ACL"
 fi
 # An ACL tool that is missing or fails (Linux's getfacl is a package a minimal host may lack) leaves the
 # other checks in force, and a refusal says the ACL was not read. macOS's tool is /bin/ls, by its full path,
@@ -649,6 +713,36 @@ if [ "$FAB_OS" = linux ]; then
     && ok "run-exclusive: when the ACL tool fails, a folder open by its mode is still refused, saying the ACL was not read, and an owner-only one runs" || { bad "run-exclusive: a failing ACL tool (rc1=$lo_rc_ng runs1=$lo_runs_ng rc=$rc runs=$runs)"; echo "$lo_out_ng" | tail -2; echo "$out" | tail -2; }
 else
   skip "run-exclusive: when the ACL tool fails, a folder open by its mode is still refused, saying the ACL was not read, and an owner-only one runs" "macOS's ACL tool is /bin/ls, which a case cannot replace"
+fi
+
+# What getfacl prints decides, through the same reading (a stand-in prints it, as a directory service's
+# name would come back): a parent whose ACL gives write to a user or group whose name holds '#' is refused,
+# naming the entry, and one whose ACL holds a line of no known form is read by its mode, which shows the
+# mask (770), so it is refused too, saying the ACL was not read.
+if [ "$FAB_OS" = linux ]; then
+  mkdir -m 700 $lo/gfh $lo/gfo && mkdir -m 770 $lo/phash $lo/podd && mkdir -m 700 $lo/phash/d $lo/podd/d
+  # Each stand-in prints its ACL for the parent only: the lock folder (.../d), whose ACL is read first, gets
+  # one with no entry beyond the mode's, so the parent's check is the one that answers.
+  cat > $lo/gfh/getfacl <<'EOF'
+#!/bin/sh
+for a; do p=$a; done
+case $p in */d) printf '%s\n' "user::rwx" "group::---" "other::---"; exit 0 ;; esac
+printf '%s\n' "# file: x" "user::rwx" "user:a#b:rwx" "group::r-x" "group:c#d:rwx" "mask::rwx" "other::---"
+EOF
+  cat > $lo/gfo/getfacl <<'EOF'
+#!/bin/sh
+for a; do p=$a; done
+case $p in */d) printf '%s\n' "user::rwx" "group::---" "other::---"; exit 0 ;; esac
+printf '%s\n' "user::rwx" "user:x" "group::r-x" "mask::rwx" "other::---"
+EOF
+  chmod +x $lo/gfh/getfacl $lo/gfo/getfacl
+  PATH=$lo/gfh:$PATH rx_lo phash $lo/phash/d/lock; lo_rc_ph=$rc; lo_runs_ph=$runs; lo_out_ph=$out
+  PATH=$lo/gfo:$PATH rx_lo podd $lo/podd/d/lock
+  [ $lo_rc_ph = 1 ] && [ "$lo_runs_ph" = 0 ] && echo "$lo_out_ph" | grep -qF "$lo/phash/d is in $lo/phash, whose ACL lets others add or remove a folder there (user:a#b:rwx; group:c#d:rwx)" \
+    && [ $rc = 1 ] && [ "$runs" = 0 ] && echo "$out" | grep -qF "$lo/podd/d is in $lo/podd, which its group or others can write (mode 770)" && echo "$out" | grep -qF "its ACL was not read" \
+    && ok "run-exclusive: on Linux, a parent whose ACL gives write to a name holding '#' is refused naming it, and one whose ACL has a line of no known form is refused by its mode" || { bad "run-exclusive: a parent ACL with '#' names or an unknown line (hash rc=$lo_rc_ph runs=$lo_runs_ph; odd rc=$rc runs=$runs)"; echo "$lo_out_ph" | tail -1; echo "$out" | tail -1; }
+else
+  skip "run-exclusive: on Linux, a parent whose ACL gives write to a name holding '#' is refused naming it, and one whose ACL has a line of no known form is refused by its mode" "macOS's ACL tool is /bin/ls, which a case cannot replace"
 fi
 
 # On the default lock the lock is also taken at the old place. The e2e must not touch the real folders, so
