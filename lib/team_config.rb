@@ -2014,6 +2014,24 @@ class TeamConfig
     end.compact
   end
 
+  # A configured folder whose real path is not valid UTF-8 (#472): a Linux file system takes such a name, reached
+  # through a link for example. The rules name each folder by its real path as well, the one Claude Code compares
+  # them against, and the settings JSON cannot hold those bytes: settings would stop at a JSON error. Leaving that
+  # spelling out instead would start the seat without exactly the rules that match it (sec's rating on #472), so the
+  # folder is refused here, before anything starts. A real path that cannot be built (EncodingError) counts the same.
+  # The folders are named through log_field, so the bytes never reach the terminal.
+  def validate_utf8_real_path(what, path)
+    r = begin
+      real_path(path)
+    rescue EncodingError
+      nil
+    end
+    return if r && r.dup.force_encoding(Encoding::UTF_8).valid_encoding?
+
+    die "#{what} (#{log_field(path)}) leads to a folder whose name is not valid UTF-8 (#{log_field(r || path)}): " \
+        'no rule can name it, so a seat would start without the rules that protect it. Rename that folder, or name another one.'
+  end
+
   def validate
     bad = @c.keys - TOP_KEYS
     die "unknown top-level key(s): #{bad.join(', ')} (allowed: #{TOP_KEYS.join(', ')})" unless bad.empty?
@@ -2024,6 +2042,18 @@ class TeamConfig
     die "project.name is required" if project['name'].to_s.empty?
     die "project.url must be an https://github.com/ URL" unless project['url'].to_s.start_with?('https://github.com/')
     die "repo.path is not a directory: #{repo_path}" unless File.directory?(repo_path)
+    # Before anything compares or folds these folders' real paths (#472, see validate_utf8_real_path).
+    validate_utf8_real_path('repo.path', repo_path)
+    validate_utf8_real_path('the home folder (HOME)', home_utf8)
+    claude_config_locations.flatten.uniq.each { |p| validate_utf8_real_path("Claude Code's settings folder or file", p) }
+    state_what = if ENV.key?('TEAM_STATE_DIR') then 'TEAM_STATE_DIR'
+                 elsif @c.key?('state') then 'state'
+                 else 'the state folder'
+                 end
+    validate_utf8_real_path(state_what, state_dir)
+    { TRIAGE_DIR => 'the triage record folder', 'say' => 'the say record folder', 'messages.log' => 'the message log' }.each do |f, what|
+      validate_utf8_real_path(what, File.join(state_dir, f))
+    end
     validate_state_key
     other_teams_listed
     die "storage.volume is required (an absolute path such as #{Platform.volume_example})" unless storage['volume'].to_s.start_with?('/', '~')
@@ -2084,6 +2114,8 @@ class TeamConfig
         die "roles.#{id}.workdir.name must be a plain folder name"
       end
       die "roles.#{id}.workdir.path is not a directory: #{workdir(id)}" if w['type'] == 'project' && !File.directory?(workdir(id))
+      validate_utf8_real_path("roles.#{id}.workdir.path", workdir(id)) if w['type'] == 'project'
+      validate_utf8_real_path("the progress note of #{id}", note_path(id))
       die "roles.#{id}.effort must be one of #{EFFORTS.join(', ')}" if r['effort'] && !EFFORTS.include?(r['effort'].to_s)
       die "roles.#{id}.model must be a non-empty string" if r.key?('model') && r['model'].to_s.strip.empty?
       die "roles.#{id}.gate_on_stop must be true or false" if r.key?('gate_on_stop') && ![true, false].include?(r['gate_on_stop'])
@@ -2092,7 +2124,10 @@ class TeamConfig
       # A YAML boolean: the system ruby's YAML 1.1 also reads an unquoted yes or on as true.
       die "roles.#{id}.may_merge must be true or false" if r.key?('may_merge') && ![true, false].include?(r['may_merge'])
       die "roles.#{id}.auto_memory must be true or false" if r.key?('auto_memory') && ![true, false].include?(r['auto_memory'])
-      validate_tmpdir(id) if r.key?('tmpdir')
+      if r.key?('tmpdir')
+        validate_tmpdir(id)
+        validate_utf8_real_path("roles.#{id}.tmpdir", tmpdir(id))
+      end
       if r.key?('permission_mode') && !PERMISSION_MODES.include?(r['permission_mode'].to_s)
         die "roles.#{id}.permission_mode must be one of #{PERMISSION_MODES.join(', ')}"
       end
@@ -2184,7 +2219,19 @@ when 'workdir' then puts cfg.workdir(args.fetch(0) { die 'workdir needs a role i
 when 'claude_args' then puts cfg.claude_args(args.fetch(0) { die 'claude_args needs a role id' })
 when 'render' then puts cfg.render(args.fetch(0) { die 'render needs a role id' })
 when 'kickoff' then puts cfg.kickoff(args.fetch(0) { die 'kickoff needs a role id' })
-when 'settings' then puts JSON.pretty_generate(cfg.settings(args.fetch(0) { die 'settings needs a role id' }))
+when 'settings'
+  sid = args.fetch(0) { die 'settings needs a role id' }
+  # The backstop for a path that is not valid UTF-8 reaching the rules some way validate does not check (#472): one
+  # line and exit 1, never a stack trace, and nothing on stdout, so no partial settings file. JSON raises
+  # GeneratorError on such a string; Ruby 2.6 raises ArgumentError earlier, in a gsub that names a memory folder.
+  begin
+    text = JSON.pretty_generate(cfg.settings(sid))
+  rescue JSON::GeneratorError, EncodingError, ArgumentError => e
+    raise if e.is_a?(ArgumentError) && !e.message.include?('invalid byte sequence')
+
+    die "the settings for #{log_field(sid)} cannot be written: a path in its rules is not valid UTF-8 (#{log_field(e.message)}). check names the folder."
+  end
+  puts text
 when 'permissions_report' then puts cfg.permissions_report
 when 'warnings' then puts cfg.warnings
 # Whether a path is a mount point of this host (#378): the launcher proves storage.volume with it.
