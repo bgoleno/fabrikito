@@ -194,6 +194,49 @@ reject "a prompt file that is not UTF-8" "$T/bad-utf8.md is not valid UTF-8 (lin
 mk ""; printf '# \xff\n' >> $T/v.yaml
 out=$($S -c $T/v.yaml check 2>&1); rc=$?
 [ $rc -ne 0 ] && echo "$out" | grep -qF "$T/v.yaml is not valid UTF-8 (line 9)" && ok "rejects a team file that is not UTF-8, naming the line" || { bad "rejects a team file that is not UTF-8 (rc=$rc)"; echo "$out" | tail -2; }
+# A configured folder reached through a link to a folder whose name is not valid UTF-8 (#472): no rule can name its
+# real path (the settings JSON holds UTF-8 only), so check refuses it before anything starts, naming the field and
+# the folder with the bytes escaped, and settings stops with one line and writes nothing, never a stack trace. A seat
+# folder and repo.path, each its own team file; a seat folder through a link to a UTF-8 name is the control and keeps
+# its deny on the real path. Linux file systems take such a name; APFS refuses it.
+V=$T/v472; VX=$'\xff'
+if mkdir -p "$V/s$VX" 2>/dev/null; then
+  mkdir -p "$V/r$VX/.git" $V/ok-s && ln -s "$V/s$VX" $V/ls && ln -s "$V/r$VX" $V/lr && ln -s $V/ok-s $V/lok || bad "v472: fixtures"
+  RV=$(cd $V && pwd -P)
+  v472() {
+    cat > $V/$1.yaml <<Y
+team: tv
+repo: { path: $2, github: local/origin.git }
+project: { name: B, url: "https://github.com/users/x/projects/9" }
+storage: { volume: $VOL, root: $ROOT }
+sessions: { prefix: tv }
+roles:
+  em: { title: M, workdir: { type: project, path: $3 }, prompt_text: "p" }
+Y
+  }
+  v472 seat $T/repo $V/ls; v472 repo $V/lr $T/proj; v472 ok $T/repo $V/lok
+  vbad=
+  for k in seat repo; do
+    if [ $k = seat ]; then vf="roles.em.workdir.path ($V/ls)"; vr="$RV/s\\xFF"; else vf="repo.path ($V/lr)"; vr="$RV/r\\xFF"; fi
+    vout=$($S -c $V/$k.yaml check 2>&1); vrc=$?
+    [ $vrc != 0 ] || vbad="$vbad $k-check(rc 0)"
+    echo "$vout" | grep -qF "team config error: $vf leads to a folder whose name is not valid UTF-8 ($vr)" || vbad="$vbad $k-message"
+    echo "$vout" | grep -qE '\.rb:[0-9]+:in' && vbad="$vbad $k-stack-trace"
+    [ -n "$vbad" ] && { echo "$vout" | tail -3 | LC_ALL=C cat -v; }
+  done
+  # settings does not validate first: its own backstop stops it, with one line on stderr and nothing on stdout.
+  vso=$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $V/seat.yaml settings em 2>"$V/settings.err"); vrc=$?
+  [ $vrc != 0 ] && [ -z "$vso" ] && [ "$(wc -l < "$V/settings.err" | tr -d ' ')" = 1 ] \
+    && grep -qF "team config error: the settings for em cannot be written: a path in its rules is not valid UTF-8" "$V/settings.err" \
+    || { vbad="$vbad settings(rc $vrc)"; head -3 "$V/settings.err" | LC_ALL=C cat -v; }
+  vout=$($S -c $V/ok.yaml check 2>&1) || { vbad="$vbad control-check"; echo "$vout" | tail -2; }
+  TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $V/ok.yaml settings em | ruby -rjson -e 'puts JSON.parse(STDIN.read)["permissions"]["deny"]' \
+    | grep -qxF "Edit(/$RV/ok-s/.claude/settings.json)" || vbad="$vbad control-deny"
+  [ -z "$vbad" ] && ok "check refuses a seat folder or repo.path reached through a link to a folder whose name is not UTF-8, naming it escaped, and settings stops with one line, never a stack trace (#472)" \
+    || bad "a configured folder through a link to a folder whose name is not UTF-8:$vbad"
+else
+  skip "check refuses a seat folder or repo.path reached through a link to a folder whose name is not UTF-8, naming it escaped, and settings stops with one line, never a stack trace (#472)" "Linux only: APFS refuses a file name that is not valid UTF-8"
+fi
 reject "a non-boolean sessions.claude.plugin" "sessions.claude.plugin must be true or false" "plugin: yes please"
 mk "plugin: false"; pa=$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/v.yaml claude_args em)
 [ $? = 0 ] && ! echo "$pa" | grep -q -- "--plugin-dir" && $S -c $T/v.yaml check 2>&1 | grep -qxF "plugin    : off (sessions.claude.plugin: false)" && ok "plugin: false omits --plugin-dir, and check says off" || { bad "plugin: false"; echo "$pa"; }
