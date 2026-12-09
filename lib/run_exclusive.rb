@@ -106,10 +106,15 @@ rescue StandardError
   nil
 end
 
-# The record's fields come from another run (its folder, its command), so control characters in them
-# are shown escaped, never sent to the terminal that reads this (sec on #240).
+# The record's fields come from another run (its folder, its command), so these characters in them are
+# shown escaped, as their bytes, never sent to the terminal that reads this (sec on #240): the control
+# characters (C0, DEL, C1); Unicode's format characters (\p{Cf}: the bidi controls, the zero-width ones,
+# the BOM, the soft hyphen), which would reorder or hide part of the line; and its line and paragraph
+# separators (\p{Zl}, \p{Zp}), which would split it (#443). Ruby 2.6's [[:cntrl:]] matches none of the
+# Unicode ones. A zero-width joiner inside an emoji in a folder name is escaped too: acceptable for a
+# diagnostic line. Other text (é, ✓, CJK) is shown as it is.
 def shown(x)
-  x.to_s.gsub(/[[:cntrl:]\u007f-\u009f]/) { |c| c.bytes.map { |b| format("\\x%02X", b) }.join }
+  x.to_s.gsub(/[[:cntrl:]\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}]/) { |c| c.bytes.map { |b| format("\\x%02X", b) }.join }
 rescue StandardError
   "?"
 end
