@@ -1103,4 +1103,28 @@ zout=$(zic validate 2>&1); zrc=$?
 [ "$zrc" = 0 ] && [ "$(zic get repo.path 2>&1)" = "$Q/r${Z}epo" ] && [ "$(zic get claude.config_dir 2>&1)" = "$Q/c${Z}fg" ] \
   && ok "under LC_ALL=C, a copy installed in a folder with é in its name loads, validates and prints the team's paths with U+200C kept" \
   || { bad "LC_ALL=C and an install folder with é (validate rc=$zrc)"; printf '%s\n' "$zout" | tail -2 | LC_ALL=C cat -v; zic get repo.path 2>&1 | tail -1 | LC_ALL=C cat -v; }
+# The install folder's own name may hold one too (#465): fabrikito and its Ruby files load from it as from a
+# plain folder. Two copies, one in a plain folder (fplain) and one in a folder with U+200C: check prints the
+# same from both, but for the folder's name; validate passes under LC_ALL=C and with no locale at all (env -i),
+# and settings denies edits to the copy's own lib folder, named with the character kept; run-exclusive runs a
+# command.
+# The install folder is printed as the system resolves it ($RQ, not the link $Q), since $T is reached by a link.
+ZF="$Q/f${Z}ab" ZP="$Q/fplain" ZFR="$RQ/f${Z}ab" ZPR="$RQ/fplain"
+for zd in "$ZF" "$ZP"; do mkdir -p "$zd" && cp -R $SRC/fabrikito $SRC/lib $SRC/roles $SRC/plugin "$zd/" || bad "z465: a copy in $zd"; done
+zchk() { env -u TEAM_STATE_DIR CLAUDE_CONFIG_DIR="$Q/c${Z}fg" "$1/fabrikito" -c "$Q/d${Z}ir/team.yaml" check 2>&1; }
+zpo=$(zchk "$ZP"); zprc=$?; zfo=$(zchk "$ZF"); zfrc=$?
+[ "$zprc" = 0 ] && [ "$zfrc" = 0 ] && [ "$(printf '%s\n' "$zfo" | sed -e "s|$ZFR|<install>|g" -e "s|$ZF|<install>|g")" = "$(printf '%s\n' "$zpo" | sed -e "s|$ZPR|<install>|g" -e "s|$ZP|<install>|g")" ] \
+  && ok "check from a copy installed in a folder with U+200C in its name prints what the same copy prints from a plain folder" \
+  || { bad "check from an install folder with U+200C (rc=$zfrc, plain rc=$zprc)"; printf '%s\n' "$zfo" | tail -3 | LC_ALL=C cat -v; }
+zfv() { "$@" ruby "$ZF/lib/team_config.rb" "$Q/d${Z}ir/team.yaml" validate >/dev/null 2>&1 && "$@" ruby "$ZF/lib/team_config.rb" "$Q/d${Z}ir/team.yaml" settings z1 2>/dev/null | grep -qF "\"Edit(/$ZFR/lib/**)\""; }
+zbad=
+zfv env -u TEAM_STATE_DIR LC_ALL=C CLAUDE_CONFIG_DIR="$Q/c${Z}fg" || zbad="$zbad LC_ALL=C"
+zfv env -i PATH="$PATH" HOME="$HOME" CLAUDE_CONFIG_DIR="$Q/c${Z}fg" || zbad="$zbad env-i"
+[ -z "$zbad" ] && ok "a copy installed in a folder with U+200C in its name loads and validates under LC_ALL=C and env -i, its own folder named in settings with the character kept" \
+  || { bad "install folder with U+200C:$zbad"; env -i PATH="$PATH" HOME="$HOME" ruby "$ZF/lib/team_config.rb" "$Q/d${Z}ir/team.yaml" validate 2>&1 | tail -2 | LC_ALL=C cat -v; }
+mkdir -p "$Q/rl465" && chmod 700 "$Q/rl465"
+zro=$(FABRIKITO_RUN_LOCK="$Q/rl465/run-exclusive.lock" FACTORY_RUN_LOCK="$Q/rl465/run-exclusive.lock" "$ZF/fabrikito" run-exclusive -- sh -c 'echo z465-ran' 2>&1); zrrc=$?
+[ "$zrrc" = 0 ] && printf '%s\n' "$zro" | grep -qx 'z465-ran' \
+  && ok "run-exclusive from a copy installed in a folder with U+200C in its name runs the command" \
+  || { bad "run-exclusive from an install folder with U+200C (rc=$zrrc)"; printf '%s\n' "$zro" | tail -2 | LC_ALL=C cat -v; }
 e2e_end=settings # the last line: test/e2e.sh checks that the file ran to here
