@@ -23,9 +23,9 @@ Roles without the switch never run it. The example gives it to the engineers and
   deny or ask rule, no auto-mode classifier. A seat that changes those files decides whether its gate
   passes and what runs at its next stop, so for a seat that is not in bypass mode, permission to edit
   its tree becomes commands that run unprompted at the stop. The real check is on the pull request:
-  the review, where a check removed or narrowed is blocking unless an issue asks for it, and the whole
-  gate the engineering manager runs on exactly what lands before every merge it makes through
-  `fabrikito:merge-train`. The author runs the whole
+  the review, where a check removed or narrowed is blocking unless an issue asks for it, and the gate
+  the engineering manager runs on exactly what lands, before the merges it makes through
+  `fabrikito:merge-train` ([Before a merge](#before-a-merge)). The author runs the whole
   gate at each head and reviewers cite that run ([A pull request in review](workflow.md#a-pull-request-in-review)).
 - A seat also stops on purpose: to wait for an answer or a review, or with a test red before the fix.
   After `repo.gate_max_blocks` (default 3) failed gates in a row in one turn, the next stop in that turn
@@ -64,6 +64,29 @@ Roles without the switch never run it. The example gives it to the engineers and
   ([#309](../../../issues/309)): while another heavy run holds the lock, such a gate waits inside its
   time limit.
 
+## Before a merge
+
+The engineering manager merges through `fabrikito:merge-train`, which gates the pull requests it is
+given as one stack, each merged onto the ones before it in a scratch clone. Each gets the gate's quick
+checks there (every check but the test suite). The test suite runs once, on the top of the stack, before
+any of them merges: one whole run per stacked batch, the owner's pace ruling
+([#453](../../../issues/453)). A lower merge of the stack has no whole run of its own.
+
+After the train, the engineering manager posts one merge gate comment on each pull request it merged.
+Its first line starts with `em merge gate`. It has a line for each merge (head, tree, merge commit, and
+`whole run:` with the result on the top merge, `none` on every lower one) and ends with a line of its
+own:
+
+```
+Base citation for new work: main <merge commit>, <pass>/<fail>/<skip>
+```
+
+That line names the merge the whole run belongs to, the top of the stack, or reads
+`Base citation for new work: none` when the train stopped before its top merged. A seat starting
+new work on that commit cites it instead of running the whole gate on the base (`fabrikito:start-task`).
+A seat whose base is any other commit, a lower merge of a stack included, asks the engineering manager.
+The skill's step 10 gives the exact lines.
+
 ## One heavy run at a time
 
 Every seat running a full gate or test run at once loads a machine until timing tests fail for no
@@ -95,8 +118,9 @@ does not wait a second time.
   nothing that blocks the ones behind it or a later run. The waiting message says how many runs are
   ahead. The folder is removed when the last waiting run leaves. A run started before this was added
   does not take a ticket and can still pass the queue, until it ends.
-- **The lock** is one file per user, `~/Library/Application Support/fabrikito/run-exclusive.lock`,
-  outside every team's state and checkout. Teams on one machine share the user, so they share the lock.
+- **The lock** is one file per user, `~/Library/Application Support/fabrikito/run-exclusive.lock` on
+  macOS and `~/.local/state/fabrikito/run-exclusive.lock` on Linux, outside every team's state and
+  checkout. Teams on one machine share the user, so they share the lock.
   `FABRIKITO_RUN_LOCK` names another file, by an absolute path (the e2e uses its own). The folder is made
   owner-only when it is created, and a lock file or folder that is a symlink, or a lock file that is a
   hard link, is refused. So is a lock folder that another user owns, or that its group or others can
@@ -141,7 +165,8 @@ does not wait a second time.
   themselves, but only while the run that holds the lock is alive. A program left running from an
   earlier run keeps its variable, and that alone does not skip the lock.
 - **The old names** ([#273](../../../issues/273)). Before the rename to fabrikito the lock folder was
-  `~/Library/Application Support/software-factory/` and the variables were `FACTORY_RUN_LOCK` and
+  `~/Library/Application Support/software-factory/` (macOS only: no Linux host had a lock before the
+  rename, so on Linux there is no old folder to hold) and the variables were `FACTORY_RUN_LOCK` and
   `FACTORY_RUN_EXCLUSIVE_HELD`. In 0.4.0, the first release with the new names, the old ones still work,
   so that a checkout that has not been updated and one that has still exclude each other and nest. The
   release after 0.4.0 is to remove them:
