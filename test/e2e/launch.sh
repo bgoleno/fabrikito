@@ -28,26 +28,104 @@ grep -qF "Reply with exactly one line, \`fabrikito plugin loaded\`, and nothing 
 # (it sits in every seat's skill list, so it costs context everywhere); no @@PLACEHOLDER@@ is left
 # (skills are not rendered); a skill only the owner may start sets disable-model-invocation; and no skill
 # has allowed-tools unless it is listed here, since that lets it use those tools without asking in every
-# seat. Names of projects or people cannot be told apart generically: the pre-commit git grep covers them.
-skl=$(ruby -ryaml -e '
+# seat. No skill runs a shell command when it loads or declares hooks (#476), with no list to allow one, and
+# the frontmatter is one YAML document. Names of projects or people cannot be told apart generically: the
+# pre-commit git grep covers them.
+# skill_check <plugin folder>: prints "ok <n>" for n skills that pass, else one line per refusal.
+skill_check() { ruby -ryaml -e '
   owner_only = %w[merge-train]
   may_allow_tools = %w[]
   errs = []; n = 0
   Dir[File.join(ARGV[0], "skills", "*", "SKILL.md")].sort.each do |f|
-    s = File.basename(File.dirname(f)); t = File.read(f); n += 1
+    # As UTF-8 whatever the locale: under LC_ALL=C a non-ASCII byte would make the matches below raise.
+    s = File.basename(File.dirname(f)); t = File.read(f, encoding: "UTF-8"); n += 1
+    unless t.valid_encoding? then errs << "#{s}: SKILL.md is not valid UTF-8"; next end
     m = t.match(/\A---\n(.*?)\n---\n/m)
     fm = m && (YAML.safe_load(m[1]) rescue nil)
     unless fm.is_a?(Hash) then errs << "#{s}: no frontmatter that parses"; next end
+    # safe_load reads the first document only, so a key in a later one (hooks) would not be seen.
+    unless (YAML.parse_stream(m[1]).children.size rescue 0) == 1 then errs << "#{s}: the frontmatter must be one YAML document"; next end
     errs << "#{s}: name is #{fm["name"].inspect}, not the folder name" unless fm["name"] == s
     d = fm["description"]
     errs << "#{s}: description must be one line of 1 to 300 characters" unless d.is_a?(String) && !d.strip.empty? && !d.include?("\n") && d.length <= 300
     errs << "#{s}: an @@PLACEHOLDER@@ is left" if t =~ /@@[A-Z_]+@@/
     errs << "#{s}: owner-only, needs disable-model-invocation: true" if owner_only.include?(s) && fm["disable-model-invocation"] != true
     errs << "#{s}: allowed-tools needs review (add the skill to may_allow_tools in test/e2e/launch.sh)" if fm.key?("allowed-tools") && !may_allow_tools.include?(s)
+    # Claude Code runs !`cmd` and a ```! fence when the skill loads, without asking (#476). It matches more
+    # than a line start or ASCII whitespace before them (any Unicode whitespace, a fence anywhere), and a !
+    # before an argument placeholder ($ARGUMENTS, $0) becomes !`cmd` when the argument holds one (sec and tl
+    # on #479). It escapes !` and `! inside an argument value but not backticks at its end, so a ! after a
+    # placeholder ($ARGUMENTS!, `$1``!) completes a ```! fence when the value ends in backticks. So the markers
+    # are refused anywhere in the file, with no anchor, to fail closed: code blocks and the frontmatter
+    # included, a tilde fence too, and `! (which covers ```!) on its own.
+    errs << "#{s}: runs a shell command when it loads (a !\x60, \x60!, !$ or ~~~! anywhere, or a ! after a $ placeholder)" if ["!\x60", "\x60!", "!$", "~~~!"].any? { |k| t.include?(k) } || t =~ /\$[^\s!]*!/
+    errs << "#{s}: declares hooks, which run commands on a seat\x27s tool calls without asking" if fm.key?("hooks")
   end
   errs << "no skills found" if n.zero?
-  puts errs.empty? ? "ok #{n}" : errs' $SRC/plugin 2>&1)
+  puts errs.empty? ? "ok #{n}" : errs' "$1" 2>&1; }
+skl=$(skill_check $SRC/plugin)
 case $skl in "ok "*) ok "every plugin skill has valid frontmatter, a one-line description, no placeholder (${skl#ok } skills)" ;; *) bad "plugin skills"; echo "$skl" ;; esac
+# The same check on planted skills (#476): a shell command a skill runs when it loads (!`cmd`, or a fence
+# opened with ```!) and a hooks declaration are refused, naming the skill. Claude Code runs those without
+# asking, before the model reads the skill, so they would run in every seat. A clean skill whose text has a
+# ! elsewhere (in a word, before a $ that is not next to it, in a plain fence before a command) is not refused.
+mkdir -p $T/badplug/skills
+plant() { mkdir -p $T/badplug/skills/$1; printf -- '---\nname: %s\ndescription: planted\n%s---\n%s\n' "$1" "$2" "$3" > $T/badplug/skills/$1/SKILL.md; }
+plant sh-start '' 'Today:
+!`date`'
+plant sh-space '' '- Diff: !`git diff`'
+plant sh-fence '' 'Environment:
+```!
+git status --short
+```'
+plant hooked 'hooks:
+  PreToolUse:
+    - matcher: "Bash"
+      hooks:
+        - { type: command, command: "true" }
+' 'Hooked.'
+# Forms Claude Code also runs (sec and tl on #479): any Unicode whitespace before !` (U+00A0) or a line
+# start after U+2028, a ```! fence that is not at a line's start, and a ! before an argument placeholder,
+# which the argument's value completes into a command.
+nb=$(printf '\302\240'); lsep=$(printf '\342\200\250')
+plant sh-nbsp '' "- Diff:${nb}!\`git diff\`"
+plant sh-lsep '' "Notes.${lsep}!\`date\`"
+plant sh-midfence '' 'Run this: ```!
+git status --short
+```'
+plant sh-arg '' 'Run !$ARGUMENTS'
+# A ! after a placeholder: Claude Code escapes !` and `! inside an argument's value, but not backticks at its
+# end, so a value ending in backticks completes a ```! fence (sec on #479).
+plant arg-end '' 'Run $ARGUMENTS!'
+plant arg-tick '' 'Run `$ARGUMENTS`!'
+plant arg-zero '' 'Run $0!'
+plant arg-ticks '' 'Run `$1``!'
+# A frontmatter of more than one YAML document: YAML.safe_load reads the first one only, so hooks in a later
+# one would not be seen (sec on #479).
+plant doc-two '--- { hooks: { PreToolUse: [] } }
+' 'Two documents.'
+plant doc-end '...
+hooks: { PreToolUse: [] }
+' 'A document end.'
+plant clean '' 'Say hello! It costs $5, and a ```sh fence quotes it.
+```
+!date
+```'
+skl=$(skill_check $T/badplug); skl_bad=
+for s in sh-start sh-space sh-fence sh-nbsp sh-lsep sh-midfence sh-arg arg-end arg-tick arg-zero arg-ticks; do
+  echo "$skl" | grep -qxF "$s: runs a shell command when it loads (a !\`, \`!, !\$ or ~~~! anywhere, or a ! after a \$ placeholder)" || skl_bad="$skl_bad $s"
+done
+echo "$skl" | grep -qxF "hooked: declares hooks, which run commands on a seat's tool calls without asking" || skl_bad="$skl_bad hooked"
+for s in doc-two doc-end; do echo "$skl" | grep -qxF "$s: the frontmatter must be one YAML document" || skl_bad="$skl_bad $s"; done
+echo "$skl" | grep -q "^clean:" && skl_bad="$skl_bad clean"
+[ -z "$skl_bad" ] && ok "the plugin skill check refuses a skill that runs a shell command when it loads (a !\`, \`! or !\$ anywhere, a ! after a placeholder), declares hooks or has a frontmatter of two documents, naming it, and passes a clean one" || { bad "plugin skill check on planted skills (wrong:$skl_bad)"; echo "$skl"; }
+# The check reads SKILL.md as UTF-8 whatever the locale (sec on #479), so it says the same under LC_ALL=C.
+[ "$(LC_ALL=C LANG=C skill_check $T/badplug)" = "$skl" ] && ok "the plugin skill check gives the same result under LC_ALL=C" || { bad "plugin skill check under LC_ALL=C"; LC_ALL=C LANG=C skill_check $T/badplug | head -3; }
+# A SKILL.md that is not valid UTF-8 is refused by name, not by a stack trace (sec on #479). Its own plugin
+# folder, since the check stopped at the first such file.
+mkdir -p $T/utfplug/skills/bad-utf8; printf -- '---\nname: bad-utf8\ndescription: planted\n---\nBad byte: \377\n' > $T/utfplug/skills/bad-utf8/SKILL.md
+skl=$(skill_check $T/utfplug)
+[ "$skl" = "bad-utf8: SKILL.md is not valid UTF-8" ] && ok "the plugin skill check refuses a SKILL.md that is not valid UTF-8, naming it" || { bad "plugin skill check on invalid UTF-8"; echo "$skl" | head -3; }
 # Each fabrikito skill the example team names in a role's skills: exists in the plugin.
 miss=""; for x in $(grep -o 'fabrikito:[a-z][a-z0-9-]*' $SRC/teams/example.yaml | sort -u); do [ -f "$SRC/plugin/skills/${x#fabrikito:}/SKILL.md" ] || miss="$miss $x"; done
 [ -z "$miss" ] && grep -q '"fabrikito:assign"' $SRC/teams/example.yaml && ok "every fabrikito skill named in teams/example.yaml exists in plugin/skills" || bad "example.yaml names missing fabrikito skills:$miss"
