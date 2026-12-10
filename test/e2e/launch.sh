@@ -163,4 +163,51 @@ os down --yes >/dev/null 2>&1
 for x in to-z to-y tx-q to-m to-s; do tmux kill-session -t "=$x" 2>/dev/null; done
 # The team's state folder goes too: a later area's other_teams would find it beside the run's own.
 rm -rf "$T/state-o"
+echo "--- a project seat's folder is missing: the commands that stop, list or message the team go on; up, migrate and check refuse (#410)"
+# A team of its own (prefix tm): seat a's folder goes missing while it runs, as on a volume that is not
+# mounted; seat b's is there. down, status, say, flush, attach, view and titles warn and go on, so the
+# running seats can still be listed, messaged and stopped; up, migrate and check still refuse, naming it.
+mkdir -p $T/mproj $T/proj
+{ printf 'team: tm\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\n' "$T"
+  printf 'storage: { volume: %s, root: %s }\nsessions: { prefix: tm }\nroles:\n' "$VOL" "$ROOT"
+  printf '  a: { title: R a, workdir: { type: project, path: %s/mproj }, prompt_text: "p" }\n' "$T"
+  printf '  b: { title: R b, workdir: { type: project, path: %s/proj }, prompt_text: "p" }\n' "$T"
+} > $T/m.yaml
+ms() { TEAM_STATE_DIR=$T/state-m $S -c $T/m.yaml "$@"; }
+ms up --no-view >/dev/null 2>&1
+tmux has-session -t '=tm-a' 2>/dev/null && tmux has-session -t '=tm-b' 2>/dev/null || bad "test setup: up did not start tm-a and tm-b"
+mv $T/mproj $T/mproj.away
+m_warn="warning: roles.a.workdir.path is not a directory: $T/mproj"
+m_out=$(ms status 2>&1); m_rc=$?
+[ $m_rc = 0 ] && echo "$m_out" | grep -qF "$m_warn" && echo "$m_out" | grep -E '^a +R a +tm-a +up ' | grep -qF "$T/mproj (missing)" \
+  && echo "$m_out" | grep -E '^b +R b +tm-b +up ' | grep -qF "$T/proj" && ! echo "$m_out" | grep -E '^b ' | grep -qF '(missing)' \
+  && ok "status with a project seat's folder missing: warns, goes on, and marks that folder missing" || { bad "status with a project seat's folder missing (rc=$m_rc)"; echo "$m_out" | tail -4; }
+# Each command shows it went on in its own way: say, titles and view --print succeed, down lists the seats
+# it would kill, flush reaches its own check (no fragment of say's is in b's box), and attach, which has no
+# terminal here, reaches tmux with no refusal of fabrikito's own (an "error: " line).
+for c in "say b hello-410" "flush b" "titles" "view --print" "down" "attach b"; do
+  m_out=$(TEAM_ROLE=a ms $c 2>&1 </dev/null); m_rc=$?
+  case $c in
+    flush*) echo "$m_out" | grep -q '^not flushed: ' ;;
+    attach*) ! echo "$m_out" | grep -q '^error: ' ;;
+    down) [ $m_rc = 0 ] && echo "$m_out" | grep -qF "would kill a (tm-a)" ;;
+    *) [ $m_rc = 0 ] ;;
+  esac && echo "$m_out" | grep -qF "$m_warn" && ! echo "$m_out" | grep -qF "team config error" \
+    && ok "$c with a project seat's folder missing: warns and goes on" || { bad "$c with a project seat's folder missing (rc=$m_rc)"; echo "$m_out" | tail -3; }
+done
+m_out=$(ms down --yes 2>&1); m_rc=$?
+[ $m_rc = 0 ] && echo "$m_out" | grep -qF "$m_warn" && ! tmux has-session -t '=tm-a' 2>/dev/null && ! tmux has-session -t '=tm-b' 2>/dev/null \
+  && ok "down --yes with a project seat's folder missing: warns and stops every seat" || { bad "down --yes with a project seat's folder missing (rc=$m_rc)"; echo "$m_out" | tail -3; }
+# up would start b and could make or start a's folder on the wrong disk: it refuses before any seat starts.
+# The seats are stopped first by name, so these cases do not hang on down --yes above.
+for x in tm-a tm-b; do tmux kill-session -t "=$x" 2>/dev/null; done
+for c in "up --no-view" "migrate" "check"; do
+  m_out=$(ms $c 2>&1 </dev/null); m_rc=$?
+  [ $m_rc != 0 ] && echo "$m_out" | grep -qF "roles.a.workdir.path is not a directory: $T/mproj" && ! echo "$m_out" | grep -qF "$m_warn" \
+    && ! tmux has-session -t '=tm-a' 2>/dev/null && ! tmux has-session -t '=tm-b' 2>/dev/null \
+    && ok "$c with a project seat's folder missing: refuses, naming the folder, and starts no seat" || { bad "$c with a project seat's folder missing (rc=$m_rc)"; echo "$m_out" | tail -3; }
+done
+for x in tm-a tm-b; do tmux kill-session -t "=$x" 2>/dev/null; done
+mv $T/mproj.away $T/mproj
+rm -rf "$T/state-m"
 e2e_end=launch # the last line: test/e2e.sh checks that the file ran to here
