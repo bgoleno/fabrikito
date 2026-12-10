@@ -131,6 +131,12 @@ exe_of_pid() {
     pf_out "0x[0-9a-fA-F]+ [0-9]+ /.*" "$line" >/dev/null || return 1
     dev=$(printf '%d' "${line%% *}" 2>/dev/null) || return 1
     line=${line#* }; ino=${line%% *}; path=${line#* }
+    # lsof prints a byte it does not show as \xHH (the format characters of #442, U+200C and the rest,
+    # come out as their UTF-8 bytes), a tab and the like as \t, and a backslash doubled, so %b gives the
+    # path on disk back, byte for byte (#497). The x keeps a newline at the end. A control character
+    # lsof prints as ^A, which cannot be told from those two characters: such a path stays as printed,
+    # and is found REPLACED, as before.
+    path=$(printf '%bx' "$path"); path=${path%x}
   else
     line=$(stat -L -c '%d %i' -- "/proc/$1/exe" 2>/dev/null) || return 1
     pf_out "[0-9]+ [0-9]+" "$line" >/dev/null || return 1
