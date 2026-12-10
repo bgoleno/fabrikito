@@ -97,7 +97,7 @@ sk_has "$rp" 'a review folder under your own temp folder that a review of yours 
 sk_has "$p_qa" '`run`: to start the app and see a change working, from your own branch; for a PR, from an export of its head outside your worktree' \
   && ok "the example team's QA seat is told to run a PR's app from an export of its head, never from the head checked out in its worktree" || bad "the example team's run note does not keep a PR's head out of the QA seat's worktree"
 # A fork's PR: nothing of it is fetched, not only nothing run.
-sk_has "$rp" 'and do not fetch or export it either: read the diff and nothing else' && sk_has "$rp" 'do not fetch, check out or export its head, and run nothing from it, until the EM says so' \
+sk_has "$rp" 'and do not fetch or export it either: read the diff and nothing else' && sk_has "$rp" 'do not fetch, check out or export its head, and run nothing from it, until the owner decides, through the EM' \
   && ok "review-pr: for a fork's PR the reviewer reads the diff and fetches, checks out and runs nothing" || bad "review-pr: the stop for a fork's PR does not name the fetch and the checkout"
 sk_has "$st" "run nothing from it, export nothing of it, and ask the EM" && sk_has "$(sk_flat $SRC/plugin/skills/verify-behavior/SKILL.md)" "export nothing of it, and ask the EM" \
   && ok "security-triage and verify-behavior: for a fork's PR nothing of its head is checked out or exported" || bad "security-triage or verify-behavior: the fork stop does not name the export"
@@ -291,5 +291,41 @@ for sk in review-pr verify-behavior security-triage; do
   sk_has "$(skflat $sk)" 'only on a line without the words "held point", "sent to sec" or "marker"' \
     && ok "skill $sk says to link any other comment only on a line without the held-point words" \
     || bad "skill $sk does not keep other links off a held-point line"
+done
+echo "--- a pull request is acted on only when the team's account wrote it and pushed its head, or the owner approved that head"
+# The four skills that act on a PR (review, QA check, triage, merge) check, before anything else they do,
+# who wrote the PR and who pushed its current head. Both must be the account the seats use. Otherwise
+# the seat tells the EM and waits for the owner's approval of that PR at that head. The sentences are
+# the same in each skill, so a reworded copy cannot drift.
+pa_author='The PR'"'"'s `author.login` must be the login of the account the seats use (`gh api user --jq .login`).'
+pa_event='the event, of any type, whose `after` is `headRefOid`'
+pa_api='gh api --paginate '"'"'repos/<repo>/activity?ref=refs/heads/<headRefName>'"'"
+pa_actor='its `actor.login` must be that login too.'
+pa_name='`headRefName` goes into that command only if it holds nothing but letters, digits, `.`, `_`, `-` and `/`.'
+pa_when='If the author is another login, the pusher is, no event'"'"'s `after` is `headRefOid`, or the branch name fails that check, stop here, before anything else this skill does:'
+pa_none='do not read its diff, do not fetch, check out or export its head, run nothing from it (no gate, test or live check), merge nothing and post nothing on the PR.'
+pa_tell='Tell the EM the PR, its head and the other login (or that no event matched), and wait.'
+pa_lift='Only the owner'"'"'s approval, passed on by the EM and naming this PR and this head, lifts this stop; a new head needs a new approval.'
+pa_stop='The PR'"'"'s author, or whoever pushed its head, is not the account the seats use, or no event shows who pushed it: do nothing with it but tell the EM, until the owner approves that PR at that head through the EM. A new head needs a new approval.'
+pa_pos() { local s=${1%%"$2"*}; [ "$s" != "$1" ] && echo ${#s} || echo -1; }
+for pair in 'review-pr|`state`, `author`, `headRefName`, `headRefOid`|If `isCrossRepository` is true, or `headRepositoryOwner` is not' \
+            'verify-behavior|`state`, `author`, `headRefName`, `headRefOid`|If `isCrossRepository` is true, or `headRepositoryOwner` is not' \
+            'security-triage|--json state,author,headRefName,headRefOid,|**A fork'"'"'s PR runs nothing.**' \
+            'merge-train|`state`, `isDraft`, `author`, `headRefName`, `headRefOid`|comes from a fork (`isCrossRepository` true'; do
+  sk=${pair%%|*}; rest=${pair#*|}; fields=${rest%%|*}; fork=${rest#*|}
+  f=$(skflat $sk); stops=${f#*## Stop and ask when}
+  sk_has "$f" "$fields" && sk_has "$f" "$pa_author" \
+    && ok "skill $sk asks for the PR's author and branch, and goes on only when the author is the account the seats use" \
+    || bad "skill $sk does not ask for the PR's author and branch, or does not require the seats' account as author"
+  sk_has "$f" "$pa_event" && sk_has "$f" "$pa_api" && sk_has "$f" "$pa_actor" && sk_has "$f" "$pa_name" \
+    && ok "skill $sk finds who pushed the head from the branch's activity, any event type, paginated, and requires the seats' account" \
+    || bad "skill $sk does not find who pushed the head, or does not require the seats' account as its pusher"
+  a=$(pa_pos "$f" "$pa_author"); k=$(pa_pos "$f" "$fork"); w=$(pa_pos "$f" "$pa_when")
+  sk_has "$f" "$pa_when" && sk_has "$f" "$pa_none" && sk_has "$f" "$pa_tell" && [ "$a" -ge 0 ] && [ "$k" -ge 0 ] && [ "$a" -lt "$k" ] && [ "$w" -lt "$k" ] \
+    && ok "skill $sk stops on another author or pusher before anything else it does, its stop on a fork's PR included, and tells the EM" \
+    || bad "skill $sk does not stop on another author or pusher before everything else it does (author at $a, stop at $w, fork stop at $k)"
+  sk_has "$f" "$pa_lift" && sk_has "$stops" "$pa_stop" && ! sk_has "$f" 'until the EM says so' \
+    && ok "skill $sk lifts that stop only on the owner's approval of that PR at that head, through the EM, and its stop list says so" \
+    || bad "skill $sk lets something other than the owner's approval of that head lift the stop, or its stop list does not say so"
 done
 e2e_end=skills # the last line: test/e2e.sh checks that the file ran to here
