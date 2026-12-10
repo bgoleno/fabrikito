@@ -76,16 +76,19 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   team with no `em` role has the deny on every seat. This is an accident guard, not a boundary: every
   seat runs as the same OS user (#29), and a command that reads the file some other way is not stopped;
 - rules on the security-triage record folder, `.state/<team>/triage/` (#138), where the
-  `fabrikito:security-triage` skill has `sec` write its records. A record can hold an unfixed
+  `fabrikito:security-triage` skill has a security seat write its records. A record can hold an unfixed
   medium-or-higher finding. The folder is outside every working directory, so without a rule each
-  write and read would prompt in a mode other than bypass. The role with id `sec` gets an `Edit` and
-  a `Read` allow on `triage/**`, the role with id `em` a `Read` allow (and an `Edit` deny), and every
-  other seat an `Edit` and a `Read` deny, all in both spellings. `up` makes the folder (mode 700,
-  set on an existing folder too) when the team has a `sec` role; nothing deletes a record. The role
-  id is fixed: a team whose security seat has another id gets no record folder, every seat but `em`
-  is denied it, and `check` warns about a role other than `sec` that lists the skill. Like the log's, these denies are an
-  accident guard, not a boundary. As with any settings change, a `sec` seat that is already running
-  when `up` writes these rules keeps its old settings until it restarts;
+  write and read would prompt in a mode other than bypass. Each role that holds the folder gets an
+  `Edit` and a `Read` allow on `triage/**`, the role with id `em` a `Read` allow (and an `Edit` deny),
+  and every other seat an `Edit` and a `Read` deny, all in both spellings. By default the one holder is
+  the role with id `sec`; a team file names others with `triage: true` (#343, see
+  [Second security seat](#second-security-seat) below). `up` makes the folder (mode 700, set on an
+  existing folder too) when some role holds it; nothing deletes a record. A team where no role holds
+  it gets no record folder, and every seat but `em` is denied it. `check` prints who holds the folder
+  on its `triage` line and each seat's access on its `added` line, and warns about a role that lists
+  the skill but does not hold the folder. Like the log's, these denies are an accident guard, not a
+  boundary. As with any settings change, a seat that is already running when `up` writes these rules
+  keeps its old settings until it restarts;
 - denies on **other teams' state folders** (#197), when more than one team runs on the machine. For each
   other team's folder, every seat gets a `Read` deny on its `triage/**` and an `Edit` deny on all of
   it, plus a `Read` deny on its `messages.log` and `notes/**` unless the seat's role observes that team.
@@ -287,3 +290,27 @@ whatever the command text, but the launcher does not turn it on: seats run witho
 that apply to them enable it. The hard rules in the shared prompt (`roles/common.md`) still apply;
 read them before changing them. A seat started in a folder Claude Code has not seen stops at a trust
 dialog until a human answers it once; `up` reports which seats those are.
+
+## Second security seat
+
+Security-triage records are read and written by the roles that hold the triage record folder: the
+role with id `sec`, unless the team file says otherwise. The role with id `em` may read them and
+never write them. Every other seat, and every seat of another team, is denied them. To add a second
+security seat, give it another id, the same prompt and skills as `sec`, and `triage: true`:
+
+```yaml
+roles:
+  sec2:
+    title: Security Engineer (second)
+    workdir: { type: worktree }
+    prompt: ../roles/sec.md
+    triage: true
+    skills:
+      - "fabrikito:security-triage": when a finding, alert or report reaches you, before it is written anywhere
+```
+
+`check` then lists it on the `triage` line beside `sec`, and gives it the same allow on its `added`
+line. A role that lists `fabrikito:security-triage` but does not hold the folder is warned about.
+`triage: false` on `sec` takes the folder from it, and `triage: true` on `em` is refused. A seat that
+is already running keeps its old settings until it restarts, and the seats already running learn of
+a new one only when they restart (see [What `up` does](how-it-works.md#what-up-does), step 4).

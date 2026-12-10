@@ -15,7 +15,7 @@ so. A seat that finds something sends it to `sec` and the EM; it does not run th
 ## Rule 1. Where the output goes
 
 1. The output directory is `<state>/triage/audit/<repo-name>/run-<N>/`, where `<state>` is the folder
-   that holds `notes/` and `triage/` (step 8), outside every worktree. Only `sec` writes it.
+   that holds `notes/` and `triage/` (step 8), outside every worktree. Only a role that holds the triage folder writes it: `sec` by default, and any role the team file names with `triage: true`.
 2. The upstream default under the home directory, and the option of a directory inside the target, do not
    apply here.
 3. Pre-flight, before anything is written. Resolve the run path to a real path (symlinks resolved, so a
