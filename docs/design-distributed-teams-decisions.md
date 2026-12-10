@@ -10,9 +10,10 @@ who decided, and whether it waits for the owner.
   the owner**, and the design carries on with the recommended option until the owner answers.
 - A decision can be reopened in review. The entry is then changed in place, and says what it was
   before and who asked.
-- Three sources fed the decisions besides the issue: an early read of the first draft by the second
-  security seat, and two designs written independently for comparison, one on A2A and one that had to
-  avoid it.
+- Five sources fed the decisions besides the issue: two early reads of the draft by the second
+  security seat; two designs written independently for comparison, one on A2A and one that had to
+  avoid it; and two fresh reviews of the second draft, one that attacked its security and one that
+  checked it against the issue, the code and the specification.
 
 ## In short
 
@@ -25,38 +26,45 @@ who decided, and whether it waits for the owner.
 | E5 | Three checkpoints: an outline with the protocol choice and a threat model sketch; the full draft with the issues filed; the review points answered. | em | no |
 | E6 | The relay must not run on the macOS system Ruby. A team with hosts needs a supported runtime on each host. | em | no (the owner may reverse it) |
 | E7 | A changed team file takes trust away at once, and adds trust only at `up` or an explicit reload. | em | no (the owner may reverse it) |
+| E8 | The hub's listener runs under an OS user of its own, with a folder between it and the relay. | em | no (the risk is not accepted, so nothing waits) |
 | 1 | The protocol between hosts is A2A 1.0. No other protocol is proposed. | tl2 | no |
 | 2 | The JSON-RPC binding, message-only agents: an immediate `Message` answer, no tasks, no streaming, no push notifications. | tl2 | no |
 | 3 | A2A 1.0 only on the wire. The 0.3 format waits for the release that adds another harness. | tl2 | no |
-| 4 | One private A2A extension: data on each message, and two methods for fetching and reporting. Agent Cards are not signed. | tl2 | no |
+| 4 | One private A2A extension, required: signed data on each message, and two methods for fetching and reporting. Agent Cards are not signed. | tl2 | **yes** (see 33) |
 | 5 | A star: every message between hosts passes through one hub, the only host that listens. The other hosts only connect out. | tl2 | no |
 | 6 | One process for each team on each host, the relay, in a tmux session that `up` starts and `down` stops. | tl2 | no |
 | 7 | The relay's runtime is a Ruby from the host's package manager, standard library only. Not a compiled program. | tl2 | no |
-| 8 | Mutual TLS 1.3 with a key pair for each host, the peer's own key pinned in the team file. No certificate authority, no shared secret. | tl2 | no |
-| 9 | The authenticated unit is the host. A host speaks only for the roles placed on it, and signs what it sends. A key for each seat waits for #29. | tl2 | **yes** (risk accepted) |
-| 10 | The private key lives on its host, outside the state folder and the repository, one for each team, bound to one team file. | tl2 | no |
+| 8 | Mutual TLS 1.3 with a key pair for each host, the peer's own key pinned. No certificate authority, no shared secret. | tl2 | no |
+| 9 | The authenticated unit is the host. A host speaks only for the roles placed on it. A key for each seat waits for #29. | tl2 | **yes** (risk accepted) |
+| 10 | A private key lives on its host, outside the state folder and the repository, one for each team, bound to one team file. The team file holds each host's whole public key. | tl2 | no |
 | 11 | One team file for all hosts, with a `hosts:` block, per-host values, and a required `host` for each role. The owner copies it. | tl2 | no |
-| 12 | Hosts compare a digest of the team file. A difference is shown, and does not by itself stop messages. | tl2 | no |
+| 12 | Hosts compare digests of the team file. A difference is shown, and does not by itself stop messages. | tl2 | no |
 | 13 | Messages on one host stay Claude Code's own. Only a message for another host goes through the relay, sent with `say`. | tl2 | no |
-| 14 | A message enters a seat through `say`'s existing delivery, labelled with the role and the host. A cleaner way in is measured, not assumed. | tl2 | no |
-| 15 | `accepted` means recorded and stored by the hub. The hub keeps the clock for giving up, and a sender is told by its own host's relay. | tl2 | no |
+| 14 | A message enters a seat through `say`'s existing delivery, labelled with the role and the host, with every further line marked. A cleaner way in is measured, not assumed. | tl2 | no |
+| 15 | `accepted` means recorded and stored by the hub. The sender signs when a message expires, and is told what became of it by its own host's relay. | tl2 | no |
 | 16 | Nothing but text for a seat, and bookkeeping for the hub, crosses the network. No remote start, stop or command. | tl2 | no |
-| 17 | The owner's voice does not cross hosts, except from one console host, at a terminal, with an explicit flag. | tl2 | no |
-| 18 | No host can put its own words under the `fabrikito` label on another host. A notice crosses as a code and fields. | tl2 | no |
+| 17 | The owner's voice does not cross hosts at all in the first release. | tl2 | no |
+| 18 | No host can put its own words under the `fabrikito` label on another host. A notice crosses as a code and fields, and a table says who may send which. | tl2 | no |
 | 19 | Claude Code's own messaging between machines is not used, and seats are kept off it. | tl2 | no |
 | 20 | The directory is the team file plus what hosts report to the hub. Only the hub has an address. | tl2 | no |
 | 21 | The central log: the hub records each message before it stores it, every host ships its own log, records are chained and signed, and the hub's checkpoints are kept and checked by every host. | tl2 | no |
-| 22 | The hub reads every message that crosses, and the log's bodies are not encrypted at rest. What is kept out of the log today stays out. | tl2 | **yes** (risk accepted) |
-| 23 | New records carry UTC times. A message is refused for its time only past 30 days. | tl2 | no |
+| 22 | The hub reads every message that crosses, and the log's bodies are not encrypted at rest. What is kept out of the log today stays out, and triage roles run on the hub. | tl2 | **yes** (risk accepted) |
+| 23 | New records carry UTC times. A message is refused for its time only when it has expired or expires too far ahead. | tl2 | no |
 | 24 | Usage for each seat comes from Claude Code's OpenTelemetry metrics, sent to the relay on the same host. | tl2 | no |
 | 25 | The account's limit windows come from the status line data, with one warning to the manager. fabrikito never uses the stored login. | tl2 | no |
-| 26 | A team file without `hosts:` is unchanged byte for byte. A `hosts:` block with one host is valid. | tl2 | no |
-| 27 | Disks, logins, the gate, memory limits, notes and triage records stay per host. The triage role and `em` share a host in the first release. | tl2 | no |
+| 26 | A team file without `hosts:` is unchanged byte for byte, with two named exceptions. A `hosts:` block with one host is valid. | tl2 | no |
+| 27 | Disks, logins, the gate, memory limits and notes stay per host. | tl2 | no |
 | 28 | Windows, other providers, other harnesses and agents that are not fabrikito's are kept possible, and not built. | tl2 | no |
-| 29 | Two measurements and a live check need real hosts or real sessions. | tl2 | **yes** (cost) |
+| 29 | Two measurements and a live check need real hosts, a person, or real sessions. | tl2 | **yes** (cost) |
 | 30 | With the message check on, a relay delivery gets a tag from the receiving host's own key. | tl2 | no |
 | 31 | Hard limits on what a peer can send and store, and on connections that have not proved a key. | tl2 | no |
 | 32 | A faster way to revoke a key, pushed by the hub, is left out of the first release. | tl2 | no |
+| 33 | A message is handed over with A2A's `SendMessage`. Fetching what waits, and reporting, are methods of fabrikito's own extension. | tl2 | **yes** (is this within "A2A"?) |
+| 34 | The design assumes one person's Claude account on that person's own hosts. | tl2 | **yes** (the account's terms are the owner's to read) |
+| 35 | Everything a host acts on is an object signed by the host that made it, in one form. | tl2 | no |
+| 36 | One role, `em`, reads the log and gets the warnings. A team with several managers gives those to one. | tl2 | no |
+| 37 | A lost hub is set up anew, and every host sends its records again. | tl2 | no |
+| 38 | Twenty-two issues, each for one seat and one pull request. | tl2 | no |
 
 ## The entries
 
@@ -64,31 +72,52 @@ who decided, and whether it waits for the owner.
 
 Decided by the engineering manager when the issue was assigned, under the owner's delegation of the
 design calls. They are recorded here because the brief asks for every significant decision in one
-place. The checkpoints are Thursday noon, Friday noon and Friday night, with the design due before
-Saturday morning.
+place. The options the manager weighed are not recorded here. The checkpoints are Thursday noon,
+Friday noon and Friday night, with the design due before Saturday morning.
 
 ### E6. The relay's runtime must be supported (em)
 
 - **What:** the relay, which speaks TLS on a network, must not run on the macOS system Ruby 2.6. A
   team that uses hosts needs a supported runtime on each of them. The launcher keeps the system Ruby
   for now.
-- **Why:** raised in the security seat's early read. That Ruby reached its end of life in 2022, its
-  TLS library changes only with macOS, and Apple has said that future versions of macOS will not
+- **Options:** (a) the system Ruby, which the first draft had; (b) a supported runtime.
+- **Why (b):** raised in the security seat's first read. That Ruby reached its end of life in 2022,
+  its TLS library changes only with macOS, and Apple has said that future versions of macOS will not
   include scripting runtimes.
 - **Who:** the engineering manager, under the owner's delegation, on 2026-12-10. It is in the owner's
   review, and the owner may reverse it. Which runtime is decision 7.
 
 ### E7. Trust is taken away at once and added by a person (em)
 
-- **What:** when a team file changes, a relay applies what removes trust (a host, a key, a role's
-  place, `console`, `hub`) at once, and what adds trust only at `up` or `fabrikito host reload`.
+- **What:** when a team file changes, a relay applies what removes trust at once, and what adds trust
+  only at `up` or `fabrikito host reload`.
 - **Options:** (a) the relay applies every change when the file changes, which the first draft had;
   (b) every change waits for `up`; (c) removals at once, additions at a human step.
 - **Why (c):** with (a), any process on a host that can edit the file adds a key and has it accepted a
   moment later, where today a team-file change acts only at `up`. With (b), a lost host stays trusted
   until someone restarts things. Failing toward less trust is safe.
-- **Who:** proposed by the security seat's early read, decided by the engineering manager on
+- **What the design adds to it:** the trust in force is a file that only `up` and `reload` write, so a
+  restart changes nothing, and a team file that does not validate closes the relay instead of leaving
+  the older trust in place. Both from the security review of the second draft. `host reload` is a
+  guard against accidents until #29: a process of the owner's user that sets out to run it can.
+- **Who:** proposed by the security seat's first read, decided by the engineering manager on
   2026-12-10. The owner may reverse it.
+
+### E8. The listener has an OS user of its own (em)
+
+- **What:** the hub's network listener runs under an OS user of its own, with a spool folder that the
+  hub's relay reads. Creating that user is a documented step of setting up the hub, and `check`
+  verifies it.
+- **Options:** (a) one process as the owner's user, and accept that a flaw in the network code reaches
+  everything on the hub; (b) a user of its own for the listener.
+- **Why (b):** the star puts the one network parser on the host the team trusts most. A flaw in it
+  then reaches the listener's account and not the owner's. It does not have to wait for #29, since the
+  listener runs no `claude`.
+- **What the design adds to it:** the listener has a key of its own, so that it cannot sign as the
+  hub, and everything a host acts on is signed by the host that made it (decision 35), so a listener
+  that is taken over can read and stop messages and change none.
+- **Who:** raised in the security seat's second read, decided by the engineering manager on
+  2026-12-10. The risk is not accepted, so nothing waits for the owner.
 
 ### 1. The protocol between hosts is A2A 1.0
 
@@ -97,7 +126,7 @@ Saturday morning.
   over HTTPS; (e) Claude Code's own messaging between machines; (f) MCP between hosts.
 - **Why (a):**
   - It is the owner's stated protocol, and it fits. A2A 1.0 lets an agent answer `SendMessage` with a
-    plain message and implement nothing else, and lets an extension add what is missing.
+    plain message and implement nothing else, and gives a way to add what is missing.
   - It is the one open standard for messages between agents of different harnesses, which the issue
     names as a later goal. One harness speaks it natively today, and the A2A project ships bridges for
     the others.
@@ -112,8 +141,9 @@ Saturday morning.
   step toward agents of other harnesses. Its main ideas were taken into this design: the star, the
   pull-only hosts, and recording before queuing (decisions 5 and 21).
 - **What A2A does not give:** a sender, a time, holding a message for a receiver that is away,
-  presence, usage and audit records. Decisions 4, 20 and 21 cover them.
-- **Waits for the owner:** no. The design keeps the protocol the owner named.
+  presence, usage and audit records. Decisions 4, 20, 21 and 33 cover them.
+- **Waits for the owner:** no. The design keeps the protocol the owner named. Decision 33 puts one
+  part of how it is used to the owner.
 
 ### 2. JSON-RPC, message-only agents
 
@@ -121,8 +151,8 @@ Saturday morning.
   (b) create a task for each message and have the sender poll it; (c) tasks with push notifications.
 - **Why (a):** a seat's message has no result that comes back on a task. A task answer makes a blocking
   caller wait until the task ends, and the server cannot change that. (a) needs no task store, is valid
-  1.0, and is what the specification calls a message-only agent. JSON-RPC is the one standard binding
-  the Ruby standard library can serve.
+  1.0, and is what the A2A project's guide calls a message-only agent. JSON-RPC is the one standard
+  binding the Ruby standard library can serve.
 - **The strongest argument against:** a generic A2A client expects the answer on its own task. A seat
   can add tasks for such callers later without changing what the team's relays send.
 
@@ -132,14 +162,17 @@ Saturday morning.
 - **Why (a):** every relay is fabrikito's own, so one version is enough. The one harness that speaks
   A2A natively most likely speaks 0.3, which matters when another harness joins, not before.
 
-### 4. One private extension, no signed cards
+### 4. One private extension, required, and no signed cards
 
-- **Options for what A2A lacks:** (a) a private extension: data in each message's `metadata`, and two
-  methods of its own for fetching and reporting; (b) separate HTTP routes beside A2A for the
+- **Options for what A2A lacks:** (a) a private extension: signed data in each message's `metadata`,
+  and two methods of its own for fetching and reporting; (b) separate HTTP routes beside A2A for the
   bookkeeping, which the first draft had; (c) wait for the fields proposed upstream.
-- **Why (a):** it is the mechanism the specification gives, and it lets an extension add methods. So
-  everything between hosts is JSON-RPC on one listener with one parser, which is less to get wrong
-  than (b). (c) is in no release.
+- **Why (a):** it is the mechanism the specification gives for data on a message, and the project's
+  guide says an extension may add methods. So everything between hosts is JSON-RPC on one listener
+  with one parser, which is less to get wrong than (b). (c) is in no release.
+- **Required:** a card declares the extension as required, because a message without it has no
+  sender. The cost: a generic A2A client, the project's test kit among them, cannot send to a seat
+  unless it can name the extension and sign. The live check records how far such tools get.
 - **Options for cards:** (a) unsigned, served only inside a pinned connection; (b) signed with JWS.
 - **Why (a):** signing is optional, and two official SDKs produce different bytes for the same card.
   The card's text comes from the hub's own team file, and no model reads it.
@@ -150,9 +183,9 @@ Saturday morning.
   and usage, which the first draft had; (b) every message passes through the hub, and the other hosts
   only connect out; (c) no hub at all.
 - **Why (b):**
-  - One listener, not one for each host. The listener is the riskiest new code, and the early security
-    read listed what it takes to harden one. In a star that is done once, on the host the owner trusts
-    most, and no other host opens a port.
+  - One listener, not one for each host. The listener is the riskiest new code, and the first security
+    read listed what it takes to harden one. In a star that is done once, and no other host opens a
+    port.
   - One door: a host taken out of the hub's team file is cut off at that moment.
   - The hub records a message before it stores it, so the record of messages between hosts is complete
     by construction, and each seat's messages have one order.
@@ -161,17 +194,17 @@ Saturday morning.
   - While the hub is down, no message crosses between hosts. Each relay keeps what its seats send, and
     seats of one host keep talking. The hub is also where the engineering manager runs, so a team with
     its hub down is without its manager in any case.
-  - The hub reads every message. It cannot forge one: the receiving host checks the sending host's own
-    signature (decision 9).
-- **Changed on 2026-12-10** from (a) to (b), after the early security read and the two comparison
+  - The hub reads every message, and its network code sits on the most trusted host. It cannot forge a
+    message (decision 35), and the listener has a user of its own (E8).
+- **Changed on 2026-12-10** from (a) to (b), after the first security read and the two comparison
   designs. The independent A2A design had chosen (a), because a hub does not complete the log for
   messages between seats of one host. That stays true, and decision 21 covers those.
 
 ### 6. A relay for each team on each host, in a tmux session
 
-- **Options:** (a) a tmux session `<prefix>-relay` on the team's server, as the memory watcher runs;
-  (b) a detached process with a pid record, as the planned tmux-server watcher runs; (c) a launchd or
-  systemd unit; (d) no process, with SSH doing the delivery.
+- **Options:** (a) a tmux session `<prefix>-relay` on the team's server, as the memory watcher is to
+  run; (b) a detached process with a pid record, as the planned tmux-server watcher runs; (c) a launchd
+  or systemd unit; (d) no process, with SSH doing the delivery.
 - **Why (a):** it lives exactly as long as the team does on that host, `status` and `down` already
   know sessions, and a person can attach to it. A relay has nothing to deliver to once the team's tmux
   server is gone, so it need not outlive it, which is (b)'s one advantage. (c) is an install step
@@ -195,18 +228,18 @@ Saturday morning.
 - **What a relay refuses:** a Ruby older than 3.2, a TLS library that is not OpenSSL 3 or newer, and
   one without TLS 1.3. `check` shows what it found.
 - **The strongest argument against:** a second Ruby on a macOS host, and HTTP parsing written by hand.
-  The design keeps the parser strict and small, behind the handshake.
+  The design keeps the parser strict and small, behind the handshake, under a user of its own.
 
 ### 8. Mutual TLS 1.3 with pinned keys
 
-- **Options:** (a) a self-signed key pair for each host, its SHA-256 in the team file; (b) a team
+- **Options:** (a) a self-signed key pair for each host, its public key in the team file; (b) a team
   certificate authority; (c) bearer tokens over TLS; (d) rely on the network (WireGuard, Tailscale
   identity); (e) SSH keys.
-- **Why (a):** the team file already is what every host trusts, so a pin there needs no authority to
+- **Why (a):** the team file already is what every host trusts, so a key there needs no authority to
   run and no secret to hand out or renew. Removing a line revokes a host. (b) adds a root key to
   protect. (c) puts a secret somewhere for each host. (d) holds only on a VPN that gives identity, and
   the issue also names a LAN and a VPC.
-- **From the early security read:** only the key of the certificate the peer proved it holds counts,
+- **From the first security read:** only the key of the certificate the peer proved it holds counts,
   never one further up its chain; it is checked again after the handshake; sessions are not resumed;
   and TLS 1.3 only, which also keeps the client's certificate out of the clear.
 
@@ -216,21 +249,24 @@ Saturday morning.
 - **Why (a):** every seat of a host runs as one OS user, so a seat's key would be readable by every
   other seat there and would prove nothing a host key does not. (c) cannot tell hosts apart, and
   cannot remove one.
-- **With it:** each host signs every message it sends, and the receiving host checks that signature
-  against its own team file. So the hub, which carries every message, cannot write one.
 - **The risk this accepts:** a role's name on a message proves only which host said it. Whoever
   controls a host can speak as each role placed on it. The owner accepted the same limit for one host
   on 2026-11-11 ("a guard is enough", with #29 as the boundary). This extends it to several hosts, so
   it is put to the owner again.
 
-### 10. Where the private key lives
+### 10. Where keys live, and what the team file holds
 
-- **Options:** (a) a per-user folder outside the state folder and the repository, one for each team;
-  (b) the state folder; (c) the team file's folder.
+- **Options for the private key:** (a) a per-user folder outside the state folder and the repository,
+  one for each team; (b) the state folder; (c) the team file's folder.
 - **Why (a):** the state folder's path is itself a per-host value, it can be on a removable volume, and
   another team's observer may read parts of it. The key folder records the team's name and the team
   file's real path, so a test copy of the file cannot use it. It gets the run lock folder's checks, and
   it is kept out of Time Machine.
+- **Options for the team file:** (a) each host's whole public key; (b) a hash of it, which the second
+  draft had.
+- **Why (a):** a signature is checked with a key, not with its hash, and in a star a host never meets
+  another host's certificate. With the key in the file, any host checks any other host's signature
+  from its own team file and nothing else. Found by the review of the second draft.
 
 ### 11. One team file for all hosts
 
@@ -239,15 +275,15 @@ Saturday morning.
 - **Why (a):** one file to review and to compare. (c) would let whoever controls the hub rewrite every
   host's rules. `host` is required for each role, because a default would start a seat on the wrong
   machine without a word. The relay's numbers are in a block of their own, `relay:`, because every key
-  under `hosts:` is a host's id.
+  under `hosts:` is a host's id. The role id `relay` is reserved in every team file, as `watch` was.
 
-### 12. A digest shows a file that differs
+### 12. Digests show a file that differs
 
 - **Options:** (a) show the difference and let each relay's own checks decide each message; (b) refuse
   every message from a host whose digest differs.
 - **Why (a):** (b) stops the whole team each time the file is being copied round. What must hold for a
-  message (the peer's key, the sender's host, the receiver) the hub and the receiving relay each check
-  against the file they have in force.
+  message (the peer's key, the sender's host, the receiver) each reader checks against the trust it
+  has in force.
 
 ### 13. Native messages on one host, `say` across hosts
 
@@ -267,18 +303,27 @@ Saturday morning.
   its refusals are known. (b) has no published message format. (c) is a preview that asks for
   confirmation at every start. (d) and (e) are documented and were never run here, so one issue
   measures (d).
-- **The label** is `[from <role>@<host>]`, from the early security read: it says exactly what was
-  proved, the host, and a `say` run by a seat or a person cannot produce it.
+- **The label** is `[from <role>@<host>]`, from the first security read: it says exactly what was
+  proved, the host.
+- **Every further line is marked.** Options: (a) a check that refuses a text with a label in it; (b)
+  the relay starts each further line with `| `, and a text that `say` would change is refused. Why
+  (b): the security review of the second draft got a label past the kind of check (a) is, with a
+  control character that `say` then removes. (b) needs no list of spellings. (a) stays as a guard
+  against accidents.
 
-### 15. What `accepted` means, and who gives up
+### 15. What `accepted` means, and when a message expires
 
 - **Options:** (a) the hub answers once the message is recorded and stored, and delivery follows; (b)
   hold the answer until the seat has the message.
 - **Why (a):** a seat can be at a dialog for an hour, and A2A callers do not wait that long.
-- **The clock** is the hub's: one place decides that a message is given up (1 hour), and the receiver
-  never delivers past that time. The sender is told once when a message still waits (5 minutes) and
-  once when it is given up, by its own host's relay, so it hears even when the other host is gone.
-  The times are judgements.
+- **Expiry.** Options: (a) the hub keeps the clock for giving up, which the second draft had; (b) the
+  sender signs the time a message expires, and each of the three parties stops at it. Why (b): with
+  (a) a message could be typed after its sender was told it was given up, and a hub could hold one and
+  pass it on weeks later. Found by the security review of the second draft.
+- **Who tells the sender:** its own host's relay, from outcomes that the receiving host signed. So it
+  hears even when the other host is gone, and the hub cannot report a delivery that did not happen.
+  Once when a message still waits (5 minutes), once when it has expired (1 hour). The times are
+  judgements.
 
 ### 16. Only text and bookkeeping cross the network
 
@@ -286,33 +331,42 @@ Saturday morning.
 - **Why (a):** a route that starts a process is a route an attacker wants. With (a) the most a host can
   do to another is what a teammate's message can do.
 
-### 17. The owner's voice stays local, with one console
+### 17. The owner's voice does not cross hosts
 
-- **Options:** (a) never across hosts; (b) from one host the team file marks; (c) from any host.
-- **Why (b), narrowed:** with (c), taking over any host is speaking as the owner to every seat. (a) is
-  the default. On the console host a crossing also needs the flag `--as-owner` and a terminal under no
-  tmux server, from the early security read: `say` labels a message as the owner's whenever it finds
-  no seat among its ancestors, and the known ways a seat's command ends up there must not reach every
-  host.
+- **Options:** (a) never across hosts; (b) from one "console" host the team file marks, with a flag
+  and a terminal, which the second draft had; (c) from any host; (d) with a key of the owner's own,
+  whose passphrase is typed for each message.
+- **Why (a):** the security review of the second draft showed that with (b) the hub and the receiver
+  can check only which host sent the message, so one seat on the console host, talked round, speaks as
+  the owner everywhere. (a) costs little: the owner runs `say` on the seat's own host, for example
+  over SSH, which is the owner's voice as it works today. (d) is the form that would hold, and it is
+  left for later.
+- **Changed on 2026-12-10** from (b) to (a).
 
 ### 18. No words of another host under the `fabrikito` label
 
 - **Options:** (a) notices cross as text, which the first draft had; (b) a notice crosses as a code and
   a few fields, and the receiving relay writes the line.
-- **Why (b):** from the early security read. A seat takes a `[from fabrikito]` line as the launcher's.
+- **Why (b):** from the first security read. A seat takes a `[from fabrikito]` line as the launcher's.
   With (a), every host could put its own words under that label on every other host.
+- **A table** says which host may send each code and which role may get it, from the security review
+  of the second draft: without it any host could send any notice to any seat. The first code, the
+  usage warning, goes from the hub to `em` only. A sender's own relay writes the notices about its
+  messages, so those never cross.
 
 ### 19. Not Claude Code's messaging between machines
 
-- **Why:** see decision 1, option (e). Seats are started without Remote Control, and a setting makes
-  Claude Code ask before a message leaves the machine.
+- **Options:** (a) use it; (b) leave seats free to use it beside the relay; (c) keep seats off it.
+- **Why (c):** see decision 1, option (e). With (b), a message would cross outside the log and outside
+  every check. The generated settings turn off connecting to Remote Control at startup and make Claude
+  Code ask before a message leaves the machine.
 
 ### 20. The directory
 
-- **What:** the team file says where each seat runs. The hub adds what each host reports. Only the hub
-  has an address, since every seat is reached through it.
-- **Options for the hub's bookkeeping:** two methods of the extension (decision 4), or routes outside
-  A2A. See decision 4.
+- **Options:** (a) the team file says where each seat runs, and the hub adds what each host reports;
+  (b) hosts register their own addresses and places with the hub.
+- **Why (a):** what is decided stays in the file the owner controls, and a host cannot claim a place.
+  Only the hub has an address, since every seat is reached through it.
 
 ### 21. The central log
 
@@ -322,12 +376,13 @@ Saturday morning.
 - **Why (a):** the hub's record makes the log of messages between hosts complete without trusting any
   host's report, and shipping covers messages between seats of one host, changes no writer, and loses
   nothing while the hub is down.
-- **Integrity, from the early security read:** it belongs in the log's structure, not in how a line
-  displays. Each host numbers, chains and signs its records. The hub stores the bytes it received
-  apart from its own receipt time. Checkpoints are a chain, are signed after a fixed first line, and
-  every host checks its own entry in each and keeps them, so a hub that rewrites its copy or shows two
-  histories is found out. Retired keys stay listed so that old signatures can be checked. One
-  definition of escaping holds for every writer.
+- **Integrity, from the security reads:** it belongs in the log's structure, not in how a line
+  displays. Each host numbers, chains and signs its records. The order in which things reached the hub
+  is inside the hub's own chain. Checkpoints are a chain of signed objects, and every host checks its
+  own entry in each, keeps them, and writes into its own chain which one it holds, so a hub that
+  rewrites its copy or shows two histories is found out. `log verify` says when it was run without
+  another host's copy. Retired keys stay listed so that old signatures can be checked. One definition
+  of escaping holds for every writer.
 
 ### 22. What the hub can read (waits for the owner)
 
@@ -336,63 +391,84 @@ Saturday morning.
 - **Why (a) for now:** today's log is a plain file with the same guard, the hub must read a message
   to record it, and (b) needs keys that the hub does not hold, which is a design of its own.
 - **The risk this accepts:** whoever controls the hub's user reads every message between hosts and
-  every logged message of the team. A body that the log keeps out still passes through the hub's disk.
+  every logged message of the team, and the listener's user sees each message as it passes.
+- **What limits it:** a body that the log keeps out is not recorded, and every triage role must run on
+  the hub (`check` refuses otherwise), so such a body never rests on a third host. From the security
+  seat's second read.
 
 ### 23. Times
 
-- **Why:** two hosts' local times cannot be compared. Refusing a late message would refuse real ones,
-  the reason #311 gives for tags. The 30 days bound how long a relay must remember the ids it has
-  delivered, so that an old message cannot be passed on twice.
+- **Options:** (a) refuse a message whose time looks wrong; (b) refuse only a message that has expired,
+  or that expires more than a day ahead.
+- **Why (b):** two hosts' clocks differ, and refusing a late message would refuse real ones, the
+  reason #311 gives for tags. The expiry is what bounds how long a relay must remember the messages
+  it has seen, so that an old one cannot be passed on twice.
 
 ### 24 and 25. Usage
 
 - **Options for each seat:** (a) OpenTelemetry metrics; (b) parsing transcript files; (c) the status
   line's cost field.
 - **Why (a):** documented, on every provider, tagged for each seat. (b) is an internal format that
-  changes between versions. Every variable is set explicitly and in two places, from the early
-  security read, so that the owner's own settings cannot send a seat's figures elsewhere.
+  changes between versions. Every variable is set explicitly and in two places, from the first
+  security read, so that the owner's own settings cannot send a seat's figures elsewhere. The relay
+  takes the metrics on the loopback interface, the one place where it listens, with a token and
+  limits.
 - **Options for the account's limits:** (a) the status line data; (b) a plugin script; (c) calling
   Anthropic with the stored login.
-- **Why (a):** it is the documented place a script is given them. (c) is what the documentation names
-  as a cause of being logged out. One warning goes to the manager when a window passes 80 percent.
+- **Why (a):** it is documented, and it needs nothing that was never run here. (c) is what the
+  documentation names as a cause of being logged out. One warning goes to the manager when a window
+  passes 80 percent.
 
 ### 26. One host
 
-- **Why:** the house rule for a new feature (#332 to #334 carry the same criterion).
+- **Options:** (a) a team without `hosts:` is unchanged byte for byte; (b) every team gets the new
+  parts.
+- **Why (a):** the house rule for a new feature (#332 to #334 carry the same criterion). Two things
+  fall outside it and are named: the role id `relay` is reserved, and a team beside one that has a
+  relay gets denies for that neighbour's new folders.
 
 ### 27. What stays per host
 
-- **Why:** each is right for one machine (the run lock protects a machine's load), or needs a design of
-  its own to move (triage records hold unfixed findings).
+- **Options:** (a) each of these stays on its host; (b) share or copy them between hosts.
+- **Why (a):** each is right for one machine (the run lock protects a machine's load), or would need a
+  design of its own to move.
 
 ### 28. Kept possible, not built
 
-- **Why:** the issue says the first release is Claude Code only and asks to assume Windows later. The
-  star helps: a host that is not the hub needs no open port. An agent that is not fabrikito's would
-  reach a seat at the hub with its own pinned key, which needs additions the design lists.
+- **Options:** (a) build only for Claude Code on macOS and Linux, and keep the rest possible; (b)
+  build for another platform or harness now.
+- **Why (a):** the issue says the first release is Claude Code only and asks to assume Windows later.
+  The star helps: a host that is not the hub needs no open port.
 
-### 29. Measurements and a live check on real hosts (waits for the owner)
+### 29. Measurements and a live check (waits for the owner)
 
-- **What:** issue A needs a second host on the network, and no Claude Code session. Issue M and the
-  live check of issue N run real sessions, which uses the account.
-- **Why:** the stand-in `claude` has no messaging, status line or metrics, and one machine cannot show
-  two platforms, a real network, or what macOS does to a process that listens. The cost and the second
-  host are the owner's to grant, as for #326.
+- **What:** issue A needs a second host on the network, a person at the Mac's screen and an
+  administrator on the hub, and no Claude Code session. Issue S and the live check of issue U run real
+  sessions, which uses the account.
+- **Options:** (a) measure before building, and check live at the end; (b) build on the documentation
+  alone.
+- **Why (a):** the stand-in `claude` has no messaging, status line or metrics, and one machine cannot
+  show two platforms, a real network, a second OS user, or what macOS does to a process that listens.
+  The cost, the second host and the people are the owner's to grant, as for #326.
 
 ### 30. The message check and the relay
 
-- **Why:** the key of #332 is per state folder, so per host. A tag from another host must not verify
-  here, and the relay, which checked the sending host's signature, is the right one to vouch on this
-  host.
+- **Options:** (a) the relay tags its delivery with the receiving host's key; (b) one key for the
+  whole team on every host.
+- **Why (a):** the key of #332 is per state folder, so per host. A tag from another host must not
+  verify here, and the relay, which checked the sending host's signature, is the right one to vouch on
+  this host. (b) would put one secret on every host.
 
 ### 31. Hard limits
 
-- **What:** 64 KiB for a text and 512 KiB for a request; 30 messages a minute for a sender and 60 for
-  a host; at most 200 messages and 4 MiB waiting for a seat, and 1000 and 16 MiB for a host; 8
-  connections that have not proved a key, 2 from one address, apart from 16 for pinned hosts.
-- **Why:** from the early security read. Without them one host fills another's disk, and any machine
-  on the network locks the hosts out by holding connections open. A full queue refuses and never
-  drops. The numbers are judgements.
+- **What:** 64 KiB for a text and 512 KiB for a request; 30 messages a minute for a sender and 120 for
+  a host; at most 200 messages and 4 MiB waiting for a seat, and 1000 and 16 MiB for a host; 16
+  connections that have not proved a key, 2 from one address; 3 for a host that has.
+- **Options:** (a) limits that refuse; (b) none; (c) limits that drop the oldest.
+- **Why (a):** from the security reads. Without them one host fills another's disk. A full queue
+  refuses with "try again later" and never drops. The design does not claim that an outsider cannot
+  slow new connections: a firewall that lets only the team's hosts reach the port is what does that.
+  The numbers are judgements.
 
 ### 32. No pushed revocation yet
 
@@ -402,3 +478,59 @@ Saturday morning.
   moment. (b) would close the time until the other hosts' files are updated, in which they still accept
   that host's signature on a message, but only the hub can pass them one. And (b) would let a hub that
   was taken over cut hosts off.
+
+### 33. How far A2A carries a message (waits for the owner)
+
+- **What:** a relay hands a message to the hub with A2A's `SendMessage`. The receiving host then
+  fetches it with a method of fabrikito's own extension, and reports with another.
+- **Options:** (a) the two methods of the extension; (b) the hub calls each host with `SendMessage`,
+  so that both legs are A2A, and every host listens; (c) A2A's push notifications.
+- **Why (a):** A2A has no way to hold a message for a receiver that is away, or to let a receiver come
+  and get it. (b) is the first draft's shape, with a listener on every host. (c) needs every host to
+  listen too, and the specification advises a sender to refuse the private addresses a team's hosts
+  have.
+- **Why it waits:** the issue names A2A as the protocol, and says another needs the owner's approval.
+  This is A2A's own extension mechanism, not another protocol, but half of a message's way is not an
+  A2A operation. The owner should see that and say whether it is what was meant.
+
+### 34. One account on several hosts (waits for the owner)
+
+- **What:** the issue says the whole team uses one Claude account at first. The design assumes that
+  it is one person's account, signed in by that person on each of their own hosts.
+- **Why it waits:** whether an account may be used that way is in the account's terms, which are the
+  owner's to read. The design does nothing with the account's login.
+
+### 35. Everything a host acts on is signed by the host that made it
+
+- **Options:** (a) trust the connection: what arrives from the hub is what was sent; (b) sign each
+  message, each outcome, each report, the directory and each checkpoint, by the host that made it, in
+  one form, and have each reader check it against its own team file.
+- **Why (b):** in a star the hub carries everything, and with E8 the listener does too. With (a),
+  either could change a message, report a delivery that did not happen, or alter a notice. With (b)
+  they carry and cannot change. The form is one for all: the signer makes the bytes once, and readers
+  check the signature over the bytes as they are, so nothing is ever put into a canonical form.
+- **Where it came from:** the security seat's second read (what the hub could alter without a
+  signature showing it) and the review of the second draft (the signed fields differed between
+  sections).
+
+### 36. One manager reads the log
+
+- **Options:** (a) the role `em` alone, as today; (b) a list of roles in the team file.
+- **Why (a):** `em` is a fixed id in today's code for reading the log, and the rule for triage roles
+  is being widened separately (#492). The issue speaks of a group of managers: a team with several
+  gives the log and the warnings to one of them, and the rest is a change of its own.
+
+### 37. A lost hub
+
+- **Options:** (a) each relay keeps the records it sent, and a new hub gets them again; (b) the hub's
+  log is backed up and restored; (c) a second hub that takes over.
+- **Why (a):** a new hub has new keys in any case, since the old key folder is kept out of backups on
+  purpose. With (a) the hosts' chains survive whole and still match the checkpoints the hosts kept.
+  (b) is the owner's own step for the hub's records and is in the docs. (c) is out of scope. Found by
+  the review of the second draft, which had no path for this.
+
+### 38. Twenty-two issues
+
+- **Options:** (a) fourteen issues, which the second draft had; (b) twenty-two smaller ones.
+- **Why (b):** the review of the second draft found four of the fourteen too large for one pull
+  request, some orders that did not hold, and parts of the design that no issue built.

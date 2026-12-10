@@ -21,21 +21,39 @@ with it, a directory, status, a central log and central usage figures.
 |---|---|
 | Protocol between hosts | **A2A 1.0**, as [#502](../../../issues/502) assumes: the JSON-RPC binding over HTTPS, with an endpoint for each seat. A seat is a message-only agent: `SendMessage` is answered at once with a short `Message`, and a reply is a new `SendMessage`. No tasks, no streaming, no push notifications. What A2A has no field or operation for (who sent it, when, fetching what waits, status) is one extension of fabrikito's own. |
 | Topology | **A star.** One host is the **hub**. Every message between hosts passes through it, and it is the only host that listens. Every other host only makes outgoing connections to the hub: it posts what its seats send and fetches what waits for them. |
-| What runs on each host | One new process for each team on each host, the **relay**, started by `up` and stopped by `down`. It sends what its seats address to other hosts, puts what arrives in front of the right seat, and reports its host's state. On the hub it also runs the listener. |
-| Runtime | The relay needs a Ruby and a TLS library that the host's package manager still updates (Ruby 3.2 or newer with OpenSSL 3 or newer). It refuses the macOS system Ruby. It uses the standard library only. The launcher keeps running on the system Ruby. |
-| Security between hosts | **Mutual TLS 1.3 with pinned keys.** Each host makes its own key pair, and the team file lists every host's public key. The hub talks only to a host whose key is pinned, and a host talks only to the hub whose key is pinned. A peer without a pinned key is refused during the handshake, before any request is read. |
-| Identity in the team file | A new `hosts:` block names each host and its public key, and each role names its host. The unit that is authenticated is the **host**: it may speak only for the roles the team file places on it. Every message carries the sending host's signature, which the receiving host checks against its own team file, so the hub cannot forge a message. A key for each seat would prove nothing more while every seat of a host runs as one OS user ([#29](../../../issues/29)). |
+| What runs on each host | One new process for each team on each host, the **relay**, started by `up` and stopped by `down`. It sends what its seats address to other hosts, puts what arrives in front of the right seat, and reports its host's state. The hub runs one more process, the **listener**. |
+| The listener | The one piece that takes connections from the network runs under an OS user of its own on the hub, with its own key, and hands what it receives to the hub's relay through a folder. A flaw in it reaches that account, not the owner's. |
+| Runtime | The relay and the listener need a Ruby and a TLS library that the host's package manager still updates (Ruby 3.2 or newer with OpenSSL 3 or newer). They refuse the macOS system Ruby. They use the standard library only. The launcher keeps running on the system Ruby. |
+| Security between hosts | **Mutual TLS 1.3 with pinned keys.** Each host makes its own key pair, and the team file lists every host's public key. A peer without a pinned key is refused during the handshake, before any request is read. |
+| Identity in the team file | A new `hosts:` block names each host and its public key, and each role names its host. The unit that is authenticated is the **host**: it may speak only for the roles the team file places on it. A key for each seat would prove nothing more while every seat of a host runs as one OS user ([#29](../../../issues/29)). |
+| What a host acts on | Only what is **signed by the host that made it**: a message by its sender's host, the news of its delivery by the receiver's host, the directory and the log's checkpoints by the hub's relay. The receiver checks each against its own team file. So the listener and the hub carry everything and can change nothing without it showing. |
 | Changes of trust | Taking a host, a key or a role's place out of the team file takes effect as soon as a relay sees the file change. Adding one takes effect only at `up` or `fabrikito host reload`, which a person runs. |
 | What crosses the network | Text for a seat, and bookkeeping for the hub. Nothing else: no command, no file, no start or stop of a seat. `up` and `down` stay commands that someone runs on each host. |
 | Messages on one host | Unchanged: Claude Code's own `SendMessage`. Only a message for a seat on another host goes through the relay, and a seat sends one with `say`. |
 | How a message enters a seat | The relay on the seat's host delivers it through `say`'s existing delivery, labelled `[from <role>@<host>]`. That is the one way in that has been measured on this project, and it works with every model provider. A plugin interface of Claude Code that may replace the paste is measured in a separate issue. |
-| The owner's voice | Stays local. A message from another host that claims to be the owner, the launcher or a test driver is refused. The team file may name one host as the owner's console. Only from a terminal there, with an explicit flag, may the owner's `say` cross to another host. |
+| The owner's voice | Does not cross hosts. A message that claims to be the owner, the launcher or a test driver is refused everywhere on the wire. To speak to a seat on another host, the owner runs `say` on that host, for example over SSH, which is the owner's voice as it works today. |
 | Directory | The team file says where each seat is meant to run. The hub adds what is true now, from what every relay reports: which hosts answer, which seats are up, and each seat's state. Every seat is reached through the hub. |
 | Status | `status` on any host shows every seat of the team: its own seats as now, the others from the directory with the age of the reading. |
 | Central message log | The hub records every message between hosts before it queues it. Every host also ships its own message log to the hub as it grows. Records are numbered for each host, hash-chained and signed by the host they come from, and the hub signs checkpoints that every host keeps and checks. A record that is missing, changed or out of order shows. Bodies that are kept out of the log today stay out. |
-| Usage | Each seat exports Claude Code's own usage metrics (tokens and estimated cost) to the relay on its host, tagged with its role. The hub adds them up for each seat, host and team. The account's limit windows are read from the one place Claude Code gives them to a script, the status line data. fabrikito never touches the account's credentials. |
-| A team on one host | Nothing changes. A team file without `hosts:` gives the same `check` output, settings, launch scripts and prompts, byte for byte, and starts no relay. |
+| Usage | Each seat exports Claude Code's own usage metrics (tokens and estimated cost) to the relay on its host, tagged with its role. The hub adds them up for each seat, host and team. The account's limit windows are read from the data Claude Code hands a status line command. fabrikito never touches the account's credentials. |
+| A team on one host | Nothing changes. A team file without `hosts:` gives the same `check` output, settings, launch scripts and prompts, byte for byte, and starts no relay. Two exceptions are named in section 10: the role id `relay` becomes reserved, as `watch` did, and a team beside one that has a relay gets denies for that neighbour's new folders. |
 | Windows, other providers, other harnesses | Not built here. The design keeps them possible: what crosses the network is HTTPS and JSON with no bash, tmux or Unix socket in it, a host that is not the hub needs no open port, the relay reaches a seat through one small set of operations that another harness can implement, and usage is collected with OpenTelemetry, which Claude Code exports on every provider. |
+
+## The issue's requirements, and where each is met
+
+| [#502](../../../issues/502) asks for | Where | What is not met |
+|---|---|---|
+| Hosts on one network, VPC or VPN | Sections 2 and 6: one address, the hub's, and outgoing connections from every other host. | A hub on a public address is out of scope. |
+| macOS and Linux now, Windows assumed later | Sections 2 and 12. | Windows is kept possible, not built. |
+| Secure, authenticated communication: no agent outside the team contacts a seat, interferes or reads | Section 6. | Inside a host, seats and every other process of the user are one OS user ([#29](../../../issues/29)). |
+| Agent identity control in the team file | Section 3: `hosts:`, each host's key, each role's host. | The unit is the host, not the seat, until #29. |
+| A directory of where each seat runs and how to contact it | Section 7. | None. Every seat is contacted through the hub. |
+| Claude Code agents first; other providers, then other harnesses, later | Section 12. | Later, by design. |
+| The status of every seat tracked and visible | Section 7: `status` on any host. | `working` or `idle` needs [#315](../../../issues/315), which is not built yet. |
+| One Claude account; usage monitored centrally | Section 9. | The account's limit windows are documented for Pro, Max and Ultra plans only. Nothing of section 9 was run. |
+| Message history logged centrally and preserved securely for auditing | Section 8. | Bodies are not encrypted at rest. The hub holds the one central copy: backing it up is the owner's step. |
+| A2A as the protocol | Section 4. | A message is handed over with A2A's `SendMessage`. Fetching what waits, and reporting, are two methods of fabrikito's extension, because A2A has none for them. |
+| "The same engineering manager, or group of engineering managers" | Sections 5 and 8. | One role, `em`, reads the log and gets the warnings today [read]. A team with several managers gives those to one of them. |
 
 ## What was checked, and how
 
@@ -43,7 +61,8 @@ Each claim on this page is marked with how it is known:
 
 - **[read]**: from reading fabrikito's code and docs at `73fe488`.
 - **[spec]**: from the A2A specification, version 1.0.1 (2026-05-28), and its protobuf file, which the
-  specification names as the normative definition.
+  specification names as the normative definition. **[guide]**: from the A2A project's own topic
+  guides, which explain the specification and are not normative.
 - **[docs]**: from Claude Code's documentation. It describes version 2.1.341. fabrikito is tested on
   2.1.316, and a feature that needs a newer version is named as such.
 - **[measured]**: observed with real Claude Code 2.1.316 sessions for
@@ -89,15 +108,15 @@ keeps its seats off it.
 
 ```
       host "build1"                    host "mini" (the hub)                   host "build2"
-  +---------------------+        +-----------------------------+        +---------------------+
-  | seats: fs1, fs2     |        | seats: em, tl, sec          |        | seats: qa           |
-  |   |  say qa "..."   |        |                             |        |   ^ [from fs1@build1]
-  |   v                 |        |  relay + the listener       |        |   | (say's delivery)|
-  | relay  ---- post ------------> checks, logs, then queues   |        |                     |
-  |        <--- fetch -----------  for each host               <---------- fetch ---- relay   |
-  +---------------------+        |  directory, central log,    |        +---------------------+
-     no open port                |  usage totals               |           no open port
-                                 +-----------------------------+
+  +---------------------+     +----------------------------------+      +---------------------+
+  | seats: fs1, fs2     |     | seats: em, tl, sec               |      | seats: qa           |
+  |   |  say qa "..."   |     |                                  |      |   ^ [from fs1@build1]
+  |   v                 |     |  listener        relay           |      |   | (say's delivery)|
+  | relay  ---- post ---------> (own OS user) -> checks again,   |      |                     |
+  |        <--- fetch ---------  TLS, parser     records, queues <--------- fetch ---- relay  |
+  +---------------------+     |      a folder between them       |      +---------------------+
+     no open port             |  directory, central log, usage   |         no open port
+                              +----------------------------------+
            every connection: outgoing to the hub, TLS 1.3, both ends' keys pinned
 ```
 
@@ -106,20 +125,21 @@ keeps its seats off it.
   login and GitHub login. Hosts share nothing on disk: all they share is the git remote and the team
   file's text.
 - The **relay** is one process for each team on each host. It has three jobs:
-  1. send to the hub what this host's seats address to seats on other hosts;
+  1. send to the hub what this host's seats address to seats on other hosts, signed with the host's
+     key;
   2. fetch from the hub what waits for this host's seats, check it, and deliver it to the right seat,
      in order;
   3. tell the hub what is true on this host: its seats' states, what was delivered, its new log
      records, its usage figures.
 - The **hub** is one of the hosts, marked in the team file. Its relay does the three jobs for its own
-  seats, and also:
-  - runs the team's one **listener**, which takes a message from a pinned host, checks it, records it
-    and queues it for the receiver's host;
-  - keeps the three things the team has one copy of: the directory, the central message log and the
-    usage totals.
+  seats, and also keeps what the team has one copy of: the queue of messages on their way, the
+  directory, the central message log and the usage totals.
+- The **listener** runs on the hub only. It is the team's one open port. It takes connections from the
+  other hosts' relays, checks what arrives, and hands it to the hub's relay. It holds no secret but
+  its own TLS key, and runs under an OS user of its own (below).
 
-  The hub is where the engineering manager's seat should run, since that seat reads the log. It is
-  also the host to trust most (section 6).
+  The hub is where the engineering manager's seat should run, since that seat reads the log, and
+  where every triage role must run (section 8). It is the host to trust most (section 6).
 
 **Why a star.** The other shape is every relay listening and relays talking to each other directly.
 A star was chosen for four reasons:
@@ -127,54 +147,81 @@ A star was chosen for four reasons:
 - **One listener instead of one for each host.** A process that listens on a network is the riskiest
   new code here. In a star it runs on one host, and the others need no open port at all, so they also
   work behind a firewall or address translation.
-- **One door.** Whether a host is in the team is decided where the hub's relay reads its team file.
-  A host taken out there is out at once.
+- **One door.** Whether a host is in the team is decided where the hub's relay keeps the trust in
+  force. A host taken out there is out at once.
 - **A complete record.** The hub records a message before it queues it, so no message crosses between
   hosts without a record. With direct connections the record is whatever each end reports.
 - **One order.** Messages for a seat from several hosts get one sequence.
 
-The cost is real and stated here: while the hub is down, no message crosses between hosts. Each
-relay keeps what its seats send and passes it on when the hub is back, and seats on one host keep
-talking to each other. The hub also sees every message that crosses, but it cannot forge one, because
+The cost is real and stated here: while the hub is down, no message crosses between hosts. Seats on
+one host keep talking to each other, and `say` to another host waits or fails with a clear reason
+(section 11). The hub also sees every message that crosses, but it cannot forge or change one, because
 the receiving host checks the sending host's own signature (section 6).
 
-**The relay's runtime.** The relay speaks TLS on a network and holds the host's key, so it must run on
+**The listener has a user of its own.** The star puts the one network parser on the host the team
+trusts most: the hub, with the manager's seat, the security seat and the log. So that parser must not
+run as the owner:
+
+- The hub has an OS user that exists only for the listener. Creating it is a step of setting up the
+  hub host, done once by the owner or an administrator, and the docs give it for macOS and Linux.
+  `check` verifies it: the user exists, is not the owner's, owns the listener's key folder, and can be
+  started as the docs describe. Without it the hub does not listen, and `up` says why.
+- The listener does the TLS, reads and checks each request (section 6), and passes it on by writing
+  it into a spool folder that it shares with the hub's relay and with nothing else. It reads the
+  answer from the same folder. It never opens the team file, the state folder, a worktree or a pane.
+  What it needs to know (which keys are in force, which role is on which host, the limits) the relay
+  writes into that folder for it.
+- The relay treats what comes out of the spool as it treats the network: it makes the checks again,
+  the signature first (section 6).
+- So a flaw in the TLS library or the parser gives an attacker the listener's account. From there they
+  can read the messages that pass and stop them. They cannot write one, change one, reach the owner's
+  files or login, or type into a pane.
+- The relay's session starts the listener as that user, through one `sudo` rule that allows exactly
+  that command. Under test, where no second user can be made, a switch that `check` and `up` refuse
+  outside a test run starts it as the same user.
+
+**The runtime.** The relay and the listener speak TLS on a network and hold keys, so they must run on
 software that still gets security fixes. The macOS system Ruby (2.6.10) reached its end of life in
 2022, its TLS library changes only with macOS, and Apple's release notes have said since macOS 10.15
 that future versions will not include scripting runtimes. So:
 
-- The relay runs on a Ruby that the host's package manager updates: the `ruby` package on Ubuntu
-  24.04, which fabrikito already requires there, and Homebrew's `ruby` on macOS (`brew install ruby`).
+- They run on a Ruby that the host's package manager updates: the `ruby` package on Ubuntu 24.04,
+  which fabrikito already requires there, and Homebrew's `ruby` on macOS (`brew install ruby`).
   Updates come the way the host's other updates come (`apt`, `brew upgrade`), with no fabrikito
   release.
-- A relay refuses to start on a Ruby older than 3.2, on a TLS library that is not OpenSSL 3 or newer,
-  and on one without TLS 1.3. The message names what it found and the package to install.
-- `hosts.<id>.ruby` names the Ruby to use when the first `ruby` on the `PATH` is not one the relay
-  accepts, as on macOS, where that one is the system's. `check` prints the relay's Ruby and TLS
-  library with the oldest versions tested, like the tools on its `host` line, and warns when the TLS
-  library's own date is more than a year old.
-- The relay uses Ruby's standard library only (`socket`, `openssl`, `json`), so the package is all it
-  needs. The launcher is not changed by this: it keeps running on the system Ruby, on macOS too. If
+- They refuse to start on a Ruby older than 3.2, on a TLS library that is not OpenSSL 3 or newer, and
+  on one without TLS 1.3. The message names what was found and the package to install.
+- `hosts.<id>.ruby` names the Ruby to use when the first `ruby` on the `PATH` is not one they accept,
+  as on macOS, where that one is the system's. `check` prints that Ruby and its TLS library with the
+  oldest versions tested, like the tools on its `host` line, and warns when the TLS library's own date
+  is more than a year old.
+- They use Ruby's standard library only (`socket`, `openssl`, `json`), so the package is all they
+  need. The launcher is not changed by this: it keeps running on the system Ruby, on macOS too. If
   Apple removes that Ruby, the launcher will need the same package, and the relay will already be
   using it.
 
 **Where the relay runs.** `up` starts it in a tmux session of its own, `<prefix>-relay`, on the team's
-tmux server, as the memory watcher is started in `<prefix>-watch`
-([design](design-resources.md#where-it-runs)). So it lives as long as the team does on that host,
-`status` shows it and says when it is missing, `up` starts it again, and a whole-team `down` stops it
-with the seats. The session starts the relay again if it stops by itself, a few times and no more,
-and `status` says how often. It is not a seat: it runs no `claude`, has no prompt, and `say`, `view`
-and `attach` skip it. `check` refuses the role id `relay` and a `roles.<id>.session` of
-`<prefix>-relay`. A relay that is down loses nothing: what its seats send waits in a folder until it
-is back (section 5), and the hub keeps what it holds for that host.
+tmux server, as the memory watcher is to be started in `<prefix>-watch`
+([design](design-resources.md#where-it-runs)). This does not wait for that watcher: whichever is
+built first adds what both need.
+
+- It lives as long as the team does on that host. `status` shows it and says when it is missing, `up`
+  starts it again, and a whole-team `down` stops it with the seats.
+- The session starts the relay again if it stops by itself, at most 5 times in 10 minutes. When it
+  gives up, it tells each seat of that host once, with a `[from fabrikito]` notice, that messages to
+  other hosts are not being sent.
+- `up` also starts a relay again when the checkout is newer than the relay that is running, and
+  `status` says when that is so.
+- It is not a seat: it runs no `claude`, has no prompt, and `say`, `view` and `attach` skip it. `check`
+  refuses the role id `relay` and a `roles.<id>.session` of `<prefix>-relay`.
 
 **How the relay talks to the commands on its host.** Through files in `<state>/relay/`, never through a
 socket: `say` puts an outgoing message there, the relay puts each result and the latest copy of the
-directory there, and `status` reads them. A folder works the same on every platform, needs no port and
-no second secret, and keeps a message across a restart of either side. Every file is owner-only and is
-never written through a link ([#194](../../../issues/194)). Every seat of the team has a `Read` and an
-`Edit` deny on the folder, and so has every seat of another team on the host, as for the other parts of
-a state folder ([Safety](safety.md)). These are accident guards like the other path rules.
+directory there, and `status` and `usage` read them. A folder works the same on every platform and
+keeps a message across a restart of either side. Every file is owner-only and is never written through
+a link ([#194](../../../issues/194)). Every seat of the team has a `Read` and an `Edit` deny on the
+folder. So has every seat of another team on the host, once the folder is there, as for the other parts
+of a state folder ([Safety](safety.md)). These are accident guards like the other path rules.
 
 ## 3. The team file: hosts and identity
 
@@ -184,12 +231,14 @@ block lists the hosts, and each role names the host it runs on:
 ```yaml
 hosts:
   mini:
-    hub: mini.example.net:7421        # this host is the hub: where the other hosts reach it
-    key: sha256:6f1c...e02a           # this host's public key, as `fabrikito host key` prints it
-    console: true                     # optional, at most one: the owner's `say` may cross from here
-    ruby: /opt/homebrew/opt/ruby/bin/ruby   # the Ruby that runs this host's relay (section 2)
+    key: p256:MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE...   # this host's public key (`fabrikito host key`)
+    hub:                                # this host is the hub
+      address: mini.example.net:7421    #   where the other hosts reach its listener
+      key: p256:MFkwEwYHKoZIzj0CAQYI...  #   the listener's own public key
+      user: fabrikito-hub               #   the OS user the listener runs as
+    ruby: /opt/homebrew/opt/ruby/bin/ruby   # the Ruby for the relay and the listener (section 2)
   build1:
-    key: sha256:91ab...77c0
+    key: p256:MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE...
     repo: { path: /srv/work/checkout }                      # this host's own values, where they
     storage: { volume: /mnt/data, root: example-worktrees } # differ from the top-level ones
     state: /mnt/data/fabrikito-state/example
@@ -206,25 +255,27 @@ roles:
 ```
 
 - **`hosts.<id>`**: an id in the form of a role id.
-- **`hub`** on exactly one host: a name or an IP address with a port. There is no default port, so two
-  teams on one host never share one by accident. `listen` (optional) is the address the listener binds
-  when it is not the one the others dial. The listener binds one address, and `check` warns about a
-  wildcard address (`0.0.0.0`, `::`). No other host has an address in the file, because no other host
-  is dialled.
-- **`key`**: the SHA-256 of the host's public key (the DER form of its SubjectPublicKeyInfo), in hex.
-  It may be a list of two during a rotation (below). It is not a secret. The key is an ECDSA P-256
-  key in a self-signed certificate. The certificate's dates are not what makes it trusted, and they
-  are not checked: a key ends when it is taken out of the team file. **`retired`** (optional) lists
-  keys that a host no longer uses. A retired key opens no connection. It only checks signatures it
-  made in the past, in the central log (section 8).
-- **`console`** on at most one host (section 6). **`ruby`**: section 2.
-- **Per-host values.** `repo.path`, `storage`, `state` and `sessions.claude.wrapper` may be set under a
-  host, because each host has its own disks and, on macOS only, its own wrapper. A value not set there
-  is the top-level one.
+- **`key`**: the host's public key, an ECDSA P-256 key, as text. It is not a secret. It may be a list
+  of two during a rotation (below). The whole key is in the file, not a hash of it, so that any host
+  can check another host's signature from its own team file and from nothing else. **`retired`**
+  (optional) lists keys that a host no longer uses. A retired key opens no connection and signs
+  nothing that is accepted. It only checks, in the central log, signatures it made in the past
+  (section 8).
+- **`hub`** on exactly one host. `address` is a name or an IP address with a port. There is no default
+  port, so two teams on one host never share one by accident. `key` is the listener's own public key,
+  and `user` the OS user it runs as (section 2). `listen` (optional) is the address the listener binds
+  when it is not the one the others dial. It binds one address, and `check` warns about a wildcard
+  address (`0.0.0.0`, `::`). No other host has an address in the file, because no other host is
+  dialled.
+- **`ruby`**: section 2.
+- **Per-host values.** `repo.path`, `storage`, `state`, `sessions.claude.wrapper`, `other_teams` and
+  `limits` may be set under a host, because each host has its own disks, its own RAM, its own
+  neighbours and, on macOS only, its own wrapper. A value not set there is the top-level one.
 - **`roles.<id>.host`** is required for every role once the file has a `hosts:` block. There is no
   default host: a seat that started on the wrong machine because a key was left out is the kind of
   mistake the team file refuses everywhere else.
 - **`relay:`** is a block of its own, not part of `hosts:`, where every key is a host's id.
+  `give_up_after` is at most 24 hours.
 - A file with `hosts:` and one host is valid. It gives a one-host team the relay's other work: the
   log's integrity (section 8) and the usage figures (section 9).
 
@@ -234,15 +285,16 @@ later code needs are reserved in the same step [read].
 
 **Which host am I.** A host is the entry whose `key` matches the key pair on this machine. `fabrikito
 host init <id>` makes the pair once and prints the `key:` line to paste into the team file. `fabrikito
-host key` prints it again.
+host key` prints it again. On the hub, `fabrikito host init-listener`, run as the listener's user,
+makes the listener's pair in that user's own folder and prints the line for `hub.key`.
 
-- The private key never leaves the host. It is never in the team file, an environment variable, a
+- A private key never leaves its host. It is never in the team file, an environment variable, a
   command line, a prompt, a log line or the output of any command.
-- It is kept outside the state folder and the repository, in a folder of the user's that only
-  fabrikito uses, beside the run lock's folder (`~/Library/Application Support/fabrikito/` on macOS,
-  `~/.local/state/fabrikito/` on Linux). The state folder is the wrong place for it: its path is one
-  of the per-host values, it can be on a removable volume, and another team's observer may read parts
-  of it.
+- The host's key is kept outside the state folder and the repository, in a folder of the user's that
+  only fabrikito uses, beside the run lock's folder (`~/Library/Application Support/fabrikito/` on
+  macOS, `~/.local/state/fabrikito/` on Linux). The state folder is the wrong place for it: its path
+  is one of the per-host values, it can be on a removable volume, and another team's observer may read
+  parts of it.
 - Each team has a key folder of its own, so one team's relay can never speak for another team.
 - The folder gets the checks the run lock's folder gets ([#405](../../../issues/405)): the user's own,
   no write for group or others, no ACL that gives one, never a link. The key file is created
@@ -255,49 +307,68 @@ host key` prints it again.
   from Time Machine, and the docs say what that does not cover.
 - Every seat has a `Read` and an `Edit` deny on the folder, an accident guard.
 
-With a `hosts:` block and no matching key on this machine, `check` says so and names the command, and
-`up` refuses.
+With a `hosts:` block and no matching key on this machine, fabrikito cannot tell which seats are this
+host's. `check` says so and names `host init`. Every command that acts on seats (`up`, `down`,
+`status`, `say` and the others) refuses with the same line.
 
 **Checked here, and not checked here.** Every command still validates the whole file's text: keys,
 ids, placeholders, prompts. What it checks against the disk (the checkout, a project folder, the
 mount, a temp folder, the RAM that `limits:` divides) it checks only for this host's values and this
 host's roles. `check` prints the host of every role, and for a role of another host it prints the
-values with "not checked on this host".
+values with "not checked on this host". What a "real team" is (a file in `teams/`, on the team's own
+tmux server) is decided on each host for itself, as today.
 
-**That every host has the same file.** Nothing ships the team file: the owner copies it to each host,
-as they install fabrikito on each. So each relay sends the hub a digest of the parts of the file that
-the team must agree on: the team's name, every host's id and keys, the hub's address, the console, and
-every role's id and host. A host whose digest differs from the hub's is named in `status` on every
-host, with a `NOTICE` that says which file to compare. A difference does not stop messages by itself.
-What stops one is the checks of section 6, which each relay makes against the file it has in force.
-This extends [#331](../../../issues/331), which records the same kind of digest for each seat.
+**The trust in force.** A relay does not read the team file each time it has to decide whom to trust.
+It keeps the parts that matter (every host's keys, the hub's address and listener key, every role's
+host) in a file of its own in `<state>/relay/`, the trust in force. Only `up` and `fabrikito host
+reload` write that file. A relay that is started again loads it, so a restart changes nothing. The hub's
+relay passes the listener a copy of the public parts through the spool.
 
 **When a change of the team file takes effect.** A relay sees that its team file changed. What it
 does then depends on the direction of the change:
 
 | The change | Takes effect |
 |---|---|
-| **Less trust**: a host, a key, `console` or `hub` taken out, or a role no longer placed on a host | As soon as the relay sees the file change, within one heartbeat. It closes that host's connections and refuses new ones. Failing this way is safe. |
-| **More trust**: a new host, a new key, a role placed on a host it was not on, `console` or `hub` set | Only at `up` or at `fabrikito host reload`, which a person runs on that host. Until then the relay keeps the trust it had, and `status` says the file holds additions that are not in force. |
+| **Less trust**: a host or a key taken out, or a role no longer placed on a host | As soon as the relay sees the file change, within one heartbeat. It takes the entry out of the trust in force, closes that host's connections and refuses new ones. The hub's relay also drops the messages of that host that still wait in its queues, and every relay checks a sender's place again just before it types a message (section 5). |
+| **More trust**: a new host, a new key, a role placed on a host it was not on, another hub | Only at `up` or at `fabrikito host reload` on that host. Until then the relay keeps the trust it had, and `status` says the file holds additions that are not in force. |
+| **A file that does not validate** | The relay stops talking to other hosts until the file validates again. It does not fall back to the older file: a host that the owner took out in a hurry, with a typing mistake elsewhere in the file, must not stay trusted because of the mistake. `status` says so on that host, and the others see it as unreachable. |
 
 Today a change of the team file acts only at `up` [read]. The second row keeps it so for everything
-that widens whom a host trusts: an edit by a seat or a stray process cannot add a key and have it
-accepted a moment later. A file that does not validate is never taken, and `status` says the relay
-still runs on the older one. Every change a relay takes is a record in the log (section 8).
+that widens whom a host trusts: an edit of the file, by a seat or a stray process, cannot add a key
+and have it accepted a moment later. `host reload` refuses to run without a terminal. That is an
+accident guard and no more: until [#29](../../../issues/29), a process of the owner's user that sets
+out to edit the file and to run the command can do both. Every change a relay takes is a record in the
+log (section 8).
+
+**That every host has the same file.** Nothing ships the team file: the owner copies it to each host,
+as they install fabrikito on each. So each relay reports two digests. One is of the parts the team
+must agree on, written as sorted lines of fixed form: the team's name, every host's id and keys, the
+hub's address and listener key, and every role's id and host. The other is of the whole file. A host
+whose first digest differs from the hub's is named in `status` on every host, with a `NOTICE` that
+says which file to compare. A host whose second digest alone differs gets a quieter line: its rules or
+prompts may be older. A difference does not stop messages by itself. What stops one is the checks of
+section 6, which each relay makes against the trust it has in force. This extends
+[#331](../../../issues/331), which records the same kind of digest for each seat.
 
 **Enrolling, rotating and removing a host.**
 
 - *Enrol:* run `fabrikito host init <id>` on the new host, add its entry to the team file, and copy the
   file to every host. Then run `fabrikito host reload` on the hub, which lets the new host connect,
   and on each other host, which lets it take that host's messages (or wait for each host's next `up`).
-  Running seats keep the roster they started with until they restart, as today
-  ([How it works](how-it-works.md#what-up-does), step 4).
-- *Rotate:* `fabrikito host rotate` makes a second key pair. The entry lists both keys while the file
-  goes round and each host reloads, then the new one alone, with the old one under `retired`.
-- *Remove, or revoke after a host is lost:* take the entry out, or its key, on the hub first. The hub
-  drops the host as soon as its relay sees the change, and since every message passes the hub, the
+  Until a host has reloaded, a message from the new host to one of its seats is not delivered there,
+  and the sender is told why. Running seats keep the roster they started with until they restart, as
+  today ([How it works](how-it-works.md#what-up-does), step 4).
+- *Rotate:* `fabrikito host rotate` makes a second key pair and prints its line. The entry lists both
+  keys while the file goes round and each host reloads. The host goes on using the old key until
+  `fabrikito host rotate --finish`, which first checks that the hub accepts the new one, then switches
+  to it and removes the old private key. Then the owner moves the old key to `retired`. A message
+  signed with the old key that still waits when the key leaves the trust in force is not delivered,
+  and its sender is told, so rotate when nothing waits: `status` shows what does.
+- *Remove, or revoke after a host is lost:* take the entry out, or its key, on the hub first. The hub's
+  relay drops the host as soon as it sees the change, and since every message passes the hub, the
   host is cut off from the team at that moment. Then copy the file to the other hosts, so that each
   also refuses that host's signature.
+- *A hub that is lost:* section 8.
 
 ## 4. The protocol between hosts: A2A 1.0
 
@@ -310,11 +381,11 @@ bindings [spec]. fabrikito uses the smallest part that carries what seats say to
 | Agent | A seat. The hub is the A2A server for every seat of the team, whichever host the seat runs on. The relay of the sending seat's host is the A2A client. |
 | Binding | JSON-RPC 2.0 over HTTPS, the only standard binding the Ruby standard library can serve (gRPC needs HTTP/2 and protobuf). No binding is mandatory in 1.0 [spec]. |
 | Endpoint | `https://<hub address>/seats/<role>`, one HTTP `POST` route for each seat. |
-| Agent Card | `GET https://<hub address>/seats/<role>/.well-known/agent-card.json`. Its fields come from the hub's own team file: the name `<team>/<role>`, the role's title, one skill ("takes a short text message for this seat"), `text/plain` in and out, the JSON-RPC interface at version `1.0`, the mutual TLS scheme as its one security requirement, and fabrikito's extension as required. |
-| `SendMessage` | How a message is handed to the hub. It has one text part, a `messageId` the sending relay makes, and the role `ROLE_USER`, which in A2A means "from the client", not "from a person". |
-| The answer | A `Message` at once, never a `Task`: "accepted", sent only after the hub has recorded the message and stored it for the receiver's host. The specification allows a direct `Message`, and calls agents that always answer so "message-only agents" [spec]. |
+| Agent Card | `GET https://<hub address>/seats/<role>/.well-known/agent-card.json`. Its fields come from the hub's own team file: the name `<team>/<role>`, the role's title, one skill ("takes a short text message for this seat"), `text/plain` and `application/json` in, `text/plain` out, the JSON-RPC interface at version `1.0`, the mutual TLS scheme as its one security requirement, and fabrikito's extension as required, with the hub's own endpoint among its parameters. |
+| `SendMessage` | How a message is handed to the hub. It has exactly one part, a `messageId` the sending relay makes, and the role `ROLE_USER`, which in A2A means "from the client", not "from a person". The part is text for a seat's message, and data for a notice (section 5). |
+| The answer | A `Message` at once, never a `Task`: "accepted", sent only after the hub has recorded the message and stored it for the receiver's host. The specification allows a direct `Message` [spec], and the A2A project's guide calls agents that always answer so "message-only agents" [guide]. |
 | A reply | A new `SendMessage` from the other seat's relay, for the first seat. A2A has no reply-to field. |
-| `contextId` | One conversation for each pair of seats: a fixed id made from the team's name and the two role ids. The specification lets an agent accept a client's id [spec]. |
+| `contextId` | One conversation for each pair of seats: `<team>/<a>+<b>`, with the two role ids in alphabetical order. The specification lets an agent accept a client's id [spec]. The hub refuses one that is not the id of the two roles named. |
 | Task operations, streaming, push notifications, extended card | Answered with the fixed errors the specification gives for an agent without them: `GetTask` and `CancelTask` with `TaskNotFoundError`, `ListTasks` with an empty list, streaming and subscribing and the extended card with `UnsupportedOperationError`, push configuration with `PushNotificationNotSupportedError` [spec]. |
 | Version | Every request carries `A2A-Version: 1.0`. A request with another version, or none (which means 0.3), gets `VersionNotSupportedError` [spec]. |
 
@@ -329,50 +400,81 @@ that expect them (section 12), without changing what the team's own relays send.
 layer, not within A2A semantics", and the protocol has no way to hold a message for a receiver that is
 away [spec]. So one extension, named by a URI of fabrikito's own (`urn:fabrikito:team-message:1`),
 carries what is missing. Each card declares it as required, and each request lists it in the
-`A2A-Extensions` header. It has two parts.
+`A2A-Extensions` header. It has two parts: signed data on each message, and two methods.
 
-*Data on each message*, in the message's `metadata` under that URI, where the specification puts
-extension data:
+### One signed form
+
+Everything a host acts on is a **signed object**, and they all have one form:
+
+```json
+{"signed": "<base64 of some bytes>", "sig": "<base64 of a signature over those bytes>"}
+```
+
+- The bytes are a small JSON text. The signer makes them once. Everyone after that checks the
+  signature over the bytes as they are, and only then reads them. Nothing is ever put into a
+  canonical form, which is where signatures over JSON usually go wrong.
+- The signature is ECDSA with SHA-256, by a host's key, over a fixed first line that says what kind of
+  object this is, then the bytes. So a signature on one kind can never pass for another kind.
+- A reader accepts an object only when the signature verifies with a key that its own trust in force
+  holds for the host named in it, and when every field has the form it should have: a role id, a host
+  id, a UUID, a UTC time, a hash of 64 hex digits, a number in its range.
+
+| Object | Signed by | Holds |
+|---|---|---|
+| **Message** | The sending host | The team, the kind (`message` or `notice`), the message's id (a UUID), the sending role and host, the receiving role, when it was sent and when it expires, the `contextId`, a count for this pair of seats, and either the SHA-256 of the text or the notice's code and fields. Also: whether its body is kept out of logs (section 8), the newest log checkpoint the host holds (its number and hash), and the host's team-file digest. |
+| **Outcome** | The receiving host, or the hub's relay for a message no host fetched | A message's id and sending host, what became of it (`stored`, `waiting`, `delivered`, `not-delivered`), a reason from a fixed list, and the time. |
+| **Report** | Each host | That host's news (section 7), the end of its log chain (section 8) and its usage figures (section 9). |
+| **Directory** | The hub's relay | Every host's latest report in short, the usage totals, and the time. |
+| **Checkpoint** | The hub's relay | Section 8. |
+
+On a `SendMessage`, the signed message object is the extension's data, in the message's `metadata`
+under the extension's URI, where the specification puts extension data [spec]:
 
 ```json
 {"jsonrpc": "2.0", "id": "1", "method": "SendMessage", "params": {"message": {
   "messageId": "6dbc13b5-bd57-4c2b-b503-24e381b6c8d6",
   "role": "ROLE_USER",
-  "contextId": "example/em+fs1",
-  "parts": [{"text": "Take issue 123. The brief is in its first comment."}],
+  "contextId": "example/fs1+qa",
+  "parts": [{"text": "PR 12 is ready for you at 4059845."}],
   "extensions": ["urn:fabrikito:team-message:1"],
-  "metadata": {"urn:fabrikito:team-message:1": {
-    "kind": "message", "team": "example", "from": "em", "fromHost": "mini", "to": "fs1",
-    "sentAt": "2026-12-10T09:14:03.120Z", "teamFile": "sha256:1b7e...", "fabrikito": "0.6.0",
-    "checkpoint": "sha256:c41d...", "key": "sha256:6f1c...", "sig": "MEUCIQ..."}}}}}
+  "metadata": {"urn:fabrikito:team-message:1": {"signed": "eyJ0ZWFtIjoi...", "sig": "MEUCIQ..."}}}}}
 ```
 
-- `kind` is `message`, the text of a seat, or `notice`, which holds no text at all: a code from a
-  fixed list and a few fields (section 5).
-- `sig` is the sending host's signature, made with the host key that `key` names, over fixed lines: a
-  fixed first line that says what is signed, then the team, the kind, the `messageId`, `from`,
-  `fromHost`, `to`, `sentAt`, the `contextId` and the SHA-256 of the text. The lines are fixed text,
-  so no JSON has to be put in a canonical form to check it. The hub passes the whole message on
-  unchanged, and the receiving relay checks the signature itself.
-- `checkpoint` is the newest log checkpoint the sending host has seen (section 8).
-- The answer is a `Message` with the role `ROLE_AGENT`, the same `contextId`, the text `accepted`, and
-  under the same URI the time the hub recorded the message.
-- Nothing in `metadata` is trusted because it is there: section 6 says what each field is checked
-  against. A new URI is made for a breaking change to the extension, as the specification requires
-  [spec].
+The `messageId`, the `contextId` and the part are there for A2A. A reader compares each with what the
+signed object says (the id, the context, the hash of the text) and refuses the message when one
+differs. The answer is a `Message` with the role `ROLE_AGENT`, the same `contextId` and the text
+`accepted`. A new URI is made for a breaking change to the extension, as the specification requires
+[spec], and the hub then answers the new and the previous one for one release, so that hosts can be
+upgraded one at a time.
 
-*Two methods of its own*, which the specification lets an extension add [spec]. A relay calls them on
-the hub at `https://<hub address>/hub`:
+### Two methods
+
+The A2A project's guide on extensions says an extension may add methods [guide]. A relay calls these
+two on the hub's own endpoint, `https://<hub address>/hub`, which each card names in the extension's
+parameters:
 
 | Method | A relay sends | The hub answers |
 |---|---|---|
-| `FabrikitoFetch` | Nothing but its place: the last thing it got. | What waits for that host: messages for its seats, what happened to the messages its seats sent, the directory (section 7) and the newest log checkpoint (section 8). With nothing waiting, the hub holds the request for up to 25 seconds, so a message that arrives is passed on at once. |
-| `FabrikitoReport` | The host's news: which fetched messages it has stored, which it delivered or could not deliver and why, the state of its seats, its new log records, its usage figures. Sent when there is news, and at least every `relay.heartbeat`. | How far the hub holds this host's log records. |
+| `FabrikitoFetch` | Its place: the last message and the last checkpoint it has. | What waits for that host: messages for its seats, outcomes of the messages its seats sent, the newest directory, and every checkpoint after the one it named. With nothing waiting, the hub holds the request for up to 25 seconds, so a message that arrives is passed on at once. |
+| `FabrikitoReport` | A signed report, the outcomes it has signed since the last one, and its new log records. Sent when there is news, and at least every `relay.heartbeat`. | How far the hub holds this host's log records. |
 
 So everything between two hosts is JSON-RPC on one listener, and every connection is opened by the
-host that is not the hub.
+host that is not the hub. A relay keeps one connection open for fetching and one for the rest, and
+sends several requests on each.
 
-**What is not used, and why.**
+### Refusals
+
+A request the hub refuses gets a JSON-RPC error. Two reasons have an error of A2A's own:
+`VersionNotSupportedError` and `ExtensionSupportRequiredError` [spec]. Bytes that are not JSON, and
+JSON that is not a request, get JSON-RPC's own errors for those. Every other refusal is one error of
+fabrikito's, in the range JSON-RPC leaves to a server, whose data names a reason from the fixed list
+of section 6 and says whether to try again:
+
+- **try again later**: `rate`, `full`, `storage`. The relay keeps the message and tries again until
+  the message expires.
+- **final**: every other reason. The relay drops the message, and `say` or a notice tells the seat.
+
+### What is not used, and why
 
 - *Signed Agent Cards.* Optional in 1.0, and two official SDKs produce different bytes for the same
   card, so a signature made by one does not verify with the other [spec]. Here a card is served only
@@ -380,7 +482,7 @@ host that is not the hub.
   own team file. No model reads a card: published attacks on A2A put instructions into a card's
   description, and a relay only compares fields.
 - *Bearer tokens, API keys, OAuth.* Each is a shared or issued secret to hand out and renew. A key
-  pair for each host, pinned in the team file, needs no issuer and no secret in the file.
+  pair for each host, with the public key in the team file, needs no issuer and no secret in the file.
 - *The 0.3 wire format.* One tool that speaks A2A by itself today, Gemini CLI, most likely speaks 0.3.
   Answering 0.3 as well is small (other method names and enum spellings), and belongs to the release
   that adds another harness (section 12).
@@ -397,82 +499,108 @@ seat on another host is reached with `say`, not `SendMessage`:
 ```
 
 `say` works out its sender as it does today (`TEAM_ROLE`, or the seat it runs inside) and refuses what
-it refuses today. The receiver runs on another host, so it types into no pane. It writes the message
-into the relay's outbox folder and waits up to ten seconds for the relay's result:
+it refuses today. The receiver runs on another host, so it types into no pane. It hands the message to
+the relay through the outbox folder and waits up to ten seconds for the relay's result:
 
 | `say` prints | Meaning | Line in this host's `messages.log` |
 |---|---|---|
 | `accepted for qa (on build2)` | The hub has recorded the message and holds it for `build2`. | `relayed` |
-| `queued for qa:` and why (the hub does not answer, or no relay runs on this host) | Nothing is lost. The message is in the outbox, and the relay sends it when it can. | `queued` |
-| `NOT-RELAYED:` and a reason | The message was not taken: the text is too large, a line of it starts with a `[from ...]` label, this seat sends too fast, or the hub refused it (section 6). | `NOT-RELAYED` |
+| `queued for qa:` and why (the hub does not answer, or is busy), and until when the relay keeps trying | The message is in the outbox, and the relay sends it when it can. If it cannot before the message expires, the seat is told (step 6). | `queued` |
+| `NOT-RELAYED:` and a reason | The message was not taken, and nothing is queued: no relay runs on this host, the text is too large or holds a character `say` would remove, this seat sends too fast, or the hub refused it for good (section 6). | `NOT-RELAYED` |
 
 `accepted` means what `sent` means for `SendMessage` today: the message is on its way, and the seat
-has not seen it yet.
+has not seen it yet. `say` exits with status 0 for the first two and with 1 for the third.
 
-**2. The relay on `build1` posts it to the hub** as an A2A `SendMessage` for `qa`, signed with
-`build1`'s key, over a connection on which each side has proved its pinned key (sections 4 and 6).
+**2. The relay on `build1` signs it and posts it to the hub.** It makes the signed message object of
+section 4. The message expires `relay.give_up_after` (default 1 hour) after it was sent, and that
+time is inside what the host signs. It posts the message as an A2A `SendMessage` for `qa`, over a
+connection on which each side has proved its pinned key (section 6).
 
-**3. The hub accepts it.** It makes the checks of section 6, writes the record to the central log,
-stores the message for `build2`, and only then answers `accepted`. Recording comes before storing, so
-no message is passed on without a record. A `messageId` the hub already has from that host gets the
-same answer again and is not stored twice, so a relay that lost the answer can send again safely. The
-specification leaves that to the agent [spec].
+**3. The hub accepts it.** The listener checks it and hands it to the hub's relay, which checks it
+again (section 6), writes the record to the central log, stores the message for `build2`, and only
+then answers `accepted`. Recording comes before storing, so no message is passed on without a record. A
+message the hub already has from that host gets the same answer again and is not stored twice, so a
+relay that lost the answer can send again safely. The specification leaves that to the agent [spec].
 
 **4. The relay on `build2` fetches it.** Its `FabrikitoFetch` returns at once with the message. The
-relay checks it again against its own team file (section 6), stores it in its inbox folder for `qa`,
-and reports that it has it. The hub then removes its copy of the text and keeps the record.
+relay makes the checks again against its own trust in force: above all, that the signature is
+`build1`'s and that `fs1` is placed on `build1` (section 6). It stores the message in its inbox folder
+for `qa` and signs an outcome, `stored`. When the hub's relay has that, it removes its copy of the text
+and keeps the record.
 
 **5. The relay on `build2` delivers it.** It hands the message to `say`'s own delivery on that host.
 The label names the sender and the host that vouches for it:
 
 ```
 [from fs1@build1] PR 12 is ready for you at 4059845.
+| Its gate comment is on the PR.
 ```
 
-So every check `say` makes before it types (the seat is up, runs `claude`, shows its input box, the box
-is empty, nobody is scrolling) holds for a message from another host too, and `say` writes its
-`delivered` or `NOT-DELIVERED` line to `build2`'s log as for any `say`. Messages for one seat are
-delivered in the order the hub accepted them, one at a time. `say` run by a seat or by a person cannot
-make a label with a host in it: a role id holds no `@`. Only the relay's delivery can.
+- **Every check `say` makes before it types holds for this message too:** the seat is up, runs
+  `claude`, shows its input box, the box is empty, nobody is scrolling.
+- **Only the first line can carry a label.** The relay starts every further line of the text with
+  `| `, and the prompt tells seats so. So no line of a message's own text can stand where a label
+  would, whatever characters it is written with. This does not rest on recognising a label: a check
+  that tries to list every spelling of one can be got round.
+- **The text is typed as it was signed.** The hub and both relays refuse a text that `say` would
+  change before typing it, such as one with a control character in it (section 6). So what the seat
+  sees is what the sending host signed.
+- **A label with a host in it is not made by accident.** A role id holds no `@`, so no `say` run by a
+  seat or by a person makes one. It is not proof against a process on that host that sets out to
+  write one: inside a host nothing changes (section 6).
+- The relay looks at the seat's box before it calls `say`, and tries only when the box is ready. So a
+  seat that cannot take a message does not fill the log with refusals, and the rule that stops the same
+  text being sent again and again ([#212](../../../issues/212)) does not count the relay's tries. It
+  tries again after 5 seconds, then at growing intervals up to a minute, and signs `waiting` with the
+  reason.
+- `say` writes one line to `build2`'s log for the message: `delivered`, or `NOT-DELIVERED` when it is
+  given up. Messages for one seat are delivered in the order the hub accepted them, one at a time.
+- Just before it types, the relay checks once more that the sender's host is still in its trust in
+  force, and that the message has not expired.
+- When `say` has delivered, the relay signs `delivered`. When the message expires first, it signs
+  `not-delivered` with the last reason, removes its copy of the text, and never types it. The hub's
+  relay does the same for a message that no host fetched in time, with "its host has not fetched it".
 
-- When `say` delivers, the relay reports `delivered`, and the hub records it.
-- When `say` refuses (the seat is down, at a dialog, or its box holds text), the relay tries again:
-  after 5 seconds, then at growing intervals up to a minute, and reports why it waits.
-- The hub keeps the clock. A message not delivered `relay.give_up_after` (default 1 hour) after the
-  hub accepted it is recorded as `NOT-DELIVERED`, with the last reason, or with "its host has not
-  fetched it". The hub tells `build2` to drop it, and `build2` never delivers a message past that
-  time, by its own clock either. The relay removes its copy of the text. The sender's host still has
-  the text, in its own log.
-
-**6. The sender learns what happened**, from its own relay. The relay on `build1` gets the outcome of
-each message with its next fetch and records it. It tells the seat only when something is wrong:
+**6. The sender learns what happened**, from its own relay. Outcomes travel back through the hub
+unchanged, and the relay on `build1` accepts one only when it is signed by the host its own team file
+places `qa` on (or by the hub's relay, for `not-delivered` alone). So the hub cannot tell a sender that
+a message arrived when it did not. The relay tells the seat only when something is wrong:
 
 - no `delivered` after `relay.notice_after` (default 5 minutes): one notice,
   `[from fabrikito] your message to qa (6dbc13b5) is not delivered yet: qa is at a dialog. It is
   tried until 10:14.`;
-- `NOT-DELIVERED`, or no word from the hub by the give-up time: one notice that says so.
+- `not-delivered`, or no `delivered` by the time the message expires: one notice that says so. A
+  message the hub never accepted is then taken out of the outbox too;
+- a `delivered` that comes after such a notice: one more, which says the message arrived after all.
 
 The notice is typed by `build1`'s own `say`, and `build1`'s relay writes its words from a fixed
 template: the first eight characters of the message's id, the receiver, a reason from a fixed list and
-a time. It never repeats the message's text, and it asks for nothing: what a `[from fabrikito]` notice
-may ask is already bounded in the memory design
-([what a seat is told](design-resources.md#5-what-a-seat-is-told)). No notice is ever sent about a
-notice.
+a time, in that host's local time. It never repeats the message's text, and it asks for nothing: what
+a `[from fabrikito]` notice may ask is already bounded in the memory design
+([what a seat is told](design-resources.md#5-what-a-seat-is-told)). A notice that cannot be typed yet
+waits like any message and shows in `status`. No notice is ever sent about a notice.
 
 **7. The seat replies** with `say fs1 "..."`, which takes the same path the other way. It cannot reply
 "to the address the message came from": that is a property of a native message, and the prompt says so.
 
+**A message that may arrive twice.** When the relay cannot know whether a text went in (it stopped
+while `say` was typing, or `say` pasted the text and could not press Enter), it marks the message. Its
+next try is preceded by a notice of its own, `[from fabrikito] the next message, from fs1@build1
+(6dbc13b5), may be a repeat.` The mark is never part of the message, where a sender could write it too.
+So a message is delivered at least once, and a possible second time is announced.
+
 **Notices between hosts carry no text.** A line labelled `[from fabrikito]` is one a seat takes as
 coming from the launcher, so a host must not be able to put its own words under that label on another
-host. What crosses is `kind: notice` with a code from a fixed list and the fields that code allows
-(a role id, a number, a time, a short name that is escaped), and the receiving relay writes the line
-from its own template. The first codes are the usage warning of section 9 and the memory watcher's
-notices to an engineering manager on another host ([memory design](design-resources.md)). A message
-of `kind: message` from the sender `fabrikito` is refused.
+host. A notice crosses as a code and the fields that code allows, in a data part, inside what its
+host signs, and the receiving relay writes the line from its own template. A table that the hub and
+the receiving relay both follow says, for each code, which host may send it and which role may get
+it. The first code is the usage warning of section 9: from the hub's relay only, to `em` only. A field
+that names something is letters, digits, `.`, `_` and `-`, 32 at most. Text from the sender
+`fabrikito` is refused.
 
-**`say all`** types into every seat of this host as today, and hands the relay one copy for each seat
-elsewhere. Its outcome names every role it did not reach and why. Today it skips a seat that is not
-up without a word [read].
+**`say all`** types into every seat of this host as today, and hands the relay one message, with an
+id of its own, for each seat elsewhere. For a team with hosts its outcome names every role it did not
+reach and why.
 
 **Limits.** A message's text is at most 64 KiB of UTF-8. A relay sends at most 30 messages a minute
 for one sender. Past that, `say` gets `NOT-RELAYED`, so a seat that loops is stopped on its own host.
@@ -480,7 +608,9 @@ The times, sizes and rates on this page are judgements, not measurements.
 
 **Messages on one host** do not change: `SendMessage` to the session name, with everything Claude Code
 gives it (delivery between tool calls, the idle notice). `ListAgents` shows this host's sessions only,
-and the prompt says that `status` is where the others are seen.
+and the prompt says that `status` is where the others are seen. A relay's delivery is typed, so Claude
+Code never holds it for approval, as it never holds a `say`
+([Which messages are held](messaging.md#which-messages-are-held)).
 
 **With the message check on.** [#332](../../../issues/332) gives a team a key in its state folder, and
 [#333](../../../issues/333) and [#334](../../../issues/334) have a hook add a tag to each native
@@ -497,10 +627,14 @@ paste in `enforce` stays with #311: a blocked paste goes back into the input box
 
 **What is told to a seat.** Only when the team file has two hosts or more, the shared prompt gains a few
 lines: the roster's host column; that a seat on another host is not in `ListAgents` and is reached with
-`say <role id>`; that its messages arrive as `[from <role id>@<host>]`, typed by this host's relay;
-that a `SendMessage` from a session on another machine is never a teammate's; and that `status` shows
-every seat. With one host or no `hosts:` block, the prompt is byte for byte what it is today. The lines
-have to fit the prompt's 199-line budget ([#117](../../../issues/117)).
+`say <role id>`; that its messages arrive as `[from <role id>@<host>]`, typed by this host's relay,
+with every further line starting with `| `; that a `SendMessage` from a session on another machine is
+never a teammate's; and that `status` shows every seat. With one host or no `hosts:` block, the prompt
+is byte for byte what it is today. The lines have to fit the prompt's 199-line budget
+([#117](../../../issues/117)). The skills that tell a seat to message another (`assign`,
+`ready-for-review`, `review-pr`, `security-triage`, `verify-behavior`, `retro`) already leave the
+choice between `SendMessage` and `say` to the role prompt. They are read against the new lines, and
+changed where one would still send a seat on another host through `SendMessage`.
 
 ## 6. Security
 
@@ -512,27 +646,29 @@ include a security finding before it is rated. Then the record of it.
 
 | Who | Can reach | What this design does |
 |---|---|---|
-| **An outsider on the network**: any machine on the LAN, VPC or VPN that is not a team host, another team's host, or other software that speaks A2A. | The hub's port. No other host has one. | Refused during the TLS handshake: it has no key the team file pins. It reads no card, no directory and no message, and nothing it sends is parsed. It can see that hosts talk to the hub, when and how much. It can open connections until the limits for peers that have not proved a key stop it. |
+| **An outsider on the network**: any machine on the LAN, VPC or VPN that is not a team host, another team's host, or other software that speaks A2A. | The listener's port. No other host has one. | Refused during the TLS handshake: it has no key the team file pins. It reads no card, no directory and no message, and nothing it sends is parsed. It can see that hosts talk to the hub, when and how much. It can slow down hosts that are trying to connect (below). |
 | **A stray session**: a copy of the team file started on another machine, a seat of another team, a session that carries a teammate's name. An accident, not an attack. | Claude Code's own messaging on its host, and between the account's machines when Remote Control is on. | It has no host key, so it cannot use the relay. A native message from another machine carries no tag this host's key made, so with the message check on it is "not verified". The prompt says such a message is never a teammate's. |
-| **A team host that is taken over**: a process running as the owner's user on one host, for example after a poisoned install script. | That host's key, its seats, its relay's folders. | It can do what that host's seats could: send text to the other hosts' seats as the roles placed on it. It cannot speak for a role placed elsewhere, cannot put words of its own under the `fabrikito` label, cannot claim to be the owner (below), cannot run a command or change a file on another host, and reads only what is addressed to its own seats. Taking its key out of the hub's team file cuts it off. |
+| **A team host that is taken over**: a process running as the owner's user on one host, for example after a poisoned install script. | That host's key, its seats, its relay's folders. | It can do what that host's seats could: send text to the other hosts' seats as the roles placed on it. It cannot speak for a role placed elsewhere, cannot put words of its own under the `fabrikito` label, cannot speak as the owner, cannot run a command or change a file on another host, and reads only what is addressed to its own seats. Taking its key out of the hub's team file cuts it off. |
 | **A seat that was talked round**: it read hostile text and now sends hostile messages. | Its teammates, with its real identity. | Nothing in a transport stops this. The hard rules do: a message never counts as the owner's approval, whoever sent it. |
-| **The hub, taken over.** | Every message that crosses, the directory, the central log, the usage totals. | It reads every message between hosts. It can hold a message back, pass it on late or twice, and show a false directory. It cannot forge a message: a receiving relay checks the sending host's signature and place against its own team file. A message it replays is not delivered twice (below). It can rewrite its copy of the log, which the checkpoints the other hosts keep and check will show (section 8). |
+| **The listener, taken over**: a flaw in the TLS library or the parser. | The listener's OS user: its TLS key, the spool folder, every message as it passes. | It reads every message between hosts and can hold any of them back. It cannot write or change a message, an outcome, the directory or a checkpoint, since each is signed by a key it does not have and checked by the reader. It cannot reach the owner's files, login, seats or log. |
+| **The hub's relay, taken over**: the owner's user on the hub. | All of the above, the queue, the central log, the usage totals, and the hub's own seats. | It can do what any host that is taken over can do, as the hub's own roles, and the manager's is likely one of them. It can hold a message back, and show a false directory. It still cannot write a message for a role on another host, or tell a sender that a message arrived when it did not. If it rewrites the log, the checkpoints the other hosts keep will show it (section 8). |
 
 Not in scope: the owner, the model provider, someone with root on a host, and someone with the
 machine in their hands.
 
 ### The connection
 
-Every connection is TLS 1.3 with a certificate on both sides. TLS 1.3 leaves no cipher list to get
-wrong, and it sends the client's certificate, which is the host's identity, encrypted. A relay whose
-TLS library lacks it does not start.
+Every connection is TLS 1.3 with a certificate on both sides: a relay shows its host's key, and the
+listener shows its own. TLS 1.3 leaves no cipher list to get wrong, and it sends the client's
+certificate, which is the host's identity, encrypted. A relay or a listener whose TLS library lacks it
+does not start.
 
-- Each side accepts the other only when the SHA-256 of the public key of the certificate that the
-  peer proved it holds, the first one of its chain, is a key its own team file has in force. A pinned
-  certificate further up a peer's chain counts for nothing. The key is checked during the handshake and
-  once more on the finished connection, before any request is read.
-- The certificates are self-signed and carry no name that matters: the key is the identity, so there
-  is no certificate authority to run and no host name to verify.
+- Each side accepts the other only when the public key of the certificate that the peer proved it
+  holds, the first one of its chain, is a key its own trust in force holds. A known certificate
+  further up a peer's chain counts for nothing. The key is checked during the handshake and once more
+  on the finished connection, before any request is read.
+- The certificates are self-signed and carry no name or date that matters: the key is the identity, so
+  there is no certificate authority to run and no host name to verify.
 - Sessions are not resumed and no session tickets are given, so a key that was taken out cannot come
   back on an old session.
 
@@ -543,78 +679,68 @@ chain; a client refused a server with another key; a peer that connected and sen
 keep a second client from being served; and the listener parsed exactly the two requests of the two
 pinned clients.
 
-### What the hub checks, and what the receiving relay checks again
+### The checks on a message
 
-For every `SendMessage`, the hub makes these checks in this order. The first that fails ends the
-request with an A2A error and a reason from a fixed list, and is recorded (the time, the peer host,
-the reason, never the text):
+A message is checked three times: by the listener, by the hub's relay when it takes the message from
+the spool, and by the receiving relay when it fetches it. Each makes all the checks it can, against
+the trust it has in force, and trusts none of the others. The first check that fails ends the request
+with the refusal of section 4 and a reason from one fixed list, and is recorded (the time, the peer
+host, the reason, never the text).
 
-1. The pinned key names the peer host, from my team file.
-2. The request is A2A 1.0, carries the extension, is valid JSON and UTF-8, and is within the size
-   limits: 64 KiB for the text, 512 KiB for the whole request, which leaves room for a text that
-   grows when it is written as JSON.
-3. `team` is my team's name. `messageId` is a UUID.
-4. `fromHost` is the peer host, and `sig` verifies with a key my team file has in force for it.
-5. `kind` is `message` and `from` is a role that my team file places on the peer host. Or `kind` is
-   `notice`, `from` is `fabrikito`, and the code and its fields are of the fixed list. Or the message
-   is the owner's, under the three conditions below. Nothing else: never `launcher`, never
-   `live-test`, never an id that is not in my file.
-6. `to` is the role in the URL, and my team file places it on a host.
-7. No line of the text starts with a `[from ...]` label, so a message cannot carry a second label
-   below its own. The lines are compared on a normalised copy, as the check that keeps a label out of
-   a kickoff and a project prompt does [read], so another spelling of the bracket or an invisible
-   character does not get past it.
-8. The peer is within its rate (60 messages a minute for a host), and the queues are within their
-   limits: at most 200 messages and 4 MiB waiting for one seat, and 1000 messages and 16 MiB for one
-   host. A full queue refuses. It never drops what it holds.
-9. A `messageId` the hub already has from that host is answered as before and not stored again.
+| # | The check | Reason | Made by |
+|---|---|---|---|
+| 1 | The key the peer proved names a host of the team. | (the handshake fails) | the listener |
+| 2 | The request is A2A 1.0 and carries the extension. It is valid JSON and UTF-8, within the size limits: 64 KiB for the text, 512 KiB for the whole request, which leaves room for a text that grows when it is written as JSON. It has exactly one part. | `version`, `extension`, `malformed`, `too-large` | all three |
+| 3 | The signed object's signature verifies with a key in force for the host it names as the sender's, and every field in it has its form (section 4). At the hub, that host is the peer. | `signature`, `malformed` | all three |
+| 4 | The id, the `contextId` and the hash of the text are what the signed object says, and the `contextId` is the one for these two roles. | `malformed` | all three |
+| 5 | The team is mine. The message has not expired, and does not expire later than 24 hours and 5 minutes from now. | `team`, `expired`, `time` | all three |
+| 6 | A message the reader already has from that host, by its id, is answered or skipped as before, and is not stored or typed again. | (no refusal) | the hub's relay, the receiving relay |
+| 7 | For a seat's message: the sender is a role that my trust in force places on the sending host. For a notice: the code is of the table, the sending host may send it, the receiver may get it, and each field has its form. Never `owner`, `launcher`, `live-test`, or an id that is not in my file. | `sender` | all three |
+| 8 | The receiver is the role in the URL and a role of the team. At the receiving relay: it is a seat of this host. | `receiver` | all three |
+| 9 | The text is one that `say` would type unchanged: it holds no character that `say` removes. And no line of it starts with a `[from ...]` label. | `text` | all three, and `say` on the sending host |
+| 10 | The sending host is within its rate (120 messages a minute), and the queues are within their limits: at most 200 messages and 4 MiB waiting for one seat, and 1000 messages and 16 MiB for one host. A full queue refuses. It never drops what it holds. | `rate`, `full`, `storage` | the hub's relay, and the receiving relay for its own inbox |
 
-The reasons are one fixed list: `version`, `extension`, `malformed`, `too-large`, `team`,
-`peer-host`, `signature`, `sender`, `receiver`, `label`, `rate`, `full`, and `storage` for a hub that
-cannot write.
+Check 6 comes before check 10 on purpose: a relay that sends an accepted message again, because the
+answer was lost, gets the first answer back even when the queue has filled since.
 
-The receiving relay trusts the hub to carry a message, not to say who sent it. When it fetches a
-message, it makes checks 2 to 7 itself, against its own team file: the signature with the sending
-host's key, the sender's place on that host, and that `to` is a seat of its own. It keeps the ids it
-has delivered for 30 days and delivers none of them twice, and it refuses a message whose `sentAt` is
-older than that. A message that fails is not delivered, and the relay reports the reason, so the
-sender is told.
+Check 9's second half is a guard against accidents. What keeps a message's own text from standing
+where a label would is the `| ` that the relay puts before every further line (section 5), and that
+needs no list of spellings.
 
-`FabrikitoFetch` and `FabrikitoReport` are checked the same way: a pinned peer, and a host fetches and
-reports only for itself. What a host reports about its seats is that host's own claim.
+A receiving relay also keeps the ids it has stored until a day after each message expired, and
+notices when the count for a pair of seats skips a number or goes backwards. It still delivers, and
+says so in `status` and in the log: a missing number means a message was lost or held back on the way.
 
-**Strings from the network never become file names.** A file or folder the hub or a relay makes for a
-message is named from the peer's host id (which came from the pinned key), a role id from its own team
-file, and an id of its own making. A `messageId`, a `contextId`, a host named inside a record and the
-role in a URL are compared, never used as a path.
+`FabrikitoFetch` and `FabrikitoReport` are checked the same way: a pinned peer, a host that fetches and
+reports only for itself, and a report that is signed by that host. What a host reports about its seats
+is that host's own claim.
+
+**Strings from the network never become file names.** A file or folder that the listener or a relay
+makes for a message is named from the peer's host id (which came from the proved key), a role id from
+its own team file, and an id of its own making. A message's id, a `contextId`, a host named inside a
+record and the role in a URL are compared, never used as a path.
+
+**Message text is never in a command line.** A process's arguments can be read by every user of the
+host. The relay, the listener and the delivery pass a text on standard input or in a file that only
+its owner can read.
 
 ### What crosses, and what does not
 
-The hub accepts text for a seat, and each host's own reports, log records and usage figures. It has no
-route that starts or stops a seat, runs a command, reads or writes a file, or changes a setting. So the
-most a host can do to another is what a teammate's message can do, and the prompt's hard rules bound
-that as they do today.
+The hub accepts text for a seat, the few notices of the table, and each host's own reports, log
+records and usage figures. It has no route that starts or stops a seat, runs a command, reads or
+writes a file, or changes a setting. So the most a host can do to another is what a teammate's message
+can do, and the prompt's hard rules bound that as they do today.
 
-**The owner's voice.** A seat takes unlabelled input in its pane as the owner, and a `[from owner]`
-label as the owner's `say`. Neither may arrive from another host by default: a relay types only
-labelled text, and the hub and every relay refuse `owner` as a sender.
+**The owner's voice does not cross.** A seat takes unlabelled input in its pane as the owner, and a
+`[from owner]` label as the owner's `say`. Neither can come from another host: a relay types only
+text with a host in its label, and the listener and every relay refuse `owner` as a sender.
 
-The team file may mark one host as the console. A message as the owner crosses to another host only
-when all three hold:
-
-1. it comes from the console host;
-2. it was sent with `say --as-owner`, a flag that means nothing else;
-3. that `say` ran at a terminal, with its input and its output on one, and under no tmux server.
-
-A plain `say` on the console host does not cross as the owner. `say` labels a message `[from owner]`
-whenever it finds no seat among its ancestors, and [Messaging](messaging.md#say) lists the ways a
-seat's command can end up there: a background job that outlives its command, a command started in a
-new tmux session. The second and third conditions keep those accidents on their own host. Each
-crossing is a record of a kind of its own in the central log. The console changes nothing about what
-an owner's message may authorise: a merge or an approval still happens only where the owner acts on
-GitHub or types into a pane.
-
-A team that sets no console reaches a seat on another host by attaching to it there, over SSH.
+To speak to a seat on another host, the owner runs `say` on that host, for example
+`ssh build1 ./fabrikito say fs1 "..."`. That is the owner's voice exactly as it works today, with
+today's rules and today's limits, and it needs nothing new. A first draft of this design let one
+"console" host send as the owner through the hub. It was dropped: the hub and the receiver could have
+checked only which host sent it, so one seat on that host, talked round, would have spoken as the owner
+on every host.
 
 ### What this does not protect
 
@@ -624,9 +750,9 @@ A team that sets no console reaches a seat on another host by attaching to it th
   path rule. So the design proves which **host** a message came from, and no more: the label
   `[from fs1@build1]` means "something on `build1` said it was `fs1`". [#29](../../../issues/29)
   makes the boundary real inside a host, and with it a key for each seat becomes worth having.
-- **The hub is the host that matters most.** Whoever controls it reads every message between hosts
-  and can stop them. It is also where the engineering manager's seat belongs, and whoever controls
-  that seat's host speaks as the manager to every seat. Put the hub on the host you trust most.
+- **The hub is the host that matters most.** Whoever controls its owner's user can stop every message
+  between hosts, speaks as the roles placed there, and reads the log. Put the hub on the host you
+  trust most. The listener's own user is what keeps a flaw in the network code from being that.
 - **A copied key.** A host's private key in another machine's hands is that host, until the key is
   taken out of the team file. A backup of the home folder holds a copy.
 - **The team file is the root of trust, and it is copied by hand.** Whoever can edit a host's copy can
@@ -634,40 +760,47 @@ A team that sets no console reaches a seat on another host by attaching to it th
   difference, after the fact.
 - **A message is text for a model.** A teammate's message can be wrong or hostile and still be
   authentic.
+- **Connecting can be slowed from outside.** A machine on the network that opens connections and
+  never finishes a handshake uses up the listener's room for new peers. Hosts that are connected stay
+  connected, since a relay keeps its connections open. Letting only the team's hosts reach the hub's
+  port is the network's job, with a firewall rule or the VPN's own access rules, and the docs say so.
 - **Flooding by a team host** is slowed by the rates and stopped by the queue limits, and shown in
   `status`. It is not prevented.
-- **The central log's bodies are readable on the hub** by its user. They are not encrypted at rest.
-  A body that is kept out of the log still passes through the hub's disk on its way (section 8).
+- **Messages are readable on the hub.** The listener's user sees each message as it passes, and the
+  hub's user can read the queue and the log. Nothing is encrypted beyond the connection. A body that
+  is kept out of the log still passes through the hub (section 8).
 
 ### Keeping seats off Claude Code's messaging between machines
 
-Seats are not started with Remote Control, so sessions on other machines do not list them. As a second
-guard, the generated settings of a team with two hosts or more set `isolatePeerMachines`, which makes
-Claude Code ask before a message leaves the machine, in every permission mode [docs]. A seat that tries
-stops at a prompt, which is the wanted result for something that must not happen. How that setting
-behaves in a seat without Remote Control was not checked.
+Claude Code's own messaging between machines needs Remote Control on at both ends [docs]. The
+generated settings of a team with two hosts or more turn off connecting to it at startup
+(`remoteControlAtStartup`), so that a setting of the owner's own does not put seats on it. As a second
+guard they set `isolatePeerMachines`, which makes Claude Code ask before a message leaves the machine,
+in every permission mode [docs]. A seat that tries stops at a prompt, which is the wanted result for
+something that must not happen. Neither setting was run in a seat.
 
 ### The listener
 
-The hub's listener is new code that listens on a network, and it runs as the owner's user. What keeps
-that small:
+The listener is new code that takes connections from a network. What keeps that small:
 
+- **It is not the owner.** It runs under a user of its own, with one key and one folder (section 2).
 - **The handshake comes first, and off the accepting thread.** The listener accepts the TCP connection
   and hands it to a thread of its own, which does the TLS handshake under a deadline of a few seconds.
   A peer that stalls holds one thread until its deadline, and nothing else.
-- **Peers that have not proved a key have their own small allowance:** at most 8 at once and 2 from
-  one address, apart from the 16 connections that pinned hosts may hold. So a machine on the network
-  cannot lock the team's hosts out by opening connections. What such peers are refused for is recorded
-  as one line for each address and minute, not one for each attempt.
-- **The parser is strict.** One request for each connection. `Content-Length` is required. A request
-  with `Transfer-Encoding`, a header given twice or a folded header is refused. The request line and
-  headers are at most 8 KiB. The target is compared, as sent, with the fixed routes: a seat's card and
-  its endpoint, for a role of the team, and the hub's endpoint. Nothing is decoded or normalised first,
-  and anything else is `404`. Every read has a time limit.
+- **Peers that have not proved a key have their own small allowance:** at most 16 at once and 2 from
+  one address. A host that has proved its key may hold 3 connections, and keeps them open for many
+  requests, so a connected host does not need that allowance again. What unproved peers are refused
+  for is recorded as one line for each address and minute, not one for each attempt.
+- **The parser is strict.** `Content-Length` is required. A request with `Transfer-Encoding`, a header
+  given twice or a folded header is refused. The request line and headers are at most 8 KiB. The
+  target is compared, as sent, with the fixed routes: a seat's card and its endpoint, for a role of
+  the team, and the hub's endpoint. Nothing is decoded or normalised first, and anything else is `404`.
+  Every read has a time limit, and so has the request as a whole.
 - **Text from the network is data.** It is parsed as JSON by the plain parser, never as YAML, never as
-  code, never by a parser that can build objects. It reaches `say` as one argument, never through a
-  shell string, and `say` then strips control characters as it does for any message.
-- **A relay dials only the hub's address from its own team file** and follows no redirect.
+  code, never by a parser that can build objects.
+- **A relay holds the hub to the same limits.** An answer must give its length, is refused past a
+  size limit, and has a deadline as a whole. A relay dials only the hub's address from its own trust
+  in force and follows no redirect.
 - **What is shown is escaped.** Whatever came from another host and is printed by `status`, `log` or a
   notice (a `Status:` line, a reason, a name) goes through the escaping that `run-exclusive` already
   uses when it prints a lock holder's record, which it did not write [read]. What is written to a log
@@ -684,22 +817,26 @@ A2A defines no registry, and names direct configuration as one of its three ways
 [spec]. It has no operation and no published extension for presence, usage or audit records either
 [spec], which is why the hub's bookkeeping is the two methods of section 4.
 
-**What a host reports.** With `FabrikitoReport`, at least every `relay.heartbeat` (default 15
-seconds): its id, its time in UTC, the versions of fabrikito, Claude Code and the relay's Ruby and TLS
-library, its platform, its team-file digest and whether it holds additions that are not in force
-(section 3), whether Claude Code on that host says it is signed in, and for each seat the team file
-places on it:
+**What a host reports.** A signed report, at least every `relay.heartbeat` (default 15 seconds): its
+id, its time in UTC, the versions of fabrikito, Claude Code and the relay's Ruby and TLS library, its
+platform, its two team-file digests and whether its file holds additions that are not in force
+(section 3), and for each seat the team file places on it:
 
 - whether it is up, and whether its `claude` executable was replaced under it, as `status` works them
   out on that host today;
-- `working` or `idle` with its age, once [#315](../../../issues/315) records it;
+- whether it is at its input box, as `up` already works out for its `ATTENTION` lines, so that a seat
+  that waits for a person on a host with nobody at it is seen from the hub;
 - the first line of its progress note (the `Status:` line), cut to 200 characters;
 - how many messages from other hosts wait for it, since when, and why;
 - any seat running there that the team file now places on another host.
 
-The hub keeps the latest report of each host. A host it has not heard from for three intervals is
-`unreachable`, with the time of its last report. Every `FabrikitoFetch` answer carries the directory,
-and each relay keeps that copy in `<state>/relay/`, with the time it got it.
+Every ten minutes the relay also asks Claude Code on its host whether it is signed in
+(`claude auth status`, which says so with its exit status [docs]), and reports the answer.
+
+The hub's relay keeps the latest report of each host, and signs the directory it makes of them. A host
+it has not heard from for three intervals is `unreachable`, with the time of its last report. Every
+`FabrikitoFetch` answer carries the newest directory, and each relay checks its signature and keeps
+that copy in `<state>/relay/`, with the time it got it.
 
 **`status` shows every seat.** It reads that file and makes no network call. Seats of this host are
 shown as today. A seat of another host shows its host, its state and the age of the reading, and `?`
@@ -710,143 +847,198 @@ ROLE  SEAT                  HOST    SESSION      STATE           WORKDIR        
 em    Engineering Manager   mini    example-em   up              /path/to/checkout  /path/to/claude
 fs1   Software Engineer     build1  example-fs1  up, 12 s ago    (on build1)        (on build1)
 qa    QA Engineer           build2  example-qa   down, 9 s ago   (on build2)        -
-relay: up. hub: this host. build1: heard 12 s ago. build2: heard 9 s ago.
+relay: up. hub: this host, listener up. build1: heard 12 s ago. build2: heard 9 s ago.
+log: checkpoint 412 (c41d7e02), 40 s ago.
 NOTICE fs1: 2 messages from other hosts wait since 09:14 (its input box holds text).
 NOTICE build1: its team file differs from the hub's. Compare the hosts: block and each role's host.
 ```
 
-`status` also names: a relay that is not running, or that was started again after it stopped; a hub
-that does not answer, and since when; a team file with additions that are not in force; a host whose
-clock differs from the hub's by more than 30 seconds; hosts that run different versions of fabrikito
-or Claude Code; a host where Claude Code is not signed in; a seat that runs on a host the team file no
-longer places it on; and a log chain or checkpoint that does not match (section 8). What another host
-said about itself is that host's claim, and is shown as such.
+`status` also names, each in words of its own, so that the usual troubles of a first day can be told
+apart:
 
-With [#316](../../../issues/316), the list of seats without work covers every host, from the reports'
-`Status:` lines. The `fabrikito:team-status` skill reads it there instead of from `ListAgents` and the
-other seats' note files, which it cannot reach on another host, and treats a `Status:` line from
-another host as that seat's own claim.
+- a relay that is not running, or that was started again after it stopped, or that runs an older
+  version than the checkout;
+- on the hub, a listener that is not running, and why (no user for it, no key, a port in use);
+- a hub that does not answer; a hub that refused this host's key (the host is not in force there yet:
+  run `host reload` on the hub); a hub whose key this host does not accept (reload here);
+- a team file with additions that are not in force, and one that does not validate;
+- a host whose clock differs from the hub's by more than 30 seconds;
+- hosts that run different versions of fabrikito or Claude Code;
+- a host where Claude Code is not signed in;
+- a seat that is not at its input box, and a seat that runs on a host the team file no longer places
+  it on;
+- a count between two seats that skipped a number (section 6), and a log chain or checkpoint that does
+  not match (section 8).
+
+What another host said about itself is that host's claim, and is shown as such. Times are shown in the
+local time of the host that prints them.
 
 `status --hosts` prints the directory itself: each host's id, the short form of its key, whether it is
-the hub or the console, when it was last heard, its versions and its seats.
+the hub, when it was last heard, its versions and its seats.
 
 **Moving a seat** to another host: push its branch (the `fabrikito:handoff` skill commits work in
 progress), stop it with `down <role>` where it runs, change `roles.<id>.host`, copy the file to every
-host, reload, and run `up <role>` on the new host. `up` refuses to start a seat that the directory
-shows running on another host. A wrong directory must not be able to block a start for good, so
-`up --here <role>` starts it all the same, and that is recorded in the log.
+host, reload, and run `up <role>` on the new host. Messages that still waited for the seat on its old
+host are not delivered there, and their senders are told. Seats that were running keep the roster they
+started with, old host included, until they restart, as for any change of the team file today.
+
+`up` refuses to start a seat that the directory shows running on another host. A wrong directory must
+not be able to block a start for good, so `up --here <role>` starts it all the same, and that is
+recorded in the log.
+
+**With the turn state.** Once [#315](../../../issues/315) records `working` and `idle` and
+[#316](../../../issues/316) lists the seats without work, a host's report carries both, the list
+covers every host, and the `fabrikito:team-status` skill reads it from `status` for seats of other
+hosts. That is an issue of its own, which waits for those two.
 
 ## 8. The central message log
 
 **What is in it.**
 
-- **Every message between hosts, recorded by the hub** when it accepts it and before it stores it for
-  the receiver: the time, the two roles and their hosts, the message's id, the text, and the sending
-  host's signature. Then each thing that happens to it: fetched by the receiver's host, delivered, or
-  not delivered and why. So for a message between hosts the log shows what today's log cannot show for
-  any message: that it arrived, and when it was put in front of the seat.
+- **Every message between hosts, recorded by the hub's relay** when it accepts it and before it stores
+  it for the receiver: the time, the two roles and their hosts, the message's id, the text, and the
+  signed object the sending host made. Then each signed outcome as it passes: stored by the receiver's
+  host, waiting and why, delivered, or not delivered and why. So for a message between hosts the log
+  shows what today's log cannot show for any message: that it arrived, and when it was put in front of
+  the seat, each in the words of the host that knows.
 - **Everything each host's `messages.log` holds today,** from every host: every line that `say`,
   `flush` and the `SendMessage` hook write there, as written. This is what covers messages between
   seats of one host, which never pass the hub.
-- **What each relay did:** a team-file change it took, a refusal, a restart, a message it would not
-  deliver.
+- **What each relay did:** a change of trust it took, a refusal, a restart, a message it would not
+  deliver, a start forced with `up --here`.
 
-**How a host's records get there.** `messages.log` stays what it is on each host: the same five
-fields, the same writers. The relay reads it as it grows and sends each new line to the hub, with its
-own events, in its next report:
+**Each host keeps a chain of records.** `messages.log` stays what it is on each host: the same five
+fields, the same writers. The relay reads it as it grows, and makes one record of each new line and of
+each of its own events:
 
 ```json
 {"host": "build1", "seq": 4182, "time": "2026-12-10T09:14:04.031Z", "kind": "line",
- "data": "2026-12-10T10:14:03\tfs1\tfs2\tsent\tCan you look at the failing case? ...",
+ "data": "2026-12-10T09:14:03\tfs1\tfs2\tsent\tCan you look at the failing case? ...",
  "prev": "sha256:5d0c..."}
 ```
 
 - `seq` counts a host's records from 1 with no gap. `prev` is the SHA-256 of the bytes of that host's
-  previous record, exactly as the host sent them.
-- Each report ends with the host's signature over the `seq` and hash of its last record. So a host's
-  records can be checked against that host's key, and the hub cannot make up a record for another
-  host.
+  previous record.
 - `time` is the relay's clock in UTC when it read the line. The line keeps its own local time inside
   it, as written.
-- The hub stores each host's records in a file of that host, `<state>/hub/log/<host>.jsonl`, one line
-  for each: `{"r": "<the record's bytes as received>", "received": "<the hub's clock>"}`. The hashes
-  and signatures are over the bytes in `r`, which the hub never changes, so `received` can be added
-  without breaking them. The hub's own records, those of the first bullet above, are one more such
-  file, numbered, chained and signed by the hub's key in the same way.
-- A report must continue where the hub's copy ends. One that does not is refused, with where the hub
-  is, and the relay sends from there. If a host sends a different record for a `seq` the hub already
-  holds, the hub keeps both and `status` says the chain is broken.
-- While the hub does not answer, a relay remembers how far it got. Each host's own log is the buffer,
-  so a hub that is down for a day loses nothing.
+- A line longer than 256 KiB is recorded cut to that length, with its full length and its SHA-256. The
+  host's own log keeps the whole line.
+- The relay keeps every record it has made, in a file of its own. So the hub's copy can be made again
+  from the hosts.
+- The records travel in the host's reports, and each signed report names the `seq` and hash of the
+  host's last record. So a host's records can be checked against that host's key, and the hub cannot
+  make up a record for another host.
+
+**What the hub's relay stores.** Each host's records, as received, in a file of that host under
+`<state>/hub/log/`. And a chain of its own, numbered and linked the same way and signed with the hub's
+host key: one record for each message between hosts and each outcome (the first bullet above), and one
+for each batch of records it took from a host, with that host's last `seq` and hash and the hub's
+time. So the order in which things reached the hub is itself inside a chain, and not a field that could
+be edited afterwards.
+
+- A report must continue where the hub's copy of that host ends. One that does not is refused, with
+  where the hub is, and the relay sends from there. If a host sends a different record for a `seq` the
+  hub already holds, the hub keeps both and `status` says the chain is broken.
+- While the hub does not answer, a relay goes on making records and sends them later. A hub that is
+  down for a day loses nothing.
 
 **A chain starts when the relay reads a line, not when the line was written.** Until then a line is
 an ordinary file on that host, and anything running there can change it. So the relay reads the log
 as it grows, not on a timer, and records as an event of its own a log that was replaced, that shrank,
-or whose already-sent part no longer has the same hash.
+or whose already-read part no longer has the same hash.
 
-**Checkpoints.** Every ten minutes in which records arrived, the hub writes a checkpoint: for each
-host, the `seq` and hash its copy ends with, the time, and the hash of the checkpoint before it. So
-the checkpoints are a chain too. The hub signs the checkpoint's exact bytes, after a fixed first line
-that says what is signed, so that the signature can never pass for a signature on anything else. Each
-checkpoint names the key that signed it.
+**Checkpoints.** Every ten minutes in which records arrived, the hub's relay writes a checkpoint: its
+number, the time, the hash of the checkpoint before it, and for each chain, its own included, the
+`seq` and hash it ends with. A checkpoint is a signed object (section 4), signed with the hub's host
+key.
 
-- Every `FabrikitoFetch` answer carries the newest checkpoint. Each relay checks three things: the
-  signature, with the hub's key from its own team file; that the checkpoint continues the chain of
-  the ones it holds; and that its own entry matches what it sent. Then it appends the checkpoint to a
-  file of its own. A mismatch shows in `status` on that host.
-- Each message a relay sends carries the hash of the newest checkpoint it holds (section 4), inside
-  what its host signed. The receiving relay compares it with its own. So a hub that shows one history
-  to one host and another to the next is found out by the first message between them.
-- The hub therefore cannot quietly shorten or rewrite the log after the fact, or keep two versions of
-  it: a checkpoint on some other host would no longer match.
+- A relay names the last checkpoint it holds when it fetches, and gets every later one. For each it
+  checks three things: the signature, with the hub's key from its own trust in force; that it
+  continues the chain of the ones it holds; and that its own entry is a record it really sent. Then it
+  appends the checkpoint to a file of its own, and writes into its own chain which checkpoint it now
+  holds. A mismatch shows in `status` on that host.
+- Each message a host sends carries the number and hash of the newest checkpoint that host holds,
+  inside what it signs (section 4). A receiving relay that holds a checkpoint of that number compares
+  the hashes. So a hub that shows one history to one host and another to the next is found out by the
+  first message between them.
+- `status` on every host prints the number and the short hash of the newest checkpoint it holds, so
+  two people can compare two hosts by eye.
 
-**Old keys.** A signature made with a key that was rotated out must still be checkable years later.
-The team file lists such a key under the host's `retired` keys, which open no connection (section 3).
-The hub keeps the public certificate of every key it has seen beside the log, named by its hash, and a
-certificate is used only when its hash is a key the team file lists, in force or retired.
+What this gives, and what it does not: the hub cannot change, drop or reorder what it has let any
+host see in a checkpoint without that host's copy disagreeing. It can still cut its whole copy back to
+an earlier state that is consistent in itself. Only a comparison with another host shows that, so
+`log verify` says plainly when it was run without one.
 
 **Reading and checking.**
 
-- `fabrikito log`, on the hub, prints the records of all hosts in the order the hub received them,
-  with options to select a time span, a role or a host.
-- `fabrikito log verify`, on the hub, checks every host's chain and signed ends, every checkpoint's
-  signature and place in its chain, and every checkpoint against the chains. It names the host and
-  `seq` where something does not match.
-- `fabrikito log verify --witness <file>` checks the hub's log against a checkpoint file copied from
-  another host.
+- `fabrikito log`, on the hub, prints the records of all chains in the order the hub's own chain gives
+  them, with options to select a time span, a role or a host.
+- `fabrikito log verify`, on the hub, checks every chain and every signed end against the keys the
+  team file lists, in force or retired; the hub's own chain; every checkpoint's signature and place
+  in its chain; every checkpoint against the chains; and what each host wrote about the checkpoints it
+  held. It names the chain and the `seq` where something does not match, and ends by saying that it
+  was not compared with another host's copy.
+- `fabrikito log verify --witness <file>` also checks the hub's log against a checkpoint file, or a
+  chain file, copied from another host.
+- `fabrikito log verify --dir <folder>` does the same for a copy of the log folder, on any machine
+  that has the team file. The log folder is plain files: copying it away regularly is how the owner
+  keeps more than one copy, and the docs say so.
+
+**Old keys.** A signature made with a key that was rotated out must still be checkable years later.
+The team file lists such a key under the host's `retired` keys (section 3). `log verify` is the only
+thing that uses a retired key.
+
+**A hub that is lost.** When the hub's disk is gone, its copy of the log and its own chain are gone
+with it, and its key should be treated as lost too. The owner sets up a hub again (the same machine
+or another), with new keys, moves the old ones to `retired`, and reloads every host. Each relay then
+sees a hub with a new key. It records that, starts a new chain of checkpoints, and sends its own
+records again from the first, which it kept. The hosts' chains therefore survive whole, and the
+checkpoints each host kept from the old hub still match them. What is lost for good is the old hub's
+own chain: its records of the messages between hosts. The two ends' records of each such message, and
+the sender's line with the text, are in the hosts' chains.
 
 **One definition of escaping.** A message's text is escaped before it is written to a log, so that a
 record stays on one line and holds nothing that acts on a terminal
 ([The message log](messaging.md#the-message-log)). Three programs write that field today, and the
 relay is a fourth. The integrity of the central log does not rest on how a line displays: it is in the
 chains, the signatures and the checkpoints. But one definition, in one place, is what every writer
-uses, and a test feeds the same texts through every writer and compares the bytes.
+uses, and a test feeds the same texts through every writer and compares the bytes with each other and
+with what the writers produce today.
 
 **What is kept out.** The body of a message to or from the security seat is not logged today
 ([#227](../../../issues/227)), and [#492](../../../issues/492) widens that to every triage role. The
-same rule, in one function that every writer uses, holds here:
+same rule, in one function that every writer uses, holds here, and one thing is added to it:
 
-- no record on any host, and none of the hub's, holds such a body;
-- nor a hash of it, nor the signature that covers its hash: for a short text, either would confirm a
-  guess. The hub and the receiving relay check the signature and record only that it held;
-- the text itself has to travel. It is in the sender's outbox until the hub has it, on the hub until
-  the receiver's host has it, and in the receiver's inbox until `say` has delivered it. Each copy is
-  removed at that moment, or when the message is given up. No folder keeps a message that failed.
+- the sending host decides, by that rule, and says so inside what it signs. The hub and the receiving
+  host keep a body out when the signed object says so, as well as when their own team file does. So a
+  host with an older file cannot log what the sender kept out;
+- no record on any host, and none of the hub's, then holds the body, nor a hash of it, nor the signed
+  object that holds its hash: for a short text, either would confirm a guess. The record says only
+  that the signature held;
+- `say`'s own records of a paste (what it keeps to recover from a box that held text) are kept free
+  of such a body on the receiving host too;
+- the text itself has to travel. It is in the sender's outbox until the hub has it, in the hub's queue
+  until the receiver's host has stored it, and in the receiver's inbox until `say` has delivered it.
+  Each copy is removed at that moment, or when the message expires. No folder keeps a message that
+  failed;
+- every triage role runs on the hub. `check` refuses a team file that places one elsewhere. So such a
+  body is never on the disk of a host that is neither its sender's nor its receiver's.
 
 **Who can read it.** The hub's log folder is the hub user's alone (mode 700, files 600). Every seat
 of the team has a `Read` deny on it except the role `em`, as for the message log today, and that seat
 must run on the hub to read it: `check` warns when it does not. Seats of other teams on the hub get a
-`Read` deny on it and on the relay's folder, as they have today on this team's log, notes and triage
-records ([Safety](safety.md)). An observer of this team, a role of another team that may read this
-team's log and notes, does not get the hub's log: it reads this host's `messages.log`, as now. All of
-these are the accident guards they are today, with more in the file. Nothing deletes a record. A
-host's file is continued in a new file each month, and the chain runs on across files.
+`Read` deny on it and on the relay's folder, once those folders are there, as they have today on this
+team's log, notes and triage records ([Safety](safety.md)). An observer of this team, a role of
+another team that may read this team's log and notes, does not get the hub's log: it reads this
+host's `messages.log`, as now. All of these are the accident guards they are today, with more in the
+file. The listener's user can read none of it. Nothing deletes a record. A chain is continued in a new
+file each month.
 
 **What the log still does not hold.** As today: a kickoff, what the owner types into a pane, Claude
 Code's own notices, and a native message from a session outside the team. For a message between seats
-of one host it holds what the sender's hook wrote, and that the seat's hooks ran. And one new limit: a
-line that a host wrote but lost before its relay sent it (a lost disk) is in no chain, so nothing
-shows that it is missing.
+of one host it holds what the sender's hook wrote, if that seat's hooks ran. And one new limit: a line
+that a host wrote but lost before its relay read it (a lost disk) is in no chain, so nothing shows
+that it is missing.
 
 ## 9. Usage
 
@@ -862,36 +1054,44 @@ somewhere else:
 - to the relay on the same host, over the loopback interface, as JSON. The endpoint and the protocol
   are set with the variables for metrics alone, which win over the general ones [docs], and the
   protocol is named because 2.1.316 does not default to it [docs];
+- as the change since the last export, not as running totals, which is also set explicitly, because
+  the relay adds the figures up;
 - tagged with the seat (`OTEL_RESOURCE_ATTRIBUTES` holding the team, the role and the host), because
   a session's own id changes at every `/clear`.
 
 Which of the two places wins when both are set was not checked, which is why both carry the same
 values.
 
-The relay listens for the metrics on `127.0.0.1` only, on a port of its own (`hosts.<id>.usage_port`,
-or one that `up` picks and records), and takes only requests that carry a token `up` made for this
-team on this host. From each export it keeps two metrics: `claude_code.token.usage` (input, output,
-cache read and cache creation tokens, for each model) and `claude_code.cost.usage`. It drops every
-other attribute, the account's id and e-mail address among them. It adds the figures up for each seat
-and hour and sends them to the hub in its reports.
+The relay takes the metrics on `127.0.0.1` only, on a port of its own (`hosts.<id>.usage_port`, or one
+that `up` picks and records). This is the one place where the relay listens, and only to its own
+host. It takes only requests that carry a token `up` made for this team on this host, within a size
+limit and a time limit, a few at a time. From each export it keeps two metrics:
+`claude_code.token.usage` (input, output, cache read and cache creation tokens, for each model) and
+`claude_code.cost.usage`. It drops every other attribute, the account's id and e-mail address among
+them. It adds the figures up for each seat and hour and sends them to the hub in its reports.
 
+The hub's relay puts the totals into the directory it signs (section 7), so every host has them.
 `fabrikito usage`, on any host, prints the totals for each seat, host and the team, for the last 5
-hours, 24 hours and 7 days. The cost is Claude Code's own estimate at list prices [docs]. For a
-subscription it is a measure of how much each seat used, not a bill.
+hours, 24 hours and 7 days, with the age of the figures. The cost is Claude Code's own estimate at
+list prices [docs]. For a subscription it is a measure of how much each seat used, not a bill.
 
 **For the account.** All seats share one Claude account at first, so the figure that stops the team is
-the account's: how much of its 5-hour and 7-day windows is used, and when each resets. Claude Code gives
-those two figures to a script in one documented place, the data it hands to a status line command, and
-only for subscription plans [docs]. No API of Anthropic's reports them for such an account [docs]. So
-each seat's generated settings name a status line command of fabrikito's. It saves the two windows,
-with the time, into the state folder, and then runs the owner's own status line command, if their
-settings have one, on the same input, so that a pane looks as it did. `say` already allows for status
-lines below the input box [read]. The limits are the account's, so the newest reading from any seat
-is the reading. `fabrikito usage` prints it with its age and the seat it came from.
+the account's: how much of its 5-hour and 7-day windows is used, and when each resets. Claude Code
+hands those figures to a status line command, for Pro, Max and Ultra plans [docs]. A plugin script and
+`/usage` show the same figures [docs], and no API of Anthropic's reports them for such an account
+[docs]. So each seat's generated settings name a status line command of fabrikito's. It saves the two
+windows, with the time, into the state folder. Then it runs the owner's own status line command, if
+their user settings have one, on the same input, so that a pane looks as it did. It prints nothing of
+its own. `say` already allows for status lines below the input box [read].
 
-When a window passes `relay.usage_warn` (default 80 percent), the hub tells the engineering manager
-once for that window, with a notice of the kind section 5 describes: a code and three fields (the
-window, the percentage, the reset time), and no text of anyone's.
+The limits are the account's, so one seat's reading is every seat's. The hub's relay takes the
+reading it received last, not the one that claims the latest time, and `fabrikito usage` prints it
+with its age and the seat it came from.
+
+When a window passes `relay.usage_warn` (default 80 percent), the hub's relay tells the engineering
+manager once for that window, with a notice of the kind section 5 describes: a code and three fields
+(the window, the percentage, the reset time), and no text of anyone's. A reading whose reset time is
+further away than its window is long is not believed.
 
 fabrikito never reads or uses the account's stored login. Claude Code's documentation names a program
 that uses the saved login, "such as a tool that shows your usage", as a cause of being logged out
@@ -905,17 +1105,21 @@ hand.
 
 | Command | On a team with a `hosts:` block |
 |---|---|
-| `check` | Validates the whole file's text, and the disk for this host only (section 3). Prints the hosts (id, the key's short form, hub, console, and which one this machine is), each role's host, and the relay's Ruby and TLS library. Warns about: no host key on this machine; a relay runtime it would refuse; a wildcard listen address; the role `em` placed off the hub; a triage role and `em` on different hosts (below). |
-| `host init <id>`, `host key`, `host rotate`, `host bind` | New: make, print and replace this host's key pair, and record a moved team file (section 3). |
+| `check` | Validates the whole file's text, and the disk for this host only (section 3). Prints the hosts (id, the key's short form, the hub, and which one this machine is), each role's host, and the Ruby and TLS library the relay would run on. On the hub it verifies the listener's user and key (section 2). Refuses a triage role placed off the hub. Warns about: no host key on this machine; a runtime the relay would refuse; a wildcard listen address; the role `em` placed off the hub. |
+| `host init <id>`, `host key`, `host bind` | New: make and print this host's key pair, and record a moved team file (section 3). `host init-listener`, as the listener's user, does the same for the listener's key. |
+| `host rotate`, `host rotate --finish` | New: make a second key pair, and switch to it (section 3). |
 | `host reload` | New: put the team file's additions in force on this host (section 3). |
-| `up` | Starts this host's roles and its relay, and puts the team file in force. A role of another host named on the command line is refused, naming its host. With no role, one line lists the roles that run elsewhere. |
-| `down` | Stops this host's roles. A whole-team `down` also stops this host's relay. It says that seats on other hosts are not touched. |
-| `status` | Every seat of the team (section 7). |
-| `say` | Local seats as today, seats elsewhere through the relay (section 5). `say --as-owner` on the console host (section 6). |
+| `up` | Starts this host's roles and its relay, on the hub the listener too, and puts the team file in force. A role of another host named on the command line is refused, naming its host. With no role, one line lists the roles that run elsewhere. `up --here <role>` starts a seat that the directory shows running on another host (section 7). |
+| `down` | Stops this host's roles. A whole-team `down` also stops this host's relay and listener. It says that seats on other hosts are not touched. |
+| `status`, `status --hosts` | Every seat of the team, and the directory (section 7). |
+| `say` | Local seats as today, seats elsewhere through the relay (section 5). |
 | `flush` | A seat of this host only, since the box is on its host. For another host's seat it names the host. |
 | `attach`, `view`, `titles`, `migrate` | This host's seats. `view` opens panes for them and prints, for each seat elsewhere, its host and the `attach` command to run there, as `view` already prints `attach` commands on Linux. |
 | `log`, `log verify`, `usage` | New (sections 8 and 9). |
 | `run-exclusive` | Unchanged: one heavy run at a time on each host. |
+
+A session that `up` starts also gets the host's id in its environment (`TEAM_HOST`), beside the
+variables it has today.
 
 What stays per host, on purpose:
 
@@ -927,37 +1131,45 @@ What stays per host, on purpose:
   another machine is not supported [docs]. Activating a credential is the owner's step, as the hard
   rules already say. Whether one account may be used on a given set of machines is for the owner to
   read in the account's terms: this design only assumes one person's account on that person's hosts.
+- **What a new host needs before `up`.** Its own checkout with the files that `repo.copy` copies, the
+  tools the bootstrap runs, and someone to answer Claude Code's trust dialog once for each new folder,
+  as on any host today.
 - **The gate and the merge train.** They run on the engineering manager's host, which therefore needs
   every tool the gate needs.
 - **Memory limits.** The watcher of the [memory design](design-resources.md) counts the seats placed
   on its host, an `auto` team limit divides that host's RAM among the teams on that host, and a hold
-  and its notices go to that host's seats. A notice for an engineering manager on another host crosses
-  as a code, not as text (section 5).
+  and its notices go to that host's seats. Its notices for an engineering manager on another host can
+  cross only as codes (section 5). Those codes come with the watcher's own work, which is not built
+  yet. Until then such a notice stays on its host.
 - **Progress notes and triage records.** A note stays on its seat's host, and its first line travels in
-  the host's report (section 7). Triage records stay on the security seat's host. The manager reads
-  them by path today, so for the first release the triage role and `em` belong on one host, and
-  `check` warns when they are not.
+  the host's report (section 7). Triage records stay where the triage roles run, which is the hub.
 - **Other teams and observers** ([Safety](safety.md)) are found and read on each host as today.
 
 A team file without `hosts:` is a one-host team, and nothing of this page applies to it: `check`'s
 output and each seat's settings, launch script and prompt are byte for byte what they are today, no
-key is made, no relay starts and no second Ruby is needed.
+key is made, no relay starts and no second Ruby is needed. Two things are not covered by "byte for
+byte", and each is named where it happens: the role id `relay` is reserved in every team file, and a
+team whose neighbour on the host has a relay gets denies for that neighbour's new folders, as it gets
+denies for a neighbour's other folders today.
 
 ## 11. When something fails
 
 | What fails | What happens |
 |---|---|
-| A relay stops | Its session starts it again, a few times. Its host's seats keep working and keep messaging each other. `say` to another host still writes to the outbox and says `queued`, naming the missing relay. `status` says the relay is not running, and `up` starts it. The hub sees the host as unreachable and keeps what it holds for it. |
-| The hub is down | No message crosses between hosts until it is back. Each relay keeps what its seats send, and `say` says `queued` and why. The seats of one host keep messaging each other. `status` says since when the hub has not answered and shows the directory's age. Senders are told after `notice_after`, and again when a message is given up. Log records and usage figures wait on each host. |
-| A host is down or cut off from the hub | The hub holds what waits for it. Each sender is told after `notice_after`, and the message is given up after `give_up_after`, with "its host has not fetched it". |
+| A relay stops | Its session starts it again, a few times. Its host's seats keep working and keep messaging each other. While no relay runs, `say` to another host fails with `NOT-RELAYED` and queues nothing. When the session gives up, each seat of that host is told once. `status` says the relay is not running, and `up` starts it. The hub sees the host as unreachable and keeps what it holds for it. |
+| The hub's relay or its listener is down | No message crosses between hosts until it is back. `say` says `queued` and why, and each relay keeps what its seats send until it expires. The seats of one host keep messaging each other. `status` says since when the hub has not answered and shows the directory's age. Senders are told after `notice_after`, and again when a message expires. Log records and usage figures wait on each host. |
+| A host is down or cut off from the hub | The hub holds what waits for it. Each sender is told after `notice_after`, and when the message expires, with "its host has not fetched it". |
 | The receiving seat is in a turn | `say` types into its input box as today, and Claude Code takes typed text during a turn [measured]. |
-| The receiving seat is down, at a dialog, or its box holds text | The message waits in order, the relay tries again and reports why, the sender is told, and after `give_up_after` it is recorded as not delivered (section 5). |
-| An answer is lost on the way back | The relay sends the same `messageId` again and gets the same answer. The hub stores it once and the seat gets it once. |
-| A host stops after it fetched a message | The message is on its disk. It is delivered when the host is back, if that is before the give-up time. After that time it is dropped there, and the sender has already been told. |
-| A relay stops while `say` was typing | It cannot know whether the text went in. After a restart it delivers the message again, with one line before it that says it may be a repeat. A message is delivered at least once, and a possible second time is marked. |
-| A disk is full, or a queue is at its limit | The hub refuses a message it cannot store, and the sender's relay keeps it. A relay that cannot store what it fetched does not report it as taken, so the hub keeps it. |
-| Clocks differ | A message is refused for its time only when it is older than 30 days. `status` warns past 30 seconds. The central log orders by the hub's own receipt time and by each host's numbering. A receiver whose clock runs ahead may drop a message a little before the hub gives it up: the sender is told either way. |
-| Team files differ | The hub and each relay follow the file they have in force. A message from a role that the receiver's file places elsewhere, or signed by a key it does not have, is not delivered, the reason is reported, and `status` names the host whose file differs (section 3). |
+| The receiving seat is down, at a dialog, or its box holds text | The message waits in order, the relay tries again and reports why, the sender is told, and when the message expires it is recorded as not delivered (section 5). |
+| An answer is lost on the way back | The relay sends the same message again and gets the same answer. The hub stores it once and the seat gets it once. |
+| A host stops after it fetched a message | The message is on its disk. It is delivered when the host is back, if it has not expired. After that it is dropped there, and the sender has already been told. |
+| A relay cannot know whether a text went in | It stopped while `say` was typing, or `say` pasted and could not press Enter. The next try is announced as a possible repeat (section 5). |
+| A message is delivered just as it expires | The receiver's clock and the sender's differ a little, so the sender can be told "not delivered" for a message that then arrives. The receiver's signed `delivered` follows, and the sender is told that too. |
+| A disk is full, or a queue is at its limit | The hub refuses with "try again later", and the sender's relay keeps the message until it expires. A relay that cannot store what it fetched does not report it as stored, so the hub keeps it. |
+| Clocks differ | A message is refused for its time only when it has expired, or claims to expire more than a day ahead. `status` warns past 30 seconds. The central log orders by the hub's own chain. |
+| Team files differ | The listener and each relay follow the trust they have in force. A message from a role that the reader's file places elsewhere, or signed by a key it does not hold, is not delivered, the sender is told why, and `status` names the host whose file differs (section 3). |
+| A host runs an older fabrikito | `status` names it. The hub answers the extension's current version and the one before it, for one release (section 4). |
+| The hub is lost for good | Section 8: a new hub, new keys, and every host sends its records again. |
 | A copy of the team file is started on a team host (a test copy) | A host's key folder records the team file it was made for, and a relay started from any other team file refuses to use it. So a throwaway copy cannot speak as the host. Its own state folder and tmux server are what keep it apart today, and that does not change. |
 
 ## 12. Later: Windows, other providers, other harnesses
@@ -975,23 +1187,29 @@ Not built by this design's issues. What the design does so that each stays possi
 - **Other model providers.** A provider is a set of environment variables for a seat [docs], so a
   per-role provider is a launch-script matter. What this design uses works on every provider:
   same-machine messaging, hooks and the usage metrics [docs]. One thing does not: the account's limit
-  windows exist only for subscription plans, so a seat on another provider adds to the totals and to no
-  window.
+  windows exist only for some subscription plans, so a seat on another provider adds to the totals and
+  to no window.
 - **Other harnesses.** The relay needs four things from whatever runs a seat: start it, put a text in
   front of it, say what state it is in, and report its usage. The first set is Claude Code in tmux.
   Another harness brings its own set on its host, and nothing on the wire changes.
 - **An agent that is not fabrikito's.** A harness that speaks A2A itself, or is wrapped by one of the
-  A2A project's own bridges, could send to a seat's endpoint on the hub with its own pinned key. That
-  needs four additions, all later: taking the sender from the pinned key when the extension is
-  absent, a way for the hub to call out to such an agent's own endpoint, the 0.3 wire format, and
-  tasks for callers that expect an answer on a task. Whether such a client can present a client
-  certificate at all was not checked.
+  A2A project's own bridges, could send to a seat's endpoint on the hub. That needs additions, all
+  later: a key for it in the team file and a way for it to sign, or a rule for what an unsigned
+  message from such an agent may be; a way for the hub to call out to that agent's own endpoint; the
+  0.3 wire format; and tasks for callers that expect an answer on a task. Whether such a client can
+  present a client certificate at all was not checked.
 - **A cleaner way into a seat.** Claude Code's plugin scripts can submit a prompt to their own session
   when it is idle, and are given each message the session sends or receives [docs]. That is documented
   for every provider and was never run here. If it holds unattended, the relay could hand a message to
   a seat without typing, and a seat could use `SendMessage` with the name of a seat on another host.
   One issue measures it. Nothing else depends on the result.
 - **A key for each seat**, once [#29](../../../issues/29) gives seats their own OS users.
+- **The owner's voice across hosts**, with a key of its own whose passphrase the owner types for each
+  message, so that no process on any host can use it (section 6 says why the simpler form was
+  dropped).
+- **Hiding a message from the hub.** Encrypting each text for the receiving host's key, so that the
+  listener and the hub carry what they cannot read. The hub records the text today, so this needs a
+  decision on what the central log then holds.
 - **A faster way to revoke.** A signed notice from the hub that makes every relay refuse a key at
   once, before its own team file is updated. It can only take trust away. It is left out of the first
   release because it would also let a hub that was taken over cut hosts off.
@@ -1000,104 +1218,140 @@ Not built by this design's issues. What the design does so that each stays possi
 
 A new e2e area, `hosts`, runs three "hosts" on one machine. Each has what a host has of its own: a
 state folder, a tmux server, a run lock, a clone of the run's bare repository, a copy of the team
-file and a key folder. The hub's listener binds `127.0.0.1` on a port the kernel picks. The seats run
-the stand-in `claude`. The tmux guard keeps each host's commands on its own server, so a case that
-passes shows that nothing reached across by tmux. The area needs the relay's Ruby and prints a counted
-skip on a host that has none.
+file and a key folder. The listener binds `127.0.0.1` on a port the kernel picks, and runs as the same
+user through the test switch of section 2. The seats run the stand-in `claude`. The tmux guard keeps
+each host's commands on its own server, so a case that passes shows that nothing reached across by
+tmux. The area needs the relay's Ruby and prints a counted skip on a host that has none.
 
 - **A message crosses.** `say` on host A: the stand-in's key log on host B holds exactly the label
-  with A's host in it and the text; A's log says `relayed` and B's `delivered`; the central log holds
-  the hub's record, the fetch and the delivery under one id.
+  with A's host in it and the text, with `| ` before each further line; A's log says `relayed` and
+  B's `delivered`; the central log holds the hub's record and B's signed outcomes under one id.
 - **An outsider.** A client with a key that is not pinned is refused in the handshake, a client that
   puts a pinned certificate behind its own is refused, and the listener's count of parsed requests
   does not move. A peer that connects and sends nothing does not delay a pinned client.
-- **Each check of section 6**, one case each, none stored and each recorded: a role the peer does not
-  host, a wrong signature, `owner`, `launcher` and `live-test` as senders, text under the `fabrikito`
-  label, a receiver that is not in the team, another team's name, a wrong version, a missing extension,
-  a `messageId` that is not a UUID, a line that starts with a label, text over the limit, a full queue,
-  JSON that does not parse, bytes that are not UTF-8.
-- **The receiving relay checks again.** A message the hub passes on with a changed text, a changed
-  sender or an old `messageId` is not delivered, and the reason is reported. This is the case of a hub
-  that was taken over.
+- **Each check of section 6**, one case for each reason, at each of the three places that make it,
+  none stored and each recorded. Among them: a role the peer does not host; a signature that does not
+  verify; an A2A field that differs from the signed object; `owner`, `launcher` and `live-test` as
+  senders; text under the `fabrikito` label; a notice code from a host that may not send it, and to a
+  role that may not get it; a text with a control character; an expired message; one that expires too
+  far ahead; a full queue.
+- **The hub cannot change anything.** A stand-in hub changes, one at a time, a message's text, its
+  sender, its receiver, its checkpoint hash, a notice's field and an outcome, and replays an old
+  message. The receiving relay delivers none of them and the sending relay accepts no false outcome.
+  A hub that drops a message and says nothing leaves the sender with its notice after `notice_after`.
+- **The listener cannot change anything either.** The same cases, with the changes made in the spool
+  folder: the hub's relay catches each.
 - **The parser.** A request with `Transfer-Encoding`, with a header twice, with no `Content-Length`,
-  with a target that only matches after decoding: each refused.
-- **Names from the network.** A `messageId`, a role in a URL or a host in a record that holds `/` or
+  with a target that only matches after decoding, and one that sends a byte at a time past the
+  request's deadline: each refused.
+- **Names from the network.** A message id, a role in a URL or a host in a record that holds `/` or
   `..` makes no file outside the folders it belongs in.
-- **Once only.** The same `messageId` sent twice is stored once and delivered once.
-- **A seat that cannot take it.** A box that holds text: the message waits, is delivered when the box
-  is cleared, the sender gets one notice after `notice_after`, and with the box never cleared the
-  message is recorded as not delivered, the sender gets one more notice, and the text is in no folder
-  on any host afterwards.
-- **A host that is away, and a hub that is away.** The message is queued and passed on when the relay
-  is back. With the hub's relay stopped, `say` says `queued`, and the message is delivered after the
-  hub returns.
-- **The owner.** `say --as-owner` from the console host at a terminal arrives as the owner's. Without
-  the flag, from another host, with no terminal, or under a tmux server, nothing crosses as the owner.
+- **A label in the text.** A text whose second line starts with a label, in plain form and in the
+  spellings that got past the kickoff's check, is either refused or typed with `| ` before it. No case
+  puts a bare label at the start of a line in the stand-in's key log.
+- **Once only.** The same message sent twice is stored once and delivered once, also when the queue
+  filled in between.
+- **A seat that cannot take it.** A box that holds text: no line is written for the tries, the message
+  is delivered when the box is cleared, the sender gets one notice after `notice_after`, and with the
+  box never cleared the message expires, the sender gets one more notice, and the text is in no folder
+  on any host afterwards. A text that was pasted and not sent is announced as a possible repeat at the
+  next try.
+- **A host that is away, and a hub that is away.** The message waits and is passed on when the relay
+  is back. With the hub stopped, `say` says `queued`, and the message is delivered after the hub
+  returns, or the sender is told when it expires first. With no relay on the sending host, `say`
+  fails and queues nothing.
+- **The owner.** No message crosses as the owner, whatever the sending host puts into it.
 - **Trust changes.** A key taken out of the hub's file is refused within a heartbeat with no command
-  run. A key added is refused until `host reload`, and accepted after it.
-- **Status.** A seat of another host with its age, `?` after three intervals, the notices for a team
-  file that differs, additions not in force, and a seat on the wrong host.
-- **The log.** The chains and the signed ends verify. A changed byte, a removed record and two records
-  swapped each fail `log verify`, which names the host and the `seq`. A hub log cut short fails against
-  another host's checkpoint file. A checkpoint whose entry for a host differs from what that host sent
-  shows in that host's `status`.
+  run, and that host's waiting messages are dropped. A key added is refused until `host reload`, and
+  accepted after it. A relay started again keeps the trust it had. A team file with a mistake in it
+  closes the relay to other hosts.
+- **Status.** A seat of another host with its age, `?` after three intervals, and one case for each
+  line section 7 lists.
+- **The log.** Every chain and signed end verifies. A changed byte, a removed record and two records
+  swapped each fail `log verify`, which names the chain and the `seq`. A hub log cut short fails
+  against another host's checkpoint file. A checkpoint whose entry for a host differs from what that
+  host sent shows in that host's `status`, and so does a hub that serves two histories. After a hub is
+  set up anew, the hosts' records arrive again and verify.
 - **Escaping.** The same texts through `say`, the hook and the relay give the same bytes.
-- **Bodies kept out.** A message to the security seat on another host is delivered, and neither its
-  text nor a hash of it is in any log or record on any host.
-- **Usage.** A usage export posted with a seat's tag and token shows in the hub's totals. One without
-  the token is refused. No attribute beyond the kept ones is stored.
+- **Bodies kept out.** A message to the security seat from another host is delivered, and neither its
+  text nor a hash of it is in any log, record or folder on any host afterwards. A team file that
+  places a triage role off the hub is refused.
+- **Usage.** A usage export posted with a seat's tag and token shows in the hub's totals and in
+  `usage` on another host. One without the token is refused. No attribute beyond the kept ones is
+  stored. A reading that claims a later time does not replace one that arrived later.
 - **One host, no block.** Without `hosts:`, the output of `check` and each seat's settings, launch
   script and prompt are byte for byte the base's, and no relay and no key exist.
-- **The stop guard.** The relay is stopped and started through one function that, under test, refuses
-  a process outside the run, as the memory watcher's signals are.
+- **The stop guard.** The relay and the listener are stopped and started through one function that,
+  under test, refuses a process outside the run, as the memory watcher's signals are.
 
-What one machine cannot show: two process tables, two platforms, a real network, and real Claude Code,
-since the stand-in has no messaging, no status line and no metrics. So one issue measures the transport
-between a macOS host and an Ubuntu host before the relay is built, and the last issue is a live check
-with real sessions on both, which needs the owner's word because it uses the account. That check also
-runs the A2A project's own test kit and command-line client against the hub. The Linux CI job runs the
-`hosts` area with Ubuntu's own Ruby.
+What one machine cannot show: two process tables, two platforms, a real network, a second OS user for
+the listener, and real Claude Code, since the stand-in has no messaging, no status line and no
+metrics. So one issue measures the transport and the listener's own user between a macOS host and an
+Ubuntu host before either is built, one measures Claude Code's side with real sessions, and the last
+is a live check with real sessions on both hosts. The last two need the owner's word, because they use
+the account. The live check also runs the A2A project's own test kit and command-line client against
+the hub. The Linux CI job runs the `hosts` area with Ubuntu's own Ruby.
 
 ## 14. Out of scope
 
 - Starting, stopping or changing a seat on another host over the network.
+- The owner's voice across hosts (section 6).
 - A hub on a public address. The hosts are on one private network.
 - Worktrees, state or temp folders shared between hosts.
-- Moving a seat's progress note with the seat, and reading triage records from another host.
-- More than one hub, and a hub that fails over. More than one role that may read the log: `em` is a
-  fixed id today [read], and a team with several managers gives the log to one.
+- Moving a seat's progress note with the seat, and triage roles off the hub.
+- More than one hub, and a hub that fails over. More than one role that may read the log or get the
+  warnings: `em` is a fixed id today [read], and a team with several managers gives those to one.
 - Encrypting the log's bodies at rest, and hiding a message's text from the hub on its way.
 - A key for each seat ([#29](../../../issues/29) first).
 - Stopping seats when usage reaches a budget. This design collects, shows and warns once.
+- The memory watcher's notices to a manager on another host. They come with that watcher
+  ([#423](../../../issues/423)).
 - Windows hosts, other providers, other harnesses, agents that are not fabrikito's, A2A tasks,
   streaming, push notifications and the 0.3 wire format (section 12).
 
 ## 15. Implementation issues
 
-Fourteen issues, in milestone v0.6.0. `fabrikito` is one file, so the issues that edit it (B, C, E, F,
-G, H, J, K) run one after another. The relay's code goes into new files under `lib/relay/`, which
-keeps those edits small and lets D run beside C.
+Twenty-two issues, in milestone v0.6.0. Each is meant for one seat and one pull request.
+
+`fabrikito` and `lib/team_config.rb` are one file each, so the issues that edit them run one after
+another: B, C, D, H, I, J, K, L, M, N, O, P, Q. The relay's and the listener's code goes into new files
+under `lib/relay/`, which keeps those edits small and lets E, F and G run beside B, C and D.
 
 | Order | Issue | Runs beside | Files |
 |---|---|---|---|
-| 1 | A. Measure the transport between two real hosts | B (no code shipped) | a report as a comment on the issue; this page where the result changes it |
-| 1 | B. `hosts:` and `relay:` in the team file, the host key, and `check` | A | `lib/team_config.rb`; `lib/platform.rb`; new `lib/host_key.rb`; `fabrikito` (`cmd_check`, the `host` command); `lib/host.sh`; `teams/example.yaml`; `test/e2e/config.sh`; `docs/team-file.md`, `docs/commands.md` |
-| 2 | C. The commands act on this host's seats | D | `fabrikito` (`cmd_up`, `cmd_down`, `cmd_status`, `cmd_say`, `cmd_view` and the others); `lib/team_config.rb`; `test/e2e/launch.sh`, `say.sh`, `prompts.sh`, `config.sh`; `docs/commands.md`, `docs/how-it-works.md` |
-| 2 | D. The hub's listener: pinned TLS, A2A `SendMessage`, and the queue | C | new `lib/relay/`; new `test/e2e/hosts.sh`; `test/e2e/lib.sh`; `test/e2e.sh` (`AREAS`); `CLAUDE.md`, `docs/gate.md` and the PR template (the gate line); `docs/testing.md` |
-| 3 | E. The relay on every host | (alone) | `fabrikito` (`cmd_up`, `cmd_down`, `cmd_status`, `host reload`, `host rotate`); `lib/relay/`; `lib/team_config.rb`; `test/e2e/hosts.sh`, `settings.sh`; `docs/how-it-works.md`, `docs/commands.md`, `docs/safety.md` |
-| 4 | F. Delivery into a seat, and `say` across hosts | (alone) | `fabrikito` (`cmd_say`, `send_one`, the sender rules); `lib/relay/`; `roles/common.md`; `lib/team_config.rb`; `test/e2e/hosts.sh`, `say.sh`, `prompts.sh`; `docs/messaging.md`, `docs/safety.md` |
-| 5 | G. The directory, and `status` for every seat | (alone) | `lib/relay/`; `fabrikito` (`cmd_status`, `cmd_up`); `plugin/skills/team-status/SKILL.md`; `test/e2e/hosts.sh`, `skills.sh`; `docs/commands.md` |
-| 6 | H. The central message log | (alone) | `lib/relay/`; `fabrikito` (`log`); `lib/log_message.sh`; `lib/team_config.rb`; `test/e2e/hosts.sh`, `hooks.sh`, `settings.sh`; `docs/messaging.md`, `docs/safety.md` |
-| 7 | I. Checkpoints | (alone) | `lib/relay/`; `fabrikito` (`log verify`); `test/e2e/hosts.sh`; `docs/messaging.md` |
-| 8 | J. Usage for each seat | (alone) | `fabrikito` (the launch script, `usage`); `lib/team_config.rb`; `lib/relay/`; `test/e2e/hosts.sh`, `settings.sh`, `launch.sh`; `docs/commands.md` |
-| 9 | K. The account's limit windows, and the warning | (alone) | new `lib/usage_line.sh`; `lib/team_config.rb`; `lib/relay/`; `fabrikito` (`usage`); `test/e2e/hosts.sh`, `settings.sh` |
-| after F | L. The verified line for a message from another host | (when #332 to #334 are on `main`) | `lib/relay/`; the checking hook of #334; `fabrikito` (`say`'s delivery); `lib/team_config.rb`; `test/e2e/hooks.sh`, `hosts.sh` |
-| any time | M. Measure Claude Code's side with real sessions | anything (no code shipped) | a report as a comment on the issue |
-| last | N. Docs, and a live check on two real hosts | (alone) | new `docs/hosts.md`; the other docs; `teams/example.yaml`; this page |
+| 1 | A. Measure the transport and the listener's user on two real hosts | B (no code shipped) | a report as a comment on the issue; this page where the result changes it |
+| 1 | B. `hosts:` and `relay:` in the team file, and `check` | A | `lib/team_config.rb`; `fabrikito` (`cmd_check`); `lib/host.sh`; `teams/example.yaml`; `test/e2e/config.sh`; `docs/team-file.md` |
+| 2 | C. The host key | E | new `lib/host_key.rb`; `lib/platform.rb`; `fabrikito` (the `host` command, the refusals without a key); `lib/team_config.rb` (the denies); `test/e2e/config.sh`, `settings.sh`; `docs/commands.md` |
+| 2 | E. The listener: its own user, pinned TLS, and the parser | C | new `lib/relay/`; new `test/e2e/hosts.sh`; `test/e2e/lib.sh`; `test/e2e.sh` (`AREAS`); `CLAUDE.md`, `docs/gate.md` and the PR template (the gate line); `docs/testing.md` |
+| 3 | D. Per-host values, and the commands act on this host's seats | F | `fabrikito` (`cmd_up`, `cmd_down`, `cmd_status`, `cmd_say`, `cmd_view` and the others); `lib/team_config.rb`; `test/e2e/launch.sh`, `say.sh`, `config.sh`; `docs/commands.md`, `docs/how-it-works.md` |
+| 3 | F. The signed form, and the hub takes a message | D | `lib/relay/`; `test/e2e/hosts.sh`; new `docs/hosts-wire.md` |
+| 4 | G. The relay's loop: post, fetch, check, store | (alone) | `lib/relay/`; `test/e2e/hosts.sh`; `docs/hosts-wire.md` |
+| 5 | H. The relay in a team: `up`, `down`, `status` | (alone) | `fabrikito` (`cmd_up`, `cmd_down`, `cmd_status`, the skips); `lib/team_config.rb`; `lib/relay/`; `test/e2e/hosts.sh`, `settings.sh`; `docs/how-it-works.md`, `docs/commands.md` |
+| 6 | I. Changes of trust: in force, reload, rotate | (alone) | `fabrikito` (`host reload`, `host rotate`); `lib/relay/`; `lib/team_config.rb`; `test/e2e/hosts.sh`; `docs/commands.md`, `docs/safety.md` |
+| 7 | J. `say` across hosts: the sending side | (alone) | `fabrikito` (`cmd_say`, the sender rules); `lib/relay/`; `test/e2e/hosts.sh`, `say.sh`; `docs/messaging.md` |
+| 8 | K. Delivery into a seat | (alone) | `fabrikito` (`say`'s delivery); `lib/relay/`; `test/e2e/hosts.sh`, `say.sh`; `docs/messaging.md`, `docs/safety.md`, `docs/hosts-wire.md` |
+| 9 | L. What a seat is told: the prompt, the skills, the settings | (alone) | `roles/common.md`; `lib/team_config.rb`; `plugin/skills/` (six skills); `test/e2e/prompts.sh`, `skills.sh`, `settings.sh` |
+| 10 | M. The directory, and `status` for every seat | (alone) | `lib/relay/`; `fabrikito` (`cmd_status`, `cmd_up`); `test/e2e/hosts.sh`; `docs/commands.md`, `docs/hosts-wire.md` |
+| 11 | N. The central message log | (alone) | `lib/relay/`; `fabrikito` (`log`, the escaping); `lib/log_message.sh`; `test/e2e/hosts.sh`, `hooks.sh`; `docs/messaging.md` |
+| 12 | O. Checkpoints, and a hub that is lost | (alone) | `lib/relay/`; `fabrikito` (`log verify`, `cmd_status`); `test/e2e/hosts.sh`; `docs/messaging.md`, `docs/hosts-wire.md` |
+| 13 | P. Usage for each seat | (alone) | `fabrikito` (the launch script, `usage`); `lib/team_config.rb`; `lib/relay/`; `test/e2e/hosts.sh`, `settings.sh`, `launch.sh`; `docs/commands.md` |
+| 14 | Q. The account's limit windows, and the warning | (alone) | new `lib/usage_line.sh`; `lib/team_config.rb`; `lib/relay/`; `fabrikito` (`usage`); `test/e2e/hosts.sh`, `settings.sh`, `say.sh` |
+| after K | R. The verified line for a message from another host | (when #332 to #334 are on `main`) | `lib/relay/`; the checking hook of #334; `fabrikito` (`say`'s delivery); `lib/team_config.rb`; `test/e2e/hooks.sh`, `hosts.sh` |
+| any time | S. Measure Claude Code's side with real sessions | anything (no code shipped) | a report as a comment on the issue |
+| after Q | T. The hosts page, and the docs together | U | new `docs/hosts.md`; the other docs; `teams/example.yaml`; the release notes |
+| after Q | U. A live check on two real hosts | T | a report as a comment on the issue; this page |
+| after M | V. The turn state and the seats without work, for every host | (when #315 and #316 are on `main`) | `lib/relay/`; `fabrikito` (`cmd_status`); `plugin/skills/team-status/SKILL.md`; `test/e2e/hosts.sh`, `skills.sh` |
 
-A comes first because D and E rest on what it finds on macOS. C comes after B because it reads B's
-parsed hosts. E needs C's commands and D's listener. F to K each build on the one before. M needs the
-owner's word before it starts, and nothing waits for it.
+A comes first because E and H rest on what it finds on macOS. C comes after B because it reads B's
+parsed hosts, and D after C because it needs to know which host this is. E needs no key of a real
+host and starts with C. F needs C's keys and E's listener. G needs F. H needs D and G. I to Q each
+build on the one before. S needs the owner's word before it starts. Nothing waits for it, but its
+result can change J, K, P and Q, so it is best run before J.
+
+**What three issues need from a person.** A and U need a second host that the seat can reach, someone
+at the Mac's screen to answer what macOS asks, and an administrator to create the listener's user. S
+and U run real sessions, which uses the account. The engineering manager asks the owner for each
+before the issue starts.
 
 **Shared with other work in flight.** These issues edit files that open issues of other designs edit
 too: `fabrikito`, `lib/team_config.rb` and the e2e areas for settings, prompts and hooks. They are
@@ -1106,15 +1360,19 @@ check ([#332](../../../issues/332) to [#334](../../../issues/334)), the turn sta
 ([#315](../../../issues/315), [#316](../../../issues/316)) and the tmux server for each team
 ([#319](../../../issues/319), [#320](../../../issues/320), [#323](../../../issues/323)). This page
 does not order one design against another. The engineering manager does, so that one issue at a time
-is in flight on each of those files. Three of them are also built on here: the relay's session follows
-the memory watcher's, L needs the message check, and G uses the turn state when it is there.
+is in flight on each of those files. Their records (the turn state, the message check's key and
+failures, the watcher's log) are kept in a state folder, so they are per host with no change. What
+ties in: the relay's session and the memory watcher's are started the same way, R needs the message
+check, V needs the turn state, and the watcher's notices to a manager on another host need codes that
+come with the watcher.
 
-Each issue updates the docs for what it changes. N checks them together.
+Each issue updates the docs for what it changes. T checks them together.
 
-### A. Measure the transport between two real hosts
+### A. Measure the transport and the listener's user on two real hosts
 
-No product code. It needs a macOS host and an Ubuntu 24.04 host on one network, and no Claude Code
-session, so it uses nothing of the account.
+No product code. It needs a macOS host and an Ubuntu 24.04 host on one network, a person at the Mac's
+screen, and an administrator on the hub host. It runs no Claude Code session, so it uses nothing of
+the account.
 
 Acceptance criteria:
 - A comment on the issue gives the commands and what each printed, so that anyone can repeat the run.
@@ -1123,111 +1381,120 @@ Acceptance criteria:
   library only) talk in both directions between Homebrew's Ruby on macOS and Ubuntu 24.04's own Ruby:
   served when pinned, refused in the handshake when not. The comment names each side's Ruby, TLS
   library and the cipher agreed.
-- On macOS, a listener started from a tmux session with no terminal attached takes a connection from
-  the other host, and a client started the same way reaches the other host. Both with the application
-  firewall on and off, and with and without the team's `wrapper`. The comment records every dialog
-  macOS shows and what answers it.
+- On macOS, a listener started from a tmux session with no terminal attached, as a second OS user
+  through `sudo`, takes a connection from the other host. A client started from tmux as the owner
+  reaches the other host. Both with the application firewall on and off, and with and without the
+  team's `wrapper`. The comment records every dialog macOS shows and what answers it.
+- The spool folder between the two users, on macOS and on Linux: which owner, group and modes let
+  exactly those two users in, and how `check` can verify it.
 - The same over a VPN address, where the hosts have one.
 - The cost: the time of one handshake, and the idle CPU and memory of a listener that holds three
   requests open.
-- The comment says which sentences of this page the result changes. If a relay under tmux cannot
-  listen or connect on macOS, it proposes what starts the relay instead, before D and E begin.
+- The comment says which sentences of this page the result changes. If a listener or a relay under
+  tmux cannot do its work on macOS, it proposes what starts it instead, before E and H begin.
 
-### B. `hosts:` and `relay:` in the team file, the host key, and `check`
+### B. `hosts:` and `relay:` in the team file, and `check`
 
 Acceptance criteria:
 - Without `hosts:`, the output of `check` and each seat's generated settings, launch script and
-  rendered prompt are byte for byte the base's. No key folder is made, and no command looks for one or
-  for a second Ruby.
-- `hosts:` takes, for each host (an id in the form of a role id): `key` (`sha256:` and 64 hex digits,
-  or a list of two), `retired` (a list of such keys), `hub` (a name or an IP address with a port) on
-  exactly one host, `listen`, `console` on at most one, `ruby`, `usage_port`, and the per-host
-  `repo.path`, `storage`, `state` and `sessions.claude.wrapper`. `roles.<id>.host` names a host and is
+  rendered prompt are byte for byte the base's. No command looks for a key or for a second Ruby.
+- `hosts:` takes, for each host (an id in the form of a role id): `key` (a P-256 public key as text,
+  or a list of two), `retired` (a list of such keys), `hub` on exactly one host (`address`, `key`,
+  `user`, and optionally `listen`), `ruby`, `usage_port`, and the per-host `repo.path`, `storage`,
+  `state`, `sessions.claude.wrapper`, `other_teams` and `limits`. `roles.<id>.host` names a host and is
   required for every role when the block is there. `relay:` takes `heartbeat`, `notice_after` and
-  `give_up_after` (durations) and `usage_warn` (a percentage, or `off`), with section 3's defaults.
+  `give_up_after` (durations, the last at most 24 hours) and `usage_warn` (a percentage, or `off`),
+  with section 3's defaults. This issue reads and shows the per-host values. D acts on them.
 - Every command refuses, naming the key: an unknown key, a role without `host` or with an unknown
-  one, no hub or two, two consoles, a malformed key or address, one key on two hosts, and a duration
-  or a percentage it cannot read.
+  one, no hub or two, a key or an address that is not well formed, one key on two hosts, a duration or
+  a percentage it cannot read, and a triage role placed off the hub.
 - The role id `relay` and a `roles.<id>.session` of `<prefix>-relay` are refused in every team file,
   and the release notes' upgrade steps say so.
+- `check` prints the hosts (id, the key's short form, the hub and its address) and each role's host.
+  It warns when `em` is not on the hub, and for a wildcard `listen`.
+- `check` prints the Ruby and the TLS library the relay would run on (`hosts.<id>.ruby`, else the
+  `PATH`), with the oldest versions tested, says when the relay would refuse them and what to install,
+  and warns when the TLS library's date is more than a year old.
+- Until D lands, `up` refuses a team file with more than one host, and says so. `check` says of the
+  block exactly what this version does with it, and each later issue updates that sentence.
+
+### C. The host key
+
+Acceptance criteria:
 - `host init <id>` makes an ECDSA P-256 key pair and a self-signed certificate in this team's own key
   folder (the folder mode 700, the key file created owner-only, never created open and closed
   afterwards), records the team's name and the team file's real path, prints the `key:` line, and
-  refuses to overwrite. `host key` prints the line again. `host bind`, run at a terminal, records a
-  team file that was moved. No command prints or logs the private key.
+  refuses to overwrite. It runs on the relay's Ruby and refuses without one. `host key` prints the
+  line again. `host bind`, run at a terminal, records a team file that was moved.
+- `host init-listener`, run as the listener's user, makes the listener's pair in that user's own
+  folder and prints the line for `hub.key`.
+- No command prints or logs a private key: a case searches every output and log of the run for it.
 - A key folder that is a link, is not the user's own, or that group or others can write to, by mode or
   by ACL, is refused. On macOS `host init` marks the folder as excluded from Time Machine.
-- "This host" is the entry whose key matches. `check` prints the hosts and marks this one. With a
-  block and no matching key it says so and names `host init`.
-- The checks against the disk cover this host's values and roles only. `check` prints each role's
-  host, and "not checked on this host" for a role of another host. A case: a file whose other host's
-  `repo.path` does not exist here passes, and this host's missing path still fails.
-- `check` prints the Ruby and the TLS library the relay would run on (`hosts.<id>.ruby`, else the
-  `PATH`), with the oldest versions tested, and says when the relay would refuse them and what to
-  install. It warns when the TLS library's date is more than a year old, when `em` is not on the hub,
-  when a triage role and `em` are on different hosts, and for a wildcard `listen`.
+- A key folder made for another team file is refused: the case of a test copy.
+- "This host" is the entry whose key matches. `check` marks it. With a block and no matching key,
+  `check` says so and names `host init`, and `up`, `down`, `status`, `say`, `flush`, `attach`, `view`,
+  `titles` and `migrate` each refuse with one line that says the same.
 - Every seat's settings carry a `Read` and an `Edit` deny on the key folder, in both spellings, only
   when the block is there.
-- Until C lands, `up` refuses a team file with more than one host, and says so. `check` says of the
-  block exactly what this version does with it, and each later issue updates that sentence.
+- On the hub, `check` verifies the listener's user: it exists, it is not the owner's, it owns the
+  listener's key folder, and the `sudo` rule allows exactly the listener's command. It says what is
+  missing, and how the docs set it up.
 
-### C. The commands act on this host's seats
+### D. Per-host values, and the commands act on this host's seats
 
 Acceptance criteria:
+- A seat's settings, prompt and launch script are generated from this host's values (`repo.path`,
+  `storage`, `state`, the wrapper, `other_teams`, `limits`). The figures of `limits:` count this
+  host's roles only.
+- The checks against the disk cover this host's values and roles only. `check` prints "not checked on
+  this host" for a role of another host. A case: a file whose other host's `repo.path` does not exist
+  here passes, and this host's missing path still fails.
 - `up` with no role starts this host's roles in file order, and prints one line with the roles that
   run on each other host. `up <role>` for a role of another host is refused, names its host, and
   starts nothing.
-- `down`, `attach`, `view`, `titles`, `migrate` and `flush` act on this host's seats. Named with
-  another host's role, each refuses and names the host. A whole-team `down` says that seats on other
-  hosts are not touched. `down --yes <role>` still stops a session of that role that runs here though
-  the file places it elsewhere, and `status` names such a session.
+- `down`, `attach`, `titles`, `migrate` and `flush` act on this host's seats. Named with another
+  host's role, each refuses and names the host. A whole-team `down` says that seats on other hosts are
+  not touched. `down --yes <role>` still stops a session of that role that runs here though the file
+  places it elsewhere, and `status` names such a session.
+- `view` opens panes for this host's seats and prints, for each seat elsewhere, its host and the
+  `attach` command to run there.
 - `status` has a `HOST` column. For a seat of another host it shows the host and makes no tmux,
-  process or folder test. The live state comes with G.
-- `say <role>` for a seat of another host refuses, and says that messages between hosts come with F.
+  process or folder test. The live state comes with M.
+- `say <role>` for a seat of another host refuses, and says that messages between hosts come with J.
   `say all` reaches this host's seats and names the roles it did not reach.
-- A seat's settings, prompt and launch script are generated from this host's values.
-- The roster in a rendered prompt has a host column only when the file has two hosts or more. With one
-  host or no block, the prompt is byte for byte the base's.
-- The figures of `limits:` (the `auto` team limit, the RAM) count this host's roles only.
+- A session that `up` starts has `TEAM_HOST` in its environment.
+- All of this only with a `hosts:` block. Without one, the output of `status` and of `say all` is the
+  base's too.
 
-### D. The hub's listener: pinned TLS, A2A `SendMessage`, and the queue
+### E. The listener: its own user, pinned TLS, and the parser
 
 Acceptance criteria:
-- The relay's code is under `lib/relay/` and is started directly by the tests: this issue does not
-  edit `fabrikito`. It runs on Ruby 3.2 or newer with OpenSSL 3 or newer, with no gem, and refuses
-  anything else with section 2's message. The gate checks these files with the relay's Ruby, and
-  `CLAUDE.md`, `docs/gate.md` and the PR template say so.
-- The listener binds the hub's `listen` or `hub` address only. It takes TLS 1.3 only, with a client
-  certificate whose own key is in force in the team file, checked in the handshake and again on the
+- The code is under `lib/relay/`. It runs on Ruby 3.2 or newer with OpenSSL 3 or newer, with no gem,
+  and refuses anything else with section 2's message. The gate checks these files with the relay's
+  Ruby, and where none is found it says so and counts them as skipped. `CLAUDE.md`, `docs/gate.md`
+  and the PR template say so.
+- The listener binds the hub's `listen` or `address` only. It takes TLS 1.3 only, with a client
+  certificate whose own key is in the trust it was given, checked in the handshake and again on the
   finished connection. No session is resumed and no ticket is given. Cases: a pinned client is served;
   an unpinned one is refused in the handshake and no request of it is parsed; an unpinned certificate
   with a pinned one behind it is refused.
 - TCP is accepted first, and each handshake runs in a thread of its own under a deadline. A peer that
-  sends nothing does not delay another client. At most 8 peers that have not proved a key at once, and
-  2 from one address, apart from 16 for pinned hosts. What unproved peers are refused for is one
-  record for each address and minute.
-- The parser, one case for each point: one request for each connection; `Content-Length` required;
-  `Transfer-Encoding`, a header given twice and a folded header refused; a request line and headers of
-  at most 8 KiB; a body of at most 512 KiB; a time limit on every read; the target compared as sent
-  with the fixed routes, and anything else `404`; JSON read by the plain parser, which builds no
-  objects.
-- `GET /seats/<role>/.well-known/agent-card.json` serves section 4's card for each role of the team.
-  A case checks every field the 1.0 protobuf requires.
-- `SendMessage` on `/seats/<role>` makes section 6's nine checks in order, one case each. A refusal
-  answers with an A2A error and its reason from the fixed list, stores nothing, and writes one record:
-  the time, the peer host, the reason, never the text.
-- An accepted message is first recorded (a numbered, chained record in the hub's own log file, with
-  the text unless the body rule keeps it out), then stored for the receiver's host, then answered with
-  a `Message`: `ROLE_AGENT`, the request's `contextId`, `accepted`, the time. The same `messageId`
-  from the same host again gets the same answer, one record and one stored copy.
-- `FabrikitoFetch` returns what is stored for the calling host, and holds for up to 25 seconds when
-  nothing is. `FabrikitoReport` takes "stored" for a message, after which the hub removes its copy of
-  the text. Both refuse a host that names another.
-- The other ten A2A operations answer as section 4 says, and a request without `A2A-Version: 1.0` gets
-  `VersionNotSupportedError`.
-- No file or folder name comes from a string the peer chose: cases with `/` and `..` in a
-  `messageId`, a role and a host.
-- Section 6's queue limits hold: a full queue refuses with `full` and drops nothing.
+  sends nothing does not delay another client. At most 16 peers that have not proved a key at once,
+  and 2 from one address. A host that has proved its key may hold 3 connections and send many requests
+  on each. What unproved peers are refused for is one record for each address and minute.
+- The parser, one case for each point: `Content-Length` required; `Transfer-Encoding`, a header given
+  twice and a folded header refused; a request line and headers of at most 8 KiB; a body of at most
+  512 KiB; a time limit on every read and on the request as a whole; the target compared as sent with
+  the fixed routes, and anything else `404`; JSON read by the plain parser, which builds no objects.
+- The listener learns the trust in force and the limits from files in the spool folder, writes each
+  request it accepts there, and returns the answer it finds there. It opens no other file of the
+  team: a case runs it with a home folder and a state folder it cannot read.
+- It makes the checks of section 6 that need no secret, with the peer's proved key for the signature,
+  one case for each reason. A refusal stores nothing and writes one record: the time, the peer host,
+  the reason, never the text.
+- It runs as the same user only under a test switch, and `check` and `up` refuse that switch outside
+  a test run.
 - The new `hosts` e2e area starts the listener on `127.0.0.1` with a port the kernel picks, and stops
   it through one function that, under test, refuses a process outside the run. It passes on macOS and
   in the Linux CI job, and prints a counted skip where no accepted Ruby is found.
@@ -1235,183 +1502,281 @@ Acceptance criteria:
 
 Get a second opinion from a fresh reviewer: this code listens on a network.
 
-### E. The relay on every host
+### F. The signed form, and the hub takes a message
+
+Acceptance criteria:
+- One piece of code makes and checks signed objects as section 4 says: the bytes as they are, a fixed
+  first line for each kind, ECDSA P-256 with SHA-256, and the form of each field. Cases: a signature
+  made for one kind does not verify as another; each field with a wrong form is refused; a message
+  whose id, `contextId` or text differs from its signed object is refused.
+- The hub's relay takes each request from the spool and makes every check of section 6 again, in
+  order, one case for each reason. A case changes a request in the spool folder, as a listener that
+  was taken over could: the relay refuses it.
+- A refusal is the error of section 4, with its reason and whether to try again. The other ten A2A
+  operations answer as section 4 says, and a request without `A2A-Version: 1.0` gets
+  `VersionNotSupportedError`.
+- The card of section 4 is served for each role of the team. A case checks every field the 1.0
+  protobuf requires, and that the card names the hub's endpoint.
+- An accepted message is first recorded (a numbered, chained record in the hub's own log, with the
+  text unless it is kept out), then stored for the receiver's host, then answered. The same message
+  from the same host again gets the same answer, one record and one stored copy, also when the queue
+  has filled in between.
+- Section 6's queue limits hold: a full queue answers "try again later" and drops nothing.
+- The rule for bodies that are kept out is one function, used here and by every later writer. A body
+  is kept out when the signed object says so or when this host's own team file does.
+- Every seat but `em` has a `Read` deny on `<state>/hub/`, and every seat an `Edit` deny, in both
+  spellings. Seats of other teams on the host get the `Read` deny once the folder is there.
+- No file or folder name comes from a string the peer chose (cases with `/` and `..` in a message id,
+  a role and a host), and no message text is in any command line.
+- A new page, `docs/hosts-wire.md`, holds the wire: each signed object's fields and first line, the
+  refusal reasons, and the table of notices. Later issues add to it.
+
+Get a second opinion from a fresh reviewer: this code decides what is accepted from the network.
+
+### G. The relay's loop: post, fetch, check, store
+
+The tests start the processes directly. This issue does not edit `fabrikito`.
+
+Acceptance criteria:
+- A message file in the relay's outbox becomes a signed message (with its expiry and its count for
+  the pair of seats) and is posted to the hub over a pinned TLS 1.3 connection. The result is written
+  where `say` will read it. On "try again later", and when the hub does not answer, the message stays
+  and is tried again until it expires. A final refusal ends it. On the hub's own host the same path is
+  taken with no network connection.
+- The hub answers `FabrikitoFetch` with what is stored for the calling host, holding for up to 25
+  seconds when nothing is, and takes a signed `FabrikitoReport`. Both refuse a host that names
+  another.
+- The relay makes the checks of section 6 on each fetched message, against its own trust in force. It
+  stores a good one in its inbox and signs `stored`, after which the hub removes its copy of the
+  text. One that fails is not stored, and the relay signs `not-delivered` with the reason. Cases, with
+  a stand-in hub: a text, a sender and a receiver changed on the way, and an old message sent again.
+- A relay that cannot store a message does not report it as stored, and the hub keeps it.
+- The relay holds the hub to limits: an answer must give its length, is refused past a size limit,
+  and has a deadline as a whole. Cases: an answer that never ends, and one sent a byte at a time.
+- The relay dials only the hub address of its trust in force, accepts only the listener's pinned key,
+  and follows no redirect.
+- A count for a pair of seats that skips a number or goes backwards is recorded. The message is still
+  stored.
+
+### H. The relay in a team: `up`, `down`, `status`
 
 Acceptance criteria:
 - `up` starts `<prefix>-relay` on the team's tmux server when the file has a `hosts:` block, this
-  machine has its key and the runtime is accepted. Otherwise it says why, and starts the seats without
-  it. `status` shows the relay, says when it is missing and how often it was started again. `up`
-  starts it again. A whole-team `down` stops it, and `down <role>` does not. `say`, `view` and
-  `attach` skip the session. Without the block there is no session.
-- The session starts the relay again when it stops by itself, at most 5 times in 10 minutes.
-- A message file in `<state>/relay/outbox/` is signed with the host key and posted to the hub, and its
-  result is written where `say` reads it. When the hub does not answer, the message stays and is tried
-  again. A refusal is final. On the hub's own host the same path is taken with no network connection.
-- The relay fetches, makes checks 2 to 7 of section 6 against its own team file, stores the message in
-  `<state>/relay/inbox/<role>/`, and reports it stored. A message that fails is not stored, and the
-  reason is reported. Cases: a text, a sender and a signature changed between the hub and the relay; a
-  `messageId` seen before; a `sentAt` older than 30 days.
-- The relay dials only the hub address of its own team file, pins the hub's key as the hub pins a
-  host's, and follows no redirect.
-- A host, a key, `console` or a role's place taken out of the team file is in force within one
-  heartbeat, with no command run: a case shows the hub dropping that host's open connection. A host,
-  a key, a place or `console` added is not in force until `up` or `fabrikito host reload`: a case shows
-  it refused before and accepted after. `status` says when the file holds additions that are not in
-  force, and when a changed file did not validate. Each change taken is a record.
-- `host rotate` makes a second key pair and prints the new line. With both keys in the file and in
-  force, both are accepted. With the old one under `retired`, it opens no connection. `host rotate
-  --finish` removes the old private key.
-- A key folder made for another team file is refused.
+  machine has its key and the runtime is accepted. On the hub it also starts the listener, as the
+  listener's user. When one of them cannot start, `up` says why and starts the seats all the same.
+- `status` shows the relay, and on the hub the listener: running, missing, how often started again,
+  and older than the checkout. `up` starts a missing or older one again. A whole-team `down` stops
+  both, and `down <role>` does not. `say`, `view` and `attach` skip the session.
+- The session starts the relay again when it stops by itself, at most 5 times in 10 minutes. When it
+  gives up, each seat of this host gets one `[from fabrikito]` notice that says messages to other
+  hosts are not being sent.
 - Every file under `<state>/relay/` is owner-only and is not written through a link. Seats of this
-  team, and of other teams on the host, have a `Read` and an `Edit` deny on it.
+  team have a `Read` and an `Edit` deny on it, and seats of other teams on the host get them once the
+  folder is there.
 - The relay's pane shows one line for each event, and never a message's text.
+- Without the block there is no session, and everything is byte for byte the base's.
 
-### F. Delivery into a seat, and `say` across hosts
+### I. Changes of trust: in force, reload, rotate
 
 Acceptance criteria:
-- `say <role>` for a seat of another host writes to the outbox, and within 10 seconds prints
+- The trust in force is a file that only `up` and `fabrikito host reload` write. A relay that is
+  started again loads it: a case adds a key to the team file and stops the relay, and after the
+  session has started it again the key is still refused.
+- A host, a key or a role's place taken out of the team file is in force within one heartbeat, with
+  no command run. Cases: the hub drops that host's open connection and the messages of that host that
+  waited in its queues; a relay does not type a message it had stored from a host that has since been
+  taken out.
+- A host, a key or a place added is not in force until `up` or `host reload`: a case shows it refused
+  before and accepted after. `host reload` refuses to run without a terminal.
+- A team file that does not validate closes the relay to other hosts until it validates again: a case
+  takes a host out, leaves a mistake elsewhere in the file, and shows that host refused.
+- `status` says when the file holds additions that are not in force, and when it does not validate.
+  Each change a relay takes is a record. On the hub, the listener's copy of the trust follows each
+  change.
+- `host rotate` makes a second key pair and prints the new line. With both keys in force, the host
+  goes on using the old one. `host rotate --finish` checks that the hub accepts the new key, switches
+  to it and removes the old private key. A key under `retired` opens no connection, and nothing it
+  signs is accepted.
+
+### J. `say` across hosts: the sending side
+
+Acceptance criteria:
+- `say <role>` for a seat of another host hands the message to the relay through the outbox, with the
+  text in a file and never in a command line. Within 10 seconds it prints
   `accepted for <role> (on <host>)`, `queued for <role>:` with why, or `NOT-RELAYED:` with a reason.
-  It writes one line to `messages.log` (`relayed`, `queued` or `NOT-RELAYED`) and exits with status 0
-  for the first two. A text over 64 KiB, a line that starts with a `[from ...]` label, and more than
-  30 messages a minute from one sender are refused on the sending host.
-- The receiving relay delivers through `say`'s delivery: the stand-in's key log holds exactly
-  `[from <role>@<host>]` and the text, and the receiving host's `messages.log` has the `delivered`
-  line. A `say` run by a seat or by a person cannot produce a label with a host in it.
+  It writes one line to `messages.log` (`relayed`, `queued` or `NOT-RELAYED`), and exits with status 0
+  for the first two and 1 for the third.
+- Refused on the sending host, with nothing queued: no relay is running; the text is over 64 KiB; the
+  text holds a character `say` would remove; a line of it starts with a `[from ...]` label; the sender
+  has sent more than 30 messages in the last minute.
+- `say all` types into this host's seats as today, hands the relay one message with an id of its own
+  for each seat elsewhere, and its outcome names every role not reached and why.
+- Nothing crosses as the owner: `say` to a seat of another host from a terminal that is no seat's
+  refuses, and names the way that works (running `say` on that host). The same for `launcher` and
+  `live-test`.
+- The relay tells its seat with a `[from fabrikito]` notice, from its own template: once when no
+  `delivered` came after `notice_after`; once when the message is not delivered or has expired; and
+  once more if `delivered` comes after that. Never the message's text. No notice follows a notice. A
+  notice that cannot be typed yet waits, is tried again, and shows in `status`.
+- The relay accepts an outcome only when it is signed by the host its own team file places the
+  receiver on, or by the hub's relay for `not-delivered`. A case has a stand-in hub report `delivered`
+  for a message it dropped: the sender still gets its notice.
+- A message the hub never accepted leaves the outbox when it expires.
+
+### K. Delivery into a seat
+
+Acceptance criteria:
+- The relay delivers through `say`'s delivery: the stand-in's key log holds exactly
+  `[from <role>@<host>]`, the text, and `| ` before each further line, and the receiving host's
+  `messages.log` has one `delivered` line. The text reaches `say` on standard input. A `say` run by a
+  seat or by a person cannot produce a label with a host in it.
+- A text whose second line starts with a label, in plain form and in the spellings that get past
+  today's check for a kickoff, never appears at the start of a line in the key log.
 - Messages for one seat are delivered in the order the hub accepted them.
-- When `say` refuses, the relay tries again and reports why. `give_up_after` after the hub accepted a
-  message, the hub records it as not delivered, with the last reason or "its host has not fetched it",
-  and tells the receiver's relay to drop it. The receiver delivers no message past that time by its
-  own clock either. Afterwards the text is in no folder on any host.
-- The sender's relay tells its seat with one `[from fabrikito]` notice when no `delivered` came after
-  `notice_after`, and with one when the message is given up. The words come from that relay's own
-  template: the short id, the receiver, a reason from the fixed list, a time. Never the message's
-  text, and never words from another host. No notice follows a notice.
-- `kind: notice` crosses only as a code and its fields. `kind: message` from the sender `fabrikito`
-  is refused by the hub and by the receiving relay.
-- A message the relay may have typed before it stopped is delivered again, with a line that says it
-  may be a repeat.
-- `say all` types into this host's seats as today, hands the relay one copy for each seat elsewhere,
-  and its outcome names every role not reached and why.
-- `say --as-owner <role>` crosses as the owner only from the console host, at a terminal on input and
-  output, under no tmux server. One case for each condition that fails: nothing crosses as the owner.
-  Each crossing is a record of its own kind. The hub and the relays refuse `owner` in every other
-  case.
-- A message to a triage role across hosts is delivered, and afterwards no log, record or folder on any
-  host holds its text, a hash of it or the signature over it.
-- The relay's delivery uses an entry of `say` that a seat cannot use: called from inside a seat, it is
-  refused.
-- With two hosts or more, the rendered prompt has section 5's lines and stays within 199 lines for the
-  example team. With one host or no block, it is byte for byte the base's. The generated settings then
-  also set `isolatePeerMachines`, and the PR says what a live check of it showed, or that none was run.
+- The relay looks at the seat's box before each try. A try that does not go ahead writes no log line
+  and does not count for the repeat rule of #212. It tries again after 5 seconds, then at growing
+  intervals up to a minute, and signs `waiting` with the reason.
+- Just before it types, the relay checks that the sender's host is still in its trust in force and
+  that the message has not expired. A message that expires is signed `not-delivered`, and is never
+  typed afterwards. A case then finds its text in no folder on any host.
+- The relay signs `stored`, `waiting`, `delivered` and `not-delivered`. The hub records each and
+  passes it on unchanged.
+- When the relay cannot know whether a text went in (it stopped while `say` was typing, or `say`
+  pasted and could not press Enter), its next try is preceded by a `[from fabrikito]` notice that the
+  message may be a repeat.
+- The entry of `say` that the relay uses cannot be used from inside a seat: it is refused there.
+- A message to a triage role from another host is delivered, and afterwards no log, record or folder
+  on any host holds its text, a hash of it or its signed object, `say`'s own records of a paste
+  included.
+- A notice crosses only as a code and its fields. Cases with a stand-in sender: text under the
+  `fabrikito` label is refused; the usage warning from a host that is not the hub is refused; one for
+  a role that is not `em` is refused; a field with a wrong form is refused.
 - `status` shows a `NOTICE` for a seat with messages from other hosts waiting, with their number and
   since when.
 
 Get a second opinion from a fresh reviewer: this code types into a session.
 
-### G. The directory, and `status` for every seat
+### L. What a seat is told: the prompt, the skills, the settings
 
 Acceptance criteria:
-- Each relay reports what section 7 lists, at least every `relay.heartbeat`. The hub takes a report
-  only from a pinned host, about itself.
-- Every `FabrikitoFetch` answer carries the directory, and each relay stores it. `status` reads the
-  stored copy and makes no network call: a case runs it with the hub stopped.
+- With two hosts or more, the rendered prompt has section 5's lines and stays within 199 lines for the
+  example team. With one host or no block, it is byte for byte the base's.
+- The line about the message log says that it is this host's, and that the hub holds the team's.
+- The skills `assign`, `ready-for-review`, `review-pr`, `security-triage`, `verify-behavior` and
+  `retro` are read against those lines, and changed where one would send a seat on another host
+  through `SendMessage`. A case of the skills area holds the wording.
+- With two hosts or more, the generated settings turn off connecting to Remote Control at startup and
+  set `isolatePeerMachines`. The PR says what a live check of each showed, or that none was run.
+
+### M. The directory, and `status` for every seat
+
+Acceptance criteria:
+- Each relay sends a signed report with what section 7 lists, at least every `relay.heartbeat`. The
+  hub takes a report only from the host it is about.
+- The hub's relay signs the directory, and every `FabrikitoFetch` answer carries the newest. Each
+  relay checks the signature and stores it. `status` reads the stored copy and makes no network call:
+  a case runs it with the hub stopped.
 - `status` on any host shows every seat with its host. A seat of another host shows its state and the
-  age of the reading, and `?` after three intervals. It shows the relay and hub line, and section 7's
-  notices, one case each: the hub not answering, a host unreachable, a team-file digest that differs,
-  additions not in force, clocks more than 30 seconds apart, different versions, Claude Code not signed
-  in on a host, and a seat running where the file does not place it.
+  age of the reading, and `?` after three intervals. It shows the relay and hub line, and each line of
+  section 7's list, one case each.
 - Everything in `status` that came from another host is escaped as `run-exclusive` escapes a lock
-  holder's record: a case with control characters and a label-like line in a `Status:` line.
+  holder's record: a case with control characters and a label-like line in a `Status:` line. Times
+  are in the local time of the host that prints them.
 - `status --hosts` prints the directory.
 - `up` refuses to start a seat that the directory shows running on another host. `up --here <role>`
   starts it, and that is a record.
-- Once #315 and #316 are on `main`, the report carries `working` or `idle` with its age, and the list
-  of seats without work covers every host. The `fabrikito:team-status` skill reads `status` for seats
-  of other hosts, and treats their `Status:` lines as their own claim.
+- Every ten minutes the relay asks Claude Code whether it is signed in, and reports it: a case uses a
+  stand-in that says no.
 
-### H. The central message log
+### N. The central message log
 
 Acceptance criteria:
-- Each relay sends every new line of its host's `messages.log`, and its own events, as records
-  numbered from 1 with no gap, each with the hash of the one before, and signs the end of each report
-  with the host key. It reads the log as it grows.
-- The hub stores each host's records in that host's file, each as the bytes it received with its own
-  receipt time beside them, and never rewrites a line. A report that does not continue the hub's copy
-  is refused, with where the hub is. A different record for a `seq` the hub holds: both are kept, and
-  `status` says the chain is broken.
-- With the hub stopped, a relay keeps its place and sends when the hub is back: nothing is lost and
-  nothing arrives twice.
-- A `messages.log` that was replaced, that shrank, or whose sent part changed is an event of its own,
-  and sending goes on.
-- `log verify` passes on an untouched log. It fails, naming the host and the `seq`, for a changed
+- Each relay makes a record of every new line of its host's `messages.log`, and of its own events,
+  numbered from 1 with no gap, each with the hash of the one before. It reads the log as it grows,
+  keeps every record it made, and each signed report names its last `seq` and hash.
+- The hub's relay stores each host's records as received, and writes one record into its own chain for
+  each batch. A report that does not continue the hub's copy is refused, with where the hub is. A
+  different record for a `seq` the hub holds: both are kept, and `status` says the chain is broken.
+- With the hub stopped, a relay goes on and sends when the hub is back: nothing is lost and nothing
+  arrives twice.
+- A `messages.log` that was replaced, that shrank, or whose read part changed is an event of its own,
+  and the work goes on. A line longer than 256 KiB is recorded cut, with its length and hash.
+- `log` prints all chains' records in the order of the hub's own chain, with options for a time span,
+  a role and a host. For one message between hosts it shows the hub's record and the receiver's
+  outcomes under one id.
+- `log verify` passes on an untouched log. It fails, naming the chain and the `seq`, for a changed
   byte, a removed record, two records swapped, and a signed end that does not verify with that host's
-  key.
-- `log` prints all hosts' records in the order the hub received them, with options for a time span, a
-  role and a host. For one message between hosts it shows the hub's record, the fetch and the delivery
-  under one id.
+  key, in force or retired. It ends by saying that it was not compared with another host's copy.
+  `log verify --dir <folder>` does the same on a copy.
 - `say`, the hook and the relay call one escaping function in one file. A case feeds the same texts
-  (control characters, U+2028, U+2029, bidi marks, invalid UTF-8) through each and compares the bytes.
-- The body rule is one function that every writer uses.
-- Every seat but `em` has a `Read` deny on `<state>/hub/`, and every seat an `Edit` deny, in both
-  spellings. Seats of other teams on the host get the `Read` deny too. An observer role gets no allow
-  there.
-- Nothing deletes a record. A host's file is continued in a new file each month, with the chain
-  running on: a case crosses a month's end with a test clock.
+  (control characters, U+2028, U+2029, bidi marks, invalid UTF-8) through each, and compares the bytes
+  with each other and with what each writer produces on the base.
+- Nothing deletes a record. A chain is continued in a new file each month: a case crosses a month's
+  end with a test clock.
 
-### I. Checkpoints
+### O. Checkpoints, and a hub that is lost
 
 Acceptance criteria:
-- Every ten minutes in which records arrived (a shorter time under test), the hub writes a checkpoint:
-  each host's last `seq` and hash, the time, the hash of the checkpoint before it, and the key that
-  signs. It signs the exact bytes after a fixed first line.
-- Every `FabrikitoFetch` answer carries the newest checkpoint. Each relay checks its signature with
-  the hub's key from its own team file, that it continues the ones it holds, and that its own entry
-  matches what it sent. Then it appends it to a file of its own. Each kind of mismatch shows in that
-  host's `status`, one case each.
-- Each message carries the hash of the newest checkpoint its sender holds, inside what the sender
-  signed. A receiving relay that holds another hash for the same checkpoint says so in `status`: a
-  case runs a hub that serves two histories.
-- `log verify` checks each checkpoint's signature, its place in the chain and its entries against the
-  logs. `log verify --witness <file>` fails for a hub log cut short after a checkpoint that another
-  host holds.
-- A checkpoint signed with a key now under `retired` still verifies. The hub keeps the certificate of
-  each key it has seen beside the log, and uses one only when its hash is listed in the team file.
+- Every ten minutes in which records arrived (a shorter time under test), the hub's relay writes a
+  checkpoint as a signed object: its number, the time, the hash of the checkpoint before it, and each
+  chain's last `seq` and hash.
+- A relay names the last checkpoint it holds when it fetches, and gets every later one. It checks each
+  one's signature, that it continues the ones it holds, and that its own entry is a record it sent.
+  Then it appends it to a file of its own and writes into its own chain which one it now holds. Each
+  kind of mismatch shows in that host's `status`, one case each.
+- Each message carries the number and hash of the newest checkpoint its sender holds, inside its
+  signed object. A receiving relay that holds another hash for that number says so in `status`: a case
+  runs a hub that serves two histories.
+- `status` prints the number and the short hash of the newest checkpoint the host holds.
+- `log verify` checks each checkpoint's signature, its place in the chain, its entries against the
+  logs, and what each host wrote about the checkpoints it held. `log verify --witness <file>` fails
+  for a hub log cut short after a checkpoint that another host holds.
+- A checkpoint signed with a key now under `retired` still verifies.
+- A hub set up anew: with the new hub's keys in force after a reload, each relay records the change,
+  starts a new chain of checkpoints, and sends its own records again from the first. On the new hub,
+  `log verify` passes for the hosts' chains, and they match the checkpoints the hosts kept from the
+  old hub.
 
-### J. Usage for each seat
+### P. Usage for each seat
 
 Acceptance criteria:
 - With a `hosts:` block, each seat's generated settings and its launch script both set section 9's
   variables to explicit values: the metrics exporter on; the log and trace exporters `none`; the
   switches for prompts, tool details and request bodies off; the endpoint and the protocol by the
-  variables for metrics alone; the resource attributes for the team, the role and the host; the token.
-  Without the block, settings and launch scripts are byte for byte the base's.
-- The relay's metrics listener binds `127.0.0.1` only, on `hosts.<id>.usage_port` or on a port that
-  `up` picked and recorded. A request without the token is refused.
+  variables for metrics alone; changes, not running totals; the resource attributes for the team, the
+  role and the host; the token. Without the block, settings and launch scripts are byte for byte the
+  base's.
+- The relay takes metrics on `127.0.0.1` only, on `hosts.<id>.usage_port` or on a port that `up`
+  picked and recorded, within a size limit, a time limit and a limit on connections. A request without
+  the token is refused.
 - From an export the relay keeps token counts by type and model, and the cost. A case posts an export
   that carries an e-mail address and an account id, and shows that neither is stored or sent on.
-- Totals for each seat and hour go to the hub in the relay's reports. `fabrikito usage`, on any host,
-  prints seat, host and team for 5 hours, 24 hours and 7 days. With the hub away it prints this host's
-  own figures and says so.
+- Totals for each seat and hour go to the hub in the relay's reports, and the hub's relay puts the
+  totals into the directory it signs. `fabrikito usage`, on any host, prints seat, host and team for 5
+  hours, 24 hours and 7 days, with the age of the figures. With the hub away it prints this host's own
+  figures and says so.
 - The PR names what is left for a live check: the form of a real export on the Claude Code version in
   use, and which wins when the settings and the launch script differ.
 
-### K. The account's limit windows, and the warning
+### Q. The account's limit windows, and the warning
 
 Acceptance criteria:
 - With a `hosts:` block, a seat's settings name fabrikito's status line command. It saves the 5-hour
   and 7-day windows (the percentage used and the reset time) with the time into the state folder,
-  prints nothing of its own, then runs the owner's status line command from their settings on the
-  same input and prints its output unchanged. With none configured, it prints nothing.
+  prints nothing of its own, then runs the owner's status line command on the same input and prints
+  its output unchanged. It takes that command from the owner's user settings only, never from a file
+  in a project or a worktree. With none configured, it prints nothing.
 - `say` still finds the input box with it in place: a case has the stand-in draw a status line.
-- The newest reading from any seat is the account's. The relay sends it, the hub keeps the newest
-  across hosts, and `usage` prints it with its age and its seat. With no reading, `usage` says so.
-- When a window passes `relay.usage_warn`, the engineering manager gets one notice for that window, as
-  a code and three fields. `off` sends none.
+- The hub's relay keeps the reading it received last, and `usage` prints it with its age and its
+  seat. With no reading, `usage` says so. A reading whose reset time is further away than its window
+  is long is not taken, and one that claims a later time does not replace one that arrived later.
+- When a window passes `relay.usage_warn`, `em` gets one notice for that window, as a code and three
+  fields, from the hub's relay. `off` sends none.
 - The command opens no credential file.
 
-### L. The verified line for a message from another host
+### R. The verified line for a message from another host
 
-Needs F, and [#332](../../../issues/332), [#333](../../../issues/333) and
+Needs K, and [#332](../../../issues/332), [#333](../../../issues/333) and
 [#334](../../../issues/334) on `main`.
 
 Acceptance criteria:
@@ -1419,13 +1784,14 @@ Acceptance criteria:
   this host's team key, naming the sending role and host. `messages.log` records the text without the
   tag.
 - For a prompt that starts with a `[from <role>@<host>]` label and ends with a valid tag, the checking
-  hook adds the verified line. A label with a host in it and no valid tag gets "not verified". The
-  hook never blocks.
+  hook adds the verified line. This holds for a short message and for one long enough that Claude Code
+  hands it to the hook as pasted content. A label with a host in it and no valid tag gets "not
+  verified". The hook never blocks.
 - A tag made with another host's key does not verify: a case uses two state folders.
 - The prompt's rule from #334 covers it with at most one added clause.
-- With the mode `off` or absent, everything is byte for byte what F produces.
+- With the mode `off` or absent, everything is byte for byte what K produces.
 
-### M. Measure Claude Code's side with real sessions
+### S. Measure Claude Code's side with real sessions
 
 No product code. Not to be started until the owner approves running real sessions: it uses the
 account, as [#326](../../../issues/326) did.
@@ -1437,32 +1803,59 @@ be checked" with the Claude Code version:
   interrupt; in each permission mode a team uses; loaded from the fabrikito plugin.
 - Whether a plugin script is given a `SendMessage` whose receiver is no session on this machine before
   the tool fails, and can take it over.
+- A long message typed by `say`: what Claude Code does when the text holds the closing tag of its
+  pasted-content wrapper, an `@` followed by a path, or the path of an image.
 - The status line data in a seat that nobody is attached to: whether the command runs, and whether it
   carries the limit windows on the account's plan.
 - The usage metrics as JSON: the form of a real export, and which wins when the settings and the
   process environment differ.
-- `isolatePeerMachines` in a seat without Remote Control: whether anything changes, and what happens
-  when the seat tries a message to another machine.
-- A recommendation: keep the paste or replace it, and for which paths, and what F, J and K must
+- `isolatePeerMachines` and the Remote Control setting in a seat: whether anything changes, and what
+  happens when the seat tries a message to another machine.
+- A recommendation: keep the paste or replace it, and for which paths, and what J, K, P and Q must
   change.
 
-### N. Docs, and a live check on two real hosts
+### T. The hosts page, and the docs together
 
 Acceptance criteria:
-- A new page, `docs/hosts.md`: set up a second host (fabrikito at the same version, the relay's Ruby,
-  `host init`, the team file, the logins); the hub's address and what must be able to reach it; enrol,
-  reload, rotate and remove a host; move a seat; read `status`, `log` and `usage`; and what is and is
-  not protected.
+- A new page, `docs/hosts.md`:
+  - setting up a host: fabrikito at the same version, the relay's Ruby, `host init`, the team file,
+    the logins, the checkout with its ignored files, the trust dialog;
+  - setting up the hub: the listener's user, the `sudo` rule, `host init-listener`, the address, and a
+    firewall rule that lets only the team's hosts reach the port;
+  - enrol, reload, rotate and remove a host; move a seat; set up a lost hub again;
+  - copies: copying the log folder away, and what keeping the key folder out of a backup does and does
+    not cover;
+  - reading `status`, `log` and `usage`;
+  - what is and is not protected, in the words of section 6.
 - `docs/how-it-works.md`, `messaging.md`, `safety.md`, `team-file.md`, `commands.md`,
   `troubleshooting.md`, `facts.md`, `README.md` and `teams/example.yaml` agree with what was built, and
   the release notes have the upgrade steps.
-- The live check, with real sessions on a macOS host and an Ubuntu host. It needs the owner's word,
-  because it uses the account. It covers: a message each way, and a reply; a receiving seat at a
-  dialog; a host unplugged; the hub stopped and started; `status` on both; `log verify`; the usage
-  totals and the limit windows. And the A2A project's test kit and command-line client against the
-  hub: what passes, what does not, and whether they can present a client certificate.
-- A comment gives what was run and seen, with "could not be checked" for the rest. This page's status
-  line and its "Not verified" list are updated with it.
+
+### U. A live check on two real hosts
+
+No product code. It needs the owner's word, because it uses the account, and the people A needs.
+
+Acceptance criteria:
+- With real sessions on a macOS host and an Ubuntu host, each row "observed" or "could not be
+  checked", with what was run and seen: a message each way, and a reply; a long message; a receiving
+  seat at a dialog; a host unplugged; the hub's relay stopped and started; the listener running as its
+  own user; `status` on both; `log verify`, alone and against the other host's checkpoints; the usage
+  totals and the limit windows.
+- The A2A project's test kit and command-line client against the hub: what passes, what does not,
+  whether they can present a client certificate and name the extension. The issue is done when each of
+  their checks is listed with its result. It does not need them all to pass.
+- This page's status line and its "Not verified" list are updated with the results.
+
+### V. The turn state and the seats without work, for every host
+
+Needs M, and [#315](../../../issues/315) and [#316](../../../issues/316) on `main`.
+
+Acceptance criteria:
+- A host's report carries `working` or `idle` with its age for each seat, and `status` on any host
+  shows it for every seat.
+- The list of seats without work covers every host.
+- The `fabrikito:team-status` skill reads `status` for seats of other hosts, and treats a `Status:`
+  line from another host as that seat's own claim.
 
 ## Not verified
 
@@ -1471,23 +1864,28 @@ Acceptance criteria:
 - **macOS and a process that listens.** Whether the application firewall or macOS's local network
   privacy stops a listener or a client that was started from a tmux session, as macOS's privacy rules
   stop a seat's file access today without the `wrapper`, was not checked. Issue A does.
+- **The listener's own user.** Starting a process as a second user from a tmux session, and a folder
+  that exactly two users share, were not run on either platform. Issue A does.
 - **Real sessions.** Every claim about Claude Code is from its documentation, or from the measurement
   for #326 on one machine. A relay handing a message to `say` for a real session was not run.
 - **A2A.** The card and the exchange in section 4 are built from the specification's text and protobuf.
   They were not run against the A2A project's test kit, its command-line client or another
-  implementation. Whether those tools can present a client certificate was not checked.
+  implementation. Whether those tools can present a client certificate or name a required extension
+  was not checked. That an extension may add methods is from the project's guide, not from the
+  specification's normative text.
 - **Usage.** The metrics' exact form as JSON on 2.1.316, which of a seat's settings and its process
   environment wins, the status line's limit fields on the owner's plan and in a seat nobody is attached
   to, and running the owner's own status line command after fabrikito's were not run.
-- **`isolatePeerMachines`** in a seat without Remote Control.
+- **The two settings** that keep a seat off Claude Code's messaging between machines.
 - **Typed text during a turn.** #326 saw Claude Code take it at once, for one prompt. A queue of
-  deliveries into a seat that is in a long turn was not run.
+  deliveries into a seat that is in a long turn was not run. Nor was a long message whose text holds
+  the closing tag of Claude Code's pasted-content wrapper.
 - **The plugin-script way into a seat** (section 12): documentation only.
-- **Costs.** The relay's own CPU and memory, a TLS handshake for each message, a request held open by
-  each host and a report every 15 seconds were not measured.
-- **The numbers.** The times (10 seconds, 25 seconds, 5 minutes, 1 hour, 15 seconds, 10 minutes, 30
-  days) and the limits (64 KiB, 512 KiB, 30 and 60 messages a minute, 200 and 1000 messages, 4 and 16
-  MiB, 8 and 16 connections) are judgements.
+- **Costs.** The relay's and the listener's own CPU and memory, a request held open by each host and a
+  report every 15 seconds were not measured.
+- **The numbers.** The times (10 seconds, 25 seconds, 5 minutes, 1 hour, 24 hours, 15 seconds, 10
+  minutes) and the limits (64 KiB, 256 KiB, 512 KiB, 30 and 120 messages a minute, 200 and 1000
+  messages, 4 and 16 MiB, 16 and 3 connections) are judgements.
 - **The oldest Ruby and OpenSSL the relay accepts.** The probe ran on Ruby 4.0 with OpenSSL 4.1. Ruby
   3.2 with OpenSSL 3.0, the versions Ubuntu 24.04 ships, were not run.
 - **The account's terms** for one account on several machines are the owner's to read.
