@@ -61,16 +61,20 @@ typed `/fabrikito:merge-train` covers, are rules in that prompt; the skill is th
 
 - It is on by default. A team file without `sessions.claude.plugin` gets the plugin at its next `up`, and
   with it every skill (and, later, every hook or agent) added to `plugin/` after that. Set
-  `sessions.claude.plugin: false` to leave the flag out. `check` shows the plugin's path, or `off`.
+  `sessions.claude.plugin: false` to leave the flag out: the seats then have no fabrikito skills, and no
+  knowledge pages (`/fabrikito:knowledge`). `check` shows the plugin's path, or `off`.
 - A `--plugin-dir` of your own in `sessions.claude.args` is allowed: the flag repeats, so both load. Your
   installed plugins load as usual alongside it.
 - Seats get an `Edit` deny on `plugin/`, like `lib/` and `roles/` (see [Safety](safety.md)),
   since it is code every seat runs at its next start, and on each plugin a team loads itself with
   `--plugin-dir` in `args` (the folder with everything under it, or the `.zip`; a relative path is taken
   from the seat's folder).
+  The deny covers the knowledge pages too, so a seat's file tools cannot change them. A write through
+  another shell or a script gets past it ([Safety](safety.md)): it is a guard against accidents, not a
+  boundary.
 - What the plugin carries runs in or steers every seat: skills, agents, commands, hooks and MCP
   servers, including hooks and servers declared inline in `plugin.json`. So every pull request that
   changes anything under `plugin/`, `plugin.json` included, gets a security review as well as the
   usual one.
 - Managed settings can turn `--plugin-dir` off (Claude Code's docs say so; not tried here), and then the
-  seats have no fabrikito skills.
+  seats have no fabrikito skills and no knowledge pages.

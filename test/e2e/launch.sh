@@ -140,16 +140,19 @@ echo "--- the knowledge pages come with the plugin (#506)"
 # denied by the deny on plugin/, matched here as check matches a deny (gitignore-style, ** crossing
 # folders): a guard against accidents, as docs/safety.md says a shell write is not checked.
 kpg=$(ls "$PLUG"/skills/knowledge/pages/*.md 2>/dev/null | head -1)
-kdn=""; for r in em w1; do
-  ruby -rjson -e 'path = ARGV[1]
-    hit = JSON.parse(File.read(ARGV[0]))["permissions"]["deny"].any? { |r| spec = r[/\AEdit\((\/\/.*)\)\z/, 1] or next false
-      pat = spec[1..]; pat = "#{pat[0...-3]}/**/*" if pat.end_with?("/**")
-      File.fnmatch(pat, path, File::FNM_PATHNAME | File::FNM_EXTGLOB | File::FNM_DOTMATCH) }
-    exit(hit ? 0 : 1)' $T/state/settings/$r.json "$kpg" 2>/dev/null || kdn="$kdn $r"
-done
-[ -n "$kpg" ] && [ -f "$kpg" ] && [ -z "$kdn" ] && [ "${kpg#$PLUG/skills/knowledge/pages/}" != "$kpg" ] \
-  && ok "a knowledge page (${kpg#$PLUG/}) is under the --plugin-dir every seat got, and its Edit is denied for every seat (em, w1) by the plugin/ deny" \
-  || { bad "knowledge page under the plugin, Edit denied (page: ${kpg:-none}; not denied for:$kdn)"; }
+# kdeny <settings json> <path>: exit 0 when an Edit deny in the file covers the path.
+kdeny() { ruby -rjson -e 'path = ARGV[1]
+  hit = JSON.parse(File.read(ARGV[0]))["permissions"]["deny"].any? { |r| spec = r[/\AEdit\((\/\/.*)\)\z/, 1] or next false
+    pat = spec[1..]; pat = "#{pat[0...-3]}/**/*" if pat.end_with?("/**")
+    File.fnmatch(pat, path, File::FNM_PATHNAME | File::FNM_EXTGLOB | File::FNM_DOTMATCH) }
+  exit(hit ? 0 : 1)' "$@" 2>/dev/null; }
+kdn=""; for r in em w1; do kdeny $T/state/settings/$r.json "$kpg" || kdn="$kdn $r"; done
+# The control: the same settings without the plugin/ deny do not cover the page, so the match above is that deny's.
+ruby -rjson -e 'j = JSON.parse(File.read(ARGV[0])); j["permissions"]["deny"].reject! { |r| r.end_with?("/plugin/**)") }; puts JSON.generate(j)' \
+  $T/state/settings/w1.json > $T/kn-noplug.json 2>/dev/null
+[ -n "$kpg" ] && [ -f "$kpg" ] && [ -z "$kdn" ] && [ "${kpg#$PLUG/skills/knowledge/pages/}" != "$kpg" ] && ! kdeny $T/kn-noplug.json "$kpg" \
+  && ok "a knowledge page (${kpg#$PLUG/}) is under the --plugin-dir every seat got, and its Edit is denied for every seat (em, w1) by the plugin/ deny, not by another" \
+  || { bad "knowledge page under the plugin, Edit denied by the plugin/ deny (page: ${kpg:-none}; not denied for:$kdn)"; }
 echo "--- factory.sh shim (deprecated name, #261)"
 # The old name runs fabrikito with the same arguments and exit status, and says on stderr that it is deprecated.
 shim_new=$($S -c $T/team.yaml check 2>/dev/null); shim_new_rc=$?
