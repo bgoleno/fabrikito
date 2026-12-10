@@ -259,18 +259,24 @@ The hook prints nothing and always exits 0, so a log it cannot write costs that 
 or the tool result. Looking up the seat behind a `uds:` address (with `ps` and `tmux`) gives up after
 2 seconds, killing what it started, and the address is then written as given. The message is written to
 `messages.log` only, which holds every native message in full, private reports to the EM among them,
-except a message to or from `sec` (below): every seat but `em` has a `Read` deny on it (see
+except a message to or from a security seat (below): every seat but `em` has a `Read` deny on it (see
 [Safety](safety.md)). A seat whose hooks are all off
 (`disableAllHooks: true` in the user's settings, and no gate) logs nothing: `check` says which.
-A message to or from `sec` is logged without its body ([#227](../../../issues/227)): by `say` and by the
-hook alike, the line keeps the time, the sender, the recipient and the outcome, and the text is replaced
-by `[body not logged: sec]` (a notify-when-idle call to or from `sec` keeps its placeholder message, which
-holds no text). The hook is also closed on a doubt: a message to a `uds:` address that did not
+A message to or from a security seat is logged without its body ([#227](../../../issues/227),
+[#492](../../../issues/492)). The security seats are the roles that hold the triage record folder: `sec`
+by default, and any role the team file names with `triage: true` (see
+[Second security seat](safety.md#second-security-seat)), the set `check` prints on its `triage` line. By
+`say` and by the hook alike, the line keeps the time, the sender, the recipient and the outcome, and the
+text is replaced by `[body not logged: <role>]`, naming the recipient when it is a security seat, else
+the sender: `[body not logged: sec]` for `sec` (a notify-when-idle call to or from one keeps its
+placeholder message, which holds no text). `say` keeps no text and no hash of such a message in its own
+records either. The hook is also closed on a doubt: a message to a `uds:` address that did not
 resolve to a roster seat (the 2-second lookup ran out, or the sender is outside a roster pane) may be a reply
-to `sec`, so its text is replaced by `[body not logged: unresolved address]`, and the other fields are as
+to a security seat, so its text is replaced by `[body not logged: unresolved address]`, and the other fields are as
 usual. A security point can sit in such a message before it is rated, and
-the log is read by more seats than `sec` and the EM (an observer's team, anyone who copies it). The
+the log is read by more seats than the security seats and the EM (an observer's team, anyone who copies it). The
 delivery checks read only the outcome, so they work as before. A `say all` from another seat is a message
-to every seat, `sec` among them, and is logged in full, as the text is that seat's; send a private point to
-`sec` by name. The seat id is `sec`, the one `lib/team_config.rb` calls `TRIAGE_WRITER`.
+to every seat, the security seats among them, and is logged in full, as the text is that seat's; send a private point to
+a security seat by name. A seat started with settings written before 0.4.0 has no list in its hook, which then treats
+`sec` alone as a security seat, as before; `up` writes the list.
 Messages a seat receives are logged by their sender, so traffic from outside the team is not logged.

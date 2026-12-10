@@ -5,8 +5,11 @@
 # left, and nothing else. Its own team (tx), on the same tmux server and state.
 echo "--- say: a box that holds text (#212)"
 roles=""
-for r in em n1 n2 n3 bl f1 f2 f3 f4 f5 fsh sec; do roles="$roles  $r: { title: Seat $r, workdir: { type: project, path: $T/proj }, prompt_text: \"$r prompt\" }
+for r in em n1 n2 n3 bl f1 f2 f3 f4 f5 fsh sec ctl; do roles="$roles  $r: { title: Seat $r, workdir: { type: project, path: $T/proj }, prompt_text: \"$r prompt\" }
 "; done
+# sec2 holds the triage folder beside sec (roles.sec2.triage, #343); ctl holds none, the control for #492.
+roles="$roles  sec2: { title: Seat sec2, workdir: { type: project, path: $T/proj }, prompt_text: \"sec2 prompt\", triage: true }
+"
 cat > $T/tx.yaml <<Y
 team: tx
 repo: { path: $T/repo, github: local/origin.git }
@@ -136,6 +139,27 @@ txsay sec "SECSENTINEL-292 body"; txsay sec "SECSENTINEL-292 body"
 [ $rc -ne 0 ] && ! echo "$out" | grep -qF "exact text" && [ "$(tail -1 $RL | cut -f4)" = "box-text" ] \
   && ! grep -rqF SECSENTINEL $T/state/say $RL && ! grep -q '^hash=.' $T/state/say/box-sec 2>/dev/null \
   && ok "a say to sec that is refused for the box leaves no body and no hash in say's state, and is not refused as a repeat" || { bad "a refused say to sec leaves nothing (rc=$rc)"; echo "$out"; ls $T/state/say; cat $T/state/say/box-sec 2>/dev/null; }
+# Every role that holds the triage folder (#492), not sec alone: a refused say to sec2 leaves no body and no
+# hash in say's state, while the same to ctl (no triage folder) leaves a hash and is refused as a repeat. Then,
+# with both boxes empty and the label's paste failing (the record stays), sec2's paste record keeps the
+# label only, and ctl's the body as well.
+echo prefill > $T/fake-sec2-mode.txt; echo prefill > $T/fake-ctl-mode.txt
+for r in sec2 ctl; do tmux kill-session -t "=tx-$r:" 2>/dev/null; done; TEAM_VIEW=0 $S -c $T/tx.yaml up --no-view >/dev/null 2>&1; sleep 2
+txsay sec2 "SEC2SENTINEL-492 body"; txsay sec2 "SEC2SENTINEL-492 body"
+[ $rc -ne 0 ] && ! echo "$out" | grep -qF "exact text" && [ "$(tail -1 $RL | cut -f3-4)" = "sec2	box-text" ] && [ -f $T/state/say/box-sec2 ] \
+  && ! grep -rqF SEC2SENTINEL $T/state/say $RL && ! grep -q '^seen ' $T/state/say/box-sec2 \
+  && ok "a say to a second triage role that is refused for the box leaves no body and no hash in say's state, and is not refused as a repeat (#492)" || { bad "a refused say to a second triage role leaves nothing (#492, rc=$rc)"; echo "$out"; cat $T/state/say/box-sec2 2>/dev/null; }
+txsay ctl "CTLTEXT-492 body"; txsay ctl "CTLTEXT-492 body"
+[ $rc -ne 0 ] && echo "$out" | grep -qF "exact text" && grep -q '^seen ' $T/state/say/box-ctl \
+  && ok "the control: a say to a role that holds no triage folder, refused for the box, keeps its hash and is refused as a repeat (#492)" || { bad "the control's refused say (#492, rc=$rc)"; echo "$out"; cat $T/state/say/box-ctl 2>/dev/null; }
+mkdir -p $T/pfshim && printf '#!/bin/sh\n[ "$1" = paste-buffer ] && exit 1\nexec %s "$@"\n' "$(command -v tmux)" > $T/pfshim/tmux && chmod +x $T/pfshim/tmux
+for r in sec2 ctl; do tmux send-keys -t "=tx-$r:" C-u; done; sleep 0.5
+pfsay() { out=$(PATH=$T/pfshim:$PATH TEAM_ROLE=em $S -c $T/tx.yaml say "$1" "$2" 2>&1); rc=$?; sleep 0.5; }
+pfsay sec2 "SEC2SENTINEL-492 paste"; r2=$rc; o2=$out; pfsay ctl "CTLTEXT-492 paste"
+[ $r2 -ne 0 ] && echo "$o2" | grep -qF "could not paste" && [ "$(sed -n 3p $T/state/say/paste-sec2)" = "[from em] " ] && [ -z "$(sed -n '4,$p' $T/state/say/paste-sec2)" ] \
+  && ! grep -rqF SEC2SENTINEL $T/state/say && [ $rc -ne 0 ] && [ "$(sed -n '4,$p' $T/state/say/paste-ctl)" = "CTLTEXT-492 paste" ] \
+  && ok "the paste record of a say to a second triage role keeps the label only, and the control's keeps its body (#492)" || { bad "paste records of a second triage role and the control (#492)"; echo "$o2"; echo "$out"; cat $T/state/say/paste-sec2 $T/state/say/paste-ctl 2>/dev/null; }
+rm -f "$T/state/say/paste-sec2" "$T/state/say/paste-ctl"
 # The refusals' log is never appended to through a second name (a hard link), as the message log (#216).
 mv $RL $RL.keep; printf 'other name\n' > $T/rl-sent; cp $T/rl-sent $T/rl-sent.want; ln $T/rl-sent $RL
 txsay n1 "HARDLINK text"

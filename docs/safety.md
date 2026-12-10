@@ -310,7 +310,8 @@ roles:
 ```
 
 `check` then lists it on the `triage` line beside `sec`, and gives it the same allow on its `added`
-line. A role that lists `fabrikito:security-triage` but does not hold the folder is warned about.
+line. The message log keeps no body of a message to or from it, as for `sec` (see
+[The message log](messaging.md#the-message-log)). A role that lists `fabrikito:security-triage` but does not hold the folder is warned about.
 `triage: false` on `sec` takes the folder from it, and `triage: true` on `em` is refused. A seat that
 is already running keeps its old settings until it restarts, and the seats already running learn of
 a new one only when they restart (see [What `up` does](how-it-works.md#what-up-does), step 4).

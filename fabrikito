@@ -152,6 +152,15 @@ VIEW_WINDOW=$(cfg get display.window)
 ROLES=$(cfg ids | tr '\n' ' ')
 STATE=$(cfg get state.dir)
 LOG="$STATE/messages.log"
+# The roles that hold the triage record folder (roles.<id>.triage, #343): the set check prints, and the
+# one the SendMessage hook gets. The log keeps no body of their messages, and say no text or hash (#492).
+TRIAGE_ROLES=$(cfg get triage.roles)
+# triage_role <role>: whether <role> holds the triage record folder.
+triage_role() {
+  [ -n "$1" ] || return 1
+  case " $TRIAGE_ROLES " in *" $1 "*) return 0 ;; esac
+  return 1
+}
 
 title() { cfg role "$1" title; }
 session() { cfg role "$1" session; }
@@ -1659,8 +1668,8 @@ seat_unlock() { exec 9>&-; }
 #                 refused: sender, receiver and message, in the 600 file only, never in a log
 #   paste-<role>  what say pasted that has not been confirmed submitted: sender, time, label, body.
 #                 Written before the paste, removed after the Enter, so a crash or a partial paste
-#                 leaves it. A message to or from sec keeps no body in it (#227): flush then matches
-#                 only the label.
+#                 leaves it. A message to or from a role that holds the triage folder (sec by
+#                 default) keeps no body in it (#227, #492): flush then matches only the label.
 #   <state>/say-refusals.log   time, sender, receiver and class of each refusal, with no text and no
 #                 hash: one write per line, appended
 SAY_RESEND_WINDOW=${FABRIKITO_SAY_RESEND_WINDOW:-${FACTORY_SAY_RESEND_WINDOW:-300}}   # seconds a refused text stays refused while the box still holds text (FACTORY_SAY_*, the old names, are read in 0.4.0 only: #273)
@@ -1722,9 +1731,10 @@ say_box_blocked() {
   local to=$1 label=$2 body=$3 why=$4 sender h now first=0 last=0 count=0 k t v class=box-text out lastseen="" kept="" n=0
   sender=${label#\[from }; sender=${sender%\] }
   h=$(printf '%s\n%s\n%s' "$sender" "$to" "$body" | sha256_hex) || h=""
-  # No hash for a message to or from sec (sec on #292): a short text could be guessed from it. The cost
-  # is that such a message is not refused as a repeat; it is refused for the box, as the first time.
-  if [ "$to" = sec ] || [ "$sender" = sec ]; then h=""; fi
+  # No hash for a message to or from a security seat, one that holds the triage folder (sec on #292,
+  # #492): a short text could be guessed from it. The cost is that such a message is not refused as a
+  # repeat; it is refused for the box, as the first time.
+  if triage_role "$to" || triage_role "$sender"; then h=""; fi
   now=$(date +%s)
   # The record holds first, last and count for the seat, and one "seen <time> <hash>" line for each of
   # the last SAY_SEEN_MAX texts refused, newest first: the window is per text, so two senders, or one
@@ -1762,10 +1772,10 @@ count=$((count + 1))$kept
 }
 
 # say_paste_record <to> <label> <body>: what is about to be pasted into seat $1's box. A message to or
-# from sec keeps its label only, as no body of it is logged (#227).
+# from a role that holds the triage folder keeps its label only, as no body of it is logged (#227, #492).
 say_paste_record() {
   local sender=${2#\[from }; sender=${sender%\] }
-  if [ "$1" = sec ] || [ "$sender" = sec ]; then set -- "$1" "$2" ""; fi
+  if triage_role "$1" || triage_role "$sender"; then set -- "$1" "$2" ""; fi
   say_state_put "paste-$1" "$sender
 $(date +%s)
 $2
@@ -2141,10 +2151,13 @@ cmd_say() {
   if log_unsafe; then
     lrc=1
   else
-    # A say to or from the security seat is logged without its body (#227), as lib/log_message.sh does
-    # for SendMessage: the line keeps the time, sender, recipient and status. The id is TRIAGE_WRITER in
-    # lib/team_config.rb. Refused and failed says count too: the text was typed either way.
-    if [ "$to" = sec ] || [ "$from" = sec ]; then body='[body not logged: sec]'; else body=$(log_field "$*"); fi
+    # A say to or from a security seat, one that holds the triage folder, is logged without its body
+    # (#227, #492), as lib/log_message.sh does for SendMessage: the line keeps the time, sender,
+    # recipient and status, and the marker names the recipient when it is one, else the sender. Refused
+    # and failed says count too: the text was typed either way. A say to all is not one to them.
+    if triage_role "$to"; then body="[body not logged: $to]"
+    elif triage_role "$from"; then body="[body not logged: $(log_field "$from")]"
+    else body=$(log_field "$*"); fi
     printf '%s\t%s\t%s\t%s\t%s\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "$(log_field "$from")" "$to" \
       "$([ "$rc" -eq 0 ] && echo delivered || echo NOT-DELIVERED)" "$body" >>"$LOG" || lrc=$?
   fi

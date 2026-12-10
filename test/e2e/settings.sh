@@ -489,11 +489,12 @@ ss_em=$(sshook < $T/state/settings/em.json); ss_w1=$(sshook < $T/state/settings/
   && ok "every seat (em, w1, w2): one SessionStart hook running session_start.sh with state, role, workdir" || { bad "SessionStart hook"; echo "$ss_em"; echo "$ss_w1"; echo "$ss_w2"; }
 # Every seat logs its SendMessage traffic to messages.log (#39): a PostToolUse hook for a message that
 # went out and a PostToolUseFailure hook for one that failed, both on SendMessage only, with the log,
-# the sender's role and the roster's session-to-role map as arguments.
+# the sender's role, the roles that hold the triage folder (#492: none in this team, which has no sec)
+# and the roster's session-to-role map as arguments.
 smhook() { ruby -rjson -e 'j = JSON.parse(STDIN.read); h = j["hooks"] || {}
   puts(%w[PostToolUse PostToolUseFailure].map { |e| a = h[e] || []; x = (a[0] || {}).fetch("hooks", [])[0] || {}
     [e, a.size, (a[0] || {})["matcher"], x["type"], x["command"], *x["args"], x["timeout"]].join(" | ") })' 2>&1; }
-smwant() { for e in PostToolUse PostToolUseFailure; do echo "$e | 1 | SendMessage | command | $RSRC/lib/log_message.sh | $T/state/messages.log | $1 | tt-em=em | tt-w1=w1 | tt-w2=w2 | 5"; done; }
+smwant() { for e in PostToolUse PostToolUseFailure; do echo "$e | 1 | SendMessage | command | $RSRC/lib/log_message.sh | $T/state/messages.log | $1 | --triage= | tt-em=em | tt-w1=w1 | tt-w2=w2 | 5"; done; }
 sm_em=$(smhook < $T/state/settings/em.json); sm_w1=$(smhook < $T/state/settings/w1.json); sm_w2=$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/team.yaml settings w2 | smhook)
 [ "$sm_em" = "$(smwant em)" ] && [ "$sm_w1" = "$(smwant w1)" ] && [ "$sm_w2" = "$(smwant w2)" ] \
   && ok "every seat (em, w1, w2): SendMessage logging hooks on PostToolUse and PostToolUseFailure, with log, role and the session map" || { bad "SendMessage logging hooks"; echo "$sm_em"; echo "$sm_w1"; }
@@ -620,6 +621,16 @@ trules() {
 }
 t2=$(trules $T/sec2.yaml "sec sec2" em "w1 w2")
 t2chk=$($S -c $T/sec2.yaml check 2>&1); t2sect() { echo "$t2chk" | sed -n "/^\[$1\]/,/^\[/p"; }
+# The log hook of every seat gets the same set, so the log keeps no body of sec2's messages either (#492);
+# with sec alone it is --triage=sec, and get triage.roles, which say reads, prints the same set.
+t2hook=""
+for r in em sec sec2 w1; do
+  TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/sec2.yaml settings $r | smhook | grep -qF " | $r | --triage=sec,sec2 | " || t2hook="$t2hook $r"
+done
+TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/sec.yaml settings w1 | smhook | grep -qF " | w1 | --triage=sec | " || t2hook="$t2hook sec.yaml-w1"
+[ "$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/sec2.yaml get triage.roles)" = "sec sec2" ] || t2hook="$t2hook get-triage.roles"
+[ -z "$t2hook" ] && ok "triage roles: every seat's log hook gets --triage= with the roles that hold the folder (sec and sec2; sec alone by default), the set say reads too (#492)" \
+  || bad "triage roles: the log hook's --triage= set:$t2hook"
 [ -z "$t2" ] && [ "$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/sec2.yaml get state.triage_dir)" = "$T/state/triage" ] \
   && ok "triage roles: sec2, named with triage: true, gets the Edit and Read allow sec has; sec keeps them, em keeps Read only, and w1 and w2 (not named) keep both denies, both spellings (#343)" \
   || { bad "triage roles: a second named role:$t2"; tset $T/sec2.yaml sec2 allow | grep triage; tset $T/sec2.yaml sec2 deny | grep triage; }
