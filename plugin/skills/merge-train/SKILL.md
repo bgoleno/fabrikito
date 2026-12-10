@@ -219,14 +219,39 @@ nothing outside its scratch clone. Use it to see what a real run would do.
      - **A reference to a marker that is gone or changed** stops the train. A reference is every id
        in a clearance line, and every link on a `held point: <URL>` line in a verdict or QA report
        (`fabrikito:review-pr` step 7, `fabrikito:verify-behavior` step 8; the line starts with
-       `held point:` in any case, after any list mark or bold). A link to a comment on this PR
+       `held point:` in any case, after any list mark or bold). Each must still be a comment on
+       this PR (in `gh pr view <n> --json comments` now) whose whole text is exactly a marker line.
+       If one is missing (deleted) or its text is no longer exactly that line (edited), stop, and
+       name the comment that refers to it and the id. A `held point:` line whose link is not to a
+       comment on this PR stops the train too. Never read a missing or edited marker as no hold.
+     - **A link on an older held-point line:** a link to a comment on this PR
        (`.../pull/<n>#issuecomment-<id>`) on another line of a verdict or QA report that says it is
-       a held point ("held point", "sent to sec" or "marker"), the form older reports use, is one
-       too. Each must still be a comment on this PR (in `gh pr view <n> --json comments` now) whose
-       whole text is exactly a marker line. If one is missing (deleted) or its text is no longer
-       exactly that line (edited), stop, and name the comment that refers to it and the id. A
-       `held point:` line whose link is not to a comment on this PR stops the train too. Never
-       read a missing or edited marker as no hold.
+       a held point ("held point", "sent to sec" or "marker"), the form older reports use. Read the
+       comment it names, in this order:
+       - its whole text is exactly a marker line now: it is a reference, checked as above, whatever
+         its edit history;
+       - it is gone, or was ever edited (`includesCreatedEdit` is true for it in
+         `gh pr view <n> --json comments`: it may once have been a marker): stop, as for a marker
+         that is gone or edited;
+       - it is live, never edited, and all of these hold, it is context:
+         - it is itself a verdict or a QA check in the form "What counts" gives above (a comment
+           that starts with a role id as a whole word and has one verdict line, or a QA check's
+           first line), or a comment that starts with `sec` as a whole word and has a clearance
+           line (below);
+         - its author's login is the login of the account the seats use, as for a verdict above;
+         - its text holds neither "one point sent to sec" nor "one change sent to the author"
+           anywhere, in any case.
+
+         List it in your report as context, by id. It stops nothing and clears nothing: a verdict
+         that cleared a hold, linked this way, is not a clearance, and the markers on the PR are
+         checked as above all the same;
+       - anything else stops the train, as a link to a comment that is not a marker does (fail
+         closed). That includes a comment by another login, one that holds a marker's words inside
+         it, and a marker with a typo (a trailing period, backticks, bold): such a marker is not a
+         marker line and holds nothing of its own, so the line linking it is the only sign of the
+         point. Name the comment that refers to it and the id.
+
+       A link on a `held point:` line is never context: it must be a marker, as above.
      - **Any link to a comment on this PR that is gone** stops the train too, wherever it sits in a
        verdict, QA report or clearance: what it pointed at cannot be checked. A link to a live
        comment that is not a marker, on a line that does not say it is a held point (an earlier
@@ -305,7 +330,8 @@ nothing outside its scratch clone. Use it to see what a real run would do.
      check), may change its result, and every comment and review step 5 counted must still have
      the text it had then: one edited or gone during the gate stops. A gate takes a while; a
      reviewer may have spoken during it. Check every marker reference again as step 5 says: a
-     marker deleted or edited during the gate stops.
+     marker deleted or edited during the gate stops. Every link step 5 took as context must still
+     be live and never edited: one gone or edited stops.
    - A message can reach you during the gate too: read your note's file again, and handle a
      security report about this PR that arrived since step 5 as step 5 says (with no marker on the
      PR yet: write the entry, ask for the marker, then stop).
@@ -370,8 +396,8 @@ nothing outside its scratch clone. Use it to see what a real run would do.
 
 ## What to report
 In your session, and to the owner as your role prompt says (a dry run only in your session):
-- One line per PR: number, `H` (7 characters), the clearances counted at `H`, the quick checks'
-  results, which whole run cleared it (the top's, or the bisection's passing run), `T`, and one of
+- One line per PR: number, `H` (7 characters), the clearances counted at `H`, every link step 5 took
+  as context, by id (or `none`), the quick checks' results, which whole run cleared it (the top's, or the bisection's passing run), `T`, and one of
   `merged <merge commit>`, `would merge`, `stopped: <reason>` or `not reached`.
 - The whole run's result line, and the tree it ran on (the top of the stack), or why it did not run;
   each bisection run with the merge commit and tree it ran on; and the count comparison with `B0`'s

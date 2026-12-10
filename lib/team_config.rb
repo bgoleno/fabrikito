@@ -25,7 +25,14 @@
 require 'yaml'
 require 'json'
 require 'pathname'
-require_relative 'platform'
+# platform.rb is required by a path relative to this file's folder, made the working folder for that
+# require only (#465). On macOS, Ruby 2.6's File.expand_path drops U+200C (and the other characters #442
+# names) from an absolute path, and require_relative, require and load all expand the path they get: an
+# install folder whose name holds one failed to load here. A relative path is expanded against the working
+# folder as getcwd returns it, which keeps every character. Dir.chdir changes the process's folder for the
+# block (it warns when nested and is not thread-safe): this file is run only as a script, never required
+# from inside another chdir block, and no thread is started before this line.
+Dir.chdir(__dir__) { require './platform' }
 
 def die(msg)
   warn "team config error: #{msg}"
@@ -1489,7 +1496,14 @@ class TeamConfig
     out = [spelled(repo_path), real_path(repo_path)]
     return [out.uniq, nil] unless workdir_type(id) == 'project'
 
-    found = [spelled(workdir(id)), real_path(workdir(id))].uniq.map { |p| [p, *memory_root(p)] }
+    found = [spelled(workdir(id)), real_path(workdir(id))].uniq.map do |p|
+      r, why = memory_root(p)
+      # A checkout whose path or real path is not valid UTF-8 (a link to a folder with such a name, #449) names no
+      # memory folder: what Claude Code makes of the bytes is not known, and they cannot go into the settings JSON
+      # (#memory_paths' name would raise, or be a guess). So that spelling finds no checkout, and check says so.
+      bad = r && [r, real_path(r)].find { |s| !s.dup.force_encoding(Encoding::UTF_8).valid_encoding? }
+      bad ? [p, nil, "its checkout's real path (#{log_field(bad)}) is not valid UTF-8"] : [p, r, why]
+    end
     sure = found.select { |_, r, why| r && why.nil? }
     guessed = found.select { |_, r, why| r && why }
     sure.each { |_, r, _| out += [r, real_path(r)] }
