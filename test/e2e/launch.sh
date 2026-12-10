@@ -31,8 +31,21 @@ grep -qF "Reply with exactly one line, \`fabrikito plugin loaded\`, and nothing 
 # seat. No skill runs a shell command when it loads or declares hooks (#476), with no list to allow one, and
 # the frontmatter is one YAML document. Names of projects or people cannot be told apart generically: the
 # pre-commit git grep covers them.
+# The load-time shell forms, one matcher for skill_check and plugin_check (#483). Claude Code runs !`cmd` and a
+# ```! fence when the skill or command loads, without asking (#476). It matches more than a line start or
+# ASCII whitespace before them (any Unicode whitespace, a fence anywhere), and a ! before an argument
+# placeholder ($ARGUMENTS, $0) becomes !`cmd` when the argument holds one (sec and tl on #479). It escapes !`
+# and `! inside an argument value but not backticks at its end, so a ! after a placeholder ($ARGUMENTS!,
+# `$1``!) completes a ```! fence when the value ends in backticks. So the markers are refused anywhere in the
+# file, with no anchor, to fail closed: code blocks and the frontmatter included, a tilde fence too, and `!
+# (which covers ```!) on its own.
+shell_form_rb='
+SHELL_FORM_MSG = "runs a shell command when it loads (a !\x60, \x60!, !$ or ~~~! anywhere, or a ! after a $ placeholder)"
+def loads_shell?(t)
+  ["!\x60", "\x60!", "!$", "~~~!"].any? { |k| t.include?(k) } || !(t =~ /\$[^\s!]*!/).nil?
+end'
 # skill_check <plugin folder>: prints "ok <n>" for n skills that pass, else one line per refusal.
-skill_check() { ruby -ryaml -e '
+skill_check() { ruby -ryaml -e "$shell_form_rb" -e '
   owner_only = %w[merge-train]
   may_allow_tools = %w[]
   errs = []; n = 0
@@ -51,14 +64,8 @@ skill_check() { ruby -ryaml -e '
     errs << "#{s}: an @@PLACEHOLDER@@ is left" if t =~ /@@[A-Z_]+@@/
     errs << "#{s}: owner-only, needs disable-model-invocation: true" if owner_only.include?(s) && fm["disable-model-invocation"] != true
     errs << "#{s}: allowed-tools needs review (add the skill to may_allow_tools in test/e2e/launch.sh)" if fm.key?("allowed-tools") && !may_allow_tools.include?(s)
-    # Claude Code runs !`cmd` and a ```! fence when the skill loads, without asking (#476). It matches more
-    # than a line start or ASCII whitespace before them (any Unicode whitespace, a fence anywhere), and a !
-    # before an argument placeholder ($ARGUMENTS, $0) becomes !`cmd` when the argument holds one (sec and tl
-    # on #479). It escapes !` and `! inside an argument value but not backticks at its end, so a ! after a
-    # placeholder ($ARGUMENTS!, `$1``!) completes a ```! fence when the value ends in backticks. So the markers
-    # are refused anywhere in the file, with no anchor, to fail closed: code blocks and the frontmatter
-    # included, a tilde fence too, and `! (which covers ```!) on its own.
-    errs << "#{s}: runs a shell command when it loads (a !\x60, \x60!, !$ or ~~~! anywhere, or a ! after a $ placeholder)" if ["!\x60", "\x60!", "!$", "~~~!"].any? { |k| t.include?(k) } || t =~ /\$[^\s!]*!/
+    # The load-time shell forms: shell_form_rb, above.
+    errs << "#{s}: #{SHELL_FORM_MSG}" if loads_shell?(t)
     errs << "#{s}: declares hooks, which run commands on a seat\x27s tool calls without asking" if fm.key?("hooks")
   end
   errs << "no skills found" if n.zero?
@@ -126,6 +133,89 @@ echo "$skl" | grep -q "^clean:" && skl_bad="$skl_bad clean"
 mkdir -p $T/utfplug/skills/bad-utf8; printf -- '---\nname: bad-utf8\ndescription: planted\n---\nBad byte: \377\n' > $T/utfplug/skills/bad-utf8/SKILL.md
 skl=$(skill_check $T/utfplug)
 [ "$skl" = "bad-utf8: SKILL.md is not valid UTF-8" ] && ok "the plugin skill check refuses a SKILL.md that is not valid UTF-8, naming it" || { bad "plugin skill check on invalid UTF-8"; echo "$skl" | head -3; }
+# #483: what a plugin runs outside its skills. Hooks declared at plugin level (hooks/hooks.json, or the hooks
+# key of the manifest, which Claude Code merges with that file) run commands on every seat's tool calls
+# without asking. A command file under commands/ (the older form of a skill, nested folders included) runs a
+# load-time shell form as a skill does. The manifest's commands key replaces commands/ with paths or inline
+# text this check does not read, so it is refused too, to fail closed.
+# plugin_check <plugin folder>: prints "ok <n>" for n command files that pass, else one line per refusal.
+plugin_check() { ruby -rjson -ryaml -e "$shell_form_rb" -e '
+  root = ARGV[0]; errs = []; n = 0
+  hooks_msg = "which run commands on a seat\x27s tool calls without asking"
+  hj = File.join(root, "hooks", "hooks.json")
+  errs << "hooks/hooks.json: declares plugin-level hooks, #{hooks_msg}" if File.exist?(hj) || File.symlink?(hj)
+  mf = File.join(root, ".claude-plugin", "plugin.json")
+  if File.exist?(mf) || File.symlink?(mf)
+    man = (JSON.parse(File.read(mf, encoding: "UTF-8")) rescue nil)
+    if !man.is_a?(Hash) then errs << ".claude-plugin/plugin.json: does not parse as a JSON object"
+    else
+      errs << ".claude-plugin/plugin.json: declares plugin-level hooks (the hooks key), #{hooks_msg}" if man.key?("hooks")
+      errs << ".claude-plugin/plugin.json: names commands (the commands key) by paths or text this check does not read" if man.key?("commands")
+    end
+  end
+  # Every entry under commands/, at any depth and dot-files included. A link is refused, not followed: the
+  # glob does not go into a linked folder, so what is behind it would not be read.
+  cd = File.join(root, "commands")
+  Dir.glob("**/*", File::FNM_DOTMATCH, base: cd).sort.each do |rel|
+    next if [".", ".."].include?(File.basename(rel))
+    p = File.join(cd, rel); c = "commands/#{rel}"
+    if File.symlink?(p) then errs << "#{c}: is a link, which this check does not follow"; next end
+    next unless File.file?(p)
+    n += 1
+    # As UTF-8 whatever the locale, as in skill_check.
+    t = File.read(p, encoding: "UTF-8")
+    unless t.valid_encoding? then errs << "#{c}: not valid UTF-8"; next end
+    # The frontmatter is optional in a command file. When the file opens with one, it is read as skill_check
+    # reads it: one YAML document, a mapping.
+    if t.start_with?("---")
+      m = t.match(/\A---\n(.*?)\n---\n/m)
+      fm = m && (YAML.safe_load(m[1]) rescue nil)
+      unless fm.is_a?(Hash) then errs << "#{c}: a frontmatter that does not parse"; next end
+      unless (YAML.parse_stream(m[1]).children.size rescue 0) == 1 then errs << "#{c}: the frontmatter must be one YAML document"; next end
+      errs << "#{c}: declares hooks, #{hooks_msg}" if fm.key?("hooks")
+    end
+    errs << "#{c}: #{SHELL_FORM_MSG}" if loads_shell?(t)
+  end
+  puts errs.empty? ? "ok #{n}" : errs' "$1" 2>&1; }
+cmp=$T/cmdplug; mkdir -p $cmp/.claude-plugin $cmp/hooks $cmp/commands/sub
+printf '{ "name": "cmdplug", "hooks": { "PreToolUse": [] }, "commands": "./commands/" }\n' > $cmp/.claude-plugin/plugin.json
+printf '{ "hooks": { "PreToolUse": [] } }\n' > $cmp/hooks/hooks.json
+# The command files are the planted skills above, so each shell form is the one the skill check refuses.
+cmd_shell="sh-start sh-space sh-nbsp sh-lsep sh-midfence sh-arg arg-end arg-tick arg-zero arg-ticks"
+for s in $cmd_shell hooked doc-two clean; do cp "$T/badplug/skills/$s/SKILL.md" "$cmp/commands/$s.md"; done
+cp "$T/badplug/skills/sh-fence/SKILL.md" "$cmp/commands/sub/sh-fence.md"
+printf 'Bad byte: \377\n' > $cmp/commands/bad-utf8.md
+pc=$(plugin_check $cmp); pc_bad=
+for x in "hooks/hooks.json: declares plugin-level hooks, which run commands on a seat's tool calls without asking" \
+  ".claude-plugin/plugin.json: declares plugin-level hooks (the hooks key), which run commands on a seat's tool calls without asking" \
+  ".claude-plugin/plugin.json: names commands (the commands key) by paths or text this check does not read" \
+  "commands/hooked.md: declares hooks, which run commands on a seat's tool calls without asking" \
+  "commands/doc-two.md: the frontmatter must be one YAML document" \
+  "commands/bad-utf8.md: not valid UTF-8"; do
+  echo "$pc" | grep -qxF "$x" || pc_bad="$pc_bad [${x%%:*}]"
+done
+for s in $cmd_shell sub/sh-fence; do
+  echo "$pc" | grep -qxF "commands/$s.md: runs a shell command when it loads (a !\`, \`!, !\$ or ~~~! anywhere, or a ! after a \$ placeholder)" || pc_bad="$pc_bad $s"
+done
+echo "$pc" | grep -q "^commands/clean.md:" && pc_bad="$pc_bad clean"
+[ "$(echo "$pc" | grep -c .)" = 17 ] || pc_bad="$pc_bad (count $(echo "$pc" | grep -c .), not 17)"
+[ -z "$pc_bad" ] && ok "the plugin check refuses plugin-level hooks (hooks/hooks.json, the manifest's hooks key), the manifest's commands key, and a command file, nested or not, that runs a shell command when it loads, declares hooks, has two frontmatter documents or is not UTF-8, naming each; a clean command passes" || { bad "plugin check on a planted plugin (wrong:$pc_bad)"; echo "$pc"; }
+# The non-ASCII command (sh-nbsp) is the one the locale could change, so it must be refused in both.
+echo "$pc" | grep -q '^commands/sh-nbsp.md: runs a shell command' && [ "$(LC_ALL=C LANG=C plugin_check $cmp)" = "$pc" ] \
+  && ok "the plugin check gives the same result under LC_ALL=C" || { bad "plugin check under LC_ALL=C"; LC_ALL=C LANG=C plugin_check $cmp | head -3; }
+# A manifest that is not a JSON object is refused, not read as one with no hooks.
+mkdir -p $T/manplug/.claude-plugin; printf '{ "name": "manplug",\n' > $T/manplug/.claude-plugin/plugin.json
+pc=$(plugin_check $T/manplug)
+[ "$pc" = ".claude-plugin/plugin.json: does not parse as a JSON object" ] && ok "the plugin check refuses a manifest that does not parse, naming it" || { bad "plugin check on a manifest that does not parse"; echo "$pc" | head -3; }
+# A link under commands/ is refused, not followed (a linked folder is not read by the glob), and a command's
+# frontmatter that does not parse is refused, not skipped.
+mkdir -p $T/lnkplug/commands; ln -s $T/badplug/skills/sh-start $T/lnkplug/commands/linked
+printf -- '---\nhooks: [\n---\nUnclosed.\n' > $T/lnkplug/commands/badfm.md
+pc=$(plugin_check $T/lnkplug)
+[ "$pc" = "$(printf '%s\n' "commands/badfm.md: a frontmatter that does not parse" "commands/linked: is a link, which this check does not follow")" ] \
+  && ok "the plugin check refuses a link under commands/ and a command frontmatter that does not parse, naming each" || { bad "plugin check on a link and a bad frontmatter"; echo "$pc" | head -3; }
+pc=$(plugin_check $SRC/plugin)
+case $pc in "ok "*) ok "the shipped plugin declares no plugin-level hooks and no command runs a shell command when it loads (${pc#ok } command files)" ;; *) bad "plugin check on the shipped plugin"; echo "$pc" ;; esac
 # Each fabrikito skill the example team names in a role's skills: exists in the plugin.
 miss=""; for x in $(grep -o 'fabrikito:[a-z][a-z0-9-]*' $SRC/teams/example.yaml | sort -u); do [ -f "$SRC/plugin/skills/${x#fabrikito:}/SKILL.md" ] || miss="$miss $x"; done
 [ -z "$miss" ] && grep -q '"fabrikito:assign"' $SRC/teams/example.yaml && ok "every fabrikito skill named in teams/example.yaml exists in plugin/skills" || bad "example.yaml names missing fabrikito skills:$miss"
