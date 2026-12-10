@@ -168,7 +168,7 @@ fi
 pf_442=$(printf 's\342\200\214\342\200\215\342\200\216\342\200\217\342\200\252\342\200\253\342\200\254\342\200\255\342\200\256\342\201\252\342\201\253\342\201\254\342\201\255\342\201\256\342\201\257\357\273\277')
 for pf_n in "$pf_442" "s$(printf '\303\251')" 's\x41'; do
   mkdir -p "$PF/esc/$pf_n" && cp $PF/slp "$PF/esc/$pf_n/slp"
-  rm -f $PF/slp.up2; "$PF/esc/$pf_n/slp" $PF/slp.up2 & pf_epid=$!
+  rm -f "$PF/slp.up2"; "$PF/esc/$pf_n/slp" "$PF/slp.up2" & pf_epid=$!
   for pf_i in $(seq 1 100); do [ -e $PF/slp.up2 ] && break; sleep 0.1; done
   pf_ereal=$(cd "$PF/esc/$pf_n" && pwd -P)/slp
   pf_seen=; for pf_i in 1 2 3 4 5 6 7 8 9 10; do pf_seen=$(exe_of_pid $pf_epid 2>/dev/null) && [ -n "$pf_seen" ] && break; sleep 0.2; done
