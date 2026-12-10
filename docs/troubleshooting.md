@@ -103,6 +103,14 @@ The seat's worktree folder is not there, for example because the storage volume 
 the volume. A worktree seat should stop and tell the EM rather than work elsewhere. See
 [The commands](commands.md#the-commands).
 
+### "roles.<id>.workdir.path is not a directory"
+
+A `project` seat's folder is not there, for example because its volume is not mounted. `up`, `migrate`
+and `check` stop with this line: starting a seat there, or making its folder, could land on the wrong
+disk. `down`, `status`, `say`, `flush`, `attach`, `view` and `titles` print it as a warning and go on, so
+a running team can still be listed, messaged and stopped; `status` shows the folder as "(missing)". Mount
+the volume, or correct the path in the team file.
+
 ### A seat starts without its progress note
 
 With `disableAllHooks: true` in `~/.claude/settings.json`, seats without a gate get no session-start
