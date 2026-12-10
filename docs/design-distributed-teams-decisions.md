@@ -10,10 +10,10 @@ who decided, and whether it waits for the owner.
   the owner**, and the design carries on with the recommended option until the owner answers.
 - A decision can be reopened in review. The entry is then changed in place, and says what it was
   before and who asked.
-- Five sources fed the decisions besides the issue: two early reads of the draft by the second
-  security seat; two designs written independently for comparison, one on A2A and one that had to
-  avoid it; and two fresh reviews of the second draft, one that attacked its security and one that
-  checked it against the issue, the code and the specification.
+- Besides the issue, these fed the decisions: three early reads of the drafts by the second security
+  seat; two designs written independently for comparison, one on A2A and one that had to avoid it; two
+  fresh reviews of the second draft, one that attacked its security and one that checked it against
+  the issue, the code and the specification; and a check of the third draft against every finding.
 
 ## In short
 
@@ -57,14 +57,14 @@ who decided, and whether it waits for the owner.
 | 28 | Windows, other providers, other harnesses and agents that are not fabrikito's are kept possible, and not built. | tl2 | no |
 | 29 | Two measurements and a live check need real hosts, a person, or real sessions. | tl2 | **yes** (cost) |
 | 30 | With the message check on, a relay delivery gets a tag from the receiving host's own key. | tl2 | no |
-| 31 | Hard limits on what a peer can send and store, and on connections that have not proved a key. | tl2 | no |
+| 31 | Hard limits on what a peer can send and store, and on connections that have not proved a key. An outsider can still slow new connections. | tl2 | **yes** (risk accepted) |
 | 32 | A faster way to revoke a key, pushed by the hub, is left out of the first release. | tl2 | no |
 | 33 | A message is handed over with A2A's `SendMessage`. Fetching what waits, and reporting, are methods of fabrikito's own extension. | tl2 | **yes** (is this within "A2A"?) |
 | 34 | The design assumes one person's Claude account on that person's own hosts. | tl2 | **yes** (the account's terms are the owner's to read) |
 | 35 | Everything a host acts on is an object signed by the host that made it, in one form. | tl2 | no |
-| 36 | One role, `em`, reads the log and gets the warnings. A team with several managers gives those to one. | tl2 | no |
+| 36 | One role, `em`, reads the log and gets the warnings. A team with several managers gives those to one. | tl2 | **yes** (the issue asks for more) |
 | 37 | A lost hub is set up anew, and every host sends its records again. | tl2 | no |
-| 38 | Twenty-two issues, each for one seat and one pull request. | tl2 | no |
+| 38 | Twenty-six issues, each for one seat and one pull request, in two lines of work that join. | tl2 | no |
 
 ## The entries
 
@@ -96,10 +96,12 @@ Friday noon and Friday night, with the design due before Saturday morning.
 - **Why (c):** with (a), any process on a host that can edit the file adds a key and has it accepted a
   moment later, where today a team-file change acts only at `up`. With (b), a lost host stays trusted
   until someone restarts things. Failing toward less trust is safe.
-- **What the design adds to it:** the trust in force is a file that only `up` and `reload` write, so a
-  restart changes nothing, and a team file that does not validate closes the relay instead of leaving
-  the older trust in place. Both from the security review of the second draft. `host reload` is a
-  guard against accidents until #29: a process of the owner's user that sets out to run it can.
+- **What the design adds to it:** the trust in force is a file that only `up` and `reload` add to,
+  and that the relay itself takes entries out of. A relay compares it with the team file when it
+  starts, so a restart neither adds a host nor brings one back. A team file that does not validate
+  closes the relay instead of leaving the older trust in place. From the security review of the second
+  draft and the check of the third. `host reload` and `up` are guards against accidents until #29: a
+  process of the owner's user that sets out to run one can.
 - **Who:** proposed by the security seat's first read, decided by the engineering manager on
   2026-12-10. The owner may reverse it.
 
@@ -109,13 +111,17 @@ Friday noon and Friday night, with the design due before Saturday morning.
   hub's relay reads. Creating that user is a documented step of setting up the hub, and `check`
   verifies it.
 - **Options:** (a) one process as the owner's user, and accept that a flaw in the network code reaches
-  everything on the hub; (b) a user of its own for the listener.
+  everything on the hub; (b) a user of its own for the listener; (c) two processes, with the second
+  user optional and a warning without it, which the design's author first proposed.
 - **Why (b):** the star puts the one network parser on the host the team trusts most. A flaw in it
   then reaches the listener's account and not the owner's. It does not have to wait for #29, since the
   listener runs no `claude`.
 - **What the design adds to it:** the listener has a key of its own, so that it cannot sign as the
   hub, and everything a host acts on is signed by the host that made it (decision 35), so a listener
-  that is taken over can read and stop messages and change none.
+  that is taken over can read and stop messages and change none. The spool is two folders, each with
+  one writer, so that such a listener cannot plant a link where the owner's relay writes. The `sudo`
+  rule that starts it has a fixed form that `check` verifies. Both from the security seat's third
+  read.
 - **Who:** raised in the security seat's second read, decided by the engineering manager on
   2026-12-10. The risk is not accepted, so nothing waits for the owner.
 
@@ -309,7 +315,9 @@ Friday noon and Friday night, with the design due before Saturday morning.
   the relay starts each further line with `| `, and a text that `say` would change is refused. Why
   (b): the security review of the second draft got a label past the kind of check (a) is, with a
   control character that `say` then removes. (b) needs no list of spellings. (a) stays as a guard
-  against accidents.
+  against accidents. What may be typed is one definition that `say` and the relay both load: no
+  character `say` removes, no line or paragraph separator, and not the closing tag of Claude Code's
+  wrapper for pasted text, until that is measured.
 
 ### 15. What `accepted` means, and when a message expires
 
@@ -367,6 +375,10 @@ Friday noon and Friday night, with the design due before Saturday morning.
   (b) hosts register their own addresses and places with the hub.
 - **Why (a):** what is decided stays in the file the owner controls, and a host cannot claim a place.
   Only the hub has an address, since every seat is reached through it.
+- **Two smaller calls.** `up` refuses to start a seat that the directory shows running on another
+  host, and `up --here` overrides it and is recorded: a wrong directory must not block a start for
+  good. And a relay asks Claude Code every ten minutes whether it is signed in, so that a host with an
+  expired login shows at the hub. The other option for each was to leave it out.
 
 ### 21. The central log
 
@@ -383,6 +395,9 @@ Friday noon and Friday night, with the design due before Saturday morning.
   rewrites its copy or shows two histories is found out. `log verify` says when it was run without
   another host's copy. Retired keys stay listed so that old signatures can be checked. One definition
   of escaping holds for every writer.
+- **Who reads it:** the role `em`, on the hub. An observer of this team (a role of another team) keeps
+  reading this host's own log, as today, and does not get the hub's. The other option was to give
+  observers the central log, which would hand another team every host's messages.
 
 ### 22. What the hub can read (waits for the owner)
 
@@ -466,9 +481,11 @@ Friday noon and Friday night, with the design due before Saturday morning.
   connections that have not proved a key, 2 from one address; 3 for a host that has.
 - **Options:** (a) limits that refuse; (b) none; (c) limits that drop the oldest.
 - **Why (a):** from the security reads. Without them one host fills another's disk. A full queue
-  refuses with "try again later" and never drops. The design does not claim that an outsider cannot
-  slow new connections: a firewall that lets only the team's hosts reach the port is what does that.
-  The numbers are judgements.
+  refuses with "try again later" and never drops. The numbers are judgements.
+- **The risk this accepts:** a machine on the network that is no team host can use up the listener's
+  room for peers that have not proved a key, and so slow down a host that is trying to connect. Hosts
+  that are connected stay connected. A firewall that lets only the team's hosts reach the port is what
+  prevents it, and that is outside fabrikito.
 
 ### 32. No pushed revocation yet
 
@@ -509,6 +526,10 @@ Friday noon and Friday night, with the design due before Saturday morning.
   either could change a message, report a delivery that did not happen, or alter a notice. With (b)
   they carry and cannot change. The form is one for all: the signer makes the bytes once, and readers
   check the signature over the bytes as they are, so nothing is ever put into a canonical form.
+- **In each object:** the host that signed it and which of its keys, so a reader knows which key to
+  check with before it reads anything else. A message also carries a count for its pair of seats, so
+  that a receiver sees when one went missing on the way. The other option was to prevent that, by
+  holding later messages back, which would let one lost message stop a seat's traffic.
 - **Where it came from:** the security seat's second read (what the hub could alter without a
   signature showing it) and the review of the second draft (the signed fields differed between
   sections).
@@ -519,18 +540,26 @@ Friday noon and Friday night, with the design due before Saturday morning.
 - **Why (a):** `em` is a fixed id in today's code for reading the log, and the rule for triage roles
   is being widened separately (#492). The issue speaks of a group of managers: a team with several
   gives the log and the warnings to one of them, and the rest is a change of its own.
+- **Why it waits:** the issue asks for "the same engineering manager, or group of engineering
+  managers". Several managers can run on the hub and message every seat. Reading the log and getting
+  the warnings is what only one of them has. The owner should see that this part is not met.
 
 ### 37. A lost hub
 
 - **Options:** (a) each relay keeps the records it sent, and a new hub gets them again; (b) the hub's
   log is backed up and restored; (c) a second hub that takes over.
 - **Why (a):** a new hub has new keys in any case, since the old key folder is kept out of backups on
-  purpose. With (a) the hosts' chains survive whole and still match the checkpoints the hosts kept.
-  (b) is the owner's own step for the hub's records and is in the docs. (c) is out of scope. Found by
-  the review of the second draft, which had no path for this.
+  purpose. With (a) the other hosts' chains survive whole and still match the checkpoints they kept.
+  What was only on the lost disk is gone: the hub's own chain, and its own seats' records if its state
+  folder was there. (b) is the owner's own step for those and is in the docs. (c) is out of scope.
+  Found by the review of the second draft, which had no path for this.
 
-### 38. Twenty-two issues
+### 38. Twenty-six issues
 
-- **Options:** (a) fourteen issues, which the second draft had; (b) twenty-two smaller ones.
-- **Why (b):** the review of the second draft found four of the fourteen too large for one pull
-  request, some orders that did not hold, and parts of the design that no issue built.
+- **Options:** (a) fourteen issues, which the second draft had; (b) twenty-two, which the third had;
+  (c) twenty-six, in two lines of work that do not touch each other's files until they join.
+- **Why (c):** the review of the second draft found four of the fourteen too large for one pull
+  request, some orders that did not hold, and parts of the design that no issue built. The check of
+  the third draft found the same of some of the twenty-two, and two that were to run side by side on
+  one file. In (c) the relay's code is built and tested by itself, in new files, while the launcher's
+  changes go on beside it.
