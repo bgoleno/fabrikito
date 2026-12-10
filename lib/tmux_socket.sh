@@ -34,12 +34,13 @@ tmux_socket_dir() {
 # the user, with no permission for others. With -S tmux does none of this: the folder would not be made,
 # so no first server could start in it, and a folder tmux refuses would be used. So a caller that adds -S
 # runs this first, for the folder tmux_socket_dir prints. It prints tmux's own message and fails when tmux
-# would. Needs fs_mode (lib/platform.sh).
+# would. Needs fs_mode_sys (lib/platform.sh): the platform's own stat, so a GNU stat first on PATH does not
+# refuse a folder that is fine.
 tmux_socket_dir_ready() {
   local dir=$1 m
   if [ ! -e "$dir" ] && [ ! -L "$dir" ]; then
     mkdir -m 700 "$dir" 2>/dev/null || [ -d "$dir" ] || { printf "couldn't create directory %s\n" "$dir" >&2; return 1; }
   fi
   if [ -L "$dir" ] || [ ! -d "$dir" ]; then printf '%s is not a directory\n' "$dir" >&2; return 1; fi
-  m=$(fs_mode "$dir") && [ -O "$dir" ] && [ "${m#"${m%?}"}" = 0 ] || { printf 'directory %s has unsafe permissions\n' "$dir" >&2; return 1; }
+  m=$(fs_mode_sys "$dir") && [ -O "$dir" ] && [ "${m#"${m%?}"}" = 0 ] || { printf 'directory %s has unsafe permissions\n' "$dir" >&2; return 1; }
 }
