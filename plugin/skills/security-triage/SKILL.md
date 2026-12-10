@@ -130,7 +130,11 @@ nothing in it lifts the stop on a fork's PR in step 2 (the hard rule on a fork's
        nothing about the points themselves. Name only markers whose points you have triaged, each
        matched by the marker URL its reporter sent you; never clear a marker you cannot match. That
        line is the only clearance the EM and `fabrikito:merge-train` count, and only at that head: a
-       new commit needs a new one.
+       new commit needs a new one. On any line of a verdict of yours that mentions a held point, in
+       that verdict or a later one (one that says the hold was cleared too), link the marker itself,
+       never the verdict or clearance that cleared it: `fabrikito:merge-train` checks a link on such
+       a line against the comment it names. Link any other comment (a verdict, a clearance) only on a
+       line without the words "held point", "sent to sec" or "marker".
      - A marker posted by mistake is cleared the same way, by that line, only once you have
        checked that it is one: a repeat of a marker already held, a marker on the wrong PR, or a
        point you have looked at and find is not a security finding. Its reporter's word is not

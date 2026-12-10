@@ -169,6 +169,40 @@ chmod 600 $K/k4/.git
 [ "$(TEAM_STATE_DIR=$K/state ruby $SRC/lib/team_config.rb $K/team.yaml settings k5 | mnames)" = "$(srt $(enc $T/repo) $(enc $RT/repo) $(enc $M/clone) $(enc $RM/clone))" ] \
   && ok "auto-memory folder: a gitdir line starting with ~ names a folder ~ next to the .git file, as git reads it, not the home folder" \
   || { bad "auto-memory folder: gitdir with a leading ~"; TEAM_STATE_DIR=$K/state ruby $SRC/lib/team_config.rb $K/team.yaml settings k5 | mnames; }
+# A project seat whose checkout resolves through a link to a folder whose name is not valid UTF-8 (#449): its .git
+# file is valid, and so is the commondir it leads to, which names a link to that folder. No memory folder can be
+# named after that real path: what Claude Code would make of the bytes is not known, and they cannot go into the
+# settings JSON. So settings and check exit 0 with the coverage warning, never a stack trace, and the deny names the
+# repository's folder only, with no name guessed for the checkout. A seat folder whose own real path is not valid
+# UTF-8 is #472. Linux file systems take such a name; APFS refuses it.
+U=$T/u449; UX=$'\xff'
+if mkdir -p "$U/y$UX/.git" 2>/dev/null; then
+  mkdir -p $U/state $U/u2 $U/u2.git && ln -s "$U/y$UX" $U/l2 \
+    && printf 'gitdir: %s\n' "$U/u2.git" > $U/u2/.git && printf '%s\n' "$U/l2/.git" > $U/u2.git/commondir || bad "u449: fixtures"
+  cat > $U/team.yaml <<Y
+team: tm
+repo: { path: $T/repo, github: local/origin.git, base: origin/main }
+project: { name: TestBoard, url: "https://github.com/users/x/projects/9" }
+storage: { volume: $VOL, root: $ROOT }
+sessions: { prefix: tm }
+prompts: { common: $SRC/roles/common.md }
+roles:
+  u2: { title: U2, workdir: { type: project, path: $U/u2 }, prompt_text: "p" }
+Y
+  ubad=
+  us=$(TEAM_STATE_DIR=$U/state ruby $SRC/lib/team_config.rb $U/team.yaml settings u2 2>"$U/settings.err"); urc=$?
+  [ $urc = 0 ] || ubad="$ubad settings(rc $urc)"
+  um=$(printf '%s' "$us" | mnames 2>/dev/null)
+  [ "$um" = "$(srt $(enc $T/repo) $(enc $RT/repo))" ] || ubad="$ubad deny"
+  uchk=$(TEAM_STATE_DIR=$U/state $S -c $U/team.yaml check 2>&1); urc=$?
+  [ $urc = 0 ] || ubad="$ubad check(rc $urc)"
+  echo "$uchk" | grep -qF "warning: u2: the auto-memory deny does not cover the memory folder of its folder's repository ($U/u2: its checkout's real path ($RT/u449/y\\xFF) is not valid UTF-8). Only the repository's own folder ($T/repo) is denied." || ubad="$ubad warning"
+  cat "$U/settings.err" - <<<"$uchk" | grep -qE "\.rb:[0-9]+:in" && ubad="$ubad stack-trace"
+  [ -z "$ubad" ] && ok "auto-memory folder: a checkout reached through a link to a folder whose name is not UTF-8 gives the coverage warning and exit code 0, no stack trace, and only the repository's folder is denied (#449)" \
+    || { bad "auto-memory folder: a checkout through a link to a folder whose name is not UTF-8:$ubad"; printf '%s\n' "$um" | LC_ALL=C cat -v; tail -3 "$U/settings.err" | LC_ALL=C cat -v; echo "$uchk" | grep -E "u2|\.rb:" | LC_ALL=C cat -v | head -6; }
+else
+  skip "auto-memory folder: a checkout reached through a link to a folder whose name is not UTF-8 gives the coverage warning and exit code 0, no stack trace, and only the repository's folder is denied (#449)" "Linux only: APFS refuses a file name that is not valid UTF-8"
+fi
 # The memory folder's name has one - for U+200C, as for any character that is not a letter or digit.
 [ "$(TEAM_STATE_DIR=$K/state ruby $SRC/lib/team_config.rb $K/team.yaml settings k6 | mnames)" = "$(srt $(enc $T/repo) $(enc $RT/repo) "$(enc $K/c)-o" "$(enc $RK/c)-o")" ] \
   && ! echo "$kchk" | grep -qF "warning: k6:" \
@@ -1170,4 +1204,28 @@ zout=$(zic validate 2>&1); zrc=$?
 [ "$zrc" = 0 ] && [ "$(zic get repo.path 2>&1)" = "$Q/r${Z}epo" ] && [ "$(zic get claude.config_dir 2>&1)" = "$Q/c${Z}fg" ] \
   && ok "under LC_ALL=C, a copy installed in a folder with é in its name loads, validates and prints the team's paths with U+200C kept" \
   || { bad "LC_ALL=C and an install folder with é (validate rc=$zrc)"; printf '%s\n' "$zout" | tail -2 | LC_ALL=C cat -v; zic get repo.path 2>&1 | tail -1 | LC_ALL=C cat -v; }
+# The install folder's own name may hold one too (#465): fabrikito and its Ruby files load from it as from a
+# plain folder. Two copies, one in a plain folder (fplain) and one in a folder with U+200C: check prints the
+# same from both, but for the folder's name; validate passes under LC_ALL=C and with no locale at all (env -i),
+# and settings denies edits to the copy's own lib folder, named with the character kept; run-exclusive runs a
+# command.
+# The install folder is printed as the system resolves it ($RQ, not the link $Q), since $T is reached by a link.
+ZF="$Q/f${Z}ab" ZP="$Q/fplain" ZFR="$RQ/f${Z}ab" ZPR="$RQ/fplain"
+for zd in "$ZF" "$ZP"; do mkdir -p "$zd" && cp -R $SRC/fabrikito $SRC/lib $SRC/roles $SRC/plugin "$zd/" || bad "z465: a copy in $zd"; done
+zchk() { env -u TEAM_STATE_DIR CLAUDE_CONFIG_DIR="$Q/c${Z}fg" "$1/fabrikito" -c "$Q/d${Z}ir/team.yaml" check 2>&1; }
+zpo=$(zchk "$ZP"); zprc=$?; zfo=$(zchk "$ZF"); zfrc=$?
+[ "$zprc" = 0 ] && [ "$zfrc" = 0 ] && [ "$(printf '%s\n' "$zfo" | sed -e "s|$ZFR|<install>|g" -e "s|$ZF|<install>|g")" = "$(printf '%s\n' "$zpo" | sed -e "s|$ZPR|<install>|g" -e "s|$ZP|<install>|g")" ] \
+  && ok "check from a copy installed in a folder with U+200C in its name prints what the same copy prints from a plain folder" \
+  || { bad "check from an install folder with U+200C (rc=$zfrc, plain rc=$zprc)"; printf '%s\n' "$zfo" | tail -3 | LC_ALL=C cat -v; }
+zfv() { "$@" ruby "$ZF/lib/team_config.rb" "$Q/d${Z}ir/team.yaml" validate >/dev/null 2>&1 && "$@" ruby "$ZF/lib/team_config.rb" "$Q/d${Z}ir/team.yaml" settings z1 2>/dev/null | grep -qF "\"Edit(/$ZFR/lib/**)\""; }
+zbad=
+zfv env -u TEAM_STATE_DIR LC_ALL=C CLAUDE_CONFIG_DIR="$Q/c${Z}fg" || zbad="$zbad LC_ALL=C"
+zfv env -i PATH="$PATH" HOME="$HOME" CLAUDE_CONFIG_DIR="$Q/c${Z}fg" || zbad="$zbad env-i"
+[ -z "$zbad" ] && ok "a copy installed in a folder with U+200C in its name loads and validates under LC_ALL=C and env -i, its own folder named in settings with the character kept" \
+  || { bad "install folder with U+200C:$zbad"; env -i PATH="$PATH" HOME="$HOME" ruby "$ZF/lib/team_config.rb" "$Q/d${Z}ir/team.yaml" validate 2>&1 | tail -2 | LC_ALL=C cat -v; }
+mkdir -p "$Q/rl465" && chmod 700 "$Q/rl465"
+zro=$(FABRIKITO_RUN_LOCK="$Q/rl465/run-exclusive.lock" FACTORY_RUN_LOCK="$Q/rl465/run-exclusive.lock" "$ZF/fabrikito" run-exclusive -- sh -c 'echo z465-ran' 2>&1); zrrc=$?
+[ "$zrrc" = 0 ] && printf '%s\n' "$zro" | grep -qx 'z465-ran' \
+  && ok "run-exclusive from a copy installed in a folder with U+200C in its name runs the command" \
+  || { bad "run-exclusive from an install folder with U+200C (rc=$zrrc)"; printf '%s\n' "$zro" | tail -2 | LC_ALL=C cat -v; }
 e2e_end=settings # the last line: test/e2e.sh checks that the file ran to here
