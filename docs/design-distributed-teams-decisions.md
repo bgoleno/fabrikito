@@ -64,7 +64,7 @@ who decided, and whether it waits for the owner.
 | 35 | Everything a host acts on is an object signed by the host that made it, in one form. | tl2 | no |
 | 36 | One role, `em`, reads the log and gets the warnings. A team with several managers gives those to one. | tl2 | **yes** (the issue asks for more) |
 | 37 | A lost hub is set up anew, and every host sends its records again. | tl2 | no |
-| 38 | Twenty-six issues, each for one seat and one pull request, in two lines of work that join. | tl2 | no |
+| 38 | Thirty-one issues, each for one seat and one pull request, in two lines of work that join. | tl2 | no |
 
 ## The entries
 
@@ -554,12 +554,14 @@ Friday noon and Friday night, with the design due before Saturday morning.
   folder was there. (b) is the owner's own step for those and is in the docs. (c) is out of scope.
   Found by the review of the second draft, which had no path for this.
 
-### 38. Twenty-six issues
+### 38. Thirty-one issues
 
 - **Options:** (a) fourteen issues, which the second draft had; (b) twenty-two, which the third had;
-  (c) twenty-six, in two lines of work that do not touch each other's files until they join.
+  (c) thirty-one, in two lines of work that do not touch each other's files until they join.
 - **Why (c):** the review of the second draft found four of the fourteen too large for one pull
   request, some orders that did not hold, and parts of the design that no issue built. The check of
   the third draft found the same of some of the twenty-two, and two that were to run side by side on
-  one file. In (c) the relay's code is built and tested by itself, in new files, while the launcher's
-  changes go on beside it.
+  one file. A check of the plan itself then found issues that needed a second OS user to test, and
+  cut two more. In (c) the relay's code is built and tested by itself, in new files, while the
+  launcher's changes go on beside it. No issue but A, W and Y needs a person, a second machine or a
+  second OS user: the others hold the form with stand-ins, and Y checks the real thing.
