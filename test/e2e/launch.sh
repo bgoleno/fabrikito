@@ -39,6 +39,7 @@ skill_check() { ruby -ryaml -e '
   Dir[File.join(ARGV[0], "skills", "*", "SKILL.md")].sort.each do |f|
     # As UTF-8 whatever the locale: under LC_ALL=C a non-ASCII byte would make the matches below raise.
     s = File.basename(File.dirname(f)); t = File.read(f, encoding: "UTF-8"); n += 1
+    unless t.valid_encoding? then errs << "#{s}: SKILL.md is not valid UTF-8"; next end
     m = t.match(/\A---\n(.*?)\n---\n/m)
     fm = m && (YAML.safe_load(m[1]) rescue nil)
     unless fm.is_a?(Hash) then errs << "#{s}: no frontmatter that parses"; next end
@@ -53,9 +54,11 @@ skill_check() { ruby -ryaml -e '
     # Claude Code runs !`cmd` and a ```! fence when the skill loads, without asking (#476). It matches more
     # than a line start or ASCII whitespace before them (any Unicode whitespace, a fence anywhere), and a !
     # before an argument placeholder ($ARGUMENTS, $0) becomes !`cmd` when the argument holds one (sec and tl
-    # on #479). So the markers are refused anywhere in the file, with no anchor, to fail closed: code blocks
-    # and the frontmatter included, and a tilde fence too.
-    errs << "#{s}: runs a shell command when it loads (a !\x60 or !$ anywhere, or a \x60\x60\x60! or ~~~! fence)" if ["!\x60", "!$", "\x60\x60\x60!", "~~~!"].any? { |k| t.include?(k) }
+    # on #479). It escapes !` and `! inside an argument value but not backticks at its end, so a ! after a
+    # placeholder ($ARGUMENTS!, `$1``!) completes a ```! fence when the value ends in backticks. So the markers
+    # are refused anywhere in the file, with no anchor, to fail closed: code blocks and the frontmatter
+    # included, a tilde fence too, and `! (which covers ```!) on its own.
+    errs << "#{s}: runs a shell command when it loads (a !\x60, \x60!, !$ or ~~~! anywhere, or a ! after a $ placeholder)" if ["!\x60", "\x60!", "!$", "~~~!"].any? { |k| t.include?(k) } || t =~ /\$[^\s!]*!/
     errs << "#{s}: declares hooks, which run commands on a seat\x27s tool calls without asking" if fm.key?("hooks")
   end
   errs << "no skills found" if n.zero?
@@ -110,12 +113,12 @@ plant clean '' 'Say hello! It costs $5, and a ```sh fence quotes it.
 ```'
 skl=$(skill_check $T/badplug); skl_bad=
 for s in sh-start sh-space sh-fence sh-nbsp sh-lsep sh-midfence sh-arg arg-end arg-tick arg-zero arg-ticks; do
-  echo "$skl" | grep -qxF "$s: runs a shell command when it loads (a !\` or !\$ anywhere, or a \`\`\`! or ~~~! fence)" || skl_bad="$skl_bad $s"
+  echo "$skl" | grep -qxF "$s: runs a shell command when it loads (a !\`, \`!, !\$ or ~~~! anywhere, or a ! after a \$ placeholder)" || skl_bad="$skl_bad $s"
 done
 echo "$skl" | grep -qxF "hooked: declares hooks, which run commands on a seat's tool calls without asking" || skl_bad="$skl_bad hooked"
 for s in doc-two doc-end; do echo "$skl" | grep -qxF "$s: the frontmatter must be one YAML document" || skl_bad="$skl_bad $s"; done
 echo "$skl" | grep -q "^clean:" && skl_bad="$skl_bad clean"
-[ -z "$skl_bad" ] && ok "the plugin skill check refuses a skill that runs a shell command when it loads (a !\` or !\$ anywhere, a \`\`\`! fence), declares hooks or has a frontmatter of two documents, naming it, and passes a clean one" || { bad "plugin skill check on planted skills (wrong:$skl_bad)"; echo "$skl"; }
+[ -z "$skl_bad" ] && ok "the plugin skill check refuses a skill that runs a shell command when it loads (a !\`, \`! or !\$ anywhere, a ! after a placeholder), declares hooks or has a frontmatter of two documents, naming it, and passes a clean one" || { bad "plugin skill check on planted skills (wrong:$skl_bad)"; echo "$skl"; }
 # The check reads SKILL.md as UTF-8 whatever the locale (sec on #479), so it says the same under LC_ALL=C.
 [ "$(LC_ALL=C LANG=C skill_check $T/badplug)" = "$skl" ] && ok "the plugin skill check gives the same result under LC_ALL=C" || { bad "plugin skill check under LC_ALL=C"; LC_ALL=C LANG=C skill_check $T/badplug | head -3; }
 # A SKILL.md that is not valid UTF-8 is refused by name, not by a stack trace (sec on #479). Its own plugin
