@@ -126,6 +126,43 @@ echo "$skl" | grep -q "^clean:" && skl_bad="$skl_bad clean"
 mkdir -p $T/utfplug/skills/bad-utf8; printf -- '---\nname: bad-utf8\ndescription: planted\n---\nBad byte: \377\n' > $T/utfplug/skills/bad-utf8/SKILL.md
 skl=$(skill_check $T/utfplug)
 [ "$skl" = "bad-utf8: SKILL.md is not valid UTF-8" ] && ok "the plugin skill check refuses a SKILL.md that is not valid UTF-8, naming it" || { bad "plugin skill check on invalid UTF-8"; echo "$skl" | head -3; }
+# #483: what a plugin runs outside its skills. Hooks declared at plugin level (hooks/hooks.json, or the hooks
+# key of the manifest, which Claude Code merges with that file) run commands on every seat's tool calls
+# without asking. A command file under commands/ (the older form of a skill, nested folders included) runs a
+# load-time shell form as a skill does. The manifest's commands key replaces commands/ with paths or inline
+# text this check does not read, so it is refused too, to fail closed.
+# plugin_check <plugin folder>: prints "ok <n>" for n command files that pass, else one line per refusal.
+plugin_check() { :; }
+cmp=$T/cmdplug; mkdir -p $cmp/.claude-plugin $cmp/hooks $cmp/commands/sub
+printf '{ "name": "cmdplug", "hooks": { "PreToolUse": [] }, "commands": "./commands/" }\n' > $cmp/.claude-plugin/plugin.json
+printf '{ "hooks": { "PreToolUse": [] } }\n' > $cmp/hooks/hooks.json
+# The command files are the planted skills above, so each shell form is the one the skill check refuses.
+cmd_shell="sh-start sh-space sh-nbsp sh-lsep sh-midfence sh-arg arg-end arg-tick arg-zero arg-ticks"
+for s in $cmd_shell hooked doc-two clean; do cp "$T/badplug/skills/$s/SKILL.md" "$cmp/commands/$s.md"; done
+cp "$T/badplug/skills/sh-fence/SKILL.md" "$cmp/commands/sub/sh-fence.md"
+printf 'Bad byte: \377\n' > $cmp/commands/bad-utf8.md
+pc=$(plugin_check $cmp); pc_bad=
+for x in "hooks/hooks.json: declares plugin-level hooks, which run commands on a seat's tool calls without asking" \
+  ".claude-plugin/plugin.json: declares plugin-level hooks (the hooks key), which run commands on a seat's tool calls without asking" \
+  ".claude-plugin/plugin.json: names commands (the commands key) by paths or text this check does not read" \
+  "commands/hooked.md: declares hooks, which run commands on a seat's tool calls without asking" \
+  "commands/doc-two.md: the frontmatter must be one YAML document" \
+  "commands/bad-utf8.md: not valid UTF-8"; do
+  echo "$pc" | grep -qxF "$x" || pc_bad="$pc_bad [${x%%:*}]"
+done
+for s in $cmd_shell sub/sh-fence; do
+  echo "$pc" | grep -qxF "commands/$s.md: runs a shell command when it loads (a !\`, \`!, !\$ or ~~~! anywhere, or a ! after a \$ placeholder)" || pc_bad="$pc_bad $s"
+done
+echo "$pc" | grep -q "^commands/clean.md:" && pc_bad="$pc_bad clean"
+[ "$(echo "$pc" | grep -c .)" = 17 ] || pc_bad="$pc_bad (count $(echo "$pc" | grep -c .), not 17)"
+[ -z "$pc_bad" ] && ok "the plugin check refuses plugin-level hooks (hooks/hooks.json, the manifest's hooks key), the manifest's commands key, and a command file, nested or not, that runs a shell command when it loads, declares hooks, has two frontmatter documents or is not UTF-8, naming each; a clean command passes" || { bad "plugin check on a planted plugin (wrong:$pc_bad)"; echo "$pc"; }
+[ "$(LC_ALL=C LANG=C plugin_check $cmp)" = "$pc" ] && ok "the plugin check gives the same result under LC_ALL=C" || { bad "plugin check under LC_ALL=C"; LC_ALL=C LANG=C plugin_check $cmp | head -3; }
+# A manifest that is not a JSON object is refused, not read as one with no hooks.
+mkdir -p $T/manplug/.claude-plugin; printf '{ "name": "manplug",\n' > $T/manplug/.claude-plugin/plugin.json
+pc=$(plugin_check $T/manplug)
+[ "$pc" = ".claude-plugin/plugin.json: does not parse as a JSON object" ] && ok "the plugin check refuses a manifest that does not parse, naming it" || { bad "plugin check on a manifest that does not parse"; echo "$pc" | head -3; }
+pc=$(plugin_check $SRC/plugin)
+case $pc in "ok "*) ok "the shipped plugin declares no plugin-level hooks and no command runs a shell command when it loads (${pc#ok } command files)" ;; *) bad "plugin check on the shipped plugin"; echo "$pc" ;; esac
 # Each fabrikito skill the example team names in a role's skills: exists in the plugin.
 miss=""; for x in $(grep -o 'fabrikito:[a-z][a-z0-9-]*' $SRC/teams/example.yaml | sort -u); do [ -f "$SRC/plugin/skills/${x#fabrikito:}/SKILL.md" ] || miss="$miss $x"; done
 [ -z "$miss" ] && grep -q '"fabrikito:assign"' $SRC/teams/example.yaml && ok "every fabrikito skill named in teams/example.yaml exists in plugin/skills" || bad "example.yaml names missing fabrikito skills:$miss"
