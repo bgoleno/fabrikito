@@ -86,6 +86,16 @@ the reference for each key, and the file to copy.
   (see [Temp files](#temp-files)).
   A role added while the team runs is started by the next `up`, but the seats already running do not
   know it until they are restarted: see [What `up` does](how-it-works.md#what-up-does), step 4.
+- `review` (optional): `review.knowledge` lists the role ids that review a pull request that changes a
+  file under `plugin/skills/knowledge/`, for example `review: { knowledge: [tl, dw, sec] }`. fabrikito
+  ships no fixed set. The list must name at least one role, each a role id of this team, none twice.
+  Every seat's prompt names the set, in those roles' rows of the roster, and `check` shows it on its
+  `reviews` line. It only adds reviewers: `fabrikito:review-pr` lets a named seat review such a pull
+  request (and no other),
+  `fabrikito:assign` adds the set to `Reviewers:` for work that changes those pages, and
+  `fabrikito:merge-train` requires each of them for such a pull request, keeping every reviewer it
+  already requires (a tech lead always, `sec` for a security-sensitive file). Without the key nothing
+  changes; with it, no prompt grows a line.
 - `skills` (per role): skills to name in that seat's prompt, each a name (`plugin:name` for a plugin's
   skill) with an optional note on when to use it. They are listed after the role's prompt with a note
   that a skill may not be installed; naming one installs nothing. The example team lists commonly

@@ -605,4 +605,18 @@ for id in watch fabrikito; do
   [ $rc != 0 ] && echo "$out" | grep -qF "role id '$id' is reserved" && ok "rejects a role named $id" || { bad "role named $id (rc=$rc)"; echo "$out" | tail -2; }
 done
 reject "a role session of <prefix>-watch" "roles.em.session: tv-watch is reserved" "" "" ", session: tv-watch"
+# review.knowledge (#507): the roles that review a PR changing a file under plugin/skills/knowledge/. Leaving the
+# key out is valid; each refusal names the key.
+reject "review that is not a mapping (#507)" "review must be a mapping, such as review: { knowledge: [tl, sec] }" "" "review: [em]"
+reject "a key under review other than knowledge (#507)" "unknown key(s) under 'review': docs (allowed: knowledge)" "" "review: { docs: [em] }"
+reject "review.knowledge that is not a list (#507)" "review.knowledge must be a list of role ids" "" "review: { knowledge: em }"
+reject "an empty review.knowledge (#507)" "review.knowledge must name at least one role (leave the key out for none)" "" "review: { knowledge: [] }"
+reject "review.knowledge naming a role the team does not have (#507)" "review.knowledge: 'dw' is not a role id of this team (roles: em)" "" "review: { knowledge: [em, dw] }"
+reject "review.knowledge naming a role twice (#507)" "review.knowledge: 'em' is listed twice" "" "review: { knowledge: [em, em] }"
+mk "" "review: { knowledge: [em] }"; out=$($S -c $T/v.yaml check 2>&1); rc=$?
+[ $rc = 0 ] && echo "$out" | grep -qxF "reviews   : a PR that changes a file under plugin/skills/knowledge/ is reviewed by em too (review.knowledge)" \
+  && ok "accepts a valid review.knowledge, and check shows the set (#507)" || { bad "a valid review.knowledge (#507, rc=$rc)"; echo "$out" | grep -n 'review' | head -3; }
+mk; out=$($S -c $T/v.yaml check 2>&1); rc=$?
+[ $rc = 0 ] && echo "$out" | grep -qxF "reviews   : none set for the knowledge pages (review.knowledge)" \
+  && ok "without review.knowledge, check says none is set (#507)" || { bad "check without review.knowledge (#507, rc=$rc)"; echo "$out" | grep -n 'review' | head -3; }
 e2e_end=config # the last line: test/e2e.sh checks that the file ran to here

@@ -120,7 +120,11 @@ $VERBOSE = nil
 Encoding.default_external = Encoding::UTF_8
 $VERBOSE = verbose
 
-TOP_KEYS = %w[team owner repo project storage state sessions display prompts kickoff permissions roles other_teams limits].freeze
+TOP_KEYS = %w[team owner repo project storage state sessions display prompts kickoff permissions roles other_teams limits review].freeze
+# review: the roles that review a PR changing one folder, by key (#507). Only knowledge is built; another folder
+# would be another key here, with its folder in REVIEW_FOLDERS.
+REVIEW_KEYS = %w[knowledge].freeze
+REVIEW_FOLDERS = { 'knowledge' => 'plugin/skills/knowledge/' }.freeze
 DISPLAY_KEYS = %w[iterm primary window].freeze
 PROJECT_KEYS = %w[name url].freeze
 EFFORTS = %w[low medium high xhigh max].freeze
@@ -387,6 +391,44 @@ class TeamConfig
     (repo['docs_repos'] || []).map(&:to_s)
   end
 
+  # review.knowledge (#507): the role ids that review a PR changing a file under plugin/skills/knowledge/, in file
+  # order, or [] when the key is left out. validate checks the shape first. They only add reviewers: the skills
+  # that decide who reviews (review-pr, assign, merge-train) read the set from the seat's prompt (see roster).
+  def knowledge_reviewers
+    r = @c['review']
+    r.is_a?(Hash) && r['knowledge'].is_a?(Array) ? r['knowledge'].map(&:to_s) : []
+  end
+
+  def validate_review
+    return unless @c.key?('review')
+
+    r = @c['review']
+    die 'review must be a mapping, such as review: { knowledge: [tl, sec] }' unless r.is_a?(Hash)
+    bad = r.keys - REVIEW_KEYS
+    die "unknown key(s) under 'review': #{bad.map { |k| log_field(k.to_s) }.join(', ')} (allowed: #{REVIEW_KEYS.join(', ')})" unless bad.empty?
+    return unless r.key?('knowledge')
+
+    list = r['knowledge']
+    die 'review.knowledge must be a list of role ids, such as [tl, sec]' unless list.is_a?(Array)
+    die 'review.knowledge must name at least one role (leave the key out for none)' if list.empty?
+    seen = {}
+    list.each do |e|
+      unless e.is_a?(String) && roles.key?(e)
+        die "review.knowledge: '#{log_field(e.to_s)}' is not a role id of this team (roles: #{roles.keys.join(' ')})"
+      end
+      die "review.knowledge: '#{e}' is listed twice" if seen[e]
+      seen[e] = true
+    end
+  end
+
+  # For check: who reviews a PR that changes the knowledge pages, besides its other reviewers.
+  def review_summary
+    set = knowledge_reviewers
+    return 'none set for the knowledge pages (review.knowledge)' if set.empty?
+
+    "a PR that changes a file under #{REVIEW_FOLDERS['knowledge']} is reviewed by #{set.join(', ')} too (review.knowledge)"
+  end
+
   def validate_docs_repos
     return unless repo.key?('docs_repos')
 
@@ -552,8 +594,14 @@ class TeamConfig
   end
 
   def roster
+    # The knowledge page reviewers (#507) are marked in their own rows, so every seat's prompt names them (a
+    # listed seat knows it reviews those PRs, and the EM knows to name it) without a line more: em's prompt
+    # is at the #117 budget of 180 lines. Without the key the roster is as before, byte for byte.
+    set = knowledge_reviewers
     rows = roles.map do |id, r|
-      "| #{id} | #{r['title']}#{r['summary'] ? ": #{r['summary']}" : ''} | #{session(id)} |"
+      mark = set.include?(id) ? " (also reviews any PR that changes a file under `#{REVIEW_FOLDERS['knowledge']}`, " \
+                                'alongside its other reviewers: `review.knowledge`)' : ''
+      "| #{id} | #{r['title']}#{r['summary'] ? ": #{r['summary']}" : ''}#{mark} | #{session(id)} |"
     end
     (["| role id | seat | session |", '|---|---|---|'] + rows).join("\n")
   end
@@ -2426,6 +2474,7 @@ class TeamConfig
     validate_state_work
     validate_tmpdir_overlap
     validate_limits
+    validate_review
     prompts_common
     prompts_project
     roles.each_key { |id| render(id) } # unknown @@placeholders and a project label fail here, not at launch
@@ -2483,6 +2532,7 @@ when 'get'
   when 'state.triage_dir' then puts(cfg.roles.key?(TRIAGE_WRITER) ? File.join(cfg.state_dir, TRIAGE_DIR) : '')
   when 'hooks.note' then puts cfg.hooks_note.to_s
   when 'prompts.summary' then puts cfg.prompts_summary
+  when 'review.summary' then puts cfg.review_summary
   when 'prompts.warning' then puts cfg.prompts_warning
   when 'repo.bootstrap' then puts(cfg.bootstrap || '')
   when 'repo.copy' then puts cfg.copy_paths

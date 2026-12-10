@@ -222,6 +222,14 @@ permissions:
 # The role ids watch and fabrikito, and a session named <prefix>-watch, are reserved for the
 # memory watcher.
 
+# review (optional): who reviews a pull request that changes a file under plugin/skills/knowledge/ (the
+# knowledge pages). review.knowledge lists role ids of this team: at least one, none twice. Every seat's
+# prompt names them and check shows them. They only add reviewers: fabrikito:review-pr lets a named seat
+# review such a PR (and no other), fabrikito:assign adds them to Reviewers:, and fabrikito:merge-train
+# requires them for such a PR while a tech lead stays required, and sec for a security-sensitive file.
+# fabrikito ships no fixed set. One choice, for a team that adds a writer seat with id dw:
+# review: { knowledge: [tl, dw, sec] }
+
 # Seats start in this order. Each needs: title, workdir, and one of `prompt` (a file) or
 # `prompt_text` (inline). `summary` is the line shown in the roster every seat sees.
 # To remove or rename a role, or change sessions.prefix or a role's `session`, run `down` before the

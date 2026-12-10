@@ -775,6 +775,7 @@ cmd_check() {
   echo "prompts   : $(cfg get prompts.summary)"
   prompts_warn=$(cfg get prompts.warning)
   [ -z "$prompts_warn" ] || echo "$prompts_warn"
+  echo "reviews   : $(cfg get review.summary)"
   hooks_note=$(cfg get hooks.note)
   [ -z "$hooks_note" ] || echo "hooks     : $hooks_note"
   echo "bootstrap : ${BOOTSTRAP:-none}$([ -n "$BOOTSTRAP" ] && echo ' (run in each new worktree before its seat starts)')"
