@@ -251,14 +251,14 @@ Y
   # Every other folder whose real path becomes a rule (#493, tl on #491): check refuses it too, naming it with
   # the bytes escaped, never a stack trace, so the settings backstop's "check names the folder" holds. One team
   # file each: a worktree seat under a storage.volume link (wt), the team file's own folder (tf), the wrapper
-  # (wr), a link under the repository's .claude/ (rc), Claude Code's projects folder, where the auto-memory
-  # folders are (cc), the default state folder while a state: key names another (ds), and another team's state,
+  # (wr), a link under the repository's .claude/ (rc), a folder under Claude Code's config folder that its rules
+  # name (cc, its skills/), the default state folder while a state: key names another (ds), and another team's state,
   # listed (ol) or found beside this team's (of).
-  mkdir -p "$V/w$VX" "$V/t$VX" "$V/wr$VX" "$V/c$VX" "$V/pj$VX" $V/rc/.git $V/rc/.claude $V/ccfg $V/dsgood $V/sr/tv \
+  mkdir -p "$V/w$VX" "$V/t$VX" "$V/wr$VX" "$V/c$VX" "$V/sk$VX" $V/rc/.git $V/rc/.claude $V/ccfg $V/dsgood $V/sr/tv \
     "$V/ds$VX/settings" "$V/ds$VX/launch" "$V/ds$VX/prompts" "$V/ot$VX/settings" "$V/ot$VX/launch" "$V/ot$VX/prompts" \
     "$V/sr/o$VX/settings" "$V/sr/o$VX/launch" "$V/sr/o$VX/prompts" \
     && ln -s "$V/w$VX" $V/lw && ln -s "$V/t$VX" $V/lt && ln -s "$V/wr$VX" $V/lwr && printf '#!/bin/sh\nexec "$@"\n' > "$V/wr$VX/wrap" \
-    && chmod +x "$V/wr$VX/wrap" && ln -s "$V/c$VX/settings.json" $V/rc/.claude/settings.json && ln -s "$V/pj$VX" $V/ccfg/projects \
+    && chmod +x "$V/wr$VX/wrap" && printf "{}\n" > "$V/c$VX/settings.json" && ln -s "$V/c$VX/settings.json" $V/rc/.claude/settings.json && ln -s "$V/sk$VX" $V/ccfg/skills \
     && ln -s "$V/ot$VX" $V/lot && mkdir -p $SRC/.state && ln -s "$V/ds$VX" "$SRC/.state/e493-$$" || bad "v493: fixtures"
   # v493y <file> <team> <repo> <storage volume> <sessions.claude> <extra top-level line> <extra role>
   v493y() {
@@ -290,7 +290,7 @@ Y
       tf) vr="$RV/t\\xFF"; f=$V/lt/team.yaml ;;
       wr) vr="$RV/wr\\xFF" ;;
       rc) vr="$RV/c\\xFF" ;;
-      cc) vr="$RV/pj\\xFF"; e="CLAUDE_CONFIG_DIR=$V/ccfg" ;;
+      cc) vr="$RV/sk\\xFF"; e="CLAUDE_CONFIG_DIR=$V/ccfg" ;;
       ds) vr="$RV/ds\\xFF" ;;
       ol) vr="other_teams entry 1 (state) ($V/lot) leads to a folder whose name is not valid UTF-8 ($RV/ot\\xFF)" ;;
       of) vr="holds a team's state folder whose name is not valid UTF-8 ($V/sr/o\\xFF)"; e="TEAM_STATE_DIR=$V/sr/tv" ;;
@@ -302,10 +302,10 @@ Y
     case "$wbad" in *" $k-"*) echo "$vout" | tail -3 | LC_ALL=C cat -v ;; esac
   done
   rm -f "$SRC/.state/e493-$$"
-  [ -z "$wbad" ] && ok "check refuses every other folder whose real path becomes a rule (worktree seat, team file, wrapper, repo .claude link, Claude's projects folder, default state folder, other teams listed and found) when its name is not UTF-8, naming it escaped, never a stack trace (#493)" \
+  [ -z "$wbad" ] && ok "check refuses every other folder whose real path becomes a rule (worktree seat, team file, wrapper, repo .claude link, a folder under Claude Code's config folder, default state folder, other teams listed and found) when its name is not UTF-8, naming it escaped, never a stack trace (#493)" \
     || bad "a folder that becomes a rule through a link to a folder whose name is not UTF-8:$wbad"
 else
-  skip "check refuses every other folder whose real path becomes a rule (worktree seat, team file, wrapper, repo .claude link, Claude's projects folder, default state folder, other teams listed and found) when its name is not UTF-8, naming it escaped, never a stack trace (#493)" "Linux only: APFS refuses a file name that is not valid UTF-8"
+  skip "check refuses every other folder whose real path becomes a rule (worktree seat, team file, wrapper, repo .claude link, a folder under Claude Code's config folder, default state folder, other teams listed and found) when its name is not UTF-8, naming it escaped, never a stack trace (#493)" "Linux only: APFS refuses a file name that is not valid UTF-8"
   skip "check refuses a seat folder or repo.path reached through a link to a folder whose name is not UTF-8, naming it escaped, and settings stops with one line, never a stack trace (#472)" "Linux only: APFS refuses a file name that is not valid UTF-8"
 fi
 reject "a non-boolean sessions.claude.plugin" "sessions.claude.plugin must be true or false" "plugin: yes please"
