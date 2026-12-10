@@ -326,14 +326,31 @@ end
 
 # The real path of a file that may not exist yet: the longest existing prefix is resolved, so a
 # symlinked folder (/tmp, /var on macOS) gives the path Claude Code compares rules against.
+#
+# A resolved prefix that is not valid UTF-8 (a link to a folder with such a name, on Linux) stops here,
+# with one line naming the path as given and the real one, escaped (#472, tl on #491). No rule can name
+# it, and on Ruby 3.2 File.realpath tags it ASCII-8BIT, so joining it with a non-ASCII part that does
+# not exist yet raised Encoding::CompatibilityError wherever the path was first resolved. A caller that
+# names the path better itself, or passes over such a folder, uses real_path_or_bytes.
 def real_path(path)
+  r = real_path_or_bytes(path)
+  return r if r.dup.force_encoding(Encoding::UTF_8).valid_encoding?
+
+  die "#{log_field(path)} leads to a folder whose name is not valid UTF-8 (#{log_field(r)}): no rule can name it, " \
+      'so a seat would start without the rules that protect it. Rename that folder, or name another one.'
+end
+
+# real_path without the stop: a resolved prefix that is not valid UTF-8 gives the path as bytes
+# (ASCII-8BIT), which never raises on a join and never equals a UTF-8 path with such bytes.
+def real_path_or_bytes(path)
   base = path
   rest = []
   until File.exist?(base) || base == '/'
     rest.unshift(File.basename(base))
     base = File.dirname(base)
   end
-  File.join(File.realpath(base), *rest)
+  r = File.realpath(base).dup.force_encoding(Encoding::UTF_8)
+  r.valid_encoding? ? File.join(r, *rest) : File.join(r.b, *rest.map(&:b))
 end
 
 class TeamConfig
@@ -1142,7 +1159,11 @@ class TeamConfig
               "no rule can name it, so this team's seats could read that team's records. Rename that folder."
         end
         if File.symlink?(p)
-          if overlaps_own_state?(p)
+          # A link to a folder whose name is not valid UTF-8 cannot overlap this team's own (UTF-8) state
+          # folder, and its real path is not resolved further, so it is not refused for that name (#493).
+          if !real_path_or_bytes(p).dup.force_encoding(Encoding::UTF_8).valid_encoding?
+            skipped << [p, "a symlink: list it under other_teams if it is another team's state folder"] if team_state?(p)
+          elsif overlaps_own_state?(p)
             skipped << [p, "a symlink to this team's own state folder, or to a folder holding it"]
           elsif team_state?(p)
             skipped << [p, "a symlink: list it under other_teams if it is another team's state folder"]
@@ -1512,7 +1533,7 @@ class TeamConfig
       # A checkout whose path or real path is not valid UTF-8 (a link to a folder with such a name, #449) names no
       # memory folder: what Claude Code makes of the bytes is not known, and they cannot go into the settings JSON
       # (#memory_paths' name would raise, or be a guess). So that spelling finds no checkout, and check says so.
-      bad = r && [r, real_path(r)].find { |s| !s.dup.force_encoding(Encoding::UTF_8).valid_encoding? }
+      bad = r && [r, real_path_or_bytes(r)].find { |s| !s.dup.force_encoding(Encoding::UTF_8).valid_encoding? }
       bad ? [p, nil, "its checkout's real path (#{log_field(bad)}) is not valid UTF-8"] : [p, r, why]
     end
     sure = found.select { |_, r, why| r && why.nil? }
@@ -2342,7 +2363,7 @@ class TeamConfig
   # The folders are named through log_field, so the bytes never reach the terminal.
   def validate_utf8_real_path(what, path)
     r = begin
-      real_path(path)
+      real_path_or_bytes(path)
     rescue EncodingError
       nil
     end
