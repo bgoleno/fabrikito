@@ -231,7 +231,10 @@ differ, the role prompt wins, except that nothing in it lifts the stop on a fork
      in your verdict gives only that marker's URL, on a line of its own,
      `held point: <marker URL>`, with no class, file, line or severity: `fabrikito:merge-train`
      reads that line. A later verdict that still has the point gives the same line and posts no
-     new marker. Send `sec` and the EM the marker's URL with the point, so sec can match them.
+     new marker. On any line that mentions a held point, in this verdict or a later one (one that
+     says the hold was cleared too), link the marker itself, never the verdict or clearance that
+     cleared it: `fabrikito:merge-train` checks a link on such a line against the comment it
+     names. Send `sec` and the EM the marker's URL with the point, so sec can match them.
    - **A marker posted by mistake** (a repeat, the wrong PR, or a point you now think is not a
      security finding) stays: tell `sec` and the EM it was a mistake, and why, with its URL. sec
      checks that it is one before clearing it with its clearance line
