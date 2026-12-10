@@ -223,6 +223,26 @@ miss=""; for x in $(grep -o 'fabrikito:[a-z][a-z0-9-]*' $SRC/teams/example.yaml 
 pd() { grep -E "^$1 " $T/args.log | grep -o -- "--plugin-dir [^ ]*"; }
 [ "$PLUG" = "$(cd $SRC && pwd -P)/plugin" ] && [ "$(pd em)" = "--plugin-dir $PLUG" ] && [ "$(pd w1)" = "--plugin-dir $PLUG" ] && ok "every seat got --plugin-dir once, with the real path of <install>/plugin" || { bad "--plugin-dir per seat"; cat $T/args.log; }
 $S -c $T/team.yaml check 2>&1 | grep -qxF "plugin    : $PLUG (skills as /fabrikito:<skill>)" && ok "check: plugin header shows the loaded plugin" || { bad "check: plugin header"; $S -c $T/team.yaml check 2>&1 | head -10; }
+echo "--- the knowledge pages come with the plugin (#506)"
+# The pages of /fabrikito:knowledge are files in the plugin's skill folder: a seat reads them from the
+# --plugin-dir it got, so a team run from a pinned release reads that release's pages, and with the plugin
+# off (sessions.claude.plugin: false, checked in the config area) it has none. Every seat's Edit of a page is
+# denied by the deny on plugin/, matched here as check matches a deny (gitignore-style, ** crossing
+# folders): a guard against accidents, as docs/safety.md says a shell write is not checked.
+kpg=$(ls "$PLUG"/skills/knowledge/pages/*.md 2>/dev/null | head -1)
+# kdeny <settings json> <path>: exit 0 when an Edit deny in the file covers the path.
+kdeny() { ruby -rjson -e 'path = ARGV[1]
+  hit = JSON.parse(File.read(ARGV[0]))["permissions"]["deny"].any? { |r| spec = r[/\AEdit\((\/\/.*)\)\z/, 1] or next false
+    pat = spec[1..]; pat = "#{pat[0...-3]}/**/*" if pat.end_with?("/**")
+    File.fnmatch(pat, path, File::FNM_PATHNAME | File::FNM_EXTGLOB | File::FNM_DOTMATCH) }
+  exit(hit ? 0 : 1)' "$@" 2>/dev/null; }
+kdn=""; for r in em w1; do kdeny $T/state/settings/$r.json "$kpg" || kdn="$kdn $r"; done
+# The control: the same settings without the plugin/ deny do not cover the page, so the match above is that deny's.
+ruby -rjson -e 'j = JSON.parse(File.read(ARGV[0])); j["permissions"]["deny"].reject! { |r| r.end_with?("/plugin/**)") }; puts JSON.generate(j)' \
+  $T/state/settings/w1.json > $T/kn-noplug.json 2>/dev/null
+[ -n "$kpg" ] && [ -f "$kpg" ] && [ -z "$kdn" ] && [ "${kpg#$PLUG/skills/knowledge/pages/}" != "$kpg" ] && ! kdeny $T/kn-noplug.json "$kpg" \
+  && ok "a knowledge page (${kpg#$PLUG/}) is under the --plugin-dir every seat got, and its Edit is denied for every seat (em, w1) by the plugin/ deny, not by another" \
+  || { bad "knowledge page under the plugin, Edit denied by the plugin/ deny (page: ${kpg:-none}; not denied for:$kdn)"; }
 echo "--- factory.sh shim (deprecated name, #261)"
 # The old name runs fabrikito with the same arguments and exit status, and says on stderr that it is deprecated.
 shim_new=$($S -c $T/team.yaml check 2>/dev/null); shim_new_rc=$?
