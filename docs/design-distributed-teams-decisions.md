@@ -27,6 +27,7 @@ who decided, and whether it waits for the owner.
 | E6 | The relay must not run on the macOS system Ruby. A team with hosts needs a supported runtime on each host. | em | no (the owner may reverse it) |
 | E7 | A changed team file takes trust away at once, and adds trust only at `up` or an explicit reload. | em | no (the owner may reverse it) |
 | E8 | The hub's listener runs under an OS user of its own, with a folder between it and the relay. | em | no (the risk is not accepted, so nothing waits) |
+| E9 | The gate may need the relay's Ruby on every host that runs it, beside the system Ruby. | em | no (the owner may reverse it) |
 | 1 | The protocol between hosts is A2A 1.0. No other protocol is proposed. | tl2 | no |
 | 2 | The JSON-RPC binding, message-only agents: an immediate `Message` answer, no tasks, no streaming, no push notifications. | tl2 | no |
 | 3 | A2A 1.0 only on the wire. The 0.3 format waits for the release that adds another harness. | tl2 | no |
@@ -124,6 +125,23 @@ Friday noon and Friday night, with the design due before Saturday morning.
   read.
 - **Who:** raised in the security seat's second read, decided by the engineering manager on
   2026-12-10. The risk is not accepted, so nothing waits for the owner.
+
+### E9. The gate may need the relay's Ruby on every host that runs it (em)
+
+- **What:** from the issue that brings the relay's first code (F1), the gate may require Ruby 3.2 or
+  newer with OpenSSL 3 or newer, from the package manager, on every host that runs the gate. The
+  launcher keeps running on the system Ruby beside it. The issue says so, and `check` names a missing
+  one.
+- **Options:** (a) the gate stays on the system Ruby, and the relay's files are checked in the Linux CI
+  job alone; (b) the gate skips the relay's files and their e2e area on a host without that Ruby, and
+  a pull request is reviewed on such a run; (c) that Ruby is needed wherever the gate is run for
+  these issues, and a run that skipped the area is not one to review on.
+- **Why (c):** with (a) or (b), a reviewer's gate on macOS passes without running any of the code that
+  listens on a network. E6 makes that Ruby a need of every host of a team with hosts. This makes it a
+  need of every host that gates the work too. It is a decision and not a detail of one issue,
+  because it changes what the gate is and because installing the package is the owner's step.
+- **Who:** raised in the tech lead's design review, decided by the engineering manager, under the
+  owner's delegation, on 2026-12-10. It is in the owner's review, and the owner may reverse it.
 
 ### 1. The protocol between hosts is A2A 1.0
 

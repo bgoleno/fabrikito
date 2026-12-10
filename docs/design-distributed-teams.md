@@ -1,10 +1,9 @@
 # Design: one team on several hosts
 
-Status: **proposed** ([#502](../../../issues/502)). It has had early reads, and its named reviewers
-have not given a verdict yet. Nothing here is built. Its implementation issues (section 15) are filed
-as [#517](../../../issues/517) to [#547](../../../issues/547), and none has started. The decisions
-behind this page, with the options each one had, are in
-[the decision log](design-distributed-teams-decisions.md).
+Status: **proposed** ([#502](../../../issues/502)). Nothing here is built. Its implementation issues
+(section 15) are filed as [#517](../../../issues/517) to [#547](../../../issues/547), and none has
+started. The decisions behind this page, with the options each one had and which of them wait for the
+owner, are in [the decision log](design-distributed-teams-decisions.md).
 
 The goal: the seats of one team run on several hosts and still work as one team. An engineering manager
 on one host assigns work to an engineer on another, a reviewer on a third answers, and the owner sees
@@ -220,8 +219,12 @@ that future versions will not include scripting runtimes. So:
 **Where the relay runs.** `up` starts it in a tmux session of its own, `<prefix>-relay`, on the team's
 tmux server, as the memory watcher is to be started in `<prefix>-watch`
 ([design](design-resources.md#where-it-runs)). This does not wait for that watcher: whichever is
-built first adds what both need.
+built first adds the helper that starts such a session, and the second uses it.
 
+- The relay and the listener run no tmux command of their own. What the relay needs from tmux (a
+  seat's state for its report, the look at its box, the typing) it gets by running `fabrikito`. So
+  the rule of [#319](../../../issues/319), every tmux call through one function that names the
+  server's socket, holds for the relay too.
 - It lives as long as the team does on that host. `status` shows it and says when it is missing, `up`
   starts it again, and a whole-team `down` stops it with the seats.
 - The session starts the relay again if it stops by itself, at most 5 times in 10 minutes. When it
@@ -365,6 +368,10 @@ does then depends on the direction of the change:
 | **Less trust**: a host or a key taken out, or a role no longer placed on a host | As soon as the relay sees the file change, within one heartbeat. It takes the entry out of the trust in force, closes that host's connections and refuses new ones. The hub's relay also drops the messages of that host that still wait in its queues, and every relay checks a sender's place again just before it types a message (section 5). |
 | **More trust**: a new host, a new key, a role placed on a host it was not on, another hub | Only at `up` or at `fabrikito host reload` on that host. Until then the relay keeps the trust it had, and `status` says the file holds additions that are not in force. |
 | **A file that does not validate** | The relay stops talking to other hosts until the file validates again. It does not fall back to the older file: a host that the owner took out in a hurry, with a typing mistake elsewhere in the file, must not stay trusted because of the mistake. `status` says so on that host, and the others see it as unreachable. |
+
+In the third row, "validate" means the checks of the file's text, which are the same on every host. A
+check against this host's disk that fails (a volume that is not mounted, a checkout that is not
+there) stops `up` on that host, as today, and does not close its relay.
 
 Today a change of the team file acts only at `up` [read]. The second row keeps it so for everything
 that widens whom a host trusts: an edit of the file, by a seat or a stray process, cannot add a key
@@ -618,8 +625,10 @@ The label names the sender and the host that vouches for it:
 
 **6. The sender learns what happened**, from its own relay. Outcomes travel back through the hub
 unchanged, and the relay on `build1` accepts one only when it is signed by the host its own team file
-places `qa` on (or by the hub's relay, for `not-delivered` alone). So the hub cannot tell a sender that
-a message arrived when it did not. The relay tells the seat only when something is wrong:
+places `qa` on. From the hub's relay it takes one thing only: a `not-delivered` whose reason is that
+the receiver's host has not fetched the message. So the hub cannot tell a sender that a message
+arrived when it did not, nor give it a reason that only the receiving host can know. The relay tells
+the seat only when something is wrong:
 
 - no `delivered` after `relay.notice_after` (default 5 minutes): one notice,
   `[from fabrikito] your message to qa (6dbc13b5) is not delivered yet: qa is at a dialog. It is
@@ -685,8 +694,10 @@ lines: the roster's host column; that a seat on another host is not in `ListAgen
 `say <role id>`; that its messages arrive as `[from <role id>@<host>]`, typed by this host's relay,
 with every further line starting with `| `; that a `SendMessage` from a session on another machine is
 never a teammate's; and that `status` shows every seat. With one host or no `hosts:` block, the prompt
-is byte for byte what it is today. The lines have to fit the prompt's 199-line budget
-([#117](../../../issues/117)). The skills that tell a seat to message another (`assign`,
+is byte for byte what it is today. The lines have to fit the prompt's two budgets
+([#117](../../../issues/117)): 199 lines for every seat, and 180 for the engineering manager's, which
+renders at exactly 180 today [ran]. So that prompt loses as many lines as it gains, by moving
+procedure out of it. The skills that tell a seat to message another (`assign`,
 `ready-for-review`, `review-pr`, `security-triage`, `verify-behavior`, `retro`) already leave the
 choice between `SendMessage` and `say` to the role prompt. They are read against the new lines, and
 changed where one would still send a seat on another host through `SendMessage`.
@@ -1075,8 +1086,10 @@ uses, and a test feeds the same texts through every writer and compares the byte
 with what the writers produce today.
 
 **What is kept out.** The body of a message to or from the security seat is not logged today
-([#227](../../../issues/227)), and [#492](../../../issues/492) widens that to every triage role. The
-same rule, in one function that every writer uses, holds here, and one thing is added to it:
+([#227](../../../issues/227)), and [#492](../../../issues/492) widens that to every triage role: every
+role that holds the triage folder, of which a team file may name more than one after
+[#343](../../../issues/343). The same rule, in one function that every writer uses, holds here, and
+one thing is added to it:
 
 - the sending host decides, by that rule, and says so inside what it signs. The hub and the receiving
   host keep a body out when the signed object says so, as well as when their own team file does. So a
@@ -1090,8 +1103,9 @@ same rule, in one function that every writer uses, holds here, and one thing is 
   until the receiver's host has stored it, and in the receiver's inbox until `say` has delivered it.
   Each copy is removed at that moment, or when the message expires. No folder keeps a message that
   failed;
-- every triage role runs on the hub. `check` refuses a team file that places one elsewhere. So such a
-  body is never on the disk of a host that is neither its sender's nor its receiver's.
+- every triage role runs on the hub, however many the team file names. `check` refuses a team file
+  that places one elsewhere. So such a body is never on the disk of a host that is neither its
+  sender's nor its receiver's.
 
 **Who can read it.** The hub's log folder is the hub user's alone (mode 700, files 600), and a case
 holds it to that. Every seat
@@ -1135,7 +1149,10 @@ values.
 The relay takes the metrics on `127.0.0.1` only, on a port of its own (`hosts.<id>.usage_port`, or one
 that `up` picks and records). This is the one place where the relay listens, and only to its own
 host. It takes only requests that carry a token `up` made for this team on this host, of at most 1
-MiB, complete within 10 seconds, and 4 at a time. From each export it keeps two metrics:
+MiB, complete within 10 seconds, and 4 at a time. The token is the one secret that a host's seats
+share. It is kept in a file of its own in `<state>/relay/`, owner-only, and in each seat's generated
+settings and launch script, inside the state folder, which is the owner's alone. `check` reports a
+token file that group or others can read. From each export the relay keeps two metrics:
 `claude_code.token.usage` (input, output, cache read and cache creation tokens, for each model) and
 `claude_code.cost.usage`. It drops every other attribute, the account's id and e-mail address among
 them. It adds the figures up for each seat and hour and sends them to the hub in its reports.
@@ -1400,9 +1417,9 @@ They start as two lines of work:
   run one after another too, since they share `lib/relay/` and one e2e area. The line starts when C
   is done, because it uses C's keys.
 
-J joins the two lines. From J on, every issue edits `fabrikito` or `lib/team_config.rb`, so they run
-one after another: J, K1, K2, L, M, N1, N2, N3, O, P1, P2, Q, R, S, T, U, and V and Z when what they
-wait for is on `main`.
+J joins the two lines. From J on, the issues run one after another: J, K1, K2, L, M, N1, N2, N3, O,
+P1, P2, Q, R, S, T, U, and V and Z when what they wait for is on `main`. Nearly every one edits
+`fabrikito` or `lib/team_config.rb`, and all of them share `lib/relay/` and the `hosts` e2e area.
 
 | Order | Issue | Runs beside | Files |
 |---|---|---|---|
@@ -1449,25 +1466,37 @@ M, O, P2, T and U, so it is best run before L.
 reach, someone at the Mac's screen to answer what macOS asks, and an administrator to create the
 listener's user. W and Y run real sessions, which uses the account. The engineering manager asks the
 owner for each before the issue starts. No other issue needs any of that: where the design has a
-second OS user (F2, J), the issue holds the form with stand-ins, and Y checks the real thing.
+second OS user (F2, J), the issue holds the form with stand-ins, and Y checks the real thing. One
+more thing is the owner's step: from F1 on, every host that runs the gate needs the relay's Ruby
+installed (next paragraph).
 
-**The gate.** The relay's files are checked with the relay's Ruby. The `hosts` e2e area prints a
-counted skip on a host that has no such Ruby, and the Linux CI job always has one. A pull request of
-these issues is not reviewed on a run that skipped the area.
+**The gate.** From F1 on, the gate checks the relay's files with the relay's Ruby and runs the `hosts`
+e2e area on it. So every host that runs the gate needs Ruby 3.2 or newer with OpenSSL 3 or newer,
+from its package manager, beside the system Ruby that the launcher runs on, and `check` names a
+missing one. That is the decision log's E9, which is in the owner's review. On a host without that
+Ruby the gate says so and prints a counted skip, so the rest of it still runs there. The Linux CI job
+always has one. A pull request of these issues is not reviewed on a run that skipped the area.
 
 **Shared with other work in flight.** These issues edit files that open issues of other designs edit
 too: `fabrikito`, `lib/team_config.rb` and the e2e areas for settings, prompts and hooks. They are
 the memory design's issues ([#423](../../../issues/423) to [#428](../../../issues/428)), the message
 check ([#332](../../../issues/332) to [#334](../../../issues/334)), the turn state
 ([#315](../../../issues/315), [#316](../../../issues/316)), the tmux server for each team
-([#319](../../../issues/319), [#320](../../../issues/320), [#323](../../../issues/323)) and the rule
-for triage roles ([#492](../../../issues/492)). This page does not order one design against another.
+([#319](../../../issues/319), [#320](../../../issues/320), [#323](../../../issues/323)), more than
+one role that holds the triage folder ([#343](../../../issues/343)) and the log rule for triage roles
+([#492](../../../issues/492)). This page does not order one design against another.
 The engineering manager does, so that one issue at a time is in flight on each of those files. Their
 records (the turn state, the message check's key and failures, the watcher's log) are kept in a state
-folder, so they are per host with no change. What ties in: the relay's session and the memory
-watcher's are started the same way; "a triage role" here is the role `sec` until #492 widens it; V
-needs the message check; Z needs the turn state; and the watcher's notices to a manager on another
-host need codes that come with the watcher.
+folder, so they are per host with no change. What ties in:
+
+- the relay's session and the memory watcher's are started by one helper, which whichever lands
+  second takes from the first;
+- "a triage role" here is every role that holds the triage folder. That is the role `sec` until #343
+  lets a team file name more. A second holder placed off the hub is then refused too, and its
+  messages are kept out of the log as #492 says;
+- the relay runs no tmux command of its own, so the rule of #319 holds for it;
+- V needs the message check, and Z the turn state;
+- the watcher's notices to a manager on another host need codes that come with the watcher.
 
 Each issue updates the docs for what it changes. X checks them together.
 
@@ -1519,9 +1548,9 @@ Acceptance criteria:
   has left: no role may name it.
 - Every command refuses, naming the key: an unknown key; a role without `host` or with an unknown
   one; a host without `key`; no hub or two when there are two hosts or more; a key or an address that
-  is not well formed; one key on two hosts; a duration or a percentage it cannot read; a triage role
-  placed off the hub; and a `hub.spool` that is, holds or sits inside the state folder, the
-  repository or a seat's folder.
+  is not well formed; one key on two hosts; a duration or a percentage it cannot read; a role that
+  holds the triage folder placed off the hub; and a `hub.spool` that is, holds or sits inside the
+  state folder, the repository or a seat's folder.
 - The role id `relay` and a `roles.<id>.session` of `<prefix>-relay` are refused in every team file,
   and the release notes' upgrade steps say so.
 - `check` prints the hosts (id, the key's short form, the hub and its address) and each role's host.
@@ -1603,6 +1632,10 @@ Acceptance criteria:
 - The gate checks these files with the relay's Ruby, found by B's rule, and where none is found it
   says so and counts them as skipped. The gate's line is changed everywhere it is written: `CLAUDE.md`,
   `README.md`, `docs/gate.md`, the PR template and the Linux CI job.
+- From this issue on, every host that runs the gate needs that Ruby (3.2 or newer with OpenSSL 3 or
+  newer, from the package manager) beside the system Ruby that the launcher runs on: the decision
+  log's E9. Installing it is the owner's step. `docs/gate.md` says so, and `check` names a missing
+  one.
 - The listener binds one address. It takes TLS 1.3 only, with a client certificate whose own key is
   in the trust it was given, checked in the handshake and again on the finished connection. No session
   is resumed and no ticket is given. Cases: a pinned client is served; an unpinned one is refused in
@@ -1751,6 +1784,11 @@ Acceptance criteria:
   `attach` skip the session.
 - The session starts the relay again when it stops by itself, at most 5 times in 10 minutes, and then
   stops trying.
+- The relay and the listener run no tmux command of their own: what the relay needs from tmux it
+  gets by running `fabrikito`. A scan of `lib/relay/` holds that, as the scan of #319 does for the
+  launcher.
+- The session is started by one helper, and the memory watcher's session (#423) uses the same one:
+  whichever of the two lands second takes it from the first.
 - Every file under `<state>/relay/` is owner-only and is not written through a link. Seats of this
   team have a `Read` and an `Edit` deny on it. Every seat but `em` has a `Read` deny on
   `<state>/hub/`, and every seat an `Edit` deny. Seats of other teams on the host get these denies
@@ -1772,7 +1810,8 @@ Acceptance criteria:
   before and accepted after. `host reload` refuses to run without a terminal.
 - A team file that does not validate closes the relay to other hosts until it validates again, also
   when the relay starts with such a file: a case takes a host out, leaves a mistake elsewhere in the
-  file, and shows that host refused.
+  file, and shows that host refused. "Validate" is the check of the file's text. A check against this
+  host's disk that fails does not close the relay: a case uses a `repo.path` that is not there.
 - `status` says when the file holds additions that are not in force, and when it does not validate.
   Each change a relay takes is in its journal. On the hub, the listener's copy of the trust follows
   each change.
@@ -1816,7 +1855,7 @@ Acceptance criteria:
   `messages.log` has one `delivered` line. A `say` run by a seat or by a person does not produce a
   label with a host in it.
 - The text reaches `say` on standard input, and nothing on the way to the pane or to the log puts it
-  into a command line. Today `say` hands a text to its helpers as an argument.
+  into a command line.
 - A text whose second line starts with a label, in plain form and in the spellings that get past
   today's check for a kickoff, never appears at the start of a line in the key log.
 - Messages for one seat are delivered in the order the hub accepted them.
@@ -1841,9 +1880,11 @@ Get a second opinion from a fresh reviewer: this code types into a session.
 
 Acceptance criteria:
 - The hub records each signed outcome and passes it on unchanged. The sender's relay accepts one only
-  when it is signed by the host its own team file places the receiver on, or by the hub's relay for
-  `not-delivered`. A case has a stand-in hub report `delivered` for a message it dropped: the sender
-  still gets its notice.
+  when it is signed by the host its own team file places the receiver on. From the hub's relay it
+  takes only a `not-delivered` whose reason is that the receiver's host has not fetched the message.
+  Cases with a stand-in hub: it reports `delivered` for a message it dropped, and the sender still
+  gets its notice; it signs `not-delivered` with a reason of the receiving host's, and that is not
+  taken.
 - The sender's relay tells its seat with a `[from fabrikito]` notice, from its own template: once
   when no `delivered` came after `notice_after`; once when the message is not delivered or has
   expired, also one the hub never accepted; and once more if `delivered` comes after that.
@@ -1881,8 +1922,10 @@ Acceptance criteria:
 ### O. What a seat is told: the prompt, the skills, the settings
 
 Acceptance criteria:
-- With two hosts or more, the rendered prompt has section 5's lines and stays within 199 lines for the
-  example team. With one host or no block, it is byte for byte the base's.
+- With two hosts or more, the rendered prompt has section 5's lines and stays within the budgets of
+  #117 for the example team: 199 lines for every seat, and 180 for the engineering manager's. That
+  prompt renders at exactly 180 today, so this issue takes as many lines out of it as it adds, by
+  moving procedure out. With one host or no block, the prompt is byte for byte the base's.
 - The line about the message log says that it is this host's, and that the hub holds the team's.
 - The skills `assign`, `ready-for-review`, `review-pr`, `security-triage`, `verify-behavior` and
   `retro` are read against those lines, and changed where one would send a seat on another host
@@ -1993,7 +2036,9 @@ Acceptance criteria:
   base's.
 - The relay takes metrics on `127.0.0.1` only, on `hosts.<id>.usage_port` or on a port that `up`
   picked and recorded: requests of at most 1 MiB, complete within 10 seconds, 4 at a time. A request
-  without the token is refused.
+  without the token is refused. The token is in a file of its own under `<state>/relay/`, mode 600,
+  and in the seats' generated settings and launch scripts, inside the owner-only state folder.
+  `check` reports a token file that group or others can read.
 - From an export the relay keeps token counts by type and model, and the cost. A case posts an export
   that carries an e-mail address and an account id, and shows that neither is stored or sent on.
 - Totals for each seat and hour go to the hub in the relay's reports, and the hub's relay puts the
