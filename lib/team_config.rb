@@ -1132,6 +1132,15 @@ class TeamConfig
         p = File.join(root, name)
         next if p == state_dir
 
+        # A name that is not valid UTF-8 could not be compared, folded or named in a rule (#493). Such a
+        # folder that holds a team's state is refused, as a listed one is, since leaving it out would
+        # leave that team's records open to this team's seats; any other is passed over, as junk is.
+        unless name.dup.force_encoding(Encoding::UTF_8).valid_encoding?
+          next unless team_state?(p)
+
+          die "the state root (#{log_field(root)}) holds a team's state folder whose name is not valid UTF-8 (#{log_field(p)}): " \
+              "no rule can name it, so this team's seats could read that team's records. Rename that folder."
+        end
         if File.symlink?(p)
           if overlaps_own_state?(p)
             skipped << [p, "a symlink to this team's own state folder, or to a folder holding it"]
@@ -1164,6 +1173,8 @@ class TeamConfig
       die "unknown key(s) under 'other_teams' entry #{i + 1}: #{bad.join(', ')} (allowed: #{OTHER_TEAM_KEYS.join(', ')})" unless bad.empty?
       die "other_teams entry #{i + 1} needs state: the other team's state folder" unless e['state'].is_a?(String) && !e['state'].empty?
       p = expand(e['state'])
+      # Before anything compares or folds its real path, which would stop at a stack trace (tl on #491).
+      validate_utf8_real_path("other_teams entry #{i + 1} (state)", p)
       obs = e['observers'] || []
       die "other_teams: observers of #{p} must be a list of role ids" unless obs.is_a?(Array) && obs.all? { |o| o.is_a?(String) }
       obs.each { |o| die "other_teams: observer #{o} of #{p} is not a role of this team" unless roles.key?(o) }
@@ -2462,8 +2473,30 @@ class TeamConfig
 
       die "sessions.claude.args: #{flag} is reserved: #{why}"
     end
-    roles.each_key { |id| merged_permissions(id) } # bad rules and useless duplicates fail here
+    # Bad rules and useless duplicates fail here, and so does a rule naming a path that is not valid UTF-8.
+    roles.each_key { |id| validate_utf8_rules(id) }
     true
+  end
+
+  # The folder checks above name the folders a team file configures. Many more paths become rules: a
+  # worktree seat's folder under storage.volume, the team file's folder, the wrapper, links under the
+  # repository's .claude/ or Claude Code's folders, other teams' state, and so on. Rather than a check
+  # for each, every rule of every seat is checked here (tl on #491, #493): one whose bytes are not valid
+  # UTF-8 names a folder no settings file can hold, so the seat could not start with the rules that
+  # protect it. The rule is named through log_field, which shows the folder with the bytes escaped.
+  def validate_utf8_rules(id)
+    merged = begin
+      merged_permissions(id)
+    rescue EncodingError, ArgumentError => e
+      raise if e.is_a?(ArgumentError) && !e.message.include?('invalid byte sequence')
+
+      die "roles.#{id}: a path in this seat's rules is not valid UTF-8 (#{log_field(e.message)}). Rename that folder, or name another one."
+    end
+    merged.each_value do |rules|
+      bad = rules.find { |r| !r.dup.force_encoding(Encoding::UTF_8).valid_encoding? } or next
+      die "roles.#{id}: the rule #{log_field(bad)} names a folder whose name is not valid UTF-8: no settings file can hold it, " \
+          'so the seat would start without the rules that protect it. Rename that folder, or name another one.'
+    end
   end
 end
 

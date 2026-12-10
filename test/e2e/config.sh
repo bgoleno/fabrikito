@@ -248,7 +248,64 @@ Y
     | grep -qxF "Edit(/$RV/ok-s/.claude/settings.json)" || vbad="$vbad control-deny"
   [ -z "$vbad" ] && ok "check refuses a seat folder or repo.path reached through a link to a folder whose name is not UTF-8, naming it escaped, and settings stops with one line, never a stack trace (#472)" \
     || bad "a configured folder through a link to a folder whose name is not UTF-8:$vbad"
+  # Every other folder whose real path becomes a rule (#493, tl on #491): check refuses it too, naming it with
+  # the bytes escaped, never a stack trace, so the settings backstop's "check names the folder" holds. One team
+  # file each: a worktree seat under a storage.volume link (wt), the team file's own folder (tf), the wrapper
+  # (wr), a link under the repository's .claude/ (rc), Claude Code's projects folder, where the auto-memory
+  # folders are (cc), the default state folder while a state: key names another (ds), and another team's state,
+  # listed (ol) or found beside this team's (of).
+  mkdir -p "$V/w$VX" "$V/t$VX" "$V/wr$VX" "$V/c$VX" "$V/pj$VX" $V/rc/.git $V/rc/.claude $V/ccfg $V/dsgood $V/sr/tv \
+    "$V/ds$VX/settings" "$V/ds$VX/launch" "$V/ds$VX/prompts" "$V/ot$VX/settings" "$V/ot$VX/launch" "$V/ot$VX/prompts" \
+    "$V/sr/o$VX/settings" "$V/sr/o$VX/launch" "$V/sr/o$VX/prompts" \
+    && ln -s "$V/w$VX" $V/lw && ln -s "$V/t$VX" $V/lt && ln -s "$V/wr$VX" $V/lwr && printf '#!/bin/sh\nexec "$@"\n' > "$V/wr$VX/wrap" \
+    && chmod +x "$V/wr$VX/wrap" && ln -s "$V/c$VX/settings.json" $V/rc/.claude/settings.json && ln -s "$V/pj$VX" $V/ccfg/projects \
+    && ln -s "$V/ot$VX" $V/lot && mkdir -p $SRC/.state && ln -s "$V/ds$VX" "$SRC/.state/e493-$$" || bad "v493: fixtures"
+  # v493y <file> <team> <repo> <storage volume> <sessions.claude> <extra top-level line> <extra role>
+  v493y() {
+    cat > "$1" <<Y
+team: $2
+repo: { path: $3, github: local/origin.git }
+project: { name: B, url: "https://github.com/users/x/projects/9" }
+storage: { volume: $4, root: $ROOT }
+sessions: { prefix: tv, claude: { $5 } }
+$6
+roles:
+  em: { title: M, workdir: { type: project, path: $T/proj }, prompt_text: "p" }
+  $7
+Y
+  }
+  v493y $V/wt.yaml tv $T/repo $V/lw "" "" 'w1: { title: W, workdir: { type: worktree }, prompt_text: "p" }'
+  v493y $V/lt/team.yaml tv $T/repo $VOL "" "" ""
+  v493y $V/wr.yaml tv $T/repo $VOL "wrapper: $V/lwr/wrap" "" ""
+  v493y $V/rc.yaml tv $V/rc $VOL "" "" ""
+  v493y $V/cc.yaml tv $T/repo $VOL "" "" ""
+  v493y $V/ds.yaml "e493-$$" $T/repo $VOL "" "state: $V/dsgood" ""
+  v493y $V/ol.yaml tv $T/repo $VOL "" "other_teams: [ { state: $V/lot } ]" ""
+  v493y $V/of.yaml tv $T/repo $VOL "" "" ""
+  wbad=
+  for k in wt tf wr rc cc ds ol of; do
+    f=$V/$k.yaml; e=""
+    case $k in
+      wt) vr="$RV/w\\xFF" ;;
+      tf) vr="$RV/t\\xFF"; f=$V/lt/team.yaml ;;
+      wr) vr="$RV/wr\\xFF" ;;
+      rc) vr="$RV/c\\xFF" ;;
+      cc) vr="$RV/pj\\xFF"; e="CLAUDE_CONFIG_DIR=$V/ccfg" ;;
+      ds) vr="$RV/ds\\xFF" ;;
+      ol) vr="other_teams entry 1 (state) ($V/lot) leads to a folder whose name is not valid UTF-8 ($RV/ot\\xFF)" ;;
+      of) vr="holds a team's state folder whose name is not valid UTF-8 ($V/sr/o\\xFF)"; e="TEAM_STATE_DIR=$V/sr/tv" ;;
+    esac
+    vout=$(env $e $S -c "$f" check 2>&1); vrc=$?
+    [ $vrc != 0 ] || wbad="$wbad $k-check(rc 0)"
+    echo "$vout" | grep -qF "team config error: " && echo "$vout" | grep -qF "not valid UTF-8" && echo "$vout" | grep -qF "$vr" || wbad="$wbad $k-message"
+    echo "$vout" | grep -qE '\.rb:[0-9]+:in' && wbad="$wbad $k-stack-trace"
+    case "$wbad" in *" $k-"*) echo "$vout" | tail -3 | LC_ALL=C cat -v ;; esac
+  done
+  rm -f "$SRC/.state/e493-$$"
+  [ -z "$wbad" ] && ok "check refuses every other folder whose real path becomes a rule (worktree seat, team file, wrapper, repo .claude link, Claude's projects folder, default state folder, other teams listed and found) when its name is not UTF-8, naming it escaped, never a stack trace (#493)" \
+    || bad "a folder that becomes a rule through a link to a folder whose name is not UTF-8:$wbad"
 else
+  skip "check refuses every other folder whose real path becomes a rule (worktree seat, team file, wrapper, repo .claude link, Claude's projects folder, default state folder, other teams listed and found) when its name is not UTF-8, naming it escaped, never a stack trace (#493)" "Linux only: APFS refuses a file name that is not valid UTF-8"
   skip "check refuses a seat folder or repo.path reached through a link to a folder whose name is not UTF-8, naming it escaped, and settings stops with one line, never a stack trace (#472)" "Linux only: APFS refuses a file name that is not valid UTF-8"
 fi
 reject "a non-boolean sessions.claude.plugin" "sessions.claude.plugin must be true or false" "plugin: yes please"
