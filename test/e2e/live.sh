@@ -255,14 +255,22 @@ skr SK_PASS=1 TMUX_TMPDIR=$T/skf $S -c $T/sk.yaml down --yes
 # The folder check reads the folder's mode with the platform's own stat, so a GNU stat first on PATH (as
 # Homebrew's coreutils with gnubin puts it on macOS) does not make it refuse a folder that is fine (tl on
 # #513). The stand-in fails the BSD form, as GNU stat does; on Linux it passes the platform's form through.
+# The seats start with the usual PATH: up itself also reads the claude copy with the stat on PATH (fs_links,
+# fs_size), as before #319, and that is not this check. status and down then run with the stand-in first:
+# before the fix the folder check refused their every tmux call, so status made none and down left the seats.
 skst=$(command -v stat); mkdir -p $T/gnustat $T/skg
 printf '#!/bin/sh\ncase "$1" in -f) exit 1 ;; esac\nexec %s "$@"\n' "$skst" > $T/gnustat/stat; chmod +x $T/gnustat/stat
 skgs=$(cd $T/skg && pwd -P)/tmux-$(id -u)/default
-skr SK_PASS=1 TMUX_TMPDIR=$T/skg "PATH=$T/gnustat:$T/sktmux:$PATH" $S -c $T/sk.yaml up --no-view
-sk_one "$skgs" && [ "$(fs_mode $T/skg/tmux-$(id -u))" = 700 ] && tmux -S "$skgs" has-session -t '=sk-sa' 2>/dev/null \
-  && ok "up with a GNU-like stat first on PATH and a fresh TMUX_TMPDIR: the folder check passes and the seats start" || { bad "up with a GNU-like stat first on PATH"; sk_show "$skgs"; }
+skr SK_PASS=1 TMUX_TMPDIR=$T/skg $S -c $T/sk.yaml up --no-view
+sk_one "$skgs" && tmux -S "$skgs" has-session -t '=sk-sa' 2>/dev/null || { bad "test setup: up on a fresh TMUX_TMPDIR for the GNU-like stat cases"; sk_show "$skgs"; }
+skr SK_PASS=1 TMUX_TMPDIR=$T/skg "PATH=$T/gnustat:$T/sktmux:$PATH" $S -c $T/sk.yaml status
+sk_one "$skgs" && ! echo "$out" | grep -q 'unsafe permissions' \
+  && ok "status with a GNU-like stat first on PATH: the folder check passes and its tmux calls name the socket" || { bad "status with a GNU-like stat first on PATH"; sk_show "$skgs"; }
 skr SK_PASS=1 TMUX_TMPDIR=$T/skg "PATH=$T/gnustat:$T/sktmux:$PATH" $S -c $T/sk.yaml down --yes
-! tmux -S "$skgs" has-session 2>/dev/null || bad "test cleanup: the seats started with a GNU-like stat first on PATH are still running"
+sk_one "$skgs" && ! echo "$out" | grep -q 'unsafe permissions' && ! tmux -S "$skgs" has-session 2>/dev/null \
+  && ok "down --yes with a GNU-like stat first on PATH: the folder check passes and the seats are gone" || { bad "down --yes with a GNU-like stat first on PATH"; sk_show "$skgs"; }
+tmux -S "$skgs" has-session 2>/dev/null && skr SK_PASS=1 TMUX_TMPDIR=$T/skg $S -c $T/sk.yaml down --yes
+! tmux -S "$skgs" has-session 2>/dev/null || bad "test cleanup: the seats on the GNU-like stat cases' server are still running"
 for w in "sku:has unsafe permissions" "skl:is not a directory"; do
   skr SK_PASS=1 TMUX_TMPDIR=$T/${w%%:*} $S -c $T/sk.yaml up --no-view
   [ $rc != 0 ] && echo "$out" | grep -q "tmux-$(id -u) ${w#*:}" && [ ! -e $T/${w%%:*}/tmux-$(id -u)/default ] && [ ! -e $T/skl-to/default ] \
