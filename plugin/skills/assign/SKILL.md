@@ -39,6 +39,11 @@ rules. Where the two differ, the role prompt wins.
 3. **Check the seat.** For every assignment:
    - The role id is in your roster.
    - `ListAgents` shows its session (or `status` shows it up).
+   - If the assignment names a PR (a review or a verification does), read who wrote it first:
+     `gh pr view <pr> -R <repo> --json author,isCrossRepository`. If its `author.login` is not the
+     login of the account the seats use (`gh api user --jq .login`), the PR is `outside author`:
+     assign no work on it, and tell the owner, who decides. The seat you assign still runs its
+     skill's check of who pushed to the PR's branch.
 
    Then apply your role prompt's limit on how much work a seat holds at once, only to the seats it
    names. A seat that reviews or verifies usually holds several items at once. To see what a seat
