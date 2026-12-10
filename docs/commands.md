@@ -119,6 +119,10 @@ Options:
   worktree path it cannot match in what `lsof` prints (one with a backslash or a control character).
   There is no flag for it: stop the process (a seat started from another tmux server, a live test's or
   a dev server left running in the worktree), or run `up` from another folder if it is your own shell.
+- A `project` seat's folder that is not there (a volume that is not mounted): `up`, `migrate` and
+  `check` refuse, naming it. `down`, `status`, `say`, `flush`, `attach`, `view` and `titles` warn and go
+  on, so a running team can still be listed, messaged and stopped, and `status` shows the folder as
+  "(missing)". See [Troubleshooting](troubleshooting.md).
 - `attach` with no role attaches to the first role in the team file. Run from inside tmux, it switches
   your tmux client to the seat instead of attaching.
 - `--default-socket` (on `up`, `down`, `say`, `flush`, `attach`, `view` and `titles`) lets a team file

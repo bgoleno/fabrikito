@@ -2323,7 +2323,12 @@ class TeamConfig
     end.compact
   end
 
-  def validate
+  # missing_ok (#410): a project seat's folder that is not there is warned about instead of refused. Only
+  # for the commands that stop, list or message a running team (fabrikito passes it for down, status, say,
+  # flush, attach, view and titles): when the folder goes missing, for example on a volume that is not
+  # mounted, the seats can still be stopped and listed. up and migrate, which make or start something in
+  # it and could do so on the wrong disk, and check, keep the refusal.
+  def validate(missing_ok: false)
     bad = @c.keys - TOP_KEYS
     die "unknown top-level key(s): #{bad.join(', ')} (allowed: #{TOP_KEYS.join(', ')})" unless bad.empty?
     die "'team' is required" unless @c['team'].is_a?(String) && @c['team'] =~ PREFIX_RE
@@ -2393,7 +2398,12 @@ class TeamConfig
       if w['name'] && w['name'].to_s !~ /\A[A-Za-z0-9][A-Za-z0-9._-]*\z/
         die "roles.#{id}.workdir.name must be a plain folder name"
       end
-      die "roles.#{id}.workdir.path is not a directory: #{workdir(id)}" if w['type'] == 'project' && !File.directory?(workdir(id))
+      if w['type'] == 'project' && !File.directory?(workdir(id))
+        die "roles.#{id}.workdir.path is not a directory: #{workdir(id)}" unless missing_ok
+
+        warn "warning: roles.#{id}.workdir.path is not a directory: #{workdir(id)} (a volume that is not mounted?). " \
+             'This command goes on; up, migrate and check refuse until it is there.'
+      end
       die "roles.#{id}.effort must be one of #{EFFORTS.join(', ')}" if r['effort'] && !EFFORTS.include?(r['effort'].to_s)
       die "roles.#{id}.model must be a non-empty string" if r.key?('model') && r['model'].to_s.strip.empty?
       die "roles.#{id}.gate_on_stop must be true or false" if r.key?('gate_on_stop') && ![true, false].include?(r['gate_on_stop'])
@@ -2437,7 +2447,10 @@ die 'usage: team_config.rb <team.yaml> <command> [args]' if path.nil? || cmd.nil
 cfg = TeamConfig.new(path)
 
 case cmd
-when 'validate' then cfg.validate
+when 'validate'
+  # Other arguments are ignored, as before #410: the e2e runs validate with a role id after it, as it runs
+  # the commands that take one.
+  cfg.validate(missing_ok: args.first == '--missing-project-ok')
 when 'ids' then puts cfg.roles.keys
 when 'get'
   key = args.fetch(0) { die 'get needs a key' }
