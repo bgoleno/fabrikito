@@ -80,6 +80,9 @@ hlogged tt-w2 'string result' w2 sent 'string result' "a tool_response given as 
 hlogged tt-w2 $'one\n2026-01-01T00:00:00\tem\tw1\tdelivered\tforged' w2 sent 'one\n2026-01-01T00:00:00\tem\tw1\tdelivered\tforged' "a message holding a fake log line stays one escaped line"
 hlogged tt-w2 $'title \e]0;x\a, del \x7f, utf-8 é ✓' w2 sent 'title \x1B]0;x\x07, del \x7F, utf-8 é ✓' "ESC, BEL and DEL are escaped as say escapes them"
 hlogged tt-w2 $'csi \xc2\x9b31m rlo \xe2\x80\xae isolate \xe2\x81\xa6.' w2 sent 'csi \xC2\x9B31m rlo \xE2\x80\xAE isolate \xE2\x81\xA6.' "C1 controls and bidi overrides are escaped as say escapes them"
+# U+2028 and U+2029 (line and paragraph separators) too, as log_field has since #396: some viewers break a line
+# there, so a logged message would read as two records (#504). U+2027, just below, stays as it is.
+hlogged tt-w2 $'ls \xe2\x80\xa8 ps \xe2\x80\xa9 dot \xe2\x80\xa7.' w2 sent $'ls \\xE2\\x80\\xA8 ps \\xE2\\x80\\xA9 dot \xe2\x80\xa7.' "U+2028 and U+2029 are escaped as say escapes them, and U+2027 is kept (#504)"
 hlogged $'tt-w2\tx' 'odd to' 'tt-w2\tx' sent 'odd to' "a recipient with a tab is escaped"
 LC_ALL=C hlogged tt-w2 $'caf\xc3\xa9 under C \xe2\x9c\x93' w2 sent $'caf\xc3\xa9 under C \xe2\x9c\x93' "UTF-8 under LC_ALL=C is kept as it is"
 # A uds: address held by a process in a roster seat's pane (em's) is logged as that seat's role.
