@@ -203,7 +203,7 @@ Nothing else needs a step. The third old variable of step 2, `FACTORY_RUN_EXCLUS
 
 **The review and merge skills** ([#394](../../../issues/394), [#416](../../../issues/416),
 [#419](../../../issues/419), [#431](../../../issues/431), [#453](../../../issues/453),
-[#470](../../../issues/470))
+[#470](../../../issues/470), [#482](../../../issues/482))
 
 - At each head of a pull request the author runs the gate, narrowed to the areas of the end-to-end
   test the change touches, and posts it in a comment that starts `<role id> gate at <short sha>:` with a
@@ -216,7 +216,9 @@ Nothing else needs a step. The third old variable of step 2, `FACTORY_RUN_EXCLUS
 - Before a task, a seat cites that comment for the base and runs the quick checks, instead of the
   whole gate ([The gate](how-it-works.md#the-gate)).
 - A link on an older held-point line to a live, never-edited verdict or clearance is context, not a
-  stop, and `review-pr` tells a reviewer to link the marker itself.
+  stop, unless the comment it names holds "sent to sec" or "sent to the author" anywhere, in any case:
+  then `merge-train` stops. `review-pr` tells a reviewer, `verify-behavior` tells QA and
+  `security-triage` tells sec to link the marker itself on any line that mentions a held point.
 
 **The message log** ([#396](../../../issues/396))
 
