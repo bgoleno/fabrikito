@@ -122,8 +122,13 @@ export TEAM_CONFIG=$CONFIG
 cfg() { ruby "$RB" "$CONFIG" "$@"; }
 
 # Every command validates the file first: a typo or a missing prompt stops here, not after
-# half a team has started.
-cfg validate
+# half a team has started. A project seat's folder that is not there (a volume that is not mounted)
+# stops up, migrate and check, which would make or start something there or say all is well, but not
+# the commands that stop, list or message a running team: they warn and go on (#410).
+case ${1:-} in
+  down | status | say | flush | attach | view | titles) cfg validate --missing-project-ok ;;
+  *) cfg validate ;;
+esac
 
 TEAM=$(cfg get team)
 REPO=$(cfg get repo.path)
@@ -1203,6 +1208,8 @@ cmd_status() {
       else
         case $d in "$VOLUME"/*) where="$d" ;; *) where="$d (OFF VOLUME)" ;; esac
       fi
+    elif [ ! -d "$d" ]; then
+      where="$d (missing)"
     else
       where=$d
     fi
