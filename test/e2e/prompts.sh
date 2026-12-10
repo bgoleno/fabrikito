@@ -277,4 +277,16 @@ echo "$flat" | grep -qF 'Start every message to the owner with `[HH:MM]`, read f
   && echo "$flat" | grep -qF 'and `[YYYY-MM-DD HH:MM]` once the date has changed since your last (past midnight, or a day or more on).' \
   && ok "em's rendered prompt starts every message to the owner with a clock-read [HH:MM], and the date once it has changed" \
   || bad "em's rendered prompt lacks the clock-read timestamp rule for messages to the owner (#486)"
+echo "--- a seat proposes a general lesson to the EM as a knowledge page, and never writes one (#509)"
+# roles/common.md, so every seat's rendered prompt: the lesson goes to the EM with what a page needs, the
+# EM files the issue, a lesson from a security finding goes to sec and the EM first and waits as hard rule
+# 5 says, and a page never states fabrikito's own weakness (design on #471, section 4; K4).
+kp=""; for r in $(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml ids); do
+  f=$(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml render "$r" 2>&1 | tr '\n' ' ' | tr -s ' ')
+  printf '%s' "$f" | grep -qF 'Never write a page yourself. Send the EM the fact, how you saw it, the versions, and the issue or PR where you saw it; the EM files an issue for it (hard rule 8).' \
+    && printf '%s' "$f" | grep -qF 'A lesson from a security finding goes to `sec` and the EM first: no issue is filed for it until `sec` rates it, and for a medium or higher, nothing is filed until the fix is merged and the owner allows disclosure.' \
+    && printf '%s' "$f" | grep -qF "A page states a tool's behaviour or a safe practice, never fabrikito's own weakness, an exploit or its steps." || kp="$kp $r"
+done
+[ -z "$kp" ] && ok "every example seat's prompt says to send a general lesson to the EM as a proposed knowledge page, never write one, and route a security lesson to sec and the EM first" \
+  || bad "the knowledge page proposal rule is missing from the rendered prompt of:$kp"
 e2e_end=prompts # the last line: test/e2e.sh checks that the file ran to here
