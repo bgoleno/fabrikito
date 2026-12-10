@@ -65,7 +65,8 @@ What differs from macOS:
   line.
 - **A UTF-8 locale.** `check` warns when the locale's character set is not UTF-8: `say` finds Claude
   Code's input box by the box-drawing characters it draws, and could refuse every send. Set
-  `LANG=C.UTF-8`, or another UTF-8 locale, where `up` runs.
+  `LANG=C.UTF-8`, or another UTF-8 locale, where `up` runs. The end-to-end test needs one as well
+  ([On Linux](testing.md#on-linux)).
 - **Not checked yet on a Linux host:** cross-session messaging between seats, `say` against a real
   Claude Code, and the seats' hooks. The end-to-end test runs on Linux with a stand-in `claude`
   ([Testing](testing.md#on-linux)); the check with a real one is still to come
