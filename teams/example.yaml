@@ -196,6 +196,32 @@ permissions:
 # other_teams:
 #   - { state: /path/to/other/team/state, observers: [qa2] }
 
+# Memory limits (#422; docs/design-resources.md, section 3). Every key is optional, and the values
+# below are the defaults. Nothing is enforced yet: `check` reads, validates and shows them.
+# Sizes take M or G (2500M, 2.5G) or a percentage of the host's RAM (40%); `auto` where shown.
+# limits:
+#   host:
+#     reserve: 25%      # kept free for the system and the owner's apps; 10% to 75%
+#   team:
+#     memory: auto      # auto: (RAM - reserve) / the teams check adds up: this one, other_teams, and
+#                       # the ones it finds, up or not. check warns when the teams' limits add up to more.
+#   seat:
+#     memory: auto      # auto: the larger of half the team's limit and the job limit plus 1 GB for the
+#                       # seat's claude, never more than the team's limit. check warns when the team's
+#                       # limit (auto or not) or a seat limit set here is under the job limit plus 1 GB.
+#   job:
+#     memory: 2.5G      # one process tree a seat started (a gate run, a test runner); at least 64M
+#     max_age: 4h       # a detached job older than this is to be stopped (s, m or h)
+#     env: {}           # variables for each job, e.g. { JAVA_TOOL_OPTIONS: "-Xmx1g" }. Refused:
+#                       # TEAM_*, FABRIKITO_*, CLAUDE_CODE_MESSAGING_*, TMUX*, DYLD_*, LD_*, BASH_ENV, ENV,
+#                       # SHELLOPTS, BASHOPTS, PS4 (compared without case)
+#   watch:
+#     interval: 5s      # at least 1s
+# A role overrides its seat's memory and job under roles.<id>.limits:
+#   limits: { memory: 4G, job: { memory: 3G, env: { GOMAXPROCS: "2" } } }
+# The role ids watch and fabrikito, and a session named <prefix>-watch, are reserved for the
+# memory watcher.
+
 # Seats start in this order. Each needs: title, workdir, and one of `prompt` (a file) or
 # `prompt_text` (inline). `summary` is the line shown in the roster every seat sees.
 # To remove or rename a role, or change sessions.prefix or a role's `session`, run `down` before the
@@ -204,7 +230,7 @@ permissions:
 # Each seat costs tokens while it works, so start only the seats a task needs: docs/right-sizing.md.
 # Optional per role: `gate_on_stop:` (see repo.gate), `model:`, `effort:` and `permission_mode:` (override sessions.claude),
 # `permissions:` (added to the team's), `session:` (tmux name), `kickoff:` (first message),
-# `skills:` (skills to name in the seat's prompt, below), `may_merge:` (below).
+# `skills:` (skills to name in the seat's prompt, below), `may_merge:` (below), `limits:` (memory, above).
 # may_merge: true marks a role that is meant to merge PRs (on the owner's say-so). It is a YAML
 # boolean, so an unquoted yes or on also reads as true. `check` warns about every other role whose
 # rules have neither a deny nor an ask on each merge pattern above, so a team that drops the

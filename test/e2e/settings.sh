@@ -169,6 +169,40 @@ chmod 600 $K/k4/.git
 [ "$(TEAM_STATE_DIR=$K/state ruby $SRC/lib/team_config.rb $K/team.yaml settings k5 | mnames)" = "$(srt $(enc $T/repo) $(enc $RT/repo) $(enc $M/clone) $(enc $RM/clone))" ] \
   && ok "auto-memory folder: a gitdir line starting with ~ names a folder ~ next to the .git file, as git reads it, not the home folder" \
   || { bad "auto-memory folder: gitdir with a leading ~"; TEAM_STATE_DIR=$K/state ruby $SRC/lib/team_config.rb $K/team.yaml settings k5 | mnames; }
+# A project seat whose checkout resolves through a link to a folder whose name is not valid UTF-8 (#449): its .git
+# file is valid, and so is the commondir it leads to, which names a link to that folder. No memory folder can be
+# named after that real path: what Claude Code would make of the bytes is not known, and they cannot go into the
+# settings JSON. So settings and check exit 0 with the coverage warning, never a stack trace, and the deny names the
+# repository's folder only, with no name guessed for the checkout. A seat folder whose own real path is not valid
+# UTF-8 is #472. Linux file systems take such a name; APFS refuses it.
+U=$T/u449; UX=$'\xff'
+if mkdir -p "$U/y$UX/.git" 2>/dev/null; then
+  mkdir -p $U/state $U/u2 $U/u2.git && ln -s "$U/y$UX" $U/l2 \
+    && printf 'gitdir: %s\n' "$U/u2.git" > $U/u2/.git && printf '%s\n' "$U/l2/.git" > $U/u2.git/commondir || bad "u449: fixtures"
+  cat > $U/team.yaml <<Y
+team: tm
+repo: { path: $T/repo, github: local/origin.git, base: origin/main }
+project: { name: TestBoard, url: "https://github.com/users/x/projects/9" }
+storage: { volume: $VOL, root: $ROOT }
+sessions: { prefix: tm }
+prompts: { common: $SRC/roles/common.md }
+roles:
+  u2: { title: U2, workdir: { type: project, path: $U/u2 }, prompt_text: "p" }
+Y
+  ubad=
+  us=$(TEAM_STATE_DIR=$U/state ruby $SRC/lib/team_config.rb $U/team.yaml settings u2 2>"$U/settings.err"); urc=$?
+  [ $urc = 0 ] || ubad="$ubad settings(rc $urc)"
+  um=$(printf '%s' "$us" | mnames 2>/dev/null)
+  [ "$um" = "$(srt $(enc $T/repo) $(enc $RT/repo))" ] || ubad="$ubad deny"
+  uchk=$(TEAM_STATE_DIR=$U/state $S -c $U/team.yaml check 2>&1); urc=$?
+  [ $urc = 0 ] || ubad="$ubad check(rc $urc)"
+  echo "$uchk" | grep -qF "warning: u2: the auto-memory deny does not cover the memory folder of its folder's repository ($U/u2: its checkout's real path ($RT/u449/y\\xFF) is not valid UTF-8). Only the repository's own folder ($T/repo) is denied." || ubad="$ubad warning"
+  cat "$U/settings.err" - <<<"$uchk" | grep -qE "\.rb:[0-9]+:in" && ubad="$ubad stack-trace"
+  [ -z "$ubad" ] && ok "auto-memory folder: a checkout reached through a link to a folder whose name is not UTF-8 gives the coverage warning and exit code 0, no stack trace, and only the repository's folder is denied (#449)" \
+    || { bad "auto-memory folder: a checkout through a link to a folder whose name is not UTF-8:$ubad"; printf '%s\n' "$um" | LC_ALL=C cat -v; tail -3 "$U/settings.err" | LC_ALL=C cat -v; echo "$uchk" | grep -E "u2|\.rb:" | LC_ALL=C cat -v | head -6; }
+else
+  skip "auto-memory folder: a checkout reached through a link to a folder whose name is not UTF-8 gives the coverage warning and exit code 0, no stack trace, and only the repository's folder is denied (#449)" "Linux only: APFS refuses a file name that is not valid UTF-8"
+fi
 # The memory folder's name has one - for U+200C, as for any character that is not a letter or digit.
 [ "$(TEAM_STATE_DIR=$K/state ruby $SRC/lib/team_config.rb $K/team.yaml settings k6 | mnames)" = "$(srt $(enc $T/repo) $(enc $RT/repo) "$(enc $K/c)-o" "$(enc $RK/c)-o")" ] \
   && ! echo "$kchk" | grep -qF "warning: k6:" \
@@ -179,6 +213,59 @@ chmod 600 $K/k4/.git
   && ! echo "$kchk" | grep -qF "warning: k7: the auto-memory deny does not cover" \
   && ok "auto-memory folder: a .git file naming a git folder that is not there keeps the seat's own folder denied, and check warns that its checkout cannot be told" \
   || { bad "auto-memory folder: .git file naming a missing git folder"; TEAM_STATE_DIR=$K/state ruby $SRC/lib/team_config.rb $K/team.yaml settings k7 | mnames; echo "$kchk" | grep -F "k7:"; }
+# The coverage warning says what the deny covers (#448). .git files written by hand, no git run. n1 is configured
+# through a link (in another folder) to a worktree whose .git file has a relative gitdir line, as
+# `git worktree add --relative-paths` writes it: joined to the link's folder it names no git folder, joined to the
+# real folder it finds the checkout c. One spelling found the checkout, so the deny names it and check gives no
+# warning. n2's folder is below a folder holding a .git file that names a git folder that is not there: git fails
+# in n2 (outside a git repository), so the project root, n2 itself, names the memory folder. The deny names n2's
+# folder as well as the one holding the .git file, and the warning names both.
+N=$T/n448; RN=$RT/n448
+mkdir -p $N/state $N/c/.git/worktrees/n1 $N/n1 $N/links $N/d/n2 && printf '../..\n' > $N/c/.git/worktrees/n1/commondir \
+  && printf 'gitdir: ../c/.git/worktrees/n1\n' > $N/n1/.git && ln -s $N/n1 $N/links/n1 && printf 'gitdir: %s\n' "$N/gone448.git" > $N/d/.git \
+  && mkdir -p $N/b.git/worktrees/bw $N/bw/sub $N/oc/.git && printf '../..\n' > $N/b.git/worktrees/bw/commondir \
+  && printf 'gitdir: %s\n' "$N/b.git/worktrees/bw" > $N/bw/.git && ln -s $N/bw/sub $N/la && ln -s $N/bw/sub $N/oc/lb \
+  || bad "n448: fixtures"
+cat > $N/team.yaml <<Y
+team: tm
+repo: { path: $T/repo, github: local/origin.git, base: origin/main }
+project: { name: TestBoard, url: "https://github.com/users/x/projects/9" }
+storage: { volume: $VOL, root: $ROOT }
+sessions: { prefix: tm }
+prompts: { common: $SRC/roles/common.md }
+roles:
+  n1: { title: N1, workdir: { type: project, path: $N/links/n1 }, prompt_text: "p" }
+  n2: { title: N2, workdir: { type: project, path: $N/d/n2 }, prompt_text: "p" }
+  n3: { title: N3, workdir: { type: project, path: $N/la }, prompt_text: "p" }
+  n4: { title: N4, workdir: { type: project, path: $N/oc/lb }, prompt_text: "p" }
+Y
+nchk=$(TEAM_STATE_DIR=$N/state $S -c $N/team.yaml check 2>&1)
+nset() { TEAM_STATE_DIR=$N/state ruby $SRC/lib/team_config.rb $N/team.yaml settings $1 | mnames; }
+# -e: a folder name starts with -, which grep would read as options (macOS grep took -V..., printed its version and passed).
+nset n1 | grep -qxF -e "$(enc $RN/c)" && ! echo "$nchk" | grep -qF "warning: n1:" \
+  && [ "$(nset n1)" = "$(srt $(enc $T/repo) $(enc $RT/repo) $(enc $RN/c) $(enc $N/links/n1) $(enc $RN/n1))" ] \
+  && echo "$nchk" | sed -n '/^\[n1\]/,/^\[/p' | grep -qF "and on that of $RN/c (" \
+  && ok "auto-memory folder: a link to a worktree with a relative gitdir line is denied the checkout its real folder finds, and check gives no warning (#448)" \
+  || { bad "auto-memory folder: a link to a worktree with a relative gitdir line"; nset n1; echo "$nchk" | grep -F "n1"; }
+[ "$(nset n2)" = "$(srt $(enc $T/repo) $(enc $RT/repo) $(enc $N/d) $(enc $RN/d) $(enc $N/d/n2) $(enc $RN/d/n2))" ] \
+  && echo "$nchk" | grep -qxF "warning: n2: the checkout of its folder's repository cannot be told ($N/d/n2: its .git file ($N/d/.git) names a git folder that is not there ($N/gone448.git)). The auto-memory deny names its own folder's memory folder, as outside a git repository, that of the folder holding the .git file ($N/d), and the repository's ($T/repo)." \
+  && ok "auto-memory folder: a seat below a .git file naming a git folder that is not there is denied its own folder's memory folder and that of the folder holding the .git file, and the warning names both (#448)" \
+  || { bad "auto-memory folder: a seat below a .git file naming a missing git folder"; nset n2; echo "$nchk" | grep -F "n2:"; }
+# The real spelling is the one git reads, so when it finds no checkout the warning stays, whatever the configured one
+# finds (#448). n3 is a link outside any git tree, n4 a link inside a checkout (oc), each to a folder of a worktree of
+# a bare repository: the link's spelling is outside git (n3) or finds oc (n4), the real one has no main checkout.
+# Each keeps main's warning and main's deny.
+nb="a worktree of a repository with no main checkout ($N/b.git)). Only the repository's own folder ($T/repo) is denied."
+if git -C $N rev-parse --git-dir >/dev/null 2>&1; then skip "auto-memory folder: a link outside git to a folder of a worktree of a bare repository keeps the warning that the deny does not cover it (#448)" "$N is inside a git repository here"
+else [ "$(nset n3)" = "$(srt $(enc $T/repo) $(enc $RT/repo) $(enc $N/la) $(enc $RN/bw/sub))" ] \
+  && echo "$nchk" | grep -qxF "warning: n3: the auto-memory deny does not cover the memory folder of its folder's repository ($N/la: $nb" \
+  && ok "auto-memory folder: a link outside git to a folder of a worktree of a bare repository keeps the warning that the deny does not cover it (#448)" \
+  || { bad "auto-memory folder: a link outside git into a bare repository's worktree"; nset n3; echo "$nchk" | grep -F "n3:"; }
+fi
+[ "$(nset n4)" = "$(srt $(enc $T/repo) $(enc $RT/repo) $(enc $N/oc) $(enc $RN/oc))" ] \
+  && echo "$nchk" | grep -qxF "warning: n4: the auto-memory deny does not cover the memory folder of its folder's repository ($N/oc/lb: $nb" \
+  && ok "auto-memory folder: a link inside a checkout to a folder of a worktree of a bare repository keeps the warning that the deny does not cover it (#448)" \
+  || { bad "auto-memory folder: a link inside a checkout into a bare repository's worktree"; nset n4; echo "$nchk" | grep -F "n4:"; }
 rules $T/state/settings/w1.json deny | grep -qE "state/notes/\*\*|state/notes/w1\.md|Edit\(//$RT/state/\*\*\)|Edit\(//$RHC/\*\*\)" && bad "protected paths are too wide (all notes or the seat's own, whole state dir or whole ~/.claude)" || ok "protected paths leave the seat's own note and the rest of ~/.claude writable"
 # Claude Code puts the worktrees it makes (--worktree, subagents with isolation: worktree) under
 # <repo>/.claude/worktrees/, so no deny may cover that folder.
@@ -843,6 +930,20 @@ other_teams: [{ state: $T/far/ksx }]"; ko=$($S -c $T/v.yaml check 2>&1); rc=$?
 mkdir -p $T/ksc; mk "" "other_teams: [{ state: $T/KSC }]"; ko=$(TEAM_STATE_DIR=$T/ksc $S -c $T/v.yaml check 2>&1); rc=$?
 [ $rc != 0 ] && echo "$ko" | grep -qF "other_teams: $T/KSC is this team's own state folder, holds it or sits inside it" \
   && ok "rejects an other_teams entry that is this team's own state folder spelt in another case" || { bad "rejects other_teams: own state in another case (rc=$rc)"; echo "$ko" | tail -2; }
+# The same two refusals with paths that do not exist yet, in a folder that exists and is empty (#401). The
+# refusals fold on every platform (path_overlap?), while the disk's comparison (inside_on_disk?) compares a
+# missing part by spelling wherever its folder shows no case-insensitive lookup: an empty folder shows
+# none, on macOS too. So these fail on every platform if a refusal stops folding, unlike the cases above,
+# which pass on a case-insensitive disk either way (qa on #388). The folder must stay empty for that:
+# checked before and after.
+mkdir -p $T/cs401a $T/cs401b
+mk "" "state: $T/cs401a/KSX/sub
+other_teams: [{ state: $T/cs401a/ksx }]"; e0=$(ls -A $T/cs401a); ko=$($S -c $T/v.yaml check 2>&1); rc=$?
+[ -z "$e0" ] && [ -z "$(ls -A $T/cs401a)" ] && [ $rc != 0 ] && echo "$ko" | grep -qF "state: $T/cs401a/KSX/sub is, holds or sits inside the state folder of another team (other_teams: $T/cs401a/ksx)" \
+  && ok "rejects state: inside another team's listed state folder whose name differs only in case, neither made yet, on any disk" || { bad "rejects state: inside a listed state, differing in case, neither made (rc=$rc)"; echo "$ko" | tail -2; ls -A $T/cs401a; }
+mk "" "other_teams: [{ state: $T/cs401b/ST }]"; e0=$(ls -A $T/cs401b); ko=$(TEAM_STATE_DIR=$T/cs401b/st $S -c $T/v.yaml check 2>&1); rc=$?
+[ -z "$e0" ] && [ -z "$(ls -A $T/cs401b)" ] && [ $rc != 0 ] && echo "$ko" | grep -qF "other_teams: $T/cs401b/ST is this team's own state folder, holds it or sits inside it" \
+  && ok "rejects an other_teams entry that is this team's own state folder spelt in another case, neither made yet, on any disk" || { bad "rejects other_teams: own state in another case, neither made (rc=$rc)"; echo "$ko" | tail -2; ls -A $T/cs401b; }
 # storage.volume's example names a mount point of this platform (#378).
 [ "$FAB_OS" = macos ] && vx="such as /Volumes/MyDrive" || vx="such as /mnt/data" # portable-ok: each platform's own example
 mk; sed 's|volume: [^,]*,|volume: "",|' $T/v.yaml > $T/novol.yaml
@@ -1103,4 +1204,28 @@ zout=$(zic validate 2>&1); zrc=$?
 [ "$zrc" = 0 ] && [ "$(zic get repo.path 2>&1)" = "$Q/r${Z}epo" ] && [ "$(zic get claude.config_dir 2>&1)" = "$Q/c${Z}fg" ] \
   && ok "under LC_ALL=C, a copy installed in a folder with é in its name loads, validates and prints the team's paths with U+200C kept" \
   || { bad "LC_ALL=C and an install folder with é (validate rc=$zrc)"; printf '%s\n' "$zout" | tail -2 | LC_ALL=C cat -v; zic get repo.path 2>&1 | tail -1 | LC_ALL=C cat -v; }
+# The install folder's own name may hold one too (#465): fabrikito and its Ruby files load from it as from a
+# plain folder. Two copies, one in a plain folder (fplain) and one in a folder with U+200C: check prints the
+# same from both, but for the folder's name; validate passes under LC_ALL=C and with no locale at all (env -i),
+# and settings denies edits to the copy's own lib folder, named with the character kept; run-exclusive runs a
+# command.
+# The install folder is printed as the system resolves it ($RQ, not the link $Q), since $T is reached by a link.
+ZF="$Q/f${Z}ab" ZP="$Q/fplain" ZFR="$RQ/f${Z}ab" ZPR="$RQ/fplain"
+for zd in "$ZF" "$ZP"; do mkdir -p "$zd" && cp -R $SRC/fabrikito $SRC/lib $SRC/roles $SRC/plugin "$zd/" || bad "z465: a copy in $zd"; done
+zchk() { env -u TEAM_STATE_DIR CLAUDE_CONFIG_DIR="$Q/c${Z}fg" "$1/fabrikito" -c "$Q/d${Z}ir/team.yaml" check 2>&1; }
+zpo=$(zchk "$ZP"); zprc=$?; zfo=$(zchk "$ZF"); zfrc=$?
+[ "$zprc" = 0 ] && [ "$zfrc" = 0 ] && [ "$(printf '%s\n' "$zfo" | sed -e "s|$ZFR|<install>|g" -e "s|$ZF|<install>|g")" = "$(printf '%s\n' "$zpo" | sed -e "s|$ZPR|<install>|g" -e "s|$ZP|<install>|g")" ] \
+  && ok "check from a copy installed in a folder with U+200C in its name prints what the same copy prints from a plain folder" \
+  || { bad "check from an install folder with U+200C (rc=$zfrc, plain rc=$zprc)"; printf '%s\n' "$zfo" | tail -3 | LC_ALL=C cat -v; }
+zfv() { "$@" ruby "$ZF/lib/team_config.rb" "$Q/d${Z}ir/team.yaml" validate >/dev/null 2>&1 && "$@" ruby "$ZF/lib/team_config.rb" "$Q/d${Z}ir/team.yaml" settings z1 2>/dev/null | grep -qF "\"Edit(/$ZFR/lib/**)\""; }
+zbad=
+zfv env -u TEAM_STATE_DIR LC_ALL=C CLAUDE_CONFIG_DIR="$Q/c${Z}fg" || zbad="$zbad LC_ALL=C"
+zfv env -i PATH="$PATH" HOME="$HOME" CLAUDE_CONFIG_DIR="$Q/c${Z}fg" || zbad="$zbad env-i"
+[ -z "$zbad" ] && ok "a copy installed in a folder with U+200C in its name loads and validates under LC_ALL=C and env -i, its own folder named in settings with the character kept" \
+  || { bad "install folder with U+200C:$zbad"; env -i PATH="$PATH" HOME="$HOME" ruby "$ZF/lib/team_config.rb" "$Q/d${Z}ir/team.yaml" validate 2>&1 | tail -2 | LC_ALL=C cat -v; }
+mkdir -p "$Q/rl465" && chmod 700 "$Q/rl465"
+zro=$(FABRIKITO_RUN_LOCK="$Q/rl465/run-exclusive.lock" FACTORY_RUN_LOCK="$Q/rl465/run-exclusive.lock" "$ZF/fabrikito" run-exclusive -- sh -c 'echo z465-ran' 2>&1); zrrc=$?
+[ "$zrrc" = 0 ] && printf '%s\n' "$zro" | grep -qx 'z465-ran' \
+  && ok "run-exclusive from a copy installed in a folder with U+200C in its name runs the command" \
+  || { bad "run-exclusive from an install folder with U+200C (rc=$zrrc)"; printf '%s\n' "$zro" | tail -2 | LC_ALL=C cat -v; }
 e2e_end=settings # the last line: test/e2e.sh checks that the file ran to here

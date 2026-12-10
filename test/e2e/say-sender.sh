@@ -173,6 +173,18 @@ rm -f "$T/rec.log"; n=$(wc -l < $T/state/messages.log)
 out=$(env -u TMUX TMUX_TMPDIR=$T/tmux PATH="$T/rec:$T/norp:$PATH" TEAM_ROLE=live-test $S -c $T/team.yaml say --default-socket w1 "live-test, socket path not resolved" 2>&1); rc=$?
 [ $ss_norp = 1 ] && [ $rc -ne 0 ] && [ ! -e $T/rec.log ] && lastlog live-test w1 'live-test, socket path not resolved' && echo "$out" | grep -qF "could not be resolved" && echo "$out" | grep -qF "$T/tmux/tmux-$(id -u)/default" &&
   ok "TEAM_ROLE=live-test is refused before any tmux command when the tmux socket path cannot be resolved, naming the path" || { bad "live-test with a socket path real_path cannot resolve (stand-in=$ss_norp rc=$rc)"; echo "$out"; cat $T/rec.log 2>&1; tail -1 $T/state/messages.log; }
+# 4c. A TMUX whose socket part is empty (it starts with a comma) is ignored by tmux, which then takes
+# TMUX_TMPDIR, or /tmp (#469). With TMUX_TMPDIR unset that is the default server: live-test is refused
+# as in 4. With the run's private TMUX_TMPDIR it is that server, and the message is delivered to w1 there.
+rm -f "$T/rec.log"
+out=$(env -u TMUX_TMPDIR TMUX=,1,0 PATH="$T/rec:$PATH" TEAM_ROLE=live-test $S -c $T/team.yaml say --default-socket w1 "live-test, empty TMUX socket part" 2>&1); rc=$?
+[ $rc -ne 0 ] && [ ! -e $T/rec.log ] && lastlog live-test w1 'live-test, empty TMUX socket part' && echo "$out" | grep -q "default tmux server" &&
+  ok "TEAM_ROLE=live-test with a TMUX whose socket part is empty and TMUX_TMPDIR unset is refused before any tmux command (tmux takes the default server)" || { bad "live-test with TMUX=,1,0 and TMUX_TMPDIR unset (rc=$rc)"; echo "$out"; cat $T/rec.log 2>&1; tail -1 $T/state/messages.log; }
+n=$(wc -l < $T/state/messages.log); k=$(wc -c < $T/keys-w1.log)
+out=$(env TMUX=,1,0 TMUX_TMPDIR=$T/tmux TEAM_ROLE=live-test $S -c $T/team.yaml say w1 "live-test, empty TMUX socket part, private server" 2>&1); rc=$?; sleep 1
+[ $rc = 0 ] && [ "$(tail -1 $T/state/messages.log | cut -f2-5)" = "live-test	w1	delivered	live-test, empty TMUX socket part, private server" ] \
+  && tail -c +$((k + 1)) $T/keys-w1.log | keytext | grep -qF "[from live-test] live-test, empty TMUX socket part, private server" &&
+  ok "TEAM_ROLE=live-test with a TMUX whose socket part is empty and the run's private TMUX_TMPDIR is delivered there" || { bad "live-test with TMUX=,1,0 and a private TMUX_TMPDIR (rc=$rc)"; echo "$out"; tail -1 $T/state/messages.log; }
 # 5. This test's own process: when a tmux server is among its ancestors (run from a seat), say with
 # TEAM_ROLE unset from it is refused. Run from a plain terminal, it has none, and this is not asserted.
 anc_tmux() { local p=$$ pp c; while [ "$p" -gt 1 ]; do read -r pp c < <(ps -o ppid=,comm= -p "$p") || return 1

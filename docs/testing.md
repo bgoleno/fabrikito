@@ -14,7 +14,8 @@ test/live-env.sh run "$d" ./fabrikito -c /path/to/throwaway.yaml up
 test/live-env.sh run "$d" tmux ls                          any command, with TMUX_TMPDIR=$d/tmux and
                                                            TEAM_STATE_DIR=$d/state (absolute), TEAM_VIEW=0,
                                                            TEAM_ROLE=live-test (the driver label), and TMUX
-                                                           and a seat's TEAM_CONFIG and TEAM_SCRIPT unset
+                                                           and a seat's TEAM_CONFIG and TEAM_SCRIPT unset,
+                                                           and a run lock of its own
 test/live-env.sh down "$d"                                 stop its tmux server, remove the folder
 ```
 
@@ -40,6 +41,14 @@ is refused before anything is made: the guard's folder would go into `PATH` as t
 `down` stop when the `tmux` a command finds is not the guard once it is on `PATH`, as it is when the shell
 that calls the helper exported a function named `tmux`.
 
+`run` also gives the environment a run lock of its own ([#348](../../../issues/348)): `FABRIKITO_RUN_LOCK`
+names `$d/lock/run-exclusive.lock`, whatever the caller had, and so does the old name `FACTORY_RUN_LOCK`,
+which a release from before the rename reads. A `run-exclusive` inside the environment, such as the gate a
+throwaway seat runs, then never takes a ticket in, or holds, the host's real lock
+([One heavy run at a time](gate.md#one-heavy-run-at-a-time)), where it would wait behind the real team's
+runs. Sessions on the environment's tmux server, a throwaway team's seats among them, have the variables
+too. `down` removes the lock with the folder.
+
 A `tmux kill-server` or `tmux kill-session` that a seat types is denied by a permission rule, with or
 without `-S`, `-L` and `-t` ([Safety](safety.md)). `test/live-env.sh down` is how a test server is stopped,
 and `test/live-env.sh run "$d" tmux kill-session -t <name>` ends one session on it.
@@ -64,12 +73,40 @@ sudo mount -t tmpfs -o "size=2g,exec,mode=0755,uid=$(id -u),gid=$(id -g)" fab-e2
 env -u TMUX TEST_VOLUME=/mnt/fab-e2e test/e2e.sh
 ```
 
+Two more things the run needs, which a CI runner has and a minimal container may not
+([#487](../../../issues/487)):
+
+- **A UTF-8 locale,** such as `LANG=C.UTF-8`. Without one, Ruby reads files as US-ASCII: the check of
+  the skills' frontmatter stops with `invalid byte sequence in US-ASCII` on a skill that holds non-ASCII
+  text, and a settings case whose paths hold a non-ASCII character reports its rules missing. `up`
+  needs one too ([Linux](commands.md#linux)).
+- **A home folder apart from the run's folders.** Some settings cases name the home folder, and the
+  folder that holds it, and expect the refusal that names the home folder. If that holding folder also
+  holds `TMPDIR` (where the run keeps its state folder) or the test volume, an earlier refusal answers
+  first (`... is this team's own state folder, holds it or sits inside it`) and the case fails. The
+  same goes for a `TMPDIR` inside the home folder. So keep `TMPDIR` and the test volume out of `HOME`
+  and out of the folder that holds `HOME`. A `HOME` of `/tmp/home`, with the test volume or `TMPDIR` at
+  `/tmp`, fails.
+
+A run in a container, with the tmpfs above, that meets both:
+
+```
+export LANG=C.UTF-8 HOME=/tmp/h/home TMPDIR=/tmp/fab-e2e-tmp
+mkdir -p "$HOME" "$TMPDIR"
+env -u TMUX TEST_VOLUME=/mnt/fab-e2e test/e2e.sh
+```
+
 The run takes the host's run lock as it does on macOS ([One heavy run at a time](gate.md#one-heavy-run-at-a-time)).
 
 A GitHub Actions job (`.github/workflows/linux.yml`) runs the syntax checks, `test/lint-portable.sh`
 and the whole end-to-end test on `ubuntu-24.04`, on every pull request and every push to `main`, and by
 hand (`gh workflow run linux.yml --ref <branch>`). Its check, `gate`, is required before a merge to
 `main`.
+
+That job is the reference setup for a Linux run: its mounts, its `TMPDIR` (with a comment that says
+why) and its command are in [`.github/workflows/linux.yml`](../.github/workflows/linux.yml). It sets
+no locale, and the locale cases above pass there, so the runner's default is a UTF-8 one. When a local
+Linux run fails where the job passes, compare its environment with the job's first.
 
 ### One run at a time
 
@@ -178,8 +215,9 @@ the areas it ran:
 RESULT pass=<n> fail=0 skip=<n> (narrowed by E2E_AREAS: ran only launch settings say)
 ```
 
-so it cannot pass for a whole run. A narrowed run is a check on the way, for the areas a change touches. The
-merge gate always runs the whole suite: a narrowed run does not stand in for it.
+so it cannot pass for a whole run. A narrowed run is what an author posts at each head, for the areas a
+change touches ([On a pull request](gate.md#on-a-pull-request)). The merge gate always runs the whole suite:
+a narrowed run does not stand in for it.
 
 `E2E_NEEDS` was checked by running each area alone, with what it needs, and comparing its PASS, FAIL and
 skip lines (from its `=== area` line to the next) with those of the same area in a whole run of the same
@@ -296,3 +334,19 @@ Under `set -e` the failed write then ends the command with exit 1. The same can 
 fabrikito output into a pipe, such as a seat's Bash tool. Rerun when that exact message is in the
 output. It is the only failure where a green rerun is the right answer. For any other failure, a
 green rerun is not evidence.
+
+## The portability lint
+
+`test/lint-portable.sh` is a check of the gate ([#380](../../../issues/380)). It fails on a platform's own
+form of a command (`stat -f`, `sed -i` and the like, [design-linux.md](design-linux.md), section 2) anywhere
+but `lib/platform.sh` and `lib/platform.rb`, where such forms belong, so a BSD or GNU form cannot come back
+into shared code unseen. It reads `fabrikito` and every file under `lib/` and `test/`, and skips a line
+that is only a comment of the file. A heredoc's lines are not the file's comments: in a heredoc that
+writes a script (its first line starts with `#!`) only the lines that start with `#` are skipped, as
+that script's comments, and its other lines, and every line of any other heredoc, are read
+([#438](../../../issues/438)). A line that must name the form (a message that names a tool, a stand-in, a
+case that proves a helper matches the raw form) ends with a marker a reviewer sees in the diff,
+`# portable-ok: <why>` (`// portable-ok:` in a `.js` or `.c` file); the marker counts only at the end of
+the line. It prints `file:line: form: text` for each line it finds and exits 1, or exits 0 when there is
+none. A form it does not know still fails the Linux CI job, which runs the whole gate on Linux
+([On Linux](#on-linux)).

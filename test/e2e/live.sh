@@ -27,6 +27,16 @@ lt TMUX_TMPDIR=$T/no-such-dir $S -c $T/lt.yaml up --no-view
 refused_default && ok "up refuses a TMUX_TMPDIR that does not exist (tmux falls back to /tmp)" || { bad "up with a missing TMUX_TMPDIR (rc=$rc, calls=$calls)"; echo "$out"; }
 lt TMUX_TMPDIR=$T/tmux TMUX=$DEFSOCK,1,0 $S -c $T/lt.yaml up --no-view
 refused_default && ok "up refuses TMUX naming the default socket, even with a private TMUX_TMPDIR (tmux follows TMUX)" || { bad "up with TMUX on the default socket (rc=$rc, calls=$calls)"; echo "$out"; }
+# A TMUX whose socket part is empty (it starts with a comma) is ignored by tmux, which then takes
+# TMUX_TMPDIR, or /tmp (#469): up must judge that server, not an empty path.
+lt TMUX=,1,0 $S -c $T/lt.yaml up --no-view
+refused_default && ok "up refuses a TMUX with an empty socket part and TMUX_TMPDIR unset (tmux ignores it and takes the default server)" || { bad "up with TMUX=,1,0 and TMUX_TMPDIR unset (rc=$rc, calls=$calls)"; echo "$out"; }
+lt TMUX_TMPDIR=/tmp TMUX=,1,0 $S -c $T/lt.yaml up --no-view
+refused_default && ok "up refuses a TMUX with an empty socket part and TMUX_TMPDIR=/tmp" || { bad "up with TMUX=,1,0 and TMUX_TMPDIR=/tmp (rc=$rc, calls=$calls)"; echo "$out"; }
+lt TMUX_TMPDIR=$T/tmux TMUX=,1,0 $S -c $T/lt.yaml up --no-view
+[ "$calls" -gt 0 ] && ! echo "$out" | grep -qF "default tmux server" && ok "up goes ahead with a TMUX with an empty socket part and a private TMUX_TMPDIR" || { bad "up with TMUX=,1,0 and a private TMUX_TMPDIR was refused (rc=$rc, calls=$calls)"; echo "$out"; }
+lt "TMUX=$T/tmux/tmux-$(id -u)/default,1,0" $S -c $T/lt.yaml up --no-view
+[ "$calls" -gt 0 ] && ! echo "$out" | grep -qF "default tmux server" && ok "up goes ahead with TMUX naming a private socket and TMUX_TMPDIR unset (tmux follows TMUX)" || { bad "up with TMUX on a private socket was refused (rc=$rc, calls=$calls)"; echo "$out"; }
 # Links in the socket path: tmux connects through them, so up must judge where they lead, whether or not
 # the default server is running (#418): a link to where its folder or socket will be is a link to it. So
 # these run on every host; a counted skip only where the file system cannot make the link.
@@ -172,6 +182,39 @@ got=$(TMUX=$DEFSOCK,1,0 TMUX_TMPDIR=/tmp TEAM_STATE_DIR=/somewhere $LE run "$le"
 # Its role gives way to the driver label live-test (#115).
 got=$(TEAM_CONFIG=$T/team.yaml TEAM_ROLE=em TEAM_SCRIPT=$S $LE run "$le" sh -c 'printf "%s|%s|%s" "${TEAM_CONFIG-unset}" "${TEAM_ROLE-unset}" "${TEAM_SCRIPT-unset}"' 2>&1)
 [ "$got" = "unset|live-test|unset" ] && ok "live-env run: TEAM_CONFIG and TEAM_SCRIPT of the calling seat are unset, and TEAM_ROLE is live-test" || bad "live-env run seat variables: $got"
+# A run-exclusive inside a live environment takes the environment's own lock (#348), never the host's: a
+# throwaway seat that reaches a gate there would otherwise take a ticket in the host's queue and wait behind
+# the real team's runs. The host's lock here is a stand-in, held by a run that waits for a mark, and the
+# caller names it under both variables (#273). lrx [cmd...]: run-exclusive through live-env run (after cmd,
+# such as env -u), bounded to 10 seconds; lq is the stand-in's queue count before, at most while it ran, and
+# after (0|0|0 when it never queued there), and lheld the lock the inner command was run under.
+lrl=$T/le-rl/run-exclusive.lock; mkdir -m 700 $T/le-rl; lle=$lereal/lock/run-exclusive.lock
+FABRIKITO_RUN_LOCK=$lrl FACTORY_RUN_LOCK=$lrl $S run-exclusive -- sh -c 'echo held > "$0"; until [ -e "$1" ]; do sleep 0.2; done' $T/le-rl.held $T/le-rl.go 2>/dev/null &
+lrh=$!
+for _ in $(seq 50); do [ -e $T/le-rl.held ] && break; sleep 0.2; done
+lrq() { ls -A "$lrl.queue" 2>/dev/null | wc -l | tr -d ' '; }
+lrx() {
+  local b m=0 n p
+  rm -f "$T/le-rx.ran"; b=$(lrq)
+  FABRIKITO_RUN_LOCK=$lrl FACTORY_RUN_LOCK=$lrl $LE run "$le" "$@" $S run-exclusive -- sh -c 'echo "${FABRIKITO_RUN_EXCLUSIVE_HELD%:*}" > "$0"' $T/le-rx.ran 2>$T/le-rx.err &
+  p=$!
+  for _ in $(seq 50); do n=$(lrq); [ "$n" -le "$m" ] || m=$n; [ -s $T/le-rx.ran ] && break; sleep 0.2; done
+  kill $p 2>/dev/null; wait $p 2>/dev/null
+  lq="$b|$m|$(lrq)"; lheld=$(cat $T/le-rx.ran 2>/dev/null)
+}
+got=$(FABRIKITO_RUN_LOCK=$lrl FACTORY_RUN_LOCK=$lrl $LE run "$le" sh -c 'printf "%s|%s" "${FABRIKITO_RUN_LOCK-unset}" "${FACTORY_RUN_LOCK-unset}"' 2>&1)
+[ "$got" = "$lle|$lle" ] && ok "live-env run: FABRIKITO_RUN_LOCK and the old FACTORY_RUN_LOCK name the environment's own lock, whatever the caller had" || bad "live-env run lock variables: $got"
+if [ -e $T/le-rl.held ]; then
+  lrx
+  [ "$lq" = "0|0|0" ] && [ "$lheld" = "$lle" ] && ok "live-env run: a run-exclusive inside it runs under the environment's own lock, and never queues in the host's (its queue listed before, during and after: 0|0|0)" \
+    || { bad "live-env run-exclusive and the host's lock (queue before|during|after: $lq; run under: ${lheld:-not run})"; cat $T/le-rx.err | tail -3; }
+  lrx env -u FABRIKITO_RUN_LOCK
+  [ "$lq" = "0|0|0" ] && [ "$lheld" = "$lle" ] && ok "live-env run: a run-exclusive inside it that reads only the old FACTORY_RUN_LOCK never queues in the host's lock either" \
+    || { bad "live-env run-exclusive with the old variable only (queue before|during|after: $lq; run under: ${lheld:-not run})"; cat $T/le-rx.err | tail -3; }
+else
+  bad "live-env lock cases: the stand-in host lock was not taken"
+fi
+touch $T/le-rl.go; wait $lrh 2>/dev/null
 # up, down and migrate take their team file from -c alone wherever the shell carries a team's variables: a
 # seat's shell has its real team in TEAM_CONFIG, and a live test's (TEAM_ROLE=live-test, TEAM_CONFIG
 # dropped) would fall back to teams/team.yaml next to the launcher, which is the real team's usual place.
@@ -268,6 +311,13 @@ got=$(cd "$(dirname "$le")" && $LE run "$(basename "$le")" sh -c 'cd / && printf
 [ "$got" = "$lereal/tmux|$lereal/state" ] && ok "live-env run: a relative folder is exported as its absolute, resolved path" || bad "live-env run with a relative folder: $got"
 got=$($LE run "$le" tmux new-session -d -s le-probe 2>&1 && $LE run "$le" tmux display-message -p -t '=le-probe:' '#{socket_path}' 2>&1)
 [ "$got" = "$(cd "$le/tmux" && pwd -P)/tmux-$(id -u)/default" ] && ok "live-env run: tmux uses the private socket" || bad "live-env socket: $got"
+# A session on that server, as a throwaway team's seat started there by up is, has the environment's own
+# run lock too (#348): its gate is where a run-exclusive would otherwise reach the host's lock.
+rm -f "$T/le-env.out"
+$LE run "$le" tmux new-session -d -s le-env "printf '%s|%s' \"\${FABRIKITO_RUN_LOCK-unset}\" \"\${FACTORY_RUN_LOCK-unset}\" > $T/le-env.out" 2>/dev/null
+for _ in $(seq 25); do [ -s $T/le-env.out ] && break; sleep 0.2; done
+got=$(cat $T/le-env.out 2>/dev/null)
+[ "$got" = "$lle|$lle" ] && ok "live-env run: a session on the environment's tmux server has its own run lock under both names, as a seat there would" || bad "live-env session lock variables: ${got:-nothing written}"
 # Whether that server still runs is asked through live-env run from here on, and not by -S from this
 # shell: the tmux guard of this run (#307) knows the run's own folder, and $le is not in it. lepid is the
 # server's process, for the one question that cannot be asked through a folder that is gone.
