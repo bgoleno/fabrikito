@@ -944,6 +944,32 @@ other_teams: [{ state: $T/cs401a/ksx }]"; e0=$(ls -A $T/cs401a); ko=$($S -c $T/v
 mk "" "other_teams: [{ state: $T/cs401b/ST }]"; e0=$(ls -A $T/cs401b); ko=$(TEAM_STATE_DIR=$T/cs401b/st $S -c $T/v.yaml check 2>&1); rc=$?
 [ -z "$e0" ] && [ -z "$(ls -A $T/cs401b)" ] && [ $rc != 0 ] && echo "$ko" | grep -qF "other_teams: $T/cs401b/ST is this team's own state folder, holds it or sits inside it" \
   && ok "rejects an other_teams entry that is this team's own state folder spelt in another case, neither made yet, on any disk" || { bad "rejects other_teams: own state in another case, neither made (rc=$rc)"; echo "$ko" | tail -2; ls -A $T/cs401b; }
+# Each overlap both ways round, spelt the same or in another case, neither made (#477). The refusals compare
+# folded paths each way (path_overlap?). One that compared one way only would still refuse a state: key
+# that holds a listed folder, but under the other_teams message, since that refusal asks the same question
+# with the paths swapped; and it would accept an other_teams entry that holds this team's state folder
+# (qa on #474). So each case checks its own message, in a folder that stays empty, as above.
+ovl() { # ovl <what> <key|env> <state folder> <listed folder>: the state folder named by state: or TEAM_STATE_DIR
+  local ko rc msg e0; e0=$(ls -A $T/ov477)
+  if [ "$2" = key ]; then
+    mk "" "state: $3
+other_teams: [{ state: $4 }]"; ko=$($S -c $T/v.yaml check 2>&1); rc=$?
+    msg="state: $3 is, holds or sits inside the state folder of another team (other_teams: $4)"
+  else
+    mk "" "other_teams: [{ state: $4 }]"; ko=$(TEAM_STATE_DIR=$3 $S -c $T/v.yaml check 2>&1); rc=$?
+    msg="other_teams: $4 is this team's own state folder, holds it or sits inside it"
+  fi
+  [ -z "$e0" ] && [ -z "$(ls -A $T/ov477)" ] && [ $rc != 0 ] && echo "$ko" | grep -qF -- "$msg" \
+    && ok "rejects $1, neither made yet" || { bad "rejects $1, neither made (rc=$rc)"; echo "$ko" | tail -2; ls -A $T/ov477; }
+}
+mkdir -p $T/ov477
+ovl "state: a folder holding another team's listed state folder" key $T/ov477/a $T/ov477/a/sub
+ovl "state: a folder holding another team's listed state folder spelt in another case" key $T/ov477/B $T/ov477/b/sub
+ovl "state: inside another team's listed state folder spelt the same" key $T/ov477/c/sub $T/ov477/c
+ovl "an other_teams entry holding this team's own state folder" env $T/ov477/d/me $T/ov477/d
+ovl "an other_teams entry holding this team's own state folder spelt in another case" env $T/ov477/e/me $T/ov477/E
+ovl "an other_teams entry inside this team's own state folder" env $T/ov477/f $T/ov477/f/sub
+ovl "an other_teams entry inside this team's own state folder spelt in another case" env $T/ov477/g $T/ov477/G/sub
 # storage.volume's example names a mount point of this platform (#378).
 [ "$FAB_OS" = macos ] && vx="such as /Volumes/MyDrive" || vx="such as /mnt/data" # portable-ok: each platform's own example
 mk; sed 's|volume: [^,]*,|volume: "",|' $T/v.yaml > $T/novol.yaml
