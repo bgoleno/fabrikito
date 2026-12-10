@@ -263,9 +263,9 @@ sk_has "$mt5" 'it is itself a verdict or a QA check in the form "What counts" gi
 sk_has "$mt5" 'its author'"'"'s login is the login of the account the seats use, as for a verdict above;' \
   && ok "merge-train step 5 takes as context only a linked comment by the seats' login" \
   || bad "merge-train step 5 does not limit a context link to the seats' login"
-sk_has "$mt5" 'its text holds neither "one point sent to sec" nor "one change sent to the author" anywhere, in any case.' \
-  && ok "merge-train step 5 never takes as context a linked comment that holds a marker's words" \
-  || bad "merge-train step 5 does not refuse a context link that holds a marker's words"
+sk_has "$mt5" 'its text holds neither "sent to sec" nor "sent to the author" anywhere, in any case: the words of every marker, and of a hold line someone mistyped inside a verdict.' \
+  && ok "merge-train step 5 never takes as context a linked comment that holds sent to sec or sent to the author, a marker's words among them (#482)" \
+  || bad "merge-train step 5 does not refuse a context link that holds sent to sec or sent to the author"
 sk_has "$mt5" 'anything else stops the train, as a link to a comment that is not a marker does (fail closed). That includes a comment by another login, one that holds a marker'"'"'s words inside it, and a marker with a typo (a trailing period, backticks, bold): such a marker is not a marker line and holds nothing of its own' \
   && ok "merge-train step 5 still stops on an older held-point line linking any other comment, a marker with a typo among them" \
   || bad "merge-train step 5 takes a link to a comment that is neither a marker nor a verdict, QA check or clearance as context"
@@ -277,4 +277,19 @@ sk_has "$mt" 'every link step 5 took as context, by id' \
 sk_has "$rp" 'On any line that mentions a held point, in this verdict or a later one (one that says the hold was cleared too), link the marker itself, never the verdict or clearance that cleared it' \
   && ok "review-pr tells a reviewer to link the marker itself on any line that mentions a held point" \
   || bad "review-pr does not say to link the marker itself on a held-point line"
+echo "--- QA reports and sec verdicts link the held-point marker itself, as review-pr does (#482)"
+# verify-behavior (QA) and security-triage (sec) give the rule review-pr gives after #470, in the same
+# words, and all three say to link any other comment only on a line without the held-point words.
+vb=$(skflat verify-behavior)
+sk_has "$vb" 'On any line that mentions a held point, in this report or a later one (one that says the hold was cleared too), link the marker itself, never the verdict or clearance that cleared it: `fabrikito:merge-train` checks a link on such a line against the comment it names' \
+  && ok "verify-behavior tells QA to link the marker itself on any line that mentions a held point" \
+  || bad "verify-behavior does not say to link the marker itself on a held-point line"
+sk_has "$st" 'On any line of a verdict of yours that mentions a held point, in that verdict or a later one (one that says the hold was cleared too), link the marker itself, never the verdict or clearance that cleared it: `fabrikito:merge-train` checks a link on such a line against the comment it names' \
+  && ok "security-triage tells sec to link the marker itself on any line that mentions a held point" \
+  || bad "security-triage does not say to link the marker itself on a held-point line"
+for sk in review-pr verify-behavior security-triage; do
+  sk_has "$(skflat $sk)" 'only on a line without the words "held point", "sent to sec" or "marker"' \
+    && ok "skill $sk says to link any other comment only on a line without the held-point words" \
+    || bad "skill $sk does not keep other links off a held-point line"
+done
 e2e_end=skills # the last line: test/e2e.sh checks that the file ran to here
