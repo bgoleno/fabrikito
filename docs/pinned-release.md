@@ -27,6 +27,7 @@ until that seat restarts:
 | `say` | The seat's `TEAM_SCRIPT` (set in its tmux session) and the `fabrikito` path in its prompt. Both name that checkout's `fabrikito`. |
 | Hooks | The seat's settings name that checkout's `lib/session_start.sh`, `lib/log_message.sh` and `lib/stop_gate.sh`. |
 | Plugin | The seat's launch script passes `--plugin-dir` with that checkout's `plugin/`. |
+| Knowledge pages | `/fabrikito:knowledge` and its pages are files in that checkout's `plugin/skills/knowledge/`, loaded with the plugin, so a team reads its release's pages. |
 | Prompts | Rendered at `up` from that checkout's `roles/` and the team file's prompts. |
 | State | The team file's `state:`, here `<state>`, so every release shares one state folder: progress notes, the message log, triage records, the gate's counters and the team's copies of claude. Without `state:`, that checkout's `.state/<team>`, which can be a symlink to `<state>` (the older way, [below](#set-up-a-release-checkout)). |
 
