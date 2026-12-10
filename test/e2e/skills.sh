@@ -313,7 +313,7 @@ pa_stop='The PR'"'"'s author, or anyone who pushed to its branch, is not the acc
 pa_pos() { local s=${1%%"$2"*}; [ "$s" != "$1" ] && echo ${#s} || echo -1; }
 for pair in 'review-pr|`state`, `author`, `headRefName`, `headRefOid`|If `isCrossRepository` is true, or `headRepositoryOwner` is not' \
             'verify-behavior|`state`, `author`, `headRefName`, `headRefOid`|If `isCrossRepository` is true, or `headRepositoryOwner` is not' \
-            'security-triage|--json state,author,headRefName,headRefOid,|**A fork'"'"'s PR runs nothing.**' \
+            'security-triage|--json state,author,headRefName,headRefOid,|`git remote -v` must show the repository your role prompt names. Then `git fetch origin`.' \
             'merge-train|`state`, `isDraft`, `author`, `headRefName`, `headRefOid`|comes from a fork (`isCrossRepository` true'; do
   sk=${pair%%|*}; rest=${pair#*|}; fields=${rest%%|*}; fork=${rest#*|}
   f=$(skflat $sk); stops=${f#*## Stop and ask when}
@@ -337,4 +337,15 @@ sk_has "$(skflat team-status)" 'The mark is for the author only: who pushed to a
   && sk_has "$(skflat merge-train)" 'Those file names are the one thing this skill reads from a PR before step 4'"'"'s check of who wrote it and who pushed to its branch: nothing from the PR is fetched, checked out or run before that check.' \
   && ok "team-status says its outside-author mark leaves the push check to the skill, and merge-train reads only file names before that check" \
   || bad "team-status or merge-train does not say what each does with a PR before the check of who wrote and pushed it"
+# assign reads the author of a PR an assignment names in step 3, which every assignment passes through
+# (step 4 runs only for work that changes files), so a review or a QA check of another account's PR is
+# not assigned. ready-for-review stops on a refused push instead of bringing the remote branch in.
+as3=$(skflat assign | sed -e 's/.* 3\. \*\*Check the seat\.\*\*//' -e 's/ 4\. \*\*Check the boundaries.*//')
+sk_has "$as3" 'If the assignment names a PR (a review or a verification does), read who wrote it first: `gh pr view <pr> -R <repo> --json author,isCrossRepository`.' \
+  && sk_has "$as3" 'If its `author.login` is not the login of the account the seats use (`gh api user --jq .login`), the PR is `outside author`: assign no work on it, and tell the owner, who decides.' \
+  && ok "assign reads the author of a PR named in any assignment, a review or a verification included, and assigns no work on another account's PR" \
+  || bad "assign does not read the author of a PR named in a review or verification assignment before assigning it"
+sk_has "$(skflat ready-for-review)" 'If the push is refused as not a fast-forward, someone else pushed to your branch: stop and tell the EM. Do not pull, merge or rebase the remote branch in, and do not force-push.' \
+  && ok "ready-for-review stops on a refused push and tells the EM, bringing nothing from the remote branch in" \
+  || bad "ready-for-review does not stop on a refused push"
 e2e_end=skills # the last line: test/e2e.sh checks that the file ran to here

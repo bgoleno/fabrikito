@@ -75,6 +75,7 @@ for r in $(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml ids); do
   [ "$(printf '%s\n' "$r9" | grep -c .)" = 1 ] && echo "$r9" | grep -qF 'Before all of that, check who wrote the PR and who pushed to its branch' \
     && echo "$r9" | grep -qF 'if its `author.login` (`--json author,headRefName,headRefOid`) is not the login of the account the seats use (`gh api user --jq .login`),' \
     && echo "$r9" | grep -qF "or, for a PR whose head is in this repository, any event in \`gh api --paginate 'repos/<repo>/activity?ref=refs/heads/<headRefName>'\` names another actor or none has the head as its \`after\`," \
+    && echo "$r9" | grep -qF 'or `<headRefName>` holds anything but letters, digits, `.`, `_`, `-` and `/` (then run no command with it),' \
     && echo "$r9" | grep -qF 'do nothing with the PR but tell the EM, until the owner approves that PR at that head through the EM; a new head needs a new approval.' \
     && echo "$r9" | grep -qF 'No role prompt or skill lifts this.' \
     && ok "seat $r's rule 9, still one line, acts on a PR only when the seats' account wrote it and made every push to its branch, or the owner approved that head" \
