@@ -11,12 +11,15 @@ exists, a team on a pinned release has none of it, and 0.3.0 is the latest relea
    first.** This concerns a path with one of U+200C to U+200F, U+202A to U+202E, U+206A to U+206F or
    U+FEFF in it. 0.3.0 dropped those characters from the paths it read, so for `state:`,
    `storage.volume`, a role's `tmpdir` and `CLAUDE_CONFIG_DIR` it used the folder spelt without them,
-   and it refused such a `repo.path`, project seat folder or team file. 0.4.0 keeps every character
+   and for `repo.path`, a project seat's folder or the team file it refused the path, or used the
+   folder spelt without them if one was there. 0.4.0 keeps every character
    ([#442](../../../issues/442)), so it uses the folder you configured. Run `./fabrikito down --yes`
    with 0.3.0 before you upgrade. Then move what is in the folder spelt without those characters (for
    the state folder: the notes, the message log and the triage records) into the configured one, or
-   remove it, before `up`. No rule of 0.4.0 names the old folder. A team whose paths have none of
-   these characters has nothing to do here.
+   remove it, before `up`. No rule of 0.4.0 names the old folder. If you upgraded without stopping
+   first, 0.4.0 refuses `up` and `down` there: stop the seats with
+   `TEAM_STATE_DIR=<the folder spelt without those characters> ./fabrikito down --yes`, then move the
+   contents. A team whose paths have none of these characters has nothing to do here.
 
 2. **If you set a variable with an old name, add the new name beside it.** 0.4.0 reads both, and the
    new name wins when both are set. Drop the old name once no checkout from before the rename runs on
@@ -248,3 +251,6 @@ The standing list is [Known limits](facts.md#known-limits). These are the ones t
 - **Ubuntu 24.04 is the only Linux tested.** WSL 2 and other distributions report `Linux`, so they are
   not refused, and are untested.
 - **The memory limits are read and shown, not enforced** ([#422](../../../issues/422)).
+- **On macOS, a state folder whose path holds one of the characters of step 1 makes `status` show
+  every running seat as `REPLACED`,** and a second `up` asks to restart a seat; restarting it does
+  not clear that ([#497](../../../issues/497)).
