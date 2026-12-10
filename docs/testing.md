@@ -73,12 +73,40 @@ sudo mount -t tmpfs -o "size=2g,exec,mode=0755,uid=$(id -u),gid=$(id -g)" fab-e2
 env -u TMUX TEST_VOLUME=/mnt/fab-e2e test/e2e.sh
 ```
 
+Two more things the run needs, which a CI runner has and a minimal container may not
+([#487](../../../issues/487)):
+
+- **A UTF-8 locale,** such as `LANG=C.UTF-8`. Without one, Ruby reads files as US-ASCII: the check of
+  the skills' frontmatter stops with `invalid byte sequence in US-ASCII` on a skill that holds non-ASCII
+  text, and a settings case whose paths hold a non-ASCII character reports its rules missing. `up`
+  needs one too ([Linux](commands.md#linux)).
+- **A home folder apart from the run's folders.** Some settings cases name the home folder, and the
+  folder that holds it, and expect the refusal that names the home folder. If that holding folder also
+  holds `TMPDIR` (where the run keeps its state folder) or the test volume, an earlier refusal answers
+  first (`... is this team's own state folder, holds it or sits inside it`) and the case fails. The
+  same goes for a `TMPDIR` inside the home folder. So keep `TMPDIR` and the test volume out of `HOME`
+  and out of the folder that holds `HOME`. A `HOME` of `/tmp/home`, with the test volume or `TMPDIR` at
+  `/tmp`, fails.
+
+A run in a container, with the tmpfs above, that meets both:
+
+```
+export LANG=C.UTF-8 HOME=/tmp/h/home TMPDIR=/tmp/fab-e2e-tmp
+mkdir -p "$HOME" "$TMPDIR"
+env -u TMUX TEST_VOLUME=/mnt/fab-e2e test/e2e.sh
+```
+
 The run takes the host's run lock as it does on macOS ([One heavy run at a time](gate.md#one-heavy-run-at-a-time)).
 
 A GitHub Actions job (`.github/workflows/linux.yml`) runs the syntax checks, `test/lint-portable.sh`
 and the whole end-to-end test on `ubuntu-24.04`, on every pull request and every push to `main`, and by
 hand (`gh workflow run linux.yml --ref <branch>`). Its check, `gate`, is required before a merge to
 `main`.
+
+That job is the reference setup for a Linux run: its mounts, its `TMPDIR` (with a comment that says
+why) and its command are in [`.github/workflows/linux.yml`](../.github/workflows/linux.yml). It sets
+no locale, and the locale cases above pass there, so the runner's default is a UTF-8 one. When a local
+Linux run fails where the job passes, compare its environment with the job's first.
 
 ### One run at a time
 

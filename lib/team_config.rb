@@ -25,7 +25,14 @@
 require 'yaml'
 require 'json'
 require 'pathname'
-require_relative 'platform'
+# platform.rb is required by a path relative to this file's folder, made the working folder for that
+# require only (#465). On macOS, Ruby 2.6's File.expand_path drops U+200C (and the other characters #442
+# names) from an absolute path, and require_relative, require and load all expand the path they get: an
+# install folder whose name holds one failed to load here. A relative path is expanded against the working
+# folder as getcwd returns it, which keeps every character. Dir.chdir changes the process's folder for the
+# block (it warns when nested and is not thread-safe): this file is run only as a script, never required
+# from inside another chdir block, and no thread is started before this line.
+Dir.chdir(__dir__) { require './platform' }
 
 def die(msg)
   warn "team config error: #{msg}"
@@ -1472,16 +1479,42 @@ class TeamConfig
   # name their memory folder after. A project seat's folder may be another clone, a worktree of one,
   # or another repository, and the owner's own sessions there load that folder's MEMORY.md, as they
   # load the repository's (#108). A worktree seat is a worktree of the repository: nothing to add.
+  #
+  # Each spelling of the seat's folder (as configured, and real) is read on its own (#448):
+  # - A spelling that finds the checkout with no reason settles it: no warning, unless the real spelling finds no
+  #   checkout at all ([nil, why]), as git reads the real one. A link to a worktree whose .git
+  #   file has a relative gitdir line finds it only in the real spelling, which is the one git reads, since a
+  #   session's current folder is its real path. Its checkout comes first, so check's added line names it.
+  # - A spelling whose .git file, in its folder or one above, names a git folder that is not there ([holder,
+  #   why] from #memory_root) is outside a git repository for git, which fails there. Claude Code then names
+  #   the memory folder after the project root, the seat's folder itself, so that spelling is denied as well
+  #   as the holder's, and the warning names both.
+  # Returns [checkouts, why, guessed, holder]: why is nil when a spelling found the checkout; guessed says
+  # the checkout was guessed rather than missing (a spelling with none outweighs one with a guess); holder
+  # is the folder holding the .git file when it is not the seat's own.
   def memory_checkouts(id)
     out = [spelled(repo_path), real_path(repo_path)]
     return [out.uniq, nil] unless workdir_type(id) == 'project'
 
-    found = [spelled(workdir(id)), real_path(workdir(id))].uniq.map { |p| memory_root(p) }
-    found.map(&:first).compact.each { |r| out += [r, real_path(r)] }
-    # The third value says the checkout was guessed ([dir, why] from #memory_root) rather than missing; a
-    # spelling with none outweighs one with a guess.
-    w = found.find { |r, why| why && r.nil? } || found.find { |_, why| why }
-    [out.uniq, w && w[1], !w.nil? && !w[0].nil?]
+    found = [spelled(workdir(id)), real_path(workdir(id))].uniq.map do |p|
+      r, why = memory_root(p)
+      # A checkout whose path or real path is not valid UTF-8 (a link to a folder with such a name, #449) names no
+      # memory folder: what Claude Code makes of the bytes is not known, and they cannot go into the settings JSON
+      # (#memory_paths' name would raise, or be a guess). So that spelling finds no checkout, and check says so.
+      bad = r && [r, real_path(r)].find { |s| !s.dup.force_encoding(Encoding::UTF_8).valid_encoding? }
+      bad ? [p, nil, "its checkout's real path (#{log_field(bad)}) is not valid UTF-8"] : [p, r, why]
+    end
+    sure = found.select { |_, r, why| r && why.nil? }
+    guessed = found.select { |_, r, why| r && why }
+    sure.each { |_, r, _| out += [r, real_path(r)] }
+    guessed.each { |p, r, _| out += [r, real_path(r), p, real_path(p)] }
+    # The real spelling (the last, or the only one) is the one git reads: when it finds no checkout, the other
+    # spelling cannot settle the seat, whether it is outside git or finds a checkout of its own (a link inside one).
+    real_missing = found.last[1].nil?
+    return [out.uniq, nil] unless sure.empty? || real_missing
+
+    w = found.find { |_, r, why| why && r.nil? } || guessed.first
+    [out.uniq, w && w[2], !w.nil? && !w[1].nil?, w && w[1] && w[1] != w[0] ? w[1] : nil]
   end
 
   # The checkout Claude Code names the auto-memory folder after for a session started in dir: "The
@@ -2228,15 +2261,17 @@ class TeamConfig
   end
 
   # A project seat whose folder's checkout cannot be told (#409, see #memory_root) has only the
-  # repository's memory folder denied; the owner's sessions in its folder may load another.
+  # repository's memory folder denied; the owner's sessions in its folder may load another. A guessed
+  # checkout names what the deny covers, the folder holding the .git file included (#448).
   def memory_warnings
     roles.keys.reject { |id| auto_memory?(id) }.map do |id|
-      _, why, guessed = memory_checkouts(id)
+      _, why, guessed, holder = memory_checkouts(id)
       next unless why
 
       if guessed
+        also = holder ? " that of the folder holding the .git file (#{log_field(holder)})," : ''
         next "warning: #{id}: the checkout of its folder's repository cannot be told (#{workdir(id)}: #{why}). " \
-             "The auto-memory deny names its own folder's memory folder, as outside a git repository, and the repository's (#{repo_path})."
+             "The auto-memory deny names its own folder's memory folder, as outside a git repository,#{also} and the repository's (#{repo_path})."
       end
 
       "warning: #{id}: the auto-memory deny does not cover the memory folder of its folder's repository (#{workdir(id)}: #{why}). " \

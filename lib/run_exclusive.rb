@@ -35,7 +35,14 @@ require "json"
 require "etc"
 require "fileutils"
 require "shellwords"
-require_relative "platform"
+# platform.rb is required by a path relative to this file's folder, made the working folder for that
+# require only (#465). On macOS, Ruby 2.6's File.expand_path drops U+200C (and the other characters #442
+# names) from an absolute path, and require_relative, require and load all expand the path they get: an
+# install folder whose name holds one failed to load here. A relative path is expanded against the working
+# folder as getcwd returns it, which keeps every character. Dir.chdir changes the process's folder for the
+# block (it warns when nested and is not thread-safe): this file is run only as a script, never required
+# from inside another chdir block, and no thread is started before this line.
+Dir.chdir(__dir__) { require "./platform" }
 
 LOCK_POLL = 2       # seconds between tries while the lock is busy
 TICKET_STALE = 10   # seconds: a waiting run touches its ticket every poll; one untouched this long is not waiting (#283)
@@ -106,10 +113,15 @@ rescue StandardError
   nil
 end
 
-# The record's fields come from another run (its folder, its command), so control characters in them
-# are shown escaped, never sent to the terminal that reads this (sec on #240).
+# The record's fields come from another run (its folder, its command), so these characters in them are
+# shown escaped, as their bytes, never sent to the terminal that reads this (sec on #240): the control
+# characters (C0, DEL, C1); Unicode's format characters (\p{Cf}: the bidi controls, the zero-width ones,
+# the BOM, the soft hyphen), which would reorder or hide part of the line; and its line and paragraph
+# separators (\p{Zl}, \p{Zp}), which would split it (#443). Ruby 2.6's [[:cntrl:]] matches none of the
+# Unicode ones. A zero-width joiner inside an emoji in a folder name is escaped too: acceptable for a
+# diagnostic line. Other text (é, ✓, CJK) is shown as it is.
 def shown(x)
-  x.to_s.gsub(/[[:cntrl:]\u007f-\u009f]/) { |c| c.bytes.map { |b| format("\\x%02X", b) }.join }
+  x.to_s.gsub(/[[:cntrl:]\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}]/) { |c| c.bytes.map { |b| format("\\x%02X", b) }.join }
 rescue StandardError
   "?"
 end
