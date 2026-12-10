@@ -668,6 +668,13 @@ tf=$(trules $T/secf.yaml sec em "w1 w2")
   && grep -qF 'em: { triage: false, ' $T/secf.yaml && [ -z "$tf" ] \
   && ok "triage roles: triage: true on em is refused, as em only reads the records; triage: false on em keeps its Read allow (#343)" \
   || { bad "triage roles: em (rc $terc):$tf"; echo "$te" | tail -2; }
+# em that lists the skill is warned, but not told to set the key validate refuses on em (tl on #549).
+sed 's/^  em: { /  em: { skills: ["fabrikito:security-triage"], /' $T/sec.yaml > $T/secs.yaml
+ts=$($S -c $T/secs.yaml check 2>&1); tsrc=$?
+[ $tsrc = 0 ] && echo "$ts" | grep -qxF "warning: em lists fabrikito:security-triage, but does not hold the triage record folder ($T/state/triage/), so it may not write records there. The EM keeps read-only access to the records and may not hold the folder (roles.em.triage: true is refused): take the skill off em, and name a security seat." \
+  && ! echo "$ts" | grep -qF "set roles.em.triage: true" \
+  && ok "triage roles: em listing the security-triage skill is warned without the advice to set triage: true, which validate refuses on em" \
+  || { bad "triage roles: the warning for em listing the skill (rc $tsrc)"; echo "$ts" | grep -E "warning: em|error"; }
 echo "--- other teams' state folders (#197)"
 # Two teams on one fabrikito checkout, their state folders side by side in one state root ($X): each
 # team's seats get Read denies on the other's triage records, log and notes and an Edit deny on all

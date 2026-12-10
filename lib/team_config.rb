@@ -2303,11 +2303,18 @@ class TeamConfig
 
   # A role that lists the security-triage skill but does not hold the triage folder would write its
   # records where its settings deny it (#138), so check says so before the seat meets the deny, and
-  # names the key that makes it a holder (#343).
+  # names the key that makes it a holder (#343). The EM is never told to set it: validate refuses
+  # triage: true on the log reader, so its advice is to take the skill off instead.
   def triage_warnings
     roles.keys.reject { |id| triage_holder?(id) }.select { |id| skills(id).any? { |n, _| n == 'fabrikito:security-triage' } }.map do |id|
+      fix = if id == LOG_READER
+              'The EM keeps read-only access to the records and may not hold the folder ' \
+                "(roles.#{id}.triage: true is refused): take the skill off #{id}, and name a security seat."
+            else
+              "If it is a security seat, set roles.#{id}.triage: true."
+            end
       "warning: #{id} lists fabrikito:security-triage, but does not hold the triage record folder " \
-        "(#{File.join(state_dir, TRIAGE_DIR)}/), so it may not write records there. If it is a security seat, set roles.#{id}.triage: true."
+        "(#{File.join(state_dir, TRIAGE_DIR)}/), so it may not write records there. #{fix}"
     end
   end
 

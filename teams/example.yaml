@@ -236,7 +236,8 @@ permissions:
 # and write the records there, as the role with id sec does by default. Add it to a second security seat
 # (same prompt and skills as sec, another id). triage: false takes the folder from sec. em reads the
 # records and may not hold them (true on em is refused); every other seat is denied them. true or false
-# only. See docs/safety.md, "Second security seat".
+# only. It is a YAML boolean, so an unquoted yes or on reads as true, and no or off as false; a quoted
+# "yes" is refused. See docs/safety.md, "Second security seat".
 # may_merge: true marks a role that is meant to merge PRs (on the owner's say-so). It is a YAML
 # boolean, so an unquoted yes or on also reads as true. `check` warns about every other role whose
 # rules have neither a deny nor an ask on each merge pattern above, so a team that drops the

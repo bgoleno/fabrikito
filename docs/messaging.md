@@ -279,5 +279,8 @@ the log is read by more seats than the security seats and the EM (an observer's 
 delivery checks read only the outcome, so they work as before. A `say all` from another seat is a message
 to every seat, the security seats among them, and is logged in full, as the text is that seat's; send a private point to
 a security seat by name. A seat started with settings written before 0.4.0 has no list in its hook, which then treats
-`sec` alone as a security seat, as before; `up` writes the list.
+`sec` alone as a security seat, as before; `up` writes the list. A seat keeps the list it started with
+until it restarts: after a security seat is added with `triage: true`, each seat that was already
+running logs its messages to and from the new seat in full until it restarts, so restart them all
+before a security point goes to the new seat.
 Messages a seat receives are logged by their sender, so traffic from outside the team is not logged.
