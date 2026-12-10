@@ -154,7 +154,7 @@ echo "$nout" | grep -qF "110 columns wide or more" && echo "$nout" | grep -qF "1
 refused py "screen not recognised as ready" "a seat at a permission prompt under the diff panel notice"
 tmux copy-mode -t '=tp-pq:'; refused pq "copy mode" "a seat whose pane is in copy mode"; tmux send-keys -t '=tp-pq:' -X cancel
 # When tmux cannot read the seat's screen, say cannot tell what is up: it refuses.
-mkdir -p $T/shim && printf '#!/bin/sh\n[ "$1" = capture-pane ] && exit 1\nexec %s "$@"\n' "$(command -v tmux)" > $T/shim/tmux && chmod +x $T/shim/tmux
+mkdir -p $T/shim && printf '#!/bin/sh\nv=$1; [ "$v" = -S ] && v=$3\n[ "$v" = capture-pane ] && exit 1\nexec %s "$@"\n' "$(command -v tmux)" > $T/shim/tmux && chmod +x $T/shim/tmux
 before=$(wc -c < $T/keys-pq.log)
 cf=$(PATH=$T/shim:$PATH TEAM_ROLE=em $S -c $T/tp.yaml say pq "capture fails" 2>&1); rc=$?; sleep 1
 [ $rc -ne 0 ] && echo "$cf" | grep -q "could not read" && [ "$(wc -c < $T/keys-pq.log)" = "$before" ] && tail -1 $T/state/messages.log | grep -q "	pq	NOT-DELIVERED	capture fails" && ok "a failed screen capture refuses delivery, logs NOT-DELIVERED, sends no keys" || { bad "failed capture (rc=$rc)"; echo "$cf"; tail -1 $T/state/messages.log; }
@@ -266,7 +266,7 @@ tmux send-keys -t '=tp-tn:' C-u; tmux send-keys -t '=tp-to:' C-u; sleep 0.5
 # A paste that fails (fshim: the paste-buffer call number $T/fshim.fail, from 0, fails). The first:
 # nothing reached the box; say says it could not paste. The second: the label is in the box alone,
 # and say says the text is left there. Neither sends an Enter, and both log NOT-DELIVERED.
-mkdir -p $T/fshim && printf '#!/bin/sh\nif [ "$1" = paste-buffer ]; then n=$(cat %s/fshim.n 2>/dev/null || echo 0); echo $((n + 1)) > %s/fshim.n; [ "$n" = "$(cat %s/fshim.fail)" ] && exit 1; fi\nexec %s "$@"\n' $T $T $T "$(command -v tmux)" > $T/fshim/tmux && chmod +x $T/fshim/tmux
+mkdir -p $T/fshim && printf '#!/bin/sh\nv=$1; [ "$v" = -S ] && v=$3\nif [ "$v" = paste-buffer ]; then n=$(cat %s/fshim.n 2>/dev/null || echo 0); echo $((n + 1)) > %s/fshim.n; [ "$n" = "$(cat %s/fshim.fail)" ] && exit 1; fi\nexec %s "$@"\n' $T $T $T "$(command -v tmux)" > $T/fshim/tmux && chmod +x $T/fshim/tmux
 for f in 0 1; do
   echo $f > $T/fshim.fail; rm -f "$T/fshim.n"; k=$(wc -c < $T/keys-ta.log)
   fo=$(PATH=$T/fshim:$PATH TEAM_ROLE=em $S -c $T/tp.yaml say ta "$m4" 2>&1); rc=$?; sleep 1
@@ -293,8 +293,9 @@ ga=$(geo sa); gb=$(geo sb); gc=$(geo sc)
 [ "$ga" = "89x13 opt=[]" ] && [ "$gb" = "89x13 opt=[window-size manual]" ] && [ "${gc%% *}" = 220x50 ] || bad "test setup: seat geometry (sa $ga, sb $gb, sc $gc)"
 tmux capture-pane -p -t '=tp-sa:' | grep -qF "Resize your terminal to at least 110 columns" && ok "stand-in: sa (89x13) draws the diff panel notice" || bad "stand-in: no notice on sa"
 # rshim logs say's resize-window and paste-buffer calls, in order. steps <role> prints them for that
-# seat: grow (to 220x50), shrink (any other size) and paste.
-mkdir -p $T/rshim && printf '#!/bin/sh\ncase "$1" in resize-window|paste-buffer) echo "$*" >> %s/resize.log ;; esac\nexec %s "$@"\n' $T "$(command -v tmux)" > $T/rshim/tmux && chmod +x $T/rshim/tmux; : > $T/resize.log
+# seat: grow (to 220x50), shrink (any other size) and paste. Each call begins with -S and the socket (#319),
+# which the log leaves out.
+mkdir -p $T/rshim && printf '#!/bin/sh\nrec() { [ "$1" = -S ] && shift 2; case "$1" in resize-window|paste-buffer) echo "$*" >> %s/resize.log ;; esac; }\nrec "$@"\nexec %s "$@"\n' $T "$(command -v tmux)" > $T/rshim/tmux && chmod +x $T/rshim/tmux; : > $T/resize.log
 steps() {
   LC_ALL=C awk -v w="-t $(tmux display-message -p -t "=tp-$1:" '#{window_id}') " -v s="-t =tp-$1:" '
     $1 == "paste-buffer" && index($0 " ", s " ") { printf "paste " }
@@ -378,7 +379,7 @@ else [ "$conc" = "whole 1" ] && grep -qhF "another say" $T/conc1.out $T/conc2.ou
 [ "$(geo sa)" = "$ga" ] && ok "after the concurrent says, sa's size and window-size are as before" || bad "sa geometry after concurrent says ($(geo sa), was $ga)"
 # A say stopped mid-delivery (TERM) still puts the window back, and sends no Enter. The paste is held
 # up by a stand-in tmux; bash runs the trap once that command returns.
-mkdir -p $T/pshim && printf '#!/bin/sh\n[ "$1" = paste-buffer ] && sleep 3\nexec %s "$@"\n' "$(command -v tmux)" > $T/pshim/tmux && chmod +x $T/pshim/tmux
+mkdir -p $T/pshim && printf '#!/bin/sh\nv=$1; [ "$v" = -S ] && v=$3\n[ "$v" = paste-buffer ] && sleep 3\nexec %s "$@"\n' "$(command -v tmux)" > $T/pshim/tmux && chmod +x $T/pshim/tmux
 : > $T/keys-sa.log; PATH=$T/pshim:$PATH TEAM_ROLE=em $S -c $T/tp.yaml say sa "stopped midway" >$T/term.out 2>&1 & tp=$!
 for i in $(seq 1 100); do case "$(geo sa)" in 220x50*) break ;; esac; sleep 0.1; done; sleep 1   # grown, and into the held-up paste
 kill -TERM $tp; wait $tp; trc=$?; sleep 1
@@ -417,7 +418,7 @@ rm "$T/fake-se-prompt.txt"; tmux send-keys -t '=tp-se:' C-l; sleep 0.5
 # (tl on #132: under set -e the trap stopped at the failing resize-window and say exited 1). se grows
 # only after the paste (its check there refuses at 80x10), so it is the Enter that is held up here,
 # which keeps the window grown while the session is killed.
-mkdir -p $T/kshim && printf '#!/bin/sh\n[ "$1" = send-keys ] && sleep 3\nexec %s "$@"\n' "$(command -v tmux)" > $T/kshim/tmux && chmod +x $T/kshim/tmux
+mkdir -p $T/kshim && printf '#!/bin/sh\nv=$1; [ "$v" = -S ] && v=$3\n[ "$v" = send-keys ] && sleep 3\nexec %s "$@"\n' "$(command -v tmux)" > $T/kshim/tmux && chmod +x $T/kshim/tmux
 PATH=$T/kshim:$PATH TEAM_ROLE=em $S -c $T/tp.yaml say se "session gone $(msg 400)" >$T/se.out 2>&1 & ep=$!
 for i in $(seq 1 100); do case "$(tmux display-message -p -t '=tp-se:' '#{window_width}x#{window_height}' 2>/dev/null)" in 220x50) break ;; esac; sleep 0.1; done; sleep 0.5
 tmux kill-session -t '=tp-se'; kill -TERM $ep; wait $ep; erc=$?

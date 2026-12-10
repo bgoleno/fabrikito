@@ -135,7 +135,8 @@ lt $T/inst/fabrikito -c $T/inst/teams/lt.yaml up --no-view
 PRIV=$T/tmux/tmux-$(id -u)/default
 printf 'team: fw\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { prefix: fw, claude: { wrapper: %s/bin/wrap } }\nroles:\n  fa: { title: FA, workdir: { type: project, path: %s/proj }, prompt_text: "fa" }\n  fb: { title: FB, workdir: { type: project, path: %s/proj }, prompt_text: "fb" }\n' $T $VOL $ROOT $T $T $T > $T/fw.yaml
 TEAM_STATE_DIR=$T/fwstate TEAM_VIEW=0 $S -c $T/fw.yaml up --no-view >/dev/null 2>&1
-mkdir -p $T/fwdtmux; printf '#!/bin/sh\necho "$*" >> %s/fwd.log\nexec %s -S %s "$@"\n' $T "$(command -v tmux)" $PRIV > $T/fwdtmux/tmux; chmod +x $T/fwdtmux/tmux
+# The launcher names the default socket with -S on each call (#319); the stand-in puts the private one in its place.
+mkdir -p $T/fwdtmux; printf '#!/bin/sh\necho "$*" >> %s/fwd.log\n[ "$1" = -S ] && shift 2\nexec %s -S %s "$@"\n' $T "$(command -v tmux)" $PRIV > $T/fwdtmux/tmux; chmod +x $T/fwdtmux/tmux
 # The copy names its seats differently, so a titles call that is not refused would relabel them.
 cp $T/fw.yaml $T/copy.yaml && sed_inplace 's/title: FA,/title: COPY-A,/; s/title: FB,/title: COPY-B,/' $T/copy.yaml
 seats() { tmux -S $PRIV list-sessions -F '#{session_name} #{session_created} #{pane_pid}' 2>/dev/null | grep '^fw-' | sort; }
@@ -171,6 +172,157 @@ fw $T/inst/fabrikito -c $T/inst/teams/fw.yaml titles
 fw $S -c $T/copy.yaml titles --default-socket
 [ $rc = 0 ] && ttl | grep -qxF "fa | COPY-A | fw-fa" && ok "titles --default-socket goes ahead on the default server (the copy's titles are set)" || { bad "titles --default-socket (rc=$rc, calls=$calls)"; echo "$out"; ttl; }
 TEAM_STATE_DIR=$T/fwstate $S -c $T/fw.yaml down --yes >/dev/null 2>&1
+echo "--- every tmux call of a command names one socket, with -S (#319)"
+# A team of two stand-in seats (sk-sa, sk-sb), run through a recording stand-in tmux first on PATH: one line
+# per call, its arguments separated by tabs. It passes a call on (to the guard, and so to the run's own
+# server) only when SK_PASS is set; without it, it records and fails, so a command that works out the
+# default server reaches no real one. Each command's calls must all begin with -S and one socket: the one
+# the refusal check compares (the socket path, every link resolved), whether TMUX is set or not and
+# whatever TMUX_TMPDIR holds. tmux -V reaches no server and is left as it is.
+SKSOCK=$(cd "$T/tmux/tmux-$(id -u)" && pwd -P)/default
+SKDEF=$(cd /tmp && pwd -P)/tmux-$(id -u)/default
+mkdir -p $T/sktmux $T/inst/teams
+skg=$(command -v tmux)
+cat > $T/sktmux/tmux <<SKEOF
+#!/bin/sh
+{ for a in "\$@"; do printf '%s\t' "\$a"; done; printf '\n'; } >> "\$SK_LOG"
+[ -n "\${SK_PASS:-}" ] || exit 1
+exec "$skg" "\$@"
+SKEOF
+chmod +x $T/sktmux/tmux; : > $T/sk-all.log
+printf 'team: sk\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { prefix: sk, claude: { wrapper: %s/bin/wrap } }\nroles:\n  sa: { title: SA, workdir: { type: project, path: %s/proj }, prompt_text: "sa" }\n  sb: { title: SB, workdir: { type: project, path: %s/proj }, prompt_text: "sb" }\n' $T $VOL $ROOT $T $T $T > $T/sk.yaml
+cp $T/sk.yaml $T/inst/teams/sk.yaml
+# skr <env assignments...> <command...>: runs it through the recording stand-in; sets out, rc and calls
+skr() { : > $T/sk.log; out=$(env -u TMUX -u TMUX_TMPDIR -u SK_PASS SK_LOG=$T/sk.log "PATH=$T/sktmux:$PATH" TEAM_STATE_DIR=$T/skstate TEAM_ROLE=sa "$@" 2>&1 </dev/null); rc=$?; calls=$(grep -c . $T/sk.log); cat $T/sk.log >> $T/sk-all.log; }
+# sk_one <socket>: every recorded call but tmux -V begins with -S <socket>, and there was at least one
+sk_one() { [ "$calls" -gt 0 ] && awk -F'\t' -v s="$1" '$1 == "-V" { next } !($1 == "-S" && $2 == s) { n++ } END { exit n > 0 }' $T/sk.log; }
+# sk_cmd <command> <socket>: sk_one, but view --print runs no tmux: it prints the command each pane of the
+# view will run, and each of those (one per seat) must name the same socket with -S.
+sk_cmd() {
+  case $1 in
+    "view --print") [ "$calls" = 0 ] && [ "$(echo "$out" | grep -o -F "tmux -S '$2' attach -t '=sk-s" | wc -l | tr -d ' ')" = 2 ] ;;
+    *) sk_one "$2" ;;
+  esac
+}
+sk_show() { echo "rc=$rc calls=$calls, want -S $1:"; sed 's/\t/ /g' $T/sk.log | head -5; echo "$out" | head -3; }
+skr SK_PASS=1 TMUX_TMPDIR=$T/tmux $S -c $T/sk.yaml up --no-view
+sk_one "$SKSOCK" && tmux has-session -t '=sk-sa' 2>/dev/null && tmux has-session -t '=sk-sb' 2>/dev/null \
+  && ok "up with TMUX unset: every tmux call names the socket the refusal check compared, with -S, and the seats start" || { bad "up's tmux calls with TMUX unset"; sk_show "$SKSOCK"; }
+for c in "status" "titles" "view --print" "say sb hello-319" "flush sb" "attach sa" "down sb"; do
+  skr SK_PASS=1 TMUX_TMPDIR=$T/tmux $S -c $T/sk.yaml $c
+  sk_cmd "$c" "$SKSOCK" && ok "$c with TMUX unset and a private TMUX_TMPDIR: every tmux call names that socket, with -S" || { bad "$c's tmux calls with TMUX unset"; sk_show "$SKSOCK"; }
+done
+sksrv=$(tmux display-message -p -t '=sk-sa:' '#{pid}' 2>/dev/null)
+for d in "" "$T/no-such-dir"; do
+  for c in "status" "titles" "view --print" "say sb hello-319" "attach sa" "down sb"; do
+    skr SK_PASS=1 "TMUX=$SKSOCK,$sksrv,0" "TMUX_TMPDIR=$d" $S -c $T/sk.yaml $c
+    sk_cmd "$c" "$SKSOCK" && ok "$c with TMUX set and TMUX_TMPDIR '${d:+missing}${d:-empty}': every tmux call names TMUX's socket, with -S" || { bad "$c's tmux calls with TMUX set, TMUX_TMPDIR '$d'"; sk_show "$SKSOCK"; }
+  done
+done
+# The default server, through a copy of the team file in teams/ (which the refusal lets through). The
+# stand-in records and fails each call: none reaches a real server.
+for d in "" "$T/no-such-dir"; do
+  for c in "status" "titles" "view --print" "say sb hello-319" "attach sa" "down"; do
+    skr "TMUX_TMPDIR=$d" $T/inst/fabrikito -c $T/inst/teams/sk.yaml $c
+    sk_cmd "$c" "$SKDEF" && ok "$c on the default server, TMUX unset and TMUX_TMPDIR '${d:+missing}${d:-empty}': every tmux call names the default socket, with -S" || { bad "$c's tmux calls on the default server, TMUX_TMPDIR '$d'"; sk_show "$SKDEF"; }
+  done
+done
+# The SendMessage log hook names its socket too: a uds: address of sk-sb's pane process resolves to sb.
+skpid=$(tmux display-message -p -t '=sk-sb:' '#{pane_pid}' 2>/dev/null)
+skpay='{"hook_event_name":"PostToolUse","tool_name":"SendMessage","tool_input":{"to":"uds:/x/'$skpid'.sock","message":"hello-319"},"tool_response":{"success":true}}'
+for e in "TMUX_TMPDIR=$T/tmux" "TMUX=$SKSOCK,$sksrv,0 TMUX_TMPDIR=$T/no-such-dir"; do
+  : > $T/sk.log; : > $T/sk-msg.log
+  printf '%s' "$skpay" | env -u TMUX -u TMUX_TMPDIR SK_LOG=$T/sk.log SK_PASS=1 "PATH=$T/sktmux:$PATH" $e $SRC/lib/log_message.sh $T/sk-msg.log sa sk-sa=sa sk-sb=sb
+  rc=$?; calls=$(grep -c . $T/sk.log); out=$(cat $T/sk-msg.log)
+  sk_one "$SKSOCK" && [ "$(cut -f3 $T/sk-msg.log)" = sb ] \
+    && ok "log_message.sh with $(echo "$e" | sed 's/=[^ ]*//g') set: its tmux call names the socket, with -S, and the uds: address resolves to sb" || { bad "log_message.sh's tmux call ($e)"; sk_show "$SKSOCK"; }
+done
+skr SK_PASS=1 TMUX_TMPDIR=$T/tmux $S -c $T/sk.yaml down --yes
+sk_one "$SKSOCK" && ! tmux has-session -t '=sk-sa' 2>/dev/null && ! tmux has-session -t '=sk-sb' 2>/dev/null \
+  && ok "down --yes: every tmux call names the socket, with -S, and the seats are gone" || { bad "down --yes's tmux calls"; sk_show "$SKSOCK"; }
+# tmux's own folder. Without -S tmux makes tmux-<uid> (0700) under TMUX_TMPDIR before every call, and
+# refuses it unless it is a folder, not a link, owned by the user, with no permission for others. With -S
+# it does neither, so the launcher does it (#319): the first server starts in a fresh TMUX_TMPDIR, and a
+# folder tmux would refuse is refused with tmux's message, with no server started in it.
+mkdir -p $T/skf $T/sku/tmux-$(id -u) $T/skl $T/skl-to && chmod 705 $T/sku/tmux-$(id -u) && chmod 700 $T/skl-to
+ln -s $T/skl-to $T/skl/tmux-$(id -u)
+skfs=$(cd $T/skf && pwd -P)/tmux-$(id -u)/default
+skr SK_PASS=1 TMUX_TMPDIR=$T/skf $S -c $T/sk.yaml up --no-view
+sk_one "$skfs" && [ "$(fs_mode $T/skf/tmux-$(id -u))" = 700 ] && tmux -S "$skfs" has-session -t '=sk-sa' 2>/dev/null \
+  && ok "up with a fresh TMUX_TMPDIR: the launcher makes tmux's folder (0700) as tmux would, and the seats start on its socket" || { bad "up with a fresh TMUX_TMPDIR"; sk_show "$skfs"; ls -ld $T/skf/tmux-$(id -u) 2>&1; }
+skr SK_PASS=1 TMUX_TMPDIR=$T/skf $S -c $T/sk.yaml down --yes
+! tmux -S "$skfs" has-session 2>/dev/null || bad "test cleanup: the seats on the fresh TMUX_TMPDIR's server are still running"
+for w in "sku:has unsafe permissions" "skl:is not a directory"; do
+  skr SK_PASS=1 TMUX_TMPDIR=$T/${w%%:*} $S -c $T/sk.yaml up --no-view
+  [ $rc != 0 ] && echo "$out" | grep -q "tmux-$(id -u) ${w#*:}" && [ ! -e $T/${w%%:*}/tmux-$(id -u)/default ] && [ ! -e $T/skl-to/default ] \
+    && ok "up with tmux's folder refused (${w#*:}): it fails with tmux's message and starts no server there" || { bad "up with tmux's folder that tmux refuses (${w%%:*})"; sk_show "-"; }
+  # Seats a failing case started there are stopped. The tmux guard passes a call on with -S, so under it
+  # tmux's own check of the folder does not run, and the launcher's is the only one.
+  skr SK_PASS=1 TMUX_TMPDIR=$T/${w%%:*} $S -c $T/sk.yaml down --yes
+done
+# The launcher never runs kill-server (#305, design A): no call above did, and none is in its source, in any
+# spelling tmux takes for it (kill-ser to kill-server; kill-se is ambiguous). lib/team_config.rb writes deny
+# rules that name it, which run nothing, and is left out.
+! awk -F'\t' '{ for (i = 1; i <= NF; i++) if ($i ~ /^kill-ser/) n++ } END { exit n == 0 }' $T/sk-all.log \
+  && ! grep -n -E 'kill-ser' $SRC/fabrikito $SRC/lib/*.sh \
+  && ok "the launcher runs no tmux kill-server and names none in its source" || { bad "kill-server in the launcher"; grep -n -E 'kill-ser' $SRC/fabrikito $SRC/lib/*.sh; grep 'kill-ser' $T/sk-all.log; }
+# No tmux call in fabrikito or lib/*.sh but through the one function that adds -S: a tmux word, as a command
+# (at the start, or after ; & | ( { ! $( then do else), followed by an option or a command, outside comments,
+# is one only in that function (command tmux -S) or as tmux -V. The hook's ruby runs tmux with "-S" next.
+skbare=$(awk '{ l = $0; sub(/^[[:space:]]*#.*/, "", l); sub(/[[:space:]]#[^"'"'"']*$/, "", l) }
+  l ~ /(^|[;&|({!][[:space:]]*|(then|do|else)[[:space:]]+|^[[:space:]]*)tmux[[:space:]]+(-|[a-z]+-[a-z]+|attach)/ \
+    && l !~ /command tmux -S "\$TMUX_SOCK"/ && l !~ /tmux -V/ { print FILENAME ":" FNR ": " $0 }' $SRC/fabrikito $SRC/lib/*.sh)
+skrb=$(grep -n -E '"tmux",' $SRC/lib/*.sh $SRC/lib/*.rb | grep -v -E '"tmux", "-S",')
+[ -z "$skbare" ] && [ -z "$skrb" ] && ok "every tmux call in fabrikito and lib/ goes through the function that names the socket" || { bad "tmux calls that do not name the socket"; printf '%s\n%s\n' "$skbare" "$skrb" | head -20; }
+# -S wins over TMUX in every tmux command the launcher used above (the design left it unverified): two
+# servers of the run's own, A with session swa and B with swb; each command runs with -S A while TMUX
+# names B, and must act on A. attach cannot complete here (no terminal), so its message must not be the one
+# a server without swa gives (checked against B). switch-client needs a client: one attaches to A's swa
+# from a pane of B (session swc), and switch-client must move it to swa2. B has no client, so a call that
+# reached B would fail with "no current client", whatever its target.
+SWA=$T/tmux/sw-a/s SWB=$T/tmux/sw-b/s
+mkdir -p $T/tmux/sw-a $T/tmux/sw-b && chmod 700 $T/tmux/sw-a $T/tmux/sw-b
+tmux -S $SWA new-session -d -s swa -x 120 -y 30; tmux -S $SWA new-session -d -s swa2 -x 80 -y 20
+tmux -S $SWB new-session -d -s swb -x 120 -y 30
+SWBT=$SWB,$(tmux -S $SWB display-message -p -t '=swb:' '#{pid}'),0
+tmux -S $SWB new-session -d -s swc -x 80 -y 20 "env -u TMUX tmux -S '$SWA' attach -t '=swa'"
+i=0; while [ "$(tmux -S $SWA list-clients -F '#{client_session}' 2>/dev/null)" != swa ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+swt() { env TMUX="$SWBT" tmux -S "$SWA" "$@"; }
+swnot() { o=$(env TMUX="$SWBT" tmux -S "$SWB" "$@" 2>&1 </dev/null); echo "$o" | grep -q "can't find"; }
+sw_probe() {
+  case $1 in
+    has-session) swt has-session -t '=swa' ;;
+    show-environment) swt show-environment -t '=swa' >/dev/null ;;
+    list-sessions) l=$(swt list-sessions -F '#{session_name}') && echo "$l" | grep -qx swa && ! echo "$l" | grep -qx swb ;;
+    new-session) swt new-session -d -s swn -x 80 -y 20 && tmux -S $SWA has-session -t '=swn' && ! tmux -S $SWB has-session -t '=swn' 2>/dev/null ;;
+    send-keys) swt send-keys -t '=swa:' 'echo sw-319-keys' Enter && sleep 1 && tmux -S $SWA capture-pane -p -t '=swa:' | grep -q sw-319-keys ;;
+    set-option) swt set-option -t '=swa:' set-titles-string sw-319 && [ "$(tmux -S $SWA show-options -v -t '=swa:' set-titles-string)" = sw-319 ] ;;
+    show-options) swt show-options -w -v -t '=swa:' window-size >/dev/null ;;
+    display-message) [ "$(swt display-message -p -t '=swa:' '#{session_name}')" = swa ] ;;
+    resize-window) swt resize-window -t '=swa:' -x 100 -y 30 && [ "$(tmux -S $SWA display-message -p -t '=swa:' '#{window_width}')" = 100 ] ;;
+    capture-pane) swt capture-pane -p -t '=swa:' >/dev/null ;;
+    load-buffer) printf sw | swt load-buffer -b swl - && tmux -S $SWA show-buffer -b swl >/dev/null && ! tmux -S $SWB show-buffer -b swl >/dev/null 2>&1 ;;
+    paste-buffer) printf x | tmux -S $SWA load-buffer -b swp - && swt paste-buffer -p -d -b swp -t '=swa:' ;;
+    delete-buffer) printf x | tmux -S $SWA load-buffer -b swd - && printf x | tmux -S $SWB load-buffer -b swd - && swt delete-buffer -b swd \
+      && ! tmux -S $SWA show-buffer -b swd >/dev/null 2>&1 && tmux -S $SWB show-buffer -b swd >/dev/null ;;
+    list-panes) l=$(swt list-panes -a -F '#{session_name}') && echo "$l" | grep -qx swa && ! echo "$l" | grep -qx swb ;;
+    kill-session) tmux -S $SWA new-session -d -s swk && tmux -S $SWB new-session -d -s swk && swt kill-session -t '=swk' \
+      && ! tmux -S $SWA has-session -t '=swk' 2>/dev/null && tmux -S $SWB has-session -t '=swk' && tmux -S $SWB kill-session -t '=swk' ;;
+    switch-client) [ "$(tmux -S $SWA list-clients -F '#{client_session}')" = swa ] && swt switch-client -t '=swa2' </dev/null \
+      && sleep 0.3 && [ "$(tmux -S $SWA list-clients -F '#{client_session}')" = swa2 ] ;;
+    attach|attach-session) o=$(swt attach -t '=swa' 2>&1 </dev/null); ! echo "$o" | grep -q "can't find" && swnot attach -t '=swa' ;;
+    *) return 2 ;;
+  esac
+}
+# The command of each recorded call: the first word after tmux's own options (-S and -f take a value).
+skverbs=$(awk -F'\t' '{ i = 1; while ($i ~ /^-/) { if ($i == "-S" || $i == "-L" || $i == "-f") i += 2; else i++ } if ($i != "") print $i }' $T/sk-all.log | sort -u)
+swfail=
+for v in $skverbs; do sw_probe "$v" || swfail="$swfail $v($?)"; done
+echo "tmux commands the launcher used above: $(echo $skverbs)"
+[ -n "$skverbs" ] && [ -z "$swfail" ] && ok "-S wins over TMUX in every tmux command the launcher used above" || bad "-S and TMUX: commands not on the -S server, or with no probe (2):$swfail"
+tmux -S $SWA kill-session -t '=swn' 2>/dev/null; tmux -S $SWA kill-session -t '=swa2' 2>/dev/null; tmux -S $SWA kill-session -t '=swa' 2>/dev/null
+tmux -S $SWB kill-session -t '=swc' 2>/dev/null; tmux -S $SWB kill-session -t '=swb' 2>/dev/null; sleep 0.3
+! tmux -S $SWA has-session 2>/dev/null && ! tmux -S $SWB has-session 2>/dev/null || bad "test cleanup: the -S probe servers are still running"
 # test/live-env.sh: new makes a private environment, run runs a command in it, down removes it.
 LE=$SRC/test/live-env.sh
 le=$(env -u TMUX $LE new 2>&1); rc=$?
