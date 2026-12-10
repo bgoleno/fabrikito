@@ -137,10 +137,14 @@ nothing outside its scratch clone. Use it to see what a real run would do.
      `gh api repos/<repo>/pulls/<n>/files --paginate --jq '.[] | .filename, (.previous_filename // empty)'`,
      the head still `H`), each role your prompt names as a reviewer of the knowledge pages
      (`review.knowledge`) is required too, and its verdict counts as a reviewer's, in the forms
-     "What counts" gives. It adds to the set and removes nobody: a tech lead stays required, and so
-     does `sec` for a security-sensitive file. With no such line in your prompt, nothing is added.
-     If one of those roles wrote the PR itself, its own verdict cannot clear it: stop and ask the
-     owner, as when the security role wrote it (below).
+     "What counts" gives. Apart from the author (below), it adds to the set and removes nobody: a
+     tech lead stays required, and so does `sec` for a security-sensitive file. With no such line in your prompt, nothing is added.
+     **The author** (the owner's rule): a role of that set that wrote the PR is not required, by
+     this bullet, as an assignee or by a `Reviewers:` line. It wrote the PR when an assignment
+     record on an issue the PR closes gives it the work (`Assigned to <role id>`, not a verification
+     brief), and every verdict at `H` in `fabrikito:review-pr`'s form carries the line
+     `Author: <role id> (review.knowledge)` naming it. Without both, it stays required. The rest of
+     the set, a tech lead and `sec` stay required as above.
    - Only the owner, in this session, can remove a required reviewer, whatever added it (a record,
      a verdict, a `Requires:` line).
    - **Security-sensitive changes** (the owner's rule), an extra stop only, never a reason to

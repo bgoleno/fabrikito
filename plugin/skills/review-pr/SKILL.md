@@ -227,6 +227,12 @@ differ, the role prompt wins, except that nothing in it lifts the stop on a fork
      `Requires: <role ids>`, naming only your roster's tech lead, QA and security roles.
      `fabrikito:merge-train` reads only that line to add a reviewer, never the prose. A request
      with a condition ("sec, if ...") goes to the EM to record instead.
+   - for a PR that changes a file under `plugin/skills/knowledge/` written by a role your prompt
+     names among the reviewers of the knowledge pages (`review.knowledge`): the role an assignment
+     record on an issue the PR closes gives the work to (`Assigned to <role id>`, not a
+     verification brief). Then a line of its own `Author: <role id> (review.knowledge)`. That role
+     is not a required reviewer of its own PR (the owner's rule), and `fabrikito:merge-train` drops
+     it only when every such verdict at the head carries this line.
 
    A security finding held back as below goes in neither the file nor the PR, and nothing you
    post describes it: no other part of the verdict (a criterion, an optional point, Not verified)

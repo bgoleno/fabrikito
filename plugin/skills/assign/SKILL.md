@@ -68,7 +68,9 @@ rules. Where the two differ, the role prompt wins.
    - `Reviewers:` `tl`, plus `sec` when the change is security-sensitive (always when it touches a
      file on `fabrikito:merge-train`'s list of security-sensitive changes) and `qa` for behaviour.
      Add, when the work changes a file under `plugin/skills/knowledge/`, each role your prompt names
-     as a reviewer of the knowledge pages (`review.knowledge`). They add to the others, never replace one.
+     as a reviewer of the knowledge pages (`review.knowledge`), except the role you assign the work
+     to: the author of a PR is not its reviewer (the owner's rule). They add to the others, never
+     replace one.
 
    Then:
    - Include nothing that must not reach a tracker: no secret, and no detail of an unfixed security

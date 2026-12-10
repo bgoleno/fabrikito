@@ -305,12 +305,18 @@ sk_has "$kn_rp" 'A seat that sentence does not make a reviewer, but that your pr
   && sk_has "$kn_rp" "**A reviewer of the knowledge pages only** (step 0): list the PR's files, with a renamed file's old path too, as \`gh pr diff --name-only\` gives only the new one: $kn_files. Then read \`headRefOid\` again: if it moved, start this step again. If no path listed is under \`plugin/skills/knowledge/\`, stop here: the PR is not yours to review." \
   && [ "$(echo "$kn_rp" | grep -o '\*\*Pin the head:\*\*.*\*\*A reviewer of the knowledge pages only\*\*' | grep -c 'isCrossRepository')" = 1 ] \
   && ok "review-pr: a seat named in review.knowledge that is not otherwise a reviewer may review a PR that changes the knowledge pages (old paths too, checked after the head is pinned and the fork stop), and no other; a tech lead or security engineer in the set reviews every PR (#507)" || bad "review-pr: step 0 does not admit the knowledge page reviewers for their PRs only, keeping tl and sec for every PR (#507)"
-sk_has "$kn_as" 'when the work changes a file under `plugin/skills/knowledge/`, each role your prompt names as a reviewer of the knowledge pages (`review.knowledge`)' \
-  && ok "assign: the Reviewers line adds the knowledge page reviewers when the work changes those pages (#507)" || bad "assign: the Reviewers line does not add the knowledge page reviewers (#507)"
+sk_has "$kn_as" 'when the work changes a file under `plugin/skills/knowledge/`, each role your prompt names as a reviewer of the knowledge pages (`review.knowledge`), except the role you assign the work to' \
+  && ok "assign: the Reviewers line adds the knowledge page reviewers when the work changes those pages, except the role given the work (#507)" || bad "assign: the Reviewers line does not add the knowledge page reviewers, leaving out the author (#507)"
+# The owner's rule on #555: a member of the set who wrote the PR is not required, and the other reviewers' verdicts
+# say so on a line of their own, which merge-train reads.
+sk_has "$kn_rp" 'written by a role your prompt names among the reviewers of the knowledge pages (`review.knowledge`): the role an assignment record on an issue the PR closes gives the work to (`Assigned to <role id>`, not a verification brief). Then a line of its own `Author: <role id> (review.knowledge)`.' \
+  && ok "review-pr: a verdict on a knowledge page PR written by a member of the set names it on an Author line (#507)" || bad "review-pr: no Author line for a knowledge page PR written by a member of the set (#507)"
 sk_has "$kn_mt" 'and, for a PR that changes a file under `plugin/skills/knowledge/`, each role your prompt names as a reviewer of the knowledge pages (`review.knowledge`)' \
   && sk_has "$kn_mt" "**Knowledge pages:** when the PR changes a file under \`plugin/skills/knowledge/\` (by the file's path, or its old path when it was renamed: $kn_files, the head still \`H\`)" \
   && sk_has "$kn_mt" 'is required too, and its verdict counts' \
-  && sk_has "$kn_mt" 'It adds to the set and removes nobody' && sk_has "$kn_mt" 'With no such line in your prompt, nothing is added' \
-  && sk_has "$kn_mt" 'If one of those roles wrote the PR itself, its own verdict cannot clear it: stop and ask the owner, as when the security role wrote it' \
-  && ok "merge-train: a PR that changes the knowledge pages requires the knowledge page reviewers and counts their verdicts, removing nobody, and stops for the owner when one of them wrote it (#507)" || bad "merge-train: the knowledge page reviewers are not required for their PRs (#507)"
+  && sk_has "$kn_mt" 'Apart from the author (below), it adds to the set and removes nobody' && sk_has "$kn_mt" 'With no such line in your prompt, nothing is added' \
+  && sk_has "$kn_mt" '**The author** (the owner'"'"'s rule): a role of that set that wrote the PR is not required, by this bullet, as an assignee or by a `Reviewers:` line.' \
+  && sk_has "$kn_mt" 'and every verdict at `H` in `fabrikito:review-pr`'"'"'s form carries the line `Author: <role id> (review.knowledge)` naming it. Without both, it stays required.' \
+  && ! sk_has "$kn_mt" 'If one of those roles wrote the PR itself' \
+  && ok "merge-train: a PR that changes the knowledge pages requires the knowledge page reviewers and counts their verdicts, removing nobody, and not requiring a member of the set who wrote it when the verdicts say so (#507)" || bad "merge-train: the knowledge page reviewers are not required for their PRs (#507)"
 e2e_end=skills # the last line: test/e2e.sh checks that the file ran to here

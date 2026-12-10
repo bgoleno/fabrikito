@@ -94,10 +94,14 @@ the reference for each key, and the file to copy.
   - `fabrikito:review-pr` lets a named seat that is not otherwise a reviewer review such a pull
     request, and no other; a tech lead or security engineer in the set reviews every pull request, as
     before;
-  - `fabrikito:assign` adds the set to `Reviewers:` for work that changes those pages;
+  - `fabrikito:assign` adds the set to `Reviewers:` for work that changes those pages, except the
+    role it gives the work to;
   - `fabrikito:merge-train` requires each of them for such a pull request, keeping every reviewer it
-    already requires (a tech lead always, `sec` for a security-sensitive file). When one of them wrote
-    the pull request, it stops and asks the owner, as when `sec` wrote it.
+    already requires (a tech lead always, `sec` for a security-sensitive file).
+  - A member of the set who wrote the pull request is not required (the owner's rule). The other
+    reviewers' verdicts say so on a line `Author: <role id> (review.knowledge)`, and
+    `fabrikito:merge-train` drops it only when its assignment record gives it the work and every
+    such verdict at the head carries that line.
 
   Without the key nothing changes; with it, no prompt grows a line.
 - `skills` (per role): skills to name in that seat's prompt, each a name (`plugin:name` for a plugin's

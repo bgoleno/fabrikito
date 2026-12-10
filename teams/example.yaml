@@ -227,8 +227,8 @@ permissions:
 # prompt names them and check shows them. They only add reviewers: fabrikito:review-pr lets a named seat
 # that is not otherwise a reviewer review such a PR (and no other; tl and sec still review every PR),
 # fabrikito:assign adds them to Reviewers:, and fabrikito:merge-train requires them for such a PR while a
-# tech lead stays required, and sec for a security-sensitive file, and stops for the owner when one of
-# them wrote the PR.
+# tech lead stays required, and sec for a security-sensitive file. One of them who wrote the PR is not
+# required: the other reviewers' verdicts name it on a line Author: <role id> (review.knowledge).
 # fabrikito ships no fixed set. One choice, for a team that adds a writer seat with id dw:
 # review: { knowledge: [tl, dw, sec] }
 
