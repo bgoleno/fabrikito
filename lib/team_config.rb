@@ -2448,8 +2448,9 @@ cfg = TeamConfig.new(path)
 
 case cmd
 when 'validate'
-  die "validate takes no argument but --missing-project-ok: #{args.join(' ')}" unless args.empty? || args == ['--missing-project-ok']
-  cfg.validate(missing_ok: args == ['--missing-project-ok'])
+  # Other arguments are ignored, as before #410: the e2e runs validate with a role id after it, as it runs
+  # the commands that take one.
+  cfg.validate(missing_ok: args.first == '--missing-project-ok')
 when 'ids' then puts cfg.roles.keys
 when 'get'
   key = args.fetch(0) { die 'get needs a key' }
