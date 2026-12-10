@@ -91,6 +91,12 @@ plant sh-midfence '' 'Run this: ```!
 git status --short
 ```'
 plant sh-arg '' 'Run !$ARGUMENTS'
+# A ! after a placeholder: Claude Code escapes !` and `! inside an argument's value, but not backticks at its
+# end, so a value ending in backticks completes a ```! fence (sec on #479).
+plant arg-end '' 'Run $ARGUMENTS!'
+plant arg-tick '' 'Run `$ARGUMENTS`!'
+plant arg-zero '' 'Run $0!'
+plant arg-ticks '' 'Run `$1``!'
 # A frontmatter of more than one YAML document: YAML.safe_load reads the first one only, so hooks in a later
 # one would not be seen (sec on #479).
 plant doc-two '--- { hooks: { PreToolUse: [] } }
@@ -103,7 +109,7 @@ plant clean '' 'Say hello! It costs $5, and a ```sh fence quotes it.
 !date
 ```'
 skl=$(skill_check $T/badplug); skl_bad=
-for s in sh-start sh-space sh-fence sh-nbsp sh-lsep sh-midfence sh-arg; do
+for s in sh-start sh-space sh-fence sh-nbsp sh-lsep sh-midfence sh-arg arg-end arg-tick arg-zero arg-ticks; do
   echo "$skl" | grep -qxF "$s: runs a shell command when it loads (a !\` or !\$ anywhere, or a \`\`\`! or ~~~! fence)" || skl_bad="$skl_bad $s"
 done
 echo "$skl" | grep -qxF "hooked: declares hooks, which run commands on a seat's tool calls without asking" || skl_bad="$skl_bad hooked"
@@ -112,6 +118,11 @@ echo "$skl" | grep -q "^clean:" && skl_bad="$skl_bad clean"
 [ -z "$skl_bad" ] && ok "the plugin skill check refuses a skill that runs a shell command when it loads (a !\` or !\$ anywhere, a \`\`\`! fence), declares hooks or has a frontmatter of two documents, naming it, and passes a clean one" || { bad "plugin skill check on planted skills (wrong:$skl_bad)"; echo "$skl"; }
 # The check reads SKILL.md as UTF-8 whatever the locale (sec on #479), so it says the same under LC_ALL=C.
 [ "$(LC_ALL=C LANG=C skill_check $T/badplug)" = "$skl" ] && ok "the plugin skill check gives the same result under LC_ALL=C" || { bad "plugin skill check under LC_ALL=C"; LC_ALL=C LANG=C skill_check $T/badplug | head -3; }
+# A SKILL.md that is not valid UTF-8 is refused by name, not by a stack trace (sec on #479). Its own plugin
+# folder, since the check stopped at the first such file.
+mkdir -p $T/utfplug/skills/bad-utf8; printf -- '---\nname: bad-utf8\ndescription: planted\n---\nBad byte: \377\n' > $T/utfplug/skills/bad-utf8/SKILL.md
+skl=$(skill_check $T/utfplug)
+[ "$skl" = "bad-utf8: SKILL.md is not valid UTF-8" ] && ok "the plugin skill check refuses a SKILL.md that is not valid UTF-8, naming it" || { bad "plugin skill check on invalid UTF-8"; echo "$skl" | head -3; }
 # Each fabrikito skill the example team names in a role's skills: exists in the plugin.
 miss=""; for x in $(grep -o 'fabrikito:[a-z][a-z0-9-]*' $SRC/teams/example.yaml | sort -u); do [ -f "$SRC/plugin/skills/${x#fabrikito:}/SKILL.md" ] || miss="$miss $x"; done
 [ -z "$miss" ] && grep -q '"fabrikito:assign"' $SRC/teams/example.yaml && ok "every fabrikito skill named in teams/example.yaml exists in plugin/skills" || bad "example.yaml names missing fabrikito skills:$miss"
