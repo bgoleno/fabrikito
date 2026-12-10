@@ -65,7 +65,8 @@ What differs from macOS:
   line.
 - **A UTF-8 locale.** `check` warns when the locale's character set is not UTF-8: `say` finds Claude
   Code's input box by the box-drawing characters it draws, and could refuse every send. Set
-  `LANG=C.UTF-8`, or another UTF-8 locale, where `up` runs.
+  `LANG=C.UTF-8`, or another UTF-8 locale, where `up` runs. The end-to-end test needs one as well
+  ([On Linux](testing.md#on-linux)).
 - **Not checked yet on a Linux host:** cross-session messaging between seats, `say` against a real
   Claude Code, and the seats' hooks. The end-to-end test runs on Linux with a stand-in `claude`
   ([Testing](testing.md#on-linux)); the check with a real one is still to come
@@ -118,6 +119,10 @@ Options:
   worktree path it cannot match in what `lsof` prints (one with a backslash or a control character).
   There is no flag for it: stop the process (a seat started from another tmux server, a live test's or
   a dev server left running in the worktree), or run `up` from another folder if it is your own shell.
+- A `project` seat's folder that is not there (a volume that is not mounted): `up`, `migrate` and
+  `check` refuse, naming it. `down`, `status`, `say`, `flush`, `attach`, `view` and `titles` warn and go
+  on, so a running team can still be listed, messaged and stopped, and `status` shows the folder as
+  "(missing)". See [Troubleshooting](troubleshooting.md).
 - `attach` with no role attaches to the first role in the team file. Run from inside tmux, it switches
   your tmux client to the seat instead of attaching.
 - `--default-socket` (on `up`, `down`, `say`, `flush`, `attach`, `view` and `titles`) lets a team file

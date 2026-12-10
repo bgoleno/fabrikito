@@ -7,7 +7,21 @@ exists, a team on a pinned release has none of it, and 0.3.0 is the latest relea
 
 ## When you upgrade
 
-1. **If you set a variable with an old name, add the new name beside it.** 0.4.0 reads both, and the
+1. **On macOS, if a folder in your team file holds an invisible format character, stop the team
+   first.** This concerns a path with one of U+200C to U+200F, U+202A to U+202E, U+206A to U+206F or
+   U+FEFF in it. 0.3.0 dropped those characters from the paths it read, so for `state:`,
+   `storage.volume`, a role's `tmpdir` and `CLAUDE_CONFIG_DIR` it used the folder spelt without them,
+   and for `repo.path`, a project seat's folder or the team file it refused the path, or used the
+   folder spelt without them if one was there. 0.4.0 keeps every character
+   ([#442](../../../issues/442)), so it uses the folder you configured. Run `./fabrikito down --yes`
+   with 0.3.0 before you upgrade. Then move what is in the folder spelt without those characters (for
+   the state folder: the notes, the message log and the triage records) into the configured one, or
+   remove it, before `up`. No rule of 0.4.0 names the old folder. If you upgraded without stopping
+   first, 0.4.0 refuses `up` and `down` there: stop the seats with
+   `TEAM_STATE_DIR=<the folder spelt without those characters> ./fabrikito down --yes`, then move the
+   contents. A team whose paths have none of these characters has nothing to do here.
+
+2. **If you set a variable with an old name, add the new name beside it.** 0.4.0 reads both, and the
    new name wins when both are set. Drop the old name once no checkout from before the rename runs on
    the host, and before the release after 0.4.0, which is to stop reading it.
 
@@ -21,17 +35,83 @@ exists, a team on a pinned release has none of it, and 0.3.0 is the latest relea
    so while one runs on the host, keep both lock variables set to the same path. With only the new one
    set, the two checkouts no longer wait for each other
    ([One heavy run at a time](gate.md#one-heavy-run-at-a-time), "The old names").
-2. **Keep the old lock folder until the release after 0.4.0.** On the default lock, every run of
+3. **Keep the old lock folder until the release after 0.4.0.** On the default lock, every run of
    `run-exclusive` takes the old lock too, and makes its folder again if it is gone. Delete it once no
    checkout from before 0.4.0 is in use and you run a release that no longer has the fallback.
 
-3. **Remove an `ask` or an `allow` on `pkill tmux`, `killall tmux` or a short form of a tmux kill
+4. **If `run-exclusive` refuses its lock folder, do what the refusal says.** It now refuses a lock
+   folder, or the folder that holds it, that another user owns or that others can write to, by its mode or
+   by an ACL, and a lock file another user owns ([#392](../../../issues/392),
+   [#405](../../../issues/405)). Each refusal names the folder and the fix: make it yours alone (for
+   example `chmod go-w <dir>`, or `chmod -R -N <dir>` for an ACL on macOS), or name a lock in a
+   folder of your own with `FABRIKITO_RUN_LOCK`
+   ([One heavy run at a time](gate.md#one-heavy-run-at-a-time)).
+
+5. **Remove an `ask` or an `allow` on `pkill tmux`, `killall tmux` or a short form of a tmux kill
    command.** Every seat is now denied those ([Safety](safety.md), [#358](../../../issues/358)), so a
    team file with an `ask` or an `allow` on one of the same patterns is refused at load time, as one
    on `tmux kill-server` already was. The error names the rule.
 
-Nothing else needs a step. The third old variable of step 1, `FACTORY_RUN_EXCLUSIVE_HELD`, is set by
+6. **Rename a role `watch` or `fabrikito`, and a session named `<prefix>-watch`.** These are
+   reserved for the memory watcher the new `limits:` block is for, and `check` refuses them
+   ([#422](../../../issues/422)). The `limits:` block itself is optional, and nothing in it is
+   enforced yet ([The team file](team-file.md#its-parts)).
+
+7. **If your team has its own copy of `roles/common.md`** (`prompts.common`), add the placeholders
+   `@@WORKDIR_RULE@@` and `@@DESTRUCTIVE_SCOPE@@` where the shipped file has them: the first in place
+   of "Do not work in it. Your working directory is ..." on the main checkout's line, the second in
+   place of "outside your own worktree" in rule 6. They give a seat that works in the main checkout the rules for
+   it ([#407](../../../issues/407), [#439](../../../issues/439)). A copy without them keeps 0.3.0's
+   text.
+
+8. **To run a team on Linux,** use Ubuntu 24.04, install the packages that
+   [Linux](commands.md#linux) lists, set a UTF-8 locale such as `LANG=C.UTF-8` where `up` runs, and
+   give `storage.volume` a mount point ([Storage on Linux](team-file.md#storage-on-linux)). A team
+   that stays on macOS has nothing to do for Linux.
+
+Nothing else needs a step. The third old variable of step 2, `FACTORY_RUN_EXCLUSIVE_HELD`, is set by
 `run-exclusive` for the command it runs, as the new `FABRIKITO_RUN_EXCLUSIVE_HELD` is, not by you.
+
+## New
+
+**Linux** ([#371](../../../issues/371): [#376](../../../issues/376), [#377](../../../issues/377),
+[#378](../../../issues/378), [#379](../../../issues/379), [#380](../../../issues/380))
+
+- fabrikito runs on Ubuntu 24.04 LTS as well as macOS, and refuses any other platform before it reads a
+  team file: `error: unsupported platform: <name> (fabrikito runs on macOS and Linux)`
+  ([Requirements](commands.md#requirements), [Linux](commands.md#linux)).
+- What differs on Linux is on one page ([Linux](commands.md#linux)): there is no view of all seats, so
+  `up` prints how to attach and `view` exits 1 with an `attach` command for each running seat; the
+  storage volume is any mount point, and `check` names its file system and warns about `noexec`, vfat,
+  exFAT and NTFS ([Storage on Linux](team-file.md#storage-on-linux)); the working-folder lookup of
+  `up` and `migrate` reads `/proc`, so Linux needs no `lsof`; and the default lock of `run-exclusive`
+  is in `~/.local/state/fabrikito/` ([One heavy run at a time](gate.md#one-heavy-run-at-a-time)).
+- On Linux, the files that must be owner-only (the prompts, the kickoffs, the launch scripts, the
+  team's copy of `claude`) are made so by an explicit mode, whatever the umask.
+- The design, and what it leaves for later, is in [Design: Linux hosts](design-linux.md).
+
+**The host line of `check`** ([#380](../../../issues/380))
+
+- `check` prints a `host` line with the platform and the versions of bash, ruby, tmux, git, perl and
+  claude, each with the oldest version tested, and warns about a tool that is older or missing. It
+  refuses nothing for it ([Requirements](commands.md#requirements)). A missing `ruby` stops
+  `fabrikito` at the start, and a missing `tmux` stops `up`, each with a hint on how to install it.
+- On Linux, `check` warns when the locale is not UTF-8, as `say` needs one.
+
+**Memory limits in the team file** ([#374](../../../issues/374), [#422](../../../issues/422))
+
+- An optional `limits:` block sets the host's reserve and the memory of the team, each seat and each
+  job, with `roles.<id>.limits` for one seat. Nothing is enforced yet: `check` reads the block, refuses
+  a value it cannot use and names the key, prints the host's RAM, the reserve and each seat's limits,
+  and warns when the teams' limits add up to more than RAM minus the reserve
+  ([The team file](team-file.md#its-parts),
+  [design, section 3](design-resources.md#3-the-limits-and-the-team-file)). `up` is unchanged.
+
+**Seats an older team file started** ([#412](../../../issues/412))
+
+- `status` names a seat that an older version of the team file started (a role since removed or
+  renamed, a changed prefix or session name) on a `LEFTOVER` line, `down` lists it, and `down --yes`
+  stops it ([Options](commands.md#the-commands)).
 
 ## Changed
 
@@ -70,3 +150,109 @@ Nothing else needs a step. The third old variable of step 1, `FACTORY_RUN_EXCLUS
   Code names after that folder's main checkout, which your sessions there load. `check` names that
   checkout on the seat's `added:` line, and warns when it cannot tell it (a worktree of a bare
   repository). Worktree seats are unchanged ([Safety](safety.md)).
+
+**The memory deny's coverage warning** ([#434](../../../issues/434), [#448](../../../issues/448),
+[#449](../../../issues/449))
+
+- `check` gives the coverage warning, not a stack trace or a guessed folder name, for a `.git` file or
+  `commondir` it cannot read as UTF-8, a `.git` that names a missing git folder, and a checkout reached
+  through a link to a name that is not UTF-8. A seat set up through a link to a worktree no longer gets
+  a warning the deny does not need, and a seat below a broken `.git` file is also denied its own memory
+  folder ([Safety](safety.md)).
+
+**`run-exclusive`** ([#390](../../../issues/390), [#392](../../../issues/392),
+[#405](../../../issues/405), [#430](../../../issues/430), [#443](../../../issues/443),
+[#459](../../../issues/459), [#465](../../../issues/465))
+
+- It refuses a lock folder that is not yours alone (step 4 above), and names the fix.
+- While the holder of the lock still waits for the old-name lock, a waiting run says so, with the
+  old lock's path and who holds it ([One heavy run at a time](gate.md#one-heavy-run-at-a-time), "The
+  old names").
+- A waiting run's line shows the holder's record with bidirectional, zero-width and line separator
+  characters escaped.
+- On Linux, a folder whose ACL gives write to the running user alone is not refused.
+- `check` and `run-exclusive` load from an install folder whose name holds an invisible format
+  character such as U+200C.
+
+**The checks for the default tmux server** ([#418](../../../issues/418), [#463](../../../issues/463),
+[#469](../../../issues/469))
+
+- A command refuses a tmux socket path it cannot resolve, as it may be the default server, and
+  follows a link whose target is not there yet. A `TMUX` value with an empty socket part is ignored, as
+  tmux ignores it. `--default-socket` is still the way to run on the default server
+  ([Throwaway teams](commands.md#throwaway-teams)).
+
+**Paths with invisible characters on macOS** ([#442](../../../issues/442))
+
+- A path from the team file or the environment keeps every character, so a folder whose name holds
+  U+200C to U+200F, U+202A to U+202E, U+206A to U+206F or U+FEFF is used as configured, not refused
+  or replaced by another (step 1 above).
+
+**The shared prompt** ([#407](../../../issues/407), [#439](../../../issues/439))
+
+- A project seat that works in the main checkout (the example's engineering manager) is told so, not
+  "Do not work in it", also when its folder is spelt another way (letter case, a firmlink, another
+  Unicode form). Rule 6 there forbids `rm -rf` except on paths the seat made, and anything that discards
+  uncommitted changes or switches the branch (`git reset --hard`, `git clean`, `git checkout -- .`,
+  `git restore`, `git stash`, `git switch`). Other seats keep the rule for their own worktree.
+
+**The engineering manager's prompt** ([#486](../../../issues/486))
+
+- The engineering manager starts every message to the owner with the time, read from the clock, and
+  the date once it has changed.
+
+**The review and merge skills** ([#394](../../../issues/394), [#416](../../../issues/416),
+[#419](../../../issues/419), [#431](../../../issues/431), [#453](../../../issues/453),
+[#470](../../../issues/470), [#482](../../../issues/482))
+
+- At each head of a pull request the author runs the gate, narrowed to the areas of the end-to-end
+  test the change touches, and posts it in a comment that starts `<role id> gate at <short sha>:` with a
+  `Gate change:` line. Reviewers and QA cite that comment instead of running it again
+  ([On a pull request](gate.md#on-a-pull-request),
+  [A pull request in review](workflow.md#a-pull-request-in-review)).
+- `merge-train` gates the stack of pull requests with one whole run at its top, finds a failing one by
+  bisection, and posts an `em merge gate` comment with a `Base citation for new work:` line
+  ([Before a merge](gate.md#before-a-merge)).
+- Before a task, a seat cites that comment for the base and runs the quick checks, instead of the
+  whole gate ([The gate](how-it-works.md#the-gate)).
+- A link on an older held-point line to a live, never-edited verdict or clearance is context, not a
+  stop, unless the comment it names holds "sent to sec" or "sent to the author" anywhere, in any case:
+  then `merge-train` stops. `review-pr` tells a reviewer, `verify-behavior` tells QA and
+  `security-triage` tells sec to link the marker itself on any line that mentions a held point.
+
+**The message log** ([#396](../../../issues/396))
+
+- A line separator (U+2028) or paragraph separator (U+2029) in a logged field is escaped, so a record
+  stays on one line ([The message log](messaging.md#the-message-log)).
+
+**Documentation**
+
+- [Design: Linux hosts](design-linux.md) and [Design: keeping a team within the host's memory](design-resources.md)
+  ([#371](../../../issues/371), [#374](../../../issues/374), [#414](../../../issues/414)).
+- The facts page and the 0.3.0 notes name v0.3.0 as the latest release ([#364](../../../issues/364)).
+
+**For contributors**
+
+- A Linux job runs the whole gate on Ubuntu 24.04 on every pull request ([#381](../../../issues/381),
+  [#380](../../../issues/380)), and `test/lint-portable.sh` joins the gate: no platform form outside
+  the platform layer ([The portability lint](testing.md#the-portability-lint)).
+- `E2E_AREAS` runs only the named areas of the end-to-end test and what they need
+  ([A run of some areas](testing.md#a-run-of-some-areas), [#429](../../../issues/429)).
+- A live environment of `test/live-env.sh` has a run lock of its own
+  ([Live tests](testing.md#live-tests), [#348](../../../issues/348)).
+- [On Linux](testing.md#on-linux) says what a local Linux run needs: a UTF-8 locale and a home folder
+  apart from the run's folders ([#487](../../../issues/487)).
+
+## Known limits
+
+The standing list is [Known limits](facts.md#known-limits). These are the ones this release adds:
+
+- **On Linux, nothing has run with a real Claude Code yet.** Messaging between seats, `say` against
+  Claude Code's input box and the seats' hooks are checked on macOS; on Linux the end-to-end test runs
+  them with a stand-in `claude` ([#382](../../../issues/382)).
+- **Ubuntu 24.04 is the only Linux tested.** WSL 2 and other distributions report `Linux`, so they are
+  not refused, and are untested.
+- **The memory limits are read and shown, not enforced** ([#422](../../../issues/422)).
+- **On macOS, a state folder whose path holds one of the characters of step 1 makes `status` show
+  every running seat as `REPLACED`,** and a second `up` asks to restart a seat; restarting it does
+  not clear that ([#497](../../../issues/497)).

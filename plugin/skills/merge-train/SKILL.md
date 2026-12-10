@@ -239,8 +239,8 @@ nothing outside its scratch clone. Use it to see what a real run would do.
            first line), or a comment that starts with `sec` as a whole word and has a clearance
            line (below);
          - its author's login is the login of the account the seats use, as for a verdict above;
-         - its text holds neither "one point sent to sec" nor "one change sent to the author"
-           anywhere, in any case.
+         - its text holds neither "sent to sec" nor "sent to the author" anywhere, in any case:
+           the words of every marker, and of a hold line someone mistyped inside a verdict.
 
          List it in your report as context, by id. It stops nothing and clears nothing: a verdict
          that cleared a hold, linked this way, is not a clearance, and the markers on the PR are
