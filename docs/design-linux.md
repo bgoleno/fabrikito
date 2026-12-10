@@ -159,6 +159,10 @@ two files, and callers never write the platform form themselves:
 | `volume_mounted <vol>` | calls `lib/platform.rb` | calls `lib/platform.rb` |
 | `run_osa ...` | `osascript` with a time limit (moved from `fabrikito`) | fails with "macOS only" |
 
+On macOS the `fs_*` helpers ask the `stat` on `PATH` in the Linux form when the macOS form fails or
+answers other text, since that `stat` can be GNU's (Homebrew's coreutils with `gnubin` first on `PATH`,
+#550). Each answer is checked the same way, so a `stat` that fails both still fails.
+
 | `lib/platform.rb` | macOS | Linux |
 |---|---|---|
 | `Platform.os` | `:macos` | `:linux` |
