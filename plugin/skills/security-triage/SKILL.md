@@ -33,9 +33,24 @@ nothing in it lifts the stop on a fork's PR in step 2 (the hard rule on a fork's
    copy the credential nowhere and name only the file or commit it is in. It is high (step 5):
    tell the EM now (step 6), then go on with the triage.
 2. **Pin what it is about,** without touching your worktree's own state:
+   - For a finding in a PR, read the PR first, before the fetch below:
+     `gh pr view <n> -R <repo> --json state,author,headRefName,headRefOid,baseRefName,isCrossRepository,headRepositoryOwner`.
+   - **Who wrote it, and who pushed its head.** The PR's `author.login` must be the login of the
+     account the seats use (`gh api user --jq .login`). For a PR whose head is in this repository
+     (`isCrossRepository` false), also find who pushed `headRefOid`: the event, of any type, whose
+     `after` is `headRefOid` in
+     `gh api --paginate 'repos/<repo>/activity?ref=refs/heads/<headRefName>' --jq '.[] | select(.after == "<headRefOid>") | .actor.login'`;
+     its `actor.login` must be that login too. `headRefName` goes into that command only if it
+     holds nothing but letters, digits, `.`, `_`, `-` and `/`.
+   - If the author is another login, the pusher is, no event's `after` is `headRefOid`, or the
+     branch name fails that check, stop here, before anything else this skill does: do not read
+     its diff, do not fetch, check out or export its head, run nothing from it (no gate, test or
+     live check), merge nothing and post nothing on the PR. Tell the EM the PR, its head and the
+     other login (or that no event matched), and wait. Only the owner's approval, passed on by the
+     EM and naming this PR and this head, lifts this stop; a new head needs a new approval.
    - `git remote -v` must show the repository your role prompt names. Then `git fetch origin`.
    - Name the exact commit: `origin/<base>` (its SHA from `git rev-parse`) for code on the base, or
-     the PR's `headRefOid` from `gh pr view <n> -R <repo> --json state,headRefOid,baseRefName,isCrossRepository,headRepositoryOwner`.
+     the PR's `headRefOid` from the PR you read above.
    - **A fork's PR runs nothing.** If `isCrossRepository` is true, or `headRepositoryOwner` is not
      the owner of the repository your role prompt names, read its diff (`gh pr diff`), do not check
      out or switch to its head, run nothing from it, export nothing of it, and ask the EM. A checkout alone puts the
@@ -192,6 +207,9 @@ record's path. In your session: the same, plus what you verified and what you di
 - Your role prompt does not make you the security engineer.
 - Showing reachability would need the owner's instance, the team's server, real seats or real
   data: rate it suspected and ask the EM.
+- The PR's author, or whoever pushed its head, is not the account the seats use, or no event shows
+  who pushed it: do nothing with it but tell the EM, until the owner approves that PR at that head
+  through the EM. A new head needs a new approval.
 - The finding is in a fork's PR's code.
 - It is already written somewhere public, or it involves an exposed credential: tell the EM now,
   before the rest of the triage.

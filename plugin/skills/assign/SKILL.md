@@ -46,8 +46,11 @@ rules. Where the two differ, the role prompt wins.
    branch and issue.
 4. **Check the boundaries** when the seat will change files (implementation, not a review or a
    verification). List the open PRs and what they touch:
-   `gh pr list -R <repo> --state open --json number,title,headRefName,files,isCrossRepository`. A
-   PR whose head is in another repository (`isCrossRepository` true) is marked `fork` in what you
+   `gh pr list -R <repo> --state open --json number,title,author,headRefName,files,isCrossRepository`.
+   A PR whose `author.login` is not the login of the account the seats use (`gh api user --jq .login`)
+   is marked `outside author` in what you list and in a brief that names it: no seat does anything
+   with it but tell the EM, and nobody is named as owing anything on it until the owner has decided.
+   Assign no work on it. A PR whose head is in another repository (`isCrossRepository` true) is marked `fork` in what you
    list and in a brief that names it: the seat reads its diff and runs nothing from it (the hard
    rule on a fork's pull request), and running it is the owner's decision, not yours. Apply your role
    prompt's rule on two seats editing the same files: sequence the work (say so under Boundaries),
