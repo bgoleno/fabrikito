@@ -149,6 +149,12 @@ n0=$(wc -l < $T/state/messages.log)
 out=$(PATH=$T/nostat2:$PATH TEAM_ROLE=em $S -c $T/tx.yaml say n1 "NOSTAT text" 2>&1); rc=$?; sleep 0.5
 [ $rc -ne 0 ] && [ "$(wc -l < $T/state/messages.log)" = "$n0" ] && ! grep -qF "NOSTAT text" $T/state/messages.log && echo "$out" | grep -qF "a symlink, a FIFO or a hard link" \
   && ok "say with a link count it cannot read for messages.log writes no line there and says why" || { bad "say with an unreadable link count (rc=$rc)"; echo "$out"; }
+# A GNU stat first on PATH on macOS (#550) reads the link counts as the system's stat does: say takes the
+# logs as they are, so its refusal for the box goes out and is logged, as with the system's stat.
+gnu_stat $T/gnustat2; r0=$(wc -l < $RL)
+out=$(PATH=$T/gnustat2:$PATH TEAM_ROLE=em $S -c $T/tx.yaml say n1 "GNUSTAT text" 2>&1); rc=$?; sleep 0.5
+[ $rc -ne 0 ] && echo "$out" | grep -qF "input box" && ! echo "$out" | grep -qF "a symlink, a FIFO or a hard link" && [ "$(wc -l < $RL)" = $((r0 + 1)) ] && [ "$(tail -1 $RL | cut -f2-4)" = "em	n1	box-text" ] \
+  && ok "say with a GNU stat first on PATH reads the logs' link counts: the refusal for the box goes out and is logged" || { bad "say with a GNU stat first on PATH (rc=$rc)"; echo "$out"; tail -2 $RL; }
 # With no shasum, the repeat refusal still works: the layer hashes with sha256sum on Linux (#377).
 if [ "$FAB_OS" = linux ]; then
   mkdir -p $T/noshasum; printf '#!/bin/sh
