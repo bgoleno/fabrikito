@@ -20,6 +20,16 @@ The pull request template says so, and
 [`fabrikito:ready-for-review`](../plugin/skills/ready-for-review/SKILL.md) has the author check what
 GitHub will close (`gh pr view <pr> --json closingIssuesReferences`) before asking for review.
 
+A general lesson a seat learns about a tool or platform, one that would still hold on a project it has
+never seen, can become a knowledge page: a short page of checked facts that fabrikito ships. The seat
+never writes the page. The shared prompt has it send the engineering manager the fact, how it was seen,
+the versions, and the issue or pull request where it was seen, and the EM files an issue for the page.
+A lesson that comes from a security finding goes to `sec` and the EM first. No issue is filed for it
+until `sec` rates it, and for a medium or higher, nothing is filed until the fix is merged and the owner
+allows disclosure. A page states a tool's behaviour or a safe practice, never fabrikito's own weakness,
+an exploit or its steps. [`fabrikito:retro`](../plugin/skills/retro/SKILL.md) names a knowledge page as
+one place a principle can go, under the same rule.
+
 ## Progress notes
 
 Each seat keeps a short progress note, `.state/<team>/notes/<role>.md`: a first line that says
