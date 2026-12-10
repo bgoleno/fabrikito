@@ -36,10 +36,13 @@ pf_out() { [[ $2 =~ ^($1)$ ]] || return 1; printf '%s\n' "$2"; }
 fs_stat() { # <BSD format> <GNU format> <pattern> <file>
   local v
   [ -n "${4:-}" ] || return 1
-  if [ "$FAB_OS" = macos ]; then v=$(stat -f "$1" -- "$4" 2>/dev/null) || return 1
-  else v=$(stat -c "$2" -- "$4" 2>/dev/null) || return 1; fi
+  if [ "$FAB_OS" = macos ]; then v=$("$FAB_STAT" -f "$1" -- "$4" 2>/dev/null) || return 1
+  else v=$("$FAB_STAT" -c "$2" -- "$4" 2>/dev/null) || return 1; fi
   pf_out "$3" "$v"
 }
+# The stat fs_stat runs: the one on PATH. fs_mode_sys sets it to the platform's own for one call. Set here,
+# so a value from the environment is never used.
+FAB_STAT=stat
 fs_links() { fs_stat %l %h '[0-9]+' "${1:-}"; }
 fs_size() { fs_stat %z %s '[0-9]+' "${1:-}"; }
 fs_mode() {
@@ -49,6 +52,17 @@ fs_mode() {
   printf '%s\n' "$v"
 }
 fs_dev_ino() { fs_stat '%d %i' '%d %i' '[0-9]+ [0-9]+' "${1:-}"; }
+# fs_mode_sys <file>: fs_mode, read with the platform's own stat: /usr/bin/stat on macOS, by its path, so a
+# GNU stat first on PATH (Homebrew's coreutils with gnubin) cannot fail it on a host that works (tl on
+# #513). For a check that a working host must pass, such as the tmux folder check before every tmux call
+# (lib/tmux_socket.sh). fs_mode keeps the stat on PATH, which e2e cases replace with a failing one to show
+# that a caller fails closed. On Linux the stat on PATH is GNU's, the platform's own, and is kept: not every
+# distribution has it at /usr/bin.
+fs_mode_sys() {
+  local FAB_STAT=stat
+  [ "$FAB_OS" != macos ] || FAB_STAT=/usr/bin/stat
+  fs_mode "${1:-}"
+}
 
 # epoch_time <seconds>: that moment in local time, as 2026-12-02T09:30:00. Only digits are taken: BSD
 # `date -r` given a path prints that file's time instead.

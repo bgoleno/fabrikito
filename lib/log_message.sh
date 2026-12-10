@@ -32,9 +32,21 @@ set -u
 log=${1:-} from=${2:-}
 [ -n "$log" ] && [ -n "$from" ] || exit 0
 shift 2
+# The tmux socket the uds: lookup names with -S (#319): the one a plain tmux call from this seat reaches,
+# by the launcher's own rule (lib/tmux_socket.sh). tmux follows its links itself. Its folder is made and
+# checked first as tmux does without -S (tmux_socket_dir_ready). When the rule cannot be loaded, or tmux
+# would refuse the folder, the lookup is skipped, and the address is written as given, its body withheld.
+sock=
+if . "${0%/*}/platform.sh" 2>/dev/null && . "${0%/*}/tmux_socket.sh" 2>/dev/null; then
+  sock=$(tmux_socket_path; printf .); sock=${sock%.}
+  sdir=$(tmux_socket_dir; printf .); sdir=${sdir%.}
+  [ -z "$sdir" ] || tmux_socket_dir_ready "$sdir" 2>/dev/null || sock=
+fi
 # The source is ASCII (escapes, not characters): outside a UTF-8 locale ruby reads -e as US-ASCII.
 ruby --disable-gems -rjson -e '
-  log, from, *pairs = ARGV
+  $tmux_sock, log, from, *pairs = ARGV
+  # Every link resolved, as the launcher names it (real_path in fabrikito): the same path for one socket.
+  $tmux_sock = (File.realpath($tmux_sock) rescue (File.join(File.realpath(File.dirname($tmux_sock)), File.basename($tmux_sock)) rescue $tmux_sock)) unless $tmux_sock.empty?
   triage = ["sec"]
   triage = pairs.shift.sub("--triage=", "").split(",") if pairs.first.to_s.start_with?("--triage=")
   roles = {}
@@ -89,7 +101,8 @@ ruby --disable-gems -rjson -e '
     deadline = now + 2
     tty = run_until(["ps", "-o", "tty=", "-p", pid], deadline).to_s.strip
     return nil if tty.empty? || tty.start_with?("?")
-    panes = run_until(["tmux", "list-panes", "-a", "-F", "\#{pane_tty} \#{session_name}"], deadline).to_s
+    return nil if $tmux_sock.empty?
+    panes = run_until(["tmux", "-S", $tmux_sock, "list-panes", "-a", "-F", "\#{pane_tty} \#{session_name}"], deadline).to_s
     panes.each_line do |l|
       t, s = l.chomp.split(" ", 2)
       return roles[s] if t && s && File.basename(t) == File.basename(tty) && roles.key?(s)
@@ -173,5 +186,5 @@ ruby --disable-gems -rjson -e '
   # recipient that is not on the roster is still logged in full, as before.
   msg = "[body not logged: unresolved address]" if rcpt == to && to.start_with?("uds:") && !watch && !held
   append(log, [stamp, field(from), field(rcpt), outcome, msg])
-' -- "$log" "$from" "$@" </dev/stdin >/dev/null 2>&1
+' -- "$sock" "$log" "$from" "$@" </dev/stdin >/dev/null 2>&1
 exit 0
