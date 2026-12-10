@@ -296,13 +296,16 @@ done
 # that decide who reviews. review-pr lets such a seat review only such a PR; assign names them; merge-train requires
 # them for such a PR and drops nobody it already requires.
 kn_rp=$(sk_flat $RP); kn_as=$(sk_flat $SRC/plugin/skills/assign/SKILL.md); kn_mt=$(sk_flat $MT)
-sk_has "$kn_rp" 'A seat your prompt names among the reviewers of the knowledge pages (`review.knowledge`) reviews too, but only a PR that changes a file under `plugin/skills/knowledge/`' \
-  && sk_has "$kn_rp" 'on any other PR it stops here' \
-  && ok "review-pr: a seat named in review.knowledge may review a PR that changes the knowledge pages, and no other (#507)" || bad "review-pr: step 0 does not admit the knowledge page reviewers for their PRs only (#507)"
+# Only a seat that is not already a reviewer is limited to those PRs: a tech lead or sec in the set reviews
+# every PR as before (tl on #555).
+sk_has "$kn_rp" 'A seat that sentence does not make a reviewer, but that your prompt names among the reviewers of the knowledge pages (`review.knowledge`), reviews too, only a PR that changes a file under `plugin/skills/knowledge/`' \
+  && sk_has "$kn_rp" 'on any other PR it stops here. A tech lead or security engineer in that set reviews every PR, as before.' \
+  && ok "review-pr: a seat named in review.knowledge that is not otherwise a reviewer may review a PR that changes the knowledge pages, and no other; a tech lead or security engineer in the set reviews every PR (#507)" || bad "review-pr: step 0 does not admit the knowledge page reviewers for their PRs only, keeping tl and sec for every PR (#507)"
 sk_has "$kn_as" 'when the work changes a file under `plugin/skills/knowledge/`, each role your prompt names as a reviewer of the knowledge pages (`review.knowledge`)' \
   && ok "assign: the Reviewers line adds the knowledge page reviewers when the work changes those pages (#507)" || bad "assign: the Reviewers line does not add the knowledge page reviewers (#507)"
 sk_has "$kn_mt" 'and, for a PR that changes a file under `plugin/skills/knowledge/`, each role your prompt names as a reviewer of the knowledge pages (`review.knowledge`)' \
   && sk_has "$kn_mt" '**Knowledge pages:**' && sk_has "$kn_mt" 'is required too, and its verdict counts' \
   && sk_has "$kn_mt" 'It adds to the set and removes nobody' && sk_has "$kn_mt" 'With no such line in your prompt, nothing is added' \
-  && ok "merge-train: a PR that changes the knowledge pages requires the knowledge page reviewers and counts their verdicts, removing nobody (#507)" || bad "merge-train: the knowledge page reviewers are not required for their PRs (#507)"
+  && sk_has "$kn_mt" 'If one of those roles wrote the PR itself, its own verdict cannot clear it: stop and ask the owner, as when the security role wrote it' \
+  && ok "merge-train: a PR that changes the knowledge pages requires the knowledge page reviewers and counts their verdicts, removing nobody, and stops for the owner when one of them wrote it (#507)" || bad "merge-train: the knowledge page reviewers are not required for their PRs (#507)"
 e2e_end=skills # the last line: test/e2e.sh checks that the file ran to here

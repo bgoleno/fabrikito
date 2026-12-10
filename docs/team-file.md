@@ -89,13 +89,17 @@ the reference for each key, and the file to copy.
 - `review` (optional): `review.knowledge` lists the role ids that review a pull request that changes a
   file under `plugin/skills/knowledge/`, for example `review: { knowledge: [tl, dw, sec] }`. fabrikito
   ships no fixed set. The list must name at least one role, each a role id of this team, none twice.
-  Every seat's prompt names the set, in those roles' rows of the roster, and `check` shows it on its
-  `reviews` line. It only adds reviewers: `fabrikito:review-pr` lets a named seat review such a pull
-  request (and no other),
-  `fabrikito:assign` adds the set to `Reviewers:` for work that changes those pages, and
-  `fabrikito:merge-train` requires each of them for such a pull request, keeping every reviewer it
-  already requires (a tech lead always, `sec` for a security-sensitive file). Without the key nothing
-  changes; with it, no prompt grows a line.
+  Every seat's prompt names the set, in those roles' rows of the roster (which a prompt holds through
+  `@@ROSTER@@`), and `check` shows it on its `reviews` line. It only adds reviewers:
+  - `fabrikito:review-pr` lets a named seat that is not otherwise a reviewer review such a pull
+    request, and no other; a tech lead or security engineer in the set reviews every pull request, as
+    before;
+  - `fabrikito:assign` adds the set to `Reviewers:` for work that changes those pages;
+  - `fabrikito:merge-train` requires each of them for such a pull request, keeping every reviewer it
+    already requires (a tech lead always, `sec` for a security-sensitive file). When one of them wrote
+    the pull request, it stops and asks the owner, as when `sec` wrote it.
+
+  Without the key nothing changes; with it, no prompt grows a line.
 - `skills` (per role): skills to name in that seat's prompt, each a name (`plugin:name` for a plugin's
   skill) with an optional note on when to use it. They are listed after the role's prompt with a note
   that a skill may not be installed; naming one installs nothing. The example team lists commonly

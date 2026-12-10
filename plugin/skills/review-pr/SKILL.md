@@ -24,10 +24,11 @@ differ, the role prompt wins, except that nothing in it lifts the stop on a fork
 ## Steps
 0. **Check that you review PRs.** Every seat loads this skill. If your role prompt does not make you
    a reviewer (a tech lead, or a security engineer asked for a security review), stop and say so.
-   A seat your prompt names among the reviewers of the knowledge pages (`review.knowledge`) reviews
-   too, but only a PR that changes a file under `plugin/skills/knowledge/`
-   (`gh pr diff <n> -R <repo> --name-only`), and its verdict counts as a reviewer's: on any other PR
-   it stops here.
+   A seat that sentence does not make a reviewer, but that your prompt names among the reviewers of
+   the knowledge pages (`review.knowledge`), reviews too, only a PR that changes a file under
+   `plugin/skills/knowledge/` (`gh pr diff <n> -R <repo> --name-only`), and its verdict counts as a
+   reviewer's: on any other PR it stops here. A tech lead or security engineer in that set reviews
+   every PR, as before.
 1. **Pin the head:** `gh pr view <n> -R <repo> --json <fields>`, with the fields `state`,
    `headRefOid`, `baseRefName`, `isCrossRepository`, `headRepositoryOwner` and
    `closingIssuesReferences`.

@@ -225,8 +225,10 @@ permissions:
 # review (optional): who reviews a pull request that changes a file under plugin/skills/knowledge/ (the
 # knowledge pages). review.knowledge lists role ids of this team: at least one, none twice. Every seat's
 # prompt names them and check shows them. They only add reviewers: fabrikito:review-pr lets a named seat
-# review such a PR (and no other), fabrikito:assign adds them to Reviewers:, and fabrikito:merge-train
-# requires them for such a PR while a tech lead stays required, and sec for a security-sensitive file.
+# that is not otherwise a reviewer review such a PR (and no other; tl and sec still review every PR),
+# fabrikito:assign adds them to Reviewers:, and fabrikito:merge-train requires them for such a PR while a
+# tech lead stays required, and sec for a security-sensitive file, and stops for the owner when one of
+# them wrote the PR.
 # fabrikito ships no fixed set. One choice, for a team that adds a writer seat with id dw:
 # review: { knowledge: [tl, dw, sec] }
 

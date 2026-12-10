@@ -137,7 +137,8 @@ nothing outside its scratch clone. Use it to see what a real run would do.
      reviewer of the knowledge pages (`review.knowledge`) is required too, and its verdict counts as
      a reviewer's, in the forms "What counts" gives. It adds to the set and removes nobody: a tech
      lead stays required, and so does `sec` for a security-sensitive file. With no such line in your
-     prompt, nothing is added.
+     prompt, nothing is added. If one of those roles wrote the PR itself, its own verdict cannot
+     clear it: stop and ask the owner, as when the security role wrote it (below).
    - Only the owner, in this session, can remove a required reviewer, whatever added it (a record,
      a verdict, a `Requires:` line).
    - **Security-sensitive changes** (the owner's rule), an extra stop only, never a reason to
