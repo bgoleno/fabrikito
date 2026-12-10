@@ -68,6 +68,8 @@ HERE=$(cd "$(dirname "$src")" && pwd)
 . "$HERE/lib/platform.sh" || exit 1
 # The host's requirements (#380): check's host block, and how to get a missing tool on this platform.
 . "$HERE/lib/host.sh" || exit 1
+# Which tmux socket a plain tmux call reaches (#319): tmux_socket_path, shared with lib/log_message.sh.
+. "$HERE/lib/tmux_socket.sh" || exit 1
 SELF="$HERE/fabrikito"
 RB="$HERE/lib/team_config.rb"
 
@@ -164,7 +166,7 @@ check_role() {
     *) die "unknown role '$1' (roles: $ROLES)" ;;
   esac
 }
-alive() { tmux has-session -t "=$(session "$1")" 2>/dev/null; }
+alive() { tmux_call has-session -t "=$(session "$1")" 2>/dev/null; }
 
 # Why the session of role $1 is not this team's to act on; nothing when it is, or when no such
 # session runs. Two team files with the same sessions.prefix give the same session names on one tmux
@@ -198,7 +200,7 @@ foreign_session() {
   # character in its path (a home folder with an accent) would then never equal this command's own:
   # every command would take the team's own seats for another team's, and the handover, which sets
   # the value that is already there, would change nothing. With -u the value comes back whole.
-  env=$(tmux -u show-environment -t "=$sess" 2>/dev/null) || return 0
+  env=$(tmux_call -u show-environment -t "=$sess" 2>/dev/null) || return 0
   while IFS= read -r line; do
     case $line in
       TEAM_STATE_REAL=*) st=${line#*=} ;;
@@ -249,8 +251,8 @@ foreign_session() {
 # makes no call but has-session (cmd_status).
 leftover_sessions() {
   local names own="" r sess
-  tmux has-session 2>/dev/null || return 0
-  names=$(tmux -u list-sessions -F '#{session_name}' 2>/dev/null) || return 0
+  tmux_call has-session 2>/dev/null || return 0
+  names=$(tmux_call -u list-sessions -F '#{session_name}' 2>/dev/null) || return 0
   [ -n "$names" ] || return 0
   for r in $ROLES; do own="$own$(session "$r")"$'\n'; done
   while IFS= read -r sess; do
@@ -270,7 +272,7 @@ leftover_values() {
   # -u: see foreign_session (a value with a non-ASCII character comes back whole). =<name>: with the colon,
   # as for the kill in cmd_down: tmux reads a dot in a target as a pane separator, so a session named
   # a.b is missed as =a.b (#461 has the other targets).
-  env=$(tmux -u show-environment -t "=$1:" 2>/dev/null) || return 1
+  env=$(tmux_call -u show-environment -t "=$1:" 2>/dev/null) || return 1
   while IFS= read -r line; do
     case $line in
       TEAM_STATE_REAL=*) st=${line#*=} ;;
@@ -292,41 +294,21 @@ leftover_values() {
   [ -n "$mine" ] && [ "$st" = "$mine" ]
 }
 
-# The socket a plain `tmux` command run from here reaches, worked out the way tmux 3.7 picks it: the
-# one named in $TMUX when that is set and its socket part is not empty (tmux, and test/guard/tmux,
-# ignore a value that starts with a comma, #469), else tmux-<uid>/default under TMUX_TMPDIR. tmux falls back to
-# /tmp, silently, when TMUX_TMPDIR is empty or names a folder that does not exist (seen 2026-10-30),
-# so those count as /tmp. A value with a colon is taken as /tmp too, since it cannot be told apart.
-# tmux connects through links, so the whole path is resolved (real_path): a private-looking
+# The socket a plain `tmux` command run from here reaches: the path tmux_socket_path names
+# (lib/tmux_socket.sh), with every link in it resolved. tmux connects through links, so a private-looking
 # TMUX_TMPDIR whose tmux-<uid> folder or socket links to the default one is the default one.
-tmux_socket() {
-  local s
-  s=$(tmux_socket_path; printf .); s=${s%.}
-  real_path "$s"
-}
-# The socket path tmux_socket resolves, as written (the . keeps a trailing newline the $( ) would drop).
-tmux_socket_path() {
-  local d
-  if [ -n "${TMUX:-}" ] && [ "${TMUX#,}" = "$TMUX" ]; then
-    printf '%s' "${TMUX%%,*}"
-  else
-    d=${TMUX_TMPDIR:-}
-    case $d in "" | *:*) d=/tmp ;; esac
-    [ -d "$d" ] || d=/tmp
-    printf '%s' "$d/tmux-$(id -u)/default"
-  fi
-}
+# It prints TMUX_SOCK_REAL, worked out once below, and fails, printing nothing, when that could not be.
+tmux_socket() { [ -n "$TMUX_SOCK_REAL" ] && printf '%s\n' "$TMUX_SOCK_REAL"; }
 default_tmux_socket() { real_path "/tmp/tmux-$(id -u)/default"; }
 
 # Whether the tmux socket is the default server's: 0 yes, 1 no, 2 a path could not be resolved
 # (real_path failed or printed nothing), which the callers take as "it may be", never as "no" (#463).
 # Sets DEFAULT_SOCK to the default socket's real path, and UNRESOLVED to the path that failed.
+# It compares TMUX_SOCK_REAL, the socket every tmux_call of this command names (#319).
 on_default_tmux() {
-  local raw s
-  raw=$(tmux_socket_path; printf .); raw=${raw%.}
-  s=$(real_path "$raw") && [ -n "$s" ] || { UNRESOLVED=$raw; return 2; }
+  [ -n "$TMUX_SOCK_REAL" ] || { UNRESOLVED=$TMUX_SOCK_RAW; return 2; }
   DEFAULT_SOCK=$(default_tmux_socket) && [ -n "$DEFAULT_SOCK" ] || { UNRESOLVED=/tmp/tmux-$(id -u)/default; return 2; }
-  [ "$s" = "$DEFAULT_SOCK" ]
+  [ "$TMUX_SOCK_REAL" = "$DEFAULT_SOCK" ]
 }
 
 # Path $1 with every link in it resolved, as far as it exists (the socket or its folder may not exist
@@ -354,6 +336,26 @@ real_path() {
       if x != ".." then parts << x elsif parts.empty? then base = File.dirname(base) else parts.pop end
     end
     puts File.join(base, *parts)' -- "$1"
+}
+
+# The socket of every tmux call this command makes (#319), worked out once, here, before any of them
+# and before refuse_default_tmux compares it: the path tmux_socket_path names (the one a plain tmux call
+# reaches today), every link in it resolved, as tmux itself resolves TMUX_TMPDIR. tmux_call passes it
+# with -S, so no call depends on TMUX or TMUX_TMPDIR at the moment it runs, and tmux's silent fallback to
+# /tmp has nothing left to act on. When the path cannot be resolved it is used as written, which tmux
+# follows itself; refuse_default_tmux refuses a throwaway team then (#463). #305 makes it a server per team.
+TMUX_SOCK_RAW=$(tmux_socket_path; printf .); TMUX_SOCK_RAW=${TMUX_SOCK_RAW%.}
+TMUX_SOCK_REAL=$(real_path "$TMUX_SOCK_RAW") || TMUX_SOCK_REAL=""
+TMUX_SOCK=${TMUX_SOCK_REAL:-$TMUX_SOCK_RAW}
+TMUX_SOCK_DIR=$(tmux_socket_dir; printf .); TMUX_SOCK_DIR=${TMUX_SOCK_DIR%.}
+# Every tmux call of the launcher goes through here, with that socket (a case in test/e2e/live.sh holds
+# it so). tmux -V alone, in lib/host.sh, does not: it reaches no server. The launcher never stops a
+# server itself: down ends sessions by name, and the same case keeps tmux's command for it out of here.
+# When the socket is the one tmux would pick in its own folder (TMUX names none), that folder is first
+# made and checked as tmux does it for a call without -S (tmux_socket_dir_ready), on every call, as tmux.
+tmux_call() {
+  [ -z "$TMUX_SOCK_DIR" ] || tmux_socket_dir_ready "$TMUX_SOCK_DIR" || return 1
+  command tmux -S "$TMUX_SOCK" "$@"
 }
 
 # A team file outside teams/ next to this script is taken for a throwaway one (a test), which must
@@ -990,11 +992,11 @@ cmd_up() {
     # inherit this team's state folder and write into it. TEAM_STATE_REAL and TEAM_GITHUB are
     # always set, and are no setting: nothing reads them from its own environment, only
     # foreign_session from the session's, to tell this team's session from another team's.
-    tmux new-session -d -s "$sess" -c "$dir" -x 220 -y 50 \
+    tmux_call new-session -d -s "$sess" -c "$dir" -x 220 -y 50 \
       -e "TEAM_ROLE=$r" -e "TEAM_CONFIG=$CONFIG" -e "TEAM_SCRIPT=$SELF" ${TEAM_STATE_DIR+-e "TEAM_STATE_DIR=$STATE"} \
       -e "TEAM_STATE_REAL=$sreal" -e "TEAM_GITHUB=$GITHUB"
     apply_title "$r"
-    tmux send-keys -t "=$sess:" "$launch" Enter
+    tmux_call send-keys -t "=$sess:" "$launch" Enter
     echo "start  $r: $(title "$r") -> tmux session $sess ($dir)"
     started=$((started + 1))
     sleep 1
@@ -1028,8 +1030,8 @@ apply_title() {
   local r=$1 sess str
   sess=$(session "$r")
   str="$r | $(title "$r") | $sess"
-  tmux set-option -t "=$sess:" set-titles on
-  tmux set-option -t "=$sess:" set-titles-string "${str//#/##}"
+  tmux_call set-option -t "=$sess:" set-titles on
+  tmux_call set-option -t "=$sess:" set-titles-string "${str//#/##}"
 }
 
 cmd_titles() {
@@ -1349,7 +1351,7 @@ ensure_claude_copy() {
 # Linux, comparing device and inode, since both keep naming the old path after a replacement).
 seat_exe() {
   local tty pid exe
-  tty=$(tmux display-message -p -t "=$(session "$1"):" '#{pane_tty}' 2>/dev/null) || { echo "?"; return; }
+  tty=$(tmux_call display-message -p -t "=$(session "$1"):" '#{pane_tty}' 2>/dev/null) || { echo "?"; return; }
   pid=$(ps -t "${tty#/dev/}" -o pid=,comm= | awk '$2 ~ /(^|\/)claude(\.exe)?$/ { print $1; exit }')
   [ -n "$pid" ] || { echo "-"; return; }
   exe=$(exe_of_pid "$pid") && [ -n "$exe" ] || { echo "?"; return; }
@@ -1360,7 +1362,7 @@ seat_exe() {
 # no use for this: the launcher is a bash script, so tmux reports "bash" while claude runs.
 has_claude() {
   local tty
-  tty=$(tmux display-message -p -t "=$(session "$1"):" '#{pane_tty}')
+  tty=$(tmux_call display-message -p -t "=$(session "$1"):" '#{pane_tty}')
   ps -t "${tty#/dev/}" -o comm= | grep -qE '(^|/)claude(\.exe)?$'
 }
 
@@ -1385,9 +1387,9 @@ has_claude() {
 box_state() {
   local sess screen
   sess="=$(session "$1"):"
-  screen=$(tmux display-message -p -t "$sess" '#{pane_in_mode}' 2>/dev/null) || { printf 'unreadable\t0\t0\t\n'; return; }
+  screen=$(tmux_call display-message -p -t "$sess" '#{pane_in_mode}' 2>/dev/null) || { printf 'unreadable\t0\t0\t\n'; return; }
   [ "$screen" = 0 ] || { printf 'copy-mode\t0\t0\t\n'; return; }
-  screen=$(tmux capture-pane -e -p -t "$sess" 2>/dev/null) || { printf 'unreadable\t0\t0\t\n'; return; }
+  screen=$(tmux_call capture-pane -e -p -t "$sess" 2>/dev/null) || { printf 'unreadable\t0\t0\t\n'; return; }
   printf '%s\n' "$screen" | LC_ALL=C awk -v name="$(session "$1")" '
     function plain(s) { gsub(/\033\[[0-9;]*m/, "", s); sub(/[ \t]+$/, "", s); return s }
     function rule(s) { return s ~ /^(─)+$/ && length(s) >= 60 }   # 20 or more, 3 bytes each
@@ -1483,7 +1485,7 @@ box_refusal() {
 # instead, so only messages below both edges scroll.
 box_full_rows() {
   local h
-  h=$(tmux display-message -p -t "=$(session "$1"):" '#{pane_height}' 2>/dev/null) || return 1
+  h=$(tmux_call display-message -p -t "=$(session "$1"):" '#{pane_height}' 2>/dev/null) || return 1
   h=$(( (h - 10) / 2 )); [ "$h" -lt 3 ] && h=3; echo "$h"
 }
 
@@ -1575,14 +1577,14 @@ grow_window() {
   # The window by its id, not =<session>:, which is whichever window is current when it is put
   # back (tl on #132).
   IFS=' x' read -r win w h <<EOF
-$(tmux display-message -p -t "=$(session "$1"):" '#{window_id} #{window_width}x#{window_height}' 2>/dev/null)
+$(tmux_call display-message -p -t "=$(session "$1"):" '#{window_id} #{window_width}x#{window_height}' 2>/dev/null)
 EOF
   case "$w$h" in '' | *[!0-9]*) return 1 ;; esac
   case $win in @*) ;; *) return 1 ;; esac
   [ "$w" -lt "$SAY_MIN_COLS" ] || [ "$h" -lt "$SAY_MIN_ROWS" ] || return 1
   # The window's own window-size (empty: unset, so the global one applies). resize-window sets it
   # to manual, so it is put back as found, not unset.
-  opt=$(tmux show-options -w -v -t "$win" window-size 2>/dev/null) || opt=""
+  opt=$(tmux_call show-options -w -v -t "$win" window-size 2>/dev/null) || opt=""
   GROWN_WIN=$win GROWN_W=$w GROWN_H=$h GROWN_OPT=$opt
   trap 'shrink_window' EXIT
   trap 'shrink_window; exit 129' HUP
@@ -1590,7 +1592,7 @@ EOF
   trap 'shrink_window; exit 143' TERM
   [ "$w" -ge "$SAY_COLS" ] || w=$SAY_COLS
   [ "$h" -ge "$SAY_ROWS" ] || h=$SAY_ROWS
-  tmux resize-window -t "$win" -x "$w" -y "$h" 2>/dev/null || return 1
+  tmux_call resize-window -t "$win" -x "$w" -y "$h" 2>/dev/null || return 1
   # Claude Code redraws on SIGWINCH. Until it has, the screen is the old frame, drawn small, which
   # can read as an empty box (tl on #132), so the wait ends only when the box's bottom rule, the
   # last plain rule on the screen, is as wide as the grown window (Claude Code draws it across the
@@ -1598,7 +1600,7 @@ EOF
   # lines back into view above the current frame. The check run again decides either way.
   for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
     sleep 0.2 9>&-
-    tmux capture-pane -p -t "$win" 2>/dev/null | LC_ALL=C awk -v w="$w" '
+    tmux_call capture-pane -p -t "$win" 2>/dev/null | LC_ALL=C awk -v w="$w" '
       { sub(/[ \t]+$/, "") } /^(\342\224\200)+$/ { last = length($0) } END { exit last != 3 * w }' && break
   done
   return 0
@@ -1610,11 +1612,11 @@ EOF
 # trap actions too (tl on #132).
 shrink_window() {
   [ -n "$GROWN_WIN" ] || return 0
-  tmux resize-window -t "$GROWN_WIN" -x "$GROWN_W" -y "$GROWN_H" 2>/dev/null || true
+  tmux_call resize-window -t "$GROWN_WIN" -x "$GROWN_W" -y "$GROWN_H" 2>/dev/null || true
   if [ -n "$GROWN_OPT" ]; then
-    tmux set-option -w -t "$GROWN_WIN" window-size "$GROWN_OPT" 2>/dev/null || true
+    tmux_call set-option -w -t "$GROWN_WIN" window-size "$GROWN_OPT" 2>/dev/null || true
   else
-    tmux set-option -w -u -t "$GROWN_WIN" window-size 2>/dev/null || true
+    tmux_call set-option -w -u -t "$GROWN_WIN" window-size 2>/dev/null || true
   fi
   GROWN_WIN=""
   trap - EXIT HUP INT TERM
@@ -1837,8 +1839,8 @@ deliver_one() {
   # digits, and "1" is often Yes), while a paste cannot (tl on #150). An empty body has no second
   # paste: tmux makes no buffer of nothing, and the label is then the whole message.
   buf="team-$$-$to"
-  if ! { printf '%s' "$label" | tmux load-buffer -b "$buf" - && tmux paste-buffer -p -d -b "$buf" -t "=$sess:"; }; then
-    tmux delete-buffer -b "$buf" 2>/dev/null || true
+  if ! { printf '%s' "$label" | tmux_call load-buffer -b "$buf" - && tmux_call paste-buffer -p -d -b "$buf" -t "=$sess:"; }; then
+    tmux_call delete-buffer -b "$buf" 2>/dev/null || true
     echo "not delivered: could not paste into the input box of $to (tmux failed)" >&2
     return 1
   fi
@@ -1854,8 +1856,8 @@ deliver_one() {
     echo "not delivered: the input box of $to does not show just the message's label after its paste${why:+ ($why)}, so the message was not pasted; text left in input box, if any: it goes out with the next Enter" >&2
     return 1
   fi
-  if [ -n "$body" ] && ! { printf '%s' "$body" | tmux load-buffer -b "$buf" - && tmux paste-buffer -p -d -b "$buf" -t "=$sess:"; }; then
-    tmux delete-buffer -b "$buf" 2>/dev/null || true
+  if [ -n "$body" ] && ! { printf '%s' "$body" | tmux_call load-buffer -b "$buf" - && tmux_call paste-buffer -p -d -b "$buf" -t "=$sess:"; }; then
+    tmux_call delete-buffer -b "$buf" 2>/dev/null || true
     echo "not delivered: the message's label was pasted into $to but the message was not (tmux failed); text left in input box: it goes out with the next Enter" >&2
     return 1
   fi
@@ -1874,7 +1876,7 @@ deliver_one() {
     echo "not delivered: the input box of $to does not show the message after the paste${why:+ ($why)}; text left in input box: it goes out with the next Enter" >&2
     return 1
   fi
-  tmux send-keys -t "=$sess:" Enter
+  tmux_call send-keys -t "=$sess:" Enter
   say_box_free "$to"
 }
 
@@ -1984,7 +1986,7 @@ caller_seat() {
   [ -n "$ttys$srvs" ] || return 0
   # Each line is "<server pid> <pane tty> <session name>". #{pid} is the pid of the server this
   # list comes from, the one say addresses, so no other tmux command is needed to learn it.
-  panes=$(tmux list-panes -a -F '#{pid} #{pane_tty} #{session_name}' 2>/dev/null) ||
+  panes=$(tmux_call list-panes -a -F '#{pid} #{pane_tty} #{session_name}' 2>/dev/null) ||
     { echo "tmux could not list its panes, so say cannot tell whether this runs inside a seat; $adv"; return 1; }
   srv=${panes%%$'\n'*}; srv=${srv%% *}
   if [ -n "$srvs" ]; then
@@ -2015,7 +2017,7 @@ caller_seat() {
     line=${line#* }; tty=${line%% *}; name=${line#* }
     [ -n "$tty" ] || continue
     case $ttys in *" ${tty#/dev/} "*) ;; *) continue ;; esac
-    r=$(tmux show-environment -t "=$name" 2>/dev/null) ||
+    r=$(tmux_call show-environment -t "=$name" 2>/dev/null) ||
       { echo "tmux could not read the environment of session '$(log_field "$name")', so say cannot tell whether this runs inside a seat; $adv"; return 1; }
     case $'\n'$r in *$'\nTEAM_ROLE='*)
       echo "this runs inside session '$(log_field "$name")', a seat of another team (its session sets TEAM_ROLE); $adv"; return 1 ;;
@@ -2241,7 +2243,7 @@ EOF
         if [ "$st2" != "$st" ]; then
           why="the input box of $to changed between the check and the Enter, so no key was sent; run flush again"
         else
-          tmux send-keys -t "=$sess:" Enter
+          tmux_call send-keys -t "=$sess:" Enter
           say_box_free "$to"
           status=FLUSHED
           if [ "$v" = "$rt" ] || { [ "${v#"$lab"}" != "$v" ] && [[ ${v#"$lab"} =~ $ph ]]; }; then
@@ -2269,7 +2271,7 @@ cmd_attach() {
   check_role "$r"
   alive "$r" || die "$r is down"
   why=$(foreign_session "$r"); [ -z "$why" ] || die "refusing to attach to a seat: $why"
-  if [ -n "${TMUX:-}" ]; then tmux switch-client -t "=$(session "$r")"; else tmux attach -t "=$(session "$r")"; fi
+  if [ -n "${TMUX:-}" ]; then tmux_call switch-client -t "=$(session "$r")"; else tmux_call attach -t "=$(session "$r")"; fi
 }
 
 # up starts no seat in an existing worktree where a process is already at work (the test migrate has
@@ -2398,7 +2400,7 @@ cmd_migrate() {
       # Only the tmux server this command reaches is asked: with none, such a process is named in a note.
       srv=""; held=""; maybe=""
       for u in $(printf '%s\n' "$list" | cwd_unread); do
-        if [ -z "$srv" ]; then srv=$(tmux list-sessions -F '#{pid}' 2>/dev/null) || srv=""; srv=${srv%%$'\n'*}; [ -n "$srv" ] || srv=none; fi
+        if [ -z "$srv" ]; then srv=$(tmux_call list-sessions -F '#{pid}' 2>/dev/null) || srv=""; srv=${srv%%$'\n'*}; [ -n "$srv" ] || srv=none; fi
         # pid_under: 2 (the chain could not be read) counts as under the server, worded "may".
         pu=0; [ "$srv" = none ] || pid_under "$u" "$srv" || pu=$?
         if [ "$srv" = none ]; then echo "note   $r: the working folder of process $u ($(log_field "$(pid_name "$u" || echo '?')")), one of this user's, could not be read; migrate reaches no tmux server of this team's to ask whether it started it, so does not count it"
@@ -2451,7 +2453,7 @@ cmd_down() {
   for r in $roles; do
     alive "$r" || continue
     if [ $yes -eq 1 ]; then
-      tmux kill-session -t "=$(session "$r")"
+      tmux_call kill-session -t "=$(session "$r")"
       echo "killed $r ($(session "$r"))"
     else
       echo "would kill $r ($(session "$r")); rerun with --yes"
@@ -2463,7 +2465,7 @@ cmd_down() {
     [ -n "$lo_s" ] || continue
     if [ $yes -eq 1 ]; then
       if leftover_values "$lo_s" && [ "$LO_ROLE" = "$lo_r" ]; then
-        tmux kill-session -t "=$lo_s:"
+        tmux_call kill-session -t "=$lo_s:"
         echo "killed $(log_field "$lo_s") (role $(log_field "$lo_r"), a seat this team file no longer names)"
       else
         echo "left $(log_field "$lo_s") alone: its values changed after down read them, so it is no longer known to be this team's"
