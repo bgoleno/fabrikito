@@ -108,7 +108,7 @@ fo=$(TEAM_ROLE=em $S -c $T/tx.yaml flush fsh 2>&1); frc=$?
 tmux kill-session -t '=tx-fsh' 2>/dev/null
 # The box changes between flush's check and its Enter: a tmux stand-in changes the box on the second read.
 frag f5 "[from qa]" "[from qa] " "qa verdict PR"
-mkdir -p $T/fshim && printf '#!/bin/sh\nn=$(cat %s/fshim.n 2>/dev/null || echo 0)\nif [ "$1" = capture-pane ]; then n=$((n+1)); echo $n > %s/fshim.n; [ $n = 2 ] && %s send-keys -t "=tx-f5:" -l " typed in between"; fi\nexec %s "$@"\n' $T $T "$(command -v tmux)" "$(command -v tmux)" > $T/fshim/tmux && chmod +x $T/fshim/tmux
+mkdir -p $T/fshim && printf '#!/bin/sh\nv=$1; [ "$v" = -S ] && v=$3\nn=$(cat %s/fshim.n 2>/dev/null || echo 0)\nif [ "$v" = capture-pane ]; then n=$((n+1)); echo $n > %s/fshim.n; [ $n = 2 ] && %s send-keys -t "=tx-f5:" -l " typed in between"; fi\nexec %s "$@"\n' $T $T "$(command -v tmux)" "$(command -v tmux)" > $T/fshim/tmux && chmod +x $T/fshim/tmux
 rm -f "$T/fshim.n"; touch $T/keys-f5.log; kk=$(wc -c < $T/keys-f5.log)
 fo=$(PATH=$T/fshim:$PATH TEAM_ROLE=em $S -c $T/tx.yaml flush f5 2>&1); frc=$?; sleep 0.5
 [ $frc -ne 0 ] && echo "$fo" | grep -qF "changed between" && ! tail -c +$((kk + 1)) $T/keys-f5.log | LC_ALL=C grep -q $'\r' \

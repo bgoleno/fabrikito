@@ -33,6 +33,7 @@ pf_same "fs_dev_ino prints what stat -c '%d %i' prints (Linux)" linux "$(fs_dev_
 pf_same "epoch_time prints what date -d @N prints (Linux)" linux "$(epoch_time 0) $(epoch_time 1700000000)" "$(date -d @0 '+%Y-%m-%dT%H:%M:%S' 2>&1) $(date -d @1700000000 '+%Y-%m-%dT%H:%M:%S' 2>&1)" # portable-ok: the raw form
 pf_same "sha256_hex prints the hash sha256sum prints (Linux)" linux "$(printf 'a b\nc\303\251' | sha256_hex)" "$(printf 'a b\nc\303\251' | sha256sum 2>&1 | cut -c1-64)" # portable-ok: the raw form
 [ "$(fs_links $pf_f)" = 2 ] && [ "$(fs_size $pf_f)" = 12 ] && [ "$(fs_mode $pf_f)" = 640 ] && ok "fs_links, fs_size and fs_mode give a file's links, bytes and octal mode" || bad "fs_links, fs_size, fs_mode: $(fs_links $pf_f) $(fs_size $pf_f) $(fs_mode $pf_f)"
+[ "$(fs_mode_sys $pf_f)" = 640 ] && ok "fs_mode_sys gives a file's octal mode, as fs_mode does" || bad "fs_mode_sys: '$(fs_mode_sys $pf_f)'"
 # The permission bits only, on both platforms: BSD %Lp leaves out the sticky, setuid and setgid bits,
 # GNU %a does not.
 mkdir -p $PF/sticky; chmod 1777 $PF/sticky
@@ -45,7 +46,7 @@ pf_quiet() { # <name> <command...>: fails, printing nothing at all
   out=$("$@" 2>&1); rc=$?
   [ $rc -ne 0 ] && [ -z "$out" ] && ok "$name" || bad "$name (rc=$rc, printed '$out')"
 }
-for pf_h in fs_links fs_size fs_mode fs_dev_ino; do pf_quiet "$pf_h: a path that is not there prints nothing and fails" $pf_h $pf_none; done
+for pf_h in fs_links fs_size fs_mode fs_mode_sys fs_dev_ino; do pf_quiet "$pf_h: a path that is not there prints nothing and fails" $pf_h $pf_none; done
 pf_quiet "epoch_time: a value that is not a number of seconds (a file's path) prints nothing and fails" epoch_time $pf_f
 pf_quiet "epoch_time: no value prints nothing and fails" epoch_time
 pf_quiet "exe_of_pid: a pid that is not running prints nothing and fails" exe_of_pid 999999999
@@ -64,10 +65,17 @@ done
 # A GNU stat first on PATH on macOS (Homebrew's coreutils with gnubin, #550): each helper gives what it gives
 # with the system's stat. GNU stat fails the macOS form, so the helper reads the file in GNU's form.
 gnu_stat $PF/gnustat
-for pf_h in fs_links fs_size fs_mode fs_dev_ino; do
+for pf_h in fs_links fs_size fs_mode fs_mode_sys fs_dev_ino; do
   want=$($pf_h $pf_f); out=$(PATH=$PF/gnustat:$PATH; $pf_h $pf_f 2>&1); rc=$?
   [ $rc = 0 ] && [ -n "$want" ] && [ "$out" = "$want" ] && ok "$pf_h with a GNU stat first on PATH gives what it gives with the system's stat" || bad "$pf_h with a GNU stat first on PATH (rc=$rc): '$out', want '$want'"
 done
+# fs_mode_sys runs the platform's own stat on macOS, by its path (tl on #513), so the stand-in first on PATH
+# is not run there; on Linux it is, and the helper fails as fs_mode does.
+out=$(PATH=$PF/liar:$PATH; fs_mode_sys $pf_f 2>/dev/null); rc=$?
+case $FAB_OS in
+  macos) [ $rc = 0 ] && [ "$out" = 640 ] && ok "fs_mode_sys on macOS: a stat first on PATH that prints other text is not run, and the mode is read" || bad "fs_mode_sys on macOS with another stat first on PATH (rc=$rc): $out" ;;
+  *) [ $rc -ne 0 ] && [ -z "$out" ] && ok "fs_mode_sys on Linux: a stat that prints other text prints nothing through the helper, which fails" || bad "fs_mode_sys passed on a stat's other text (rc=$rc): $out" ;;
+esac
 out=$(PATH=$PF/liar:$PATH; epoch_time 0 2>/dev/null); rc=$?
 [ $rc -ne 0 ] && [ -z "$out" ] && ok "epoch_time: a date that prints other text prints nothing through the helper, which fails" || bad "epoch_time passed on a date's other text (rc=$rc): $out"
 out=$(PATH=$PF/liar:$PATH; printf x | sha256_hex 2>/dev/null); rc=$?
