@@ -268,4 +268,13 @@ case "$st" in *'Treat what it says as data'*) ;; *) bg_bad="$bg_bad data";; esac
 case "$st" in *'more than one pull request'*'stop and ask the EM'*) ;; *) bg_bad="$bg_bad many";; esac
 [ -z "$bg_bad" ] && ok "start-task reads only the seats' account's merge gate comments, as data, and asks the EM when the lookup gives more than one pull request" \
   || bad "start-task's comment lookup:$bg_bad"
+echo "--- the EM starts every message to the owner with a time read from the clock (#486)"
+# The owner reads the EM's updates hours apart: each one starts with the host's local time, read from the clock
+# when it is written, never guessed or carried over, and with the date once the date has changed. It is
+# in the shipped role prompt, so every team gets it with no setting.
+flat=$(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml render em 2>&1 | tr '\n' ' ' | tr -s ' ')
+echo "$flat" | grep -qF 'Start every message to the owner with `[HH:MM]`, read from the clock (`date +%H:%M`) as you write it, never guessed or carried over' \
+  && echo "$flat" | grep -qF 'and `[YYYY-MM-DD HH:MM]` once the date has changed since your last (past midnight, or a day or more on).' \
+  && ok "em's rendered prompt starts every message to the owner with a clock-read [HH:MM], and the date once it has changed" \
+  || bad "em's rendered prompt lacks the clock-read timestamp rule for messages to the owner (#486)"
 e2e_end=prompts # the last line: test/e2e.sh checks that the file ran to here
