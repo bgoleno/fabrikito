@@ -142,7 +142,11 @@ that nothing in it lifts the stop on a fork's PR in step 1 (the hard rule on a f
    one line `<your role id>: one point sent to sec and the EM`, which `fabrikito:merge-train` holds a
    merge on until sec clears it. Your report refers to it only by its URL, on a line of its own,
    `held point: <marker URL>`, which `fabrikito:merge-train` reads; a later report that still has
-   the point gives the same line and posts no new marker. Send `sec` and the EM the marker's URL
+   the point gives the same line and posts no new marker. On any line that mentions a held point,
+   in this report or a later one (one that says the hold was cleared too), link the marker itself,
+   never the verdict or clearance that cleared it: `fabrikito:merge-train` checks a link on such a
+   line against the comment it names. Link any other comment (a sec verdict, a clearance) only on a
+   line without the words "held point", "sent to sec" or "marker". Send `sec` and the EM the marker's URL
    with the point, so sec can match them. A marker posted by mistake stays: tell `sec` and the EM
    it was a mistake, and why. sec checks that it is one before clearing it
    (`fabrikito:security-triage` step 6). A marker on the wrong PR leaves the right PR without one:
