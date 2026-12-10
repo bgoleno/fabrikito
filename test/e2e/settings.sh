@@ -169,6 +169,40 @@ chmod 600 $K/k4/.git
 [ "$(TEAM_STATE_DIR=$K/state ruby $SRC/lib/team_config.rb $K/team.yaml settings k5 | mnames)" = "$(srt $(enc $T/repo) $(enc $RT/repo) $(enc $M/clone) $(enc $RM/clone))" ] \
   && ok "auto-memory folder: a gitdir line starting with ~ names a folder ~ next to the .git file, as git reads it, not the home folder" \
   || { bad "auto-memory folder: gitdir with a leading ~"; TEAM_STATE_DIR=$K/state ruby $SRC/lib/team_config.rb $K/team.yaml settings k5 | mnames; }
+# A project seat whose checkout resolves through a link to a folder whose name is not valid UTF-8 (#449): its .git
+# file is valid, and so is the commondir it leads to, which names a link to that folder. No memory folder can be
+# named after that real path: what Claude Code would make of the bytes is not known, and they cannot go into the
+# settings JSON. So settings and check exit 0 with the coverage warning, never a stack trace, and the deny names the
+# repository's folder only, with no name guessed for the checkout. A seat folder whose own real path is not valid
+# UTF-8 is #472. Linux file systems take such a name; APFS refuses it.
+U=$T/u449; UX=$'\xff'
+if mkdir -p "$U/y$UX/.git" 2>/dev/null; then
+  mkdir -p $U/state $U/u2 $U/u2.git && ln -s "$U/y$UX" $U/l2 \
+    && printf 'gitdir: %s\n' "$U/u2.git" > $U/u2/.git && printf '%s\n' "$U/l2/.git" > $U/u2.git/commondir || bad "u449: fixtures"
+  cat > $U/team.yaml <<Y
+team: tm
+repo: { path: $T/repo, github: local/origin.git, base: origin/main }
+project: { name: TestBoard, url: "https://github.com/users/x/projects/9" }
+storage: { volume: $VOL, root: $ROOT }
+sessions: { prefix: tm }
+prompts: { common: $SRC/roles/common.md }
+roles:
+  u2: { title: U2, workdir: { type: project, path: $U/u2 }, prompt_text: "p" }
+Y
+  ubad=
+  us=$(TEAM_STATE_DIR=$U/state ruby $SRC/lib/team_config.rb $U/team.yaml settings u2 2>"$U/settings.err"); urc=$?
+  [ $urc = 0 ] || ubad="$ubad settings(rc $urc)"
+  um=$(printf '%s' "$us" | mnames 2>/dev/null)
+  [ "$um" = "$(srt $(enc $T/repo) $(enc $RT/repo))" ] || ubad="$ubad deny"
+  uchk=$(TEAM_STATE_DIR=$U/state $S -c $U/team.yaml check 2>&1); urc=$?
+  [ $urc = 0 ] || ubad="$ubad check(rc $urc)"
+  echo "$uchk" | grep -qF "warning: u2: the auto-memory deny does not cover the memory folder of its folder's repository ($U/u2: its checkout's real path ($RT/u449/y\\xFF) is not valid UTF-8). Only the repository's own folder ($T/repo) is denied." || ubad="$ubad warning"
+  cat "$U/settings.err" - <<<"$uchk" | grep -qE "\.rb:[0-9]+:in" && ubad="$ubad stack-trace"
+  [ -z "$ubad" ] && ok "auto-memory folder: a checkout reached through a link to a folder whose name is not UTF-8 gives the coverage warning and exit code 0, no stack trace, and only the repository's folder is denied (#449)" \
+    || { bad "auto-memory folder: a checkout through a link to a folder whose name is not UTF-8:$ubad"; printf '%s\n' "$um" | LC_ALL=C cat -v; tail -3 "$U/settings.err" | LC_ALL=C cat -v; echo "$uchk" | grep -E "u2|\.rb:" | LC_ALL=C cat -v | head -6; }
+else
+  skip "auto-memory folder: a checkout reached through a link to a folder whose name is not UTF-8 gives the coverage warning and exit code 0, no stack trace, and only the repository's folder is denied (#449)" "Linux only: APFS refuses a file name that is not valid UTF-8"
+fi
 # The memory folder's name has one - for U+200C, as for any character that is not a letter or digit.
 [ "$(TEAM_STATE_DIR=$K/state ruby $SRC/lib/team_config.rb $K/team.yaml settings k6 | mnames)" = "$(srt $(enc $T/repo) $(enc $RT/repo) "$(enc $K/c)-o" "$(enc $RK/c)-o")" ] \
   && ! echo "$kchk" | grep -qF "warning: k6:" \

@@ -1496,7 +1496,14 @@ class TeamConfig
     out = [spelled(repo_path), real_path(repo_path)]
     return [out.uniq, nil] unless workdir_type(id) == 'project'
 
-    found = [spelled(workdir(id)), real_path(workdir(id))].uniq.map { |p| [p, *memory_root(p)] }
+    found = [spelled(workdir(id)), real_path(workdir(id))].uniq.map do |p|
+      r, why = memory_root(p)
+      # A checkout whose path or real path is not valid UTF-8 (a link to a folder with such a name, #449) names no
+      # memory folder: what Claude Code makes of the bytes is not known, and they cannot go into the settings JSON
+      # (#memory_paths' name would raise, or be a guess). So that spelling finds no checkout, and check says so.
+      bad = r && [r, real_path(r)].find { |s| !s.dup.force_encoding(Encoding::UTF_8).valid_encoding? }
+      bad ? [p, nil, "its checkout's real path (#{log_field(bad)}) is not valid UTF-8"] : [p, r, why]
+    end
     sure = found.select { |_, r, why| r && why.nil? }
     guessed = found.select { |_, r, why| r && why }
     sure.each { |_, r, _| out += [r, real_path(r)] }
