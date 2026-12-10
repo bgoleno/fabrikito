@@ -1,8 +1,10 @@
 # Design: one team on several hosts
 
-Status: **draft** ([#502](../../../issues/502)). It has had early reads, and its named reviewers have
-not reviewed it yet. Nothing here is built. The decisions behind this page, with the options each one
-had, are in [the decision log](design-distributed-teams-decisions.md).
+Status: **proposed** ([#502](../../../issues/502)). It has had early reads, and its named reviewers
+have not given a verdict yet. Nothing here is built. Its implementation issues (section 15) are filed
+as [#517](../../../issues/517) to [#547](../../../issues/547), and none has started. The decisions
+behind this page, with the options each one had, are in
+[the decision log](design-distributed-teams-decisions.md).
 
 The goal: the seats of one team run on several hosts and still work as one team. An engineering manager
 on one host assigns work to an engineer on another, a reviewer on a third answers, and the owner sees
@@ -1385,7 +1387,8 @@ area.
 
 ## 15. Implementation issues
 
-Thirty-one issues, in milestone v0.6.0. Each is meant for one seat and one pull request. Where an
+Thirty-one issues, in milestone v0.6.0, filed as [#517](../../../issues/517) to
+[#547](../../../issues/547). Each is meant for one seat and one pull request. Where an
 earlier plan had one issue that was too large, it is now two or three with one letter (F1 and F2).
 
 They start as two lines of work:
@@ -1403,37 +1406,37 @@ wait for is on `main`.
 
 | Order | Issue | Runs beside | Files |
 |---|---|---|---|
-| 1 | A. Measure the transport and the listener's user on two real hosts | B (no code shipped) | a report as a comment on the issue; this page where the result changes it |
-| 1 | B. `hosts:` and `relay:` in the team file, and `check` | A | `lib/team_config.rb`; `fabrikito` (`cmd_check`); `lib/host.sh`; `teams/example.yaml`; `test/e2e/config.sh`, `test/e2e/lib.sh`; `docs/team-file.md`; the release notes |
-| 2 | C. The host key | (alone) | new `lib/host_key.rb`; `lib/platform.rb`; `fabrikito` (the `host` command, the refusals without a key); `lib/team_config.rb` (the denies); `test/e2e/config.sh`, `settings.sh`; `docs/commands.md` |
-| 3 | D. Per-host values, and checks against this host's disk | F1 | `lib/team_config.rb`; `fabrikito` (`cmd_up`, the session's environment); `test/e2e/config.sh`, `launch.sh`, `settings.sh`; `docs/team-file.md` |
-| 4 | E. The commands act on this host's seats | F2 | `fabrikito` (`cmd_up`, `cmd_down`, `cmd_status`, `cmd_say`, `cmd_view` and the others); `lib/team_config.rb`; `test/e2e/launch.sh`, `say.sh`, `view.sh`; `docs/commands.md`, `docs/how-it-works.md` |
-| 3 | F1. The listener: the runtime, the gate, the test area and pinned TLS | D | new `lib/relay/`; new `test/e2e/hosts.sh`; `test/e2e.sh` (`AREAS`); `CLAUDE.md`, `README.md`, `docs/gate.md`, the PR template and `.github/workflows/linux.yml` (the gate line); `docs/testing.md` |
-| 4 | F2. The listener: the limits, the parser and the two folders | E | `lib/relay/`; `test/e2e/hosts.sh`; new `docs/hosts-wire.md` |
-| 5 | G. The signed form, the card and the A2A answers | (alone) | `lib/relay/`; new `lib/typed_text.rb`; `test/e2e/hosts.sh`; `docs/hosts-wire.md` |
-| 6 | H. The hub's queue: record, store, fetch, report | (alone) | `lib/relay/`; `test/e2e/hosts.sh`; `docs/hosts-wire.md` |
-| 7 | I. The relay's loop: post, fetch, check, store | (alone) | `lib/relay/`; `test/e2e/hosts.sh`; `docs/hosts-wire.md` |
-| 8 | J. The relay in a team: `up`, `down`, `status` | (alone) | `fabrikito` (`cmd_up`, `cmd_down`, `cmd_status`, `cmd_check`, the skips); `lib/team_config.rb` (the reserved session, the denies); `lib/relay/`; `test/e2e/hosts.sh`, `settings.sh`; new `docs/hosts.md`; `docs/how-it-works.md`, `docs/commands.md` |
-| 9 | K1. Changes of trust: what is in force, and reload | (alone) | `fabrikito` (`host reload`, `cmd_up`, `cmd_status`); `lib/relay/`; `lib/team_config.rb`; `test/e2e/hosts.sh`; `docs/commands.md`, `docs/safety.md` |
-| 10 | K2. Rotating a key | (alone) | `fabrikito` (`host rotate`); `lib/host_key.rb`; `lib/relay/`; `test/e2e/hosts.sh`; `docs/commands.md`, `docs/hosts.md` |
-| 11 | L. `say` across hosts: the sending side | (alone) | `fabrikito` (`cmd_say`, the sender rules); `lib/typed_text.rb`; `lib/relay/`; `test/e2e/hosts.sh`, `say.sh`; `docs/messaging.md` |
-| 12 | M. Typing a message into a seat | (alone) | `fabrikito` (`say`'s delivery, `cmd_status`); `lib/relay/`; `test/e2e/hosts.sh`, `say.sh`; `docs/messaging.md`, `docs/safety.md` |
-| 13 | N1. Outcomes, and what a sender is told | (alone) | `lib/relay/`; `fabrikito` (`cmd_status`); `test/e2e/hosts.sh`; `docs/messaging.md`, `docs/hosts-wire.md` |
-| 14 | N2. Notices between hosts | (alone) | `lib/relay/`; `test/e2e/hosts.sh`; `docs/messaging.md`, `docs/hosts-wire.md` |
-| 15 | N3. Bodies that are kept out of the log | (alone) | `fabrikito` (`say`'s records); `lib/log_message.sh`; `lib/relay/`; `test/e2e/hosts.sh`, `say.sh`, `hooks.sh`; `docs/messaging.md` |
-| 16 | O. What a seat is told: the prompt, the skills, the settings | (alone) | `roles/common.md`; `lib/team_config.rb`; `plugin/skills/` (six skills); `test/e2e/prompts.sh`, `skills.sh`, `settings.sh` |
-| 17 | P1. The directory, and `status` for every seat | (alone) | `lib/relay/`; `lib/team_config.rb` (the digests); `fabrikito` (`cmd_status`); `test/e2e/hosts.sh`; `docs/commands.md`, `docs/hosts-wire.md` |
-| 18 | P2. What `status` says when something is wrong | (alone) | `lib/relay/`; `fabrikito` (`cmd_status`, `cmd_up`); `test/e2e/hosts.sh`, `test/e2e/fake-claude.c`; `docs/commands.md`, `docs/troubleshooting.md` |
-| 19 | Q. Each host's chain of records, and the hub's copy | (alone) | `lib/relay/`; `fabrikito` (`cmd_status`); `test/e2e/hosts.sh`; `docs/messaging.md`, `docs/hosts-wire.md` |
-| 20 | R. Reading and checking the log | (alone) | `fabrikito` (`log`, `log verify`, the escaping); new `lib/log_field.rb`; `lib/log_message.sh`; `lib/team_config.rb`; `lib/relay/`; `test/e2e/hosts.sh`, `hooks.sh`, `say.sh`; `docs/messaging.md` |
-| 21 | S. Checkpoints, and a hub that is lost | (alone) | `lib/relay/`; `fabrikito` (`log verify`, `cmd_status`); `test/e2e/hosts.sh`; `docs/messaging.md`, `docs/hosts-wire.md` |
-| 22 | T. Usage for each seat | (alone) | `fabrikito` (the launch script, `usage`); `lib/team_config.rb`; `lib/relay/`; `test/e2e/hosts.sh`, `settings.sh`, `launch.sh`; `docs/commands.md` |
-| 23 | U. The account's limit windows, and the warning | (alone) | new `lib/usage_line.sh`; `lib/team_config.rb`; `lib/relay/`; `fabrikito` (`usage`); `test/e2e/hosts.sh`, `settings.sh`, `hooks.sh`; `docs/commands.md` |
-| after M | V. The verified line for a message from another host | (when #332 to #334 are on `main`) | `lib/relay/`; the checking hook of #334; `fabrikito` (`say`'s delivery); `lib/team_config.rb`; `test/e2e/hooks.sh`, `hosts.sh` |
-| any time | W. Measure Claude Code's side with real sessions | anything (no code shipped) | a report as a comment on the issue |
-| after U | X. The hosts page, and the docs together | Y | `docs/hosts.md`; the other docs; `teams/example.yaml`; the release notes |
-| after U | Y. A live check on two real hosts | X | a report as a comment on the issue; this page |
-| after P1 | Z. The turn state and the seats without work, for every host | (when #315 and #316 are on `main`) | `lib/relay/`; `fabrikito` (`cmd_status`); `plugin/skills/team-status/SKILL.md`; `test/e2e/hosts.sh`, `skills.sh` |
+| 1 | A ([#517](../../../issues/517)). Measure the transport and the listener's user on two real hosts | B (no code shipped) | a report as a comment on the issue; this page where the result changes it |
+| 1 | B ([#518](../../../issues/518)). `hosts:` and `relay:` in the team file, and `check` | A | `lib/team_config.rb`; `fabrikito` (`cmd_check`); `lib/host.sh`; `teams/example.yaml`; `test/e2e/config.sh`, `test/e2e/lib.sh`; `docs/team-file.md`; the release notes |
+| 2 | C ([#519](../../../issues/519)). The host key | (alone) | new `lib/host_key.rb`; `lib/platform.rb`; `fabrikito` (the `host` command, the refusals without a key); `lib/team_config.rb` (the denies); `test/e2e/config.sh`, `settings.sh`; `docs/commands.md` |
+| 3 | D ([#520](../../../issues/520)). Per-host values, and checks against this host's disk | F1 | `lib/team_config.rb`; `fabrikito` (`cmd_up`, the session's environment); `test/e2e/config.sh`, `launch.sh`, `settings.sh`; `docs/team-file.md` |
+| 4 | E ([#521](../../../issues/521)). The commands act on this host's seats | F2 | `fabrikito` (`cmd_up`, `cmd_down`, `cmd_status`, `cmd_say`, `cmd_view` and the others); `lib/team_config.rb`; `test/e2e/launch.sh`, `say.sh`, `view.sh`; `docs/commands.md`, `docs/how-it-works.md` |
+| 3 | F1 ([#522](../../../issues/522)). The listener: the runtime, the gate, the test area and pinned TLS | D | new `lib/relay/`; new `test/e2e/hosts.sh`; `test/e2e.sh` (`AREAS`); `CLAUDE.md`, `README.md`, `docs/gate.md`, the PR template and `.github/workflows/linux.yml` (the gate line); `docs/testing.md` |
+| 4 | F2 ([#523](../../../issues/523)). The listener: the limits, the parser and the two folders | E | `lib/relay/`; `test/e2e/hosts.sh`; new `docs/hosts-wire.md` |
+| 5 | G ([#524](../../../issues/524)). The signed form, the card and the A2A answers | (alone) | `lib/relay/`; new `lib/typed_text.rb`; `test/e2e/hosts.sh`; `docs/hosts-wire.md` |
+| 6 | H ([#525](../../../issues/525)). The hub's queue: record, store, fetch, report | (alone) | `lib/relay/`; `test/e2e/hosts.sh`; `docs/hosts-wire.md` |
+| 7 | I ([#526](../../../issues/526)). The relay's loop: post, fetch, check, store | (alone) | `lib/relay/`; `test/e2e/hosts.sh`; `docs/hosts-wire.md` |
+| 8 | J ([#527](../../../issues/527)). The relay in a team: `up`, `down`, `status` | (alone) | `fabrikito` (`cmd_up`, `cmd_down`, `cmd_status`, `cmd_check`, the skips); `lib/team_config.rb` (the reserved session, the denies); `lib/relay/`; `test/e2e/hosts.sh`, `settings.sh`; new `docs/hosts.md`; `docs/how-it-works.md`, `docs/commands.md` |
+| 9 | K1 ([#528](../../../issues/528)). Changes of trust: what is in force, and reload | (alone) | `fabrikito` (`host reload`, `cmd_up`, `cmd_status`); `lib/relay/`; `lib/team_config.rb`; `test/e2e/hosts.sh`; `docs/commands.md`, `docs/safety.md` |
+| 10 | K2 ([#529](../../../issues/529)). Rotating a key | (alone) | `fabrikito` (`host rotate`); `lib/host_key.rb`; `lib/relay/`; `test/e2e/hosts.sh`; `docs/commands.md`, `docs/hosts.md` |
+| 11 | L ([#530](../../../issues/530)). `say` across hosts: the sending side | (alone) | `fabrikito` (`cmd_say`, the sender rules); `lib/typed_text.rb`; `lib/relay/`; `test/e2e/hosts.sh`, `say.sh`; `docs/messaging.md` |
+| 12 | M ([#531](../../../issues/531)). Typing a message into a seat | (alone) | `fabrikito` (`say`'s delivery, `cmd_status`); `lib/relay/`; `test/e2e/hosts.sh`, `say.sh`; `docs/messaging.md`, `docs/safety.md` |
+| 13 | N1 ([#532](../../../issues/532)). Outcomes, and what a sender is told | (alone) | `lib/relay/`; `fabrikito` (`cmd_status`); `test/e2e/hosts.sh`; `docs/messaging.md`, `docs/hosts-wire.md` |
+| 14 | N2 ([#533](../../../issues/533)). Notices between hosts | (alone) | `lib/relay/`; `test/e2e/hosts.sh`; `docs/messaging.md`, `docs/hosts-wire.md` |
+| 15 | N3 ([#534](../../../issues/534)). Bodies that are kept out of the log | (alone) | `fabrikito` (`say`'s records); `lib/log_message.sh`; `lib/relay/`; `test/e2e/hosts.sh`, `say.sh`, `hooks.sh`; `docs/messaging.md` |
+| 16 | O ([#535](../../../issues/535)). What a seat is told: the prompt, the skills, the settings | (alone) | `roles/common.md`; `lib/team_config.rb`; `plugin/skills/` (six skills); `test/e2e/prompts.sh`, `skills.sh`, `settings.sh` |
+| 17 | P1 ([#536](../../../issues/536)). The directory, and `status` for every seat | (alone) | `lib/relay/`; `lib/team_config.rb` (the digests); `fabrikito` (`cmd_status`); `test/e2e/hosts.sh`; `docs/commands.md`, `docs/hosts-wire.md` |
+| 18 | P2 ([#537](../../../issues/537)). What `status` says when something is wrong | (alone) | `lib/relay/`; `fabrikito` (`cmd_status`, `cmd_up`); `test/e2e/hosts.sh`, `test/e2e/fake-claude.c`; `docs/commands.md`, `docs/troubleshooting.md` |
+| 19 | Q ([#538](../../../issues/538)). Each host's chain of records, and the hub's copy | (alone) | `lib/relay/`; `fabrikito` (`cmd_status`); `test/e2e/hosts.sh`; `docs/messaging.md`, `docs/hosts-wire.md` |
+| 20 | R ([#539](../../../issues/539)). Reading and checking the log | (alone) | `fabrikito` (`log`, `log verify`, the escaping); new `lib/log_field.rb`; `lib/log_message.sh`; `lib/team_config.rb`; `lib/relay/`; `test/e2e/hosts.sh`, `hooks.sh`, `say.sh`; `docs/messaging.md` |
+| 21 | S ([#540](../../../issues/540)). Checkpoints, and a hub that is lost | (alone) | `lib/relay/`; `fabrikito` (`log verify`, `cmd_status`); `test/e2e/hosts.sh`; `docs/messaging.md`, `docs/hosts-wire.md` |
+| 22 | T ([#541](../../../issues/541)). Usage for each seat | (alone) | `fabrikito` (the launch script, `usage`); `lib/team_config.rb`; `lib/relay/`; `test/e2e/hosts.sh`, `settings.sh`, `launch.sh`; `docs/commands.md` |
+| 23 | U ([#542](../../../issues/542)). The account's limit windows, and the warning | (alone) | new `lib/usage_line.sh`; `lib/team_config.rb`; `lib/relay/`; `fabrikito` (`usage`); `test/e2e/hosts.sh`, `settings.sh`, `hooks.sh`; `docs/commands.md` |
+| after M | V ([#543](../../../issues/543)). The verified line for a message from another host | (when #332 to #334 are on `main`) | `lib/relay/`; the checking hook of #334; `fabrikito` (`say`'s delivery); `lib/team_config.rb`; `test/e2e/hooks.sh`, `hosts.sh` |
+| any time | W ([#544](../../../issues/544)). Measure Claude Code's side with real sessions | anything (no code shipped) | a report as a comment on the issue |
+| after U | X ([#545](../../../issues/545)). The hosts page, and the docs together | Y | `docs/hosts.md`; the other docs; `teams/example.yaml`; the release notes |
+| after U | Y ([#546](../../../issues/546)). A live check on two real hosts | X | a report as a comment on the issue; this page |
+| after P1 | Z ([#547](../../../issues/547)). The turn state and the seats without work, for every host | (when #315 and #316 are on `main`) | `lib/relay/`; `fabrikito` (`cmd_status`); `plugin/skills/team-status/SKILL.md`; `test/e2e/hosts.sh`, `skills.sh` |
 
 A comes first because F1 and J rest on what it finds on macOS. On the launcher's line, C reads B's
 parsed hosts, D needs to know which host this is, and E acts on D's values. The relay's line starts
