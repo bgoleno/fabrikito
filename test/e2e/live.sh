@@ -252,6 +252,17 @@ sk_one "$skfs" && [ "$(fs_mode $T/skf/tmux-$(id -u))" = 700 ] && tmux -S "$skfs"
   && ok "up with a fresh TMUX_TMPDIR: the launcher makes tmux's folder (0700) as tmux would, and the seats start on its socket" || { bad "up with a fresh TMUX_TMPDIR"; sk_show "$skfs"; ls -ld $T/skf/tmux-$(id -u) 2>&1; }
 skr SK_PASS=1 TMUX_TMPDIR=$T/skf $S -c $T/sk.yaml down --yes
 ! tmux -S "$skfs" has-session 2>/dev/null || bad "test cleanup: the seats on the fresh TMUX_TMPDIR's server are still running"
+# The folder check reads the folder's mode with the platform's own stat, so a GNU stat first on PATH (as
+# Homebrew's coreutils with gnubin puts it on macOS) does not make it refuse a folder that is fine (tl on
+# #513). The stand-in fails the BSD form, as GNU stat does; on Linux it passes the platform's form through.
+skst=$(command -v stat); mkdir -p $T/gnustat $T/skg
+printf '#!/bin/sh\ncase "$1" in -f) exit 1 ;; esac\nexec %s "$@"\n' "$skst" > $T/gnustat/stat; chmod +x $T/gnustat/stat
+skgs=$(cd $T/skg && pwd -P)/tmux-$(id -u)/default
+skr SK_PASS=1 TMUX_TMPDIR=$T/skg "PATH=$T/gnustat:$T/sktmux:$PATH" $S -c $T/sk.yaml up --no-view
+sk_one "$skgs" && [ "$(fs_mode $T/skg/tmux-$(id -u))" = 700 ] && tmux -S "$skgs" has-session -t '=sk-sa' 2>/dev/null \
+  && ok "up with a GNU-like stat first on PATH and a fresh TMUX_TMPDIR: the folder check passes and the seats start" || { bad "up with a GNU-like stat first on PATH"; sk_show "$skgs"; }
+skr SK_PASS=1 TMUX_TMPDIR=$T/skg "PATH=$T/gnustat:$T/sktmux:$PATH" $S -c $T/sk.yaml down --yes
+! tmux -S "$skgs" has-session 2>/dev/null || bad "test cleanup: the seats started with a GNU-like stat first on PATH are still running"
 for w in "sku:has unsafe permissions" "skl:is not a directory"; do
   skr SK_PASS=1 TMUX_TMPDIR=$T/${w%%:*} $S -c $T/sk.yaml up --no-view
   [ $rc != 0 ] && echo "$out" | grep -q "tmux-$(id -u) ${w#*:}" && [ ! -e $T/${w%%:*}/tmux-$(id -u)/default ] && [ ! -e $T/skl-to/default ] \
@@ -267,13 +278,36 @@ done
   && ! grep -n -E 'kill-ser' $SRC/fabrikito $SRC/lib/*.sh \
   && ok "the launcher runs no tmux kill-server and names none in its source" || { bad "kill-server in the launcher"; grep -n -E 'kill-ser' $SRC/fabrikito $SRC/lib/*.sh; grep 'kill-ser' $T/sk-all.log; }
 # No tmux call in fabrikito or lib/*.sh but through the one function that adds -S: a tmux word, as a command
-# (at the start, or after ; & | ( { ! $( then do else), followed by an option or a command, outside comments,
-# is one only in that function (command tmux -S) or as tmux -V. The hook's ruby runs tmux with "-S" next.
-skbare=$(awk '{ l = $0; sub(/^[[:space:]]*#.*/, "", l); sub(/[[:space:]]#[^"'"'"']*$/, "", l) }
-  l ~ /(^|[;&|({!][[:space:]]*|(then|do|else)[[:space:]]+|^[[:space:]]*)tmux[[:space:]]+(-|[a-z]+-[a-z]+|attach)/ \
-    && l !~ /command tmux -S "\$TMUX_SOCK"/ && l !~ /tmux -V/ { print FILENAME ":" FNR ": " $0 }' $SRC/fabrikito $SRC/lib/*.sh)
+# (at the start, after ; & | ( { ! $( or a backtick, after then do else if elif while until exec command time,
+# or after env and its options and assignments), followed by an option or a command, outside comments, is one
+# only in that function (command tmux -S "$TMUX_SOCK") or as tmux -V alone on its line. The hook's ruby runs
+# tmux with "-S" next.
+# sk_bare <file...>: prints each such call that is not one of those.
+sk_bare() { awk '{ l = $0; sub(/^[[:space:]]*#.*/, "", l); sub(/[[:space:]]#[^"'"'"'`]*$/, "", l)
+  k = l; gsub(/command tmux -S "\$TMUX_SOCK"/, "", k); gsub(/tmux -V[^-[:alnum:]]/, "", k); gsub(/tmux -V$/, "", k) }
+  k ~ /(^|[;&|({!`][[:space:]]*|(then|do|else|if|elif|while|until|exec|command|time)[[:space:]]+|env([[:space:]]+[^[:space:];&|]+)*[[:space:]]+|^[[:space:]]*)tmux[[:space:]]+(-|[a-z]+-[a-z]+|attach)/ \
+    { print FILENAME ":" FNR ": " $0 }' "$@"; }
+skbare=$(sk_bare $SRC/fabrikito $SRC/lib/*.sh)
 skrb=$(grep -n -E '"tmux",' $SRC/lib/*.sh $SRC/lib/*.rb | grep -v -E '"tmux", "-S",')
 [ -z "$skbare" ] && [ -z "$skrb" ] && ok "every tmux call in fabrikito and lib/ goes through the function that names the socket" || { bad "tmux calls that do not name the socket"; printf '%s\n%s\n' "$skbare" "$skrb" | head -20; }
+# The scan itself, on planted lines (tl on #513): each bare form is found, and the one function's call,
+# tmux -V and words that are not a call are not.
+cat > $T/skbare.sh <<'SKBEOF'
+if tmux has-session -t x; then :; fi
+while tmux has-session -t x; do :; done
+exec tmux attach -t x
+env -u TMUX tmux kill-session -t x
+FOO=1 env tmux list-sessions
+v=`tmux display-message -p x`
+command tmux send-keys -t x y
+x=$(tmux show-options -g); tmux -V
+tmux_call() { command tmux -S "$TMUX_SOCK" "$@"; }
+v=$(tmux -V)
+echo "run tmux attach yourself"
+# tmux has-session in a comment
+SKBEOF
+skbl=$(sk_bare $T/skbare.sh | sed 's/^[^:]*:\([0-9]*\):.*/\1/' | tr '\n' ' ')
+[ "$skbl" = "1 2 3 4 5 6 7 8 " ] && ok "the bare tmux call scan finds if, while, exec, env, backtick, command and a call beside tmux -V, and passes the function's own call, tmux -V and text" || bad "the bare tmux call scan on planted lines (found lines: $skbl, want 1-8)"
 # -S wins over TMUX in every tmux command the launcher used above (the design left it unverified): two
 # servers of the run's own, A with session swa and B with swb; each command runs with -S A while TMUX
 # names B, and must act on A. attach cannot complete here (no terminal), so its message must not be the one
@@ -314,12 +348,19 @@ sw_probe() {
     *) return 2 ;;
   esac
 }
-# The command of each recorded call: the first word after tmux's own options (-S and -f take a value).
+# The command of each recorded call: the first word after tmux's own options (-S and -f take a value). And
+# the command of each tmux_call in fabrikito's source, since a run does not make every one (tl on #513:
+# resize-window runs only for a small window, delete-buffer only after a failed paste).
 skverbs=$(awk -F'\t' '{ i = 1; while ($i ~ /^-/) { if ($i == "-S" || $i == "-L" || $i == "-f") i += 2; else i++ } if ($i != "") print $i }' $T/sk-all.log | sort -u)
+sksrcv=$(awk '{ l = $0; sub(/^[[:space:]]*#.*/, "", l)
+  while (match(l, /tmux_call[[:space:]]+[^;&|)]*/)) { n = split(substr(l, RSTART, RLENGTH), w, /[[:space:]]+/); l = substr(l, RSTART + RLENGTH)
+    for (i = 2; i <= n; i++) { if (w[i] == "-S" || w[i] == "-L" || w[i] == "-f") { i++; continue } if (w[i] !~ /^-/) { print w[i]; break } } } }' $SRC/fabrikito | sort -u)
+skallv=$(printf '%s\n%s\n' "$skverbs" "$sksrcv" | grep . | sort -u)
 swfail=
-for v in $skverbs; do sw_probe "$v" || swfail="$swfail $v($?)"; done
-echo "tmux commands the launcher used above: $(echo $skverbs)"
-[ -n "$skverbs" ] && [ -z "$swfail" ] && ok "-S wins over TMUX in every tmux command the launcher used above" || bad "-S and TMUX: commands not on the -S server, or with no probe (2):$swfail"
+for v in $skallv; do sw_probe "$v" || swfail="$swfail $v($?)"; done
+echo "tmux commands the launcher used above or names in a tmux_call: $(echo $skallv)"
+echo "$sksrcv" | grep -qx resize-window && echo "$sksrcv" | grep -qx delete-buffer && echo "$sksrcv" | grep -qx send-keys && [ -z "$swfail" ] \
+  && ok "-S wins over TMUX in every tmux command the launcher used above or names in a tmux_call" || bad "-S and TMUX: commands not on the -S server, or with no probe (2):$swfail (from the source: $(echo $sksrcv))"
 tmux -S $SWA kill-session -t '=swn' 2>/dev/null; tmux -S $SWA kill-session -t '=swa2' 2>/dev/null; tmux -S $SWA kill-session -t '=swa' 2>/dev/null
 tmux -S $SWB kill-session -t '=swc' 2>/dev/null; tmux -S $SWB kill-session -t '=swb' 2>/dev/null; sleep 0.3
 ! tmux -S $SWA has-session 2>/dev/null && ! tmux -S $SWB has-session 2>/dev/null || bad "test cleanup: the -S probe servers are still running"
