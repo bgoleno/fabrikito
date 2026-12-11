@@ -61,6 +61,10 @@ for w in "owlk:is a link" "owfi:not a folder" "owop:open to others"; do
   [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "${w#*:}" && ok "up refuses a socket folder that is $(echo "${w#*:}" | sed 's/^is //'), before any tmux call" || { bad "up with a socket folder that is ${w#*:} (rc=$rc)"; ow_show; }
 done
 [ -L $T/owlk/tmux ] && [ -z "$(ls -A $T/owlkt)" ] && ok "a linked socket folder is left as it was, and nothing is made where it leads" || bad "the linked socket folder or its target changed: $(ls -A $T/owlkt)"
+# A link where the socket belongs (it would lead every command to the server it points at) is refused too.
+mkdir -p -m 700 $T/owsl/tmux && chmod 700 $T/owsl/tmux && ln -s $T/tmux/tmux-$(id -u)/default $T/owsl/tmux/server
+owr $T/owsl $S -c $T/ow1.yaml up --no-view
+[ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "link named server" && ok "up refuses a link where the team's socket belongs, before any tmux call" || { bad "up with a link at the socket's name"; ow_show; }
 
 # up: the team on a server at <state>/tmux/server, every tmux call naming it, none on the run's own server.
 owr $T/ow1 $S -c $T/ow1.yaml up --no-view
