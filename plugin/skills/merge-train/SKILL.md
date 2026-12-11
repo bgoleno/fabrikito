@@ -140,11 +140,15 @@ nothing outside its scratch clone. Use it to see what a real run would do.
      "What counts" gives. Apart from the author (below), it adds to the set and removes nobody: a
      tech lead stays required, and so does `sec` for a security-sensitive file. With no such line in your prompt, nothing is added.
      **The author** (the owner's rule): a role of that set that wrote the PR is not required, by
-     this bullet, as an assignee or by a `Reviewers:` line. It wrote the PR when an assignment
-     record on an issue the PR closes gives it the work (`Assigned to <role id>`, not a verification
-     brief), and every verdict at `H` in `fabrikito:review-pr`'s form carries the line
-     `Author: <role id> (review.knowledge)` naming it. Without both, it stays required. The rest of
-     the set, a tech lead and `sec` stay required as above.
+     this bullet, as an assignee or by a `Reviewers:` line. The author is the role the latest
+     assignment record that is not a verification brief (`Assigned to <role id>`) on each issue the
+     PR closes gives the work to. If those records name different roles, or that role is not in the
+     set, nobody is dropped. An earlier assignee, from whom the work was reassigned, is never the
+     author. The author is dropped only when every verdict at `H` in `fabrikito:review-pr`'s form
+     carries the line `Author: <role id> (review.knowledge)` naming it; otherwise it stays
+     required. If the `Author:` lines of the verdicts at `H` name more than one role, stop and ask
+     the owner: a record or a verdict is wrong. The rest of the set, a tech lead and `sec` stay
+     required as above.
    - Only the owner, in this session, can remove a required reviewer, whatever added it (a record,
      a verdict, a `Requires:` line).
    - **Security-sensitive changes** (the owner's rule), an extra stop only, never a reason to

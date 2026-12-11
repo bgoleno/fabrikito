@@ -100,8 +100,10 @@ the reference for each key, and the file to copy.
     already requires (a tech lead always, `sec` for a security-sensitive file).
   - A member of the set who wrote the pull request is not required (the owner's rule). The other
     reviewers' verdicts say so on a line `Author: <role id> (review.knowledge)`, and
-    `fabrikito:merge-train` drops it only when its assignment record gives it the work and every
-    such verdict at the head carries that line.
+    `fabrikito:merge-train` drops it only when the latest assignment record on each issue the
+    pull request closes gives it the work and every such verdict at the head carries that line. A
+    role the work was reassigned from stays a reviewer, and if those records name different roles,
+    nobody is dropped.
 
   Without the key nothing changes; with it, no prompt grows a line.
 - `skills` (per role): skills to name in that seat's prompt, each a name (`plugin:name` for a plugin's

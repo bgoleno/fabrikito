@@ -308,17 +308,22 @@ sk_has "$kn_rp" 'A seat that sentence does not make a reviewer, but that your pr
 sk_has "$kn_as" 'when the work changes a file under `plugin/skills/knowledge/`, each role your prompt names as a reviewer of the knowledge pages (`review.knowledge`), except the role you assign the work to' \
   && ok "assign: the Reviewers line adds the knowledge page reviewers when the work changes those pages, except the role given the work (#507)" || bad "assign: the Reviewers line does not add the knowledge page reviewers, leaving out the author (#507)"
 # The owner's rule on #555: a member of the set who wrote the PR is not required, and the other reviewers' verdicts
-# say so on a line of their own, which merge-train reads.
-sk_has "$kn_rp" 'written by a role your prompt names among the reviewers of the knowledge pages (`review.knowledge`): the role an assignment record on an issue the PR closes gives the work to (`Assigned to <role id>`, not a verification brief). Then a line of its own `Author: <role id> (review.knowledge)`.' \
-  && ok "review-pr: a verdict on a knowledge page PR written by a member of the set names it on an Author line (#507)" || bad "review-pr: no Author line for a knowledge page PR written by a member of the set (#507)"
+# say so on a line of their own, which merge-train reads. The author is the role of the latest assignment record on
+# each issue the PR closes, so a role the work was taken from is never dropped (tl on #555), and Author lines that
+# disagree stop the merge (sec on #555).
+sk_has "$kn_rp" 'On each issue the PR closes, take the latest assignment record that is not a verification brief (`Assigned to <role id>`). If those records all name one role, and your prompt names it among the reviewers of the knowledge pages (`review.knowledge`), add a line of its own `Author: <role id> (review.knowledge)`. If they name different roles, or that role is not in the set, add no Author line.' \
+  && ok "review-pr: a verdict on a knowledge page PR written by a member of the set names it on an Author line, taken from the latest assignment record of each closed issue (#507)" || bad "review-pr: no Author line for a knowledge page PR written by a member of the set (#507)"
 sk_has "$kn_mt" 'and, for a PR that changes a file under `plugin/skills/knowledge/`, each role your prompt names as a reviewer of the knowledge pages (`review.knowledge`)' \
   && sk_has "$kn_mt" "**Knowledge pages:** when the PR changes a file under \`plugin/skills/knowledge/\` (by the file's path, or its old path when it was renamed: $kn_files, the head still \`H\`)" \
   && sk_has "$kn_mt" 'is required too, and its verdict counts' \
   && sk_has "$kn_mt" 'Apart from the author (below), it adds to the set and removes nobody' && sk_has "$kn_mt" 'With no such line in your prompt, nothing is added' \
   && sk_has "$kn_mt" '**The author** (the owner'"'"'s rule): a role of that set that wrote the PR is not required, by this bullet, as an assignee or by a `Reviewers:` line.' \
-  && sk_has "$kn_mt" 'and every verdict at `H` in `fabrikito:review-pr`'"'"'s form carries the line `Author: <role id> (review.knowledge)` naming it. Without both, it stays required.' \
+  && sk_has "$kn_mt" 'The author is the role the latest assignment record that is not a verification brief (`Assigned to <role id>`) on each issue the PR closes gives the work to. If those records name different roles, or that role is not in the set, nobody is dropped.' \
+  && sk_has "$kn_mt" 'The author is dropped only when every verdict at `H` in `fabrikito:review-pr`'"'"'s form carries the line `Author: <role id> (review.knowledge)` naming it; otherwise it stays required.' \
+  && ! sk_has "$kn_mt" 'It wrote the PR when an assignment record on an issue the PR closes gives it the work' \
+  && sk_has "$kn_mt" 'If the `Author:` lines of the verdicts at `H` name more than one role, stop and ask the owner: a record or a verdict is wrong.' \
   && ! sk_has "$kn_mt" 'If one of those roles wrote the PR itself' \
-  && ok "merge-train: a PR that changes the knowledge pages requires the knowledge page reviewers and counts their verdicts, removing nobody, and not requiring a member of the set who wrote it when the verdicts say so (#507)" || bad "merge-train: the knowledge page reviewers are not required for their PRs (#507)"
+  && ok "merge-train: a PR that changes the knowledge pages requires the knowledge page reviewers and counts their verdicts, removing nobody, and not requiring a member of the set who wrote it (the latest assignee of each closed issue) when the verdicts say so (#507)" || bad "merge-train: the knowledge page reviewers are not required for their PRs (#507)"
 echo "--- the knowledge skill: its frontmatter, its rules for a reader, its index and its pages (#506)"
 # The skill every seat loads as /fabrikito:knowledge (design on #471, sections 3 and 6). Its frontmatter is
 # name and description only, the description is the design's sentence, and SKILL.md says that a page never
