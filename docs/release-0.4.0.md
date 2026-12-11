@@ -92,8 +92,8 @@ exists, a team on a pinned release has none of it, and 0.3.0 is the latest relea
     relative value in every command that reads a team file.
 
 12. **Restart every seat.** Run `check` with 0.4.0 first, then `down --yes` and `up`. A running seat
-    keeps the prompt and settings it started with until it restarts, and with them none of the hardening
-    ("Hardening", under Changed). A team on a pinned release restarts as a whole.
+    keeps the prompt and settings it started with until it restarts, and so lacks the hardening in them
+    ("Hardening", under Changed), such as the new rule 9. A team on a pinned release restarts as a whole.
 
 Nothing else needs a step. The third old variable of step 2, `FACTORY_RUN_EXCLUSIVE_HELD`, is set by
 `run-exclusive` for the command it runs, as the new `FABRIKITO_RUN_EXCLUSIVE_HELD` is, not by you.
