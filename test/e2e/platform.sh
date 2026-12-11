@@ -62,6 +62,13 @@ for pf_h in fs_links fs_size fs_mode fs_dev_ino; do
   out=$(PATH=$PF/liar:$PATH; $pf_h $pf_f 2>/dev/null); rc=$?
   [ $rc -ne 0 ] && [ -z "$out" ] && ok "$pf_h: a stat that prints other text prints nothing through the helper, which fails" || bad "$pf_h passed on a stat's other text (rc=$rc): $out"
 done
+# A GNU stat first on PATH on macOS (Homebrew's coreutils with gnubin, #550): each helper gives what it gives
+# with the system's stat. GNU stat fails the macOS form, so the helper reads the file in GNU's form.
+gnu_stat $PF/gnustat
+for pf_h in fs_links fs_size fs_mode fs_mode_sys fs_dev_ino; do
+  want=$($pf_h $pf_f); out=$(PATH=$PF/gnustat:$PATH; $pf_h $pf_f 2>&1); rc=$?
+  [ $rc = 0 ] && [ -n "$want" ] && [ "$out" = "$want" ] && ok "$pf_h with a GNU stat first on PATH gives what it gives with the system's stat" || bad "$pf_h with a GNU stat first on PATH (rc=$rc): '$out', want '$want'"
+done
 # fs_mode_sys runs the platform's own stat on macOS, by its path (tl on #513), so the stand-in first on PATH
 # is not run there; on Linux it is, and the helper fails as fs_mode does.
 out=$(PATH=$PF/liar:$PATH; fs_mode_sys $pf_f 2>/dev/null); rc=$?
