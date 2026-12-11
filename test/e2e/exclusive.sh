@@ -1061,6 +1061,126 @@ fi
 # what it finds inside the run: its arguments, what is left of the lock step's variables, whether the
 # caller's lock is held and by which command, and whether the run's own lock works. With $el/wait there,
 # it then waits for $el/ego. Ordering is checked from the marks, as above.
+echo "--- run-exclusive: a set number of runs at once (#559)"
+# A host can let more than one heavy run hold the lock at once. The number is the host file
+# run-exclusive.slots in the lock's folder (1 when it is absent); FABRIKITO_RUN_SLOTS may only lower it,
+# and no team file sets it (tl on #559). Slot 1 is the lock file itself, slots 2..N are <lock>.2 and so
+# on, and a waiting run tries 2..N before 1. Ordering is checked from marks only, as above. Every case
+# here names the run's own lock, so the old-name lock (#273), which only slot 1 of the default lock
+# takes, plays no part; the last case of the area covers that.
+sl=$rx/sl; mkdir -p $sl
+sl_file=$(dirname "$FABRIKITO_RUN_LOCK")/run-exclusive.slots
+sl_cores=$(ruby -retc -e 'print Etc.nprocessors')
+sl_reset() { rm -f $sl/marks $sl/*.err $sl/go* $sl/ran "$sl_file"; }
+# With 2 in the file: two holders at once, and a third and a fourth wait, naming both holders. When the
+# first ends, the earliest waiter starts; the later one waits on while two still hold.
+sl_reset; echo 2 > "$sl_file"
+TEAM_ROLE=sl1 $S run-exclusive -- $rx/hold A $sl/marks $sl/goA 2>$sl/A.err & sA=$!
+rx_until "grep -q 'A start' $sl/marks 2>/dev/null"
+TEAM_ROLE=sl2 $S run-exclusive -- $rx/hold B $sl/marks $sl/goB 2>$sl/B.err & sB=$!
+rx_until "grep -q 'B start' $sl/marks 2>/dev/null"; both=$?
+TEAM_ROLE=sl3 $S run-exclusive -- $rx/hold C $sl/marks $sl/goC 2>$sl/C.err & sC=$!
+rx_until "grep -q 'waiting for the lock' $sl/C.err"; cw=$?
+TEAM_ROLE=sl4 $S run-exclusive -- $rx/hold D $sl/marks $sl/goD 2>$sl/D.err & sD=$!
+rx_until "grep -q 'waiting for the lock' $sl/D.err"; dw=$?
+two=$(tr '\n' ' ' < $sl/marks)
+a_slot2=$([ -f "$FABRIKITO_RUN_LOCK.2.holder" ] && grep -q '"who":"sl1' "$FABRIKITO_RUN_LOCK.2.holder" && echo yes)
+touch $sl/goA; rx_wait $sA; arc=$?
+rx_until "grep -q 'C start' $sl/marks"; cstart=$?
+after=$(tr '\n' ' ' < $sl/marks)
+touch $sl/goB; rx_wait $sB; brc=$?
+rx_until "grep -q 'D start' $sl/marks"; dstart=$?
+touch $sl/goC $sl/goD; rx_wait $sC; crc=$?; rx_wait $sD; drc=$?
+[ $both = 0 ] && [ "$two" = "A start B start " ] && [ $cw = 0 ] && [ $dw = 0 ] && [ $arc = 0 ] && [ $brc = 0 ] && [ $crc = 0 ] && [ $drc = 0 ] \
+  && ok "run-exclusive with 2 in run-exclusive.slots: two runs hold the lock at once, and a third and a fourth wait" || { bad "run-exclusive: two slots (both=$both cw=$cw dw=$dw a=$arc b=$brc c=$crc d=$drc; while two held: $two)"; cat $sl/marks; cat $sl/A.err $sl/B.err $sl/C.err; }
+[ $cstart = 0 ] && [ $dstart = 0 ] && [ "$after" = "A start B start A end C start " ] \
+  && ok "run-exclusive with two slots: when a holder ends, the earliest waiter starts, and the next waits until another slot is free" || { bad "run-exclusive: two slots, the order after a holder ends (c=$cstart d=$dstart; after A ended: $after)"; cat $sl/marks; }
+[ "$a_slot2" = yes ] \
+  && ok "run-exclusive with two slots: the first run takes slot 2 (<lock>.2) before slot 1, the slot that also waits for the old-name lock" || { bad "run-exclusive: two slots, the first run did not take slot 2"; ls "$(dirname "$FABRIKITO_RUN_LOCK")"; }
+grep -q "held by sl1[^(]* (pid [0-9]*, in .*), holding since [0-9-]*T[0-9:]*: $rx/hold A" $sl/C.err && grep -q "sl2[^(]* (pid [0-9]*, in .*), holding since [0-9-]*T[0-9:]*: $rx/hold B" $sl/C.err \
+  && ok "run-exclusive with two slots: a waiting run names who holds each slot and since when" || { bad "run-exclusive: two slots, the waiting message"; cat $sl/C.err; }
+# Default 1: no file, and FABRIKITO_RUN_SLOTS=2 cannot raise it: a second run waits, and its message says
+# nothing of slots.
+sl_reset
+$S run-exclusive -- $rx/hold A $sl/marks $sl/goA 2>/dev/null & sA=$!
+rx_until "grep -q 'A start' $sl/marks 2>/dev/null"
+FABRIKITO_RUN_SLOTS=2 $S run-exclusive -- sh -c 'echo "B start" >> "$0"' $sl/marks 2>$sl/B.err & sB=$!
+rx_until "grep -q 'waiting for the lock' $sl/B.err"; bw=$?
+early=$(tr '\n' ' ' < $sl/marks)
+touch $sl/goA; rx_wait $sA; rx_wait $sB; brc=$?
+[ $bw = 0 ] && [ "$early" = "A start " ] && [ $brc = 0 ] && ! grep -q -i slot $sl/B.err && [ ! -e "$FABRIKITO_RUN_LOCK.2" ] \
+  && ok "run-exclusive with no run-exclusive.slots keeps one run at a time, FABRIKITO_RUN_SLOTS=2 cannot raise it, and its messages are as before" || { bad "run-exclusive: the default of one run (waiting=$bw b=$brc; before A ended: $early)"; cat $sl/B.err; }
+# The environment lowers the file's value: 2 in the file and FABRIKITO_RUN_SLOTS=1, a second run waits.
+sl_reset; echo 2 > "$sl_file"
+$S run-exclusive -- $rx/hold A $sl/marks $sl/goA 2>/dev/null & sA=$!
+rx_until "grep -q 'A start' $sl/marks 2>/dev/null"
+FABRIKITO_RUN_SLOTS=1 $S run-exclusive -- sh -c 'echo "B start" >> "$0"' $sl/marks 2>$sl/B.err & sB=$!
+rx_until "grep -q 'waiting for the lock' $sl/B.err"; bw=$?
+early=$(tr '\n' ' ' < $sl/marks)
+touch $sl/goA; rx_wait $sA; rx_wait $sB; brc=$?
+[ $bw = 0 ] && [ "$early" = "A start " ] && [ $brc = 0 ] \
+  && ok "run-exclusive: FABRIKITO_RUN_SLOTS=1 lowers 2 in run-exclusive.slots, and a second run waits" || { bad "run-exclusive: the variable lowering the file (waiting=$bw b=$brc; before A ended: $early)"; cat $sl/B.err; }
+# Nesting takes no second slot, in slot 2 and in slot 1 alike: inside each holder a nested run starts at
+# once, and a third outside run waits for a slot.
+sl_reset; echo 2 > "$sl_file"
+$S run-exclusive -- $S run-exclusive -- $rx/hold N2 $sl/marks $sl/goN 2>$sl/N2.err & sN2=$!
+rx_until "grep -q 'N2 start' $sl/marks 2>/dev/null"; n2=$?
+$S run-exclusive -- $S run-exclusive -- $rx/hold N1 $sl/marks $sl/goN 2>$sl/N1.err & sN1=$!
+rx_until "grep -q 'N1 start' $sl/marks 2>/dev/null"; n1=$?
+$S run-exclusive -- sh -c 'echo "P start" >> "$0"' $sl/marks 2>$sl/P.err & sP=$!
+rx_until "grep -q 'waiting for the lock' $sl/P.err"; pw=$?
+early=$(tr '\n' ' ' < $sl/marks)
+touch $sl/goN; rx_wait $sN2; n2rc=$?; rx_wait $sN1; n1rc=$?; rx_wait $sP; prc=$?
+[ $n2 = 0 ] && [ $n1 = 0 ] && [ $pw = 0 ] && [ $n2rc = 0 ] && [ $n1rc = 0 ] && [ $prc = 0 ] && [ "$early" = "N2 start N1 start " ] && ! grep -q 'waiting' $sl/N2.err $sl/N1.err \
+  && ok "run-exclusive with two slots: a run nested in the slot-2 holder and one nested in the slot-1 holder start at once, take no slot, and a third outside run waits" || { bad "run-exclusive: nesting with two slots (n2=$n2/$n2rc n1=$n1/$n1rc p waited=$pw rc=$prc; before: $early)"; cat $sl/marks; cat $sl/N2.err $sl/N1.err $sl/P.err; }
+# A value that is not a whole number from 1 to the host's core count is refused before the command runs,
+# naming the value and where it came from: in the file and in the environment alike. An empty variable
+# counts as unset.
+sl_bad=0; sl_seen=
+for v in 0 abc 2.5 -1 " 2" "$((sl_cores + 1))"; do
+  sl_reset
+  out=$(FABRIKITO_RUN_SLOTS=$v rx_bound $S run-exclusive -- sh -c 'echo ran > "$0"' $sl/ran 2>&1); rc=$?
+  [ $rc != 0 ] && [ ! -e $sl/ran ] && echo "$out" | grep -qF "FABRIKITO_RUN_SLOTS" && echo "$out" | grep -qF "'$v'" || { sl_bad=1; sl_seen="$sl_seen [env $v: rc=$rc $out]"; }
+  sl_reset; printf '%s\n' "$v" > "$sl_file"
+  out=$(rx_bound $S run-exclusive -- sh -c 'echo ran > "$0"' $sl/ran 2>&1); rc=$?
+  [ $rc != 0 ] && [ ! -e $sl/ran ] && echo "$out" | grep -qF "$sl_file" && echo "$out" | grep -qF "'$v'" || { sl_bad=1; sl_seen="$sl_seen [file $v: rc=$rc $out]"; }
+done
+sl_reset
+out=$(FABRIKITO_RUN_SLOTS= rx_bound $S run-exclusive -- sh -c 'echo ran > "$0"' $sl/ran 2>&1); rc=$?
+[ $rc = 0 ] && [ -e $sl/ran ] || { sl_bad=1; sl_seen="$sl_seen [env empty: rc=$rc $out]"; }
+[ $sl_bad = 0 ] \
+  && ok "run-exclusive refuses a number of runs at once that is 0, not a whole number or above the host's $sl_cores cores, in run-exclusive.slots or FABRIKITO_RUN_SLOTS, naming it and where, and runs nothing" || { bad "run-exclusive: an invalid number of runs at once"; echo "$sl_seen" | cut -c1-800; }
+# run-exclusive.slots is read only as a regular file of this user's: a link there is refused, naming it,
+# so that nobody who can make a link in another's lock folder points it at a number of their choosing.
+sl_reset; echo 2 > $sl/elsewhere; ln -s $sl/elsewhere "$sl_file"
+out=$(rx_bound $S run-exclusive -- sh -c 'echo ran > "$0"' $sl/ran 2>&1); rc=$?
+rm -f "$sl_file" $sl/elsewhere
+[ $rc != 0 ] && [ ! -e $sl/ran ] && echo "$out" | grep -qF "$sl_file" \
+  && ok "run-exclusive refuses a run-exclusive.slots that is a symlink, naming it, and runs nothing" || { bad "run-exclusive: a symlinked run-exclusive.slots (rc=$rc)"; echo "$out" | tail -2; }
+sl_reset
+# On the default lock only slot 1 also takes the old-name lock (#273, tl on #559): a run of an older
+# checkout holding the old lock takes slot 1's place. With 2 slots, one run of this version starts in
+# slot 2 beside it, holding no old lock, and the next waits for the old-name lock in slot 1. The old
+# default lock is macOS's only (#378).
+sl_dfile="$fh_sup/fabrikito/run-exclusive.slots"
+if [ "$FAB_OS" = macos ]; then
+m=$sl/def.marks; rm -f "$m" $sl/go* $sl/*.err; mkdir -p "$fh_sup/fabrikito"; echo 2 > "$sl_dfile"
+ruby $rx/oldhold.rb "$legacy" $m $sl/goO 2>/dev/null & so=$!
+rx_until "grep -q 'old start' $m 2>/dev/null"
+rx_def sh -c 'echo "A start $FABRIKITO_RUN_EXCLUSIVE_HELD" >> "$0"; until [ -e "$1" ]; do sleep 0.1; done' $m $sl/goA 2>$sl/dA.err & sA=$!
+rx_until "grep -q 'A start' $m 2>/dev/null"; astart=$?
+rx_def sh -c 'echo "B start" >> "$0"' $m 2>$sl/dB.err & sB=$!
+rx_until "grep -q 'old-name lock' $sl/dB.err"; bw=$?
+early=$(grep -c 'B start' $m)
+touch $sl/goO; rx_wait $so; rx_until "grep -q 'B start' $m"; bstart=$?
+touch $sl/goA; rx_wait $sA; arc=$?; rx_wait $sB; brc=$?
+rm -f "$sl_dfile"
+[ $astart = 0 ] && grep -q "^A start $newlock.2:[0-9]*\$" $m && [ $bw = 0 ] && [ "$early" = 0 ] && [ $bstart = 0 ] && [ $arc = 0 ] && [ $brc = 0 ] \
+  && ok "run-exclusive with two slots on the default lock: beside an older checkout's run holding the old-name lock, a run starts in slot 2, and the next waits for the old-name lock in slot 1" || { bad "run-exclusive: two slots beside an old-name run (a=$astart/$arc b waited=$bw early=$early b=$bstart/$brc)"; cat $m; cat $sl/dA.err $sl/dB.err; }
+else
+  skip "run-exclusive with two slots on the default lock: beside an older checkout's run holding the old-name lock, a run starts in slot 2, and the next waits for the old-name lock in slot 1" "$rx_mac"
+fi
+
 echo "--- test/e2e.sh takes the run lock itself (#309)"
 el=$rx/el; mkdir -p $el/src/test/e2e $el/vol
 cp $SRC/test/e2e.sh $el/src/test/e2e.sh; ln -s $SRC/fabrikito $el/src/fabrikito
@@ -1122,6 +1242,18 @@ during=$(tr '\n' ' ' < $el/marks)
 touch $el/hgo; rx_wait $h; hrc=$?
 [ $rc = 0 ] && echo "$out" | el_result && [ "$during" = "H start E start E end " ] && [ $hrc = 0 ] && grep -q "^holder=$rx/hold H " $el/seen && grep -qx 'left=unset,unset,unset,unset' $el/seen \
   && ok "test/e2e.sh with E2E_NO_LOCK=1 runs without the lock, while another run holds it, and the option is not left for what it starts" || { bad "test/e2e.sh with E2E_NO_LOCK=1 (rc=$rc h=$hrc during: $during)"; echo "$out" | tail -3; el_show; }
+# The run's own lock step follows the number of runs at once (#559): with 2 in run-exclusive.slots and
+# another run holding, test/e2e.sh takes the second slot and runs at once, beside it.
+el_reset; echo 2 > "$(dirname "$FABRIKITO_RUN_LOCK")/run-exclusive.slots"
+$S run-exclusive -- $rx/hold H $el/marks $el/hgo 2>/dev/null &
+h=$!
+rx_until "grep -q 'H start' $el/marks 2>/dev/null"
+out=$(rx_bound $el_cmd 2>&1); rc=$?
+during=$(tr '\n' ' ' < $el/marks)
+touch $el/hgo; rx_wait $h; hrc=$?
+rm -f "$(dirname "$FABRIKITO_RUN_LOCK")/run-exclusive.slots"
+[ $rc = 0 ] && echo "$out" | el_result && ! echo "$out" | grep -q 'waiting for the lock' && [ "$during" = "H start E start E end " ] && [ $hrc = 0 ] && grep -qx 'left=unset,unset,unset,unset' $el/seen \
+  && ok "test/e2e.sh with 2 in run-exclusive.slots takes a free slot beside another run's and runs at once" || { bad "test/e2e.sh with two slots (rc=$rc h=$hrc during: $during)"; echo "$out" | tail -3; el_show; }
 # E2E_LOCK_PID alone is not trusted: one that names another process, here the very run that holds the
 # lock, does not skip the lock. Then TERM to the waiting run ends it, and nothing of the run starts.
 el_reset
