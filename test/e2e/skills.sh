@@ -415,7 +415,7 @@ kp_check() { ruby -ryaml -e "$shell_form_rb" -e '
         e.(at, "an HTML comment (hidden text)") if l.include?("<!--")
         l.scan(/\p{Cf}/u).uniq.each { |ch| e.(at, format("a Unicode format character U+%04X (hidden text)", ch.ord)) }
         e.(at, "a link (http://, https://, www. or file:)") if l =~ %r{https?://|www\.|file:}i
-        e.(at, "a home or volume path (the docs write /Volumes/YourDrive or ~)") if l =~ %r{/(Users|home)/[\w.-]} || l =~ %r{/Volumes/(?!YourDrive(?![\w.-]))[\w.-]}
+        e.(at, "a home or volume path (the docs write /Volumes/YourDrive or ~)") if l =~ %r{/(Users|home)/[\w.-]} || l =~ %r{/Volumes/(?!YourDrive(?![\w.-]))[\w.-]} # portable-ok: the docs placeholder path, named by the check and its cases
         e.(at, "an e-mail address") if l =~ /[\w.%+-]+@[\w-]+(\.[\w-]+)*\.[A-Za-z]{2,}/
         e.(at, "an advisory id (GHSA-)") if l =~ /GHSA-/i
         creds.each { |k| e.(at, "a credential-shaped string (#{k})") if l.include?(k) }
@@ -549,10 +549,10 @@ bypassPermissions^echo bypassPermissions
 dangerouslyDisableSandbox^echo dangerouslyDisableSandbox
 EOF
 # Names, paths and secrets. The e-mail address and the paths are built here, so this file holds none.
-kpc names home-users "$kpp: a home or volume path (the docs write /Volumes/YourDrive or ~)"; kpa home-users $kpp "In $(printf '/%s/%s' Users alice)/x."
-kpc names home-linux "$kpp: a home or volume path (the docs write /Volumes/YourDrive or ~)"; kpa home-linux $kpp "In $(printf '/%s/%s' home alice)/x."
-kpc names volume "$kpp: a home or volume path (the docs write /Volumes/YourDrive or ~)"; kpa volume $kpp "On $(printf '/%s/%s' Volumes OtherDrive)/x."
-kpc names placeholder ok; kpa placeholder $kpp 'On /Volumes/YourDrive/x and in ~/.claude.'
+kpc names home-users "$kpp: a home or volume path (the docs write /Volumes/YourDrive or ~)"; kpa home-users $kpp "In $(printf '/%s/%s' Users alice)/x." # portable-ok: the docs placeholder path, named by the check and its cases
+kpc names home-linux "$kpp: a home or volume path (the docs write /Volumes/YourDrive or ~)"; kpa home-linux $kpp "In $(printf '/%s/%s' home alice)/x." # portable-ok: the docs placeholder path, named by the check and its cases
+kpc names volume "$kpp: a home or volume path (the docs write /Volumes/YourDrive or ~)"; kpa volume $kpp "On $(printf '/%s/%s' Volumes OtherDrive)/x." # portable-ok: the docs placeholder path, named by the check and its cases
+kpc names placeholder ok; kpa placeholder $kpp 'On /Volumes/YourDrive/x and in ~/.claude.' # portable-ok: the docs placeholder path, named by the check and its cases
 kpc names email "$kpp: an e-mail address"; kpa email $kpp "Ask $(printf '%s@%s' someone example.org)."
 kpc names ghsa "$kpp: an advisory id (GHSA-)"; kpa ghsa $kpp 'Fixed in GHSA-xxxx-xxxx-xxxx.'
 kpk=0
