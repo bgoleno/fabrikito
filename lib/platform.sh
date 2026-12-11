@@ -33,11 +33,19 @@ pf_out() { [[ $2 =~ ^($1)$ ]] || return 1; printf '%s\n' "$2"; }
 # bytes, its permission bits in octal (the low nine bits only: BSD %Lp leaves out the setuid, setgid and
 # sticky bits, so GNU %a's fourth digit is dropped to match), and "<device> <inode>", both in decimal.
 # None follows a symbolic link at <file>, as `stat` without -L does not.
+# On macOS the stat on PATH can be GNU's (Homebrew's coreutils with gnubin first on PATH, #550), which fails
+# the BSD form as said above. So when the BSD form fails or answers other text, the same stat is asked in
+# GNU's form. Each answer is checked the same way, so a stat that fails or answers other text to both still
+# fails. The stat on PATH is kept, not the system's by its path: the e2e puts a failing one first on PATH to
+# show that each caller fails closed (fs_mode_sys, below, is the one helper that names the system's). On
+# Linux only GNU's form is asked, as before.
 fs_stat() { # <BSD format> <GNU format> <pattern> <file>
   local v
   [ -n "${4:-}" ] || return 1
-  if [ "$FAB_OS" = macos ]; then v=$("$FAB_STAT" -f "$1" -- "$4" 2>/dev/null) || return 1
-  else v=$("$FAB_STAT" -c "$2" -- "$4" 2>/dev/null) || return 1; fi
+  if [ "$FAB_OS" = macos ]; then
+    v=$("$FAB_STAT" -f "$1" -- "$4" 2>/dev/null) && pf_out "$3" "$v" && return 0
+  fi
+  v=$("$FAB_STAT" -c "$2" -- "$4" 2>/dev/null) || return 1
   pf_out "$3" "$v"
 }
 # The stat fs_stat runs: the one on PATH. fs_mode_sys sets it to the platform's own for one call. Set here,
@@ -145,6 +153,12 @@ exe_of_pid() {
     pf_out "0x[0-9a-fA-F]+ [0-9]+ /.*" "$line" >/dev/null || return 1
     dev=$(printf '%d' "${line%% *}" 2>/dev/null) || return 1
     line=${line#* }; ino=${line%% *}; path=${line#* }
+    # lsof prints a byte it does not show as \xHH (the format characters of #442, U+200C and the rest,
+    # come out as their UTF-8 bytes), a tab and the like as \t, and a backslash doubled, so %b gives the
+    # path on disk back, byte for byte (#497). The x keeps a newline at the end. A control character
+    # lsof prints as ^A, which cannot be told from those two characters: such a path stays as printed,
+    # and is found REPLACED, as before.
+    path=$(printf '%bx' "$path"); path=${path%x}
   else
     line=$(stat -L -c '%d %i' -- "/proc/$1/exe" 2>/dev/null) || return 1
     pf_out "[0-9]+ [0-9]+" "$line" >/dev/null || return 1

@@ -71,4 +71,24 @@ home_history_probe() {
     esac
   done
 }
+# gnu_stat <folder>: puts a GNU-like stat in <folder>, to put first on PATH (#550), as Homebrew's coreutils
+# with gnubin does on macOS. As GNU stat, it reads -f as file-system mode: given the macOS form
+# (stat -f <format> -- <file>) it prints file-system details and exits 1. It answers -c <format> with what
+# GNU stat prints: on macOS through the system stat, in that stat's own form; on Linux the stat on PATH
+# is GNU's already. Anything else goes to the stat that was on PATH.
+gnu_stat() {
+  local real
+  real=$(command -v stat) && mkdir -p "$1" || return 1
+  printf '#!/bin/sh\nREAL=%s\nSOS=%s\n' "'$real'" "$FAB_OS" > "$1/stat"
+  cat >> "$1/stat" <<'GNUSTATEOF'
+case "$1" in
+  -f) printf '  File: "%s"\n    ID: 0 Namelen: 255 Type: apfs\n' "$4"; exit 1 ;;
+  -c) [ "$SOS" = macos ] || exec "$REAL" "$@"
+      fmt=$(printf '%s' "$2" | sed 's/%h/%l/g; s/%s/%z/g; s/%a/%Lp/g'); shift 2; [ "${1:-}" = -- ] && shift
+      exec /usr/bin/stat -f "$fmt" -- "$@" ;; # portable-ok: the stand-in answers GNU's form with the system's
+esac
+exec "$REAL" "$@"
+GNUSTATEOF
+  chmod +x "$1/stat"
+}
 e2e_end=lib # the last line: test/e2e.sh checks that the file ran to here
