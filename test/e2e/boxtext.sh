@@ -142,7 +142,7 @@ txsay sec "SECSENTINEL-292 body"; txsay sec "SECSENTINEL-292 body"
 # Every role that holds the triage folder (#492), not sec alone: a refused say to sec2 leaves no body and no
 # hash in say's state, while the same to ctl (no triage folder) leaves a hash and is refused as a repeat. Then,
 # with both boxes empty and the label's paste failing (the record stays), sec2's paste record keeps the
-# label only, and ctl's the body as well.
+# label only, and ctl's the body as well. The shim reads the command after say's -S <socket> (#319).
 echo prefill > $T/fake-sec2-mode.txt; echo prefill > $T/fake-ctl-mode.txt
 for r in sec2 ctl; do tmux kill-session -t "=tx-$r:" 2>/dev/null; done; TEAM_VIEW=0 $S -c $T/tx.yaml up --no-view >/dev/null 2>&1; sleep 2
 txsay sec2 "SEC2SENTINEL-492 body"; txsay sec2 "SEC2SENTINEL-492 body"
@@ -152,7 +152,7 @@ txsay sec2 "SEC2SENTINEL-492 body"; txsay sec2 "SEC2SENTINEL-492 body"
 txsay ctl "CTLTEXT-492 body"; txsay ctl "CTLTEXT-492 body"
 [ $rc -ne 0 ] && echo "$out" | grep -qF "exact text" && grep -q '^seen ' $T/state/say/box-ctl \
   && ok "the control: a say to a role that holds no triage folder, refused for the box, keeps its hash and is refused as a repeat (#492)" || { bad "the control's refused say (#492, rc=$rc)"; echo "$out"; cat $T/state/say/box-ctl 2>/dev/null; }
-mkdir -p $T/pfshim && printf '#!/bin/sh\n[ "$1" = paste-buffer ] && exit 1\nexec %s "$@"\n' "$(command -v tmux)" > $T/pfshim/tmux && chmod +x $T/pfshim/tmux
+mkdir -p $T/pfshim && printf '#!/bin/sh\nv=$1; [ "$v" = -S ] && v=$3\n[ "$v" = paste-buffer ] && exit 1\nexec %s "$@"\n' "$(command -v tmux)" > $T/pfshim/tmux && chmod +x $T/pfshim/tmux
 for r in sec2 ctl; do tmux send-keys -t "=tx-$r:" C-u; done; sleep 0.5
 pfsay() { out=$(PATH=$T/pfshim:$PATH TEAM_ROLE=em $S -c $T/tx.yaml say "$1" "$2" 2>&1); rc=$?; sleep 0.5; }
 pfsay sec2 "SEC2SENTINEL-492 paste"; r2=$rc; o2=$out; pfsay ctl "CTLTEXT-492 paste"
