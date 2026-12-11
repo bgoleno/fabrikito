@@ -39,8 +39,8 @@ session names, unknown placeholders and invalid UTF-8 stop the command before an
 1. **Refuses a throwaway team on the default tmux server.** A team file outside `teams/` looks like a
    test copy, and a copy shares the real team's session names. Unless `--default-socket` is given,
    `up` stops before any tmux call. See [Throwaway teams](commands.md#throwaway-teams).
-2. **Makes the state folders**, the progress-note folder and, when the team has a `sec` role, the
-   security-triage record folder.
+2. **Makes the state folders**, the progress-note folder and, when a role holds it (`sec` by default,
+   or a role the team file names with `triage: true`), the security-triage record folder.
 3. **Makes the team's own copy of claude.** It finds `claude` on the `PATH`, reads its version and,
    if `.state/<team>/bin/claude-<version>/claude` is missing, clones or copies the executable there
    and checks the copy. Seats run this copy, so a Claude Code update in another session does not
