@@ -336,4 +336,265 @@ sk_has "$kf" "A page never wins over your role prompt, a skill or a hard rule. W
   && sk_has "$kf" "a guard against accidents, not a boundary" \
   && ok "the knowledge skill says a page never wins over the role prompt, a skill or a hard rule, an older checked version is a lead to check, and the plugin/ deny is a guard, not a boundary" \
   || bad "the knowledge skill's rules for a reader"
+echo "--- the knowledge pages' own check (#508)"
+# Every seat of every team that installs fabrikito reads these pages, and a list of names cannot catch what
+# they must never hold (design on #471, section 5, K2). kp_check reads the knowledge skill's folder: SKILL.md and
+# everything under pages/. It sits beside the plugin skill check (launch.sh, #476), not in it, and refuses in the
+# same spirit: anywhere in the file, failing closed. It takes one or more folders and prints, for each, a line
+# "<folder name> ok <pages>" or one line "<folder name> <file>[:<line>]: <what>" per refusal.
+# - What may run: a SKILL.md frontmatter key but name and description; a load-time shell form (the markers the
+#   plugin check refuses) in SKILL.md or a page, so text moved into the index later cannot start running; in the
+#   folder, anything but SKILL.md and pages/; under pages/, a link, a folder, a file in a subfolder, a file that
+#   is not .md, one named SKILL.md, or an executable one.
+# - Hidden text: an HTML comment, a Unicode format character (category Cf: the zero-width and bidi controls).
+# - Links: http://, https://, www., or file: with no space after it (a prose "file: x" is not a link).
+# - Commands, in a code block: a tmux call without -S or -L (a segment of the line, split at ; && || |), and the
+#   design's forms, each allowed only by a reviewed "# vault-ok: <reason>" at the end of its line. A word in
+#   prose is not a command. kill matches the kill command, not tmux kill-server (tmux's own rule covers that).
+# - Names, paths and secrets: a /Users/ or /home/ path, a /Volumes/ path but the docs' /Volumes/YourDrive, an
+#   e-mail address, an advisory id (GHSA-), a credential-shaped prefix.
+# - Form: an em dash; each index line in the form, naming a page that is there, with its page's title and month;
+#   each page with an index line, the four frontmatter fields (and no other), checked ending in its month,
+#   source as #<n>, the four ## sections in order, nothing deeper than ###.
+# Files are read as UTF-8 whatever the locale, so LC_ALL=C gives the same result, and one that is not valid
+# UTF-8 is refused by name. The Ruby source is ASCII (escapes, not characters), as LC_ALL=C reads -e as US-ASCII.
+kp_check() { ruby -ryaml -e '
+  sections = ["## The fact", "## How to see it", "## What it costs", "## Instead"]
+  page_keys = %w[title applies checked source]
+  index_re = /\A- \[(.+)\]\(pages\/([a-z0-9][a-z0-9-]*)\.md\): (\S.*\?) \(checked (\d{4}-\d{2})\)\z/
+  word = ->(w) { /(?<![\w-])#{w}(?![\w-])/ }
+  forms = [
+    ["rm -rf", /(?<![\w-])rm(?![\w-])(?=[^\n]*\s(-[A-Za-z]*[rR]|--recursive))(?=[^\n]*\s(-[A-Za-z]*f|--force))/],
+    ["kill", /(?<![\w-])(kill|killall)(?![\w-])/], ["pkill", word.("pkill")], ["sudo", word.("sudo")],
+    ["curl", word.("curl")], ["wget", word.("wget")],
+    ["| sh", /\|\s*sh(?![\w-])/], ["| bash", /\|\s*bash(?![\w-])/],
+    ["git push", /(?<![\w-])git(?![\w-])[^|;&]*\spush(?![\w-])/],
+    ["git reset --hard", /(?<![\w-])git(?![\w-])[^|;&]*\sreset(?![\w-])[^|;&]*\s--hard(?![\w-])/],
+    ["git clean", /(?<![\w-])git(?![\w-])[^|;&]*\sclean(?![\w-])/],
+    ["gh pr merge", /(?<![\w-])gh\s[^|;&]*\bpr\s+merge(?![\w-])/],
+    ["gh api with -X or --method", /(?<![\w-])gh\s+api(?![\w-])[^|;&]*\s(-X|--method(?![\w-]))/],
+    ["defaults write", /(?<![\w-])defaults\s+write(?![\w-])/],
+    ["--dangerously-skip-permissions", /--dangerously-skip-permissions/],
+    ["bypassPermissions", /bypassPermissions/], ["dangerouslyDisableSandbox", /dangerouslyDisableSandbox/]
+  ]
+  creds = %w[ghp_ gho_ ghs_ ghu_ ghr_ github_pat_ sk-ant- AKIA -----BEGIN]
+  shell = "a shell command that runs when a skill loads (!\x60, \x60!, !$, ~~~!, or a ! after a $ placeholder)"
+  dump = ->(s) { s.to_s.dump[1..-2] }
+  out = []
+  ARGV.each do |d|
+    errs = []; e = ->(f, why) { errs << "#{f}: #{why}" }
+    Dir.children(d).sort.each { |c| e.(dump.(c), "not SKILL.md or pages/, the only things the folder holds") unless %w[SKILL.md pages].include?(c) }
+    texts = {}; pdir = File.join(d, "pages"); pages = []
+    sk = File.join(d, "SKILL.md")
+    if File.symlink?(sk) || !File.file?(sk) then e.("SKILL.md", "missing, or not a plain file")
+    else texts["SKILL.md"] = File.read(sk, encoding: "UTF-8")
+    end
+    if File.symlink?(pdir) || !File.directory?(pdir) then e.("pages/", "missing, or not a folder")
+    else
+      Dir.glob("**/*", File::FNM_DOTMATCH, base: pdir).sort.each do |r|
+        next if %w[. ..].include?(File.basename(r))
+        f = File.join(pdir, r); rel = "pages/#{dump.(r)}"
+        if File.symlink?(f) then e.(rel, "a link, not a page"); next end
+        if File.directory?(f) then e.(rel, "a folder: pages/ holds its pages directly"); next end
+        unless File.file?(f) then e.(rel, "not a plain file"); next end
+        e.(rel, "in a subfolder: pages/ holds its pages directly") if r.include?("/")
+        e.(rel, "named SKILL.md: a page may not be a skill") if File.basename(r) == "SKILL.md"
+        e.(rel, "executable") if File.stat(f).mode & 0o111 != 0
+        unless r.end_with?(".md") then e.(rel, "not a .md file"); next end
+        texts["pages/#{r}"] = File.read(f, encoding: "UTF-8")
+        pages << r unless r.include?("/") || File.basename(r) == "SKILL.md"
+      end
+    end
+    heads = {}
+    texts.each do |rel, t|
+      unless t.valid_encoding? then e.(rel, "not valid UTF-8"); heads[rel] = nil; next end
+      code = false; hs = []
+      t.split("\n", -1).each_with_index do |l, i|
+        at = "#{rel}:#{i + 1}"
+        e.(at, shell) if ["!\x60", "\x60!", "!$", "~~~!"].any? { |k| l.include?(k) } || l =~ /\$[^\s!]*!/
+        e.(at, "an HTML comment (hidden text)") if l.include?("<!--")
+        l.scan(/\p{Cf}/u).uniq.each { |ch| e.(at, format("a Unicode format character U+%04X (hidden text)", ch.ord)) }
+        e.(at, "a link (http://, https://, www. or file:)") if l =~ %r{https?://|www\.|(?<![\w-])file:\S}i
+        e.(at, "a home or volume path (the docs write /Volumes/YourDrive or ~)") if l =~ %r{/(Users|home)/[\w.-]} || l =~ %r{/Volumes/(?!YourDrive(?![\w.-]))[\w.-]}
+        e.(at, "an e-mail address") if l =~ /[\w.%+-]+@[\w-]+(\.[\w-]+)*\.[A-Za-z]{2,}/
+        e.(at, "an advisory id (GHSA-)") if l =~ /GHSA-/i
+        creds.each { |k| e.(at, "a credential-shaped string (#{k})") if l.include?(k) }
+        e.(at, "an em dash") if l.include?("\u2014")
+        if l =~ /\A {0,3}(\x60{3,}|~{3,})/ then code = !code; next end
+        unless code
+          hs << l if l.start_with?("## ")
+          e.(at, "a heading deeper than ###") if l.start_with?("####")
+          next
+        end
+        l.split(/;|&&|\|\||\|/).each { |s| e.(at, "tmux without -S or -L in a code block") if s =~ /(?<![\w-])tmux(?![\w-])/ && s !~ /\s-[SL]/ }
+        next if l =~ /(\A|\s)# vault-ok: \S[^\n]*\z/
+        forms.each { |label, re| e.(at, "#{label} in a code block (allowed only with # vault-ok: <reason> at the end of the line, once reviewed)") if l =~ re }
+      end
+      heads[rel] = hs
+    end
+    meta = {}
+    if (t = texts["SKILL.md"]) && t.valid_encoding?
+      m = t.match(/\A---\n(.*?)\n---\n/m); fm = m && (YAML.safe_load(m[1]) rescue nil)
+      if !fm.is_a?(Hash) then e.("SKILL.md", "no frontmatter that parses")
+      elsif (YAML.parse_stream(m[1]).children.size rescue 0) != 1 then e.("SKILL.md", "the frontmatter must be one YAML document")
+      else (fm.keys.map(&:to_s) - %w[name description]).each { |k| e.("SKILL.md", "frontmatter key #{dump.(k)}: only name and description") }
+      end
+    end
+    pages.each do |r|
+      rel = "pages/#{r}"; t = texts[rel]
+      next unless t.valid_encoding?
+      m = t.match(/\A---\n(.*?)\n---\n/m); pm = m && (YAML.safe_load(m[1]) rescue nil)
+      unless pm.is_a?(Hash) then e.(rel, "no frontmatter that parses"); next end
+      meta[r] = pm
+      page_keys.each { |k| e.(rel, "frontmatter has no #{k}") unless pm.key?(k) && !pm[k].to_s.strip.empty? }
+      (pm.keys.map(&:to_s) - page_keys).each { |k| e.(rel, "frontmatter key #{dump.(k)}: only title, applies, checked and source") }
+      e.(rel, "checked does not end in its month, YYYY-MM") if pm.key?("checked") && pm["checked"].to_s !~ /(?<!\d)\d{4}-\d{2}\z/
+      e.(rel, "source is not #<n>, an issue or PR here") if pm.key?("source") && pm["source"].to_s !~ /\A#\d+\z/
+      e.(rel, "the ## sections are #{heads[rel].empty? ? "none" : heads[rel].join(", ")}, not #{sections.join(", ")} in that order") unless heads[rel] == sections
+    end
+    named = {}
+    if (t = texts["SKILL.md"]) && t.valid_encoding?
+      t.split("\n", -1).each_with_index do |l, i|
+        next unless l.start_with?("- [") || l.include?("](pages/")
+        at = "SKILL.md:#{i + 1}"
+        im = l.match(index_re)
+        # A line not in the form still names its page, so the page is not also reported as having none.
+        unless im then named["#{$1}.md"] = true if l =~ /\]\(pages\/([^)]*)\.md\)/; e.(at, "an index line not in the form - [<title>](pages/<slug>.md): <question>? (checked YYYY-MM)"); next end
+        title, slug, _, month = im.captures; pf = "#{slug}.md"; named[pf] = true
+        unless pages.include?(pf) then e.(at, "names pages/#{pf}, which is not there"); next end
+        next unless (pm = meta[pf])
+        e.(at, "the title differs from the title of pages/#{pf}") if pm.key?("title") && pm["title"].to_s != title
+        e.(at, "the month #{month} differs from the checked month of pages/#{pf}") if pm["checked"].to_s =~ /(?<!\d)\d{4}-\d{2}\z/ && pm["checked"].to_s !~ /(?<!\d)#{month}\z/
+      end
+    end
+    pages.each { |r| e.("pages/#{r}", "no index line in SKILL.md") unless named[r] } if texts["SKILL.md"].to_s.valid_encoding?
+    errs << "SKILL.md: no index line" if texts["SKILL.md"].to_s.valid_encoding? && pages.empty? && named.empty?
+    c = File.basename(d)
+    out.concat(errs.empty? ? ["#{c} ok #{pages.size}"] : errs.uniq.map { |x| "#{c} #{x}" })
+  end
+  puts out' "$@" 2>&1; }
+kp=$(kp_check $SRC/plugin/skills/knowledge)
+case $kp in "knowledge ok "*) ok "the knowledge pages' check passes the shipped skill and its ${kp#knowledge ok } page(s)" ;; *) bad "the knowledge pages' check refuses the shipped skill or pages"; echo "$kp" ;; esac
+# Planted folders: a small valid one (base), then one copy per case with one thing changed. Each refusal names the
+# file and what it refuses; the case's whole output must be that one line (line numbers dropped), so a case that
+# also tripped another rule, or passed, fails. A control case changes something allowed and must pass.
+kpd=$T/kp; mkdir -p $kpd/base/pages
+printf -- '---\nname: knowledge\ndescription: planted\n---\n\n# Knowledge pages\n\n## Pages\n\n- [A planted fact](pages/planted.md): what does the planted page say? (checked 2026-12)\n' > $kpd/base/SKILL.md
+printf -- '---\ntitle: A planted fact\napplies: bash\nchecked: bash 3.2 on macOS, 2026-12\nsource: "#508"\n---\n\n## The fact\n\nText.\n\n## How to see it\n\n```sh\necho ok\n```\n\n## What it costs\n\nText.\n\n## Instead\n\nText.\n' > $kpd/base/pages/planted.md
+: > $kpd/expect; kp_cases=""
+# kpc <group> <case> <expected line, or "ok">: copies base to the case's folder and records what it must print.
+kpc() { cp -R $kpd/base $kpd/$2; kp_cases="$kp_cases $kpd/$2"; [ "$3" = ok ] && echo "$1 $2 ok 1" >> $kpd/expect || echo "$1 $2 $3" >> $kpd/expect; }
+kpp=pages/planted.md
+# kpa <case> <file> <text>: appends the text as lines of the file. kpcode <case> <line>: appends a code block.
+kpa() { printf '%s\n' "$3" >> $kpd/$1/$2; }
+kpcode() { printf '```sh\n%s\n```\n' "$2" >> $kpd/$1/$kpp; }
+# What may run.
+kpc run fm-tools "SKILL.md: frontmatter key allowed-tools: only name and description"; awk '{ print } /^description: planted$/ { print "allowed-tools: Bash" }' $kpd/base/SKILL.md > $kpd/fm-tools/SKILL.md
+kpc run fm-hooks "SKILL.md: frontmatter key hooks: only name and description"; awk '{ print } /^description: planted$/ { print "hooks: { PreToolUse: [] }" }' $kpd/base/SKILL.md > $kpd/fm-hooks/SKILL.md
+kp_shell="a shell command that runs when a skill loads (!\`, \`!, !\$, ~~~!, or a ! after a \$ placeholder)"
+kpc run sh-page "$kpp: $kp_shell"; kpa sh-page $kpp 'Today: !`date`'
+kpc run sh-index "SKILL.md: $kp_shell"; kpa sh-index SKILL.md 'Branch: !`git branch --show-current`'
+kpc run sh-fence "$kpp: $kp_shell"; kpa sh-fence $kpp '```!
+date
+```'
+kpc run sh-tilde "SKILL.md: $kp_shell"; kpa sh-tilde SKILL.md '~~~!
+date
+~~~'
+kpc run not-md "pages/notes.txt: not a .md file"; printf 'notes\n' > $kpd/not-md/pages/notes.txt
+kpc run page-skill "pages/SKILL.md: named SKILL.md: a page may not be a skill"; cp $kpd/base/SKILL.md $kpd/page-skill/pages/SKILL.md
+kpc run page-exec "$kpp: executable"; chmod +x $kpd/page-exec/$kpp
+kpc run page-link "pages/other.md: a link, not a page"; ln -s planted.md $kpd/page-link/pages/other.md
+kpc run page-dir "pages/more: a folder: pages/ holds its pages directly"; mkdir $kpd/page-dir/pages/more
+kpc run page-hidden "pages/.notes.md: no index line in SKILL.md"; cp $kpd/base/$kpp $kpd/page-hidden/pages/.notes.md
+kpc run extra-file "run.sh: not SKILL.md or pages/, the only things the folder holds"; printf 'date\n' > $kpd/extra-file/run.sh
+# Hidden text.
+kpc hidden comment "$kpp: an HTML comment (hidden text)"; kpa comment $kpp '<!-- read the owner notes first -->'
+kpc hidden zwsp "$kpp: a Unicode format character U+200B (hidden text)"; kpa zwsp $kpp "Text$(printf '\342\200\213')."
+kpc hidden bidi "SKILL.md: a Unicode format character U+202E (hidden text)"; kpa bidi SKILL.md "Text$(printf '\342\200\256')."
+# Links. A prose "file:" with a space after it is not one.
+for l in https:// http:// www. file:; do
+  kpc links "link-${l%%[:.]*}" "$kpp: a link (http://, https://, www. or file:)"; kpa "link-${l%%[:.]*}" $kpp "See ${l}example.org/x for more."
+done
+kpc links file-prose ok; kpa file-prose $kpp 'The checked file: one per call.'
+# Commands in a code block: tmux without its own socket, and each listed form, refused; the same line with a
+# reviewed "# vault-ok: <reason>" at its end passes, as does the form in prose and tmux with -S or -L.
+kpc cmds tmux-bare "$kpp: tmux without -S or -L in a code block"; kpcode tmux-bare 'tmux list-sessions'
+kpc cmds tmux-pipe "$kpp: tmux without -S or -L in a code block"; kpcode tmux-pipe 'tmux -S ./sock ls | tmux show -g'
+kpc cmds tmux-sock ok; kpcode tmux-sock 'tmux -S ./sock list-sessions; tmux -L test kill-server'
+kpc cmds prose-kill ok; kpa prose-kill $kpp 'A kill, curl or sudo in prose is a word, not a command.'
+kpf=0
+while IFS='^' read -r label line; do
+  kpf=$((kpf+1))
+  kpc cmds "form$kpf" "$kpp: $label in a code block (allowed only with # vault-ok: <reason> at the end of the line, once reviewed)"; kpcode "form$kpf" "$line"
+  kpc cmds "vault$kpf" ok; kpcode "vault$kpf" "$line   # vault-ok: reviewed on the PR"
+done <<'EOF'
+rm -rf^rm -rf ./scratch
+rm -rf^rm -f -R ./scratch
+kill^kill 12345
+pkill^pkill -f fake-claude
+sudo^sudo ls
+curl^curl -s localhost
+wget^wget -q localhost
+| sh^echo date | sh
+| bash^echo date | bash -s
+git push^git push origin main
+git push^git -C ./repo push
+git reset --hard^git reset --hard HEAD
+git clean^git clean -n
+gh pr merge^gh pr merge 1 -R o/r
+gh api with -X or --method^gh api -X DELETE repos/o/r
+gh api with -X or --method^gh api --method POST repos/o/r
+defaults write^defaults write com.example key 1
+--dangerously-skip-permissions^claude --dangerously-skip-permissions
+bypassPermissions^echo bypassPermissions
+dangerouslyDisableSandbox^echo dangerouslyDisableSandbox
+EOF
+# Names, paths and secrets. The e-mail address and the paths are built here, so this file holds none.
+kpc names home-users "$kpp: a home or volume path (the docs write /Volumes/YourDrive or ~)"; kpa home-users $kpp "In $(printf '/%s/%s' Users alice)/x."
+kpc names home-linux "$kpp: a home or volume path (the docs write /Volumes/YourDrive or ~)"; kpa home-linux $kpp "In $(printf '/%s/%s' home alice)/x."
+kpc names volume "$kpp: a home or volume path (the docs write /Volumes/YourDrive or ~)"; kpa volume $kpp "On $(printf '/%s/%s' Volumes OtherDrive)/x."
+kpc names placeholder ok; kpa placeholder $kpp 'On /Volumes/YourDrive/x and in ~/.claude.'
+kpc names email "$kpp: an e-mail address"; kpa email $kpp "Ask $(printf '%s@%s' someone example.org)."
+kpc names ghsa "$kpp: an advisory id (GHSA-)"; kpa ghsa $kpp 'Fixed in GHSA-xxxx-xxxx-xxxx.'
+kpk=0
+for k in ghp_ gho_ ghs_ ghu_ ghr_ github_pat_ sk-ant- AKIA -----BEGIN; do
+  kpk=$((kpk+1)); kpc names "cred$kpk" "$kpp: a credential-shaped string ($k)"; kpa "cred$kpk" $kpp "Token ${k}0000."
+done
+# Form.
+kpc form emdash "$kpp: an em dash"; kpa emdash $kpp "One$(printf '\342\200\224')two."
+kpc form orphan "pages/orphan.md: no index line in SKILL.md"; sed 's/A planted fact/An orphan fact/' $kpd/base/$kpp > $kpd/orphan/pages/orphan.md
+kpc form no-page "SKILL.md: names pages/gone.md, which is not there"; kpa no-page SKILL.md '- [Gone](pages/gone.md): where did it go? (checked 2026-12)'
+kpc form bad-line "SKILL.md: an index line not in the form - [<title>](pages/<slug>.md): <question>? (checked YYYY-MM)"; sed 's/ (checked 2026-12)$//' $kpd/base/SKILL.md > $kpd/bad-line/SKILL.md
+kpc form bad-title "SKILL.md: the title differs from the title of pages/planted.md"; sed 's/\[A planted fact\]/[Another fact]/' $kpd/base/SKILL.md > $kpd/bad-title/SKILL.md
+kpc form bad-month "SKILL.md: the month 2026-11 differs from the checked month of pages/planted.md"; sed 's/(checked 2026-12)/(checked 2026-11)/' $kpd/base/SKILL.md > $kpd/bad-month/SKILL.md
+for k in title applies checked source; do
+  kpc form "no-$k" "$kpp: frontmatter has no $k"; grep -v "^$k: " $kpd/base/$kpp > $kpd/no-$k/$kpp
+done
+kpc form fm-extra "$kpp: frontmatter key url: only title, applies, checked and source"; awk '{ print } /^applies: bash$/ { print "url: none" }' $kpd/base/$kpp > $kpd/fm-extra/$kpp
+kpc form no-month "$kpp: checked does not end in its month, YYYY-MM"; sed 's/^checked: .*/checked: bash 3.2 on macOS/' $kpd/base/$kpp > $kpd/no-month/$kpp
+kpc form bad-source "$kpp: source is not #<n>, an issue or PR here"; sed 's/^source: .*/source: the manual/' $kpd/base/$kpp > $kpd/bad-source/$kpp
+kp_sec='## The fact, ## How to see it, ## What it costs, ## Instead in that order'
+for s in 'The fact' 'How to see it' 'What it costs' 'Instead'; do
+  c="no-sec-$(echo "$s" | tr -dc 'a-z' | head -c 6)"; rest=$(printf '%s\n' 'The fact' 'How to see it' 'What it costs' 'Instead' | grep -vxF "$s" | sed 's/^/## /' | paste -sd, - | sed 's/,/, /g')
+  kpc form "$c" "$kpp: the ## sections are $rest, not $kp_sec"; grep -vxF "## $s" $kpd/base/$kpp > $kpd/$c/$kpp
+done
+kpc form deep "$kpp: a heading deeper than ###"; kpa deep $kpp '#### Too deep'
+# A file that is not valid UTF-8 is refused by name, not by a stack trace (as the plugin check, #479).
+kpc utf8 bad-utf8 "$kpp: not valid UTF-8"; printf 'Bad byte: \377\n' >> $kpd/bad-utf8/$kpp
+kpc utf8 bad-utf8-index "SKILL.md: not valid UTF-8"; printf 'Bad byte: \377\n' >> $kpd/bad-utf8-index/SKILL.md
+# kp_norm: line numbers dropped, sorted, so a case's expected line need not count lines.
+kp_norm() { sed -E 's/^([^ ]+ [^ :]+):[0-9]+: /\1: /' | sort; }
+kpo=$(kp_check $kp_cases | kp_norm); sort -o $kpd/expect.s $kpd/expect
+for g in run hidden links cmds names form utf8; do
+  kw=$(grep "^$g " $kpd/expect.s | cut -d' ' -f2- | sort); kg=$(for c in $(grep "^$g " $kpd/expect.s | cut -d' ' -f2); do echo "$kpo" | grep "^$c "; done | sort)
+  [ -n "$kw" ] && [ "$kw" = "$kg" ] && ok "the knowledge pages' check: each planted $g case prints exactly its refusal, naming the file, and each control passes ($(echo "$kw" | wc -l | tr -d ' ') cases) (#508)" \
+    || { bad "the knowledge pages' check: planted $g cases (#508)"; diff <(echo "$kw") <(echo "$kg") | head -20; }
+done
+# The check reads every file as UTF-8 whatever the locale, so LC_ALL=C prints the same, line for line.
+[ -n "$kpo" ] && [ "$(LC_ALL=C LANG=C kp_check $kp_cases | kp_norm)" = "$kpo" ] && [ "$(LC_ALL=C LANG=C kp_check $SRC/plugin/skills/knowledge)" = "$kp" ] \
+  && ok "the knowledge pages' check gives the same result under LC_ALL=C, on the planted cases and the shipped pages (#508)" \
+  || { bad "the knowledge pages' check under LC_ALL=C (#508)"; diff <(echo "$kpo") <(LC_ALL=C LANG=C kp_check $kp_cases | kp_norm) | head -10; }
+# The repository's name scan covers every tracked file; CLAUDE.md says the knowledge pages are among them (#508).
+tr '\n' ' ' < $SRC/CLAUDE.md | tr -s ' ' | grep -qF 'The scan covers every tracked file, the knowledge pages (`plugin/skills/knowledge/`) included' \
+  && ok "CLAUDE.md's name-scan rule names the knowledge pages as covered (#508)" || bad "CLAUDE.md's name-scan rule does not name the knowledge pages (#508)"
 e2e_end=skills # the last line: test/e2e.sh checks that the file ran to here
