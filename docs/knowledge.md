@@ -79,7 +79,8 @@ through another shell or a script gets past it, so it is a guard against acciden
 The team file says who reviews a PR that changes a file under `plugin/skills/knowledge/`:
 `review.knowledge` lists the role ids ([The team file](team-file.md#its-parts)). fabrikito ships no
 fixed set. The example team file shows one choice, for a team with a writer seat:
-`review: { knowledge: [tl, dw, sec] }`. Those reviewers are added to the ones a PR already needs.
+`review: { knowledge: [tl, dw, sec] }`. Those reviewers are added to the ones a PR already needs. One of
+them who wrote the PR is not a required reviewer of it.
 
 ### What a page never holds
 
