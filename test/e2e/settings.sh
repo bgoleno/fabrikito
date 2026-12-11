@@ -478,6 +478,13 @@ ck2=$($S -c $T/team.yaml check 2>&1 | grep '^run lock'); ck1=$(FABRIKITO_RUN_SLO
 rm -f "$ck_sf"
 [ "$ck2" = "run lock  : 2 at once (from $ck_sf)" ] && [ "$ck1" = "run lock  : 1 at once (FABRIKITO_RUN_SLOTS=1, lowering 2 in $ck_sf)" ] \
   && ok "check: the run lock line shows the number from the host file, and the environment's lower one with what it lowers" || { bad "check: the run lock line with the host file"; echo "$ck2"; echo "$ck1"; }
+# In a lock folder its group can write, every run refuses the folder, so check shows that refusal and
+# not the file's number (sec on #568).
+(umask 077; echo 2 > "$ck_sf"); chmod 770 "$(dirname "$ck_sf")"
+ckg=$($S -c $T/team.yaml check 2>&1 | grep '^run lock')
+chmod 700 "$(dirname "$ck_sf")"; rm -f "$ck_sf"
+echo "$ckg" | grep -qF "$(dirname "$ck_sf") can be written by its group or by others (mode 770), and the lock is never taken in it" && ! echo "$ckg" | grep -qF "at once" \
+  && ok "check: the run lock line shows the refusal of a lock folder its group can write, not the number in it" || { bad "check: the run lock line in a folder its group can write"; echo "$ckg"; }
 echo "$chk" | grep -qF "add to" && ok "check: says the rules add to the user's and the repo's own settings" || bad "check: add-to note"
 # The gate runs as a Stop hook for roles with gate_on_stop (w1) and for no other role.
 hook=$(ruby -rjson -e 'j = JSON.parse(File.read(ARGV[0])); h = j.dig("hooks", "Stop", 0, "hooks", 0) || {}; puts [j["hooks"]["Stop"].size, h["type"], h["command"], *h["args"], h["timeout"], j["disableAllHooks"].inspect].join(" | ")' $T/state/settings/w1.json 2>&1)

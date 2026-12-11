@@ -480,12 +480,21 @@ lo_whole=$(printf '%s' "$lo_fix" | ruby -e 'print STDIN.read.force_encoding("UTF
 # utf8() in the library). Linux filesystems take such a name; APFS refuses it, and there the case is a skip.
 lo_u8="$lo/u8-$(printf '\377')"
 if mkdir -m 770 "$lo_u8" 2>/dev/null; then
-  rx_lo u8 "$lo_u8/lock"
+  # With the held variable naming another lock, so the nesting check, which runs before the folder's
+  # checks, compares that name with a lock path that is not UTF-8 (tl on #568).
+  FABRIKITO_RUN_EXCLUSIVE_HELD="$rx/other.lock.2:$$" rx_lo u8 "$lo_u8/lock"
   [ $rc = 1 ] && [ "$runs" = 0 ] && echo "$out" | grep -aqF "can be written by its group or by others (mode 770), and the lock is never taken in it" && ! echo "$out" | grep -aqE 'Error|\.rb:[0-9]+:in ' \
     && ok "run-exclusive: a refused lock folder whose name is not UTF-8 gets the message, not a stack trace, and no run starts" || { bad "run-exclusive: a refused lock folder whose name is not UTF-8 (rc=$rc runs=$runs)"; echo "$out" | tail -3; }
 else
   skip "run-exclusive: a refused lock folder whose name is not UTF-8 gets the message, not a stack trace, and no run starts" "this filesystem refuses a name that is not UTF-8"
 fi
+# The same on every platform, with a folder that is not there yet: the nesting check, with the held
+# variable naming another lock's slot, meets a lock path that is not UTF-8 before anything is made
+# (tl on #568). The run then makes the folder and runs (Linux), or is refused making it (APFS), with the
+# message either way, never a stack trace.
+FABRIKITO_RUN_EXCLUSIVE_HELD="$rx/other.lock.2:$$" rx_lo u8n "$lo/u8n-$(printf '\377')/lock"
+! echo "$out" | grep -aqE 'Error|\.rb:[0-9]+:in ' && { { [ $rc = 0 ] && [ "$runs" = 1 ]; } || { [ $rc = 1 ] && [ "$runs" = 0 ] && echo "$out" | grep -aqF "cannot make"; }; } \
+  && ok "run-exclusive: a held variable naming another lock's slot, with a lock path that is not UTF-8, gets a run or the message, never a stack trace" || { bad "run-exclusive: the nesting check with a lock path that is not UTF-8 (rc=$rc runs=$runs)"; echo "$out" | tail -3; }
 # Another user's folder: one that exists everywhere and that the system owns. Where the user running the
 # e2e owns it (a run as root), there is no such folder to use, and the case is a counted skip.
 if [ "$(ruby -e 'print File.stat("/usr").uid == Process.uid')" = false ]; then
@@ -1136,6 +1145,18 @@ early=$(tr '\n' ' ' < $sl/marks)
 touch $sl/goN; rx_wait $sN2; n2rc=$?; rx_wait $sN1; n1rc=$?; rx_wait $sP; prc=$?
 [ $n2 = 0 ] && [ $n1 = 0 ] && [ $pw = 0 ] && [ $n2rc = 0 ] && [ $n1rc = 0 ] && [ $prc = 0 ] && [ "$early" = "N2 start N1 start " ] && ! grep -q 'waiting' $sl/N2.err $sl/N1.err \
   && ok "run-exclusive with two slots: a run nested in the slot-2 holder and one nested in the slot-1 holder start at once, take no slot, and a third outside run waits" || { bad "run-exclusive: nesting with two slots (n2=$n2/$n2rc n1=$n1/$n1rc p waited=$pw rc=$prc; before: $early)"; cat $sl/marks; cat $sl/N2.err $sl/N1.err $sl/P.err; }
+# The old variable alone names a slot file too (tl on #568): inside the slot-2 holder, with slot 1 held by
+# another run, a nested run whose only held variable is FACTORY_RUN_EXCLUSIVE_HELD=<lock>.2:<pid> starts
+# at once. Were the slot file not matched under that name, it would wait for both slots.
+sl_reset; echo 2 > "$sl_file"
+$S run-exclusive -- sh -c 'until [ -e "$1" ]; do sleep 0.1; done; env -u FABRIKITO_RUN_EXCLUSIVE_HELD FACTORY_RUN_EXCLUSIVE_HELD="$FABRIKITO_RUN_EXCLUSIVE_HELD" "$2" run-exclusive -- sh -c "echo Q start >> \"\$0\"" "$3"' x $sl/goQ "$S" $sl/marks 2>$sl/Q.err & sQ=$!
+rx_until "[ -e '$FABRIKITO_RUN_LOCK.2.holder' ]"; q2=$?
+$S run-exclusive -- $rx/hold B $sl/marks $sl/goB 2>$sl/B.err & sB=$!
+rx_until "grep -q 'B start' $sl/marks 2>/dev/null"; qb=$?
+touch $sl/goQ; rx_until "grep -q 'Q start' $sl/marks 2>/dev/null"; qs=$?
+touch $sl/goB; rx_wait $sQ; qrc=$?; rx_wait $sB; brc=$?
+[ $q2 = 0 ] && [ $qb = 0 ] && [ $qs = 0 ] && [ $qrc = 0 ] && [ $brc = 0 ] && ! grep -q 'waiting' $sl/Q.err \
+  && ok "run-exclusive with two slots: a run nested in the slot-2 holder with only FACTORY_RUN_EXCLUSIVE_HELD naming that slot starts at once" || { bad "run-exclusive: nesting under the old variable in slot 2 (slot2=$q2 b=$qb q started=$qs q=$qrc b=$brc)"; cat $sl/marks; cat $sl/Q.err; }
 # A value that is not a whole number from 1 to the host's core count is refused before the command runs,
 # naming the value and where it came from: in the file and in the environment alike. An empty variable
 # counts as unset.

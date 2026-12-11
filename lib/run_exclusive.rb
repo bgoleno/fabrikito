@@ -128,7 +128,15 @@ def slots_in_force(file)
     if st.uid != Process.uid || (st.mode & 0o022) != 0
       raise SlotsError, format("%s is owned by another user or can be written by its group or others (mode %o), and the number of runs at once is never read from it, so nothing was run: make it yours alone (chmod go-w), or remove it", file, st.mode & 0o777)
     end
-    v = File.open(file, File::RDONLY | File::NOFOLLOW | File::NONBLOCK) { |f| f.read(64).to_s }
+    # The file opened is checked again, as open_lock does: what the name led to at the lstat may have
+    # been replaced before the open (sec on #568).
+    v = File.open(file, File::RDONLY | File::NOFOLLOW | File::NONBLOCK) do |f|
+      fs = f.stat
+      unless fs.file? && fs.nlink == 1 && fs.uid == Process.uid && (fs.mode & 0o022) == 0 && fs.dev == st.dev && fs.ino == st.ino
+        raise SlotsError, "#{file} changed while it was read, so nothing was run: run again"
+      end
+      f.read(64).to_s
+    end
     v = utf8(v).scrub.sub(/\n\z/, "")
     host = slots_value(v, "#{file} holds", cores)
     from = "from #{file}"
@@ -208,25 +216,24 @@ end
 # With more than one run at once (#559) the parent may hold any slot of the lock: the lock file itself
 # (slot 1) or <lock>.<n> (slot n), so the variable may name either (tl on #559). slots: whether a slot
 # file counts; the old-name lock has none.
+# A slot file is matched as bytes, not by a pattern made from the lock's path: ruby 2.6 cannot build one
+# from a path that is not valid UTF-8, and would end the run in a stack trace before lock_dir! could
+# refuse the folder with its message (tl on #568).
+def slot_file_of?(name, lk)
+  pre = lk.b + ".".b
+  b = name.b
+  b.start_with?(pre) && b[pre.size..-1].match?(/\A[1-9][0-9]*\z/n)
+end
+
 def held_by_parent?(value, lk, slots = false)
   m = utf8(value.to_s).scrub.match(/\A(.+):(\d+)\z/)
-  return false unless m && (m[1] == lk || (slots && m[1] =~ /\A#{Regexp.escape(lk)}\.[1-9][0-9]*\z/))
+  return false unless m && (m[1] == lk || (slots && slot_file_of?(m[1], lk)))
   rec = record("#{m[1]}.holder")
   rec.is_a?(Hash) && rec["pid"] == m[2].to_i && alive?(m[2].to_i)
 end
 
-if show_slots
-  begin
-    n, from = slots_in_force(slots_file)
-    puts "#{n} at once (#{from})"
-    exit 0
-  rescue SlotsError => e
-    puts "error: #{e.message}"
-    exit 1
-  end
-end
-
-if [[ENV["FABRIKITO_RUN_EXCLUSIVE_HELD"], lock, true], [ENV["FACTORY_RUN_EXCLUSIVE_HELD"], lock, true], [ENV["FACTORY_RUN_EXCLUSIVE_HELD"], legacy, false]]
+# --slots runs nothing, so it never nests: it goes on to the folder's checks below.
+if !show_slots && [[ENV["FABRIKITO_RUN_EXCLUSIVE_HELD"], lock, true], [ENV["FACTORY_RUN_EXCLUSIVE_HELD"], lock, true], [ENV["FACTORY_RUN_EXCLUSIVE_HELD"], legacy, false]]
    .any? { |value, lk, s| lk && held_by_parent?(value, lk, s) }
   begin
     exec([args[0], args[0]], *args[1..-1])
@@ -351,6 +358,21 @@ rescue Errno::ENOENT
   nil
 rescue SystemCallError => e
   die("cannot read #{lock}: #{e.message}")
+end
+# fabrikito check (#559): the number of runs at once in force, and where it came from. The folder's checks
+# come first, as a run's do, so check never shows a number from a folder that every run refuses (sec on
+# #568); a refusal is printed as a run prints it. A folder that is not there yet is not made: the first
+# run makes it, and until then the number is the default.
+if show_slots
+  lock_dir!(File.dirname(lock)) if (File.lstat(File.dirname(lock)) rescue nil)
+  begin
+    n, from = slots_in_force(slots_file)
+    puts "#{n} at once (#{from})"
+    exit 0
+  rescue SlotsError => e
+    puts "error: #{e.message}"
+    exit 1
+  end
 end
 lock_dir!(File.dirname(lock), default_lock)
 # The slots (#559): slot 1 is the lock file itself, slots 2..N are <lock>.2 ... <lock>.N, each a lock of
@@ -539,6 +561,7 @@ def wait_for(lock, files, started, old_name, old_lock = nil, on_wait = nil)
     # Only the earliest waiting run tries the lock, each of its slots in turn; the others wait their
     # turn, however free a slot is.
     got = nil
+    moved = false
     if n == 0
       files.each do |s|
         f = open_lock(s)
@@ -553,12 +576,15 @@ def wait_for(lock, files, started, old_name, old_lock = nil, on_wait = nil)
             got = s
             break
           end
+          moved = true
         end
         f.close
         f = nil
       end
     end
     break if got
+    # A slot whose name had moved is tried again at once, on what the name leads to now, as before #559.
+    next if moved
     now = Time.now
     line = n.zero? ? "" : "; #{n} earlier run#{n == 1 ? " is" : "s are"} waiting ahead of this one"
     if !waited
