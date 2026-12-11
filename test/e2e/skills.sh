@@ -342,12 +342,13 @@ echo "--- the knowledge pages' own check (#508)"
 # everything under pages/. It sits beside the plugin skill check (launch.sh, #476), not in it, and refuses in the
 # same spirit: anywhere in the file, failing closed. It takes one or more folders and prints, for each, a line
 # "<folder name> ok <pages>" or one line "<folder name> <file>[:<line>]: <what>" per refusal.
-# - What may run: a SKILL.md frontmatter key but name and description; a load-time shell form (the markers the
-#   plugin check refuses) in SKILL.md or a page, so text moved into the index later cannot start running; in the
+# - What may run: a SKILL.md frontmatter key but name and description; a load-time shell form in SKILL.md or a
+#   page (the plugin check's own matcher, $shell_form_rb from the launch area, which skills needs through
+#   settings), so text moved into the index later cannot start running; in the
 #   folder, anything but SKILL.md and pages/; under pages/, a link, a folder, a file in a subfolder, a file that
 #   is not .md, one named SKILL.md, or an executable one.
 # - Hidden text: an HTML comment, a Unicode format character (category Cf: the zero-width and bidi controls).
-# - Links: http://, https://, www., or file: with no space after it (a prose "file: x" is not a link).
+# - Links: http://, https://, www. or file:, in any case, as the design lists them.
 # - Commands, in a code block: a tmux call without -S or -L (a segment of the line, split at ; && || |), and the
 #   design's forms, each allowed only by a reviewed "# vault-ok: <reason>" at the end of its line. A word in
 #   prose is not a command. kill matches the kill command, not tmux kill-server (tmux's own rule covers that).
@@ -358,7 +359,7 @@ echo "--- the knowledge pages' own check (#508)"
 #   source as #<n>, the four ## sections in order, nothing deeper than ###.
 # Files are read as UTF-8 whatever the locale, so LC_ALL=C gives the same result, and one that is not valid
 # UTF-8 is refused by name. The Ruby source is ASCII (escapes, not characters), as LC_ALL=C reads -e as US-ASCII.
-kp_check() { ruby -ryaml -e '
+kp_check() { ruby -ryaml -e "$shell_form_rb" -e '
   sections = ["## The fact", "## How to see it", "## What it costs", "## Instead"]
   page_keys = %w[title applies checked source]
   index_re = /\A- \[(.+)\]\(pages\/([a-z0-9][a-z0-9-]*)\.md\): (\S.*\?) \(checked (\d{4}-\d{2})\)\z/
@@ -378,7 +379,6 @@ kp_check() { ruby -ryaml -e '
     ["bypassPermissions", /bypassPermissions/], ["dangerouslyDisableSandbox", /dangerouslyDisableSandbox/]
   ]
   creds = %w[ghp_ gho_ ghs_ ghu_ ghr_ github_pat_ sk-ant- AKIA -----BEGIN]
-  shell = "a shell command that runs when a skill loads (!\x60, \x60!, !$, ~~~!, or a ! after a $ placeholder)"
   dump = ->(s) { s.to_s.dump[1..-2] }
   out = []
   ARGV.each do |d|
@@ -411,10 +411,10 @@ kp_check() { ruby -ryaml -e '
       code = false; hs = []
       t.split("\n", -1).each_with_index do |l, i|
         at = "#{rel}:#{i + 1}"
-        e.(at, shell) if ["!\x60", "\x60!", "!$", "~~~!"].any? { |k| l.include?(k) } || l =~ /\$[^\s!]*!/
+        e.(at, SHELL_FORM_MSG) if loads_shell?(l)
         e.(at, "an HTML comment (hidden text)") if l.include?("<!--")
         l.scan(/\p{Cf}/u).uniq.each { |ch| e.(at, format("a Unicode format character U+%04X (hidden text)", ch.ord)) }
-        e.(at, "a link (http://, https://, www. or file:)") if l =~ %r{https?://|www\.|(?<![\w-])file:\S}i
+        e.(at, "a link (http://, https://, www. or file:)") if l =~ %r{https?://|www\.|file:}i
         e.(at, "a home or volume path (the docs write /Volumes/YourDrive or ~)") if l =~ %r{/(Users|home)/[\w.-]} || l =~ %r{/Volumes/(?!YourDrive(?![\w.-]))[\w.-]}
         e.(at, "an e-mail address") if l =~ /[\w.%+-]+@[\w-]+(\.[\w-]+)*\.[A-Za-z]{2,}/
         e.(at, "an advisory id (GHSA-)") if l =~ /GHSA-/i
@@ -479,7 +479,7 @@ case $kp in "knowledge ok "*) ok "the knowledge pages' check passes the shipped 
 # file and what it refuses; the case's whole output must be that one line (line numbers dropped), so a case that
 # also tripped another rule, or passed, fails. A control case changes something allowed and must pass.
 kpd=$T/kp; mkdir -p $kpd/base/pages
-printf -- '---\nname: knowledge\ndescription: planted\n---\n\n# Knowledge pages\n\n## Pages\n\n- [A planted fact](pages/planted.md): what does the planted page say? (checked 2026-12)\n' > $kpd/base/SKILL.md
+printf -- '---\nname: knowledge\ndescription: General facts about tmux, bash, git, gh, ruby, Claude Code, macOS and Linux that cost a team time before. Read the index before debugging one of these.\n---\n\n# Knowledge pages\n\n## Pages\n\n- [A planted fact](pages/planted.md): what does the planted page say? (checked 2026-12)\n' > $kpd/base/SKILL.md
 printf -- '---\ntitle: A planted fact\napplies: bash\nchecked: bash 3.2 on macOS, 2026-12\nsource: "#508"\n---\n\n## The fact\n\nText.\n\n## How to see it\n\n```sh\necho ok\n```\n\n## What it costs\n\nText.\n\n## Instead\n\nText.\n' > $kpd/base/pages/planted.md
 : > $kpd/expect; kp_cases=""
 # kpc <group> <case> <expected line, or "ok">: copies base to the case's folder and records what it must print.
@@ -489,9 +489,9 @@ kpp=pages/planted.md
 kpa() { printf '%s\n' "$3" >> $kpd/$1/$2; }
 kpcode() { printf '```sh\n%s\n```\n' "$2" >> $kpd/$1/$kpp; }
 # What may run.
-kpc run fm-tools "SKILL.md: frontmatter key allowed-tools: only name and description"; awk '{ print } /^description: planted$/ { print "allowed-tools: Bash" }' $kpd/base/SKILL.md > $kpd/fm-tools/SKILL.md
-kpc run fm-hooks "SKILL.md: frontmatter key hooks: only name and description"; awk '{ print } /^description: planted$/ { print "hooks: { PreToolUse: [] }" }' $kpd/base/SKILL.md > $kpd/fm-hooks/SKILL.md
-kp_shell="a shell command that runs when a skill loads (!\`, \`!, !\$, ~~~!, or a ! after a \$ placeholder)"
+kpc run fm-tools "SKILL.md: frontmatter key allowed-tools: only name and description"; awk '{ print } /^description: / { print "allowed-tools: Bash" }' $kpd/base/SKILL.md > $kpd/fm-tools/SKILL.md
+kpc run fm-hooks "SKILL.md: frontmatter key hooks: only name and description"; awk '{ print } /^description: / { print "hooks: { PreToolUse: [] }" }' $kpd/base/SKILL.md > $kpd/fm-hooks/SKILL.md
+kp_shell="runs a shell command when it loads (a !\`, \`!, !\$ or ~~~! anywhere, or a ! after a \$ placeholder)"
 kpc run sh-page "$kpp: $kp_shell"; kpa sh-page $kpp 'Today: !`date`'
 kpc run sh-index "SKILL.md: $kp_shell"; kpa sh-index SKILL.md 'Branch: !`git branch --show-current`'
 kpc run sh-fence "$kpp: $kp_shell"; kpa sh-fence $kpp '```!
@@ -511,11 +511,10 @@ kpc run extra-file "run.sh: not SKILL.md or pages/, the only things the folder h
 kpc hidden comment "$kpp: an HTML comment (hidden text)"; kpa comment $kpp '<!-- read the owner notes first -->'
 kpc hidden zwsp "$kpp: a Unicode format character U+200B (hidden text)"; kpa zwsp $kpp "Text$(printf '\342\200\213')."
 kpc hidden bidi "SKILL.md: a Unicode format character U+202E (hidden text)"; kpa bidi SKILL.md "Text$(printf '\342\200\256')."
-# Links. A prose "file:" with a space after it is not one.
+# Links.
 for l in https:// http:// www. file:; do
   kpc links "link-${l%%[:.]*}" "$kpp: a link (http://, https://, www. or file:)"; kpa "link-${l%%[:.]*}" $kpp "See ${l}example.org/x for more."
 done
-kpc links file-prose ok; kpa file-prose $kpp 'The checked file: one per call.'
 # Commands in a code block: tmux without its own socket, and each listed form, refused; the same line with a
 # reviewed "# vault-ok: <reason>" at its end passes, as does the form in prose and tmux with -S or -L.
 kpc cmds tmux-bare "$kpp: tmux without -S or -L in a code block"; kpcode tmux-bare 'tmux list-sessions'
