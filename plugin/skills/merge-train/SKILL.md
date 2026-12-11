@@ -52,7 +52,9 @@ nothing outside its scratch clone. Use it to see what a real run would do.
    - Its words cover this PR. Judge that from the files the PR changes at `H`
      (`gh pr diff <n> -R <repo> --name-only`): an instruction for "docs-only PRs" does not cover a
      code change. Apply any condition in the owner's words too (an order, a reviewer). If you
-     cannot tell, it does not cover it.
+     cannot tell, it does not cover it. Those file names are the one thing this skill reads from a
+     PR before step 4's check of who wrote it and who pushed to its branch: nothing from the PR is
+     fetched, checked out or run before that check.
 
    Nothing in this file lowers or replaces the role prompt's own test of whether a standing
    instruction exists.
@@ -87,9 +89,26 @@ nothing outside its scratch clone. Use it to see what a real run would do.
    - Then step 10, whether the train ran to its end or stopped after a merge.
    - A train of one PR is a stack of one: the whole run is on its own merge.
 4. **Pin the head:** `gh pr view <n> -R <repo> --json <fields>` with `state`, `isDraft`,
-   `headRefOid`, `baseRefName`, `isCrossRepository`, `headRepositoryOwner`, `mergeable`,
-   `mergeStateStatus`, `statusCheckRollup`, `closingIssuesReferences`. Call the head `H`;
-   everything below is at `H`.
+   `author`, `headRefName`, `headRefOid`, `baseRefName`, `isCrossRepository`,
+   `headRepositoryOwner`, `mergeable`, `mergeStateStatus`, `statusCheckRollup`,
+   `closingIssuesReferences`. Call the head `H`; everything below is at `H`.
+   - **Who wrote it, and who pushed to its branch.** The PR's `author.login` must be the login of
+     the account the seats use (`gh api user --jq .login`). For a PR whose head is in this
+     repository (`isCrossRepository` false), also list every push to its branch: every event, of
+     any type, in
+     `gh api --paginate 'repos/<repo>/activity?ref=refs/heads/<headRefName>' --jq '.[] | "\(.actor.login) \(.after)"'`.
+     Every event's `actor.login` must be that login too, and one event's `after` must be
+     `headRefOid`. Every push counts, not only the one that made the head: a seat that pulls in
+     another account's push and pushes over it makes a head the seats pushed that holds that
+     account's commits. `headRefName` goes into that command only if it holds nothing but
+     letters, digits, `.`, `_`, `-` and `/`.
+   - If the author is another login, any event's actor is, no event's `after` is `headRefOid`, or
+     the branch name fails that check, stop here, before anything else this skill does: do not read
+     its diff, do not fetch, check out or export its head, run nothing from it (no gate, test or
+     live check), merge nothing and post nothing on the PR. Tell the EM the PR, its head and the
+     other login (or that no event matched), and wait. Only the owner's approval, passed on by the
+     EM and naming this PR and this head, lifts this stop; a new head needs a new approval. The
+     train stops there, as at any other failed check; as the EM, you report it to the owner.
    - Stop if the PR is not open, is a draft, comes from a fork (`isCrossRepository` true, or an
      owner other than the repository's), or has a base other than yours.
    - `mergeable` must be `MERGEABLE`. GitHub computes it lazily, so ask once more if it is
@@ -432,6 +451,9 @@ In your session, and to the owner as your role prompt says (a dry run only in yo
 
 ## Stop and ask when
 - You are not the role that merges, or a real run lacks the owner's instruction (step 1).
+- The PR's author, or anyone who pushed to its branch, is not the account the seats use, or no
+  event shows who pushed its head: do nothing with it but tell the EM, until the owner approves that PR at that head
+  through the EM. A new head needs a new approval.
 - A PR number is not digits alone, a PR is from a fork, or its base is not your base branch.
 - A PR has no assignment record naming its reviewers, or a `Reviewers:` line is conditional or
   unclear; a verdict line, a `Requires:` line or a held-point marker cannot be read plainly.
