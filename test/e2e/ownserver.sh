@@ -91,6 +91,49 @@ ow_up "$s1" o1-oa && ow_up "$s2" o2-oa && ok "a bare tmux kill-server with TMUX 
 [ -S "$s1" ] && tmux -S "$s1" kill-server 2>/dev/null; sleep 0.5
 ! ow_up "$s1" o1-oa && ow_up "$s2" o2-oa && ow_up "$s2" o2-ob && ok "stopping one team's server leaves the other team's seats running" || bad "after stopping o1's server: o2-oa $(ow_up "$s2" o2-oa && echo up || echo gone)"
 
+# The other commands find the server from the team file alone, with TMUX and TMUX_TMPDIR unset. view --print
+# runs no tmux: each pane's command names the socket. migrate may make no call: any it makes names it.
+for c in "titles" "say ob hello-320" "flush ob" "attach oa" "view --print" "migrate"; do
+  owr $T/ow2 $S -c $T/ow2.yaml $c
+  case $c in
+    "view --print") [ "$calls" = 0 ] && [ "$(echo "$out" | grep -o -F "tmux -S '$s2' attach -t '=o2-o" | wc -l | tr -d ' ')" = 2 ] ;;
+    migrate) awk -F'\t' -v s="$s2" '$1 == "-V" { next } !($1 == "-S" && $2 == s) { n++ } END { exit n > 0 }' $T/ow.log ;;
+    *) ow_one "$s2" ;;
+  esac && ok "$c with tmux_server: own and TMUX unset: every tmux call names the team's socket" || { bad "$c's tmux calls in own mode"; ow_show; }
+done
+# attach from a pane of another tmux server (the user's own tmux): it switches no client of the team's server,
+# and stops with the command to run from a plain terminal.
+owr $T/ow2 "TMUX=$T/tmux/tmux-$(id -u)/default,1,0" $S -c $T/ow2.yaml attach oa
+[ $rc -ne 0 ] && ! grep -q 'switch-client' $T/ow.log && echo "$out" | grep -qF "tmux -S '$s2' attach -t '=o2-oa'" && echo "$out" | grep -qF "plain terminal" \
+  && ok "attach from a pane of another tmux server switches no client, and gives the command to run from a plain terminal" || { bad "attach from another server's pane"; ow_show; }
+# The SendMessage log hook: its settings name the team's socket, and a uds: address of o2-ob's pane process
+# resolves to ob through it, with TMUX unset and TMUX_TMPDIR naming no folder.
+grep -qF -- "--tmux-socket=$T/ow2/tmux/server" $T/ow2/settings/oa.json && ok "the seats' log hook is given the team's socket" || { bad "the log hook's arguments in own mode"; grep -o 'log_message.sh[^]]*' $T/ow2/settings/oa.json | head -2; }
+owpp=$(tmux -S "$s2" display-message -p -t '=o2-ob:' '#{pane_pid}' 2>/dev/null)
+: > $T/ow-msg.log
+printf '%s' '{"hook_event_name":"PostToolUse","tool_name":"SendMessage","tool_input":{"to":"uds:/x/'$owpp'.sock","message":"hello-320"},"tool_response":{"success":true}}' \
+  | env -u TMUX TMUX_TMPDIR=$T/no-such-dir $SRC/lib/log_message.sh "--tmux-socket=$T/ow2/tmux/server" $T/ow-msg.log oa o2-oa=oa o2-ob=ob
+[ -n "$owpp" ] && [ "$(cut -f3 $T/ow-msg.log)" = ob ] && ok "log_message.sh --tmux-socket resolves a uds: address on the team's server, with TMUX unset" || bad "log_message.sh --tmux-socket: '$(cat $T/ow-msg.log)' (pane pid '$owpp')"
+# The live-test label: accepted where TEAM_STATE_DIR named the state folder, refused where it did not.
+owr $T/ow2 TEAM_ROLE=live-test $S -c $T/ow2.yaml say ob hello-label-320
+! echo "$out" | grep -qF "TEAM_ROLE 'live-test'" && ok "say as live-test is let through on a team's own server when TEAM_STATE_DIR named its state folder" || { bad "say as live-test with TEAM_STATE_DIR in own mode"; ow_show; }
+: > $T/ow.log; out=$(env -u TMUX -u TMUX_TMPDIR -u TEAM_STATE_DIR OW_LOG=$T/ow.log "PATH=$T/owtmux:$PATH" TEAM_ROLE=live-test $S -c $T/ow3.yaml say --default-socket oa hi-320 2>&1 </dev/null); rc=$?; calls=$(grep -c . $T/ow.log)
+[ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "TEAM_ROLE 'live-test'" && echo "$out" | grep -qF "TEAM_STATE_DIR" && ok "say as live-test is refused on a team's own server when TEAM_STATE_DIR did not name its state folder" || { bad "say as live-test without TEAM_STATE_DIR in own mode"; ow_show; }
+
+# A state path with a space and a quote: the team starts there, and the view's command reaches its server.
+ow_yaml $T/ow4.yaml o4 o4 own
+owq="$T/ow q'4"; s4="$OWT/ow q'4/tmux/server"
+owr "$owq" $S -c $T/ow4.yaml up --no-view
+ow_one "$s4" && ow_up "$s4" o4-oa && ok "up with a space and a quote in the state path: the seats run on the server in it" || { bad "up with a space and a quote in the state path"; ow_show; }
+owr "$owq" $S -c $T/ow4.yaml view --print
+# The pane's command as the view writes it into AppleScript, read back, then run with a stand-in tmux that
+# records the socket it is given.
+owv=$(printf '%s\n' "$out" | grep -o 'tmux -S .* attach -t .=o4-oa.' | head -1 | ruby -e 'print STDIN.read.chomp.gsub(/\\(.)/, "\\1")')
+mkdir -p $T/owvt; printf '#!/bin/sh\nprintf "%%s" "$2" > %s/owv.sock\n' $T > $T/owvt/tmux; chmod +x $T/owvt/tmux; rm -f $T/owv.sock
+[ -n "$owv" ] && PATH=$T/owvt:$PATH sh -c "$owv" && [ "$(cat $T/owv.sock 2>/dev/null)" = "$s4" ] && ok "the view's command for a seat names its server's socket, a space and a quote in it, as the shell reads it" || bad "the view's command with a space and a quote: '$owv', socket given '$(cat $T/owv.sock 2>&1)'"
+owr "$owq" $S -c $T/ow4.yaml down --yes; sleep 0.5
+! tmux -S "$s4" has-session 2>/dev/null && ok "down with a space and a quote in the state path leaves no server" || bad "o4's server is still up"
+
 # down: kills the sessions by name on the team's socket and nothing else; no server is left after the last.
 owr $T/ow2 $S -c $T/ow2.yaml down --yes
 sleep 0.5
@@ -115,6 +158,30 @@ owr3 $S -c $T/ow3.yaml down --yes --default-socket
 sleep 0.5
 ! tmux -S "$s3" has-session 2>/dev/null && ok "down --yes --default-socket stops that team, and no server is left" || bad "o3's server is still up"
 
+# test/live-env.sh down stops a team's own server, by its socket, before it removes the folder: else the
+# server would run on with its socket gone.
+LE=$SRC/test/live-env.sh
+ow_yaml $T/ow5.yaml o5 o5 own
+if le5=$($LE new 2>/dev/null) && [ -d "$le5" ]; then
+  s5=$(cd "$le5" && pwd -P)/state/tmux/server
+  $LE run "$le5" env TEAM_VIEW=0 $S -c $T/ow5.yaml up --no-view >/dev/null 2>&1
+  p5=$(cat "$le5/state/tmux/server.pid" 2>/dev/null)
+  ow_up "$s5" o5-oa && [ -n "$p5" ] && ok "a team with tmux_server: own started under test/live-env.sh run is on the server in its state folder" || bad "o5 under live-env.sh: not on $s5 (pid '$p5')"
+  $LE down "$le5" >/dev/null 2>&1
+  for i in 1 2 3 4 5 6; do [ -n "$p5" ] && kill -0 "$p5" 2>/dev/null || break; sleep 0.5; done
+  if [ -n "$p5" ] && ! kill -0 "$p5" 2>/dev/null && [ ! -e "$le5" ]; then ok "test/live-env.sh down stops the team's own server before it removes the folder"
+  else bad "test/live-env.sh down left the team's own server (pid $p5) or the folder"; [ -z "$p5" ] || kill "$p5" 2>/dev/null; fi
+else
+  bad "test/live-env.sh new failed"
+fi
+
+# check says so when another team file in teams/ has the same team:, which means the same state folder and,
+# in own mode, the same server.
+mkdir -p $T/owinst/teams; cp $SRC/fabrikito $T/owinst/fabrikito; for p in lib roles plugin; do ln -s $SRC/$p $T/owinst/$p; done
+ow_yaml $T/owinst/teams/a.yaml o6 o6a own; ow_yaml $T/owinst/teams/b.yaml o6 o6b own; ow_yaml $T/owinst/teams/c.yaml o7 o7 own
+out=$(env -u TEAM_STATE_DIR $T/owinst/fabrikito -c $T/owinst/teams/a.yaml check 2>&1); rc=$?
+echo "$out" | grep -F "b.yaml" | grep -qF "same state folder" && ! echo "$out" | grep -qF "c.yaml" && ok "check names another team file in teams/ with the same team:, and the state folder they share" || { bad "check with two team files of one team: (rc=$rc)"; echo "$out" | grep -i -E 'same|b\.yaml' | head -3; }
+
 # No server is left behind by this area.
-for s in "$s1" "$s2" "$s3"; do ! tmux -S "$s" has-session 2>/dev/null || bad "a server is left at $s"; done
+for s in "$s1" "$s2" "$s3" "$s4"; do ! tmux -S "$s" has-session 2>/dev/null || bad "a server is left at $s"; done
 e2e_end=ownserver # the last line: test/e2e.sh checks that the file ran to here
