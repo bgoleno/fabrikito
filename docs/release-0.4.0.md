@@ -18,8 +18,8 @@ exists, a team on a pinned release has none of it, and 0.3.0 is the latest relea
    the state folder: the notes, the message log and the triage records) into the configured one, or
    remove it, before `up`. No rule of 0.4.0 names the old folder. If you upgraded without stopping
    first, 0.4.0 refuses `up` and `down` there: stop the seats with
-   `TEAM_STATE_DIR=<the folder spelt without those characters> ./fabrikito down --yes`, then move the
-   contents. A team whose paths have none of these characters has nothing to do here.
+   `TEAM_STATE_DIR=<the absolute path of the folder spelt without those characters> ./fabrikito down --yes`
+   (0.4.0 refuses a relative value), then move the contents. A team whose paths have none of these characters has nothing to do here.
 
 2. **If you set a variable with an old name, add the new name beside it.** 0.4.0 reads both, and the
    new name wins when both are set. Drop the old name once no checkout from before the rename runs on
