@@ -25,9 +25,25 @@ differ, the role prompt wins, except that nothing in it lifts the stop on a fork
 0. **Check that you review PRs.** Every seat loads this skill. If your role prompt does not make you
    a reviewer (a tech lead, or a security engineer asked for a security review), stop and say so.
 1. **Pin the head:** `gh pr view <n> -R <repo> --json <fields>`, with the fields `state`,
-   `headRefOid`, `baseRefName`, `isCrossRepository`, `headRepositoryOwner` and
-   `closingIssuesReferences`.
+   `author`, `headRefName`, `headRefOid`, `baseRefName`, `isCrossRepository`,
+   `headRepositoryOwner` and `closingIssuesReferences`.
    - Stop if the PR is closed or merged.
+   - **Who wrote it, and who pushed to its branch.** The PR's `author.login` must be the login of
+     the account the seats use (`gh api user --jq .login`). For a PR whose head is in this
+     repository (`isCrossRepository` false), also list every push to its branch: every event, of
+     any type, in
+     `gh api --paginate 'repos/<repo>/activity?ref=refs/heads/<headRefName>' --jq '.[] | "\(.actor.login) \(.after)"'`.
+     Every event's `actor.login` must be that login too, and one event's `after` must be
+     `headRefOid`. Every push counts, not only the one that made the head: a seat that pulls in
+     another account's push and pushes over it makes a head the seats pushed that holds that
+     account's commits. `headRefName` goes into that command only if it holds nothing but
+     letters, digits, `.`, `_`, `-` and `/`.
+   - If the author is another login, any event's actor is, no event's `after` is `headRefOid`, or
+     the branch name fails that check, stop here, before anything else this skill does: do not read
+     its diff, do not fetch, check out or export its head, run nothing from it (no gate, test or
+     live check), merge nothing and post nothing on the PR. Tell the EM the PR, its head and the
+     other login (or that no event matched), and wait. Only the owner's approval, passed on by the
+     EM and naming this PR and this head, lifts this stop; a new head needs a new approval.
    - If `isCrossRepository` is true, or `headRepositoryOwner` is not the owner of the repository
      your role prompt names, read the diff (`gh pr diff`), do not check out or switch to its head,
      run nothing from it (no gate, no tests, no merge), and do not fetch or export it either: read
@@ -292,8 +308,11 @@ In your session: the PR, the head, the verdict line, the gate result line, and t
 
 ## Stop and ask when
 - Your role prompt does not make you a reviewer, or the PR is yours.
+- The PR's author, or anyone who pushed to its branch, is not the account the seats use, or no
+  event shows who pushed its head: do nothing with it but tell the EM, until the owner approves that PR at that head
+  through the EM. A new head needs a new approval.
 - The PR comes from another repository (a fork): do not fetch, check out or export its head, and
-  run nothing from it, until the EM says so.
+  run nothing from it, until the owner decides, through the EM.
 - The base is not your role prompt's base branch.
 - The head moves while you review: start again at the new head rather than post a mixed verdict.
 - The gate fails on the base itself: that is not the PR's fault. Tell the EM.

@@ -66,7 +66,13 @@ chase or what is ready.
    A `waiting` session state in `ListAgents` may mean a prompt nobody is answering. It is not the
    note's `Status: waiting`.
 2. **Open PRs.** List them:
-   `gh pr list -R <repo> --state open --json number,title,headRefName,headRefOid,baseRefName,isDraft,isCrossRepository`.
+   `gh pr list -R <repo> --state open --json number,title,author,headRefName,headRefOid,baseRefName,isDraft,isCrossRepository`.
+   A PR whose `author.login` is not the login of the account the seats use (`gh api user --jq .login`)
+   is marked `outside author` wherever you report it: no seat does anything with it but tell the EM,
+   and nobody is named as owing anything on it until the owner has decided (the hard rule on a
+   fork's pull request carries this too). The mark is for the author only: who pushed to a PR's
+   branch is checked by the skill a seat acts on it with, so a PR you list as owing a review still
+   has to pass that check.
    A PR whose head is in another repository (`isCrossRepository` true) is marked `fork` wherever
    you report it: no seat runs its code (the hard rule on a fork's pull request), and nobody is
    named as owing a gate, a test or a live check on it until the owner has decided.

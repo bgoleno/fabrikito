@@ -101,6 +101,8 @@ them. Where the two differ, the role prompt wins.
    - `git push origin <branch>:<branch>`, as a command of its own. Naming both sides sends it to
      your branch whatever the branch's upstream or `push.default` is. Never a bare `git push`, and
      never force-push.
+   - If the push is refused as not a fast-forward, someone else pushed to your branch: stop and
+     tell the EM. Do not pull, merge or rebase the remote branch in, and do not force-push.
 6. **Write the PR body to a file** with the Write tool, outside your worktree (your scratch folder),
    from the repository's pull request template if it has one:
    - the `Closes #<n>` and `Refs #<n>` lines from step 2 (one `Closes` line per issue the PR completes);
