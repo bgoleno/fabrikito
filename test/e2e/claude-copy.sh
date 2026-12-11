@@ -18,6 +18,22 @@ fc=$(PATH=$T/brk:/usr/bin:/bin TEAM_STATE_DIR=$T/state2 TEAM_VIEW=0 $S -c $T/tc.
 mkdir -p $T/state4/bin/claude-9.9.9 && printf 'x' > $T/state4/bin/claude-9.9.9/claude && ino=$(fs_dev_ino $T/state4/bin/claude-9.9.9/claude)
 fc=$(TEAM_STATE_DIR=$T/state4 TEAM_VIEW=0 $S -c $T/tc.yaml up --no-view 2>&1); rc=$?
 [ $rc -ne 0 ] && [ -n "$ino" ] && [ "$(fs_dev_ino $T/state4/bin/claude-9.9.9/claude)" = "$ino" ] && [ -z "$(ls -A $T/state4/bin/claude-9.9.9 | grep partial)" ] && ! tmux has-session -t '=tc-x' 2>/dev/null && ok "an existing file at the copy's path is never replaced (no partial left, and the start is refused while it is not runnable)" || { bad "copy race (rc=$rc)"; echo "$fc" | tail -2; ls -la $T/state4/bin/claude-9.9.9; }
+echo "--- a running seat whose state folder path the process lister prints escaped is not REPLACED (#497)"
+# lsof prints #442's characters (which Ruby's File.expand_path dropped on macOS) as \xHH bytes: the copy's
+# path read back from it must be the one on disk, or status shows REPLACED and up asks for a restart. The
+# state folder sits alone in its own parent, so no other area counts it as a team beside its own.
+e7=$T/st497/$(printf 'st\342\200\214\342\200\215\342\200\216\342\200\217\342\200\252\342\200\253\342\200\254\342\200\255\342\200\256\342\201\252\342\201\253\342\201\254\342\201\255\342\201\256\342\201\257\357\273\277')
+mkdir -p "$e7"; e7r=$(cd "$e7" && pwd -P)
+e7s() { TEAM_STATE_DIR="$e7" TEAM_VIEW=0 $S -c $T/tc.yaml "$@"; }
+e7s up --no-view >/dev/null 2>&1
+e7o=; for e7i in $(seq 1 50); do e7o=$(e7s status 2>&1); echo "$e7o" | grep -E '^x ' | grep -qE "/bin/claude-|REPLACED" && break; sleep 0.2; done
+echo "$e7o" | grep -E '^x ' | grep -qF "$e7r/bin/claude-" && ! echo "$e7o" | grep -E '^x ' | grep -qF REPLACED \
+  && ok "status: a running seat whose state folder path is printed escaped shows its claude copy, not REPLACED" || { bad "status with an escaped state folder path"; echo "$e7o" | LC_ALL=C cat -v | tail -3; }
+e7o=$(e7s up --no-view 2>&1)
+echo "$e7o" | grep -qF "skip   x:" && ! echo "$e7o" | grep -qF ATTENTION \
+  && ok "a second up with that state folder: no restart notice" || { bad "a second up with an escaped state folder path"; echo "$e7o" | LC_ALL=C cat -v | tail -3; }
+e7s down --yes >/dev/null 2>&1
+rm -rf "$T/st497"
 echo "--- up never writes or trusts a file of the state folder through a link (#194)"
 # #165 and #174 refuse a link at the state folders; these are the files in them. A link at a file
 # up writes (the prompt, the kickoff, the launch script) would have up write wherever it points; a
@@ -62,6 +78,18 @@ fc=$(TEAM_STATE_DIR=$T/statec TEAM_VIEW=0 $S -c $T/tc.yaml up --no-view 2>&1); r
   && [ ! -e $T/statec/bin/$cv/.how ] && [ -z "$(ls -A $T/statec/bin/$cv | grep partial)" ] \
   && ok "up reuses a claude copy that matches the shared claude, unchanged and without a new copy" || { bad "a matching claude copy (rc=$rc)"; echo "$fc" | tail -3; ls -la $T/statec/bin/$cv; }
 TEAM_STATE_DIR=$T/statec $S -c $T/tc.yaml down --yes x >/dev/null 2>&1
+# A GNU stat first on PATH on macOS (Homebrew's coreutils with gnubin, #550): up reads the copy's size and
+# links as with the system's stat, so it makes a new copy and reuses a matching one, and starts the seat.
+gnu_stat $T/gnustat3
+fc=$(PATH=$T/gnustat3:$PATH TEAM_STATE_DIR=$T/statee TEAM_VIEW=0 $S -c $T/tc.yaml up --no-view 2>&1); rc=$?
+[ $rc = 0 ] && tmux has-session -t '=tc-x' 2>/dev/null && cmp -s $T/statee/bin/$cv/claude $T/bin/claude \
+  && ok "up with a GNU stat first on PATH makes the claude copy and starts the seat" || { bad "a new claude copy with a GNU stat first on PATH (rc=$rc)"; echo "$fc" | tail -3; }
+TEAM_STATE_DIR=$T/statee $S -c $T/tc.yaml down --yes x >/dev/null 2>&1
+mkdir -p $T/statef/bin/$cv && cp $T/bin/claude $T/statef/bin/$cv/claude && chmod 0555 $T/statef/bin/$cv/claude && ino=$(fs_dev_ino $T/statef/bin/$cv/claude)
+fc=$(PATH=$T/gnustat3:$PATH TEAM_STATE_DIR=$T/statef TEAM_VIEW=0 $S -c $T/tc.yaml up --no-view 2>&1); rc=$?
+[ $rc = 0 ] && tmux has-session -t '=tc-x' 2>/dev/null && [ -n "$ino" ] && [ "$(fs_dev_ino $T/statef/bin/$cv/claude)" = "$ino" ] \
+  && ok "up with a GNU stat first on PATH reuses a claude copy that matches the shared claude, and starts the seat" || { bad "a matching claude copy with a GNU stat first on PATH (rc=$rc)"; echo "$fc" | tail -3; }
+TEAM_STATE_DIR=$T/statef $S -c $T/tc.yaml down --yes x >/dev/null 2>&1
 # A hard link to the shared claude has its bytes, but a second name: refused too (sec on #234).
 mkdir -p $T/stated/bin/$cv && ln $T/bin/claude $T/stated/bin/$cv/claude
 fc=$(TEAM_STATE_DIR=$T/stated TEAM_VIEW=0 $S -c $T/tc.yaml up --no-view 2>&1); rc=$?

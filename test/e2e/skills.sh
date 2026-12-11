@@ -97,7 +97,7 @@ sk_has "$rp" 'a review folder under your own temp folder that a review of yours 
 sk_has "$p_qa" '`run`: to start the app and see a change working, from your own branch; for a PR, from an export of its head outside your worktree' \
   && ok "the example team's QA seat is told to run a PR's app from an export of its head, never from the head checked out in its worktree" || bad "the example team's run note does not keep a PR's head out of the QA seat's worktree"
 # A fork's PR: nothing of it is fetched, not only nothing run.
-sk_has "$rp" 'and do not fetch or export it either: read the diff and nothing else' && sk_has "$rp" 'do not fetch, check out or export its head, and run nothing from it, until the EM says so' \
+sk_has "$rp" 'and do not fetch or export it either: read the diff and nothing else' && sk_has "$rp" 'do not fetch, check out or export its head, and run nothing from it, until the owner decides, through the EM' \
   && ok "review-pr: for a fork's PR the reviewer reads the diff and fetches, checks out and runs nothing" || bad "review-pr: the stop for a fork's PR does not name the fetch and the checkout"
 sk_has "$st" "run nothing from it, export nothing of it, and ask the EM" && sk_has "$(sk_flat $SRC/plugin/skills/verify-behavior/SKILL.md)" "export nothing of it, and ask the EM" \
   && ok "security-triage and verify-behavior: for a fork's PR nothing of its head is checked out or exported" || bad "security-triage or verify-behavior: the fork stop does not name the export"
@@ -292,6 +292,69 @@ for sk in review-pr verify-behavior security-triage; do
     && ok "skill $sk says to link any other comment only on a line without the held-point words" \
     || bad "skill $sk does not keep other links off a held-point line"
 done
+echo "--- fabrikito:retro names knowledge pages as a place for a principle, with the security-lesson rule (#509)"
+rt=$(skflat retro)
+sk_has "$rt" '- a **knowledge page**, one of the pages of checked tool facts fabrikito ships, when the lesson is a general fact about a tool or platform that would still hold on a project you have never seen, not a rule.' \
+  && sk_has "$rt" 'A lesson from a security finding goes to `sec` and the EM first (step 2): no issue is filed for it until `sec` rates it, and for a medium or higher, nothing is filed until the fix is merged and the owner allows disclosure.' \
+  && sk_has "$rt" "If you are not sure whether a lesson touches a security finding or a guard (a permission rule, a hook, the tmux guard), treat it as one. A page states a tool's behaviour or a safe practice, never a weakness of fabrikito or of the project you work on, an exploit or its steps." \
+  && ok "retro's step 8 names a knowledge page as one place a principle can go, with the security-lesson rule" \
+  || bad "retro's step 8 does not name knowledge pages with the security-lesson rule"
+echo "--- a pull request is acted on only when the team's account wrote it and pushed its head, or the owner approved that head"
+# The four skills that act on a PR (review, QA check, triage, merge) check, before anything else they do,
+# who wrote the PR and who pushed to its branch: the author and every push, the one that made the head
+# among them, must be the account the seats use. A seat that pulls in another account's push and pushes
+# over it makes a head the seats pushed that holds that account's commits. Otherwise
+# the seat tells the EM and waits for the owner's approval of that PR at that head. The sentences are
+# the same in each skill, so a reworded copy cannot drift.
+pa_author='The PR'"'"'s `author.login` must be the login of the account the seats use (`gh api user --jq .login`).'
+pa_event='every event, of any type, in'
+pa_api='gh api --paginate '"'"'repos/<repo>/activity?ref=refs/heads/<headRefName>'"'"
+pa_jq='--jq '"'"'.[] | "\(.actor.login) \(.after)"'"'"
+pa_actor='Every event'"'"'s `actor.login` must be that login too, and one event'"'"'s `after` must be `headRefOid`.'
+pa_name='`headRefName` goes into that command only if it holds nothing but letters, digits, `.`, `_`, `-` and `/`.'
+pa_when='If the author is another login, any event'"'"'s actor is, no event'"'"'s `after` is `headRefOid`, or the branch name fails that check, stop here, before anything else this skill does:'
+pa_none='do not read its diff, do not fetch, check out or export its head, run nothing from it (no gate, test or live check), merge nothing and post nothing on the PR.'
+pa_tell='Tell the EM the PR, its head and the other login (or that no event matched), and wait.'
+pa_lift='Only the owner'"'"'s approval, passed on by the EM and naming this PR and this head, lifts this stop; a new head needs a new approval.'
+pa_stop='The PR'"'"'s author, or anyone who pushed to its branch, is not the account the seats use, or no event shows who pushed its head: do nothing with it but tell the EM, until the owner approves that PR at that head through the EM. A new head needs a new approval.'
+pa_pos() { local s=${1%%"$2"*}; [ "$s" != "$1" ] && echo ${#s} || echo -1; }
+for pair in 'review-pr|`state`, `author`, `headRefName`, `headRefOid`|If `isCrossRepository` is true, or `headRepositoryOwner` is not' \
+            'verify-behavior|`state`, `author`, `headRefName`, `headRefOid`|If `isCrossRepository` is true, or `headRepositoryOwner` is not' \
+            'security-triage|--json state,author,headRefName,headRefOid,|`git remote -v` must show the repository your role prompt names. Then `git fetch origin`.' \
+            'merge-train|`state`, `isDraft`, `author`, `headRefName`, `headRefOid`|comes from a fork (`isCrossRepository` true'; do
+  sk=${pair%%|*}; rest=${pair#*|}; fields=${rest%%|*}; fork=${rest#*|}
+  f=$(skflat $sk); stops=${f#*## Stop and ask when}
+  sk_has "$f" "$fields" && sk_has "$f" "$pa_author" \
+    && ok "skill $sk asks for the PR's author and branch, and goes on only when the author is the account the seats use" \
+    || bad "skill $sk does not ask for the PR's author and branch, or does not require the seats' account as author"
+  sk_has "$f" "$pa_event" && sk_has "$f" "$pa_api $pa_jq" && sk_has "$f" "$pa_actor" && sk_has "$f" "$pa_name" && ! sk_has "$f" 'select(.after ==' \
+    && ok "skill $sk lists every push to the branch from its activity, any event type, paginated, and requires the seats' account for each and one with the head" \
+    || bad "skill $sk does not require the seats' account for every push to the branch, or looks only at the push that made the head"
+  a=$(pa_pos "$f" "$pa_author"); k=$(pa_pos "$f" "$fork"); w=$(pa_pos "$f" "$pa_when")
+  sk_has "$f" "$pa_when" && sk_has "$f" "$pa_none" && sk_has "$f" "$pa_tell" && [ "$a" -ge 0 ] && [ "$k" -ge 0 ] && [ "$a" -lt "$k" ] && [ "$w" -lt "$k" ] \
+    && ok "skill $sk stops on another author or pusher before anything else it does, its stop on a fork's PR included, and tells the EM" \
+    || bad "skill $sk does not stop on another author or pusher before everything else it does (author at $a, stop at $w, fork stop at $k)"
+  sk_has "$f" "$pa_lift" && sk_has "$stops" "$pa_stop" && ! sk_has "$f" 'until the EM says so' \
+    && ok "skill $sk lifts that stop only on the owner's approval of that PR at that head, through the EM, and its stop list says so" \
+    || bad "skill $sk lets something other than the owner's approval of that head lift the stop, or its stop list does not say so"
+done
+# What comes before that check: team-status's mark covers the author only, and merge-train's standing
+# instruction reads the PR's file names alone before step 4.
+sk_has "$(skflat team-status)" 'The mark is for the author only: who pushed to a PR'"'"'s branch is checked by the skill a seat acts on it with' \
+  && sk_has "$(skflat merge-train)" 'Those file names are the one thing this skill reads from a PR before step 4'"'"'s check of who wrote it and who pushed to its branch: nothing from the PR is fetched, checked out or run before that check.' \
+  && ok "team-status says its outside-author mark leaves the push check to the skill, and merge-train reads only file names before that check" \
+  || bad "team-status or merge-train does not say what each does with a PR before the check of who wrote and pushed it"
+# assign reads the author of a PR an assignment names in step 3, which every assignment passes through
+# (step 4 runs only for work that changes files), so a review or a QA check of another account's PR is
+# not assigned. ready-for-review stops on a refused push instead of bringing the remote branch in.
+as3=$(skflat assign | sed -e 's/.* 3\. \*\*Check the seat\.\*\*//' -e 's/ 4\. \*\*Check the boundaries.*//')
+sk_has "$as3" 'If the assignment names a PR (a review or a verification does), read who wrote it first: `gh pr view <pr> -R <repo> --json author,isCrossRepository`.' \
+  && sk_has "$as3" 'If its `author.login` is not the login of the account the seats use (`gh api user --jq .login`), the PR is `outside author`: assign no work on it, and tell the owner, who decides.' \
+  && ok "assign reads the author of a PR named in any assignment, a review or a verification included, and assigns no work on another account's PR" \
+  || bad "assign does not read the author of a PR named in a review or verification assignment before assigning it"
+sk_has "$(skflat ready-for-review)" 'If the push is refused as not a fast-forward, someone else pushed to your branch: stop and tell the EM. Do not pull, merge or rebase the remote branch in, and do not force-push.' \
+  && ok "ready-for-review stops on a refused push and tells the EM, bringing nothing from the remote branch in" \
+  || bad "ready-for-review does not stop on a refused push"
 echo "--- the knowledge skill: its frontmatter, its rules for a reader, its index and its pages (#506)"
 # The skill every seat loads as /fabrikito:knowledge (design on #471, sections 3 and 6). Its frontmatter is
 # name and description only, the description is the design's sentence, and SKILL.md says that a page never

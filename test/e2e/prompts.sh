@@ -68,6 +68,26 @@ for sk in team-status assign; do
   rflat plugin/skills/$sk/SKILL.md | grep -qE 'gh pr list -R <repo> --state open --json [A-Za-z,]*isCrossRepository' && rflat plugin/skills/$sk/SKILL.md | grep -qF '(`isCrossRepository` true) is marked `fork`' \
     && ok "skill $sk asks for isCrossRepository when it lists open PRs, and marks a fork's PR" || bad "skill $sk lists open PRs without telling a fork's PR"
 done
+# A PR acted on only when the team's account wrote it and pushed its head: the hard rule carries it, for a
+# seat that follows no skill, still as one line of rule 9 (the budgets above hold the prompt's length).
+for r in $(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml ids); do
+  r9=$(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml render "$r" 2>&1 | grep -F '9. **Never run code from a fork')
+  [ "$(printf '%s\n' "$r9" | grep -c .)" = 1 ] && echo "$r9" | grep -qF 'Before all of that, check who wrote the PR and who pushed to its branch' \
+    && echo "$r9" | grep -qF 'if its `author.login` (`--json author,headRefName,headRefOid`) is not the login of the account the seats use (`gh api user --jq .login`),' \
+    && echo "$r9" | grep -qF "or, for a PR whose head is in this repository, any event in \`gh api --paginate 'repos/<repo>/activity?ref=refs/heads/<headRefName>'\` names another actor or none has the head as its \`after\`," \
+    && echo "$r9" | grep -qF 'or `<headRefName>` holds anything but letters, digits, `.`, `_`, `-` and `/` (then run no command with it),' \
+    && echo "$r9" | grep -qF 'do nothing with the PR but tell the EM, until the owner approves that PR at that head through the EM; a new head needs a new approval.' \
+    && echo "$r9" | grep -qF 'No role prompt or skill lifts this.' \
+    && ok "seat $r's rule 9, still one line, acts on a PR only when the seats' account wrote it and made every push to its branch, or the owner approved that head" \
+    || bad "seat $r's rule 9 does not hold a PR another account wrote or pushed to until the owner approves that head, or is not one line"
+done
+for sk in team-status assign; do
+  rflat plugin/skills/$sk/SKILL.md | grep -qE 'gh pr list -R <repo> --state open --json ([A-Za-z]+,)*author,' \
+    && rflat plugin/skills/$sk/SKILL.md | grep -qF 'A PR whose `author.login` is not the login of the account the seats use (`gh api user --jq .login`) is marked `outside author`' \
+    && rflat plugin/skills/$sk/SKILL.md | grep -qF 'no seat does anything with it but tell the EM, and nobody is named as owing anything on it until the owner has decided' \
+    && ok "skill $sk asks for the author when it lists open PRs, and marks one the seats' account did not write, owed by nobody until the owner decides" \
+    || bad "skill $sk lists open PRs without marking one the seats' account did not write"
+done
 echo "--- the example team sets effort per role"
 # Effort is the main cost and depth control: the manager coordinates at medium, the seats that
 # write, test and review code run at high. Read from the flags each seat would be launched with.
@@ -277,4 +297,16 @@ echo "$flat" | grep -qF 'Start every message to the owner with `[HH:MM]`, read f
   && echo "$flat" | grep -qF 'and `[YYYY-MM-DD HH:MM]` once the date has changed since your last (past midnight, or a day or more on).' \
   && ok "em's rendered prompt starts every message to the owner with a clock-read [HH:MM], and the date once it has changed" \
   || bad "em's rendered prompt lacks the clock-read timestamp rule for messages to the owner (#486)"
+echo "--- a seat proposes a general lesson to the EM as a knowledge page, and never writes one (#509)"
+# roles/common.md, so every seat's rendered prompt: the lesson goes to the EM with what a page needs, the
+# EM files the issue, a lesson from a security finding goes to sec and the EM first and waits as hard rule
+# 5 says, and a page never states fabrikito's own weakness (design on #471, section 4; K4).
+kp=""; for r in $(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml ids); do
+  f=$(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml render "$r" 2>&1 | tr '\n' ' ' | tr -s ' ')
+  printf '%s' "$f" | grep -qF 'Never write a page yourself. Send the EM the fact, how you saw it, the versions, and the issue or PR where you saw it; the EM files an issue for it (hard rule 8).' \
+    && printf '%s' "$f" | grep -qF 'A lesson from a security finding goes to `sec` and the EM first: no issue is filed for it until `sec` rates it, and for a medium or higher, nothing is filed until the fix is merged and the owner allows disclosure.' \
+    && printf '%s' "$f" | grep -qF "If you are not sure whether a lesson touches a security finding or a guard (a permission rule, a hook, the tmux guard), treat it as one. A page states a tool's behaviour or a safe practice, never a weakness of fabrikito or of the project you work on, an exploit or its steps." || kp="$kp $r"
+done
+[ -z "$kp" ] && ok "every example seat's prompt says to send a general lesson to the EM as a proposed knowledge page, never write one, and route a security lesson to sec and the EM first" \
+  || bad "the knowledge page proposal rule is missing from the rendered prompt of:$kp"
 e2e_end=prompts # the last line: test/e2e.sh checks that the file ran to here
