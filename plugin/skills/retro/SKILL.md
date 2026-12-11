@@ -59,6 +59,14 @@ Where the two differ, the role prompt wins.
      have a line budget the gate enforces: the proposal fits it, or says what moves out (into a
      skill) to make room;
    - the repository's **`CLAUDE.md`**, when every session in the repository needs the fact.
+   - a **knowledge page**, one of the pages of checked tool facts fabrikito ships, when the lesson is a
+     general fact about a tool or platform that would still hold on a project you have never seen, not
+     a rule. A lesson from a security finding goes to `sec` and the EM first (step 2): no issue is filed
+     for it until `sec` rates it, and for a medium or higher, nothing is filed until the fix is merged and
+     the owner allows disclosure. If you are not sure whether a lesson touches a security finding or a
+     guard (a permission rule, a hook, the tmux guard), treat it as one. A page states a tool's behaviour
+     or a safe practice, never a weakness of fabrikito or of the project you work on, an exploit or its
+     steps.
 
    Prefer the smallest place the next session in that situation will load.
 9. **File it as an issue; edit nothing.** Write the body with the Write tool to a file in your

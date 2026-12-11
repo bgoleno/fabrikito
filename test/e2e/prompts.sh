@@ -313,4 +313,16 @@ n=$(ruby $SRC/lib/team_config.rb $T/kn/teams/k.yaml render em 2>/dev/null | wc -
 [ "${n:-0}" -gt 0 ] && [ "$n" -le 180 ] || kn_missing="$kn_missing em($n lines)"
 [ -z "$kn_missing" ] && ok "with review.knowledge set, every seat's prompt marks the knowledge page reviewers' rows, em within 180 lines; without it, none does (#507)" \
   || bad "the knowledge page reviewers in the prompts (#507):$kn_missing"
+echo "--- a seat proposes a general lesson to the EM as a knowledge page, and never writes one (#509)"
+# roles/common.md, so every seat's rendered prompt: the lesson goes to the EM with what a page needs, the
+# EM files the issue, a lesson from a security finding goes to sec and the EM first and waits as hard rule
+# 5 says, and a page never states fabrikito's own weakness (design on #471, section 4; K4).
+kp=""; for r in $(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml ids); do
+  f=$(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml render "$r" 2>&1 | tr '\n' ' ' | tr -s ' ')
+  printf '%s' "$f" | grep -qF 'Never write a page yourself. Send the EM the fact, how you saw it, the versions, and the issue or PR where you saw it; the EM files an issue for it (hard rule 8).' \
+    && printf '%s' "$f" | grep -qF 'A lesson from a security finding goes to `sec` and the EM first: no issue is filed for it until `sec` rates it, and for a medium or higher, nothing is filed until the fix is merged and the owner allows disclosure.' \
+    && printf '%s' "$f" | grep -qF "If you are not sure whether a lesson touches a security finding or a guard (a permission rule, a hook, the tmux guard), treat it as one. A page states a tool's behaviour or a safe practice, never a weakness of fabrikito or of the project you work on, an exploit or its steps." || kp="$kp $r"
+done
+[ -z "$kp" ] && ok "every example seat's prompt says to send a general lesson to the EM as a proposed knowledge page, never write one, and route a security lesson to sec and the EM first" \
+  || bad "the knowledge page proposal rule is missing from the rendered prompt of:$kp"
 e2e_end=prompts # the last line: test/e2e.sh checks that the file ran to here
