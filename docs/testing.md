@@ -153,8 +153,9 @@ On Linux the folder is `~/.local/state/fabrikito`. With no file the number is 1,
 as before. `fabrikito check` shows the number in force and where it came from, on its `run lock` line.
 
 - The file is the host's setting, for every team and seat of this user. No team file sets it.
-  `FABRIKITO_RUN_SLOTS` can only lower it for one run (`FABRIKITO_RUN_SLOTS=1` makes a run wait for a lock
-  of its own), never raise it.
+  `FABRIKITO_RUN_SLOTS` can only lower it, never raise it, and only for the runs that set it: a run with
+  `FABRIKITO_RUN_SLOTS=1` competes for the first place alone, so runs that all set it go one at a time,
+  while the total on the host never goes above the file's number.
 - A value that is not a whole number from 1 to the host's core count, in the file or the variable, is
   refused before anything runs, naming the value and where it came from. So is a file that is a link,
   another user's, or writable by its group or others.

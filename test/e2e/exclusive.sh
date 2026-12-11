@@ -1071,7 +1071,7 @@ echo "--- run-exclusive: a set number of runs at once (#559)"
 sl=$rx/sl; mkdir -p $sl
 sl_file=$(dirname "$FABRIKITO_RUN_LOCK")/run-exclusive.slots
 sl_cores=$(ruby -retc -e 'print Etc.nprocessors')
-sl_reset() { rm -f $sl/marks $sl/*.err $sl/go* $sl/ran "$sl_file"; }
+sl_reset() { rm -f $sl/marks $sl/*.err $sl/go* $sl/ran "$sl_file" "$FABRIKITO_RUN_LOCK.2"; }
 # With 2 in the file: two holders at once, and a third and a fourth wait, naming both holders. When the
 # first ends, the earliest waiter starts; the later one waits on while two still hold.
 sl_reset; echo 2 > "$sl_file"
@@ -1110,16 +1110,19 @@ early=$(tr '\n' ' ' < $sl/marks)
 touch $sl/goA; rx_wait $sA; rx_wait $sB; brc=$?
 [ $bw = 0 ] && [ "$early" = "A start " ] && [ $brc = 0 ] && ! grep -q -i slot $sl/B.err && [ ! -e "$FABRIKITO_RUN_LOCK.2" ] \
   && ok "run-exclusive with no run-exclusive.slots keeps one run at a time, FABRIKITO_RUN_SLOTS=2 cannot raise it, and its messages are as before" || { bad "run-exclusive: the default of one run (waiting=$bw b=$brc; before A ended: $early)"; cat $sl/B.err; }
-# The environment lowers the file's value: 2 in the file and FABRIKITO_RUN_SLOTS=1, a second run waits.
+# The environment lowers the file's value for the runs that set it: with 2 in the file and FABRIKITO_RUN_SLOTS=1 in
+# both, the first takes slot 1 and the second waits. (A run lowered to 1 competes for slot 1 only, so beside
+# a run that holds slot 2 it starts: the total never goes above the file's number.)
 sl_reset; echo 2 > "$sl_file"
-$S run-exclusive -- $rx/hold A $sl/marks $sl/goA 2>/dev/null & sA=$!
+FABRIKITO_RUN_SLOTS=1 $S run-exclusive -- $rx/hold A $sl/marks $sl/goA 2>/dev/null & sA=$!
 rx_until "grep -q 'A start' $sl/marks 2>/dev/null"
+a_slot1=$([ -f "$FABRIKITO_RUN_LOCK.holder" ] && [ ! -e "$FABRIKITO_RUN_LOCK.2.holder" ] && echo yes)
 FABRIKITO_RUN_SLOTS=1 $S run-exclusive -- sh -c 'echo "B start" >> "$0"' $sl/marks 2>$sl/B.err & sB=$!
 rx_until "grep -q 'waiting for the lock' $sl/B.err"; bw=$?
 early=$(tr '\n' ' ' < $sl/marks)
 touch $sl/goA; rx_wait $sA; rx_wait $sB; brc=$?
-[ $bw = 0 ] && [ "$early" = "A start " ] && [ $brc = 0 ] \
-  && ok "run-exclusive: FABRIKITO_RUN_SLOTS=1 lowers 2 in run-exclusive.slots, and a second run waits" || { bad "run-exclusive: the variable lowering the file (waiting=$bw b=$brc; before A ended: $early)"; cat $sl/B.err; }
+[ $bw = 0 ] && [ "$early" = "A start " ] && [ $brc = 0 ] && [ "$a_slot1" = yes ] \
+  && ok "run-exclusive: FABRIKITO_RUN_SLOTS=1 lowers 2 in run-exclusive.slots: a run that sets it takes slot 1 only, and a second such run waits" || { bad "run-exclusive: the variable lowering the file (waiting=$bw b=$brc slot1=$a_slot1; before A ended: $early)"; cat $sl/B.err; }
 # Nesting takes no second slot, in slot 2 and in slot 1 alike: inside each holder a nested run starts at
 # once, and a third outside run waits for a slot.
 sl_reset; echo 2 > "$sl_file"

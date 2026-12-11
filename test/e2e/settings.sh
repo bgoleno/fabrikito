@@ -470,7 +470,7 @@ $S -c $T/team.yaml status | grep -E "^em " | grep -qF "$RT/state/bin/claude-9.9.
 echo "$chk" | grep -qF "updates   : Claude Code's auto-updater is off in every seat (DISABLE_AUTOUPDATER=1)" && ok "check: says the auto-updater is off in seats" || bad "check: updater line"
 # check shows how many heavy runs may hold the run lock at once, and where that number came from (#559):
 # the host file run-exclusive.slots in the lock's folder, lowered by FABRIKITO_RUN_SLOTS, or the default.
-ck_sf=$(dirname "$FABRIKITO_RUN_LOCK")/run-exclusive.slots; rm -f "$ck_sf"
+ck_sf=$(dirname "$FABRIKITO_RUN_LOCK")/run-exclusive.slots; rm -f "$ck_sf"; mkdir -p -m 700 "$(dirname "$ck_sf")" # the lock folder: no run has made it before this area
 echo "$chk" | grep -qxF "run lock  : 1 at once (the default: there is no $ck_sf)" \
   && ok "check: the run lock line shows 1 at once by default, naming the host file that would set it" || { bad "check: the run lock line by default"; echo "$chk" | grep "^run lock"; }
 echo 2 > "$ck_sf"
