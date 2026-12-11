@@ -297,6 +297,22 @@ echo "$flat" | grep -qF 'Start every message to the owner with `[HH:MM]`, read f
   && echo "$flat" | grep -qF 'and `[YYYY-MM-DD HH:MM]` once the date has changed since your last (past midnight, or a day or more on).' \
   && ok "em's rendered prompt starts every message to the owner with a clock-read [HH:MM], and the date once it has changed" \
   || bad "em's rendered prompt lacks the clock-read timestamp rule for messages to the owner (#486)"
+# review.knowledge (#507): every seat's prompt names the roles that review a PR changing the knowledge pages, in
+# their roster rows, so a listed seat knows it reviews them and the EM knows to name them. The mark adds no line:
+# em stays within the #117 budget with the key set. Without the key, no prompt mentions the folder.
+mkdir -p $T/kn/teams && ln -sfn $SRC/roles $T/kn/roles && { cat $SRC/teams/example.yaml; echo 'review: { knowledge: [tl, sec] }'; } > $T/kn/teams/k.yaml
+kn_mark='(also reviews any PR that changes a file under `plugin/skills/knowledge/`, alongside its other reviewers: `review.knowledge`)'
+kn_missing=""
+for r in $(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml ids); do
+  p=$(ruby $SRC/lib/team_config.rb $T/kn/teams/k.yaml render "$r" 2>&1)
+  for m in tl sec; do echo "$p" | grep "^| $m | " | grep -qF "$kn_mark" || kn_missing="$kn_missing $r(no $m)"; done
+  [ "$(echo "$p" | grep -cF 'plugin/skills/knowledge/')" = 2 ] || kn_missing="$kn_missing $r(count)"
+  ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml render "$r" 2>&1 | grep -qF 'plugin/skills/knowledge/' && kn_missing="$kn_missing $r(unset)"
+done
+n=$(ruby $SRC/lib/team_config.rb $T/kn/teams/k.yaml render em 2>/dev/null | wc -l | tr -d ' ')
+[ "${n:-0}" -gt 0 ] && [ "$n" -le 180 ] || kn_missing="$kn_missing em($n lines)"
+[ -z "$kn_missing" ] && ok "with review.knowledge set, every seat's prompt marks the knowledge page reviewers' rows, em within 180 lines; without it, none does (#507)" \
+  || bad "the knowledge page reviewers in the prompts (#507):$kn_missing"
 echo "--- a seat proposes a general lesson to the EM as a knowledge page, and never writes one (#509)"
 # roles/common.md, so every seat's rendered prompt: the lesson goes to the EM with what a page needs, the
 # EM files the issue, a lesson from a security finding goes to sec and the EM first and waits as hard rule
