@@ -1071,7 +1071,7 @@ echo "--- run-exclusive: a set number of runs at once (#559)"
 sl=$rx/sl; mkdir -p $sl
 sl_file=$(dirname "$FABRIKITO_RUN_LOCK")/run-exclusive.slots
 sl_cores=$(ruby -retc -e 'print Etc.nprocessors')
-sl_reset() { rm -f $sl/marks $sl/*.err $sl/go* $sl/ran "$sl_file" "$FABRIKITO_RUN_LOCK.2"; }
+sl_reset() { rm -f "$sl"/marks "$sl"/*.err "$sl"/go* "$sl"/ran "$sl_file" "$FABRIKITO_RUN_LOCK.2"; }
 # With 2 in the file: two holders at once, and a third and a fourth wait, naming both holders. When the
 # first ends, the earliest waiter starts; the later one waits on while two still hold.
 sl_reset; echo 2 > "$sl_file"
@@ -1157,7 +1157,7 @@ out=$(FABRIKITO_RUN_SLOTS= rx_bound $S run-exclusive -- sh -c 'echo ran > "$0"' 
 # so that nobody who can make a link in another's lock folder points it at a number of their choosing.
 sl_reset; echo 2 > $sl/elsewhere; ln -s $sl/elsewhere "$sl_file"
 out=$(rx_bound $S run-exclusive -- sh -c 'echo ran > "$0"' $sl/ran 2>&1); rc=$?
-rm -f "$sl_file" $sl/elsewhere
+rm -f "$sl_file" "$sl"/elsewhere
 [ $rc != 0 ] && [ ! -e $sl/ran ] && echo "$out" | grep -qF "$sl_file" \
   && ok "run-exclusive refuses a run-exclusive.slots that is a symlink, naming it, and runs nothing" || { bad "run-exclusive: a symlinked run-exclusive.slots (rc=$rc)"; echo "$out" | tail -2; }
 sl_reset
@@ -1167,7 +1167,7 @@ sl_reset
 # default lock is macOS's only (#378).
 sl_dfile="$fh_sup/fabrikito/run-exclusive.slots"
 if [ "$FAB_OS" = macos ]; then
-m=$sl/def.marks; rm -f "$m" $sl/go* $sl/*.err; mkdir -p "$fh_sup/fabrikito"; echo 2 > "$sl_dfile"
+m=$sl/def.marks; rm -f "$m" "$sl"/go* "$sl"/*.err; mkdir -p "$fh_sup/fabrikito"; echo 2 > "$sl_dfile"
 ruby $rx/oldhold.rb "$legacy" $m $sl/goO 2>/dev/null & so=$!
 rx_until "grep -q 'old start' $m 2>/dev/null"
 rx_def sh -c 'echo "A start $FABRIKITO_RUN_EXCLUSIVE_HELD" >> "$0"; until [ -e "$1" ]; do sleep 0.1; done' $m $sl/goA 2>$sl/dA.err & sA=$!
@@ -1247,14 +1247,14 @@ touch $el/hgo; rx_wait $h; hrc=$?
   && ok "test/e2e.sh with E2E_NO_LOCK=1 runs without the lock, while another run holds it, and the option is not left for what it starts" || { bad "test/e2e.sh with E2E_NO_LOCK=1 (rc=$rc h=$hrc during: $during)"; echo "$out" | tail -3; el_show; }
 # The run's own lock step follows the number of runs at once (#559): with 2 in run-exclusive.slots and
 # another run holding, test/e2e.sh takes the second slot and runs at once, beside it.
-el_reset; echo 2 > "$(dirname "$FABRIKITO_RUN_LOCK")/run-exclusive.slots"
+el_reset; echo 2 > "$sl_file"
 $S run-exclusive -- $rx/hold H $el/marks $el/hgo 2>/dev/null &
 h=$!
 rx_until "grep -q 'H start' $el/marks 2>/dev/null"
 out=$(rx_bound $el_cmd 2>&1); rc=$?
 during=$(tr '\n' ' ' < $el/marks)
 touch $el/hgo; rx_wait $h; hrc=$?
-rm -f "$(dirname "$FABRIKITO_RUN_LOCK")/run-exclusive.slots"
+rm -f "$sl_file"
 [ $rc = 0 ] && echo "$out" | el_result && ! echo "$out" | grep -q 'waiting for the lock' && [ "$during" = "H start E start E end " ] && [ $hrc = 0 ] && grep -qx 'left=unset,unset,unset,unset' $el/seen \
   && ok "test/e2e.sh with 2 in run-exclusive.slots takes a free slot beside another run's and runs at once" || { bad "test/e2e.sh with two slots (rc=$rc h=$hrc during: $during)"; echo "$out" | tail -3; el_show; }
 # E2E_LOCK_PID alone is not trusted: one that names another process, here the very run that holds the
