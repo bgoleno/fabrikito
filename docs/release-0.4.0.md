@@ -83,11 +83,16 @@ exists, a team on a pinned release has none of it, and 0.3.0 is the latest relea
    new one.
 
 10. **If a script or a seat runs `up`, `down` or `migrate` from a seat's shell or a live test,** pass the
-    team file with `-c`: 0.4.0 refuses there without it. `TEAM_STATE_DIR`, when set, must be an absolute
-    path, and from such a shell a state folder other than the team file's own needs `--state-from-env`.
+    team file with `-c`: 0.4.0 refuses there without it. From such a shell, when `TEAM_STATE_DIR` names
+    a folder other than the team file's own and the team file's own folder holds a team's state, these
+    commands refuse unless `--state-from-env` says the variable is meant. A throwaway team file passes
+    without the flag ([The state folder from the environment](commands.md#the-state-folder-from-the-environment)).
 
-11. **Restart every seat.** Run `check` with 0.4.0 first, then `down --yes` and `up`. A running seat
-    keeps 0.3.0's prompt, skills and settings until it restarts, and with them none of the hardening
+11. **If you set `TEAM_STATE_DIR` anywhere, give it an absolute path.** 0.4.0 refuses an empty or
+    relative value in every command that reads a team file.
+
+12. **Restart every seat.** Run `check` with 0.4.0 first, then `down --yes` and `up`. A running seat
+    keeps the prompt and settings it started with until it restarts, and with them none of the hardening
     ("Hardening", under Changed). A team on a pinned release restarts as a whole.
 
 Nothing else needs a step. The third old variable of step 2, `FACTORY_RUN_EXCLUSIVE_HELD`, is set by
