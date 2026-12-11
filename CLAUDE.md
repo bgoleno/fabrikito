@@ -53,30 +53,34 @@ together in one iTerm tab. Read `README.md` for the overview, `docs/` for use, a
   says). Use the placeholders the docs use, such as `/Volumes/YourDrive`.
 
 ## Things that cost time
-- tmux: a session target written `=name` needs a trailing colon (`=name:`) for pane and option commands,
-  and zsh expands an unquoted `=name`, so quote it.
-- tmux falls back to `/tmp`, the default server, when `TMUX_TMPDIR` names a folder that is not there. A test
-  that stops a server names its socket (`tmux -S`), after checking the socket is there (#306).
+General facts about tmux, bash, ruby, macOS and iTerm are knowledge pages, in
+`plugin/skills/knowledge/pages/` with an index in that skill's `SKILL.md` (a seat reads them as
+`/fabrikito:knowledge`). Each line below names its page and keeps only what is fabrikito's own.
+- A tmux target written `=name` needs a trailing colon: `pages/tmux-exact-target-colon.md`.
+- tmux uses the default server's folder when `TMUX_TMPDIR` names a folder that is not there:
+  `pages/tmux-tmpdir-missing-folder.md`. A test that stops a server names its socket (`tmux -S`), after
+  checking the socket is there (#306).
 - In an e2e run and under `test/live-env.sh run`, `tmux` is the guard (#307): a call whose socket is outside
   the run's folders fails with `tmux-guard: refused`. A case that means to reach another server names that
   folder in `TMUX_GUARD_ROOTS`, and a command run with `env -i` passes the variable on.
-- A seat's pane runs a login shell, whose profile builds `PATH` again with the system's folders first: a
-  stand-in first on the `PATH` of `up` is not first in the seat. Other variables do reach it. The stand-in
-  `claude` of the e2e puts the tmux guard first itself; a case that makes a call the guard must refuse
-  checks `command -v tmux` first and does not make the call otherwise (#307).
-- bash 3.2 runs the EXIT trap in the child forked for a pipeline or `&` when an unset variable ends a simple
-  command there under `set -u`, and `BASH_SUBSHELL` is 0 in it. A trap that cleans up checks it is the top
-  shell by pid (`e2e_top` in `test/e2e.sh`).
-- `pane_current_command` says `bash` while claude runs under a bash launcher; detect claude from the
-  processes on the pane's tty.
+- A seat's pane runs a login shell, which builds `PATH` again (`pages/login-shell-rebuilds-path.md`): a
+  stand-in first on the `PATH` of `up` is not first in the seat. The stand-in `claude` of the e2e puts the
+  tmux guard first itself; a case that makes a call the guard must refuse checks `command -v tmux` first
+  and does not make the call otherwise (#307).
+- bash 3.2 runs the EXIT trap in a pipeline or background child (`pages/bash32-exit-trap-in-pipeline-child.md`):
+  the e2e's trap checks it is the top shell by pid (`e2e_top` in `test/e2e.sh`).
+- `pane_current_command` names a launcher's bash (`pages/tmux-pane-command-under-launcher.md`): claude runs
+  under a bash launcher in a seat, so fabrikito detects it from the processes on the pane's tty.
 - `say` pastes into a pane. It must refuse a pane at a shell (the text would run) or at a startup dialog
   (Enter picks "No, exit").
 - macOS: seats started from tmux have no responsible app, so `~/Downloads` and removable volumes give
   EPERM; claude is run through the wrapper configured in the team file. A shell function in `~/.zshrc`
   never applies to a bash launcher.
-- iTerm: Finder's desktop bounds span all displays, so window sizing uses NSScreen. Scripting iTerm needs a
-  macOS Automation grant, and a pending prompt blocks osascript forever: run it with a time limit.
-- System ruby is 2.6: no endless method definitions. YAML flow mappings need quoted URLs.
-- Under heavy load, an e2e run can fail one assertion with `echo: write error: Interrupted system call`
-  from fabrikito: macOS bash 3.2 does not restart a pipe write interrupted by SIGCHLD (#101). Rerun
-  only for that exact message; for any other failure a green rerun is not evidence.
+- iTerm: Finder's desktop bounds span all displays, so window sizing uses NSScreen. Scripting iTerm waits on
+  a macOS Automation prompt (`pages/iterm-automation-prompt.md`): fabrikito runs osascript with a time
+  limit (`run_osa` in `lib/platform.sh`).
+- `lib/*.rb` runs on macOS's system ruby 2.6 (`pages/macos-system-ruby-2-6.md`).
+- bash 3.2 does not restart a pipe write interrupted by SIGCHLD (`pages/bash32-interrupted-pipe-write.md`):
+  under heavy load, an e2e run can fail one assertion with `echo: write error: Interrupted system call`
+  from fabrikito (#101). Rerun only for that exact message; for any other failure a green rerun is not
+  evidence.
