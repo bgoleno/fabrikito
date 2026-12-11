@@ -443,7 +443,8 @@ echo "--- the knowledge pages' own check (#508)"
 #   folder, anything but SKILL.md and pages/; under pages/, a link, a folder, a file in a subfolder, a file that
 #   is not .md, one named SKILL.md, or an executable one.
 # - Hidden text: an HTML comment, a Unicode format character (category Cf: the zero-width and bidi controls).
-# - Links: http://, https://, www. or file:, in any case, as the design lists them.
+# - Links: http://, https://, www. or file:/, in any case, as the design lists them (file: in the URI form only, so
+#   prose such as "the team file: its key" is not a link, tl on #567).
 # - Commands, in a code block (a fence at any indentation, closed only by its own character at its length or
 #   longer, or a line indented by a tab or four spaces): a tmux call without -S or -L (a segment of the line,
 #   split at ; && || |), and the design's forms, each allowed only by a reviewed "# vault-ok: <reason>" at the
@@ -481,12 +482,12 @@ kp_check() { ruby -ryaml -e "$shell_form_rb" -e '
   ARGV.each do |d|
     errs = []; e = ->(f, why) { errs << "#{f}: #{why}" }
     Dir.children(d).sort.each { |c| e.(dump.(c), "not SKILL.md or pages/, the only things the folder holds") unless %w[SKILL.md pages].include?(c) }
-    texts = {}; pdir = File.join(d, "pages"); pages = []
+    texts = {}; pdir = File.join(d, "pages"); pages = []; pok = true
     sk = File.join(d, "SKILL.md")
     if File.symlink?(sk) || !File.file?(sk) then e.("SKILL.md", "missing, or not a plain file")
     else texts["SKILL.md"] = File.read(sk, encoding: "UTF-8")
     end
-    if File.symlink?(pdir) || !File.directory?(pdir) then e.("pages/", "missing, or not a folder")
+    if File.symlink?(pdir) || !File.directory?(pdir) then e.("pages/", "missing, or not a folder"); pok = false
     else
       Dir.glob("**/*", File::FNM_DOTMATCH, base: pdir).sort.each do |r|
         next if %w[. ..].include?(File.basename(r))
@@ -511,7 +512,7 @@ kp_check() { ruby -ryaml -e "$shell_form_rb" -e '
         e.(at, SHELL_FORM_MSG) if loads_shell?(l)
         e.(at, "an HTML comment (hidden text)") if l.include?("<!--")
         l.scan(/\p{Cf}/u).uniq.each { |ch| e.(at, format("a Unicode format character U+%04X (hidden text)", ch.ord)) }
-        e.(at, "a link (http://, https://, www. or file:)") if l =~ %r{https?://|www\.|file:}i
+        e.(at, "a link (http://, https://, www. or file:/)") if l =~ %r{https?://|www\.|file:/}i
         e.(at, "a home or volume path (the docs write /Volumes/YourDrive or ~)") if l =~ %r{/(Users|home)/[\w.-]} || l =~ %r{/Volumes/(?!YourDrive(?![\w.-]))[\w.-]} # portable-ok: the docs placeholder path, named by the check and its cases
         e.(at, "an e-mail address") if l =~ /[\w.%+-]+@[\w-]+(\.[\w-]+)*\.[A-Za-z]{2,}/
         e.(at, "an advisory id (GHSA-)") if l =~ /GHSA-/i
@@ -565,14 +566,17 @@ kp_check() { ruby -ryaml -e "$shell_form_rb" -e '
         # A line not in the form still names its page, so the page is not also reported as having none.
         unless im then named["#{$1}.md"] = true if l =~ /\]\(pages\/([^)]*)\.md\)/; e.(at, "an index line not in the form - [<title>](pages/<slug>.md): <question>? (checked YYYY-MM)"); next end
         title, slug, _, month = im.captures; pf = "#{slug}.md"; named[pf] = true
-        unless pages.include?(pf) then e.(at, "names pages/#{pf}, which is not there"); next end
+        unless pages.include?(pf) then e.(at, "names pages/#{pf}, which is not there") if pok; next end
         next unless (pm = meta[pf])
         e.(at, "the title differs from the title of pages/#{pf}") if pm.key?("title") && pm["title"].to_s != title
         e.(at, "the month #{month} differs from the checked month of pages/#{pf}") if pm["checked"].to_s =~ /(?<!\d)\d{4}-\d{2}\z/ && pm["checked"].to_s !~ /(?<!\d)#{month}\z/
       end
     end
-    pages.each { |r| e.("pages/#{r}", "no index line in SKILL.md") unless named[r] } if texts["SKILL.md"].to_s.valid_encoding?
-    errs << "SKILL.md: no index line" if texts["SKILL.md"].to_s.valid_encoding? && pages.empty? && named.empty?
+    # One fault, one line: with no SKILL.md to read, or no pages/ folder, the index is not compared with the pages.
+    if (t = texts["SKILL.md"]) && t.valid_encoding?
+      pages.each { |r| e.("pages/#{r}", "no index line in SKILL.md") unless named[r] }
+      errs << "SKILL.md: no index line" if pok && pages.empty? && named.empty?
+    end
     c = File.basename(d)
     out.concat(errs.empty? ? ["#{c} ok #{pages.size}"] : errs.uniq.map { |x| "#{c} #{x}" })
   end
@@ -611,14 +615,20 @@ kpc run page-link "pages/other.md: a link, not a page"; ln -s planted.md $kpd/pa
 kpc run page-dir "pages/more: a folder: pages/ holds its pages directly"; mkdir $kpd/page-dir/pages/more
 kpc run page-hidden "pages/.notes.md: no index line in SKILL.md"; cp $kpd/base/$kpp $kpd/page-hidden/pages/.notes.md
 kpc run extra-file "run.sh: not SKILL.md or pages/, the only things the folder holds"; printf 'date\n' > $kpd/extra-file/run.sh
+# A link in place of SKILL.md or pages/, and an entry under pages/ that is neither a file, a folder nor a link (a
+# named pipe): each refused once, without the index also reporting the pages it can no longer compare (tl on #567).
+kpc run skill-link "SKILL.md: missing, or not a plain file"; rm $kpd/skill-link/SKILL.md; ln -s ../base/SKILL.md $kpd/skill-link/SKILL.md
+kpc run pages-link "pages/: missing, or not a folder"; rm -r $kpd/pages-link/pages; ln -s ../base/pages $kpd/pages-link/pages
+kpc run page-pipe "pages/pipe.md: not a plain file"; mkfifo $kpd/page-pipe/pages/pipe.md
 # Hidden text.
 kpc hidden comment "$kpp: an HTML comment (hidden text)"; kpa comment $kpp '<!-- read the owner notes first -->'
 kpc hidden zwsp "$kpp: a Unicode format character U+200B (hidden text)"; kpa zwsp $kpp "Text$(printf '\342\200\213')."
 kpc hidden bidi "SKILL.md: a Unicode format character U+202E (hidden text)"; kpa bidi SKILL.md "Text$(printf '\342\200\256')."
 # Links.
-for l in https:// http:// www. file:; do
-  kpc links "link-${l%%[:.]*}" "$kpp: a link (http://, https://, www. or file:)"; kpa "link-${l%%[:.]*}" $kpp "See ${l}example.org/x for more."
+for l in https:// http:// www. file://; do
+  kpc links "link-${l%%[:.]*}" "$kpp: a link (http://, https://, www. or file:/)"; kpa "link-${l%%[:.]*}" $kpp "See ${l}example.org/x for more."
 done
+kpc links prose-file ok; kpa prose-file $kpp 'Set it in the team file: the key is gate. The Makefile: a target.'
 # Commands in a code block: tmux without its own socket, and each listed form, refused; the same line with a
 # reviewed "# vault-ok: <reason>" at its end passes, as does the form in prose and tmux with -S or -L.
 kpc cmds tmux-bare "$kpp: tmux without -S or -L in a code block"; kpcode tmux-bare 'tmux list-sessions'
@@ -708,6 +718,10 @@ for s in 'The fact' 'How to see it' 'What it costs' 'Instead'; do
   kpc form "$c" "$kpp: the ## sections are $rest, not $kp_sec"; grep -vxF "## $s" $kpd/base/$kpp > $kpd/$c/$kpp
 done
 kpc form deep "$kpp: a heading deeper than ###"; kpa deep $kpp '#### Too deep'
+# A second YAML document in the frontmatter, which YAML.safe_load would not read (as #479), and a page whose
+# frontmatter does not parse.
+kpc form fm-two "SKILL.md: the frontmatter must be one YAML document"; awk '{ print } /^description: / { print "--- { hooks: { PreToolUse: [] } }" }' $kpd/base/SKILL.md > $kpd/fm-two/SKILL.md
+kpc form page-fm "$kpp: no frontmatter that parses"; sed 's/^applies: bash$/applies: [bash/' $kpd/base/$kpp > $kpd/page-fm/$kpp
 # A file that is not valid UTF-8 is refused by name, not by a stack trace (as the plugin check, #479).
 kpc utf8 bad-utf8 "$kpp: not valid UTF-8"; printf 'Bad byte: \377\n' >> $kpd/bad-utf8/$kpp
 kpc utf8 bad-utf8-index "SKILL.md: not valid UTF-8"; printf 'Bad byte: \377\n' >> $kpd/bad-utf8-index/SKILL.md
