@@ -499,11 +499,12 @@ ss_em=$(sshook < $T/state/settings/em.json); ss_w1=$(sshook < $T/state/settings/
   && ok "every seat (em, w1, w2): one SessionStart hook running session_start.sh with state, role, workdir" || { bad "SessionStart hook"; echo "$ss_em"; echo "$ss_w1"; echo "$ss_w2"; }
 # Every seat logs its SendMessage traffic to messages.log (#39): a PostToolUse hook for a message that
 # went out and a PostToolUseFailure hook for one that failed, both on SendMessage only, with the log,
-# the sender's role and the roster's session-to-role map as arguments.
+# the sender's role, the roles that hold the triage folder (#492: none in this team, which has no sec)
+# and the roster's session-to-role map as arguments.
 smhook() { ruby -rjson -e 'j = JSON.parse(STDIN.read); h = j["hooks"] || {}
   puts(%w[PostToolUse PostToolUseFailure].map { |e| a = h[e] || []; x = (a[0] || {}).fetch("hooks", [])[0] || {}
     [e, a.size, (a[0] || {})["matcher"], x["type"], x["command"], *x["args"], x["timeout"]].join(" | ") })' 2>&1; }
-smwant() { for e in PostToolUse PostToolUseFailure; do echo "$e | 1 | SendMessage | command | $RSRC/lib/log_message.sh | $T/state/messages.log | $1 | tt-em=em | tt-w1=w1 | tt-w2=w2 | 5"; done; }
+smwant() { for e in PostToolUse PostToolUseFailure; do echo "$e | 1 | SendMessage | command | $RSRC/lib/log_message.sh | $T/state/messages.log | $1 | --triage= | tt-em=em | tt-w1=w1 | tt-w2=w2 | 5"; done; }
 sm_em=$(smhook < $T/state/settings/em.json); sm_w1=$(smhook < $T/state/settings/w1.json); sm_w2=$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/team.yaml settings w2 | smhook)
 [ "$sm_em" = "$(smwant em)" ] && [ "$sm_w1" = "$(smwant w1)" ] && [ "$sm_w2" = "$(smwant w2)" ] \
   && ok "every seat (em, w1, w2): SendMessage logging hooks on PostToolUse and PostToolUseFailure, with log, role and the session map" || { bad "SendMessage logging hooks"; echo "$sm_em"; echo "$sm_w1"; }
@@ -603,9 +604,87 @@ tr '\n' ' ' < $SRC/plugin/skills/security-triage/SKILL.md | tr -s ' ' | grep -qF
 schk=$($S -c $T/sec.yaml check 2>&1); ssect() { echo "$schk" | sed -n "/^\[$1\]/,/^\[/p"; }
 ssect sec | grep -F "added: " | grep -qF ", Edit and Read allow on the triage record folder" && ssect em | grep -F "added: " | grep -qF ", Read allow and Edit deny on the triage record folder" \
   && ssect w1 | grep -F "added: " | grep -qF ", Edit and Read deny on the triage record folder" \
-  && echo "$schk" | grep -qxF "warning: w2 lists fabrikito:security-triage, but only a role with id sec may write triage records ($T/state/triage/): every other seat may not write there." \
+  && echo "$schk" | grep -qxF "warning: w2 lists fabrikito:security-triage, but does not hold the triage record folder ($T/state/triage/), so it may not write records there. If it is a security seat, set roles.w2.triage: true." \
   && ! echo "$schk" | grep -q "warning: sec lists fabrikito:security-triage" \
-  && ok "check: the triage folder rules on each seat's added line, and a warning for w2, which lists the skill and is not sec" || { bad "check: triage folder"; ssect sec; ssect em; echo "$schk" | grep warning; }
+  && echo "$schk" | grep -qxF "triage    : $T/state/triage/ held by sec; em may read it" \
+  && ok "check: the triage folder rules on each seat's added line, who holds the folder, and a warning for w2, which lists the skill and does not hold it" || { bad "check: triage folder"; ssect sec; ssect em; echo "$schk" | grep -E "^triage|warning"; }
+echo "--- roles that hold the triage folder (#343)"
+# roles.<id>.triage names the roles that hold the record folder, sec by default. In sec2.yaml a second
+# security seat, sec2, is named and lists the skill; w2 lists it and is not named. Each holder gets the
+# rules sec has, em keeps its Read allow, and every other seat keeps both denies, in both spellings.
+cp $T/sec.yaml $T/sec2.yaml
+echo '  sec2: { title: Security Two, workdir: { type: worktree }, triage: true, skills: ["fabrikito:security-triage"], prompt_text: "sec2 prompt" }' >> $T/sec2.yaml
+# trules <team file> <holders> <readers> <denied>: what is wrong with the triage rules of each role, both spellings.
+trules() {
+  local f=$1 r al dn sp E R out=""
+  has() { printf '%s\n' "$1" | grep -qxF "$2"; }
+  for r in $2 $3 $4; do
+    al=$(tset $f $r allow); dn=$(tset $f $r deny)
+    for sp in "$RT" "$T"; do
+      E="Edit(/$sp/state/triage/**)"; R="Read(/$sp/state/triage/**)"
+      case " $2 " in *" $r "*) has "$al" "$E" && has "$al" "$R" && ! has "$dn" "$E" && ! has "$dn" "$R" || out="$out $r-holder($sp)"; continue ;; esac
+      case " $3 " in *" $r "*) has "$al" "$R" && ! has "$al" "$E" && has "$dn" "$E" && ! has "$dn" "$R" || out="$out $r-reader($sp)"; continue ;; esac
+      has "$dn" "$E" && has "$dn" "$R" && ! has "$al" "$E" && ! has "$al" "$R" || out="$out $r-denied($sp)"
+    done
+  done
+  printf '%s' "$out"
+}
+t2=$(trules $T/sec2.yaml "sec sec2" em "w1 w2")
+t2chk=$($S -c $T/sec2.yaml check 2>&1); t2sect() { echo "$t2chk" | sed -n "/^\[$1\]/,/^\[/p"; }
+# The log hook of every seat gets the same set, so the log keeps no body of sec2's messages either (#492);
+# with sec alone it is --triage=sec, and get triage.roles, which say reads, prints the same set.
+t2hook=""
+for r in em sec sec2 w1; do
+  TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/sec2.yaml settings $r | smhook | grep -qF " | $r | --triage=sec,sec2 | " || t2hook="$t2hook $r"
+done
+TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/sec.yaml settings w1 | smhook | grep -qF " | w1 | --triage=sec | " || t2hook="$t2hook sec.yaml-w1"
+[ "$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/sec2.yaml get triage.roles)" = "sec sec2" ] || t2hook="$t2hook get-triage.roles"
+[ -z "$t2hook" ] && ok "triage roles: every seat's log hook gets --triage= with the roles that hold the folder (sec and sec2; sec alone by default), the set say reads too (#492)" \
+  || bad "triage roles: the log hook's --triage= set:$t2hook"
+[ -z "$t2" ] && [ "$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/sec2.yaml get state.triage_dir)" = "$T/state/triage" ] \
+  && ok "triage roles: sec2, named with triage: true, gets the Edit and Read allow sec has; sec keeps them, em keeps Read only, and w1 and w2 (not named) keep both denies, both spellings (#343)" \
+  || { bad "triage roles: a second named role:$t2"; tset $T/sec2.yaml sec2 allow | grep triage; tset $T/sec2.yaml sec2 deny | grep triage; }
+t2sect sec2 | grep -F "added: " | grep -qF ", Edit and Read allow on the triage record folder" \
+  && t2sect w2 | grep -F "added: " | grep -qF ", Edit and Read deny on the triage record folder" \
+  && echo "$t2chk" | grep -qxF "triage    : $T/state/triage/ held by sec, sec2; em may read it" \
+  && ! echo "$t2chk" | grep -q "warning: sec2 lists fabrikito:security-triage" \
+  && echo "$t2chk" | grep -qxF "warning: w2 lists fabrikito:security-triage, but does not hold the triage record folder ($T/state/triage/), so it may not write records there. If it is a security seat, set roles.w2.triage: true." \
+  && ok "triage roles: check names sec and sec2 as holders, gives sec2 the allow on its added line and no warning, and still warns about w2 (#343)" \
+  || { bad "triage roles: check with a second named role"; echo "$t2chk" | grep -E "^triage|warning"; t2sect sec2 | grep added; }
+# sec may give the folder up with triage: false. With no other holder no folder is made, as for a team with
+# no sec role, and sec, which lists the skill, is warned about.
+sed 's/^  sec: { title: Security, /  sec: { title: Security, triage: false, skills: ["fabrikito:security-triage"], /' $T/sec.yaml > $T/sec0.yaml
+t0=$(trules $T/sec0.yaml "" em "sec w1 w2")
+t0chk=$($S -c $T/sec0.yaml check 2>&1)
+[ -z "$t0" ] && grep -qF 'triage: false' $T/sec0.yaml && [ -z "$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/sec0.yaml get state.triage_dir)" ] \
+  && echo "$t0chk" | grep -qxF "triage    : no role holds the record folder (roles.<id>.triage), so none is made" \
+  && echo "$t0chk" | grep -qxF "warning: sec lists fabrikito:security-triage, but does not hold the triage record folder ($T/state/triage/), so it may not write records there. If it is a security seat, set roles.sec.triage: true." \
+  && ok "triage roles: sec with triage: false holds nothing: no folder, both denies, em still reads, check says no role holds it and warns about sec (#343)" \
+  || { bad "triage roles: sec opted out:$t0"; echo "$t0chk" | grep -E "^triage|warning|error"; }
+# triage is a strict boolean, as may_merge is: a string is refused, naming the key.
+tbad=""
+for v in '"true"' 'sec'; do
+  sed "s/^  sec2: { title: Security Two, workdir: { type: worktree }, triage: true,/  sec2: { title: Security Two, workdir: { type: worktree }, triage: $v,/" $T/sec2.yaml > $T/secb.yaml
+  grep -qF "triage: $v," $T/secb.yaml || tbad="$tbad fixture($v)"
+  tb=$($S -c $T/secb.yaml check 2>&1) && tbad="$tbad rc0($v)"
+  echo "$tb" | grep -qF "roles.sec2.triage must be true or false" || { tbad="$tbad message($v)"; echo "$tb" | tail -2; }
+done
+[ -z "$tbad" ] && ok "triage roles: a triage value that is not true or false is refused, naming the key (#343)" || bad "triage roles: a non-boolean triage is not refused:$tbad"
+# em reads the records and never holds them: triage: true on em is refused, and triage: false on em changes nothing.
+sed 's/^  em: { /  em: { triage: true, /' $T/sec.yaml > $T/sece.yaml; sed 's/^  em: { /  em: { triage: false, /' $T/sec.yaml > $T/secf.yaml
+te=$($S -c $T/sece.yaml check 2>&1); terc=$?
+tf=$(trules $T/secf.yaml sec em "w1 w2")
+[ $terc -ne 0 ] && grep -qF 'em: { triage: true, ' $T/sece.yaml && echo "$te" | grep -qF "roles.em.triage: the EM (the log reader, em) keeps read-only access to the triage records" \
+  && grep -qF 'em: { triage: false, ' $T/secf.yaml && [ -z "$tf" ] \
+  && ok "triage roles: triage: true on em is refused, as em only reads the records; triage: false on em keeps its Read allow (#343)" \
+  || { bad "triage roles: em (rc $terc):$tf"; echo "$te" | tail -2; }
+# em that lists the skill is warned, but not told to set the key validate refuses on em (tl on #549).
+sed 's/^  em: { /  em: { skills: ["fabrikito:security-triage"], /' $T/sec.yaml > $T/secs.yaml
+ts=$($S -c $T/secs.yaml check 2>&1); tsrc=$?
+[ $tsrc = 0 ] && echo "$ts" | grep -qxF "warning: em lists fabrikito:security-triage, but does not hold the triage record folder ($T/state/triage/), so it may not write records there. The EM keeps read-only access to the records and may not hold the folder (roles.em.triage: true is refused): take the skill off em, and name a security seat." \
+  && ! echo "$ts" | grep -qF "set roles.em.triage: true" \
+  && ok "triage roles: em listing the security-triage skill is warned without the advice to set triage: true, which validate refuses on em" \
+  || { bad "triage roles: the warning for em listing the skill (rc $tsrc)"; echo "$ts" | grep -E "warning: em|error"; }
 echo "--- other teams' state folders (#197)"
 # Two teams on one fabrikito checkout, their state folders side by side in one state root ($X): each
 # team's seats get Read denies on the other's triage records, log and notes and an Edit deny on all
@@ -639,6 +718,17 @@ for r in em sec; do dn=$(xset xb $r deny)
   for sp in "$T" "$RT"; do xhas "$dn" "Read(/$sp/xroot/xa/triage/**)" && xhas "$dn" "Read(/$sp/xroot/xa/messages.log)" && xhas "$dn" "Edit(/$sp/xroot/xa/**)" || xr="$xr xb-$r-lacks-xa($sp)"; done
 done
 [ -z "$xr" ] && [ "$T" != "$RT" ] && ok "other teams: each team's seats are denied the other's triage, log and notes (Read) and all of it (Edit), both spellings; an observer may read the listed team's log and notes; nothing for links, folders without state, or our own state" || bad "other teams' rules:$xr"
+# A role this team names to hold its own triage folder (#343) holds no other team's: sec2 keeps the Read deny
+# on xb's and xc's records and the Edit deny on all of their folders, beside its allow on its own.
+sed 's/^team: tt$/team: xa/' $T/sec2.yaml > $T/xa2.yaml
+x2dn=$(TEAM_STATE_DIR=$X/xa ruby $SRC/lib/team_config.rb $T/xa2.yaml settings sec2 | ruby -rjson -e 'puts JSON.parse(STDIN.read)["permissions"]["deny"]')
+x2al=$(TEAM_STATE_DIR=$X/xa ruby $SRC/lib/team_config.rb $T/xa2.yaml settings sec2 | ruby -rjson -e 'puts JSON.parse(STDIN.read)["permissions"]["allow"]')
+x2=""; for sp in "$T" "$RT"; do
+  for rule in "Read(/$sp/xroot/xb/triage/**)" "Edit(/$sp/xroot/xb/**)"; do xhas "$x2dn" "$rule" || x2="$x2 lacks:$rule"; done
+  xhas "$x2al" "Edit(/$sp/xroot/xa/triage/**)" || x2="$x2 no-own-allow($sp)"
+  printf '%s\n' "$x2al" | grep -qF "/xroot/xb/" && x2="$x2 allowed-xb($sp)"
+done
+[ -z "$x2" ] && ok "other teams: a role named to hold this team's triage folder (#343) is still denied another team's triage records and folder" || bad "other teams: a named triage role and another team's folder:$x2"
 xchk=$(TEAM_STATE_DIR=$X/xa $S -c $T/xa.yaml check 2>&1); xsect() { echo "$xchk" | sed -n "/^\[$1\]/,/^\[/p"; }
 echo "$xchk" | grep -qxF "other teams: $X/xb (found), $T/far/xc (listed; observers: w1)" \
   && echo "$xchk" | grep -qxF "skipped   : $X/xlink (a symlink to this team's own state folder, or to a folder holding it)" \

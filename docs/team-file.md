@@ -83,7 +83,13 @@ the reference for each key, and the file to copy.
   prompt, and warns when a seat's prompt goes over 199 lines. Without it, prompts are unchanged.
 - `roles`: ordered; each has `title`, `workdir` (`project` folder or `worktree`), a prompt, and
   optional `model`, `effort`, `session`, `kickoff`, `summary`, `skills`, `tmpdir`
-  (see [Temp files](#temp-files)).
+  (see [Temp files](#temp-files)) and `triage`.
+- `triage` (per role): `true` or `false`, whether the role holds the security-triage record folder,
+  `<state>/triage/`: it may read and write the records there, and `up` makes the folder when any role
+  holds it. Without the key only the role with id `sec` holds it. Set `triage: true` on a second
+  security seat; `triage: false` takes the folder from `sec`. The role with id `em` reads the records
+  and may not hold them, so `triage: true` on it is refused. Every other seat is denied the folder.
+  `check` names the holders and each seat's access. See [Second security seat](safety.md#second-security-seat).
   A role added while the team runs is started by the next `up`, but the seats already running do not
   know it until they are restarted: see [What `up` does](how-it-works.md#what-up-does), step 4.
 - `skills` (per role): skills to name in that seat's prompt, each a name (`plugin:name` for a plugin's
