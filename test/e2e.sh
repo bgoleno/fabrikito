@@ -41,7 +41,8 @@ E2E_GUARD=$SRC/test/guard
 # TMPDIR and go when the scratch folder does. Remove $T_TOP, never $T: removing $T removes only the link.
 # tmux's socket is $T/tmux/tmux-<uid>/default in either spelling, and tmux 3.7b on macOS refuses a path
 # over 103 characters (File name too long, measured), which shows up as failures deep in the run. So a
-# TMPDIR too long for it, in either of its own spellings, is refused here, before anything is made.
+# TMPDIR too long for it, in either of its own spellings, is refused here, before anything is made. The teams on
+# a server of their own (test/e2e/ownserver.sh, #320) have shorter sockets, <state>/tmux/server under $T.
 e2e_tmp=${TMPDIR:-/tmp}; e2e_tmp=${e2e_tmp%/}
 e2e_abs TMPDIR "$e2e_tmp"
 e2e_plain TMPDIR "$e2e_tmp"
@@ -266,6 +267,17 @@ export PATH=$E2E_GUARD:$T/bin:$PATH TEAM_VIEW=0 TMUX_GUARD_ROOTS=$T_TOP TMUX_GUA
 E2E_SOCK=$T/tmux/tmux-$(id -u)/default
 e2e_own_server() { [ -S "$E2E_SOCK" ] && [ ! -L "$E2E_SOCK" ] && [ ! -L "${E2E_SOCK%/*}" ] && [ ! -L "$T/tmux" ]; }
 e2e_stop_server() { e2e_own_server && tmux -S "$E2E_SOCK" kill-server 2>/dev/null; }
+# The servers of the teams an area started on a server of their own (sessions.tmux_server: own, #320): a socket
+# named server in a tmux/ folder under the scratch folder. Stopped the same way, each by -S, skipping one whose
+# socket or folder is a link, and before the folder is removed: else such a server, with its seats, would run
+# on with its socket gone. A green run leaves none (test/e2e/ownserver.sh checks that); a failed or stopped
+# one may. find does not follow links, so only the scratch folder's own tree is searched.
+e2e_stop_own_servers() {
+  local s
+  while IFS= read -r s; do
+    [ -S "$s" ] && [ ! -L "$s" ] && [ ! -L "${s%/*}" ] && tmux -S "$s" kill-server 2>/dev/null
+  done < <(find "$T_TOP" -path "*/tmux/server" -type s 2>/dev/null)
+}
 # True only in the shell that started the run. $$ is that shell's pid in every child too, and
 # BASH_SUBSHELL is still 0 in the child that matters below, so this asks the kernel: the parent of a
 # process that this shell starts is this shell. If /bin/sh cannot be started the answer is no, and nothing
@@ -277,11 +289,11 @@ e2e_top() { [ "$(exec /bin/sh -c 'echo "$PPID"')" = "$$" ]; }
 # what a gate reads (repo.gate, lib/stop_gate.sh): only a run that reaches the end with fail=0 is 0.
 # Invariant, here and in the cleanup at the end: the server is stopped before its folder is removed, and
 # no tmux command runs once the folder is gone.
-# LIVE_D (say-sender.sh) and TD (tmpdir.sh) are the two names the trap reads that an area sets later. They
-# start empty, and not exported, so a run that ends before those areas acts on nothing: with a value from
-# the caller's environment the trap would stop a live-test server and remove a folder that are not this
-# run's (sec on #306). The scrub above covers the launcher's variables, not these.
-unset LIVE_D TD; LIVE_D=; TD=
+# LIVE_D (say-sender.sh), OW_LE (ownserver.sh) and TD (tmpdir.sh) are the names the trap reads that an area
+# sets later. They start empty, and not exported, so a run that ends before those areas acts on nothing: with
+# a value from the caller's environment the trap would stop a live-test server and remove a folder that are
+# not this run's (sec on #306). The scrub above covers the launcher's variables, not these.
+unset LIVE_D OW_LE TD; LIVE_D=; OW_LE=; TD=
 finished=
 on_exit() {
   local rc=$?
@@ -297,8 +309,9 @@ on_exit() {
   # stop the server and remove the scratch folder under a run that carried on, and the next one found
   # TMUX_TMPDIR gone. A child removes nothing and stops nothing, and exits with the status it had.
   e2e_top || return 0
-  e2e_stop_server
+  e2e_stop_server; e2e_stop_own_servers
   [ -n "${LIVE_D:-}" ] && "$SRC/test/live-env.sh" down "$LIVE_D" 2>/dev/null
+  [ -n "${OW_LE:-}" ] && "$SRC/test/live-env.sh" down "$OW_LE" 2>/dev/null
   for w in "$VOL/$ROOT"/*; do [ -d "$w" ] && git -C "$T/repo" worktree remove --force "$w" 2>/dev/null; done
   [ -n "${TD:-}" ] && rm -rf "$TD"; rmdir "$VOL/$ROOT" 2>/dev/null; rm -rf "$T_TOP"
   echo "ABORTED before the end (exit $rc): pass=${pass:-0} fail=${fail:-0} skip=${skipn:-0}" >&2
@@ -463,7 +476,7 @@ echo "--- tmux guard"
 [ "$(command -v tmux)" = "$E2E_GUARD/tmux" ] && [ ! -s "$T/tmux-guard.log" ] && ok "the tmux guard was first on PATH to the end, and refused no tmux call of this run but those its own cases made" || { bad "the tmux guard refused $(wc -l < "$T/tmux-guard.log" 2>/dev/null | tr -d ' ') tmux call(s) of this run that no case asked for (tmux on PATH: $(command -v tmux))"; head -8 "$T/tmux-guard.log" 2>/dev/null | cut -c1-300; }
 echo "--- cleanup"
 # down finds its server through TMUX_TMPDIR, so it runs only while the run's own socket is there (#306).
-e2e_own_server && "$S" -c "$T/team.yaml" down --yes >/dev/null 2>&1; e2e_stop_server
+e2e_own_server && "$S" -c "$T/team.yaml" down --yes >/dev/null 2>&1; e2e_stop_server; e2e_stop_own_servers
 for w in team-w1 team-w2; do git -C "$T/repo" worktree remove --force "$VOL/$ROOT/$w" 2>/dev/null; git -C "$T/repo" worktree remove --force "$T/repo/.claude/worktrees/$w" 2>/dev/null; done
 # The user's home after the run (#400), now that the run's server and every shell on it are stopped. A shell
 # saves its history as it ends, so this waits a moment first. A history file with more lines naming the run

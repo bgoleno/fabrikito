@@ -77,12 +77,15 @@ ow_one "$s1" && echo "$out" | grep -qF "tmux server: $s1, running, pid $owpid" &
 # server's environment holds none of them: the same variables as the first team's, started from a plain shell.
 ow_yaml $T/ow2.yaml o2 o2 own
 s2=$OWT/ow2/tmux/server
-owr $T/ow2 TEAM_ROLE=sa TEAM_CONFIG=$T/sk.yaml TEAM_SCRIPT=$S CLAUDECODE=1 CLAUDE_CODE_ENTRYPOINT=cli DISABLE_AUTOUPDATER=1 TMUX_PANE=%9 FABRIKITO_LEAK=1 $S -c $T/ow2.yaml up --no-view
+# The seat's temp folder pair (roles.<id>.tmpdir sets TMPDIR and CLAUDE_CODE_TMPDIR=<it>/claude) goes too, so its
+# TMPDIR is the plain shell's; a CLAUDE_* setting of the user's own (CLAUDE_OW_SETTING here) stays.
+owr $T/ow2 TEAM_ROLE=sa TEAM_CONFIG=$T/sk.yaml TEAM_SCRIPT=$S CLAUDECODE=1 CLAUDE_CODE_ENTRYPOINT=cli CLAUDE_CODE_MESSAGING_TOKEN=x DISABLE_AUTOUPDATER=1 TMUX_PANE=%9 TMPDIR=$T/owseat CLAUDE_CODE_TMPDIR=$T/owseat/claude CLAUDE_OW_SETTING=1 $S -c $T/ow2.yaml up --no-view
 ow_one "$s2" && ow_up "$s2" o2-oa && ! ow_up "$s1" o2-oa && ! ow_up "$s2" o1-oa && ok "two teams with tmux_server: own run on two servers" || { bad "the second team's server"; ow_show; }
-owenv() { tmux -S "$1" show-environment -g 2>/dev/null | sed -n 's/^\([^=-][^=]*\)=.*/\1/p' | sort; }
+owenv() { tmux -S "$1" show-environment -g 2>/dev/null | sed -n 's/^\([^=-][^=]*\)=.*/\1/p' | grep -vx CLAUDE_OW_SETTING | sort; }
 e2=$(owenv "$s2")
-! echo "$e2" | grep -qE '^(TEAM_.*|CLAUDE.*|TMUX|TMUX_PANE|DISABLE_AUTOUPDATER|FABRIKITO_.*)$' && echo "$e2" | grep -qx HOME && [ "$e2" = "$(owenv "$s1")" ] \
-  && ok "a team started from a seat's shell gets the server environment a plain shell gives, with none of the seat's variables" || { bad "the second server's environment"; diff <(owenv "$s1") <(echo "$e2") | head -8; }
+! echo "$e2" | grep -qE '^(TEAM_.*|TMUX|TMUX_PANE|DISABLE_AUTOUPDATER|CLAUDECODE|CLAUDE_CODE_ENTRYPOINT|CLAUDE_CODE_MESSAGING_TOKEN|CLAUDE_CODE_TMPDIR)$' && echo "$e2" | grep -qx HOME && [ "$e2" = "$(owenv "$s1")" ] \
+  && [ "$(tmux -S "$s2" show-environment -g TMPDIR 2>&1)" = "$(tmux -S "$s1" show-environment -g TMPDIR 2>&1)" ] && tmux -S "$s2" show-environment -g CLAUDE_OW_SETTING >/dev/null 2>&1 \
+  && ok "a team started from a seat's shell gets the server environment a plain shell gives: none of the seat's variables, its TMPDIR neither, the user's own settings kept" || { bad "the second server's environment"; diff <(owenv "$s1") <(echo "$e2") | head -8; tmux -S "$s2" show-environment -g TMPDIR; }
 
 # Stopping one team's server leaves the other's seats, and a bare kill-server (TMUX unset) ends neither.
 env -u TMUX TMUX_TMPDIR=$T/owbare tmux new-session -d -s owdummy 2>/dev/null
@@ -108,17 +111,21 @@ owr $T/ow2 "TMUX=$T/tmux/tmux-$(id -u)/default,1,0" $S -c $T/ow2.yaml attach oa
   && ok "attach from a pane of another tmux server switches no client, and gives the command to run from a plain terminal" || { bad "attach from another server's pane"; ow_show; }
 # The SendMessage log hook: its settings name the team's socket, and a uds: address of o2-ob's pane process
 # resolves to ob through it, with TMUX unset and TMUX_TMPDIR naming no folder.
-grep -qF -- "--tmux-socket=$T/ow2/tmux/server" $T/ow2/settings/oa.json && ok "the seats' log hook is given the team's socket" || { bad "the log hook's arguments in own mode"; grep -o 'log_message.sh[^]]*' $T/ow2/settings/oa.json | head -2; }
+grep -qF -- "--tmux-socket=$s2" $T/ow2/settings/oa.json && ok "the seats' log hook is given the team's socket, by its real path" || { bad "the log hook's arguments in own mode"; grep -o 'log_message.sh[^]]*' $T/ow2/settings/oa.json | head -2; }
 owpp=$(tmux -S "$s2" display-message -p -t '=o2-ob:' '#{pane_pid}' 2>/dev/null)
 : > $T/ow-msg.log
 printf '%s' '{"hook_event_name":"PostToolUse","tool_name":"SendMessage","tool_input":{"to":"uds:/x/'$owpp'.sock","message":"hello-320"},"tool_response":{"success":true}}' \
   | env -u TMUX TMUX_TMPDIR=$T/no-such-dir $SRC/lib/log_message.sh "--tmux-socket=$T/ow2/tmux/server" $T/ow-msg.log oa o2-oa=oa o2-ob=ob
 [ -n "$owpp" ] && [ "$(cut -f3 $T/ow-msg.log)" = ob ] && ok "log_message.sh --tmux-socket resolves a uds: address on the team's server, with TMUX unset" || bad "log_message.sh --tmux-socket: '$(cat $T/ow-msg.log)' (pane pid '$owpp')"
-# The live-test label: accepted where TEAM_STATE_DIR named the state folder, refused where it did not.
+# The live-test label is accepted where TEAM_STATE_DIR named the state folder: the say goes through, on the
+# team's socket, and is logged as from live-test.
 owr $T/ow2 TEAM_ROLE=live-test $S -c $T/ow2.yaml say ob hello-label-320
-! echo "$out" | grep -qF "TEAM_ROLE 'live-test'" && ok "say as live-test is let through on a team's own server when TEAM_STATE_DIR named its state folder" || { bad "say as live-test with TEAM_STATE_DIR in own mode"; ow_show; }
-: > $T/ow.log; out=$(env -u TMUX -u TMUX_TMPDIR -u TEAM_STATE_DIR OW_LOG=$T/ow.log "PATH=$T/owtmux:$PATH" TEAM_ROLE=live-test $S -c $T/ow3.yaml say --default-socket oa hi-320 2>&1 </dev/null); rc=$?; calls=$(grep -c . $T/ow.log)
-[ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "TEAM_ROLE 'live-test'" && echo "$out" | grep -qF "TEAM_STATE_DIR" && ok "say as live-test is refused on a team's own server when TEAM_STATE_DIR did not name its state folder" || { bad "say as live-test without TEAM_STATE_DIR in own mode"; ow_show; }
+ow_one "$s2" && ! echo "$out" | grep -qF "TEAM_ROLE 'live-test'" && grep -F hello-label-320 $T/ow2/messages.log | cut -f2-3 | grep -qx "live-test	ob" \
+  && ok "say as live-test is let through on a team's own server when TEAM_STATE_DIR named its state folder" || { bad "say as live-test with TEAM_STATE_DIR in own mode"; ow_show; }
+# say from inside a seat of the team (TMUX and TMUX_PANE of its pane): the sender is that seat.
+owsrv=$(tmux -S "$s2" display-message -p -t '=o2-oa:' '#{pid}' 2>/dev/null); owpane=$(tmux -S "$s2" display-message -p -t '=o2-oa:' '#{pane_id}' 2>/dev/null)
+owr $T/ow2 "TMUX=$s2,$owsrv,0" "TMUX_PANE=$owpane" TEAM_ROLE=oa $S -c $T/ow2.yaml say ob hello-from-oa-320
+ow_one "$s2" && grep -F hello-from-oa-320 $T/ow2/messages.log | cut -f2-3 | grep -qx "oa	ob" && ok "say from inside a seat on the team's own server sends as that seat, on its socket" || { bad "say from inside a seat in own mode"; ow_show; tail -2 $T/ow2/messages.log; }
 
 # A state path with a space and a quote: the team starts there, and the view's command reaches its server.
 ow_yaml $T/ow4.yaml o4 o4 own
@@ -152,6 +159,17 @@ for c in "up --no-view" "down --yes" "say oa hi-320" "flush oa" "attach oa" "vie
   [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "TEAM_STATE_DIR" && echo "$out" | grep -qF -- "--default-socket" && [ ! -e $T/ow3st ] \
     && ok "$c with tmux_server: own, a team file outside teams/ and no TEAM_STATE_DIR is refused before any tmux call or write" || { bad "$c's throwaway refusal in own mode (rc=$rc)"; ow_show; }
 done
+# TEAM_STATE_DIR naming the team file's own state folder is no throwaway run: a real team's seats carry the
+# variable when the team was started with it, so a copy of the file used there would reach the real seats.
+owr3 TEAM_STATE_DIR=$T/ow3st $S -c $T/ow3.yaml say oa hi-320
+[ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF -- "--default-socket" && ok "say is refused when TEAM_STATE_DIR names the team file's own state folder (own mode, a file outside teams/)" || { bad "say with TEAM_STATE_DIR on the file's own state folder"; ow_show; }
+# The live-test label is refused where TEAM_STATE_DIR did not name another state folder (--default-socket
+# passes the throwaway rule, so the label's own rule is what answers).
+owr3 TEAM_ROLE=live-test $S -c $T/ow3.yaml say --default-socket oa hi-320
+[ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "TEAM_ROLE 'live-test'" && echo "$out" | grep -qF "TEAM_STATE_DIR" && ok "say as live-test is refused on a team's own server when TEAM_STATE_DIR did not name another state folder" || { bad "say as live-test without TEAM_STATE_DIR in own mode"; ow_show; }
+# A socket folder that is no safe folder stops every command, with the reason, not only check and up.
+owr $T/owop $S -c $T/ow1.yaml status
+[ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "open to others" && ok "status is refused, with the reason, when the socket folder is open to others" || { bad "status with an unsafe socket folder"; ow_show; }
 owr3 $S -c $T/ow3.yaml up --no-view --default-socket
 ow_one "$s3" && ow_up "$s3" o3-oa && ok "--default-socket lets up go ahead for such a file, on the team's own server" || { bad "up --default-socket in own mode"; ow_show; }
 owr3 $S -c $T/ow3.yaml down --yes --default-socket
@@ -163,11 +181,15 @@ sleep 0.5
 LE=$SRC/test/live-env.sh
 ow_yaml $T/ow5.yaml o5 o5 own
 if le5=$($LE new 2>/dev/null) && [ -d "$le5" ]; then
+  OW_LE=$le5 # for the exit trap of test/e2e.sh, should the run stop before down below
   s5=$(cd "$le5" && pwd -P)/state/tmux/server
   $LE run "$le5" env TEAM_VIEW=0 $S -c $T/ow5.yaml up --no-view >/dev/null 2>&1
   p5=$(cat "$le5/state/tmux/server.pid" 2>/dev/null)
   ow_up "$s5" o5-oa && [ -n "$p5" ] && ok "a team with tmux_server: own started under test/live-env.sh run is on the server in its state folder" || bad "o5 under live-env.sh: not on $s5 (pid '$p5')"
-  $LE down "$le5" >/dev/null 2>&1
+  # The environment's own run lock and its live-test label reach that server, as they reach the private one (#348, #115).
+  case $(tmux -S "$s5" show-environment -g FABRIKITO_RUN_LOCK 2>&1) in FABRIKITO_RUN_LOCK=*/lock/run-exclusive.lock) ow_lk=1 ;; *) ow_lk= ;; esac
+  [ -n "$ow_lk" ] && [ "$(tmux -S "$s5" show-environment -g TEAM_ROLE 2>&1)" = TEAM_ROLE=live-test ] && ok "a live test's run lock and its live-test label reach the team's own server" || bad "the live test's variables on o5's server: $(tmux -S "$s5" show-environment -g 2>&1 | grep -E '^(FABRIKITO_RUN_LOCK|TEAM_ROLE)=' | tr '\n' ' ')"
+  $LE down "$le5" >/dev/null 2>&1; OW_LE=
   for i in 1 2 3 4 5 6; do [ -n "$p5" ] && kill -0 "$p5" 2>/dev/null || break; sleep 0.5; done
   if [ -n "$p5" ] && ! kill -0 "$p5" 2>/dev/null && [ ! -e "$le5" ]; then ok "test/live-env.sh down stops the team's own server before it removes the folder"
   else bad "test/live-env.sh down left the team's own server (pid $p5) or the folder"; [ -z "$p5" ] || kill "$p5" 2>/dev/null; fi
@@ -183,5 +205,7 @@ out=$(env -u TEAM_STATE_DIR $T/owinst/fabrikito -c $T/owinst/teams/a.yaml check 
 echo "$out" | grep -F "b.yaml" | grep -qF "same state folder" && ! echo "$out" | grep -qF "c.yaml" && ok "check names another team file in teams/ with the same team:, and the state folder they share" || { bad "check with two team files of one team: (rc=$rc)"; echo "$out" | grep -i -E 'same|b\.yaml' | head -3; }
 
 # No server is left behind by this area.
-for s in "$s1" "$s2" "$s3" "$s4"; do ! tmux -S "$s" has-session 2>/dev/null || bad "a server is left at $s"; done
+for s in "$s1" "$s2" "$s3" "$s4"; do
+  if [ -S "$s" ] && tmux -S "$s" has-session 2>/dev/null; then bad "a server is left at $s"; tmux -S "$s" kill-server 2>/dev/null; fi
+done
 e2e_end=ownserver # the last line: test/e2e.sh checks that the file ran to here
