@@ -113,6 +113,29 @@ Nothing else needs a step. The third old variable of step 2, `FACTORY_RUN_EXCLUS
   renamed, a changed prefix or session name) on a `LEFTOVER` line, `down` lists it, and `down --yes`
   stops it ([Options](commands.md#the-commands)).
 
+**Knowledge pages** ([#506](../../../issues/506))
+
+- Every seat can load `/fabrikito:knowledge`: short pages of general, checked facts about tmux, bash,
+  git, gh, ruby, Claude Code, macOS and Linux, with an index to read first. Each page says how its fact
+  was checked and on which versions. This release ships the skill and its first page.
+- The pages come with the plugin, so a team run from a release reads that release's pages and gets new
+  pages when it upgrades. With `sessions.claude.plugin: false` there are none
+  ([Loading it](plugin.md#loading-it), [What comes from where](pinned-release.md#what-comes-from-where)).
+  The `Edit` deny on `plugin/` keeps a seat's file tools from changing them: a guard against accidents,
+  not a boundary.
+
+**Folders whose name is not valid UTF-8, on Linux** ([#472](../../../issues/472),
+[#493](../../../issues/493))
+
+- Every command refuses a folder the team uses whose real path is not valid UTF-8, naming it and
+  saying "Rename that folder, or name another one". A Linux file system takes such a name, reached
+  through a link for example; APFS cannot make one. This covers `repo.path`, the home folder, Claude
+  Code's settings folders and files, the state folder with its triage folder, say records and message
+  log, a project seat's folder, a progress note, a seat's `tmpdir`, an `other_teams` state folder, a
+  state root that holds a team's state folder with such a name, and any path in a seat's rules.
+- If such a path reaches a seat's settings some other way, `settings` stops with one line and writes
+  nothing.
+
 ## Changed
 
 **Names left from the old project name** ([#273](../../../issues/273))
@@ -150,6 +173,15 @@ Nothing else needs a step. The third old variable of step 2, `FACTORY_RUN_EXCLUS
   Code names after that folder's main checkout, which your sessions there load. `check` names that
   checkout on the seat's `added:` line, and warns when it cannot tell it (a worktree of a bare
   repository). Worktree seats are unchanged ([Safety](safety.md)).
+
+**A project seat's folder that is missing** ([#410](../../../issues/410))
+
+- When a `project` seat's folder is not there (a volume that is not mounted), `down`, `status`, `say`,
+  `flush`, `attach`, `view` and `titles` warn and go on, so a running team can still be listed,
+  messaged and stopped, and `status` shows the folder as "(missing)". `up`, `migrate` and `check` still
+  refuse, naming it: mount the volume, or correct the path in the team file. In 0.3.0 every command
+  stopped at that folder ([Troubleshooting](troubleshooting.md), "roles.<id>.workdir.path is not a
+  directory").
 
 **The memory deny's coverage warning** ([#434](../../../issues/434), [#448](../../../issues/448),
 [#449](../../../issues/449))
@@ -230,6 +262,9 @@ Nothing else needs a step. The third old variable of step 2, `FACTORY_RUN_EXCLUS
 - [Design: Linux hosts](design-linux.md) and [Design: keeping a team within the host's memory](design-resources.md)
   ([#371](../../../issues/371), [#374](../../../issues/374), [#414](../../../issues/414)).
 - The facts page and the 0.3.0 notes name v0.3.0 as the latest release ([#364](../../../issues/364)).
+- [Design: one team on several hosts](design-distributed-teams.md), with its
+  [decision log](design-distributed-teams-decisions.md): a proposed design for a later release. Nothing
+  in it is built ([#502](../../../issues/502)).
 
 **For contributors**
 
@@ -242,6 +277,10 @@ Nothing else needs a step. The third old variable of step 2, `FACTORY_RUN_EXCLUS
   ([Live tests](testing.md#live-tests), [#348](../../../issues/348)).
 - [On Linux](testing.md#on-linux) says what a local Linux run needs: a UTF-8 locale and a home folder
   apart from the run's folders ([#487](../../../issues/487)).
+- The end-to-end test's plugin check refuses a skill that runs a shell command when it loads (a form
+  such as `` !` `` or a fence opened with ```` ```! ````) or declares hooks, and a plugin that declares
+  hooks at plugin level or holds such a form in a file under `commands/` ([#476](../../../issues/476),
+  [#483](../../../issues/483)).
 
 ## Known limits
 
