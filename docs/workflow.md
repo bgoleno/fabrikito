@@ -26,8 +26,10 @@ never writes the page. The shared prompt has it send the engineering manager the
 the versions, and the issue or pull request where it was seen, and the EM files an issue for the page.
 A lesson that comes from a security finding goes to `sec` and the EM first. No issue is filed for it
 until `sec` rates it, and for a medium or higher, nothing is filed until the fix is merged and the owner
-allows disclosure. A page states a tool's behaviour or a safe practice, never fabrikito's own weakness,
-an exploit or its steps. [`fabrikito:retro`](../plugin/skills/retro/SKILL.md) names a knowledge page as
+allows disclosure. A lesson the seat is not sure about (whether it touches a security finding or a
+guard, such as a permission rule, a hook or the tmux guard) counts as one. A page states a tool's
+behaviour or a safe practice, never a weakness of fabrikito or of the project the team works on, an
+exploit or its steps. [`fabrikito:retro`](../plugin/skills/retro/SKILL.md) names a knowledge page as
 one place a principle can go, under the same rule.
 
 ## Progress notes

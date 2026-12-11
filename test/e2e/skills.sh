@@ -296,7 +296,7 @@ echo "--- fabrikito:retro names knowledge pages as a place for a principle, with
 rt=$(skflat retro)
 sk_has "$rt" '- a **knowledge page**, one of the pages of checked tool facts fabrikito ships, when the lesson is a general fact about a tool or platform that would still hold on a project you have never seen, not a rule.' \
   && sk_has "$rt" 'A lesson from a security finding goes to `sec` and the EM first (step 2): no issue is filed for it until `sec` rates it, and for a medium or higher, nothing is filed until the fix is merged and the owner allows disclosure.' \
-  && sk_has "$rt" "A page states a tool's behaviour or a safe practice, never fabrikito's own weakness, an exploit or its steps." \
+  && sk_has "$rt" "If you are not sure whether a lesson touches a security finding or a guard (a permission rule, a hook, the tmux guard), treat it as one. A page states a tool's behaviour or a safe practice, never a weakness of fabrikito or of the project you work on, an exploit or its steps." \
   && ok "retro's step 8 names a knowledge page as one place a principle can go, with the security-lesson rule" \
   || bad "retro's step 8 does not name knowledge pages with the security-lesson rule"
 echo "--- the knowledge skill: its frontmatter, its rules for a reader, its index and its pages (#506)"

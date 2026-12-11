@@ -63,8 +63,10 @@ Where the two differ, the role prompt wins.
      general fact about a tool or platform that would still hold on a project you have never seen, not
      a rule. A lesson from a security finding goes to `sec` and the EM first (step 2): no issue is filed
      for it until `sec` rates it, and for a medium or higher, nothing is filed until the fix is merged and
-     the owner allows disclosure. A page states a tool's behaviour or a safe practice, never fabrikito's
-     own weakness, an exploit or its steps.
+     the owner allows disclosure. If you are not sure whether a lesson touches a security finding or a
+     guard (a permission rule, a hook, the tmux guard), treat it as one. A page states a tool's behaviour
+     or a safe practice, never a weakness of fabrikito or of the project you work on, an exploit or its
+     steps.
 
    Prefer the smallest place the next session in that situation will load.
 9. **File it as an issue; edit nothing.** Write the body with the Write tool to a file in your

@@ -285,7 +285,7 @@ kp=""; for r in $(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml ids); do
   f=$(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml render "$r" 2>&1 | tr '\n' ' ' | tr -s ' ')
   printf '%s' "$f" | grep -qF 'Never write a page yourself. Send the EM the fact, how you saw it, the versions, and the issue or PR where you saw it; the EM files an issue for it (hard rule 8).' \
     && printf '%s' "$f" | grep -qF 'A lesson from a security finding goes to `sec` and the EM first: no issue is filed for it until `sec` rates it, and for a medium or higher, nothing is filed until the fix is merged and the owner allows disclosure.' \
-    && printf '%s' "$f" | grep -qF "A page states a tool's behaviour or a safe practice, never fabrikito's own weakness, an exploit or its steps." || kp="$kp $r"
+    && printf '%s' "$f" | grep -qF "If you are not sure whether a lesson touches a security finding or a guard (a permission rule, a hook, the tmux guard), treat it as one. A page states a tool's behaviour or a safe practice, never a weakness of fabrikito or of the project you work on, an exploit or its steps." || kp="$kp $r"
 done
 [ -z "$kp" ] && ok "every example seat's prompt says to send a general lesson to the EM as a proposed knowledge page, never write one, and route a security lesson to sec and the EM first" \
   || bad "the knowledge page proposal rule is missing from the rendered prompt of:$kp"
