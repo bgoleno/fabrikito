@@ -113,7 +113,7 @@ Nothing else needs a step. The third old variable of step 2, `FACTORY_RUN_EXCLUS
   renamed, a changed prefix or session name) on a `LEFTOVER` line, `down` lists it, and `down --yes`
   stops it ([Options](commands.md#the-commands)).
 
-**Knowledge pages** ([#506](../../../issues/506))
+**Knowledge pages** ([#506](../../../issues/506), [#509](../../../issues/509))
 
 - Every seat can load `/fabrikito:knowledge`: short pages of general, checked facts about tmux, bash,
   git, gh, ruby, Claude Code, macOS and Linux, with an index to read first. Each page says how its fact
@@ -123,6 +123,10 @@ Nothing else needs a step. The third old variable of step 2, `FACTORY_RUN_EXCLUS
   ([Loading it](plugin.md#loading-it), [What comes from where](pinned-release.md#what-comes-from-where)).
   The `Edit` deny on `plugin/` keeps a seat's file tools from changing them: a guard against accidents,
   not a boundary.
+- A seat that learns a general lesson about a tool sends it to the EM as a proposed page, and never
+  writes one. A lesson from a security finding goes to `sec` and the EM first. The shared prompt and
+  `fabrikito:retro` say so ([Issues first](workflow.md#issues-first)). A team with its own copy of
+  `roles/common.md` (`prompts.common`) has this rule only if it adds it.
 
 **Folders whose name is not valid UTF-8, on Linux** ([#472](../../../issues/472),
 [#493](../../../issues/493))
