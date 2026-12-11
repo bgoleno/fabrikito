@@ -150,6 +150,7 @@ two files, and callers never write the platform form themselves:
 | `fs_links <file>` | `stat -f %l` | `stat -c %h` |
 | `fs_size <file>` | `stat -f %z` | `stat -c %s` |
 | `fs_mode <file>` | `stat -f %Lp` | `stat -c %a` |
+| `fs_mode_sys <file>` | `/usr/bin/stat -f %Lp`, never the `stat` on `PATH` | `stat -c %a` |
 | `fs_dev_ino <file>` | `stat -f '%d %i'` | `stat -c '%d %i'` |
 | `epoch_time <seconds>` | `date -r N '+%Y-%m-%dT%H:%M:%S'` | `date -d @N '+%Y-%m-%dT%H:%M:%S'` |
 | `sha256_hex` (stdin) | `shasum -a 256` | `sha256sum` |

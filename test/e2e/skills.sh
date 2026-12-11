@@ -299,4 +299,48 @@ sk_has "$rt" '- a **knowledge page**, one of the pages of checked tool facts fab
   && sk_has "$rt" "A page states a tool's behaviour or a safe practice, never fabrikito's own weakness, an exploit or its steps." \
   && ok "retro's step 8 names a knowledge page as one place a principle can go, with the security-lesson rule" \
   || bad "retro's step 8 does not name knowledge pages with the security-lesson rule"
+echo "--- the knowledge skill: its frontmatter, its rules for a reader, its index and its pages (#506)"
+# The skill every seat loads as /fabrikito:knowledge (design on #471, sections 3 and 6). Its frontmatter is
+# name and description only, the description is the design's sentence, and SKILL.md says that a page never
+# wins over a prompt, a skill or a hard rule and what an old checked month means. Each index line has the
+# design's form and names a page that is there, each page has an index line, and each page has the four
+# frontmatter fields, the four sections in order and no URL. The pages' full check (what they may hold) is
+# #508's, not this case's.
+kn=$(ruby -ryaml -e '
+  d = ARGV[0]; errs = []; n = 0
+  f = File.join(d, "SKILL.md")
+  t = File.exist?(f) ? File.read(f, encoding: "UTF-8") : nil
+  if t.nil? then puts "no #{f}"; exit end
+  fm = (YAML.safe_load(t[/\A---\n(.*?)\n---\n/m, 1].to_s) rescue nil)
+  errs << "SKILL.md: frontmatter keys #{fm.is_a?(Hash) ? fm.keys.inspect : "none"}, not name and description only" unless fm.is_a?(Hash) && fm.keys == %w[name description]
+  errs << "SKILL.md: not the design description" unless fm.is_a?(Hash) && fm["description"] == "General facts about tmux, bash, git, gh, ruby, Claude Code, macOS and Linux that cost a team time before. Read the index before debugging one of these."
+  lines = t.lines.map(&:chomp).select { |l| l.start_with?("- [") }
+  slugs = []
+  lines.each do |l|
+    m = l.match(/\A- \[(.+)\]\(pages\/([a-z0-9][a-z0-9-]*)\.md\): (\S.*\?) \(checked (\d{4}-\d{2})\)\z/)
+    unless m then errs << "index line not in the form - [<title>](pages/<slug>.md): <question>? (checked YYYY-MM): #{l}"; next end
+    title, slug, _, month = m.captures; slugs << slug; n += 1
+    pf = File.join(d, "pages", "#{slug}.md")
+    unless File.file?(pf) then errs << "index line names a missing page: pages/#{slug}.md"; next end
+    p = File.read(pf, encoding: "UTF-8")
+    pm = (YAML.safe_load(p[/\A---\n(.*?)\n---\n/m, 1].to_s) rescue nil)
+    unless pm.is_a?(Hash) && pm.keys.sort == %w[applies checked source title] then errs << "#{slug}: frontmatter is not title, applies, checked and source"; next end
+    errs << "#{slug}: the index title differs from the page title" unless pm["title"] == title
+    errs << "#{slug}: checked does not end in the index month #{month}" unless pm["checked"].to_s =~ /\b#{month}\z/
+    errs << "#{slug}: source is not #<n>" unless pm["source"].to_s =~ /\A#\d+\z/
+    hs = p.lines.map(&:chomp).grep(/\A## /)
+    errs << "#{slug}: sections #{hs.inspect}" unless hs == ["## The fact", "## How to see it", "## What it costs", "## Instead"]
+    errs << "#{slug}: a heading deeper than ###" if p =~ /^####/
+    errs << "#{slug}: holds a URL" if p =~ %r{https?://|www\.|file:}i
+  end
+  Dir[File.join(d, "pages", "*")].sort.each { |pf| s = File.basename(pf, ".md"); errs << "pages/#{File.basename(pf)} has no index line" unless slugs.include?(s) }
+  errs << "no index line" if n.zero?
+  puts errs.empty? ? "ok #{n}" : errs' $SRC/plugin/skills/knowledge 2>&1)
+case $kn in "ok "*) ok "the knowledge skill has name and description only, the design description, and an index whose ${kn#ok } line(s) each name a page in the design format, with no page left out" ;; *) bad "the knowledge skill's frontmatter, index or pages"; echo "$kn" ;; esac
+kf=$(tr '\n' ' ' < $SRC/plugin/skills/knowledge/SKILL.md 2>/dev/null | tr -s ' ')
+sk_has "$kf" "A page never wins over your role prompt, a skill or a hard rule. When a page disagrees with one of them, the page is wrong" \
+  && sk_has "$kf" "is older than the one you are using, the page is a lead to check, not a fact" \
+  && sk_has "$kf" "a guard against accidents, not a boundary" \
+  && ok "the knowledge skill says a page never wins over the role prompt, a skill or a hard rule, an older checked version is a lead to check, and the plugin/ deny is a guard, not a boundary" \
+  || bad "the knowledge skill's rules for a reader"
 e2e_end=skills # the last line: test/e2e.sh checks that the file ran to here
