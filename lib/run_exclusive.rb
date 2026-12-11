@@ -25,6 +25,10 @@
 # fallback, and the old folder with it, in the release after 0.4.0 (docs/gate.md). The old folder is
 # macOS's only (Platform.legacy_lock_dir): no Linux host ever had a lock there (#378).
 #
+# A host may let more than one run hold the lock at once (#559): run-exclusive.slots in the lock's folder
+# holds the number (1 when absent), and FABRIKITO_RUN_SLOTS may only lower it. Each place is a lock file
+# of its own: the lock itself and <lock>.2 ... <lock>.N (slots_in_force, wait_for).
+#
 # Waiting runs get the lock in the order they arrived (#283). Each takes a ticket, a file named by its
 # arrival time in <lock>.queue/, flocked for as long as the run waits; only the earliest live ticket
 # tries the lock. The system drops a flock when its process ends however it ends (even SIGKILL), so a
@@ -67,6 +71,9 @@ def utf8(s)
 end
 
 args = ARGV.dup
+# `ruby lib/run_exclusive.rb --slots` prints the number of runs at once in force and where it came from,
+# and runs nothing (fabrikito check, #559).
+show_slots = args == ["--slots"]
 args.shift if args.first == "--"
 die("usage: fabrikito run-exclusive -- <command> [args...]", 64) if args.empty?
 
@@ -91,8 +98,51 @@ end
 # holds one, but every fabrikito, an older checkout too, spells the lock this way, and one lock is shared only
 # when all of them name it alike. The home folder of the legacy lock above comes from the user database.
 lock = utf8(File.expand_path(lock))
-holder = "#{lock}.holder"
 legacy_holder = legacy && "#{legacy}.holder"
+slots_file = File.join(File.dirname(lock), "run-exclusive.slots")
+
+# How many runs may hold the lock at once (#559). The host file run-exclusive.slots in the lock's folder
+# holds the number, 1 when it is absent; FABRIKITO_RUN_SLOTS may only lower it (the smaller of the two
+# holds), so a variable that reaches a seat's or a job's environment cannot raise it for every team on the
+# host (tl on #559). No team file sets it. A number that is not a whole number from 1 to this host's
+# core count is refused, naming it and where it came from, and nothing runs. The file is read only as
+# a regular file of this user's that its group and others cannot write: the lock folder's own checks
+# (lock_dir!) make the folder this user's alone, and these keep a link or another's file out of it too.
+# Returns [number, where it came from], or raises SlotsError with the refusal.
+class SlotsError < StandardError; end
+
+def slots_value(v, where, cores)
+  return v.to_i if v =~ /\A[1-9][0-9]*\z/ && v.to_i <= cores
+  raise SlotsError, "#{where} '#{shown(v)}', not a whole number from 1 to this host's #{cores} cores, so nothing was run: give a number in that range#{where.start_with?("FABRIKITO") ? ", or unset it" : ", or remove the file for 1"}"
+end
+
+def slots_in_force(file)
+  cores = Etc.nprocessors
+  host = 1
+  from = "the default: there is no #{file}"
+  begin
+    st = File.lstat(file)
+    if st.symlink? || !st.file? || st.nlink > 1
+      raise SlotsError, "#{file} is a symlink, a hard link or not a regular file, and the number of runs at once is never read through one, so nothing was run: remove that exact path"
+    end
+    if st.uid != Process.uid || (st.mode & 0o022) != 0
+      raise SlotsError, format("%s is owned by another user or can be written by its group or others (mode %o), and the number of runs at once is never read from it, so nothing was run: make it yours alone (chmod go-w), or remove it", file, st.mode & 0o777)
+    end
+    v = File.open(file, File::RDONLY | File::NOFOLLOW | File::NONBLOCK) { |f| f.read(64).to_s }
+    v = utf8(v).scrub.sub(/\n\z/, "")
+    host = slots_value(v, "#{file} holds", cores)
+    from = "from #{file}"
+  rescue Errno::ENOENT
+    nil
+  rescue SystemCallError => e
+    raise SlotsError, "cannot read #{file} (#{e.message}), so nothing was run"
+  end
+  env = ENV["FABRIKITO_RUN_SLOTS"].to_s
+  return [host, from] if env.empty?
+  low = slots_value(utf8(env).scrub, "FABRIKITO_RUN_SLOTS is", cores)
+  return [host, from] if low >= host
+  [low, "FABRIKITO_RUN_SLOTS=#{low}, lowering #{host} in #{file}"]
+end
 
 def alive?(pid)
   return false unless pid.is_a?(Integer) && pid > 0
@@ -155,15 +205,29 @@ end
 # server started under the lock) keeps it for every shell it starts later, and those would then skip
 # the lock for good (tl on #214). The old variable FACTORY_RUN_EXCLUSIVE_HELD counts too (#273), for a
 # holder that has the old names: its lock is this one when FACTORY_RUN_LOCK named it, or the old default.
-def held_by_parent?(value, lk)
+# With more than one run at once (#559) the parent may hold any slot of the lock: the lock file itself
+# (slot 1) or <lock>.<n> (slot n), so the variable may name either (tl on #559). slots: whether a slot
+# file counts; the old-name lock has none.
+def held_by_parent?(value, lk, slots = false)
   m = utf8(value.to_s).scrub.match(/\A(.+):(\d+)\z/)
-  return false unless m && m[1] == lk
-  rec = record("#{lk}.holder")
+  return false unless m && (m[1] == lk || (slots && m[1] =~ /\A#{Regexp.escape(lk)}\.[1-9][0-9]*\z/))
+  rec = record("#{m[1]}.holder")
   rec.is_a?(Hash) && rec["pid"] == m[2].to_i && alive?(m[2].to_i)
 end
 
-if [[ENV["FABRIKITO_RUN_EXCLUSIVE_HELD"], lock], [ENV["FACTORY_RUN_EXCLUSIVE_HELD"], lock], [ENV["FACTORY_RUN_EXCLUSIVE_HELD"], legacy]]
-   .any? { |value, lk| lk && held_by_parent?(value, lk) }
+if show_slots
+  begin
+    n, from = slots_in_force(slots_file)
+    puts "#{n} at once (#{from})"
+    exit 0
+  rescue SlotsError => e
+    puts "error: #{e.message}"
+    exit 1
+  end
+end
+
+if [[ENV["FABRIKITO_RUN_EXCLUSIVE_HELD"], lock, true], [ENV["FACTORY_RUN_EXCLUSIVE_HELD"], lock, true], [ENV["FACTORY_RUN_EXCLUSIVE_HELD"], legacy, false]]
+   .any? { |value, lk, s| lk && held_by_parent?(value, lk, s) }
   begin
     exec([args[0], args[0]], *args[1..-1])
   rescue SystemCallError => e
@@ -289,7 +353,20 @@ rescue SystemCallError => e
   die("cannot read #{lock}: #{e.message}")
 end
 lock_dir!(File.dirname(lock), default_lock)
-lock_file!(lock)
+# The slots (#559): slot 1 is the lock file itself, slots 2..N are <lock>.2 ... <lock>.N, each a lock of
+# its own with a holder record next to it. Read after the folder's checks, as the file is in that folder.
+# A waiting run tries slots 2..N before slot 1 (tl on #559): on the default lock slot 1's holder also
+# takes the old-name lock (below), so it is the slot that can wait on an older checkout's run. Taken
+# last, it is not left holding up a free slot 2 while it waits there. With 1 the list is the lock alone,
+# and everything runs as before. A slot above a lowered number is not tried; a run that took it under a
+# higher number keeps it until it ends.
+begin
+  slots, = slots_in_force(slots_file)
+rescue SlotsError => e
+  die(e.message)
+end
+slot_files = (2..slots).map { |k| "#{lock}.#{k}" } + [lock]
+slot_files.each { |s| lock_file!(s) }
 
 def unsafe?(path)
   st = File.lstat(path)
@@ -421,15 +498,22 @@ end
   end
 end
 
-# Waits for one lock in the order of its queue (#283), and returns the open file with the lock on it and
-# whether this run had to wait. old_name: the lock is the old default lock (#273), and the messages say so.
-# old_lock: the old-name lock its holder may still be waiting for (holder_shown), or nil.
-# on_wait: called once, when this run finds it must wait, before its first "waiting for" line.
-def wait_for(lock, holder, started, old_name, old_lock = nil, on_wait = nil)
+# Waits for one lock in the order of its queue (#283), and returns the open file with the lock on it,
+# whether this run had to wait, and the file it holds. files: the lock's slot files in the order they
+# are tried (#559), the lock itself alone when there is one slot; the queue is the lock's own, one for
+# all its slots. old_name: the lock is the old default lock (#273), and the messages say so. old_lock:
+# the old-name lock that the holder of the lock itself (slot 1) may still be waiting for (holder_shown),
+# or nil. on_wait: called once, when this run finds it must wait, before its first "waiting for" line.
+def wait_for(lock, files, started, old_name, old_lock = nil, on_wait = nil)
   what = old_name ? "the old-name lock" : "the lock"
+  at_once = files.size > 1 ? ", #{files.size} runs at once" : ""
+  held_by = lambda do
+    files.reverse.map { |s| holder_shown("#{s}.holder", s == lock ? old_lock : nil) }.join("; and by ")
+  end
   waited = false
   reminded = Time.now
   f = nil
+  got = nil
   qdir = "#{lock}.queue"
   tf, tpath = take_ticket(qdir)
   tname = File.basename(tpath)
@@ -452,39 +536,54 @@ def wait_for(lock, holder, started, old_name, old_lock = nil, on_wait = nil)
       tname = File.basename(tpath)
     end
     n = ahead(qdir, tname)
-    # Only the earliest waiting run tries the lock; the others wait their turn, however free it is.
-    f = n == 0 ? open_lock(lock) : nil
-    if f && f.flock(File::LOCK_EX | File::LOCK_NB)
-      # The lock is on the open file, not the name. A waiter can open the file, have its name removed
-      # and made again by another run, then lock the old file once its holder ends: it would hold a lock
-      # nobody else takes, and overlap the run on the new file. So the name must still lead to the file
-      # locked; if not, take the lock again, on what the name leads to now (tl on #214).
-      cur = (File.lstat(lock) rescue nil)
-      fs = f.stat
-      break if cur && cur.file? && !cur.symlink? && cur.dev == fs.dev && cur.ino == fs.ino
-      f.close
-      next
+    # Only the earliest waiting run tries the lock, each of its slots in turn; the others wait their
+    # turn, however free a slot is.
+    got = nil
+    if n == 0
+      files.each do |s|
+        f = open_lock(s)
+        if f.flock(File::LOCK_EX | File::LOCK_NB)
+          # The lock is on the open file, not the name. A waiter can open the file, have its name removed
+          # and made again by another run, then lock the old file once its holder ends: it would hold a
+          # lock nobody else takes, and overlap the run on the new file. So the name must still lead to
+          # the file locked; if not, it tries again, on what the name leads to now (tl on #214).
+          cur = (File.lstat(s) rescue nil)
+          fs = f.stat
+          if cur && cur.file? && !cur.symlink? && cur.dev == fs.dev && cur.ino == fs.ino
+            got = s
+            break
+          end
+        end
+        f.close
+        f = nil
+      end
     end
-    f.close if f
+    break if got
     now = Time.now
     line = n.zero? ? "" : "; #{n} earlier run#{n == 1 ? " is" : "s are"} waiting ahead of this one"
     if !waited
       on_wait.call if on_wait
-      say "waiting for #{what} (#{lock}), held by #{holder_shown(holder, old_lock)}#{line}#{old_name ? " (the lock of a checkout from before the rename)" : ""}"
+      say "waiting for #{what} (#{lock}#{at_once}), held by #{held_by.call}#{line}#{old_name ? " (the lock of a checkout from before the rename)" : ""}"
       waited = true
     elsif now - reminded >= REMIND
-      say "still waiting#{old_name ? " for #{what}" : ""}, since #{started.strftime("%H:%M:%S")} (#{(now - started).round}s), for #{holder_shown(holder, old_lock)}#{line}"
+      say "still waiting#{old_name ? " for #{what}" : ""}, since #{started.strftime("%H:%M:%S")} (#{(now - started).round}s), for #{held_by.call}#{line}"
       reminded = now
     end
     sleep LOCK_POLL
   end
   # This run's turn is over: its ticket goes, and the next in line may try the lock.
   (File.unlink(tpath) rescue nil)
-  [f, waited]
+  [f, waited, got]
 end
 
 started = Time.now
-f, waited = wait_for(lock, holder, started, false, legacy)
+f, waited, mine = wait_for(lock, slot_files, started, false, legacy)
+holder = "#{mine}.holder"
+# Only slot 1's holder, the lock file itself, takes the old-name lock (tl on #559): at most one run of
+# this version is in the old queue, as before, and an older checkout's run, which knows only the old lock,
+# stands in slot 1's place. So at most the set number of runs run at once on a host with both versions.
+legacy = nil unless mine == lock
+legacy_holder = legacy && "#{legacy}.holder"
 legacy_f = nil
 
 me = Process.pid
@@ -553,7 +652,7 @@ if legacy
     rec["waiting_for_old_lock"] = true
     write_record.call(holder)
   end
-  legacy_f, legacy_waited = wait_for(legacy, legacy_holder, started, true, nil, mark_waiting)
+  legacy_f, legacy_waited, = wait_for(legacy, [legacy], started, true, nil, mark_waiting)
   waited ||= legacy_waited
   # Both locks are held: the new record no longer says this run waits. It is rewritten before the old
   # record is written, so the two are not both on disk with the new one still saying it waits (a waiting
@@ -572,10 +671,10 @@ locked = f.stat
 # run alone is passed on to the command. One sent to the whole group therefore reaches the command twice:
 # this run cannot tell the two apart. A command that cleans up on a signal must not let the second one
 # cut its cleanup short (test/e2e.sh's on_exit ignores them).
-env = { "FABRIKITO_RUN_EXCLUSIVE_HELD" => "#{lock}:#{me}" }
+env = { "FABRIKITO_RUN_EXCLUSIVE_HELD" => "#{mine}:#{me}" }
 # The old variable too (#273), naming the old lock: a command that runs a checkout with the old names
 # finds its parent through it.
-env["FACTORY_RUN_EXCLUSIVE_HELD"] = "#{legacy || lock}:#{me}"
+env["FACTORY_RUN_EXCLUSIVE_HELD"] = "#{legacy || mine}:#{me}"
 # A background job that touches the terminal gets TTIN or TTOU sent to its whole group, and this run
 # stops with its command. It must: the shell would otherwise see a job still running, and fg would hand
 # over the terminal without continuing the command. So it stays an ordinary stopped job, and from another
@@ -602,9 +701,9 @@ end
 # The name must also have lasted while this run held the lock: once it is gone, a run that starts makes
 # a new file and does not wait for this one, and nothing can see that in time (a holder cannot give its
 # open file the name back). So it is only reported, at the end, for whoever reads this run's output.
-cur = (File.lstat(lock) rescue nil)
+cur = (File.lstat(mine) rescue nil)
 unless cur && cur.dev == locked.dev && cur.ino == locked.ino
-  say "warning: #{lock} was removed or replaced while this run held the lock, so a run that started meanwhile may have overlapped it"
+  say "warning: #{mine} was removed or replaced while this run held the lock, so a run that started meanwhile may have overlapped it"
 end
 # Removed while the lock is still held, so it can only be this run's record.
 recorded.each { |h| File.unlink(h) rescue nil }

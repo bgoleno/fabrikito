@@ -1097,7 +1097,7 @@ touch $sl/goC $sl/goD; rx_wait $sC; crc=$?; rx_wait $sD; drc=$?
   && ok "run-exclusive with two slots: when a holder ends, the earliest waiter starts, and the next waits until another slot is free" || { bad "run-exclusive: two slots, the order after a holder ends (c=$cstart d=$dstart; after A ended: $after)"; cat $sl/marks; }
 [ "$a_slot2" = yes ] \
   && ok "run-exclusive with two slots: the first run takes slot 2 (<lock>.2) before slot 1, the slot that also waits for the old-name lock" || { bad "run-exclusive: two slots, the first run did not take slot 2"; ls "$(dirname "$FABRIKITO_RUN_LOCK")"; }
-grep -q "held by sl1[^(]* (pid [0-9]*, in .*), holding since [0-9-]*T[0-9:]*: $rx/hold A" $sl/C.err && grep -q "sl2[^(]* (pid [0-9]*, in .*), holding since [0-9-]*T[0-9:]*: $rx/hold B" $sl/C.err \
+grep -q "held by .*sl1[^(]* (pid [0-9]*, in .*), holding since [0-9-]*T[0-9:]*: $rx/hold A" $sl/C.err && grep -q "sl2[^(]* (pid [0-9]*, in .*), holding since [0-9-]*T[0-9:]*: $rx/hold B" $sl/C.err \
   && ok "run-exclusive with two slots: a waiting run names who holds each slot and since when" || { bad "run-exclusive: two slots, the waiting message"; cat $sl/C.err; }
 # Default 1: no file, and FABRIKITO_RUN_SLOTS=2 cannot raise it: a second run waits, and its message says
 # nothing of slots.

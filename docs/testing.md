@@ -139,6 +139,46 @@ The stand-in runs inside `test/e2e-exit-trap.sh` set it too, as they take a few 
 It is also how to trace a whole run: `bash -x test/e2e.sh` traces only up to the lock step, where the
 run starts itself again, and with `E2E_NO_LOCK=1` there is no second start.
 
+### More than one run at a time
+
+A host with spare cores and memory can let more than one heavy run hold the lock at once
+([#559](../../../issues/559)). The number is in a file next to the lock, `run-exclusive.slots`, which holds
+a whole number and nothing else. On macOS:
+
+```
+echo 2 > "$HOME/Library/Application Support/fabrikito/run-exclusive.slots"
+```
+
+On Linux the folder is `~/.local/state/fabrikito`. With no file the number is 1, and runs go one at a time
+as before. `fabrikito check` shows the number in force and where it came from, on its `run lock` line.
+
+- The file is the host's setting, for every team and seat of this user. No team file sets it.
+  `FABRIKITO_RUN_SLOTS` can only lower it for one run (`FABRIKITO_RUN_SLOTS=1` makes a run wait for a lock
+  of its own), never raise it.
+- A value that is not a whole number from 1 to the host's core count, in the file or the variable, is
+  refused before anything runs, naming the value and where it came from. So is a file that is a link,
+  another user's, or writable by its group or others.
+- Runs still go in the order they came: the earliest waiting run takes the first free place. A waiting
+  run names who holds each place. The e2e's own lock step and `fabrikito run-exclusive` follow the same
+  number; a run started inside one that holds a place (a gate calling it again) takes no second place,
+  and `E2E_NO_LOCK=1` still runs without the lock.
+- In 0.4.0 only one place also takes the old-name lock of a checkout from before the rename
+  ([#273](../../../issues/273)): a run of such a checkout fills that place, so the total stays within the
+  number. A run of 0.3.0 reads no number: its runs still go one at a time among themselves.
+- A number lowered while runs hold the places above it does not end them: they finish, and no run takes
+  those places afterwards.
+
+What to watch with 2 or more:
+
+- **Memory.** A whole e2e run uses about half a core and starts many short processes. Check the free
+  memory while two run (`vm_stat` on macOS, `free -m` on Linux): a host that starts to swap is slower
+  with two runs than with one. The Linux container runs use memory of their own (#490 is a case that
+  fails on a host with about 8 GB).
+- **The [#101](#the-one-failure-to-rerun) failure.** More runs at once means more load, and under heavy load
+  a run can fail one assertion with `echo: write error: Interrupted system call`. That exact message is
+  the one failure to rerun. Any other failure that appears only with two runs at once is a real
+  finding: report it with the number in force and the load at the time.
+
 ### Its temp folder
 
 The run works in a scratch folder under `TMPDIR`, and removes it at the end. `TMPDIR` can be directly on a
