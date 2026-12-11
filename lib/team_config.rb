@@ -326,14 +326,31 @@ end
 
 # The real path of a file that may not exist yet: the longest existing prefix is resolved, so a
 # symlinked folder (/tmp, /var on macOS) gives the path Claude Code compares rules against.
+#
+# A resolved prefix that is not valid UTF-8 (a link to a folder with such a name, on Linux) stops here,
+# with one line naming the path as given and the real one, escaped (#472, tl on #491). No rule can name
+# it, and on Ruby 3.2 File.realpath tags it ASCII-8BIT, so joining it with a non-ASCII part that does
+# not exist yet raised Encoding::CompatibilityError wherever the path was first resolved. A caller that
+# names the path better itself, or passes over such a folder, uses real_path_or_bytes.
 def real_path(path)
+  r = real_path_or_bytes(path)
+  return r if r.dup.force_encoding(Encoding::UTF_8).valid_encoding?
+
+  die "#{log_field(path)} leads to a folder whose name is not valid UTF-8 (#{log_field(r)}): no rule can name it, " \
+      'so a seat would start without the rules that protect it. Rename that folder, or name another one.'
+end
+
+# real_path without the stop: a resolved prefix that is not valid UTF-8 gives the path as bytes
+# (ASCII-8BIT), which never raises on a join and never equals a UTF-8 path with such bytes.
+def real_path_or_bytes(path)
   base = path
   rest = []
   until File.exist?(base) || base == '/'
     rest.unshift(File.basename(base))
     base = File.dirname(base)
   end
-  File.join(File.realpath(base), *rest)
+  r = File.realpath(base).dup.force_encoding(Encoding::UTF_8)
+  r.valid_encoding? ? File.join(r, *rest) : File.join(r.b, *rest.map(&:b))
 end
 
 class TeamConfig
@@ -1132,8 +1149,21 @@ class TeamConfig
         p = File.join(root, name)
         next if p == state_dir
 
+        # A name that is not valid UTF-8 could not be compared, folded or named in a rule (#493). Such a
+        # folder that holds a team's state is refused, as a listed one is, since leaving it out would
+        # leave that team's records open to this team's seats; any other is passed over, as junk is.
+        unless name.dup.force_encoding(Encoding::UTF_8).valid_encoding?
+          next unless team_state?(p)
+
+          die "the state root (#{log_field(root)}) holds a team's state folder whose name is not valid UTF-8 (#{log_field(p)}): " \
+              "no rule can name it, so this team's seats could read that team's records. Rename that folder."
+        end
         if File.symlink?(p)
-          if overlaps_own_state?(p)
+          # A link to a folder whose name is not valid UTF-8 cannot overlap this team's own (UTF-8) state
+          # folder, and its real path is not resolved further, so it is not refused for that name (#493).
+          if !real_path_or_bytes(p).dup.force_encoding(Encoding::UTF_8).valid_encoding?
+            skipped << [p, "a symlink: list it under other_teams if it is another team's state folder"] if team_state?(p)
+          elsif overlaps_own_state?(p)
             skipped << [p, "a symlink to this team's own state folder, or to a folder holding it"]
           elsif team_state?(p)
             skipped << [p, "a symlink: list it under other_teams if it is another team's state folder"]
@@ -1164,6 +1194,8 @@ class TeamConfig
       die "unknown key(s) under 'other_teams' entry #{i + 1}: #{bad.join(', ')} (allowed: #{OTHER_TEAM_KEYS.join(', ')})" unless bad.empty?
       die "other_teams entry #{i + 1} needs state: the other team's state folder" unless e['state'].is_a?(String) && !e['state'].empty?
       p = expand(e['state'])
+      # Before anything compares or folds its real path, which would stop at a stack trace (tl on #491).
+      validate_utf8_real_path("other_teams entry #{i + 1} (state)", p)
       obs = e['observers'] || []
       die "other_teams: observers of #{p} must be a list of role ids" unless obs.is_a?(Array) && obs.all? { |o| o.is_a?(String) }
       obs.each { |o| die "other_teams: observer #{o} of #{p} is not a role of this team" unless roles.key?(o) }
@@ -1501,7 +1533,7 @@ class TeamConfig
       # A checkout whose path or real path is not valid UTF-8 (a link to a folder with such a name, #449) names no
       # memory folder: what Claude Code makes of the bytes is not known, and they cannot go into the settings JSON
       # (#memory_paths' name would raise, or be a guess). So that spelling finds no checkout, and check says so.
-      bad = r && [r, real_path(r)].find { |s| !s.dup.force_encoding(Encoding::UTF_8).valid_encoding? }
+      bad = r && [r, real_path_or_bytes(r)].find { |s| !s.dup.force_encoding(Encoding::UTF_8).valid_encoding? }
       bad ? [p, nil, "its checkout's real path (#{log_field(bad)}) is not valid UTF-8"] : [p, r, why]
     end
     sure = found.select { |_, r, why| r && why.nil? }
@@ -2323,6 +2355,24 @@ class TeamConfig
     end.compact
   end
 
+  # A configured folder whose real path is not valid UTF-8 (#472): a Linux file system takes such a name, reached
+  # through a link for example. The rules name each folder by its real path as well, the one Claude Code compares
+  # them against, and the settings JSON cannot hold those bytes: settings would stop at a JSON error. Leaving that
+  # spelling out instead would start the seat without exactly the rules that match it (sec's rating on #472), so the
+  # folder is refused here, before anything starts. A real path that cannot be built (EncodingError) counts the same.
+  # The folders are named through log_field, so the bytes never reach the terminal.
+  def validate_utf8_real_path(what, path)
+    r = begin
+      real_path_or_bytes(path)
+    rescue EncodingError
+      nil
+    end
+    return if r && r.dup.force_encoding(Encoding::UTF_8).valid_encoding?
+
+    die "#{what} (#{log_field(path)}) leads to a folder whose name is not valid UTF-8 (#{log_field(r || path)}): " \
+        'no rule can name it, so a seat would start without the rules that protect it. Rename that folder, or name another one.'
+  end
+
   # missing_ok (#410): a project seat's folder that is not there is warned about instead of refused. Only
   # for the commands that stop, list or message a running team (fabrikito passes it for down, status, say,
   # flush, attach, view and titles): when the folder goes missing, for example on a volume that is not
@@ -2338,6 +2388,18 @@ class TeamConfig
     die "project.name is required" if project['name'].to_s.empty?
     die "project.url must be an https://github.com/ URL" unless project['url'].to_s.start_with?('https://github.com/')
     die "repo.path is not a directory: #{repo_path}" unless File.directory?(repo_path)
+    # Before anything compares or folds these folders' real paths (#472, see validate_utf8_real_path).
+    validate_utf8_real_path('repo.path', repo_path)
+    validate_utf8_real_path('the home folder (HOME)', home_utf8)
+    claude_config_locations.flatten.uniq.each { |p| validate_utf8_real_path("Claude Code's settings folder or file", p) }
+    state_what = if ENV.key?('TEAM_STATE_DIR') then 'TEAM_STATE_DIR'
+                 elsif @c.key?('state') then 'state'
+                 else 'the state folder'
+                 end
+    validate_utf8_real_path(state_what, state_dir)
+    { TRIAGE_DIR => 'the triage record folder', 'say' => 'the say record folder', 'messages.log' => 'the message log' }.each do |f, what|
+      validate_utf8_real_path(what, File.join(state_dir, f))
+    end
     validate_state_key
     other_teams_listed
     die "storage.volume is required (an absolute path such as #{Platform.volume_example})" unless storage['volume'].to_s.start_with?('/', '~')
@@ -2404,6 +2466,8 @@ class TeamConfig
         warn "warning: roles.#{id}.workdir.path is not a directory: #{workdir(id)} (a volume that is not mounted?). " \
              'This command goes on; up, migrate and check refuse until it is there.'
       end
+      validate_utf8_real_path("roles.#{id}.workdir.path", workdir(id)) if w['type'] == 'project'
+      validate_utf8_real_path("the progress note of #{id}", note_path(id))
       die "roles.#{id}.effort must be one of #{EFFORTS.join(', ')}" if r['effort'] && !EFFORTS.include?(r['effort'].to_s)
       die "roles.#{id}.model must be a non-empty string" if r.key?('model') && r['model'].to_s.strip.empty?
       die "roles.#{id}.gate_on_stop must be true or false" if r.key?('gate_on_stop') && ![true, false].include?(r['gate_on_stop'])
@@ -2412,7 +2476,10 @@ class TeamConfig
       # A YAML boolean: the system ruby's YAML 1.1 also reads an unquoted yes or on as true.
       die "roles.#{id}.may_merge must be true or false" if r.key?('may_merge') && ![true, false].include?(r['may_merge'])
       die "roles.#{id}.auto_memory must be true or false" if r.key?('auto_memory') && ![true, false].include?(r['auto_memory'])
-      validate_tmpdir(id) if r.key?('tmpdir')
+      if r.key?('tmpdir')
+        validate_tmpdir(id)
+        validate_utf8_real_path("roles.#{id}.tmpdir", tmpdir(id))
+      end
       if r.key?('permission_mode') && !PERMISSION_MODES.include?(r['permission_mode'].to_s)
         die "roles.#{id}.permission_mode must be one of #{PERMISSION_MODES.join(', ')}"
       end
@@ -2437,8 +2504,30 @@ class TeamConfig
 
       die "sessions.claude.args: #{flag} is reserved: #{why}"
     end
-    roles.each_key { |id| merged_permissions(id) } # bad rules and useless duplicates fail here
+    # Bad rules and useless duplicates fail here, and so does a rule naming a path that is not valid UTF-8.
+    roles.each_key { |id| validate_utf8_rules(id) }
     true
+  end
+
+  # The folder checks above name the folders a team file configures. Many more paths become rules: a
+  # worktree seat's folder under storage.volume, the team file's folder, the wrapper, links under the
+  # repository's .claude/ or Claude Code's folders, other teams' state, and so on. Rather than a check
+  # for each, every rule of every seat is checked here (tl on #491, #493): one whose bytes are not valid
+  # UTF-8 names a folder no settings file can hold, so the seat could not start with the rules that
+  # protect it. The rule is named through log_field, which shows the folder with the bytes escaped.
+  def validate_utf8_rules(id)
+    merged = begin
+      merged_permissions(id)
+    rescue EncodingError, ArgumentError => e
+      raise if e.is_a?(ArgumentError) && !e.message.include?('invalid byte sequence')
+
+      die "roles.#{id}: a path in this seat's rules is not valid UTF-8 (#{log_field(e.message)}). Rename that folder, or name another one."
+    end
+    merged.each_value do |rules|
+      bad = rules.find { |r| !r.dup.force_encoding(Encoding::UTF_8).valid_encoding? } or next
+      die "roles.#{id}: the rule #{log_field(bad)} names a folder whose name is not valid UTF-8: no settings file can hold it, " \
+          'so the seat would start without the rules that protect it. Rename that folder, or name another one.'
+    end
   end
 end
 
@@ -2509,7 +2598,19 @@ when 'workdir' then puts cfg.workdir(args.fetch(0) { die 'workdir needs a role i
 when 'claude_args' then puts cfg.claude_args(args.fetch(0) { die 'claude_args needs a role id' })
 when 'render' then puts cfg.render(args.fetch(0) { die 'render needs a role id' })
 when 'kickoff' then puts cfg.kickoff(args.fetch(0) { die 'kickoff needs a role id' })
-when 'settings' then puts JSON.pretty_generate(cfg.settings(args.fetch(0) { die 'settings needs a role id' }))
+when 'settings'
+  sid = args.fetch(0) { die 'settings needs a role id' }
+  # The backstop for a path that is not valid UTF-8 reaching the rules some way validate does not check (#472): one
+  # line and exit 1, never a stack trace, and nothing on stdout, so no partial settings file. JSON raises
+  # GeneratorError on such a string; Ruby 2.6 raises ArgumentError earlier, in a gsub that names a memory folder.
+  begin
+    text = JSON.pretty_generate(cfg.settings(sid))
+  rescue JSON::GeneratorError, EncodingError, ArgumentError => e
+    raise if e.is_a?(ArgumentError) && !e.message.include?('invalid byte sequence')
+
+    die "the settings for #{log_field(sid)} cannot be written: a path in its rules is not valid UTF-8 (#{log_field(e.message)}). check names the folder."
+  end
+  puts text
 when 'permissions_report' then puts cfg.permissions_report
 when 'warnings' then puts cfg.warnings
 when 'limits_report' then puts cfg.limits_report
