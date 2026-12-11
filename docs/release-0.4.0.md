@@ -128,13 +128,23 @@ Nothing else needs a step. The third old variable of step 2, `FACTORY_RUN_EXCLUS
 [#493](../../../issues/493))
 
 - Every command refuses a folder the team uses whose real path is not valid UTF-8, naming it and
-  saying "Rename that folder, or name another one". A Linux file system takes such a name, reached
+  saying "Rename that folder, or name another one" ("Rename that folder." for a team's state folder in
+  a state root). A Linux file system takes such a name, reached
   through a link for example; APFS cannot make one. This covers `repo.path`, the home folder, Claude
   Code's settings folders and files, the state folder with its triage folder, say records and message
   log, a project seat's folder, a progress note, a seat's `tmpdir`, an `other_teams` state folder, a
   state root that holds a team's state folder with such a name, and any path in a seat's rules.
-- If such a path reaches a seat's settings some other way, `settings` stops with one line and writes
-  nothing.
+- If such a path reaches a seat's settings some other way, `up` stops before it starts that seat: the
+  step that writes the seat's settings names the problem in one line and writes no rules.
+
+**A second security seat** ([#343](../../../issues/343), [#492](../../../issues/492))
+
+- `triage: true` on a role makes it hold the security-triage record folder beside `sec`, and
+  `triage: false` takes the folder from `sec`. `check` lists the holders on its `triage` line
+  ([Second security seat](safety.md#second-security-seat), [The team file](team-file.md#its-parts)).
+- The message log keeps no body of a message to or from any role that holds the folder, not only `sec`
+  ([The message log](messaging.md#the-message-log)). Each seat learns the set when it starts: after you
+  add a security seat, restart the seats already running before a security point goes to the new one.
 
 ## Changed
 
@@ -183,6 +193,11 @@ Nothing else needs a step. The third old variable of step 2, `FACTORY_RUN_EXCLUS
   stopped at that folder ([Troubleshooting](troubleshooting.md), "roles.<id>.workdir.path is not a
   directory").
 
+**A GNU `stat` first on `PATH` on macOS** ([#550](../../../issues/550))
+
+- `up` checks the seats' copy of `claude`, and every other file-status read, with a GNU `stat` (such as
+  Homebrew's coreutils with `gnubin` first on `PATH`) as it does with the system's.
+
 **The memory deny's coverage warning** ([#434](../../../issues/434), [#448](../../../issues/448),
 [#449](../../../issues/449))
 
@@ -214,11 +229,13 @@ Nothing else needs a step. The third old variable of step 2, `FACTORY_RUN_EXCLUS
   tmux ignores it. `--default-socket` is still the way to run on the default server
   ([Throwaway teams](commands.md#throwaway-teams)).
 
-**Paths with invisible characters on macOS** ([#442](../../../issues/442))
+**Paths with invisible characters on macOS** ([#442](../../../issues/442), [#497](../../../issues/497))
 
 - A path from the team file or the environment keeps every character, so a folder whose name holds
   U+200C to U+200F, U+202A to U+202E, U+206A to U+206F or U+FEFF is used as configured, not refused
   or replaced by another (step 1 above).
+- With such a character in the state folder's path, `status` shows each running seat's `claude` as it
+  does for any other path, not as `REPLACED`, and a second `up` does not ask to restart it.
 
 **The shared prompt** ([#407](../../../issues/407), [#439](../../../issues/439))
 
@@ -252,10 +269,11 @@ Nothing else needs a step. The third old variable of step 2, `FACTORY_RUN_EXCLUS
   then `merge-train` stops. `review-pr` tells a reviewer, `verify-behavior` tells QA and
   `security-triage` tells sec to link the marker itself on any line that mentions a held point.
 
-**The message log** ([#396](../../../issues/396))
+**The message log** ([#396](../../../issues/396), [#504](../../../issues/504))
 
-- A line separator (U+2028) or paragraph separator (U+2029) in a logged field is escaped, so a record
-  stays on one line ([The message log](messaging.md#the-message-log)).
+- A line separator (U+2028) or paragraph separator (U+2029) in a logged field is escaped, by `say` and
+  by the hook that logs `SendMessage` alike, so a record stays on one line
+  ([The message log](messaging.md#the-message-log)).
 
 **Documentation**
 
@@ -292,6 +310,3 @@ The standing list is [Known limits](facts.md#known-limits). These are the ones t
 - **Ubuntu 24.04 is the only Linux tested.** WSL 2 and other distributions report `Linux`, so they are
   not refused, and are untested.
 - **The memory limits are read and shown, not enforced** ([#422](../../../issues/422)).
-- **On macOS, a state folder whose path holds one of the characters of step 1 makes `status` show
-  every running seat as `REPLACED`,** and a second `up` asks to restart a seat; restarting it does
-  not clear that ([#497](../../../issues/497)).
