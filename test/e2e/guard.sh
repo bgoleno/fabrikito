@@ -40,7 +40,7 @@ gstatus() {
   local how=$1 out; shift; : > $GREF
   gguard || { bad "status $how: not tried, as tmux here is $(command -v tmux) and not the guard"; return; }
   out=$(TMUX_GUARD_LOG=$GREF "$@" $S -c $T/team.yaml status 2>&1)
-  [ -s $GREF ] && ! grep -qvE '^tmux-guard: refused: tmux has-session( |: )' $GREF && echo "$out" | grep -qE '^em +.* tt-em +down ' \
+  [ -s $GREF ] && ! grep -qvE '^tmux-guard: refused: tmux (-S [^ ]+ )?has-session( |: )' $GREF && echo "$out" | grep -qE '^em +.* tt-em +down ' \
     && ok "the launcher's status $how: each of its tmux calls fails at the guard, and it shows em as down" || { bad "status $how"; echo "$out" | head -4 | cut -c1-200; head -3 $GREF | cut -c1-200; }
 }
 gstatus "with TMUX_TMPDIR naming a folder that is not there" env TMUX_TMPDIR=$T/no-such-dir

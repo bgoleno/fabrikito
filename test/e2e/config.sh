@@ -194,6 +194,144 @@ reject "a prompt file that is not UTF-8" "$T/bad-utf8.md is not valid UTF-8 (lin
 mk ""; printf '# \xff\n' >> $T/v.yaml
 out=$($S -c $T/v.yaml check 2>&1); rc=$?
 [ $rc -ne 0 ] && echo "$out" | grep -qF "$T/v.yaml is not valid UTF-8 (line 9)" && ok "rejects a team file that is not UTF-8, naming the line" || { bad "rejects a team file that is not UTF-8 (rc=$rc)"; echo "$out" | tail -2; }
+# A configured folder reached through a link to a folder whose name is not valid UTF-8 (#472): no rule can name its
+# real path (the settings JSON holds UTF-8 only), so check refuses it before anything starts, naming the field and
+# the folder with the bytes escaped, and settings stops with one line and writes nothing, never a stack trace. Each
+# its own team file: repo.path, and a seat folder in each layout the auto-memory deny reads (see memory_checkouts):
+# outside git (seat), its own checkout with a .git folder (seatgit), and under a folder whose .git file names a git
+# folder that is not there (held), where the seat's own spellings would otherwise be denied as guessed memory folders.
+# A seat folder through a link to a UTF-8 name is the control and keeps its deny on the real path. Linux file
+# systems take such a name; APFS refuses it.
+V=$T/v472; VX=$'\xff'
+if mkdir -p "$V/s$VX" 2>/dev/null; then
+  mkdir -p "$V/r$VX/.git" "$V/g$VX/.git" "$V/hs$VX" $V/h $V/ok-s && ln -s "$V/s$VX" $V/ls && ln -s "$V/r$VX" $V/lr \
+    && ln -s "$V/g$VX" $V/lg && printf 'gitdir: %s\n' "$V/h/missing" > $V/h/.git && ln -s "$V/hs$VX" $V/h/ls \
+    && ln -s $V/ok-s $V/lok || bad "v472: fixtures"
+  RV=$(cd $V && pwd -P)
+  v472() {
+    cat > $V/$1.yaml <<Y
+team: tv
+repo: { path: $2, github: local/origin.git }
+project: { name: B, url: "https://github.com/users/x/projects/9" }
+storage: { volume: $VOL, root: $ROOT }
+sessions: { prefix: tv }
+roles:
+  em: { title: M, workdir: { type: project, path: $3 }, prompt_text: "p" }
+Y
+  }
+  v472 seat $T/repo $V/ls; v472 seatgit $T/repo $V/lg; v472 held $T/repo $V/h/ls; v472 repo $V/lr $T/proj
+  v472 ok $T/repo $V/lok
+  vbad=
+  for k in seat seatgit held repo; do
+    case $k in
+      seat) vf="roles.em.workdir.path ($V/ls)"; vr="$RV/s\\xFF" ;;
+      seatgit) vf="roles.em.workdir.path ($V/lg)"; vr="$RV/g\\xFF" ;;
+      held) vf="roles.em.workdir.path ($V/h/ls)"; vr="$RV/hs\\xFF" ;;
+      repo) vf="repo.path ($V/lr)"; vr="$RV/r\\xFF" ;;
+    esac
+    vout=$($S -c $V/$k.yaml check 2>&1); vrc=$?
+    [ $vrc != 0 ] || vbad="$vbad $k-check(rc 0)"
+    echo "$vout" | grep -qF "team config error: $vf leads to a folder whose name is not valid UTF-8 ($vr)" || vbad="$vbad $k-message"
+    echo "$vout" | grep -qE '\.rb:[0-9]+:in' && vbad="$vbad $k-stack-trace"
+    [ -n "$vbad" ] && { echo "$vout" | tail -3 | LC_ALL=C cat -v; }
+  done
+  # settings does not validate first: it stops where the seat folder's real path is first resolved, with one line
+  # on stderr naming that folder escaped, and nothing on stdout (tl on #491: real_path stops there).
+  for k in seat held; do
+    case $k in seat) vr="$RV/s\\xFF" ;; held) vr="$RV/hs\\xFF" ;; esac
+    vso=$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $V/$k.yaml settings em 2>"$V/settings.err"); vrc=$?
+    [ $vrc != 0 ] && [ -z "$vso" ] && [ "$(wc -l < "$V/settings.err" | tr -d ' ')" = 1 ] \
+      && grep -qF "team config error: " "$V/settings.err" && grep -qF "leads to a folder whose name is not valid UTF-8 ($vr" "$V/settings.err" \
+      || { vbad="$vbad $k-settings(rc $vrc)"; head -3 "$V/settings.err" | LC_ALL=C cat -v; }
+  done
+  vout=$($S -c $V/ok.yaml check 2>&1) || { vbad="$vbad control-check"; echo "$vout" | tail -2; }
+  TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $V/ok.yaml settings em | ruby -rjson -e 'puts JSON.parse(STDIN.read)["permissions"]["deny"]' \
+    | grep -qxF "Edit(/$RV/ok-s/.claude/settings.json)" || vbad="$vbad control-deny"
+  [ -z "$vbad" ] && ok "check refuses a seat folder or repo.path reached through a link to a folder whose name is not UTF-8, naming it escaped, and settings stops with one line, never a stack trace (#472)" \
+    || bad "a configured folder through a link to a folder whose name is not UTF-8:$vbad"
+  # Every other folder whose real path becomes a rule (#493, tl on #491): check refuses it too, naming it with
+  # the bytes escaped, never a stack trace, so the settings backstop's "check names the folder" holds. One team
+  # file each: a worktree seat under a storage.volume link (wt), the team file's own folder (tf), the wrapper
+  # (wr), a link under the repository's .claude/ (rc), a folder under Claude Code's config folder that its rules
+  # name (cc, its skills/), the default state folder while a state: key names another (ds), and another team's state,
+  # listed (ol) or found beside this team's (of).
+  mkdir -p "$V/w$VX" "$V/t$VX" "$V/wr$VX" "$V/c$VX" "$V/sk$VX" $V/rc/.git $V/rc/.claude $V/ccfg $V/dsgood $V/sr/tv \
+    "$V/ds$VX/settings" "$V/ds$VX/launch" "$V/ds$VX/prompts" "$V/ot$VX/settings" "$V/ot$VX/launch" "$V/ot$VX/prompts" \
+    "$V/sr/o$VX/settings" "$V/sr/o$VX/launch" "$V/sr/o$VX/prompts" \
+    && ln -s "$V/w$VX" $V/lw && ln -s "$V/t$VX" $V/lt && ln -s "$V/wr$VX" $V/lwr && printf '#!/bin/sh\nexec "$@"\n' > "$V/wr$VX/wrap" \
+    && chmod +x "$V/wr$VX/wrap" && printf "{}\n" > "$V/c$VX/settings.json" && ln -s "$V/c$VX/settings.json" $V/rc/.claude/settings.json && ln -s "$V/sk$VX" $V/ccfg/skills \
+    && ln -s "$V/ot$VX" $V/lot && mkdir -p $SRC/.state && ln -s "$V/ds$VX" "$SRC/.state/e493-$$" || bad "v493: fixtures"
+  # v493y <file> <team> <repo> <storage volume> <sessions.claude> <extra top-level line> <extra role>
+  v493y() {
+    cat > "$1" <<Y
+team: $2
+repo: { path: $3, github: local/origin.git }
+project: { name: B, url: "https://github.com/users/x/projects/9" }
+storage: { volume: $4, root: $ROOT }
+sessions: { prefix: tv, claude: { $5 } }
+$6
+roles:
+  em: { title: M, workdir: { type: project, path: $T/proj }, prompt_text: "p" }
+  $7
+Y
+  }
+  v493y $V/wt.yaml tv $T/repo $V/lw "" "" 'w1: { title: W, workdir: { type: worktree }, prompt_text: "p" }'
+  v493y $V/lt/team.yaml tv $T/repo $VOL "" "" ""
+  v493y $V/wr.yaml tv $T/repo $VOL "wrapper: $V/lwr/wrap" "" ""
+  v493y $V/rc.yaml tv $V/rc $VOL "" "" ""
+  v493y $V/cc.yaml tv $T/repo $VOL "" "" ""
+  v493y $V/ds.yaml "e493-$$" $T/repo $VOL "" "state: $V/dsgood" ""
+  v493y $V/ol.yaml tv $T/repo $VOL "" "other_teams: [ { state: $V/lot } ]" ""
+  v493y $V/of.yaml tv $T/repo $VOL "" "" ""
+  wbad=
+  for k in wt tf wr rc cc ds ol of; do
+    f=$V/$k.yaml; e=""
+    case $k in
+      wt) vr="$RV/w\\xFF" ;;
+      tf) vr="$RV/t\\xFF"; f=$V/lt/team.yaml ;;
+      wr) vr="$RV/wr\\xFF" ;;
+      rc) vr="$RV/c\\xFF" ;;
+      cc) vr="$RV/sk\\xFF"; e="CLAUDE_CONFIG_DIR=$V/ccfg" ;;
+      ds) vr="$RV/ds\\xFF" ;;
+      ol) vr="other_teams entry 1 (state) ($V/lot) leads to a folder whose name is not valid UTF-8 ($RV/ot\\xFF)" ;;
+      of) vr="holds a team's state folder whose name is not valid UTF-8 ($V/sr/o\\xFF)"; e="TEAM_STATE_DIR=$V/sr/tv" ;;
+    esac
+    vout=$(env $e $S -c "$f" check 2>&1); vrc=$?
+    [ $vrc != 0 ] || wbad="$wbad $k-check(rc 0)"
+    echo "$vout" | grep -qF "team config error: " && echo "$vout" | grep -qF "not valid UTF-8" && echo "$vout" | grep -qF "$vr" || wbad="$wbad $k-message"
+    echo "$vout" | grep -qE '\.rb:[0-9]+:in' && wbad="$wbad $k-stack-trace"
+    case "$wbad" in *" $k-"*) echo "$vout" | tail -3 | LC_ALL=C cat -v ;; esac
+  done
+  rm -f "$SRC/.state/e493-$$"
+  [ -z "$wbad" ] && ok "check refuses every other folder whose real path becomes a rule (worktree seat, team file, wrapper, repo .claude link, a folder under Claude Code's config folder, default state folder, other teams listed and found) when its name is not UTF-8, naming it escaped, never a stack trace (#493)" \
+    || bad "a folder that becomes a rule through a link to a folder whose name is not UTF-8:$wbad"
+  # A part after the link that does not exist yet and is not ASCII (tl on #491). On Ruby 3.2 File.realpath tags a
+  # result that is not valid UTF-8 ASCII-8BIT, and joining it with such a part raised Encoding::CompatibilityError
+  # wherever the path was first resolved. A worktree seat under the storage.volume link with the root Projets-été,
+  # with TEAM_STATE_DIR set (wn1) and without (wn2), and a listed other team at <link>/équipe with a state: key (on).
+  # Each is refused in one line naming the folder escaped, never a stack trace.
+  sed "s|root: $ROOT }|root: Projets-été }|" $V/wt.yaml > $V/wn.yaml
+  v493y $V/on.yaml tv $T/repo $VOL "" "state: $V/dsgood
+other_teams: [ { state: $V/lot/équipe } ]" ""
+  nbad=
+  grep -qF 'root: Projets-été }' $V/wn.yaml || nbad="$nbad wn-fixture"
+  for k in wn1 wn2 on; do
+    f=$V/wn.yaml; e=""; vr="$RV/w\\xFF"
+    case $k in wn1) e="TEAM_STATE_DIR=$V/sr/tv" ;; on) f=$V/on.yaml; vr="$RV/ot\\xFF" ;; esac
+    vout=$(env $e $S -c "$f" check 2>&1); vrc=$?
+    [ $vrc != 0 ] || nbad="$nbad $k-check(rc 0)"
+    echo "$vout" | grep -qF "team config error: " && echo "$vout" | grep -qF "leads to a folder whose name is not valid UTF-8 (" \
+      && echo "$vout" | grep -qF "$vr" || nbad="$nbad $k-message"
+    echo "$vout" | grep -qE '\.rb:[0-9]+:in' && nbad="$nbad $k-stack-trace"
+    case "$nbad" in *" $k-"*) echo "$vout" | tail -3 | LC_ALL=C cat -v ;; esac
+  done
+  [ -z "$nbad" ] && ok "check refuses a worktree seat and a listed other team reached through a link to a folder whose name is not UTF-8, with a non-ASCII part after it, naming the folder escaped, never a stack trace (#472, tl on #491)" \
+    || bad "a link to a folder whose name is not UTF-8 with a non-ASCII part after it:$nbad"
+else
+  skip "check refuses a worktree seat and a listed other team reached through a link to a folder whose name is not UTF-8, with a non-ASCII part after it, naming the folder escaped, never a stack trace (#472, tl on #491)" "Linux only: APFS refuses a file name that is not valid UTF-8"
+  skip "check refuses every other folder whose real path becomes a rule (worktree seat, team file, wrapper, repo .claude link, a folder under Claude Code's config folder, default state folder, other teams listed and found) when its name is not UTF-8, naming it escaped, never a stack trace (#493)" "Linux only: APFS refuses a file name that is not valid UTF-8"
+  skip "check refuses a seat folder or repo.path reached through a link to a folder whose name is not UTF-8, naming it escaped, and settings stops with one line, never a stack trace (#472)" "Linux only: APFS refuses a file name that is not valid UTF-8"
+fi
 reject "a non-boolean sessions.claude.plugin" "sessions.claude.plugin must be true or false" "plugin: yes please"
 mk "plugin: false"; pa=$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/v.yaml claude_args em)
 [ $? = 0 ] && ! echo "$pa" | grep -q -- "--plugin-dir" && $S -c $T/v.yaml check 2>&1 | grep -qxF "plugin    : off (sessions.claude.plugin: false)" && ok "plugin: false omits --plugin-dir, and check says off" || { bad "plugin: false"; echo "$pa"; }

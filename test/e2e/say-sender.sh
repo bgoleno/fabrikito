@@ -35,7 +35,7 @@ echo "--- say with TEAM_ROLE unset fails closed when it cannot tell (#97)"
 # lastlog <sender> <to> <message>: the newest log line is exactly that NOT-DELIVERED record.
 lastlog() { [ "$(tail -1 $T/state/messages.log | cut -f2-5)" = "$1	$2	NOT-DELIVERED	$3" ]; }
 # tmux cannot list its panes while say has a terminal (a pane that is not a seat): refuse, never owner.
-mkdir -p $T/lpfail && printf '#!/bin/sh\n[ "$1" = list-panes ] && exit 1\nexec %s "$@"\n' "$(command -v tmux)" > $T/lpfail/tmux && chmod +x $T/lpfail/tmux
+mkdir -p $T/lpfail && printf '#!/bin/sh\nv=$1; [ "$v" = -S ] && v=$3\n[ "$v" = list-panes ] && exit 1\nexec %s "$@"\n' "$(command -v tmux)" > $T/lpfail/tmux && chmod +x $T/lpfail/tmux
 n=$(wc -l < $T/state/messages.log); k=$(wc -c < $T/keys-w1.log)
 tmux new-session -d -s tt-lpfail "PATH=$T/lpfail:\$PATH env -u TEAM_ROLE $S -c $T/team.yaml say w1 'tmux cannot list panes' > $T/lpfail.out 2>&1; sleep 30"
 waitlog "$n"; sleep 1; tmux kill-session -t '=tt-lpfail' 2>/dev/null
@@ -78,7 +78,7 @@ lastlog '?' em 'from a seat of another team' && grep -q "a seat of another team"
 # A pane of em's with an empty tty (tmux prints the line "<server pid>  tt-em") matches no caller: say from a pane
 # that is not a seat, whose ancestors share one tty (so its tty list has two spaces in a row), is
 # still the owner, never em.
-mkdir -p $T/ttyless && printf '#!/bin/sh\n[ "$1" = list-panes ] && printf "%%s  tt-em\\n" "$(%s list-panes -a -F "#{pid}" | head -1)"\nexec %s "$@"\n' "$(command -v tmux)" "$(command -v tmux)" > $T/ttyless/tmux && chmod +x $T/ttyless/tmux
+mkdir -p $T/ttyless && printf '#!/bin/sh\nv=$1; [ "$v" = -S ] && v=$3\n[ "$v" = list-panes ] && printf "%%s  tt-em\\n" "$(%s list-panes -a -F "#{pid}" | head -1)"\nexec %s "$@"\n' "$(command -v tmux)" "$(command -v tmux)" > $T/ttyless/tmux && chmod +x $T/ttyless/tmux
 n=$(wc -l < $T/state/messages.log)
 tmux new-session -d -s tt-ttyless "PATH=$T/ttyless:\$PATH env -u TEAM_ROLE $S -c $T/team.yaml say w1 'beside a pane with no tty'; sleep 30"
 waitlog "$n"; sleep 1; tmux kill-session -t '=tt-ttyless' 2>/dev/null
