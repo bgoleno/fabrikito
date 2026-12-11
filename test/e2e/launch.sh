@@ -28,26 +28,194 @@ grep -qF "Reply with exactly one line, \`fabrikito plugin loaded\`, and nothing 
 # (it sits in every seat's skill list, so it costs context everywhere); no @@PLACEHOLDER@@ is left
 # (skills are not rendered); a skill only the owner may start sets disable-model-invocation; and no skill
 # has allowed-tools unless it is listed here, since that lets it use those tools without asking in every
-# seat. Names of projects or people cannot be told apart generically: the pre-commit git grep covers them.
-skl=$(ruby -ryaml -e '
+# seat. No skill runs a shell command when it loads or declares hooks (#476), with no list to allow one, and
+# the frontmatter is one YAML document. Names of projects or people cannot be told apart generically: the
+# pre-commit git grep covers them.
+# The load-time shell forms, one matcher for skill_check and plugin_check (#483). Claude Code runs !`cmd` and a
+# ```! fence when the skill or command loads, without asking (#476). It matches more than a line start or
+# ASCII whitespace before them (any Unicode whitespace, a fence anywhere), and a ! before an argument
+# placeholder ($ARGUMENTS, $0) becomes !`cmd` when the argument holds one (sec and tl on #479). It escapes !`
+# and `! inside an argument value but not backticks at its end, so a ! after a placeholder ($ARGUMENTS!,
+# `$1``!) completes a ```! fence when the value ends in backticks. So the markers are refused anywhere in the
+# file, with no anchor, to fail closed: code blocks and the frontmatter included, a tilde fence too, and `!
+# (which covers ```!) on its own.
+shell_form_rb='
+SHELL_FORM_MSG = "runs a shell command when it loads (a !\x60, \x60!, !$ or ~~~! anywhere, or a ! after a $ placeholder)"
+def loads_shell?(t)
+  ["!\x60", "\x60!", "!$", "~~~!"].any? { |k| t.include?(k) } || !(t =~ /\$[^\s!]*!/).nil?
+end'
+# skill_check <plugin folder>: prints "ok <n>" for n skills that pass, else one line per refusal.
+skill_check() { ruby -ryaml -e "$shell_form_rb" -e '
   owner_only = %w[merge-train]
   may_allow_tools = %w[]
   errs = []; n = 0
   Dir[File.join(ARGV[0], "skills", "*", "SKILL.md")].sort.each do |f|
-    s = File.basename(File.dirname(f)); t = File.read(f); n += 1
+    # As UTF-8 whatever the locale: under LC_ALL=C a non-ASCII byte would make the matches below raise.
+    s = File.basename(File.dirname(f)); t = File.read(f, encoding: "UTF-8"); n += 1
+    unless t.valid_encoding? then errs << "#{s}: SKILL.md is not valid UTF-8"; next end
     m = t.match(/\A---\n(.*?)\n---\n/m)
     fm = m && (YAML.safe_load(m[1]) rescue nil)
     unless fm.is_a?(Hash) then errs << "#{s}: no frontmatter that parses"; next end
+    # safe_load reads the first document only, so a key in a later one (hooks) would not be seen.
+    unless (YAML.parse_stream(m[1]).children.size rescue 0) == 1 then errs << "#{s}: the frontmatter must be one YAML document"; next end
     errs << "#{s}: name is #{fm["name"].inspect}, not the folder name" unless fm["name"] == s
     d = fm["description"]
     errs << "#{s}: description must be one line of 1 to 300 characters" unless d.is_a?(String) && !d.strip.empty? && !d.include?("\n") && d.length <= 300
     errs << "#{s}: an @@PLACEHOLDER@@ is left" if t =~ /@@[A-Z_]+@@/
     errs << "#{s}: owner-only, needs disable-model-invocation: true" if owner_only.include?(s) && fm["disable-model-invocation"] != true
     errs << "#{s}: allowed-tools needs review (add the skill to may_allow_tools in test/e2e/launch.sh)" if fm.key?("allowed-tools") && !may_allow_tools.include?(s)
+    # The load-time shell forms: shell_form_rb, above.
+    errs << "#{s}: #{SHELL_FORM_MSG}" if loads_shell?(t)
+    errs << "#{s}: declares hooks, which run commands on a seat\x27s tool calls without asking" if fm.key?("hooks")
   end
   errs << "no skills found" if n.zero?
-  puts errs.empty? ? "ok #{n}" : errs' $SRC/plugin 2>&1)
+  puts errs.empty? ? "ok #{n}" : errs' "$1" 2>&1; }
+skl=$(skill_check $SRC/plugin)
 case $skl in "ok "*) ok "every plugin skill has valid frontmatter, a one-line description, no placeholder (${skl#ok } skills)" ;; *) bad "plugin skills"; echo "$skl" ;; esac
+# The same check on planted skills (#476): a shell command a skill runs when it loads (!`cmd`, or a fence
+# opened with ```!) and a hooks declaration are refused, naming the skill. Claude Code runs those without
+# asking, before the model reads the skill, so they would run in every seat. A clean skill whose text has a
+# ! elsewhere (in a word, before a $ that is not next to it, in a plain fence before a command) is not refused.
+mkdir -p $T/badplug/skills
+plant() { mkdir -p $T/badplug/skills/$1; printf -- '---\nname: %s\ndescription: planted\n%s---\n%s\n' "$1" "$2" "$3" > $T/badplug/skills/$1/SKILL.md; }
+plant sh-start '' 'Today:
+!`date`'
+plant sh-space '' '- Diff: !`git diff`'
+plant sh-fence '' 'Environment:
+```!
+git status --short
+```'
+plant hooked 'hooks:
+  PreToolUse:
+    - matcher: "Bash"
+      hooks:
+        - { type: command, command: "true" }
+' 'Hooked.'
+# Forms Claude Code also runs (sec and tl on #479): any Unicode whitespace before !` (U+00A0) or a line
+# start after U+2028, a ```! fence that is not at a line's start, and a ! before an argument placeholder,
+# which the argument's value completes into a command.
+nb=$(printf '\302\240'); lsep=$(printf '\342\200\250')
+plant sh-nbsp '' "- Diff:${nb}!\`git diff\`"
+plant sh-lsep '' "Notes.${lsep}!\`date\`"
+plant sh-midfence '' 'Run this: ```!
+git status --short
+```'
+plant sh-arg '' 'Run !$ARGUMENTS'
+# A ! after a placeholder: Claude Code escapes !` and `! inside an argument's value, but not backticks at its
+# end, so a value ending in backticks completes a ```! fence (sec on #479).
+plant arg-end '' 'Run $ARGUMENTS!'
+plant arg-tick '' 'Run `$ARGUMENTS`!'
+plant arg-zero '' 'Run $0!'
+plant arg-ticks '' 'Run `$1``!'
+# A frontmatter of more than one YAML document: YAML.safe_load reads the first one only, so hooks in a later
+# one would not be seen (sec on #479).
+plant doc-two '--- { hooks: { PreToolUse: [] } }
+' 'Two documents.'
+plant doc-end '...
+hooks: { PreToolUse: [] }
+' 'A document end.'
+plant clean '' 'Say hello! It costs $5, and a ```sh fence quotes it.
+```
+!date
+```'
+skl=$(skill_check $T/badplug); skl_bad=
+for s in sh-start sh-space sh-fence sh-nbsp sh-lsep sh-midfence sh-arg arg-end arg-tick arg-zero arg-ticks; do
+  echo "$skl" | grep -qxF "$s: runs a shell command when it loads (a !\`, \`!, !\$ or ~~~! anywhere, or a ! after a \$ placeholder)" || skl_bad="$skl_bad $s"
+done
+echo "$skl" | grep -qxF "hooked: declares hooks, which run commands on a seat's tool calls without asking" || skl_bad="$skl_bad hooked"
+for s in doc-two doc-end; do echo "$skl" | grep -qxF "$s: the frontmatter must be one YAML document" || skl_bad="$skl_bad $s"; done
+echo "$skl" | grep -q "^clean:" && skl_bad="$skl_bad clean"
+[ -z "$skl_bad" ] && ok "the plugin skill check refuses a skill that runs a shell command when it loads (a !\`, \`! or !\$ anywhere, a ! after a placeholder), declares hooks or has a frontmatter of two documents, naming it, and passes a clean one" || { bad "plugin skill check on planted skills (wrong:$skl_bad)"; echo "$skl"; }
+# The check reads SKILL.md as UTF-8 whatever the locale (sec on #479), so it says the same under LC_ALL=C.
+[ "$(LC_ALL=C LANG=C skill_check $T/badplug)" = "$skl" ] && ok "the plugin skill check gives the same result under LC_ALL=C" || { bad "plugin skill check under LC_ALL=C"; LC_ALL=C LANG=C skill_check $T/badplug | head -3; }
+# A SKILL.md that is not valid UTF-8 is refused by name, not by a stack trace (sec on #479). Its own plugin
+# folder, since the check stopped at the first such file.
+mkdir -p $T/utfplug/skills/bad-utf8; printf -- '---\nname: bad-utf8\ndescription: planted\n---\nBad byte: \377\n' > $T/utfplug/skills/bad-utf8/SKILL.md
+skl=$(skill_check $T/utfplug)
+[ "$skl" = "bad-utf8: SKILL.md is not valid UTF-8" ] && ok "the plugin skill check refuses a SKILL.md that is not valid UTF-8, naming it" || { bad "plugin skill check on invalid UTF-8"; echo "$skl" | head -3; }
+# #483: what a plugin runs outside its skills. Hooks declared at plugin level (hooks/hooks.json, or the hooks
+# key of the manifest, which Claude Code merges with that file) run commands on every seat's tool calls
+# without asking. A command file under commands/ (the older form of a skill, nested folders included) runs a
+# load-time shell form as a skill does. The manifest's commands key replaces commands/ with paths or inline
+# text this check does not read, so it is refused too, to fail closed.
+# plugin_check <plugin folder>: prints "ok <n>" for n command files that pass, else one line per refusal.
+plugin_check() { ruby -rjson -ryaml -e "$shell_form_rb" -e '
+  root = ARGV[0]; errs = []; n = 0
+  hooks_msg = "which run commands on a seat\x27s tool calls without asking"
+  hj = File.join(root, "hooks", "hooks.json")
+  errs << "hooks/hooks.json: declares plugin-level hooks, #{hooks_msg}" if File.exist?(hj) || File.symlink?(hj)
+  mf = File.join(root, ".claude-plugin", "plugin.json")
+  if File.exist?(mf) || File.symlink?(mf)
+    man = (JSON.parse(File.read(mf, encoding: "UTF-8")) rescue nil)
+    if !man.is_a?(Hash) then errs << ".claude-plugin/plugin.json: does not parse as a JSON object"
+    else
+      errs << ".claude-plugin/plugin.json: declares plugin-level hooks (the hooks key), #{hooks_msg}" if man.key?("hooks")
+      errs << ".claude-plugin/plugin.json: names commands (the commands key) by paths or text this check does not read" if man.key?("commands")
+    end
+  end
+  # Every entry under commands/, at any depth and dot-files included. A link is refused, not followed: the
+  # glob does not go into a linked folder, so what is behind it would not be read.
+  cd = File.join(root, "commands")
+  Dir.glob("**/*", File::FNM_DOTMATCH, base: cd).sort.each do |rel|
+    next if [".", ".."].include?(File.basename(rel))
+    p = File.join(cd, rel); c = "commands/#{rel}"
+    if File.symlink?(p) then errs << "#{c}: is a link, which this check does not follow"; next end
+    next unless File.file?(p)
+    n += 1
+    # As UTF-8 whatever the locale, as in skill_check.
+    t = File.read(p, encoding: "UTF-8")
+    unless t.valid_encoding? then errs << "#{c}: not valid UTF-8"; next end
+    # The frontmatter is optional in a command file. When the file opens with one, it is read as skill_check
+    # reads it: one YAML document, a mapping.
+    if t.start_with?("---")
+      m = t.match(/\A---\n(.*?)\n---\n/m)
+      fm = m && (YAML.safe_load(m[1]) rescue nil)
+      unless fm.is_a?(Hash) then errs << "#{c}: a frontmatter that does not parse"; next end
+      unless (YAML.parse_stream(m[1]).children.size rescue 0) == 1 then errs << "#{c}: the frontmatter must be one YAML document"; next end
+      errs << "#{c}: declares hooks, #{hooks_msg}" if fm.key?("hooks")
+    end
+    errs << "#{c}: #{SHELL_FORM_MSG}" if loads_shell?(t)
+  end
+  puts errs.empty? ? "ok #{n}" : errs' "$1" 2>&1; }
+cmp=$T/cmdplug; mkdir -p $cmp/.claude-plugin $cmp/hooks $cmp/commands/sub
+printf '{ "name": "cmdplug", "hooks": { "PreToolUse": [] }, "commands": "./commands/" }\n' > $cmp/.claude-plugin/plugin.json
+printf '{ "hooks": { "PreToolUse": [] } }\n' > $cmp/hooks/hooks.json
+# The command files are the planted skills above, so each shell form is the one the skill check refuses.
+cmd_shell="sh-start sh-space sh-nbsp sh-lsep sh-midfence sh-arg arg-end arg-tick arg-zero arg-ticks"
+for s in $cmd_shell hooked doc-two clean; do cp "$T/badplug/skills/$s/SKILL.md" "$cmp/commands/$s.md"; done
+cp "$T/badplug/skills/sh-fence/SKILL.md" "$cmp/commands/sub/sh-fence.md"
+printf 'Bad byte: \377\n' > $cmp/commands/bad-utf8.md
+pc=$(plugin_check $cmp); pc_bad=
+for x in "hooks/hooks.json: declares plugin-level hooks, which run commands on a seat's tool calls without asking" \
+  ".claude-plugin/plugin.json: declares plugin-level hooks (the hooks key), which run commands on a seat's tool calls without asking" \
+  ".claude-plugin/plugin.json: names commands (the commands key) by paths or text this check does not read" \
+  "commands/hooked.md: declares hooks, which run commands on a seat's tool calls without asking" \
+  "commands/doc-two.md: the frontmatter must be one YAML document" \
+  "commands/bad-utf8.md: not valid UTF-8"; do
+  echo "$pc" | grep -qxF "$x" || pc_bad="$pc_bad [${x%%:*}]"
+done
+for s in $cmd_shell sub/sh-fence; do
+  echo "$pc" | grep -qxF "commands/$s.md: runs a shell command when it loads (a !\`, \`!, !\$ or ~~~! anywhere, or a ! after a \$ placeholder)" || pc_bad="$pc_bad $s"
+done
+echo "$pc" | grep -q "^commands/clean.md:" && pc_bad="$pc_bad clean"
+[ "$(echo "$pc" | grep -c .)" = 17 ] || pc_bad="$pc_bad (count $(echo "$pc" | grep -c .), not 17)"
+[ -z "$pc_bad" ] && ok "the plugin check refuses plugin-level hooks (hooks/hooks.json, the manifest's hooks key), the manifest's commands key, and a command file, nested or not, that runs a shell command when it loads, declares hooks, has two frontmatter documents or is not UTF-8, naming each; a clean command passes" || { bad "plugin check on a planted plugin (wrong:$pc_bad)"; echo "$pc"; }
+# The non-ASCII command (sh-nbsp) is the one the locale could change, so it must be refused in both.
+echo "$pc" | grep -q '^commands/sh-nbsp.md: runs a shell command' && [ "$(LC_ALL=C LANG=C plugin_check $cmp)" = "$pc" ] \
+  && ok "the plugin check gives the same result under LC_ALL=C" || { bad "plugin check under LC_ALL=C"; LC_ALL=C LANG=C plugin_check $cmp | head -3; }
+# A manifest that is not a JSON object is refused, not read as one with no hooks.
+mkdir -p $T/manplug/.claude-plugin; printf '{ "name": "manplug",\n' > $T/manplug/.claude-plugin/plugin.json
+pc=$(plugin_check $T/manplug)
+[ "$pc" = ".claude-plugin/plugin.json: does not parse as a JSON object" ] && ok "the plugin check refuses a manifest that does not parse, naming it" || { bad "plugin check on a manifest that does not parse"; echo "$pc" | head -3; }
+# A link under commands/ is refused, not followed (a linked folder is not read by the glob), and a command's
+# frontmatter that does not parse is refused, not skipped.
+mkdir -p $T/lnkplug/commands; ln -s $T/badplug/skills/sh-start $T/lnkplug/commands/linked
+printf -- '---\nhooks: [\n---\nUnclosed.\n' > $T/lnkplug/commands/badfm.md
+pc=$(plugin_check $T/lnkplug)
+[ "$pc" = "$(printf '%s\n' "commands/badfm.md: a frontmatter that does not parse" "commands/linked: is a link, which this check does not follow")" ] \
+  && ok "the plugin check refuses a link under commands/ and a command frontmatter that does not parse, naming each" || { bad "plugin check on a link and a bad frontmatter"; echo "$pc" | head -3; }
+pc=$(plugin_check $SRC/plugin)
+case $pc in "ok "*) ok "the shipped plugin declares no plugin-level hooks and no command runs a shell command when it loads (${pc#ok } command files)" ;; *) bad "plugin check on the shipped plugin"; echo "$pc" ;; esac
 # Each fabrikito skill the example team names in a role's skills: exists in the plugin.
 miss=""; for x in $(grep -o 'fabrikito:[a-z][a-z0-9-]*' $SRC/teams/example.yaml | sort -u); do [ -f "$SRC/plugin/skills/${x#fabrikito:}/SKILL.md" ] || miss="$miss $x"; done
 [ -z "$miss" ] && grep -q '"fabrikito:assign"' $SRC/teams/example.yaml && ok "every fabrikito skill named in teams/example.yaml exists in plugin/skills" || bad "example.yaml names missing fabrikito skills:$miss"
@@ -55,6 +223,26 @@ miss=""; for x in $(grep -o 'fabrikito:[a-z][a-z0-9-]*' $SRC/teams/example.yaml 
 pd() { grep -E "^$1 " $T/args.log | grep -o -- "--plugin-dir [^ ]*"; }
 [ "$PLUG" = "$(cd $SRC && pwd -P)/plugin" ] && [ "$(pd em)" = "--plugin-dir $PLUG" ] && [ "$(pd w1)" = "--plugin-dir $PLUG" ] && ok "every seat got --plugin-dir once, with the real path of <install>/plugin" || { bad "--plugin-dir per seat"; cat $T/args.log; }
 $S -c $T/team.yaml check 2>&1 | grep -qxF "plugin    : $PLUG (skills as /fabrikito:<skill>)" && ok "check: plugin header shows the loaded plugin" || { bad "check: plugin header"; $S -c $T/team.yaml check 2>&1 | head -10; }
+echo "--- the knowledge pages come with the plugin (#506)"
+# The pages of /fabrikito:knowledge are files in the plugin's skill folder: a seat reads them from the
+# --plugin-dir it got, so a team run from a pinned release reads that release's pages, and with the plugin
+# off (sessions.claude.plugin: false, checked in the config area) it has none. Every seat's Edit of a page is
+# denied by the deny on plugin/, matched here as check matches a deny (gitignore-style, ** crossing
+# folders): a guard against accidents, as docs/safety.md says a shell write is not checked.
+kpg=$(ls "$PLUG"/skills/knowledge/pages/*.md 2>/dev/null | head -1)
+# kdeny <settings json> <path>: exit 0 when an Edit deny in the file covers the path.
+kdeny() { ruby -rjson -e 'path = ARGV[1]
+  hit = JSON.parse(File.read(ARGV[0]))["permissions"]["deny"].any? { |r| spec = r[/\AEdit\((\/\/.*)\)\z/, 1] or next false
+    pat = spec[1..]; pat = "#{pat[0...-3]}/**/*" if pat.end_with?("/**")
+    File.fnmatch(pat, path, File::FNM_PATHNAME | File::FNM_EXTGLOB | File::FNM_DOTMATCH) }
+  exit(hit ? 0 : 1)' "$@" 2>/dev/null; }
+kdn=""; for r in em w1; do kdeny $T/state/settings/$r.json "$kpg" || kdn="$kdn $r"; done
+# The control: the same settings without the plugin/ deny do not cover the page, so the match above is that deny's.
+ruby -rjson -e 'j = JSON.parse(File.read(ARGV[0])); j["permissions"]["deny"].reject! { |r| r.end_with?("/plugin/**)") }; puts JSON.generate(j)' \
+  $T/state/settings/w1.json > $T/kn-noplug.json 2>/dev/null
+[ -n "$kpg" ] && [ -f "$kpg" ] && [ -z "$kdn" ] && [ "${kpg#$PLUG/skills/knowledge/pages/}" != "$kpg" ] && ! kdeny $T/kn-noplug.json "$kpg" \
+  && ok "a knowledge page (${kpg#$PLUG/}) is under the --plugin-dir every seat got, and its Edit is denied for every seat (em, w1) by the plugin/ deny, not by another" \
+  || { bad "knowledge page under the plugin, Edit denied by the plugin/ deny (page: ${kpg:-none}; not denied for:$kdn)"; }
 echo "--- factory.sh shim (deprecated name, #261)"
 # The old name runs fabrikito with the same arguments and exit status, and says on stderr that it is deprecated.
 shim_new=$($S -c $T/team.yaml check 2>/dev/null); shim_new_rc=$?
@@ -163,4 +351,51 @@ os down --yes >/dev/null 2>&1
 for x in to-z to-y tx-q to-m to-s; do tmux kill-session -t "=$x" 2>/dev/null; done
 # The team's state folder goes too: a later area's other_teams would find it beside the run's own.
 rm -rf "$T/state-o"
+echo "--- a project seat's folder is missing: the commands that stop, list or message the team go on; up, migrate and check refuse (#410)"
+# A team of its own (prefix tm): seat a's folder goes missing while it runs, as on a volume that is not
+# mounted; seat b's is there. down, status, say, flush, attach, view and titles warn and go on, so the
+# running seats can still be listed, messaged and stopped; up, migrate and check still refuse, naming it.
+mkdir -p $T/mproj $T/proj
+{ printf 'team: tm\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\n' "$T"
+  printf 'storage: { volume: %s, root: %s }\nsessions: { prefix: tm }\nroles:\n' "$VOL" "$ROOT"
+  printf '  a: { title: R a, workdir: { type: project, path: %s/mproj }, prompt_text: "p" }\n' "$T"
+  printf '  b: { title: R b, workdir: { type: project, path: %s/proj }, prompt_text: "p" }\n' "$T"
+} > $T/m.yaml
+ms() { TEAM_STATE_DIR=$T/state-m $S -c $T/m.yaml "$@"; }
+ms up --no-view >/dev/null 2>&1
+tmux has-session -t '=tm-a' 2>/dev/null && tmux has-session -t '=tm-b' 2>/dev/null || bad "test setup: up did not start tm-a and tm-b"
+mv $T/mproj $T/mproj.away
+m_warn="warning: roles.a.workdir.path is not a directory: $T/mproj"
+m_out=$(ms status 2>&1); m_rc=$?
+[ $m_rc = 0 ] && echo "$m_out" | grep -qF "$m_warn" && echo "$m_out" | grep -E '^a +R a +tm-a +up ' | grep -qF "$T/mproj (missing)" \
+  && echo "$m_out" | grep -E '^b +R b +tm-b +up ' | grep -qF "$T/proj" && ! echo "$m_out" | grep -E '^b ' | grep -qF '(missing)' \
+  && ok "status with a project seat's folder missing: warns, goes on, and marks that folder missing" || { bad "status with a project seat's folder missing (rc=$m_rc)"; echo "$m_out" | tail -4; }
+# Each command shows it went on in its own way: say, titles and view --print succeed, down lists the seats
+# it would kill, flush reaches its own check (no fragment of say's is in b's box), and attach, which has no
+# terminal here, reaches tmux with no refusal of fabrikito's own (an "error: " line).
+for c in "say b hello-410" "flush b" "titles" "view --print" "down" "attach b"; do
+  m_out=$(TEAM_ROLE=a ms $c 2>&1 </dev/null); m_rc=$?
+  case $c in
+    flush*) echo "$m_out" | grep -q '^not flushed: ' ;;
+    attach*) ! echo "$m_out" | grep -q '^error: ' ;;
+    down) [ $m_rc = 0 ] && echo "$m_out" | grep -qF "would kill a (tm-a)" ;;
+    *) [ $m_rc = 0 ] ;;
+  esac && echo "$m_out" | grep -qF "$m_warn" && ! echo "$m_out" | grep -qF "team config error" \
+    && ok "$c with a project seat's folder missing: warns and goes on" || { bad "$c with a project seat's folder missing (rc=$m_rc)"; echo "$m_out" | tail -3; }
+done
+m_out=$(ms down --yes 2>&1); m_rc=$?
+[ $m_rc = 0 ] && echo "$m_out" | grep -qF "$m_warn" && ! tmux has-session -t '=tm-a' 2>/dev/null && ! tmux has-session -t '=tm-b' 2>/dev/null \
+  && ok "down --yes with a project seat's folder missing: warns and stops every seat" || { bad "down --yes with a project seat's folder missing (rc=$m_rc)"; echo "$m_out" | tail -3; }
+# up would start b and could make or start a's folder on the wrong disk: it refuses before any seat starts.
+# The seats are stopped first by name, so these cases do not hang on down --yes above.
+for x in tm-a tm-b; do tmux kill-session -t "=$x" 2>/dev/null; done
+for c in "up --no-view" "migrate" "check"; do
+  m_out=$(ms $c 2>&1 </dev/null); m_rc=$?
+  [ $m_rc != 0 ] && echo "$m_out" | grep -qF "roles.a.workdir.path is not a directory: $T/mproj" && ! echo "$m_out" | grep -qF "$m_warn" \
+    && ! tmux has-session -t '=tm-a' 2>/dev/null && ! tmux has-session -t '=tm-b' 2>/dev/null \
+    && ok "$c with a project seat's folder missing: refuses, naming the folder, and starts no seat" || { bad "$c with a project seat's folder missing (rc=$m_rc)"; echo "$m_out" | tail -3; }
+done
+for x in tm-a tm-b; do tmux kill-session -t "=$x" 2>/dev/null; done
+mv $T/mproj.away $T/mproj
+rm -rf "$T/state-m"
 e2e_end=launch # the last line: test/e2e.sh checks that the file ran to here
