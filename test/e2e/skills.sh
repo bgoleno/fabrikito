@@ -412,9 +412,11 @@ echo "--- the knowledge pages' own check (#508)"
 #   is not .md, one named SKILL.md, or an executable one.
 # - Hidden text: an HTML comment, a Unicode format character (category Cf: the zero-width and bidi controls).
 # - Links: http://, https://, www. or file:, in any case, as the design lists them.
-# - Commands, in a code block: a tmux call without -S or -L (a segment of the line, split at ; && || |), and the
-#   design's forms, each allowed only by a reviewed "# vault-ok: <reason>" at the end of its line. A word in
-#   prose is not a command. kill matches the kill command, not tmux kill-server (tmux's own rule covers that).
+# - Commands, in a code block (a fence at any indentation, closed only by its own character at its length or
+#   longer, or a line indented by a tab or four spaces): a tmux call without -S or -L (a segment of the line,
+#   split at ; && || |), and the design's forms, each allowed only by a reviewed "# vault-ok: <reason>" at the
+#   end of its line. A word in prose is not a command. kill matches the kill command, not tmux kill-server
+#   (tmux's own rule covers that).
 # - Names, paths and secrets: a /Users/ or /home/ path, a /Volumes/ path but the docs' /Volumes/YourDrive, an
 #   e-mail address, an advisory id (GHSA-), a credential-shaped prefix.
 # - Form: an em dash; each index line in the form, naming a page that is there, with its page's title and month;
@@ -471,7 +473,7 @@ kp_check() { ruby -ryaml -e "$shell_form_rb" -e '
     heads = {}
     texts.each do |rel, t|
       unless t.valid_encoding? then e.(rel, "not valid UTF-8"); heads[rel] = nil; next end
-      code = false; hs = []
+      fence = nil; hs = []
       t.split("\n", -1).each_with_index do |l, i|
         at = "#{rel}:#{i + 1}"
         e.(at, SHELL_FORM_MSG) if loads_shell?(l)
@@ -483,8 +485,15 @@ kp_check() { ruby -ryaml -e "$shell_form_rb" -e '
         e.(at, "an advisory id (GHSA-)") if l =~ /GHSA-/i
         creds.each { |k| e.(at, "a credential-shaped string (#{k})") if l.include?(k) }
         e.(at, "an em dash") if l.include?("\u2014")
-        if l =~ /\A {0,3}(\x60{3,}|~{3,})/ then code = !code; next end
-        unless code
+        # A fence opens at any indentation (a list item holds one too) and closes only on a line of the same
+        # character, at least as long, with nothing after it, as CommonMark has it: a ~~~ line in a backtick
+        # block, or a shorter fence, is code. Outside a fence, a line indented by a tab or four spaces is code
+        # (an indented block). That fails closed: indented prose is checked as code (sec on #567).
+        if fence
+          if l =~ /\A[ \t]*(\x60{3,}|~{3,})[ \t]*\z/ && $1[0] == fence[0] && $1.size >= fence.size then fence = nil; next end
+        elsif l =~ /\A[ \t]*(\x60{3,}|~{3,})/ then fence = $1; next
+        end
+        unless fence || l =~ /\A( {0,3}\t| {4})/
           hs << l if l.start_with?("## ")
           e.(at, "a heading deeper than ###") if l.start_with?("####")
           next
@@ -611,6 +620,32 @@ defaults write^defaults write com.example key 1
 bypassPermissions^echo bypassPermissions
 dangerouslyDisableSandbox^echo dangerouslyDisableSandbox
 EOF
+# Code blocks of every shape Markdown renders as code (sec on #567): a fence in a list item (indented four), a fence
+# indented by a tab, an indented code block, and blocks that a fence of another character, or a shorter one, does
+# not close. A longer fence of the same character does close one, so the prose after it is prose.
+kp_inc=" in a code block (allowed only with # vault-ok: <reason> at the end of the line, once reviewed)"
+kpc cmds code-list "$kpp: rm -rf$kp_inc"; kpa code-list $kpp '- Step:
+
+    ```sh
+    rm -rf ./x
+    ```'
+kpc cmds code-tab "$kpp: curl$kp_inc"; kpa code-tab $kpp "$(printf '\t```sh\n\tcurl -s localhost\n\t```')"
+kpc cmds code-indent "$kpp: git push$kp_inc"; kpa code-indent $kpp 'Run this:
+
+    git push origin main'
+kpc cmds code-tilde "$kpp: rm -rf$kp_inc"; kpa code-tilde $kpp '```sh
+~~~
+rm -rf ./x
+```'
+kpc cmds code-short "$kpp: git push$kp_inc"; kpa code-short $kpp '````sh
+```
+git push origin main
+````'
+kpc cmds code-long-close ok; kpa code-long-close $kpp '```sh
+ls
+````
+
+A kill, curl or sudo after the block is a word, not a command.'
 # Names, paths and secrets. The e-mail address and the paths are built here, so this file holds none.
 kpc names home-users "$kpp: a home or volume path (the docs write /Volumes/YourDrive or ~)"; kpa home-users $kpp "In $(printf '/%s/%s' Users alice)/x." # portable-ok: the docs placeholder path, named by the check and its cases
 kpc names home-linux "$kpp: a home or volume path (the docs write /Volumes/YourDrive or ~)"; kpa home-linux $kpp "In $(printf '/%s/%s' home alice)/x." # portable-ok: the docs placeholder path, named by the check and its cases
