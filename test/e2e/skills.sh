@@ -292,6 +292,38 @@ for sk in review-pr verify-behavior security-triage; do
     && ok "skill $sk says to link any other comment only on a line without the held-point words" \
     || bad "skill $sk does not keep other links off a held-point line"
 done
+# review.knowledge (#507): the roles a team names review a PR that changes the knowledge pages, in the three skills
+# that decide who reviews. review-pr lets such a seat review only such a PR; assign names them; merge-train requires
+# them for such a PR and drops nobody it already requires.
+kn_rp=$(sk_flat $RP); kn_as=$(sk_flat $SRC/plugin/skills/assign/SKILL.md); kn_mt=$(sk_flat $MT)
+# Only a seat that is not already a reviewer is limited to those PRs: a tech lead or sec in the set reviews
+# every PR as before (tl on #555). The folder test is in step 1, at the pinned head and after its stops, and it
+# counts a renamed file's old path, which gh pr diff --name-only leaves out (sec on #555); merge-train's the same.
+kn_files='`gh api repos/<repo>/pulls/<n>/files --paginate --jq '"'"'.[] | .filename, (.previous_filename // empty)'"'"'`'
+sk_has "$kn_rp" 'A seat that sentence does not make a reviewer, but that your prompt names among the reviewers of the knowledge pages (`review.knowledge`), reviews too, only a PR that changes a file under `plugin/skills/knowledge/`' \
+  && sk_has "$kn_rp" 'it goes on to step 1, which stops it on any other PR. A tech lead or security engineer in that set reviews every PR, as before.' \
+  && sk_has "$kn_rp" "**A reviewer of the knowledge pages only** (step 0): list the PR's files, with a renamed file's old path too, as \`gh pr diff --name-only\` gives only the new one: $kn_files. Then read \`headRefOid\` again: if it moved, start this step again. If no path listed is under \`plugin/skills/knowledge/\`, stop here: the PR is not yours to review." \
+  && [ "$(echo "$kn_rp" | grep -o '\*\*Pin the head:\*\*.*\*\*A reviewer of the knowledge pages only\*\*' | grep -c 'isCrossRepository')" = 1 ] \
+  && ok "review-pr: a seat named in review.knowledge that is not otherwise a reviewer may review a PR that changes the knowledge pages (old paths too, checked after the head is pinned and the fork stop), and no other; a tech lead or security engineer in the set reviews every PR (#507)" || bad "review-pr: step 0 does not admit the knowledge page reviewers for their PRs only, keeping tl and sec for every PR (#507)"
+sk_has "$kn_as" 'when the work changes a file under `plugin/skills/knowledge/`, each role your prompt names as a reviewer of the knowledge pages (`review.knowledge`), except the role you assign the work to' \
+  && ok "assign: the Reviewers line adds the knowledge page reviewers when the work changes those pages, except the role given the work (#507)" || bad "assign: the Reviewers line does not add the knowledge page reviewers, leaving out the author (#507)"
+# The owner's rule on #555: a member of the set who wrote the PR is not required, and the other reviewers' verdicts
+# say so on a line of their own, which merge-train reads. The author is the role of the latest assignment record on
+# each issue the PR closes, so a role the work was taken from is never dropped (tl on #555), and Author lines that
+# disagree stop the merge (sec on #555).
+sk_has "$kn_rp" 'On each issue the PR closes, take the latest assignment record that is not a verification brief (`Assigned to <role id>`). If those records all name one role, and your prompt names it among the reviewers of the knowledge pages (`review.knowledge`), add a line of its own `Author: <role id> (review.knowledge)`. If they name different roles, or that role is not in the set, add no Author line.' \
+  && ok "review-pr: a verdict on a knowledge page PR written by a member of the set names it on an Author line, taken from the latest assignment record of each closed issue (#507)" || bad "review-pr: no Author line for a knowledge page PR written by a member of the set (#507)"
+sk_has "$kn_mt" 'and, for a PR that changes a file under `plugin/skills/knowledge/`, each role your prompt names as a reviewer of the knowledge pages (`review.knowledge`)' \
+  && sk_has "$kn_mt" "**Knowledge pages:** when the PR changes a file under \`plugin/skills/knowledge/\` (by the file's path, or its old path when it was renamed: $kn_files, the head still \`H\`)" \
+  && sk_has "$kn_mt" 'is required too, and its verdict counts' \
+  && sk_has "$kn_mt" 'Apart from the author (below), it adds to the set and removes nobody' && sk_has "$kn_mt" 'With no such line in your prompt, nothing is added' \
+  && sk_has "$kn_mt" '**The author** (the owner'"'"'s rule): a role of that set that wrote the PR is not required, by this bullet, as an assignee or by a `Reviewers:` line.' \
+  && sk_has "$kn_mt" 'The author is the role the latest assignment record that is not a verification brief (`Assigned to <role id>`) on each issue the PR closes gives the work to. If those records name different roles, or that role is not in the set, nobody is dropped.' \
+  && sk_has "$kn_mt" 'The author is dropped only when every verdict at `H` in `fabrikito:review-pr`'"'"'s form carries the line `Author: <role id> (review.knowledge)` naming it; otherwise it stays required.' \
+  && ! sk_has "$kn_mt" 'It wrote the PR when an assignment record on an issue the PR closes gives it the work' \
+  && sk_has "$kn_mt" 'If the `Author:` lines of the verdicts at `H` name more than one role, stop and ask the owner: a record or a verdict is wrong.' \
+  && ! sk_has "$kn_mt" 'If one of those roles wrote the PR itself' \
+  && ok "merge-train: a PR that changes the knowledge pages requires the knowledge page reviewers and counts their verdicts, removing nobody, and not requiring a member of the set who wrote it (the latest assignee of each closed issue) when the verdicts say so (#507)" || bad "merge-train: the knowledge page reviewers are not required for their PRs (#507)"
 echo "--- fabrikito:retro names knowledge pages as a place for a principle, with the security-lesson rule (#509)"
 rt=$(skflat retro)
 sk_has "$rt" '- a **knowledge page**, one of the pages of checked tool facts fabrikito ships, when the lesson is a general fact about a tool or platform that would still hold on a project you have never seen, not a rule.' \
