@@ -292,6 +292,13 @@ for sk in review-pr verify-behavior security-triage; do
     && ok "skill $sk says to link any other comment only on a line without the held-point words" \
     || bad "skill $sk does not keep other links off a held-point line"
 done
+echo "--- fabrikito:retro names knowledge pages as a place for a principle, with the security-lesson rule (#509)"
+rt=$(skflat retro)
+sk_has "$rt" '- a **knowledge page**, one of the pages of checked tool facts fabrikito ships, when the lesson is a general fact about a tool or platform that would still hold on a project you have never seen, not a rule.' \
+  && sk_has "$rt" 'A lesson from a security finding goes to `sec` and the EM first (step 2): no issue is filed for it until `sec` rates it, and for a medium or higher, nothing is filed until the fix is merged and the owner allows disclosure.' \
+  && sk_has "$rt" "If you are not sure whether a lesson touches a security finding or a guard (a permission rule, a hook, the tmux guard), treat it as one. A page states a tool's behaviour or a safe practice, never a weakness of fabrikito or of the project you work on, an exploit or its steps." \
+  && ok "retro's step 8 names a knowledge page as one place a principle can go, with the security-lesson rule" \
+  || bad "retro's step 8 does not name knowledge pages with the security-lesson rule"
 echo "--- a pull request is acted on only when the team's account wrote it and pushed its head, or the owner approved that head"
 # The four skills that act on a PR (review, QA check, triage, merge) check, before anything else they do,
 # who wrote the PR and who pushed to its branch: the author and every push, the one that made the head
