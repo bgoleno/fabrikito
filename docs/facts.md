@@ -28,6 +28,7 @@ Source: [How it works](how-it-works.md), first paragraph; the [README](../README
 | Holds a seat with `gate_on_stop` to the repository's pass/fail command when it ends a turn with uncommitted work. | [The gate](gate.md) |
 | Runs one heavy command at a time across every team on the host, in arrival order (`run-exclusive`). | [One heavy run at a time](gate.md#one-heavy-run-at-a-time) |
 | Loads a plugin of skills into every seat: procedures such as assigning an issue, starting a task, reviewing a pull request, verifying behaviour and merging a reviewed stack. | [The fabrikito plugin](plugin.md); the folders under `plugin/skills/` |
+| Ships knowledge pages with the plugin: short pages of checked facts about the tools a team uses, which a seat reads with `/fabrikito:knowledge`. The skill tells a reader that a page never wins over a prompt, a skill or a hard rule. | [Knowledge pages](knowledge.md); `plugin/skills/knowledge/` |
 | Runs every seat on the team's own copy of the `claude` executable, so an update elsewhere does not replace the file under a running seat. | [Updating Claude Code](updating-claude-code.md) |
 | On macOS, shows every running seat in one iTerm tab, one pane per seat. There is no view on Linux. | [The iTerm view](commands.md#the-iterm-view); [Linux](commands.md#linux) |
 | Can run a team from a checkout fixed at a release, with its state folder kept outside that checkout. | [Pinned releases](pinned-release.md) |
