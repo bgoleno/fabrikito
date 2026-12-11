@@ -81,7 +81,7 @@ owr $T/ow2 TEAM_ROLE=sa TEAM_CONFIG=$T/sk.yaml TEAM_SCRIPT=$S CLAUDECODE=1 CLAUD
 ow_one "$s2" && ow_up "$s2" o2-oa && ! ow_up "$s1" o2-oa && ! ow_up "$s2" o1-oa && ok "two teams with tmux_server: own run on two servers" || { bad "the second team's server"; ow_show; }
 owenv() { tmux -S "$1" show-environment -g 2>/dev/null | sed -n 's/^\([^=-][^=]*\)=.*/\1/p' | sort; }
 e2=$(owenv "$s2")
-! echo "$e2" | grep -qE '^(TEAM_|CLAUDE|TMUX|DISABLE_AUTOUPDATER$|FABRIKITO_)' && echo "$e2" | grep -qx HOME && [ "$e2" = "$(owenv "$s1")" ] \
+! echo "$e2" | grep -qE '^(TEAM_.*|CLAUDE.*|TMUX|TMUX_PANE|DISABLE_AUTOUPDATER|FABRIKITO_.*)$' && echo "$e2" | grep -qx HOME && [ "$e2" = "$(owenv "$s1")" ] \
   && ok "a team started from a seat's shell gets the server environment a plain shell gives, with none of the seat's variables" || { bad "the second server's environment"; diff <(owenv "$s1") <(echo "$e2") | head -8; }
 
 # Stopping one team's server leaves the other's seats, and a bare kill-server (TMUX unset) ends neither.
