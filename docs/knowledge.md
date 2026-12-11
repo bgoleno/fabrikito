@@ -64,7 +64,8 @@ through another shell or a script gets past it, so it is a guard against acciden
    the versions, and the issue or PR where it was seen ([How work is tracked](workflow.md#issues-first)).
    - A lesson that comes from a security finding goes to `sec` and the EM first. No issue is filed for
      it until `sec` rates it, and for a medium or higher, not until the fix is merged and the owner
-     allows disclosure.
+     allows disclosure. A lesson the seat is not sure about (whether it touches a security finding or
+     a guard, such as a permission rule, a hook or the tmux guard) counts as one.
 2. The EM files an issue and assigns it like any other. `fabrikito:retro` names knowledge pages as one
    place a lesson can go.
 3. The engineer writes the page from the [template](#a-template-to-copy), and adds its index line, on a
