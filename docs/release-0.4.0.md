@@ -119,8 +119,8 @@ Nothing else needs a step. The third old variable of step 2, `FACTORY_RUN_EXCLUS
 
 - Every seat can load `/fabrikito:knowledge`: short pages of general, checked facts about tmux, bash,
   git, gh, ruby, Claude Code, macOS and Linux, with an index to read first. Each page says how its fact
-  was checked and on which versions. This release ships the skill with nine pages, on tmux, bash, ruby,
-  a login shell's `PATH` on macOS and scripting iTerm.
+  was checked and on which versions, or why it was not run. This release ships the skill with nine
+  pages, on tmux, bash, ruby, a login shell's `PATH` on macOS and scripting iTerm.
   [Knowledge pages](knowledge.md) says what a page is, where a fact belongs, and how a page is read,
   proposed and reviewed.
 - The pages come with the plugin, so a team run from a release reads that release's pages and gets new
