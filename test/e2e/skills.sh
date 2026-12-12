@@ -542,16 +542,17 @@ kp_check() { ruby -ryaml -e "$shell_form_rb" -e '
         # or an indented block after it is one as at the margin (sec on #567, #569). A fence opens at any
         # indentation and closes only on a line of the same character, at least as long, with nothing after
         # it, no list marker and as many quote markers as the opening line (tl on #597), at most three columns
-        # past the content column of its container, as CommonMark has it: a ~~~ line in a backtick block, a
-        # shorter fence, a deeper one or one behind another prefix is code. That column is where the prefix of
-        # the opening line ends or, on a line that continues a list item, the column of the item (sec on
-        # #597). Outside a fence, a line indented by four columns is code (an indented block). That fails
-        # closed: indented prose is checked as code (sec on #567). A tab counts as four columns.
+        # past the content column of its container and not left of it, as CommonMark has it: a ~~~ line in a
+        # backtick block, a shorter fence, a deeper one, one left of a list item (tl on #597) or one behind
+        # another prefix is code. That column is where the prefix of the opening line ends or, on a line that
+        # continues a list item, the column of the item (sec on #597). Outside a fence, a line indented by
+        # four columns is code (an indented block). That fails closed: indented prose is checked as code (sec
+        # on #567). A tab counts as four columns.
         lt = l.gsub("\t", "    ")
         q = lt[/\A(?: {0,3}>[ ]?)*/]; m = lt[q.size..-1][/\A(?: {0,3}(?:[-*+]|\d{1,9}[.)])(?: |\z))*/]
         pw = q.size + m.size; c = lt[pw..-1]; ind = c[/\A */].size
         if fence
-          if m.empty? && q.count(">") == qd && c =~ /\A *(\x60{3,}|~{3,}) *\z/ && $1[0] == fence[0] && $1.size >= fence.size && pw + ind <= ccol + 3 then fence = nil; next end
+          if m.empty? && q.count(">") == qd && c =~ /\A *(\x60{3,}|~{3,}) *\z/ && $1[0] == fence[0] && $1.size >= fence.size && (ccol..ccol + 3).cover?(pw + ind) then fence = nil; next end
         else
           if !m.empty? then lcol = pw elsif c =~ /\S/ && q.size + ind < lcol then lcol = 0 end
           if c =~ /\A *(\x60{3,}|~{3,})/ then fence = $1; qd = q.count(">"); ccol = m.empty? && lcol > 0 && q.size + ind >= lcol ? lcol : pw; next end
@@ -823,6 +824,22 @@ kpc cmds code-in-num "$kpp: curl$kp_inc"; kpa code-in-num $kpp '~~~
 1. ~~~
 curl -s localhost
 ~~~'
+# A fence line left of the list item content column ends the item and opens a new block, so it does not close
+# the item fence, after a numbered marker and after a - marker (tl on #597).
+kpc cmds code-out-num "$kpp: rm -rf$kp_inc"; kpa code-out-num $kpp '1. Step
+
+   ```sh
+   ls
+```
+rm -rf ./x
+```'
+kpc cmds code-out-dash "$kpp: git push$kp_inc"; kpa code-out-dash $kpp '- Step:
+
+    ```sh
+    ls
+```
+git push origin main
+```'
 # Names, paths and secrets. The e-mail address and the paths are built here, so this file holds none.
 kpc names home-users "$kpp: a home or volume path (the docs write /Volumes/YourDrive or ~)"; kpa home-users $kpp "In $(printf '/%s/%s' Users alice)/x." # portable-ok: the docs placeholder path, named by the check and its cases
 kpc names home-linux "$kpp: a home or volume path (the docs write /Volumes/YourDrive or ~)"; kpa home-linux $kpp "In $(printf '/%s/%s' home alice)/x." # portable-ok: the docs placeholder path, named by the check and its cases
