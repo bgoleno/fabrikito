@@ -96,6 +96,15 @@ fc=$(TEAM_STATE_DIR=$T/stated TEAM_VIEW=0 $S -c $T/tc.yaml up --no-view 2>&1); r
 [ $rc -ne 0 ] && echo "$fc" | grep -qF "$T/stated/bin/$cv/claude is not a copy of" && echo "$fc" | grep -qF "second name" && ! tmux has-session -t '=tc-x' 2>/dev/null \
   && ok "up refuses a claude copy that is a hard link to the shared claude, and starts no seat" || { bad "a hard-linked claude copy (rc=$rc)"; echo "$fc" | tail -3; }
 TEAM_STATE_DIR=$T/stated $S -c $T/tc.yaml down --yes x >/dev/null 2>&1
+# And with a GNU stat first on PATH (#604): the link count the layer reads in GNU's form, once the BSD form
+# fails, is the real one, so the hard link is refused as with the system's stat. The shared claude behind
+# the other name comes out byte for byte as it went in. -ef checks the link was made.
+cp $T/bin/claude $T/claude.want && mkdir -p $T/statej/bin/$cv && ln $T/bin/claude $T/statej/bin/$cv/claude
+fc=$(PATH=$T/gnustat3:$PATH TEAM_STATE_DIR=$T/statej TEAM_VIEW=0 $S -c $T/tc.yaml up --no-view 2>&1); rc=$?
+[ $T/statej/bin/$cv/claude -ef $T/bin/claude ] && [ $rc -ne 0 ] && echo "$fc" | grep -qF "$T/statej/bin/$cv/claude is not a copy of" && echo "$fc" | grep -qF "second name" \
+  && ! tmux has-session -t '=tc-x' 2>/dev/null && cmp -s $T/bin/claude $T/claude.want \
+  && ok "up with a GNU stat first on PATH refuses a claude copy that is a hard link to the shared claude, starts no seat, and leaves the shared claude as it was" || { bad "a hard-linked claude copy with a GNU stat first on PATH (rc=$rc)"; echo "$fc" | tail -3; }
+TEAM_STATE_DIR=$T/statej $S -c $T/tc.yaml down --yes x >/dev/null 2>&1
 echo "--- the copy made, reused, and made in a race, on both platforms (#377)"
 # up makes the copy and says how in .how (an APFS clone or a plain copy on macOS; a copy on Linux); a
 # second up reuses it as it is.
