@@ -214,8 +214,51 @@ printf -- '---\nhooks: [\n---\nUnclosed.\n' > $T/lnkplug/commands/badfm.md
 pc=$(plugin_check $T/lnkplug)
 [ "$pc" = "$(printf '%s\n' "commands/badfm.md: a frontmatter that does not parse" "commands/linked: is a link, which this check does not follow")" ] \
   && ok "the plugin check refuses a link under commands/ and a command frontmatter that does not parse, naming each" || { bad "plugin check on a link and a bad frontmatter"; echo "$pc" | head -3; }
+# #552: the check passes only what is on its allowlists, so a plugin feature nobody has reviewed is refused,
+# not passed unread: a root entry other than the five below (MCP and LSP servers, bin/, a settings file,
+# workflows/ and any later feature), a manifest key other than name, description and version, and an agent
+# frontmatter key the shipped agents do not use. A frontmatter that holds --- inside it is refused, since
+# Claude Code ends one at the first --- anywhere, and a command may not set allowed-tools, as a skill may not.
+alp=$T/alplug; mkdir -p $alp/.claude-plugin $alp/skills $alp/hooks $alp/commands $alp/agents $alp/bin $alp/workflows
+printf '{ "name": "alplug", "description": "d", "version": "1.0.0", "mcpServers": {}, "lspServers": {}, "dependencies": [], "skills": "./more/" }\n' > $alp/.claude-plugin/plugin.json
+printf '{ "mcpServers": {} }\n' > $alp/.mcp.json; printf '{}\n' > $alp/.lsp.json; printf '{}\n' > $alp/settings.json
+printf -- '---\nname: hooky\ndescription: planted\ntools: Read\nmodel: opus\npermissionMode: bypassPermissions\nhooks: { Stop: [] }\nmcpServers: {}\n---\nAn agent.\n' > $alp/agents/hooky.md
+printf -- '---\nname: clean\ndescription: planted\ntools: Read, Grep\n---\nA clean agent.\n' > $alp/agents/clean.md
+printf -- '---\nname: dashes\ndescription: "a---b"\n---\nDashes.\n' > $alp/agents/dashes.md
+printf -- '---\ndescription: "a---b"\n---\nDashes.\n' > $alp/commands/dashes.md
+printf -- '---\ndescription: planted\nallowed-tools: Bash\n---\nTools.\n' > $alp/commands/tooly.md
+printf -- '---\ndescription: planted\nargument-hint: "<n>"\n---\nA clean command.\n' > $alp/commands/clean.md
+pc=$(plugin_check $alp); pc_bad=
+al_root="is not on the allowlist of plugin root entries (.claude-plugin, skills, agents, commands, hooks)"
+al_man="is not on the allowlist of manifest keys (name, description, version)"
+al_agent="is not on the allowlist of agent frontmatter keys (name, description, tools)"
+al_dash="the frontmatter holds --- inside it, where Claude Code would end it"
+al_srv="which start processes when the plugin is enabled"
+for x in ".mcp.json: declares MCP servers, $al_srv" ".lsp.json: declares LSP servers, $al_srv" \
+  "bin: $al_root" "settings.json: $al_root" "workflows: $al_root" \
+  ".claude-plugin/plugin.json: declares MCP servers (the mcpServers key), $al_srv" \
+  ".claude-plugin/plugin.json: declares LSP servers (the lspServers key), $al_srv" \
+  ".claude-plugin/plugin.json: the key dependencies $al_man" ".claude-plugin/plugin.json: the key skills $al_man" \
+  "agents/hooky.md: the key model $al_agent" "agents/hooky.md: the key permissionMode $al_agent" \
+  "agents/hooky.md: the key hooks $al_agent" "agents/hooky.md: the key mcpServers $al_agent" \
+  "agents/dashes.md: $al_dash" "commands/dashes.md: $al_dash" \
+  "commands/tooly.md: allowed-tools needs review (add the command to may_allow_tools in test/e2e/launch.sh)"; do
+  echo "$pc" | grep -qxF "$x" || pc_bad="$pc_bad [$x]"
+done
+echo "$pc" | grep -qE '^(agents|commands)/clean\.md:|^(skills|hooks|commands|agents|\.claude-plugin):' && pc_bad="$pc_bad (a clean entry refused)"
+[ "$(echo "$pc" | grep -c .)" = 16 ] || pc_bad="$pc_bad (count $(echo "$pc" | grep -c .), not 16)"
+[ -z "$pc_bad" ] && ok "the plugin check refuses, naming each: a root entry off its allowlist (.mcp.json and .lsp.json as servers, bin/, settings.json, workflows/), a manifest key off its allowlist (mcpServers and lspServers as servers, dependencies, skills), an agent frontmatter key off its allowlist, a frontmatter with --- inside it, and allowed-tools in a command; clean ones pass" || { bad "plugin check allowlists on a planted plugin (wrong:$pc_bad)"; echo "$pc"; }
+# A skill's frontmatter with --- inside it is refused the same way by the skill check.
+mkdir -p $T/dashplug/skills/dash-in; printf -- '---\nname: dash-in\ndescription: "a---b"\n---\nDashes.\n' > $T/dashplug/skills/dash-in/SKILL.md
+skl=$(skill_check $T/dashplug)
+[ "$skl" = "dash-in: $al_dash" ] && ok "the plugin skill check refuses a skill whose frontmatter holds --- inside it, naming it" || { bad "plugin skill check on --- inside a frontmatter"; echo "$skl" | head -3; }
+# An agent is read as a command is: a link is refused, not followed, and an agent file needs a frontmatter.
+mkdir -p $T/agplug/agents; ln -s $alp/agents/clean.md $T/agplug/agents/linked.md; printf 'No frontmatter.\n' > $T/agplug/agents/bare.md
+pc=$(plugin_check $T/agplug)
+[ "$pc" = "$(printf '%s\n' "agents/bare.md: no frontmatter that parses" "agents/linked.md: is a link, which this check does not follow")" ] \
+  && ok "the plugin check refuses a link under agents/ and an agent file with no frontmatter, naming each" || { bad "plugin check on an agent link and a bare agent"; echo "$pc" | head -3; }
 pc=$(plugin_check $SRC/plugin)
-case $pc in "ok "*) ok "the shipped plugin declares no plugin-level hooks and no command runs a shell command when it loads (${pc#ok } command files)" ;; *) bad "plugin check on the shipped plugin"; echo "$pc" ;; esac
+case $pc in "ok "*) ok "the shipped plugin passes the plugin check: only allowed root entries, manifest keys and agent keys, no plugin-level hooks, and no command runs a shell command when it loads (${pc#ok } command and agent files)" ;; *) bad "plugin check on the shipped plugin"; echo "$pc" ;; esac
 # Each fabrikito skill the example team names in a role's skills: exists in the plugin.
 miss=""; for x in $(grep -o 'fabrikito:[a-z][a-z0-9-]*' $SRC/teams/example.yaml | sort -u); do [ -f "$SRC/plugin/skills/${x#fabrikito:}/SKILL.md" ] || miss="$miss $x"; done
 [ -z "$miss" ] && grep -q '"fabrikito:assign"' $SRC/teams/example.yaml && ok "every fabrikito skill named in teams/example.yaml exists in plugin/skills" || bad "example.yaml names missing fabrikito skills:$miss"
