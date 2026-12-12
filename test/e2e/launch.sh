@@ -270,7 +270,7 @@ printf '{ "name": "alplug", "description": "d", "version": "1.0.0", "mcpServers"
 printf '{ "mcpServers": {} }\n' > $alp/.mcp.json; printf '{}\n' > $alp/.lsp.json; printf '{}\n' > $alp/settings.json
 printf -- '---\nname: hooky\ndescription: planted\ntools: Read\nmodel: opus\npermissionMode: bypassPermissions\nhooks: { Stop: [] }\nmcpServers: {}\n---\nAn agent.\n' > $alp/agents/hooky.md
 printf -- '---\nname: clean\ndescription: planted\ntools: Read, Grep\n---\nA clean agent.\n' > $alp/agents/clean.md
-printf -- '---\nname: dashes\ndescription: "a---b"\n---\nDashes.\n' > $alp/agents/dashes.md
+printf -- '---\nname: dashes\ndescription: "a---b"\ntools: Read\n---\nDashes.\n' > $alp/agents/dashes.md
 printf -- '---\ndescription: "a---b"\n---\nDashes.\n' > $alp/commands/dashes.md
 printf -- '---\ndescription: planted\nallowed-tools: Bash\n---\nTools.\n' > $alp/commands/tooly.md
 printf -- '---\ndescription: planted\nargument-hint: "<n>"\n---\nA clean command.\n' > $alp/commands/clean.md
@@ -303,6 +303,28 @@ mkdir -p $T/agplug/agents; ln -s $alp/agents/clean.md $T/agplug/agents/linked.md
 pc=$(plugin_check $T/agplug)
 [ "$pc" = "$(printf '%s\n' "agents/bare.md: no frontmatter that parses" "agents/linked.md: is a link, which this check does not follow")" ] \
   && ok "the plugin check refuses a link under agents/ and an agent file with no frontmatter, naming each" || { bad "plugin check on an agent link and a bare agent"; echo "$pc" | head -3; }
+# #601: an agent's tools. With no tools line an agent gets every tool (Claude Code's docs), so the line is
+# required, and its tools are held to a reviewed list: tools that only read, or the ones the check names for
+# that agent's file. An agent file is read for a load-time shell form as a skill is, and .claude-plugin/
+# holds plugin.json only (tl and sec on #598).
+tlp=$T/toolplug; mkdir -p $tlp/.claude-plugin $tlp/agents
+printf '{ "name": "toolplug" }\n' > $tlp/.claude-plugin/plugin.json; printf '{}\n' > $tlp/.claude-plugin/marketplace.json
+printf -- '---\nname: notools\ndescription: planted\n---\nEvery tool.\n' > $tlp/agents/notools.md
+printf -- '---\nname: wide\ndescription: planted\ntools: Bash, Read, Write\n---\nWide.\n' > $tlp/agents/wide.md
+printf -- '---\nname: listed\ndescription: planted\ntools: [Read, WebFetch]\n---\nA YAML list.\n' > $tlp/agents/listed.md
+printf -- '---\nname: shell\ndescription: planted\ntools: Read\n---\nToday: !`date`\n' > $tlp/agents/shell.md
+printf -- '---\nname: reader\ndescription: planted\ntools: Read, Grep, Glob\n---\nReads only.\n' > $tlp/agents/reader.md
+pc=$(plugin_check $tlp); pc_bad=
+al_tools="(an agent may have Read, Grep and Glob; any other tool needs an entry for its file in agent_may_tools in test/e2e/launch.sh)"
+for x in "agents/notools.md: has no tools line, so it would get every tool: list its tools, for review" \
+  "agents/wide.md: tools not on the reviewed list: Bash, Write $al_tools" "agents/listed.md: tools not on the reviewed list: WebFetch $al_tools" \
+  "agents/shell.md: runs a shell command when it loads (a !\`, \`!, !\$ or ~~~! anywhere, or a ! after a \$ placeholder)" \
+  ".claude-plugin/marketplace.json: is not on the allowlist of .claude-plugin/ entries (plugin.json)"; do
+  echo "$pc" | grep -qxF "$x" || pc_bad="$pc_bad [$x]"
+done
+echo "$pc" | grep -q '^agents/reader\.md:' && pc_bad="$pc_bad (reader refused)"
+[ "$(echo "$pc" | grep -c .)" = 5 ] || pc_bad="$pc_bad (count $(echo "$pc" | grep -c .), not 5)"
+[ -z "$pc_bad" ] && ok "the plugin check refuses an agent with no tools line, an agent with tools off the reviewed list (naming each tool), an agent that runs a shell command when it loads, and a file in .claude-plugin/ other than plugin.json; an agent with Read, Grep and Glob passes" || { bad "plugin check on agents' tools (wrong:$pc_bad)"; echo "$pc"; }
 pc=$(plugin_check $SRC/plugin)
 case $pc in "ok "*) ok "the shipped plugin passes the plugin check: only allowed root entries, manifest keys and agent keys, no plugin-level hooks, and no command runs a shell command when it loads (${pc#ok } command and agent files)" ;; *) bad "plugin check on the shipped plugin"; echo "$pc" ;; esac
 # Each fabrikito skill the example team names in a role's skills: exists in the plugin.
