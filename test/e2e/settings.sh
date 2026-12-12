@@ -329,6 +329,21 @@ gchk=$(TEAM_STATE_DIR=$G/state $S -c $G/team.yaml check 2>&1)
 echo "$gchk" | grep -F "note: the main checkout's .git ($G/main/.git) is a file" | grep -qF "($G/sep.git)" \
   && ok "check: a main checkout whose .git is a file gets a note naming it and the git folder it points to (#599)" \
   || { bad "check: no note for a main checkout whose .git is a file"; echo "$gchk" | grep -n -i -E 'note|warning|git'; }
+# A main checkout that is itself a linked worktree (tl on #610): its .git file names <repo>/.git/worktrees/<name>,
+# whose commondir file names the repository's git folder, where git keeps the hooks and config (as
+# `git rev-parse --git-path hooks` shows). The note names that folder, not the worktree's own. And a gitdir line
+# with a NUL byte, which no path can hold, gives a note, not a stack trace.
+mkdir -p $G/c/.git/worktrees/m $G/m $G/z && printf '../..\n' > $G/c/.git/worktrees/m/commondir \
+  && printf 'gitdir: %s\n' "$G/c/.git/worktrees/m" > $G/m/.git && printf 'gitdir: a\000b\n' > $G/z/.git || bad "g599: worktree and NUL fixtures"
+for r in m z; do sed "s#^repo: { path: $G/main,#repo: { path: $G/$r,#" $G/team.yaml > $G/team-$r.yaml; done
+gchk_m=$(TEAM_STATE_DIR=$G/state $S -c $G/team-m.yaml check 2>&1); gchk_z=$(TEAM_STATE_DIR=$G/state $S -c $G/team-z.yaml check 2>&1)
+echo "$gchk_m" | grep -F "note: the main checkout's .git ($G/m/.git) is a file" | grep -qF "($G/c/.git)" \
+  && ! echo "$gchk_m" | grep -F "note: the main checkout's .git" | grep -qF "($G/c/.git/worktrees/m)" \
+  && ok "check: a main checkout that is a linked worktree gets a note naming the repository's git folder from commondir, not the worktree's (#599)" \
+  || { bad "check: the note for a main checkout that is a linked worktree"; echo "$gchk_m" | grep -n -i -E 'note|\.rb:'; }
+echo "$gchk_z" | grep -qF "note: the main checkout's .git ($G/z/.git)" && ! echo "$gchk_z" | grep -qE '\.rb:[0-9]+:in' \
+  && ok "check: a .git file whose gitdir line holds a NUL byte gives a note and no stack trace (#599)" \
+  || { bad "check: a .git file with a NUL byte in its gitdir line"; echo "$gchk_z" | grep -n -i -E 'note|\.rb:|error'; }
 rules $T/state/settings/em.json deny | grep -qxF "Edit(/$RT/proj/.claude/settings.json)" && ok "em.json: protects em's own workdir settings" || bad "em.json: workdir settings deny"
 esc=$(TEAM_STATE_DIR='/tmp/sf-e2e-no[such]*dir' ruby $SRC/lib/team_config.rb $T/team.yaml settings em | ruby -rjson -e 'puts JSON.parse(STDIN.read)["permissions"]["deny"]' | grep "sf-e2e-no")
 echo "$esc" | grep -qxF "Edit(/$RTMP/sf-e2e-no\\[such\\]\\*dir/settings/**)" &&echo "$esc" | grep -qxF 'Edit(//tmp/sf-e2e-no\[such\]\*dir/settings/**)' && ok "glob characters in a protected path are escaped" || { bad "glob escaping"; echo "$esc"; }
