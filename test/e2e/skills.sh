@@ -521,7 +521,7 @@ kp_check() { ruby -ryaml -e "$shell_form_rb" -e '
         # selector, and a line or paragraph separator, each by its code point.
         (l.scan(/\p{Cc}/u).uniq - ["\t"]).each { |ch| e.(at, format("a control character U+%04X (hidden text)", ch.ord)) }
         l.scan(/[\u{180B}-\u{180D}\u{180F}\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}]/u).uniq.each { |ch| e.(at, format("a variation selector U+%04X (hidden text)", ch.ord)) }
-        l.scan(/[  ]/u).uniq.each { |ch| e.(at, format("a line or paragraph separator U+%04X (hidden text)", ch.ord)) }
+        l.scan(/[\u{2028}\u{2029}]/u).uniq.each { |ch| e.(at, format("a line or paragraph separator U+%04X (hidden text)", ch.ord)) }
         # //host is a protocol-relative link, at the start of a word or as a Markdown link target (#569).
         e.(at, "a link (http://, https://, www., file:/ or //host)") if l =~ %r{https?://|www\.|file:/|(?:\A|[\s(<\[\{"\x27\x60=])//[a-z0-9]}i
         e.(at, "a home or volume path (the docs write /Volumes/YourDrive or ~)") if l =~ %r{/((?i:users)|home)/[\w.-]} || l =~ %r{/Volumes/(?!YourDrive(?![\w.-]))[\w.-]} # portable-ok: the docs placeholder path, named by the check and its cases
