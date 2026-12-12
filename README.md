@@ -40,6 +40,11 @@ Code is still to come (issue #382).
   each seat gets and warns about a role left open to a merge.
 - **A seat can be held to your checks.** With `gate_on_stop`, a seat that stops with uncommitted work is
   sent back to work while the repository's own gate fails ([The gate](docs/gate.md)).
+- **Lessons become checked pages.** The plugin's `fabrikito:knowledge` skill holds short pages of general
+  facts about the tools a team uses (tmux, bash, ruby, macOS and more), each with how to see it and what
+  it was checked on. A seat that learns a new one sends it to the manager, and it lands as a
+  page through an issue and a reviewed PR. The end-to-end test refuses a page with hidden text, a link
+  or a command form it does not allow ([Knowledge pages](docs/knowledge.md)).
 - **Few moving parts.** There is no server and no background service:
   `fabrikito` is a bash script that uses the system `ruby` (no gems) to read the YAML, tmux keeps the seats
   running, and everything generated sits in a git-ignored state folder you can read. Nothing is
