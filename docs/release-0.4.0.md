@@ -182,6 +182,14 @@ Nothing else needs a step. The third old variable of step 2, `FACTORY_RUN_EXCLUS
   `killall tmux`. `check` names them on each seat's line: 108 tmux patterns and 8 for `pkill` and
   `killall`. What is still not covered is in [Safety](safety.md), "What the rules cannot do".
 
+**The main checkout's git hooks and config are denied to `Edit`** ([#590](../../../issues/590))
+
+- Every seat's settings deny `Edit` on the main checkout's `.git/hooks/`, `.git/config`,
+  `.git/config.worktree` and each `.git/worktrees/*/config.worktree`, which git runs or reads in every
+  worktree, as they already did for its `.claude/` files. It guards the `Edit` tool against accidents,
+  not git: a hook installer, `git config` or a command run through another shell gets past it
+  ([Safety](safety.md)).
+
 **A push of the base written `git -C <dir> push` is asked too** ([#346](../../../issues/346))
 
 - The ask on a push to the base branch now also matches `git -C <dir> push ...`, the form a writer
