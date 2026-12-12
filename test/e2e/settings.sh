@@ -1324,7 +1324,9 @@ zbad=
 for r in "Edit(/$Q/c${Z}fg/settings.json)" "Edit(/$Q/v${Z}ol/t${Z}mp/tz/z1/**)" "Edit(/$Q/st${Z}ate/notes/z1.md)" \
   "Edit(/$Q/c${Z}fg/projects/$(enc $Q/r)-epo/memory/**)" "Edit(/$Q/c${Z}fg/projects/$(enc $Q/s)-eat/memory/**)" \
   "Edit(/$Q/c${Z}fg/projects/$(enc $RQ/r)-epo/memory/**)" "Edit(/$Q/c${Z}fg/projects/$(enc $RQ/s)-eat/memory/**)"; do
-  printf '%s' "$zset" | ruby -rjson -e 'p = JSON.parse(STDIN.read)["permissions"]; exit((p["deny"] + p["allow"]).include?(ARGV[0]) ? 0 : 1)' "$r" 2>/dev/null || zbad="$zbad $r"
+  # -E UTF-8 (#366): outside a UTF-8 locale ruby takes ARGV as binary, and a rule with U+200C would then never
+  # equal the same rule parsed from the JSON, whatever settings printed.
+  printf '%s' "$zset" | ruby -E UTF-8 -rjson -e 'p = JSON.parse(STDIN.read)["permissions"]; exit((p["deny"] + p["allow"]).include?(ARGV[0]) ? 0 : 1)' "$r" 2>/dev/null || zbad="$zbad $r"
 done
 for c in cfg vol state repo seat; do printf '%s' "$zset" | grep -qF "$Q/$c" && zbad="$zbad shortened($c)"; done
 [ -z "$zbad" ] && ok "settings: the config folder, the note, the temp folder and the auto-memory folders of a team with U+200C in its paths keep the character" \
