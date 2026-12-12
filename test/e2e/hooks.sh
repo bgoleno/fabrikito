@@ -83,6 +83,12 @@ hlogged tt-w2 $'csi \xc2\x9b31m rlo \xe2\x80\xae isolate \xe2\x81\xa6.' w2 sent 
 # U+2028 and U+2029 (line and paragraph separators) too, as log_field has since #396: some viewers break a line
 # there, so a logged message would read as two records (#504). U+2027, just below, stays as it is.
 hlogged tt-w2 $'ls \xe2\x80\xa8 ps \xe2\x80\xa9 dot \xe2\x80\xa7.' w2 sent $'ls \\xE2\\x80\\xA8 ps \\xE2\\x80\\xA9 dot \xe2\x80\xa7.' "U+2028 and U+2029 are escaped as say escapes them, and U+2027 is kept (#504)"
+# The zero-width characters and bidi marks too, one case each (#613): U+200B to U+200F, U+061C and U+FEFF. A path
+# holding one would read in the log unlike the folder it names.
+for qc in 200B:E2808B 200C:E2808C 200D:E2808D 200E:E2808E 200F:E2808F 061C:D89C FEFF:EFBBBF; do
+  qe=$(printf '%s' "${qc#*:}" | sed 's/../\\x&/g')
+  hlogged tt-w2 "see /d$(printf "$qe")e/f" w2 sent "see /d${qe}e/f" "a path holding U+${qc%%:*} is escaped as say escapes it (#613)"
+done
 hlogged $'tt-w2\tx' 'odd to' 'tt-w2\tx' sent 'odd to' "a recipient with a tab is escaped"
 LC_ALL=C hlogged tt-w2 $'caf\xc3\xa9 under C \xe2\x9c\x93' w2 sent $'caf\xc3\xa9 under C \xe2\x9c\x93' "UTF-8 under LC_ALL=C is kept as it is"
 # A uds: address held by a process in a roster seat's pane (em's) is logged as that seat's role.

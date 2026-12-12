@@ -39,6 +39,12 @@ logged w2 NOT-DELIVERED $'csi \xc2\x9b31m osc \xc2\x9d0;x\xc2\x9c rlo \xe2\x80\x
 # U+2028 and U+2029, the line and paragraph separators, are escaped the same way (#396): a reader that takes
 # either for a line break would see one record as two. Accented and other non-ASCII text stays as it is.
 logged w2 NOT-DELIVERED $'line sep \xe2\x80\xa8 para sep \xe2\x80\xa9, accented é ✓' 'line sep \xE2\x80\xA8 para sep \xE2\x80\xA9, accented é ✓' "a message with U+2028 and U+2029, and accented text"
+# The zero-width characters and bidi marks too (#613): U+200B to U+200F, U+061C and U+FEFF, one case each. A path
+# holding one would read in the log unlike the folder it names.
+for qc in 200B:E2808B 200C:E2808C 200D:E2808D 200E:E2808E 200F:E2808F 061C:D89C FEFF:EFBBBF; do
+  qe=$(printf '%s' "${qc#*:}" | sed 's/../\\x&/g')
+  logged w2 NOT-DELIVERED "see /d$(printf "$qe")e/f" "see /d${qe}e/f" "a message with a path holding U+${qc%%:*} (#613)"
+done
 logged w2 NOT-DELIVERED $'not utf-8: \x9b, \xff' 'not utf-8: \x9B, \xFF' "a message that is not valid UTF-8"
 # say delivers a message body with control bytes as plain text. What the seat receives for one say is two
 # pastes (the label, then the body) and the Enter: four ESC, all of them the paste marks, and one CR, the
