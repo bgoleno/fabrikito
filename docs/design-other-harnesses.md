@@ -68,6 +68,8 @@ assume Claude Code, each with where it lives [read]:
 | What | Where | What it assumes |
 |---|---|---|
 | The executable | `fabrikito`: `resolve_claude`, `ensure_claude_copy`, `seat_exe` | A file named `claude` on `PATH` whose `--version` starts with the version. The team runs its own copy of it, because Claude Code's updater replaces the shared file under a running seat. `status` shows that copy, or `REPLACED`. |
+| The host check | `lib/host.sh`: `host_min`, `host_block` | `claude` is one of the host's tools that `check` lists, with a minimum version, 2.1.316: the version `say`'s input box was measured on. |
+| The memory allowance | `lib/team_config.rb`: `CLAUDE_ALLOWANCE`, used by `seat_memory`, `limits_report` and `limit_warnings` | A seat's automatic memory limit is its job plus 1 GiB for `claude` itself, and `check` prints that number and warns by it. Limits are reported, not enforced yet. |
 | The launch line | `fabrikito`: `cmd_up` | `claude <args> --settings <file> -n <session> --append-system-prompt <role prompt> <kickoff>`: a settings file, a session name, the prompt added to the system prompt, and the first message as an argument. |
 | The launch environment | `fabrikito`: `cmd_up` | `CLAUDE_CONFIG_DIR`, `DISABLE_AUTOUPDATER`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY`, `CLAUDE_CODE_TMPDIR`, and the `wrapper` that runs `claude` on macOS. |
 | Arguments from the team file | `lib/team_config.rb`: `claude_args`, `mode_label` | `--model`, `--effort`, `--permission-mode`, `--plugin-dir`. |
@@ -236,8 +238,11 @@ roles:
   privacy grants its terminal has, whatever the program is, so the wrapper that runs `claude` today
   [read] is needed by any harness. Whether a harness's own sandbox still works under it is
   [not checked].
-- **What `check` prints.** For each seat a line with its harness, the version found and the path,
-  and a line `guards:` that names each guard of section 6 that this seat does not have.
+- **What `check` prints.** Today it prints one line for the team, with the path and version of
+  `claude` and the team's copy [read]. That stays as it is for a team file without the key. When
+  the team file sets `harness` anywhere, `check` adds a line for each seat with its harness, the
+  version found and the path, and for a seat on another harness a line `guards:` that names each
+  guard of section 6 that seat does not have.
 
 ## 4. What each command does
 
@@ -246,7 +251,8 @@ set for each:
 
 | Operation | For Claude Code today [read] | For another harness |
 |---|---|---|
-| Find it | `resolve_claude`: the file, its version, the team's copy. | The file and its version, and the oldest version this release was measured with. A copy for the team only if replacing the file under a running seat breaks it, as it does for Claude Code on macOS [not checked]. |
+| Find it | `resolve_claude`: the file, its version, the team's copy. `host_min` and `host_block`: its minimum version, among the host's tools. | The file and its version, and the oldest version this release was measured with, which takes `claude`'s place in the host lines of `check` for that seat. A copy for the team only if replacing the file under a running seat breaks it, as it does for Claude Code on macOS [not checked]. |
+| Size it | `CLAUDE_ALLOWANCE`: 1 GiB for `claude` beside the seat's job. | An allowance for that harness's own processes, from the measurement. |
 | Write its files | `settings`, the prompt and the kickoff, under the team's state folder, read-only. | A home folder for the seat, `<state>/harness/<role>/`, with the harness's config, its rule files, its hooks and the role prompt. The harness is pointed at it with its own variable (`CODEX_HOME`, `GEMINI_CLI_HOME`, `COPILOT_HOME`, `GROK_HOME`) [docs]. |
 | Start it | The launch line of section 1. | A launch line of its own: the home folder, the rules that must outrank the worktree as flags, the role prompt, the kickoff as the first message. Startup dialogs are answered by settings written beforehand, never by typing. |
 | Find it in a pane | `has_claude`: a process named `claude`. | A pattern for that harness's process. One that runs under an interpreter is found by its command line, not by its process name. |
@@ -254,10 +260,13 @@ set for each:
 | Hand it a text | `send_one`: paste, then Enter. | The harness's own channel, or paste and Enter (section 5). |
 | Say what it is doing | Nothing yet ([#315](../../../issues/315)). | A state file its hooks write (section 5). |
 | Name its guards | `permissions_report`. | The table of section 6 for that harness, as data `check` prints and enforces. |
+| Clean the environment for a setup run | The `repo.bootstrap` run drops Claude Code's messaging variables and `CLAUDECODE`. | The same step drops that harness's own variables: its home folder and its session ids. |
 
 The code for Claude Code is today's code moved behind these operations and not changed. The parts for
-the pane and the launch line go in one file for each harness under `lib/harness/`, and the files a
-harness needs written get a small class beside `settings` in `lib/team_config.rb`.
+the pane and the launch line go in one file for each harness, `lib/harness_<name>.sh`, beside the
+other files of `lib/` and not in a folder of their own: the gate's `bash -n` and `ruby -c` commands
+name `lib/*.sh` and `lib/*.rb` [read] and would not reach a subfolder. The files a harness needs
+written get a small class beside `settings` in `lib/team_config.rb`.
 
 The home folder for each seat is the main new thing. It puts the harness's config outside the
 worktree, gives no two seats a shared history or memory, sits under the team's state folder where
@@ -345,12 +354,16 @@ picks:
 
 - a rule that lets exactly the launcher's `say` run outside the sandbox. Codex CLI's rule files have
   an `allow` decision; whether an allowed command leaves the sandbox is [not checked];
-- or the log and `say`'s folder among the seat's writable folders, which lets every other command of
-  the seat write them too.
+- or the log and `say`'s records among the seat's writable folders, which lets every other command
+  of the seat write them too. This way needs a change of layout first. The log is a file directly in
+  the team's state folder, beside the generated settings, launch scripts and prompts [read]. Making
+  that folder writable would open all of them, and lose the first row of section 6's table. So the
+  log and `say`'s records would have to move into a folder of their own.
 
-The first keeps the log as protected as it is today. The same question stands for `run-exclusive`,
-which keeps its lock in a folder of the user's, and for the gate itself, which writes to a test
-volume and starts tmux servers of its own [read].
+The first keeps the log as protected as it is today and moves nothing, so it is preferred. The same
+question stands for `run-exclusive`, which keeps its lock in a folder of the user's, for the seat's
+progress note (section 6), and for the gate itself, which writes to a test volume and starts tmux
+servers of its own [read].
 
 ### Who a message is from, and the log
 
@@ -410,7 +423,7 @@ Each guard fabrikito gets from Claude Code today [read: `docs/safety.md`, `setti
 | `Edit` deny on what would change a seat's next start or its rules: the generated settings, launch scripts and prompts, the team file, the launcher, the plugin, the wrapper, the harness's own config | In its `workspace-write` sandbox a command can write the worktree, the temp folders and the folders it is given, and nothing else. In the worktree `.git` is read-only too, and `.codex` and `.agents` where they exist. | **Kept, and stronger**, while the seat stays in that mode (see the mode row). |
 | `ask` on a push to the base branch | The before-tool hook refuses it and tells the seat to ask. Its rule files match a command prefix, which cannot say "a push that names the base". | **Kept as a refusal.** The real control stays a ruleset on the branch [read]. |
 | `Bash` deny on `tmux kill-server`, `kill-session`, `pkill tmux` | The hook's matcher, with the same patterns. Whether the sandbox also stops a call on the tmux socket is [not checked]. | **Kept**, by text match as today. |
-| `Edit` allow on the seat's own note; no edit of another seat's | The seat's note is one of its writable folders, and no other note is. | **Kept, and stronger.** |
+| `Edit` allow on the seat's own note; `Edit` deny on every other seat's | Every seat's note is a file in one folder of the team's state [read], and what the sandbox can make writable is described as folders. Whether one file can be made writable is [not checked]. If not, there are two ways: a folder for each seat's note, which is a change of layout that the rules on the notes folder have to follow, or a command of the launcher's that writes the note and runs outside the sandbox, as `say` may (section 5). | **By measurement.** The whole notes folder must not be made writable: a note is put into its seat's context at each start, so a seat that can write another's has a lasting channel into it [read]. |
 | `Read` deny on the message log and on `say`'s records | The sandbox modes do not limit reading. A deny on a path exists only in permission profiles, which are a beta and replace the sandbox mode setting. | **Lost, unless the measurement shows profiles hold.** |
 | The rules on the triage folder | Writes: refused, as above. Reads: as the row above. | Writes kept, reads as above. No triage holder is on this harness (section 7). |
 | Denies on other teams' state folders | Writes: refused. Reads: as above. | Writes kept, reads as above. |
@@ -587,10 +600,13 @@ It can ship alone, and it is the first.
   any other, naming the role and the allowed values, and starts nothing.
 - A team file with no `harness` key gives the same `check` output, settings, launch scripts and
   prompts as before, byte for byte, shown by a case.
-- The operations of section 4 exist, with Claude Code's code behind them unchanged: finding it,
-  writing its files, the launch line, finding it in a pane, reading its screen, handing it a text.
-  No other harness is added.
-- `check` prints each seat's harness, its version and its path.
+- The operations of section 4 exist, with Claude Code's code behind them unchanged: finding it and
+  its minimum version, its memory allowance, writing its files, the launch line, finding it in a
+  pane, reading its screen, handing it a text, and the environment of a setup run. No other harness
+  is added.
+- When the team file sets `harness`, for the team or on a role, `check` adds a line for each seat
+  with its harness, its version and its path. Without the key its output is today's, with the one
+  `claude` line for the team: that is part of the byte-for-byte case above.
 - `docs/team-file.md` and `teams/example.yaml` describe the key.
 - The whole gate passes.
 
@@ -612,7 +628,10 @@ run. On a throwaway team and repository, on a private tmux server, on macOS and 
   stops a shell command, a file edit and an MCP call.
 - **The sandbox.** From a seat in a linked worktree: a commit, a push, `gh pr create`,
   `fabrikito say`, `run-exclusive`, a write to its note, with the network closed, open to the forge
-  and open. What fails, and with what message.
+  and open. What fails, and with what message. Whether a command that a rule allows runs outside
+  the sandbox, and whether one file, not a folder, can be made writable. From these the report
+  chooses how `say` and the note are written: by a command outside the sandbox, or after the log,
+  `say`'s records and each seat's note have moved into folders of their own.
 - **Config.** Whether a config file on a branch can switch the hooks off, widen the sandbox or add
   a server, with the project trusted and untrusted. Whether flags outrank it.
 - **Reads.** Whether a deny on the message log holds.
@@ -633,6 +652,15 @@ completes the table of section 6.
   left, shown by a case.
 - `check` reports a missing binary, and one older than the measured version, by name and version,
   and starts nothing. It refuses `permission_mode`, `effort` and `auto_memory` on that seat.
+- `check` refuses that harness for the engineering manager, a role with `triage: true` and a role
+  with `may_merge: true`, naming the role and the reason. This needs no measurement, so it comes
+  with the first start.
+- **This issue does not release the harness.** Until [#580](../../../issues/580) is merged, a seat
+  on it has none of the team's rules, and a rule that silently does nothing is what section 3
+  refuses. So `check` and `up` refuse the harness's name, saying that its rules are not in yet,
+  unless a variable is set that only the e2e and the live runs set. A case shows the refusal.
+  [#580](../../../issues/580) takes it away. So no tag can hold a harness that starts without its
+  rules, whatever the order of the merges.
 - `status` shows the seat up or down, with its harness and executable.
 - The e2e covers these with a stand-in. What the stand-in cannot prove is listed for the live check.
 - The whole gate passes.
@@ -657,7 +685,12 @@ defines it together with that issue.
   another team's session, a pane where the harness does not run, and every dialog the measurement
   listed. With the typing route it also refuses every screen it does not know.
 - A message sent while the seat is at a dialog changes nothing in the pane.
-- The seat sends with `say`, from inside its sandbox, and the line is in the log.
+- The seat sends with `say`, from inside its sandbox, and the line is in the log, by the way the
+  measurement chose. The seat writes its own note the same way.
+- No other file of the team's state is writable from the seat: not the generated settings, launch
+  scripts or prompts, and not another seat's note. A case tries each. If the chosen way moves the
+  log, `say`'s records or the notes into folders of their own, this issue makes that move for every
+  seat, with `migrate` and the rules on those paths following it.
 - `status` shows working, idle or waiting for the seat, with the age, from the file its hooks write.
 - The e2e covers delivery, each refusal and each state with the stand-in.
 - The whole gate passes.
@@ -672,10 +705,10 @@ After the measurement. sec reviews.
 - The before-tool hook refuses what the seat's `deny` and `ask` rules match, with the same matcher
   `check` reports with, and says who to ask for an `ask`.
 - `check` refuses a team or role rule it cannot give that seat, naming the rule.
-- `check` refuses that harness for the engineering manager, a role with `triage: true` and a role
-  with `may_merge: true`, naming the role and the reason.
 - The Claude Code seats of a team that uses the harness are denied edits to that harness's config
   and instruction folders.
+- The refusal that [#578](../../../issues/578) put in front of the harness's name is taken away,
+  in this issue and no earlier: from here a team file may name the harness.
 - The whole gate passes.
 
 ### [#581](../../../issues/581): the live check of a mixed team. Keep, with one addition
@@ -736,7 +769,8 @@ found in an official source, and the first harness's are the measurement's list:
   the model; what the pane shows at a usage limit; whether several processes can share one sign-in
   on one host, and the sign-in file's mode; whether a copy of the executable is needed on macOS;
   whether the sandbox works under the macOS wrapper; whether its permission profiles hold a read
-  deny; a skills folder for one session.
+  deny; whether one file, not a folder, can be made writable in its sandbox; a skills folder for
+  one session.
 - **OpenCode:** whether its `policies` layer can carry rules on tools, which would give it denies a
   project cannot undo; what session sharing uploads and its default; the variables that give one
   process its own config and switch project config off, which are in its source only; whether a
