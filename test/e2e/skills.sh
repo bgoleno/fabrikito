@@ -184,6 +184,20 @@ sk_has "$(sk_flat $SRC/docs/workflow.md)" 'and the whole test suite once, on the
 sk_has "$(sk_flat $SRC/plugin/skills/assign/SKILL.md)" "always when it touches a file on \`fabrikito:merge-train\`'s list of security-sensitive changes" \
   && ok "assign: a change to a file on merge-train's security-sensitive list gets the security reviewer at assignment" || bad "assign: the Reviewers line does not point at merge-train's list"
 
+# A renamed file is judged by its old path too (#556): `gh pr diff --name-only` gives only the new one, so a
+# rename could move a file out of a path rule (the security-sensitive list, the knowledge pages, the files of the
+# gate, what a standing instruction covers). No step lists a PR's files with it, and each step that applies a path
+# rule reads the old path. sk_part <text> <from> <to>: the text between two literal markers.
+sk_part() { local s=${1#*"$2"}; [ "$s" = "$1" ] && return; printf '%s' "${s%%"$3"*}"; }
+rn=""
+for f in "$mt" "$rp"; do sk_has "$f" 'gh pr diff <n> -R <repo> --name-only' && rn="$rn name-only"; done
+sk_has "$(sk_part "$mt" 'Its words cover this PR.' 'Nothing in this file lowers')" 'previous_filename' || rn="$rn mt-standing-instruction"
+sk_has "$(sk_part "$mt" '**Reviewing roles**' '**Who must clear it:**')" 'its old path' || rn="$rn mt-reviewing-roles"
+sk_has "$(sk_part "$mt" '**Security-sensitive changes**' 'permission or settings generation')" 'previous_filename' || rn="$rn mt-security-sensitive"
+sk_has "$(sk_part "$rp" 'To find a check removed or narrowed' 'A change there that only adds a case')" 'its old path' || rn="$rn rp-gate-files"
+sk_has "$(sk_part "$rp" 'for a PR that changes a file under `plugin/skills/knowledge/`' 'add a line of its own')" 'its old path' || rn="$rn rp-author"
+[ -z "$rn" ] && ok "merge-train and review-pr: no step lists a PR's files with gh pr diff --name-only, and each path rule reads a renamed file's old path too (#556)" \
+  || bad "merge-train and review-pr: a path rule that misses a renamed file's old path:$rn"
 # A second opinion works under the review's own stops, from an agent that can only read.
 sk_has "$rp" 'under the same two stops as this review (step 1)' && sk_has "$rp" "The second reviewer is the plugin's own agent, \`fabrikito:second-reader\`" \
   && sk_has "$rp" 'For a PR or an issue that a fork or another account wrote, use no other subagent' \
