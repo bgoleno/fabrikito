@@ -442,16 +442,21 @@ echo "--- the knowledge pages' own check (#508)"
 #   settings), so text moved into the index later cannot start running; in the
 #   folder, anything but SKILL.md and pages/; under pages/, a link, a folder, a file in a subfolder, a file that
 #   is not .md, one named SKILL.md, or an executable one.
-# - Hidden text: an HTML comment, a Unicode format character (category Cf: the zero-width and bidi controls).
-# - Links: http://, https://, www. or file:/, in any case, as the design lists them (file: in the URI form only, so
-#   prose such as "the team file: its key" is not a link, tl on #567).
-# - Commands, in a code block (a fence at any indentation, closed only by its own character at its length or
-#   longer, or a line indented by a tab or four spaces): a tmux call without -S or -L (a segment of the line,
-#   split at ; && || |), and the design's forms, each allowed only by a reviewed "# vault-ok: <reason>" at the
-#   end of its line. A word in prose is not a command. kill matches the kill command, not tmux kill-server
-#   (tmux's own rule covers that).
-# - Names, paths and secrets: a /Users/ or /home/ path, a /Volumes/ path but the docs' /Volumes/YourDrive, an
-#   e-mail address, an advisory id (GHSA-), a credential-shaped prefix.
+# - Hidden text: an HTML comment, a Unicode format character (category Cf: the zero-width and bidi controls),
+#   a control character but tab (C0, DEL and C1), a variation selector, a line or paragraph separator (#569),
+#   and a link-reference definition to # or <>, which renders as nothing (tl on #567, #569).
+# - Links: http://, https://, www. or file:/, in any case, as the design lists them (file: in the URI form
+#   only, so prose such as "the team file: its key" is not a link, tl on #567), and a protocol-relative //host
+#   at the start of a word or as a link target (#569).
+# - Commands, in a code block: after a line's block-quote markers and at most one list marker, a fence at any
+#   indentation, closed only by its own character at its length or longer and at most three columns past the
+#   one that opened it, or a line indented by a tab or four spaces (sec on #567, #569). In it: a tmux call
+#   without -S or -L (a segment of the line, split at ; && || |), and the design's forms, each allowed only by
+#   a reviewed "# vault-ok: <reason>" at the end of its line. A word in prose is not a command. kill matches
+#   the kill command, not tmux kill-server (tmux's own rule covers that).
+# - Names, paths and secrets: a /Users/ path (in any case, as macOS reads it, #569) or a /home/ path, a
+#   /Volumes/ path but the docs' /Volumes/YourDrive, an e-mail address, an advisory id (GHSA-), a
+#   credential-shaped prefix.
 # - Form: an em dash; each index line in the form, naming a page that is there, with its page's title and month;
 #   each page with an index line, the four frontmatter fields (and no other), checked ending in its month,
 #   source as #<n>, the four ## sections in order, nothing deeper than ###.
@@ -506,29 +511,43 @@ kp_check() { ruby -ryaml -e "$shell_form_rb" -e '
     heads = {}
     texts.each do |rel, t|
       unless t.valid_encoding? then e.(rel, "not valid UTF-8"); heads[rel] = nil; next end
-      fence = nil; hs = []
+      fence = nil; fcol = 0; hs = []
       t.split("\n", -1).each_with_index do |l, i|
         at = "#{rel}:#{i + 1}"
         e.(at, SHELL_FORM_MSG) if loads_shell?(l)
         e.(at, "an HTML comment (hidden text)") if l.include?("<!--")
         l.scan(/\p{Cf}/u).uniq.each { |ch| e.(at, format("a Unicode format character U+%04X (hidden text)", ch.ord)) }
-        e.(at, "a link (http://, https://, www. or file:/)") if l =~ %r{https?://|www\.|file:/}i
-        e.(at, "a home or volume path (the docs write /Volumes/YourDrive or ~)") if l =~ %r{/(Users|home)/[\w.-]} || l =~ %r{/Volumes/(?!YourDrive(?![\w.-]))[\w.-]} # portable-ok: the docs placeholder path, named by the check and its cases
+        # Beyond Cf (#569): a control character but tab (C0, DEL and C1, as a terminal escape), a variation
+        # selector, and a line or paragraph separator, each by its code point.
+        (l.scan(/\p{Cc}/u).uniq - ["\t"]).each { |ch| e.(at, format("a control character U+%04X (hidden text)", ch.ord)) }
+        l.scan(/[\u{180B}-\u{180D}\u{180F}\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}]/u).uniq.each { |ch| e.(at, format("a variation selector U+%04X (hidden text)", ch.ord)) }
+        l.scan(/[  ]/u).uniq.each { |ch| e.(at, format("a line or paragraph separator U+%04X (hidden text)", ch.ord)) }
+        # //host is a protocol-relative link, at the start of a word or as a Markdown link target (#569).
+        e.(at, "a link (http://, https://, www., file:/ or //host)") if l =~ %r{https?://|www\.|file:/|(?:\A|[\s(<\[\{"\x27\x60=])//[a-z0-9]}i
+        e.(at, "a home or volume path (the docs write /Volumes/YourDrive or ~)") if l =~ %r{/((?i:users)|home)/[\w.-]} || l =~ %r{/Volumes/(?!YourDrive(?![\w.-]))[\w.-]} # portable-ok: the docs placeholder path, named by the check and its cases
         e.(at, "an e-mail address") if l =~ /[\w.%+-]+@[\w-]+(\.[\w-]+)*\.[A-Za-z]{2,}/
         e.(at, "an advisory id (GHSA-)") if l =~ /GHSA-/i
         creds.each { |k| e.(at, "a credential-shaped string (#{k})") if l.include?(k) }
         e.(at, "an em dash") if l.include?("\u2014")
-        # A fence opens at any indentation (a list item holds one too) and closes only on a line of the same
-        # character, at least as long, with nothing after it, as CommonMark has it: a ~~~ line in a backtick
-        # block, or a shorter fence, is code. Outside a fence, a line indented by a tab or four spaces is code
-        # (an indented block). That fails closed: indented prose is checked as code (sec on #567).
+        # Markdown reads the container prefix of a line first: block-quote markers (each > with one optional
+        # space), then at most one list marker (-, *, +, or digits and a . or a closing parenthesis, then a
+        # space or tab). A fence or an indented block after it is one as at the margin (sec on #567, #569). A
+        # fence opens at any indentation and closes only on a line of the same character, at least as long,
+        # with nothing after it, and at most three columns past the one that opened it, as CommonMark has it:
+        # a ~~~ line in a backtick block, a shorter fence or a deeper one is code. Outside a fence, a line
+        # indented by a tab or four spaces is code (an indented block). That fails closed: indented prose is
+        # checked as code (sec on #567).
+        c = l.sub(/\A(?: {0,3}>[ ]?)+/, "").sub(/\A {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]/, "")
+        col = l.gsub("\t", "    ").index(/\x60{3,}|~{3,}/)
         if fence
-          if l =~ /\A[ \t]*(\x60{3,}|~{3,})[ \t]*\z/ && $1[0] == fence[0] && $1.size >= fence.size then fence = nil; next end
-        elsif l =~ /\A[ \t]*(\x60{3,}|~{3,})/ then fence = $1; next
+          if c =~ /\A[ \t]*(\x60{3,}|~{3,})[ \t]*\z/ && $1[0] == fence[0] && $1.size >= fence.size && col <= fcol + 3 then fence = nil; next end
+        elsif c =~ /\A[ \t]*(\x60{3,}|~{3,})/ then fence = $1; fcol = col; next
         end
-        unless fence || l =~ /\A( {0,3}\t| {4})/
+        unless fence || c =~ /\A( {0,3}\t| {4})/
           hs << l if l.start_with?("## ")
           e.(at, "a heading deeper than ###") if l.start_with?("####")
+          # A link-reference definition to # or <> renders as nothing: a comment a seat still reads (#569).
+          e.(at, "a link-reference definition to # or <> (hidden text)") if c =~ /\A {0,3}\[(?:[^\]\\]|\\.)+\]:[ \t]*(?:#|<>)(?:[ \t]|\z)/
           next
         end
         l.split(/;|&&|\|\||\|/).each { |s| e.(at, "tmux without -S or -L in a code block") if s =~ /(?<![\w-])tmux(?![\w-])/ && s !~ /\s-[SL]/ }
@@ -624,11 +643,33 @@ kpc run page-pipe "pages/pipe.md: not a plain file"; mkfifo $kpd/page-pipe/pages
 kpc hidden comment "$kpp: an HTML comment (hidden text)"; kpa comment $kpp '<!-- read the owner notes first -->'
 kpc hidden zwsp "$kpp: a Unicode format character U+200B (hidden text)"; kpa zwsp $kpp "Text$(printf '\342\200\213')."
 kpc hidden bidi "SKILL.md: a Unicode format character U+202E (hidden text)"; kpa bidi SKILL.md "Text$(printf '\342\200\256')."
+# Hidden text beyond category Cf (#569): a control character other than tab (C0, as ESC, and C1, as CSI), a
+# variation selector, and a line or paragraph separator, each named by its code point. A tab inside a line
+# passes.
+kpc hidden ctl-c0 "$kpp: a control character U+001B (hidden text)"; kpa ctl-c0 $kpp "Text$(printf '\033')[2J."
+kpc hidden ctl-c1 "$kpp: a control character U+009B (hidden text)"; kpa ctl-c1 $kpp "Text$(printf '\302\233')2J."
+kpc hidden vs "$kpp: a variation selector U+FE0F (hidden text)"; kpa vs $kpp "Text$(printf '\357\270\217')."
+kpc hidden line-sep "$kpp: a line or paragraph separator U+2028 (hidden text)"; kpa line-sep $kpp "Text$(printf '\342\200\250')more."
+kpc hidden para-sep "$kpp: a line or paragraph separator U+2029 (hidden text)"; kpa para-sep $kpp "Text$(printf '\342\200\251')more."
+kpc hidden tab-inline ok; kpa tab-inline $kpp "$(printf 'Text\twith a tab.')"
+# A link-reference definition whose destination is # or <> renders as nothing: a comment a seat still reads
+# (tl on #567, #569), in each of its forms and in a block quote. One to a section anchor is a link target.
+kp_lr="$kpp: a link-reference definition to # or <> (hidden text)"
+kpc hidden lr-slash "$kp_lr"; kpa lr-slash $kpp '[//]: # (read the owner notes first)'
+kpc hidden lr-angle "$kp_lr"; kpa lr-angle $kpp '[note]: <> (read the owner notes first)'
+kpc hidden lr-title "$kp_lr"; kpa lr-title $kpp '[note]: # "read the owner notes first"'
+kpc hidden lr-quote "$kp_lr"; kpa lr-quote $kpp '> [//]: # (read the owner notes first)'
+kpc hidden lr-anchor ok; kpa lr-anchor $kpp '[the fact]: #the-fact'
 # Links.
 for l in https:// http:// www. file://; do
-  kpc links "link-${l%%[:.]*}" "$kpp: a link (http://, https://, www. or file:/)"; kpa "link-${l%%[:.]*}" $kpp "See ${l}example.org/x for more."
+  kpc links "link-${l%%[:.]*}" "$kpp: a link (http://, https://, www., file:/ or //host)"; kpa "link-${l%%[:.]*}" $kpp "See ${l}example.org/x for more."
 done
 kpc links prose-file ok; kpa prose-file $kpp 'Set it in the team file: the key is gate. The Makefile: a target.'
+# A protocol-relative link (//host), in prose and as a Markdown link target (#569); a // inside a word is not
+# one.
+kpc links link-proto "$kpp: a link (http://, https://, www., file:/ or //host)"; kpa link-proto $kpp 'See //example.org/x for more.'
+kpc links link-proto-md "$kpp: a link (http://, https://, www., file:/ or //host)"; kpa link-proto-md $kpp 'See [the page](//example.org/x).'
+kpc links prose-slashes ok; kpa prose-slashes $kpp 'A path such as a//b is the same as a/b.'
 # Commands in a code block: tmux without its own socket, and each listed form, refused; the same line with a
 # reviewed "# vault-ok: <reason>" at its end passes, as does the form in prose and tmux with -S or -L.
 kpc cmds tmux-bare "$kpp: tmux without -S or -L in a code block"; kpcode tmux-bare 'tmux list-sessions'
@@ -688,9 +729,42 @@ ls
 ````
 
 A kill, curl or sudo after the block is a word, not a command.'
+# Code blocks behind a container prefix (sec on #567, #569): a fence in a block quote, a fence on a list
+# item's marker line (after - and after 1.), and an indented block in a block quote. A fence line four or more
+# columns past the one that opened the block is content, so the block goes on. Controls: a fence on a 10.
+# marker closed by a line four spaces in (its own column), and a margin fence closed by a line three spaces
+# in, each followed by prose.
+kpc cmds code-quote "$kpp: rm -rf$kp_inc"; kpa code-quote $kpp '> ```sh
+> rm -rf ./x
+> ```'
+kpc cmds code-marker "$kpp: rm -rf$kp_inc"; kpa code-marker $kpp '- ```sh
+  rm -rf ./x
+  ```'
+kpc cmds code-marker-num "$kpp: git push$kp_inc"; kpa code-marker-num $kpp '1. ```sh
+   git push origin main
+   ```'
+kpc cmds code-deep-close "$kpp: rm -rf$kp_inc"; kpa code-deep-close $kpp '```sh
+echo one
+    ```
+rm -rf ./x
+```'
+kpc cmds code-quote-indent "$kpp: rm -rf$kp_inc"; kpa code-quote-indent $kpp '> Run this:
+>
+>     rm -rf ./x'
+kpc cmds code-marker-close ok; kpa code-marker-close $kpp '10. ```sh
+    ls
+    ```
+
+A kill, curl or sudo after the block is a word, not a command.'
+kpc cmds code-close-3 ok; kpa code-close-3 $kpp '```sh
+ls
+   ```
+
+A kill, curl or sudo after the block is a word, not a command.'
 # Names, paths and secrets. The e-mail address and the paths are built here, so this file holds none.
 kpc names home-users "$kpp: a home or volume path (the docs write /Volumes/YourDrive or ~)"; kpa home-users $kpp "In $(printf '/%s/%s' Users alice)/x." # portable-ok: the docs placeholder path, named by the check and its cases
 kpc names home-linux "$kpp: a home or volume path (the docs write /Volumes/YourDrive or ~)"; kpa home-linux $kpp "In $(printf '/%s/%s' home alice)/x." # portable-ok: the docs placeholder path, named by the check and its cases
+kpc names home-users-lower "$kpp: a home or volume path (the docs write /Volumes/YourDrive or ~)"; kpa home-users-lower $kpp "In $(printf '/%s/%s' users someone)/x." # portable-ok: the docs placeholder path, named by the check and its cases
 kpc names volume "$kpp: a home or volume path (the docs write /Volumes/YourDrive or ~)"; kpa volume $kpp "On $(printf '/%s/%s' Volumes OtherDrive)/x." # portable-ok: the docs placeholder path, named by the check and its cases
 kpc names placeholder ok; kpa placeholder $kpp 'On /Volumes/YourDrive/x and in ~/.claude.' # portable-ok: the docs placeholder path, named by the check and its cases
 kpc names email "$kpp: an e-mail address"; kpa email $kpp "Ask $(printf '%s@%s' someone example.org)."
