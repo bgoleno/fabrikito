@@ -277,8 +277,8 @@ nothing outside its scratch clone. Use it to see what a real run would do.
        - it is live, never edited, and all of these hold, it is context:
          - it is itself a verdict or a QA check in the form "What counts" gives above (a comment
            that starts with a role id as a whole word and has one verdict line, or a QA check's
-           first line), or a comment that starts with `sec` as a whole word and has a clearance
-           line (below);
+           first line), or a comment that starts with the role id of a triage holder as a whole word
+           and has that holder's clearance line (below);
          - its author's login is the login of the account the seats use, as for a verdict above;
          - its text holds neither "sent to sec" nor "sent to the author" anywhere, in any case:
            the words of every marker, and of a hold line someone mistyped inside a verdict.
