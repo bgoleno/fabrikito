@@ -120,7 +120,11 @@ $VERBOSE = nil
 Encoding.default_external = Encoding::UTF_8
 $VERBOSE = verbose
 
-TOP_KEYS = %w[team owner repo project storage state sessions display prompts kickoff permissions roles other_teams limits].freeze
+TOP_KEYS = %w[team owner repo project storage state sessions display prompts kickoff permissions roles other_teams limits review].freeze
+# review: the roles that review a PR changing one folder, by key (#507). Only knowledge is built; another folder
+# would be another key here, with its folder in REVIEW_FOLDERS.
+REVIEW_KEYS = %w[knowledge].freeze
+REVIEW_FOLDERS = { 'knowledge' => 'plugin/skills/knowledge/' }.freeze
 DISPLAY_KEYS = %w[iterm primary window].freeze
 PROJECT_KEYS = %w[name url].freeze
 EFFORTS = %w[low medium high xhigh max].freeze
@@ -138,7 +142,7 @@ PROMPT_KEYS = %w[common project].freeze
 # The #117 budget for one seat's rendered prompt: every line is loaded on every task.
 PROMPT_MAX_LINES = 199
 ROLE_KEYS = %w[title summary workdir prompt prompt_text kickoff session model effort permission_mode permissions
-               gate_on_stop skills may_merge auto_memory tmpdir limits].freeze
+               gate_on_stop skills may_merge auto_memory tmpdir limits triage].freeze
 WORKDIR_KEYS = %w[type path name].freeze
 ID_RE = /\A[a-z][a-z0-9]*\z/.freeze
 PREFIX_RE = /\A[a-z0-9][a-z0-9-]*\z/.freeze
@@ -216,14 +220,16 @@ HOOK_DIRS = %w[gate].freeze
 # every seat denied; the owner still reads the log directly.
 LOG_READER = 'em'.freeze
 
-# The one role that writes security-triage records (#138), in <state>/triage/ (TRIAGE_DIR). A record
-# can hold an unfixed medium-or-higher finding, which hard rule 5 keeps to sec and the EM. So that
-# role may edit and read the folder without a prompt in every mode (it is outside its working
-# directory), LOG_READER may read it (sec sends it a record's path), and every other seat is denied
-# both: an accident guard, like the log's, so a seat searching the state folder does not pull a
-# record into its context or change one the EM acts on. A team whose security seat has another id
-# gets no record folder, and every seat is denied it, but LOG_READER keeps its Read allow. up makes
-# the folder; nothing deletes it.
+# The role that holds the security-triage records (#138), in <state>/triage/ (TRIAGE_DIR), unless the
+# team file says otherwise: roles.<id>.triage: true names another holder, such as a second security
+# seat, and false takes the folder from sec (#343; see #triage_holder?). A record can hold an unfixed
+# medium-or-higher finding, which hard rule 5 keeps to the security seats and the EM. So each holder
+# may edit and read the folder without a prompt in every mode (it is outside its working directory),
+# LOG_READER may read it (a holder sends it a record's path) but never holds it, and every other seat
+# is denied both: an accident guard, like the log's, so a seat searching the state folder does not
+# pull a record into its context or change one the EM acts on. A team with no holder gets no record
+# folder, and every seat is denied it, but LOG_READER keeps its Read allow. up makes the folder;
+# nothing deletes it.
 TRIAGE_WRITER = 'sec'.freeze
 TRIAGE_DIR = 'triage'.freeze
 
@@ -405,6 +411,44 @@ class TeamConfig
   # repo.docs_repos as written, or []. validate checks the shape first.
   def docs_repos
     (repo['docs_repos'] || []).map(&:to_s)
+  end
+
+  # review.knowledge (#507): the role ids that review a PR changing a file under plugin/skills/knowledge/, in file
+  # order, or [] when the key is left out. validate checks the shape first. They only add reviewers: the skills
+  # that decide who reviews (review-pr, assign, merge-train) read the set from the seat's prompt (see roster).
+  def knowledge_reviewers
+    r = @c['review']
+    r.is_a?(Hash) && r['knowledge'].is_a?(Array) ? r['knowledge'].map(&:to_s) : []
+  end
+
+  def validate_review
+    return unless @c.key?('review')
+
+    r = @c['review']
+    die 'review must be a mapping, such as review: { knowledge: [tl, sec] }' unless r.is_a?(Hash)
+    bad = r.keys - REVIEW_KEYS
+    die "unknown key(s) under 'review': #{bad.map { |k| log_field(k.to_s) }.join(', ')} (allowed: #{REVIEW_KEYS.join(', ')})" unless bad.empty?
+    return unless r.key?('knowledge')
+
+    list = r['knowledge']
+    die 'review.knowledge must be a list of role ids, such as [tl, sec]' unless list.is_a?(Array)
+    die 'review.knowledge must name at least one role (leave the key out for none)' if list.empty?
+    seen = {}
+    list.each do |e|
+      unless e.is_a?(String) && roles.key?(e)
+        die "review.knowledge: '#{log_field(e.to_s)}' is not a role id of this team (roles: #{roles.keys.join(' ')})"
+      end
+      die "review.knowledge: '#{e}' is listed twice" if seen[e]
+      seen[e] = true
+    end
+  end
+
+  # For check: who reviews a PR that changes the knowledge pages, besides its other reviewers.
+  def review_summary
+    set = knowledge_reviewers
+    return 'none set for the knowledge pages (review.knowledge)' if set.empty?
+
+    "a PR that changes a file under #{REVIEW_FOLDERS['knowledge']} is reviewed by #{set.join(', ')} too (review.knowledge)"
   end
 
   def validate_docs_repos
@@ -603,8 +647,14 @@ class TeamConfig
   end
 
   def roster
+    # The knowledge page reviewers (#507) are marked in their own rows, so every seat's prompt names them (a
+    # listed seat knows it reviews those PRs, and the EM knows to name it) without a line more: em's prompt
+    # is at the #117 budget of 180 lines. Without the key the roster is as before, byte for byte.
+    set = knowledge_reviewers
     rows = roles.map do |id, r|
-      "| #{id} | #{r['title']}#{r['summary'] ? ": #{r['summary']}" : ''} | #{session(id)} |"
+      mark = set.include?(id) ? " (also reviews any PR that changes a file under `#{REVIEW_FOLDERS['knowledge']}`, " \
+                                'alongside its other reviewers: `review.knowledge`)' : ''
+      "| #{id} | #{r['title']}#{r['summary'] ? ": #{r['summary']}" : ''}#{mark} | #{session(id)} |"
     end
     (["| role id | seat | session |", '|---|---|---|'] + rows).join("\n")
   end
@@ -955,11 +1005,23 @@ class TeamConfig
     [spelled(d), real_path(d)].uniq.map { |p| "#{glob_escape(p)}/**" }
   end
 
+  # Whether role id holds the triage record folder (#343): roles.<id>.triage when it is set (validate
+  # makes it a boolean, and refuses true on LOG_READER), otherwise only the role with id TRIAGE_WRITER.
+  def triage_holder?(id)
+    r = role(id)
+    r.key?('triage') ? r['triage'] == true : id == TRIAGE_WRITER
+  end
+
+  # The roles that hold the triage record folder, in file order.
+  def triage_holders
+    roles.keys.select { |id| triage_holder?(id) }
+  end
+
   # The triage folder's rules for seat id, as { 'allow' => [...], 'deny' => [...] } (see TRIAGE_WRITER).
   def triage_rules(id)
     edit = triage_paths.map { |p| "Edit(/#{p})" }
     read = triage_paths.map { |p| "Read(/#{p})" }
-    return { 'allow' => edit + read, 'deny' => [] } if id == TRIAGE_WRITER
+    return { 'allow' => edit + read, 'deny' => [] } if triage_holder?(id)
     return { 'allow' => read, 'deny' => edit } if id == LOG_READER
 
     { 'allow' => [], 'deny' => edit + read }
@@ -1746,8 +1808,12 @@ class TeamConfig
   # message to messages.log as say does, so native seat-to-seat traffic lands in the same log. The
   # roster's session names map a recipient to its role. Exec form: no shell quoting. It never blocks
   # or alters the message (lib/log_message.sh), and 5s is a backstop: it normally takes milliseconds.
+  # --triage= names the roles that hold the triage folder (#492), whose messages the log keeps no body
+  # of: the same set check prints (#343). It is always the third argument, where the script looks for it,
+  # after the --tmux-socket= that own mode puts first and the script takes off before it counts (#320).
   def log_message_hook(id)
-    args = [File.join(state_dir, 'messages.log'), id, *roles.keys.map { |r| "#{session(r)}=#{r}" }]
+    args = [File.join(state_dir, 'messages.log'), id, "--triage=#{triage_holders.join(',')}",
+            *roles.keys.map { |r| "#{session(r)}=#{r}" }]
     # With sessions.tmux_server: own (#320) the hook is told the team's socket, rather than relying on TMUX in
     # the seat's environment.
     args.unshift("--tmux-socket=#{own_socket}") if tmux_server == 'own'
@@ -1819,6 +1885,11 @@ class TeamConfig
     end
     out << "other teams: #{teams.empty? ? 'none' : teams.join(', ')}"
     other_teams_found[1].each { |p, why| out << "skipped   : #{p} (#{why})" }
+    # Who holds the triage record folder (#343); each seat's added line below says what it may do there.
+    held = triage_holders
+    out << if held.empty? then 'triage    : no role holds the record folder (roles.<id>.triage), so none is made'
+           else "triage    : #{File.join(state_dir, TRIAGE_DIR)}/ held by #{held.join(', ')}#{roles.key?(LOG_READER) ? "; #{LOG_READER} may read it" : ''}"
+           end
     out << "permissions per seat (they add to the rules in ~/.claude/settings.json and the repo's .claude/ settings, which still apply):"
     roles.each_key do |id|
       merged = merged_permissions(id)
@@ -1853,7 +1924,7 @@ class TeamConfig
              else ", Edit deny on the repository's auto-memory folder#{own.empty? ? '' : " and on that of #{log_field(own.first)}"} (#{mem.size} spellings)"
              end
       log = (merged['deny'] & logs).empty? ? '' : ', Read deny on the message log'
-      triage = if id == TRIAGE_WRITER then ', Edit and Read allow on the triage record folder'
+      triage = if triage_holder?(id) then ', Edit and Read allow on the triage record folder'
                elsif id == LOG_READER then ', Read allow and Edit deny on the triage record folder'
                else ', Edit and Read deny on the triage record folder'
                end
@@ -2349,12 +2420,20 @@ class TeamConfig
     end.compact
   end
 
-  # A role other than TRIAGE_WRITER that lists the security-triage skill would write its records
-  # where its settings deny it (#138), so check says so before the seat meets the deny.
+  # A role that lists the security-triage skill but does not hold the triage folder would write its
+  # records where its settings deny it (#138), so check says so before the seat meets the deny, and
+  # names the key that makes it a holder (#343). The EM is never told to set it: validate refuses
+  # triage: true on the log reader, so its advice is to take the skill off instead.
   def triage_warnings
-    roles.keys.reject { |id| id == TRIAGE_WRITER }.select { |id| skills(id).any? { |n, _| n == 'fabrikito:security-triage' } }.map do |id|
-      "warning: #{id} lists fabrikito:security-triage, but only a role with id #{TRIAGE_WRITER} may write triage " \
-        "records (#{File.join(state_dir, TRIAGE_DIR)}/): every other seat may not write there."
+    roles.keys.reject { |id| triage_holder?(id) }.select { |id| skills(id).any? { |n, _| n == 'fabrikito:security-triage' } }.map do |id|
+      fix = if id == LOG_READER
+              'The EM keeps read-only access to the records and may not hold the folder ' \
+                "(roles.#{id}.triage: true is refused): take the skill off #{id}, and name a security seat."
+            else
+              "If it is a security seat, set roles.#{id}.triage: true."
+            end
+      "warning: #{id} lists fabrikito:security-triage, but does not hold the triage record folder " \
+        "(#{File.join(state_dir, TRIAGE_DIR)}/), so it may not write records there. #{fix}"
     end
   end
 
@@ -2515,6 +2594,15 @@ class TeamConfig
       # A YAML boolean: the system ruby's YAML 1.1 also reads an unquoted yes or on as true.
       die "roles.#{id}.may_merge must be true or false" if r.key?('may_merge') && ![true, false].include?(r['may_merge'])
       die "roles.#{id}.auto_memory must be true or false" if r.key?('auto_memory') && ![true, false].include?(r['auto_memory'])
+      die "roles.#{id}.triage must be true or false" if r.key?('triage') && ![true, false].include?(r['triage'])
+      # LOG_READER reads the triage records and keeps read-only access (#343, tl and sec). Edit on them
+      # would let the seat that relays to the owner, and receives every message, change a record the
+      # security seats wrote with no second check. And a role that holds the records is one the message
+      # log keeps bodies from (as for sec, #227), so the EM as one would leave the owner's record without
+      # the body of nearly every message.
+      if id == LOG_READER && r['triage'] == true
+        die "roles.#{id}.triage: the EM (the log reader, #{LOG_READER}) keeps read-only access to the triage records; name a security seat instead"
+      end
       if r.key?('tmpdir')
         validate_tmpdir(id)
         validate_utf8_real_path("roles.#{id}.tmpdir", tmpdir(id))
@@ -2532,6 +2620,7 @@ class TeamConfig
     validate_state_work
     validate_tmpdir_overlap
     validate_limits
+    validate_review
     prompts_common
     prompts_project
     roles.each_key { |id| render(id) } # unknown @@placeholders and a project label fail here, not at launch
@@ -2610,9 +2699,12 @@ when 'get'
   when 'state.generated_dirs' then puts GENERATED_DIRS
   when 'state.hook_dirs' then puts HOOK_DIRS
   when 'state.notes_dir' then puts File.join(cfg.state_dir, NOTES_DIR)
-  when 'state.triage_dir' then puts(cfg.roles.key?(TRIAGE_WRITER) ? File.join(cfg.state_dir, TRIAGE_DIR) : '')
+  when 'state.triage_dir' then puts(cfg.triage_holders.empty? ? '' : File.join(cfg.state_dir, TRIAGE_DIR))
+  # The roles that hold the triage folder, space-separated (#492): say keeps no body of their messages.
+  when 'triage.roles' then puts cfg.triage_holders.join(' ')
   when 'hooks.note' then puts cfg.hooks_note.to_s
   when 'prompts.summary' then puts cfg.prompts_summary
+  when 'review.summary' then puts cfg.review_summary
   when 'prompts.warning' then puts cfg.prompts_warning
   when 'repo.bootstrap' then puts(cfg.bootstrap || '')
   when 'repo.copy' then puts cfg.copy_paths

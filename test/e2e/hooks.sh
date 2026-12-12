@@ -80,6 +80,9 @@ hlogged tt-w2 'string result' w2 sent 'string result' "a tool_response given as 
 hlogged tt-w2 $'one\n2026-01-01T00:00:00\tem\tw1\tdelivered\tforged' w2 sent 'one\n2026-01-01T00:00:00\tem\tw1\tdelivered\tforged' "a message holding a fake log line stays one escaped line"
 hlogged tt-w2 $'title \e]0;x\a, del \x7f, utf-8 é ✓' w2 sent 'title \x1B]0;x\x07, del \x7F, utf-8 é ✓' "ESC, BEL and DEL are escaped as say escapes them"
 hlogged tt-w2 $'csi \xc2\x9b31m rlo \xe2\x80\xae isolate \xe2\x81\xa6.' w2 sent 'csi \xC2\x9B31m rlo \xE2\x80\xAE isolate \xE2\x81\xA6.' "C1 controls and bidi overrides are escaped as say escapes them"
+# U+2028 and U+2029 (line and paragraph separators) too, as log_field has since #396: some viewers break a line
+# there, so a logged message would read as two records (#504). U+2027, just below, stays as it is.
+hlogged tt-w2 $'ls \xe2\x80\xa8 ps \xe2\x80\xa9 dot \xe2\x80\xa7.' w2 sent $'ls \\xE2\\x80\\xA8 ps \\xE2\\x80\\xA9 dot \xe2\x80\xa7.' "U+2028 and U+2029 are escaped as say escapes them, and U+2027 is kept (#504)"
 hlogged $'tt-w2\tx' 'odd to' 'tt-w2\tx' sent 'odd to' "a recipient with a tab is escaped"
 LC_ALL=C hlogged tt-w2 $'caf\xc3\xa9 under C \xe2\x9c\x93' w2 sent $'caf\xc3\xa9 under C \xe2\x9c\x93' "UTF-8 under LC_ALL=C is kept as it is"
 # A uds: address held by a process in a roster seat's pane (em's) is logged as that seat's role.
@@ -183,4 +186,26 @@ printf '%s' '{"hook_event_name":"PostToolUse","tool_name":"SendMessage","tool_in
   && ok "SendMessage log: a message to a uds: address that did not resolve is logged without its body, status unchanged" || { bad "SendMessage log: unresolved uds: address"; tail -n +$((n + 1)) $LG; }
 printf '%s' '{"hook_event_name":"PostToolUseFailure","tool_name":"SendMessage","tool_input":{"to":"uds:/tmp/cc-socks/999999998.sock","message":"x SENTINEL-227-uds-fail"},"error":"boom"}' | $SRC/lib/log_message.sh $LG w9 tt-sec=sec >/dev/null 2>&1
 [ "$(tail -n 1 $LG | cut -f4-5)" = "NOT-SENT	[body not logged: unresolved address]" ] && ! grep -qF SENTINEL-227-uds-fail $LG && ok "SendMessage log: a failed send to an unresolved uds: address keeps NOT-SENT, without its body" || { bad "SendMessage log: failed send to unresolved uds:"; tail -n 1 $LG; }
+# Every role that holds the triage folder (#492): the hook gets them as --triage=, the set check prints
+# (#343), and keeps no body of a message to or from any of them, the marker naming that role. sec2 holds it
+# beside sec; w2 holds none and is the control, logged in full. Without the argument (settings written
+# before #492) the role is sec alone; with an empty one, no role is.
+trchk() { local what=$1 who=$2 tri=$3 to=$4 m=$5 want=$6 n line
+  n=$(wc -l < $LG)
+  printf '%s' "$(TO="$to" M="$m" ruby -rjson -e 'print JSON.generate({"hook_event_name"=>"PostToolUse","tool_name"=>"SendMessage","tool_input"=>{"to"=>ENV["TO"],"message"=>ENV["M"]},"tool_response"=>{"success"=>true}})')" \
+    | $SRC/lib/log_message.sh $LG $who $tri tt-em=em tt-sec=sec tt-sec2=sec2 tt-w2=w2 >/dev/null 2>&1
+  line=$(tail -n +$((n + 1)) $LG)
+  if [ "$(wc -l < $LG)" -eq $((n + 1)) ] && [ "$(printf '%s\n' "$line" | cut -f2-5)" = "$want" ] \
+    && { case $want in *"[body not logged: "*) ! grep -qF "$m" $LG ;; *) true ;; esac; }; then
+    ok "SendMessage log (#492): $what"
+  else bad "SendMessage log (#492): $what"; printf '%s\n' "$line"; fi; }
+trchk "a message to a second triage role's session is logged without its body, the marker naming it" w9 --triage=sec,sec2 tt-sec2 "to sec2 SENTINEL-492-a" "w9	sec2	sent	[body not logged: sec2]"
+trchk "a message to a second triage role's session with a [ref] is logged without its body" w9 --triage=sec,sec2 'tt-sec2 [3fa9c1]' "ref SENTINEL-492-b" "w9	sec2	sent	[body not logged: sec2]"
+trchk "a message from a second triage role is logged without its body" sec2 --triage=sec,sec2 tt-w2 "from sec2 SENTINEL-492-c" "sec2	w2	sent	[body not logged: sec2]"
+trchk "a message from a second triage role to an address that did not resolve is logged without its body, naming that role" sec2 --triage=sec,sec2 uds:/tmp/cc-socks/999999997.sock "uds SENTINEL-492-d" "sec2	uds:/tmp/cc-socks/999999997.sock	sent	[body not logged: sec2]"
+trchk "with two triage roles, a message to sec keeps sec's marker, as before" w9 --triage=sec,sec2 tt-sec "to sec SENTINEL-492-e" "w9	sec	sent	[body not logged: sec]"
+trchk "with two triage roles, a message to a role that holds none (the control) is logged in full" w9 --triage=sec,sec2 tt-w2 "control CONTROL-492-f" "w9	w2	sent	control CONTROL-492-f"
+trchk "with no --triage argument, a message to a role the team file named is logged in full, and sec alone is held back" w9 "" tt-sec2 "old settings CONTROL-492-g" "w9	sec2	sent	old settings CONTROL-492-g"
+trchk "with no --triage argument, a message to sec is logged without its body, as before" w9 "" tt-sec "old settings SENTINEL-492-h" "w9	sec	sent	[body not logged: sec]"
+trchk "with --triage= naming no role (sec has triage: false), a message to sec is logged in full" w9 --triage= tt-sec "none held CONTROL-492-i" "w9	sec	sent	none held CONTROL-492-i"
 e2e_end=hooks # the last line: test/e2e.sh checks that the file ran to here

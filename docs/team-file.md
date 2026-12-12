@@ -83,9 +83,35 @@ the reference for each key, and the file to copy.
   prompt, and warns when a seat's prompt goes over 199 lines. Without it, prompts are unchanged.
 - `roles`: ordered; each has `title`, `workdir` (`project` folder or `worktree`), a prompt, and
   optional `model`, `effort`, `session`, `kickoff`, `summary`, `skills`, `tmpdir`
-  (see [Temp files](#temp-files)).
+  (see [Temp files](#temp-files)) and `triage`.
+- `triage` (per role): `true` or `false`, whether the role holds the security-triage record folder,
+  `<state>/triage/`: it may read and write the records there, and `up` makes the folder when any role
+  holds it. Without the key only the role with id `sec` holds it. Set `triage: true` on a second
+  security seat; `triage: false` takes the folder from `sec`. The role with id `em` reads the records
+  and may not hold them, so `triage: true` on it is refused. Every other seat is denied the folder.
+  `check` names the holders and each seat's access. See [Second security seat](safety.md#second-security-seat).
   A role added while the team runs is started by the next `up`, but the seats already running do not
   know it until they are restarted: see [What `up` does](how-it-works.md#what-up-does), step 4.
+- `review` (optional): `review.knowledge` lists the role ids that review a pull request that changes a
+  file under `plugin/skills/knowledge/`, for example `review: { knowledge: [tl, dw, sec] }`. fabrikito
+  ships no fixed set. The list must name at least one role, each a role id of this team, none twice.
+  Every seat's prompt names the set, in those roles' rows of the roster (which a prompt holds through
+  `@@ROSTER@@`), and `check` shows it on its `reviews` line. It only adds reviewers:
+  - `fabrikito:review-pr` lets a named seat that is not otherwise a reviewer review such a pull
+    request, and no other; a tech lead or security engineer in the set reviews every pull request, as
+    before;
+  - `fabrikito:assign` adds the set to `Reviewers:` for work that changes those pages, except the
+    role it gives the work to;
+  - `fabrikito:merge-train` requires each of them for such a pull request, keeping every reviewer it
+    already requires (a tech lead always, `sec` for a security-sensitive file).
+  - A member of the set who wrote the pull request is not required (the owner's rule). The other
+    reviewers' verdicts say so on a line `Author: <role id> (review.knowledge)`, and
+    `fabrikito:merge-train` drops it only when the latest assignment record on each issue the
+    pull request closes gives it the work and every such verdict at the head carries that line. A
+    role the work was reassigned from stays a reviewer, and if those records name different roles,
+    nobody is dropped.
+
+  Without the key nothing changes; with it, no prompt grows a line.
 - `skills` (per role): skills to name in that seat's prompt, each a name (`plugin:name` for a plugin's
   skill) with an optional note on when to use it. They are listed after the role's prompt with a note
   that a skill may not be installed; naming one installs nothing. The example team lists commonly

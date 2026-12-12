@@ -4,7 +4,7 @@
 # generated settings (#39). It appends one line per native message to the team's messages.log in
 # say's format (docs/messaging.md, "The message log"): time, sender role, recipient, outcome, message.
 #
-#   log_message.sh [--tmux-socket=<path>] <log file> <sender role> [<session>=<role> ...]
+#   log_message.sh [--tmux-socket=<path>] <log file> <sender role> [--triage=<role>,...] [<session>=<role> ...]
 #
 # The hook input (JSON) arrives on stdin: tool_input.to and tool_input.message, and tool_response
 # (PostToolUse) or error (PostToolUseFailure). The outcome is "sent" when SendMessage put the message
@@ -17,8 +17,10 @@
 # at all is still recorded, as a line with recipient "?", outcome UNREADABLE and a placeholder message:
 # the hook runs only on SendMessage, so a message was sent, and the log should say so.
 #
-# A message to or from the role id sec is written without its body: the marker "[body not logged: sec]"
-# stands in for the text, the other fields are as always (#227). So is a message to a uds: address
+# A message to or from a role that holds the triage record folder is written without its body: the
+# marker "[body not logged: <role>]" stands in for the text, the other fields are as always (#227).
+# --triage= names those roles (#492), from the same source check prints (roles.<id>.triage, #343); it
+# can name none. Without the argument (settings written before #492) the role is sec, as before. So is a message to a uds: address
 # that did not resolve to a roster seat, with the marker "[body not logged: unresolved address]".
 #
 # The message is the sender's to choose, so every field is escaped exactly as say's log_field does:
@@ -51,13 +53,15 @@ ruby --disable-gems -rjson -e '
   $tmux_sock, log, from, *pairs = ARGV
   # Every link resolved, as the launcher names it (real_path in fabrikito): the same path for one socket.
   $tmux_sock = (File.realpath($tmux_sock) rescue (File.join(File.realpath(File.dirname($tmux_sock)), File.basename($tmux_sock)) rescue $tmux_sock)) unless $tmux_sock.empty?
+  triage = ["sec"]
+  triage = pairs.shift.sub("--triage=", "").split(",") if pairs.first.to_s.start_with?("--triage=")
   roles = {}
   pairs.each { |p| s, r = p.split("=", 2); roles[s] = r if s && r }
   stamp = Time.now.strftime("%Y-%m-%dT%H:%M:%S")
 
   def field(s)
     s = s.to_s.dup.force_encoding("UTF-8")
-    re = s.valid_encoding? ? /[\\\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/ : (s = s.b; /[\\\x00-\x1f\x7f-\xff]/n)
+    re = s.valid_encoding? ? /[\\\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/ : (s = s.b; /[\\\x00-\x1f\x7f-\xff]/n)
     esc = { "\\" => "\\\\", "\n" => "\\n", "\r" => "\\r", "\t" => "\\t" }
     s.gsub(re) { |c| esc[c] || c.bytes.map { |b| format("\\x%02X", b) }.join }
   end
@@ -172,18 +176,21 @@ ruby --disable-gems -rjson -e '
   msg = watch ? "<no message: notify when idle>" : field(text(inp["message"]))
   name = to.sub(/ \[[^\]]*\]\z/, "")
   rcpt = roles[name] || uds_role(to, roles) || to
-  # A message to or from the security seat is logged without its body (#227): it can hold an unfixed
+  # A message to or from a security seat is logged without its body (#227): it can hold an unfixed
   # finding, which hard rule 5 keeps to sec and the EM, and the log is readable by more than they are
   # (the observer role, a copy kept elsewhere). The line keeps time, sender, recipient and outcome, so
   # the delivery checks read it as before. The test is on the resolved recipient and the sender, both
   # role ids, so a session name, a "[ref]" or a uds: address that resolves to sec is caught too. The
-  # id is TRIAGE_WRITER in lib/team_config.rb. A message to "all" (say) is not one to sec: see docs/messaging.md, "The message log".
-  msg = "[body not logged: sec]" if (rcpt == "sec" || from == "sec") && !watch
+  # security seats are the roles that hold the triage record folder (--triage=, #492), sec by default.
+  # The marker names the recipient when it is one, else the sender. A message to "all" (say) is not one
+  # to sec: see docs/messaging.md, "The message log".
+  held = [rcpt, from].find { |r| triage.include?(r) }
+  msg = "[body not logged: #{field(held)}]" if held && !watch
   # Fail closed (sec on #227): a uds: address that did not resolve to a roster seat (the 2s lookup ran
   # out on a loaded host, or the sender is outside a roster pane) may still be one for sec, and replying to a
   # message by its from address is the usual way to answer sec. Its body is not written either. A named
   # recipient that is not on the roster is still logged in full, as before.
-  msg = "[body not logged: unresolved address]" if rcpt == to && to.start_with?("uds:") && !watch && msg != "[body not logged: sec]"
+  msg = "[body not logged: unresolved address]" if rcpt == to && to.start_with?("uds:") && !watch && !held
   append(log, [stamp, field(from), field(rcpt), outcome, msg])
 ' -- "$sock" "$log" "$from" "$@" </dev/stdin >/dev/null 2>&1
 exit 0

@@ -114,6 +114,13 @@ before=$(runs); PATH=$T/nostat:$PATH gate s8
 [ $rc = 2 ] && echo "$err" | grep -qF "$T/gstate/gate/w9.log is a symlink, a hard link" && [ "$(runs)" = "$before" ] \
   && ok "a link count the hook cannot read at gate/w9.log: it runs no gate and sends the seat back naming it" || { bad "an unreadable link count at gate/w9.log (rc=$rc, gate runs $before -> $(runs))"; echo "$err"; }
 rm -f "$T/gstate/gate/w9.log"
+# A GNU stat first on PATH on macOS (#550) reads the link count as the system's stat does: the hook runs the
+# gate, as with the system's stat, and does not take the log for a hard link.
+gnu_stat $T/gnustat; cp $T/gsent/w9.log $T/gstate/gate/w9.log
+before=$(runs); PATH=$T/gnustat:$PATH gate s9
+[ $rc = 2 ] && [ "$(runs)" = $((before + 1)) ] && echo "$err" | grep -qF "gate failed (exit 1): $T/gate.sh" && ! echo "$err" | grep -qF "is a symlink, a hard link" \
+  && ok "the hook with a GNU stat first on PATH reads gate/w9.log's link count and runs the gate" || { bad "the hook with a GNU stat first on PATH (rc=$rc, gate runs $before -> $(runs))"; echo "$err"; }
+rm -f "$T/gstate/gate/w9.log"
 # The hook needs the platform layer beside it for its hard-link guard (#377). Without it, it runs no
 # gate and sends the seat back saying so, rather than run with the guard off.
 mkdir -p $T/nolayer && cp $SRC/lib/stop_gate.sh $T/nolayer/ && touch $T/g/new.txt

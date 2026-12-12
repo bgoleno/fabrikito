@@ -231,6 +231,16 @@ permissions:
 # The role ids watch and fabrikito, and a session named <prefix>-watch, are reserved for the
 # memory watcher.
 
+# review (optional): who reviews a pull request that changes a file under plugin/skills/knowledge/ (the
+# knowledge pages). review.knowledge lists role ids of this team: at least one, none twice. Every seat's
+# prompt names them and check shows them. They only add reviewers: fabrikito:review-pr lets a named seat
+# that is not otherwise a reviewer review such a PR (and no other; tl and sec still review every PR),
+# fabrikito:assign adds them to Reviewers:, and fabrikito:merge-train requires them for such a PR while a
+# tech lead stays required, and sec for a security-sensitive file. One of them who wrote the PR is not
+# required: the other reviewers' verdicts name it on a line Author: <role id> (review.knowledge).
+# fabrikito ships no fixed set. One choice, for a team that adds a writer seat with id dw:
+# review: { knowledge: [tl, dw, sec] }
+
 # Seats start in this order. Each needs: title, workdir, and one of `prompt` (a file) or
 # `prompt_text` (inline). `summary` is the line shown in the roster every seat sees.
 # To remove or rename a role, or change sessions.prefix or a role's `session`, run `down` before the
@@ -239,7 +249,14 @@ permissions:
 # Each seat costs tokens while it works, so start only the seats a task needs: docs/right-sizing.md.
 # Optional per role: `gate_on_stop:` (see repo.gate), `model:`, `effort:` and `permission_mode:` (override sessions.claude),
 # `permissions:` (added to the team's), `session:` (tmux name), `kickoff:` (first message),
-# `skills:` (skills to name in the seat's prompt, below), `may_merge:` (below), `limits:` (memory, above).
+# `skills:` (skills to name in the seat's prompt, below), `may_merge:` (below), `triage:` (below),
+# `limits:` (memory, above).
+# triage: true names a role that holds the security-triage record folder (<state>/triage/): it may read
+# and write the records there, as the role with id sec does by default. Add it to a second security seat
+# (same prompt and skills as sec, another id). triage: false takes the folder from sec. em reads the
+# records and may not hold them (true on em is refused); every other seat is denied them. true or false
+# only. It is a YAML boolean, so an unquoted yes or on reads as true, and no or off as false; a quoted
+# "yes" is refused. See docs/safety.md, "Second security seat".
 # may_merge: true marks a role that is meant to merge PRs (on the owner's say-so). It is a YAML
 # boolean, so an unquoted yes or on also reads as true. `check` warns about every other role whose
 # rules have neither a deny nor an ask on each merge pattern above, so a team that drops the
