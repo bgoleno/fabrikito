@@ -196,7 +196,8 @@ The skills under `plugin/skills/` are procedures for a role, such as assigning a
 (`fabrikito:assign`), starting a task (`fabrikito:start-task`) or reviewing a pull request
 (`fabrikito:review-pr`). A skill is loaded only when it is used, instead of sitting in every prompt.
 The rules a skill applies, such as the brief's fields or the review bar, stay in the role prompt,
-and the skill points to them. See [The fabrikito plugin](plugin.md).
+and the skill points to them. See [The fabrikito plugin](plugin.md). One skill, `fabrikito:knowledge`,
+holds checked facts about the tools a team uses instead of a procedure: see [Knowledge pages](knowledge.md).
 
 ## What the rules are, and are not
 
