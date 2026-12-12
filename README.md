@@ -132,6 +132,7 @@ The reference lives in [`docs/`](docs/README.md). Start with [How it works](docs
 | [The gate](docs/gate.md) | How a seat is held to the repository's checks, and one heavy run at a time. |
 | [Safety](docs/safety.md) | What the permission rules cover, and what they cannot do. |
 | [The fabrikito plugin](docs/plugin.md) | How fabrikito's skills reach every seat. |
+| [Knowledge pages](docs/knowledge.md) | What a knowledge page is, where a fact belongs, and how a page is read, proposed and reviewed. |
 | [Pinned releases](docs/pinned-release.md) | Run a team from a checkout fixed at a release. |
 | [Updating Claude Code](docs/updating-claude-code.md) | Update Claude Code on a running team. |
 | [Project facts](docs/facts.md) | Describe the project elsewhere: checked statements on what it does, the safety model and its limits. |

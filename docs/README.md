@@ -9,6 +9,7 @@ Reference documentation for fabrikito. The [README](../README.md) introduces the
 | [The team file](team-file.md) | Set up a team: what each part of the team file does, what is checked when it loads, and how a new worktree is prepared (`repo.copy`, `repo.bootstrap`). Every key is documented in [`teams/example.yaml`](../teams/example.yaml). |
 | [Right-sizing a team](right-sizing.md) | Decide how many seats to run, set effort and model per seat, and see what a team costs. |
 | [The fabrikito plugin](plugin.md) | See how fabrikito's skills reach every seat, which skills run only when typed, and how the plugin is loaded and protected. |
+| [Knowledge pages](knowledge.md) | See what a knowledge page is and where a fact belongs (a page, a prompt, a skill or your project's notes), how a seat reads one, how a page is proposed and reviewed, and the format and template to write one. |
 | [How work is tracked](workflow.md) | See the issues-first rule, how a seat's progress note is kept and shown back at every start, and how a security point found in a review holds a merge until `sec` clears it. |
 | [The gate](gate.md) | See how a seat with `gate_on_stop` is held to the repository's gate when it stops with uncommitted work, and what the gate does not catch. |
 | [Pinned releases](pinned-release.md) | Run a team from a checkout of its own, fixed at a release, so changes here do not reach its running seats: the one-time move of its state, a rolling upgrade, and removing an old release. |

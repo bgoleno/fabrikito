@@ -18,7 +18,8 @@ Every seat loads every skill. A skill reaches its role through its description a
 when typed: see [Skills started by typing them](#skills-started-by-typing-them). A skill is the
 procedure. The rules it applies (a brief's fields, the review bar) stay in the role prompt, which the
 skill points to rather than copies, and a skill stops if the prompt lacks them. `test/e2e/launch.sh`
-checks every skill's frontmatter, so adding one needs no new test code.
+checks every skill's frontmatter, so adding one needs no new test code. `/fabrikito:knowledge` is not a
+procedure but an index of checked facts about the tools a team uses: see [Knowledge pages](knowledge.md).
 
 ### The second-reader agent
 
