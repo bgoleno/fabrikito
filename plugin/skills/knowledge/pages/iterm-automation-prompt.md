@@ -1,7 +1,7 @@
 ---
 title: "Scripting iTerm needs a macOS Automation grant, and osascript waits while its prompt is open"
 applies: iTerm, osascript, macOS
-checked: "not run: from fabrikito's own time limit on osascript and its message (iTerm 3.7.9 on macOS 27 in use), 2026-12"
+checked: "not run, by the exception recorded on #510 (no seat runs this line): written from fabrikito's own time limit on osascript and its message (iTerm 3.7.9 on macOS 27 in use), 2026-12"
 source: "#510"
 ---
 
@@ -17,9 +17,8 @@ error instead.
 
 A seat does not run this: the person at the Mac's screen does, since the prompt it can open is on that
 screen, and answering it changes the Mac's privacy settings. A `tell` to an application that is not
-running starts it first, so the call counts windows only when iTerm is already running. macOS has no
-`timeout` command: a time limit that `perl` sets before it runs `osascript` stops the call when no
-answer comes.
+running starts it first, so the call counts windows only when iTerm is already running. A time limit
+that `perl` sets before it runs `osascript` stops the call when no answer comes.
 
 ```sh
 perl -e 'alarm 30; exec @ARGV' osascript -e 'if application "iTerm2" is running then' -e 'tell application "iTerm2" to count windows' -e 'else' -e '"not running"' -e 'end if'; echo "rc=$?"
