@@ -195,7 +195,7 @@ sk_has "$(sk_part "$mt" 'Its words cover this PR.' 'Nothing in this file lowers'
 sk_has "$(sk_part "$mt" '**Reviewing roles**' '**Who must clear it:**')" 'its old path' || rn="$rn mt-reviewing-roles"
 sk_has "$(sk_part "$mt" '**Security-sensitive changes**' 'permission or settings generation')" 'previous_filename' || rn="$rn mt-security-sensitive"
 sk_has "$(sk_part "$rp" 'To find a check removed or narrowed' 'A change there that only adds a case')" 'its old path' || rn="$rn rp-gate-files"
-sk_has "$(sk_part "$rp" 'for a PR that changes a file under `plugin/skills/knowledge/`' 'add a line of its own')" 'its old path' || rn="$rn rp-author"
+sk_has "$(sk_part "$rp" 'for a PR that changes a file under `plugin/skills/knowledge/`' 'add a line of its own')" 'previous_filename' || rn="$rn rp-author"
 [ -z "$rn" ] && ok "merge-train and review-pr: no step lists a PR's files with gh pr diff --name-only, and each path rule reads a renamed file's old path too (#556)" \
   || bad "merge-train and review-pr: a path rule that misses a renamed file's old path:$rn"
 # A second opinion works under the review's own stops, from an agent that can only read.
