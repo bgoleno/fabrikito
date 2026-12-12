@@ -21,7 +21,7 @@ with that issue.
 | Is it supported by Anthropic | No. Claude Code's docs say that routing it to a model that is not Claude, through any gateway, is not supported. Its terms do not mention it. Everything below works only as far as the endpoint imitates Anthropic's API, and a later version of Claude Code can break it. The owner decides whether to build on that. |
 | How Claude Code reaches each provider | **DeepSeek** has an endpoint of its own in Anthropic's format, with a page on using it with Claude Code. **OpenAI** and **Google** have none: they need a gateway that translates, which the owner would run. |
 | What a team file names | A `providers:` block, where each provider has an address, the place of its key and its model names, and `provider:` on a role or for the team. fabrikito knows no provider by name and ships no gateway. |
-| What a seat gets | The address and the model names in its generated settings, where a file in the worktree cannot change them, and the key through Claude Code's `apiKeyHelper`, so that it is in no environment, no command line and no file fabrikito writes. |
+| What a seat gets | The address and the model names in its generated settings, where a file in the worktree cannot change them, and the key through Claude Code's `apiKeyHelper`, so that it is in no environment, no command line and no file fabrikito writes. A config folder of its own for Claude Code, with no sign-in, so that no credential of the owner's for Anthropic can reach the provider's address. |
 | The key | In a file of the owner's, outside the repository, the worktrees and the team's state, readable by the owner only. Placing it is the owner's step. The team file holds the path, never the key. |
 | What the endpoint can do | Everything a seat can. The model's answers become commands that run in the seat with the owner's rights on the project's forge. A provider, a gateway or a router that is wrong or taken over runs those commands. fabrikito's rules are a guard against accidents and do not change that. |
 | The first route | An address in Anthropic's format, whoever answers at it. That covers DeepSeek's endpoint and any gateway the owner runs, with one piece of code. Which provider is tried first is the owner's decision (section 13). |
@@ -68,7 +68,8 @@ What decides the model and the credential of a seat today [read]:
 | The effort | `lib/team_config.rb`: `effort`, `claude_args` | Passed as `--effort`. |
 | Extra arguments | `sessions.claude.args` | Passed as written. |
 | The keys of `sessions.claude` | `lib/team_config.rb`: `CLAUDE_KEYS` | `wrapper`, `args`, `model`, `effort`, `permission_mode`, `plugin`, `auto_memory`. Nothing names a provider, an address or a key. |
-| The seat's environment | `fabrikito`: `cmd_up`, the launch script | It sets or clears `CLAUDE_CONFIG_DIR` and the auto memory switch, and sets `DISABLE_AUTOUPDATER` and the temp folder. It touches no variable that names a credential or an address, so a seat has whatever the tmux server's environment holds of those. No key of the team file gives a seat a variable. |
+| The seat's environment | `fabrikito`: `cmd_up`, the launch script | It sets or clears `CLAUDE_CONFIG_DIR` and the auto memory switch, and sets `DISABLE_AUTOUPDATER` and the temp folder. It touches no variable that names a credential or an address, so a seat has whatever the tmux server's environment holds of those. The one key of the team file that names variables for a seat is in the next row. |
+| Variables for a seat's processes | `lib/team_config.rb`: `job_env`, `JOB_ENV_REFUSED`; the key `limits.job.env`, for the team and for a role | A mapping of variables for the processes of a seat. It refuses names fabrikito relies on, such as `TEAM_*`, and names that change what a shell or the loader runs. It refuses none of Claude Code's variables for an address, a model, a credential or a cloud provider. The limits are reported and not applied yet, so no seat is given these variables today. |
 | The settings file | `lib/team_config.rb`: `settings` | Its `env` holds `DISABLE_AUTOUPDATER` and the auto memory switch. It is written to `<state>/settings/<role>.json`, read-only, and passed with `--settings`, which outranks the settings files in the seat's folder. |
 | The credential | Nowhere in fabrikito | A seat uses whatever Claude Code is signed in with on the host. fabrikito never reads, writes or names it. |
 | The version | `lib/host.sh`: `host_min`; `fabrikito`: `resolve_claude` | `check` lists `claude` with a minimum version, 2.1.316. |
@@ -223,7 +224,13 @@ roles:
 - **`base_url`** is `https`, or `http` to this host's loopback address only, for a gateway run
   here. It holds no user name, password or query: a credential in an address ends up in logs.
 - **`key`** names a file. It is never the key, and `check` refuses a team file that holds a value
-  shaped like a key anywhere.
+  shaped like a key anywhere, the values of `limits.job.env` included.
+- **`limits.job.env`** may name no variable that selects Claude Code's address, model, credential
+  or cloud provider: every `ANTHROPIC_*` name, every `CLAUDE_CODE_USE_*` name, and the other names
+  in section 2's table. `check` refuses them there for every seat, with a provider or without.
+  Otherwise a team file could point a seat at an address, or hand it a key, past every check of
+  this section. A team file that has such a variable there today is refused from then on, and the
+  release notes say so.
 - **`models.main`** is required. `small` is the model for background work, and `main` when absent.
 - **A role's `model`**, which is passed to Claude Code today [read], names one of the provider's
   models for a seat with a provider.
@@ -231,6 +238,17 @@ roles:
   effort level, and which permission modes work with it, are in section 6.
 
 ### What a seat with a provider gets
+
+The rule behind every line: **no credential of the owner's for Anthropic has a way to the
+provider's address**, and the key for the provider is in no environment, no command line and no
+file fabrikito writes.
+
+A config folder of its own for Claude Code, under the team's state, that was never signed in to
+Anthropic (`CLAUDE_CONFIG_DIR`). The seat then does not read the owner's settings file, whose `env`
+may hold a credential, and has no sign-in to fall back to. The seat's rules protect that folder as
+they protect the owner's today [read]. Whether Claude Code still finds a sign-in kept in the macOS
+keychain from such a folder is [not checked], and so is which questions a fresh folder asks at
+start.
 
 In its generated settings, which a file in the worktree cannot override [read]:
 
@@ -241,18 +259,24 @@ In its generated settings, which a file in the worktree cannot override [read]:
 - `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, from `compact_at`, when given.
 - `apiKeyHelper`: a small command of fabrikito's with the key file's path, which prints the key
   when Claude Code asks. The settings hold the path. The key is in no file fabrikito writes.
+- Every credential key the seat must not use, set to an empty value: `ANTHROPIC_API_KEY`,
+  `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_CUSTOM_HEADERS`, Claude Code's own token variable and the
+  variables that select a cloud provider. A file given with `--settings` leaves every key it does
+  not set to the other settings files [docs], and each of these outranks the helper, so each is
+  set here. Whether Claude Code takes an empty value as "not set" is [not checked].
 - `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, so that no command the seat runs is handed a credential.
 - `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, if the owner decides so (section 13).
 
-In its launch script, before Claude Code starts: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
-Claude Code's own token variable and the variables that select a cloud provider are taken out of
-the environment. Each of them outranks the helper [docs]. Left in, a key of the owner's for
-Anthropic that the shell exports would be sent to the other provider.
+In its launch script, before Claude Code starts: the same credential variables are taken out of
+the environment, since a key of the owner's for Anthropic that the shell exports would otherwise
+be sent to the other provider. So is `NODE_TLS_REJECT_UNAUTHORIZED`, which would let anyone on the
+way read the traffic to the address.
 
 On its command line: `--model` with the model's name, as today. Nothing else. No key, and no part
 of one, is ever an argument of a process or a variable of a seat.
 
-A seat without a provider gets none of this. Its settings, script and environment stay as they are.
+A seat without a provider gets none of this. Its settings, script, environment and config folder
+stay as they are.
 
 ### What `check` verifies
 
@@ -264,9 +288,17 @@ It sends no request to any provider, and it never prints or copies a key.
   [docs].
 - The address has the form above.
 - The key file is there, is a plain file of the owner's with no access for group or others, is
-  not empty, and is not inside the repository, a worktree or the team's state. `check` names the
-  path and says which of these fails.
-- No value in the team file is shaped like a key.
+  not empty, and is not inside the repository, a worktree or the team's state. `check` takes the
+  file's real path, after any link, before it tests these. It names the path and says which of
+  them fails.
+- The owner's own settings file for Claude Code sets none of the credential keys above, in its
+  `env` or otherwise. `check` reads that file today, for the switch that turns hooks off [read].
+  It names the file and the key, and refuses the seat.
+- It names every proxy and extra-certificate variable the seat would inherit: each decides who
+  else can read the traffic to the address.
+- No value in the team file is shaped like a key, in `limits.job.env` too.
+- `limits.job.env`, the team's and each role's, names none of the variables above. `check` names
+  the key and the variable.
 - No seat with a provider is the engineering manager, a role with `triage: true` or a role with
   `may_merge: true` (section 9).
 - The version of Claude Code is at least the one the settings above need. That is newer than the
@@ -275,8 +307,10 @@ It sends no request to any provider, and it never prints or copies a key.
   sending nothing. And a warning if the same port also answers on an address of the host that is
   not loopback.
 - For an address elsewhere: that a connection opens. No request, no credential.
-- It warns that the `auto` permission mode may not work with a model that is not Claude, and that
-  a seat in another mode than its team's may have its messages held (section 6).
+- It warns that the `auto` permission mode may not work with a model that is not Claude. That a
+  seat in another mode than its team's may have its messages held is a warning `check` already
+  prints (`held_message_warnings` [read]): it is extended to say so for a seat with a provider,
+  and no second warning is added (section 6).
 
 When the team file has a `providers` block, `check` adds a line for each seat with a provider:
 its provider, the host of the address, the model names and the path of the key file. Without the
@@ -340,8 +374,23 @@ file, not the seat's tools.
 | A question at start | None for a bearer token. One for an API key, which would stop an unattended seat [docs]. | [not checked]. The measurement looks. |
 | A new key | Needs the seat started again. | Is picked up within five minutes, or when the old one is refused [docs]. |
 | What fabrikito writes | A script that reads the file. | A settings file that names the file. |
+| If the key cannot be read while the seat runs | The seat started with it, and keeps it. | The helper is run again every five minutes and after a refusal [docs]. What Claude Code sends when the helper then fails is [not checked]. |
 
 With either, the scrub is on.
+
+**Nothing of the owner's to fall back to.** `check` looks once, before `up`. While the seat runs,
+the key file can be removed, emptied or given another mode, for example while the owner changes a
+key, and the helper can fail or be slow. The order of section 2 puts the owner's sign-in after the
+helper. Whether Claude Code falls back to it when the helper fails, and sends it to the provider's
+address, is [not checked]. Three things together leave it nothing to send:
+
+- the seat's own config folder, which holds no sign-in (section 5);
+- the credential keys set empty in the generated settings, so that no settings file supplies one;
+- a helper that never fails: when it cannot read a key it still exits with success and prints a
+  fixed value that is no key. The address refuses that value, and the seat stops at the
+  provider's refusal.
+
+The measurement of section 12 tries each of these, and the cases that would get past them.
 
 **"Only the seat that needs it" has a limit.** Only that seat's settings name the key file, and
 only that seat's Claude Code asks for it. But every seat runs as one OS user
@@ -468,8 +517,8 @@ everything under another country's law, which may or may not suit the project.
   takes Anthropic's format and answers from a script. The e2e's stand-in for `claude` cannot show
   what the real Claude Code sends, so this proves the launcher's side only: the settings a seat
   gets, and what `check` refuses.
-- **A measurement with the real Claude Code and that stand-in endpoint** comes before the route
-  (section 12). It costs nothing and needs no account with any provider.
+- **A measurement with the real Claude Code and that stand-in endpoint** comes before the key and
+  the route (section 12). It costs nothing and needs no account with any provider.
 - **A live check with a real provider** ([#586](../../../issues/586)) is last, in a throwaway team
   under `test/live-env.sh`, with a key the owner places and a spending limit the owner sets.
 
@@ -490,6 +539,10 @@ It can ship alone, and it is the first.
   password or a query; and a seat with a provider that is the engineering manager, a triage
   holder or a role that may merge. It names the seat and the reason, starts nothing, and calls no
   provider.
+- `check` refuses, in `limits.job.env` of the team and of a role, every variable that selects
+  Claude Code's address, model, credential or cloud provider (section 5), naming the key and the
+  variable, for a team with providers and without. It refuses a value shaped like a key there, as
+  anywhere in the team file. A case shows each.
 - With a `providers` block, `check` prints a line for each seat with a provider. Without it, its
   output is today's.
 - **This issue does not let a seat start with a provider.** Until
@@ -499,6 +552,42 @@ It can ship alone, and it is the first.
   [#584](../../../issues/584) takes that refusal away.
 - `docs/team-file.md` and `teams/example.yaml` describe the settings.
 - The whole gate passes.
+
+### New: measure what Claude Code sends to an address that is not Anthropic's
+
+Before [#584](../../../issues/584), since it decides how the key is handed over. It needs the
+real Claude Code and no provider: a stand-in endpoint on the loopback address that records what
+arrives and answers from a script. No account, no key, no cost. On a throwaway team, on a private
+tmux server:
+
+- **At start.** Whether a seat whose credential comes from `apiKeyHelper` is asked anything.
+  What a config folder that was never signed in asks at start, and which setting answers each
+  question beforehand. Which permission modes the seat offers, and whether `auto` starts.
+- **The requests.** The headers and fields Claude Code sends for a model name it does not know:
+  the thinking request, the caching markers, the beta fields, the tool search fields. Which of
+  them a refusal from the endpoint makes it leave out, and which switch leaves each out.
+- **The credential.** In each of these cases the stand-in must receive the helper's value or
+  nothing, and never a credential of the owner's:
+  - a credential variable set in `up`'s environment, and none;
+  - a credential value in the `env` of the user's settings file, with the key set empty in the
+    generated settings and without;
+  - a custom-headers variable that carries a credential;
+  - a helper that fails: the key file missing, an empty output, an exit with an error, and the
+    fixed value of section 7;
+  - the seat's own config folder, on a host where Claude Code is signed in, on macOS with the
+    sign-in in the keychain.
+- **The stand-in keeps no credential.** It records which kind arrived: the helper's value, the
+  fixed value, or something else. It never writes a credential's value to a file, a log or the
+  report, since the something else would be the owner's own.
+- **The commands' environment.** What a command the seat runs sees, with the scrub on and off.
+- **The harness.** That a hook fires, a skill loads, a subagent starts and a `deny` rule refuses,
+  with the stand-in's scripted answers asking for each.
+- **What goes elsewhere.** Which hosts the session contacts besides the stand-in, with and
+  without the switch for nonessential traffic, as far as that can be seen without changing the
+  host's network settings.
+
+Done when a report on the issue says what was run and what each step showed, and names each
+[not checked] of this page about Claude Code as settled or still open.
 
 ### [#584](../../../issues/584): each provider's key reaches only its seats. Keep, with changes
 
@@ -510,37 +599,26 @@ sec reviews.
 - The launch script of a seat with a provider takes the credential variables of section 5 out of
   the environment, and the scrub of the commands' environment is on. A case starts such a seat
   with those variables set in `up`'s environment and shows the seat has none of them.
+- The generated settings of such a seat set each of those credential keys to an empty value, so
+  that no other settings file supplies one. A case puts one into the user's settings file and
+  shows that the seat's requests do not carry it.
+- The seat runs with a config folder of its own for Claude Code, under the team's state, with no
+  sign-in in it, and its rules protect that folder. Every other seat is denied reading it.
 - `check` refuses a key file that is missing, empty, not a plain file, open to group or others,
-  or inside the repository, a worktree or the team's state, by path and without its content. It
-  refuses a team file with a value shaped like a key.
+  or inside the repository, a worktree or the team's state, by its real path after any link, and
+  without its content. It refuses a team file with a value shaped like a key.
+- `check` refuses a seat with a provider while the owner's settings file for Claude Code sets a
+  credential key, naming the file and the key. It names each proxy and extra-certificate variable
+  the seat would inherit.
 - Every seat is denied reading the folder of the key files.
 - Only the seats with that provider have the helper in their settings.
+- A helper that cannot read the key sends no other credential to the address: it exits with
+  success and prints the fixed value that is no key. A case removes, empties and re-modes the key
+  file under a running seat and shows that the stand-in endpoint then receives that fixed value
+  or nothing, and never another credential.
 - The refusal that [#583](../../../issues/583) put in front of a seat with a provider is taken
   away, in this issue and no earlier.
 - The whole gate passes.
-
-### New: measure what Claude Code sends to an address that is not Anthropic's
-
-Before [#585](../../../issues/585). It needs the real Claude Code and no provider: a stand-in
-endpoint on the loopback address that records what arrives and answers from a script. No account,
-no key, no cost. On a throwaway team, on a private tmux server:
-
-- **At start.** Whether a seat whose credential comes from `apiKeyHelper` is asked anything.
-  Which permission modes it offers, and whether `auto` starts.
-- **The requests.** The headers and fields Claude Code sends for a model name it does not know:
-  the thinking request, the caching markers, the beta fields, the tool search fields. Which of
-  them a refusal from the endpoint makes it leave out, and which switch leaves each out.
-- **The credential.** That the stand-in receives the helper's value and nothing else: not the
-  owner's sign-in, with a credential variable set in `up`'s environment and without.
-- **The commands' environment.** What a command the seat runs sees, with the scrub on and off.
-- **The harness.** That a hook fires, a skill loads, a subagent starts and a `deny` rule refuses,
-  with the stand-in's scripted answers asking for each.
-- **What goes elsewhere.** Which hosts the session contacts besides the stand-in, with and
-  without the switch for nonessential traffic, as far as that can be seen without changing the
-  host's network settings.
-
-Done when a report on the issue says what was run and what each step showed, and names each
-[not checked] of this page about Claude Code as settled or still open.
 
 ### [#585](../../../issues/585): the first route, end to end. Keep, with changes
 
@@ -548,7 +626,8 @@ The route is an address in Anthropic's format. One piece of code covers a provid
 and a gateway the owner runs.
 
 - With a provider named, `up` starts a Claude Code seat whose requests go to that address, with
-  the settings of section 5 as the measurement confirmed them.
+  the settings of section 5 as the measurement confirmed them. No question at start needs an
+  answer in the seat's own config folder.
 - `check` opens a connection to the address and sends nothing. It reports an address that does
   not answer, by the provider's name, and starts nothing. For an address on this host it warns
   when the same port answers on an address that is not loopback.
@@ -604,7 +683,8 @@ own. A gateway that fabrikito starts and stops would be a design of its own.
    writer first, a second reviewer after the live check, and never the engineering manager, a
    security seat, a triage holder or a role that may merge.
 6. **What still goes to Anthropic from such a seat.** Recommended: switch nonessential traffic
-   off for it. It uses no Anthropic account, so it should not report to Anthropic.
+   off for it. With a config folder of its own and no sign-in in it, the seat is meant to use no
+   Anthropic account, so it should not report to Anthropic either.
 7. **The permission mode**, if the measurement shows `auto` does not work. The options are a mode
    that asks, which stops an unattended seat; a mode with no checks; or no such seat. Recommended:
    decide when the measurement says which modes there are.
@@ -619,8 +699,11 @@ Nothing was run, so every [docs] statement is unverified in practice. Beyond tha
 found in an official source:
 
 - **Claude Code:** whether any model that is not Claude works through any address, which its docs
-  only call unsupported; whether `apiKeyHelper` asks anything at start, and whether its output can
-  reach a tool; whether the scrub of the commands' environment covers the bearer token variable;
+  only call unsupported; whether `apiKeyHelper` asks anything at start, whether its output can
+  reach a tool, and what Claude Code sends when it fails while a seat runs; whether a credential
+  key set empty in the settings counts as not set; whether a config folder that was never signed
+  in still finds a sign-in in the macOS keychain, and what such a folder asks at start; whether
+  the scrub of the commands' environment covers the bearer token variable;
   whether the `auto` permission mode, the permission rules and the settings file behave the same
   with an address of one's own; what is sent to Anthropic by default with such an address; what
   its cost display shows for a model it does not know; which of its two sets of terms applies
