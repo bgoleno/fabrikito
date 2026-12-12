@@ -33,7 +33,9 @@ together in one iTerm tab. Read `README.md` for the overview, `docs/` for use, a
 ## Rules for this repo
 - Nothing tracked may name a specific project, person, drive or path of the user's. A project's own team
   file and prompts live in the git-ignored `teams/` and `projects/`. Scan before committing:
-  `git grep -n -i -E "<project name>|<owner name>"` must print nothing.
+  `git grep -n -i -E "<project name>|<owner name>"` must print nothing. The scan covers every tracked
+  file, the knowledge pages (`plugin/skills/knowledge/`) included; their own check, in the skills e2e
+  area, refuses what a list of names cannot catch (#508).
 - Issues first: every change to this repository starts as a GitHub issue, filed before work begins. Its PR
   names at least one issue and links each issue it completes with its own `Closes #<n>` (one PR may close
   several issues; `Refs #<n>` for an issue it does not complete), and fills in
