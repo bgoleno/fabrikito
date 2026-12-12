@@ -521,12 +521,16 @@ kp_check() { ruby -ryaml -e "$shell_form_rb" -e '
         e.(at, "an HTML comment (hidden text)") if l.include?("<!--")
         l.scan(/\p{Cf}/u).uniq.each { |ch| e.(at, format("a Unicode format character U+%04X (hidden text)", ch.ord)) }
         # Beyond Cf (#569): a control character but tab (C0, DEL and C1, as a terminal escape), a variation
-        # selector, and a line or paragraph separator, each by its code point.
+        # selector, and a line or paragraph separator, each by its code point. That fails closed on a CRLF
+        # file, refused on every line for its U+000D (tl on #597).
         (l.scan(/\p{Cc}/u).uniq - ["\t"]).each { |ch| e.(at, format("a control character U+%04X (hidden text)", ch.ord)) }
         l.scan(/[\u{180B}-\u{180D}\u{180F}\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}]/u).uniq.each { |ch| e.(at, format("a variation selector U+%04X (hidden text)", ch.ord)) }
         l.scan(/[\u{2028}\u{2029}]/u).uniq.each { |ch| e.(at, format("a line or paragraph separator U+%04X (hidden text)", ch.ord)) }
         l.scan(/[\u{115F}\u{1160}\u{3164}\u{FFA0}\u{2800}]/u).uniq.each { |ch| e.(at, format("a Hangul filler or the Braille blank U+%04X (hidden text)", ch.ord)) }
         # //host is a protocol-relative link, at the start of a word or as a Markdown link target (#569).
+        # Links are read in code blocks too, so a //comment with no space after the slashes is refused (tl on
+        # #597). /users/ and /volumes/ are read in any case, so gh api /users/<login> is refused as a home
+        # path too.
         e.(at, "a link (http://, https://, www., file:/ or //host)") if l =~ %r{https?://|www\.|file:/|(?:\A|[\s(<\[\{"\x27\x60=])//[a-z0-9]}i
         e.(at, "a home or volume path (the docs write /Volumes/YourDrive or ~)") if l =~ %r{/((?i:users)|home)/[\w.-]} || l =~ %r{/(?i:volumes)/(?!YourDrive(?![\w.-]))[\w.-]} # portable-ok: the docs placeholder path, named by the check and its cases
         e.(at, "an e-mail address") if l =~ /[\w.%+-]+@[\w-]+(\.[\w-]+)*\.[A-Za-z]{2,}/
