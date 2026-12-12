@@ -15,13 +15,16 @@ error instead.
 
 ## How to see it
 
-macOS has no `timeout` command. A time limit that `perl` sets before it runs `osascript` stops the call
-when no answer comes. The call only reads, but the first time it can open the prompt on the screen of
-whoever is logged in.
+A seat does not run this: the person at the Mac's screen does, since the prompt it can open is on that
+screen, and answering it changes the Mac's privacy settings. A `tell` to an application that is not
+running starts it first, so the call counts windows only when iTerm is already running. macOS has no
+`timeout` command: a time limit that `perl` sets before it runs `osascript` stops the call when no
+answer comes.
 
 ```sh
-perl -e 'alarm 30; exec @ARGV' osascript -e 'tell application "iTerm2" to count windows'; echo "rc=$?"
+perl -e 'alarm 30; exec @ARGV' osascript -e 'if application "iTerm2" is running then' -e 'tell application "iTerm2" to count windows' -e 'else' -e '"not running"' -e 'end if'; echo "rc=$?"
 # a number, rc=0: the grant is there
+# not running, rc=0: iTerm is not running, and nothing was sent to it
 # an error, rc=1: the grant was refused
 # nothing for 30 seconds, then rc=142 (SIGALRM): a prompt is waiting, or iTerm did not answer
 ```
