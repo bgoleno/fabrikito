@@ -19,6 +19,7 @@ Reference documentation for fabrikito. The [README](../README.md) introduces the
 | [Release notes: 0.3.0](release-0.3.0.md) | Upgrade from 0.2.0: what to do first, what is new, what changed, and the limits this release leaves. |
 | [Design: running fabrikito on a Linux host](design-linux.md) | Read the design for Linux hosts, approved and being built: what differs from macOS, what each part does there, and the issues that build it. |
 | [Design: one team on several hosts](design-distributed-teams.md) | Read the proposed design for a team whose seats run on several hosts: the protocol between hosts, identity in the team file, the directory, status, the central message log and usage. Its [decision log](design-distributed-teams-decisions.md) gives each decision's options and reasons. |
+| [Design: seats on other agent harnesses](design-other-harnesses.md) | Read the proposed design for teams whose seats do not all run Claude Code: the harnesses considered, how a seat names its harness, what each command does for it, which rules and guards are kept or lost, mixed teams, and the issues that would build it. |
 | [Release notes: 0.4.0](release-0.4.0.md) | Not released yet: what has changed on `main` since 0.3.0 so far, by area, and the steps to take when you upgrade. |
 | [Testing](testing.md) | Run a live test on a private tmux server, and run, extend or read the end-to-end test. |
 | [Troubleshooting](troubleshooting.md) | Find what you see (an error, a refused message, a silent seat) and what to do about it. |
