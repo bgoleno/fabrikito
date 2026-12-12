@@ -740,4 +740,16 @@ done
 # The repository's name scan covers every tracked file; CLAUDE.md says the knowledge pages are among them (#508).
 tr '\n' ' ' < $SRC/CLAUDE.md | tr -s ' ' | grep -qF 'The scan covers every tracked file, the knowledge pages (`plugin/skills/knowledge/`) included' \
   && ok "CLAUDE.md's name-scan rule names the knowledge pages as covered (#508)" || bad "CLAUDE.md's name-scan rule does not name the knowledge pages (#508)"
+echo "--- docs/knowledge.md: there, linked from README.md and docs/README.md, with the test sentence (#511)"
+# The one home of the knowledge pages' docs (design on #471, section 8, K3). The test sentence is checked
+# with its whitespace folded, since it wraps across lines.
+kd_test="Would this still be true, and still useful, on a project you have never seen? Then it is a knowledge page. If it names your project, its code, its people or its hosts, it goes in your project's own notes."
+kd_miss=""
+[ -f $SRC/docs/knowledge.md ] || kd_miss="$kd_miss no docs/knowledge.md;"
+grep -q -F '](docs/knowledge.md)' $SRC/README.md 2>/dev/null || kd_miss="$kd_miss no link in README.md;"
+grep -q -F '](knowledge.md)' $SRC/docs/README.md 2>/dev/null || kd_miss="$kd_miss no link in docs/README.md;"
+tr '\n' ' ' 2>/dev/null < $SRC/docs/knowledge.md | tr -s ' ' | grep -q -F "$kd_test" || kd_miss="$kd_miss no test sentence;"
+[ -z "$kd_miss" ] \
+  && ok "docs/knowledge.md is there, README.md and docs/README.md link to it, and it states the test sentence for where a fact belongs" \
+  || bad "docs/knowledge.md, its links or its test sentence:$kd_miss"
 e2e_end=skills # the last line: test/e2e.sh checks that the file ran to here
