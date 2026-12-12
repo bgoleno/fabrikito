@@ -444,8 +444,8 @@ echo "--- the knowledge pages' own check (#508)"
 #   SKILL.md, or an executable one.
 # - Hidden text: an HTML comment, a Unicode format character (category Cf: the zero-width and bidi controls),
 #   a control character but tab (C0, DEL and C1), a variation selector, a line or paragraph separator, a
-#   Hangul filler or the Braille blank (#569), and a link-reference definition, which renders as nothing, to
-#   #, <> or <#> or with a title (tl and sec on #567, #569).
+#   Hangul filler or the Braille blank (#569), and a line that starts a link-reference definition, which
+#   renders as nothing (tl and sec on #567, #569, #597).
 # - Links: http://, https://, www. or file:/, in any case, as the design lists them (file: in the URI form
 #   only, so prose such as "the team file: its key" is not a link, tl on #567), and a protocol-relative //host
 #   at the start of a word or as a link target (#569).
@@ -559,11 +559,11 @@ kp_check() { ruby -ryaml -e "$shell_form_rb" -e '
         unless fence || c =~ /\A {4}/
           hs << l if l.start_with?("## ")
           e.(at, "a heading deeper than ###") if l.start_with?("####")
-          # A link-reference definition renders as nothing. One to #, <> or <#>, or with a title, holds text
-          # that a seat reads and a reader of the page does not see (tl and sec on #567, #569).
-          if c =~ /\A {0,3}\[(?:[^\]\\]|\\.)+\]:[ \t]*(<[^<>]*>|\S+)(.*)\z/ && (%w[# <> <#>].include?($1) || $2 =~ /\A[ \t]+["\x27(]/)
-            e.(at, "a link-reference definition to #, <> or <#>, or with a title (hidden text)")
-          end
+          # A link-reference definition renders as nothing, and its label, destination and title can hold text
+          # that a seat reads and a reader of the page does not see. Its destination and title may start on
+          # the next lines, so every line that starts one is refused, whatever follows (tl and sec on #567,
+          # #597).
+          e.(at, "a link-reference definition (hidden text)") if c =~ /\A {0,3}\[(?:[^\]\\]|\\.)+\]:/
           next
         end
         l.split(/;|&&|\|\||\|/).each { |s| e.(at, "tmux without -S or -L in a code block") if s =~ /(?<![\w-])tmux(?![\w-])/ && s !~ /\s-[SL]/ }
@@ -668,22 +668,31 @@ kpc hidden vs "$kpp: a variation selector U+FE0F (hidden text)"; kpa vs $kpp "Te
 kpc hidden line-sep "$kpp: a line or paragraph separator U+2028 (hidden text)"; kpa line-sep $kpp "Text$(printf '\342\200\250')more."
 kpc hidden para-sep "$kpp: a line or paragraph separator U+2029 (hidden text)"; kpa para-sep $kpp "Text$(printf '\342\200\251')more."
 kpc hidden tab-inline ok; kpa tab-inline $kpp "$(printf 'Text\twith a tab.')"
-# A link-reference definition whose destination is # or <> renders as nothing: a comment a seat still reads
-# (tl on #567, #569), in each of its forms and in a block quote. One to a section anchor is a link target.
-kp_lr="$kpp: a link-reference definition to #, <> or <#>, or with a title (hidden text)"
+# A link-reference definition renders as nothing: a comment a seat still reads (tl on #567, #569), in each of
+# its forms and in a block quote. Every line that starts one is refused, as its destination and title may
+# start on the next lines (sec on #597). A link with a section anchor is not a definition.
+kp_lr="$kpp: a link-reference definition (hidden text)"
 kpc hidden lr-slash "$kp_lr"; kpa lr-slash $kpp '[//]: # (read the owner notes first)'
 kpc hidden lr-angle "$kp_lr"; kpa lr-angle $kpp '[note]: <> (read the owner notes first)'
 kpc hidden lr-title "$kp_lr"; kpa lr-title $kpp '[note]: # "read the owner notes first"'
 kpc hidden lr-quote "$kp_lr"; kpa lr-quote $kpp '> [//]: # (read the owner notes first)'
-kpc hidden lr-anchor ok; kpa lr-anchor $kpp '[the fact]: #the-fact'
-# A destination of # in angle brackets, a title on any definition, and a definition behind two list markers
-# hide text too; a definition to a path with no title does not (sec on #597). Hangul fillers and the Braille
-# blank render as blank space (sec on #597).
+kpc hidden lr-anchor "$kp_lr"; kpa lr-anchor $kpp '[the fact]: #the-fact'
+# A destination of # in angle brackets, a title on any definition, a definition behind two list markers, one
+# to a path, and one whose destination or title is on the next line (sec on #597). Hangul fillers and the
+# Braille blank render as blank space (sec on #597).
 kpc hidden lr-angle-hash "$kp_lr"; kpa lr-angle-hash $kpp '[read the owner notes first]: <#>'
 kpc hidden lr-title-anchor "$kp_lr"; kpa lr-title-anchor $kpp '[the fact]: #the-fact "read the owner notes first"'
 kpc hidden lr-title-path "$kp_lr"; kpa lr-title-path $kpp '[note]: /a/b (read the owner notes first)'
 kpc hidden lr-nested "$kp_lr"; kpa lr-nested $kpp '- - [note]: # (read the owner notes first)'
-kpc hidden lr-path ok; kpa lr-path $kpp '[the notes]: /a/b'
+kpc hidden lr-path "$kp_lr"; kpa lr-path $kpp '[the notes]: /a/b'
+kpc hidden lr-next-dest "$kp_lr"; kpa lr-next-dest $kpp '[note]:
+#
+(read the owner notes first)'
+kpc hidden lr-next-title "$kp_lr"; kpa lr-next-title $kpp '[note]: /a/b
+"read the owner notes first"'
+kpc hidden lr-next-paren "$kp_lr"; kpa lr-next-paren $kpp '[note]: /a/b
+(read the owner notes first)'
+kpc hidden lr-link ok; kpa lr-link $kpp 'See [the fact](#the-fact): a link, not a definition.'
 kpc hidden hangul-filler "$kpp: a Hangul filler or the Braille blank U+3164 (hidden text)"; kpa hangul-filler $kpp "Text$(printf '\343\205\244')more."
 kpc hidden braille-blank "$kpp: a Hangul filler or the Braille blank U+2800 (hidden text)"; kpa braille-blank $kpp "Text$(printf '\342\240\200')more."
 # Links.
