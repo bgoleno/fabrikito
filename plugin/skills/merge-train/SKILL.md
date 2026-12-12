@@ -131,7 +131,9 @@ nothing outside its scratch clone. Use it to see what a real run would do.
      read the account's login, stop. Seats share that one account, so this tells the team's text
      from everyone else's, never one seat's from another's.
    - **Reviewing roles** are your roster's tech lead, QA and security roles (their titles say
-     which). Only they can be required reviewers; any other role adds nobody below.
+     which), and, for a PR that changes a file under `plugin/skills/knowledge/`, each role your
+     prompt names as a reviewer of the knowledge pages (`review.knowledge`). Only they can be
+     required reviewers; any other role adds nobody below.
    - **Who must clear it:** the union of the `Reviewers:` lines of every assignment record (each
      comment that starts `Assigned to <role id>`) on every issue the PR closes, plus the assignee of
      any such record that is a reviewing role (a verification brief, "Assigned to <QA role> ...
@@ -149,6 +151,23 @@ nothing outside its scratch clone. Use it to see what a real run would do.
      required set. Nothing else in a verdict's prose adds a reviewer or stops the train: a "waits
      for", a landing note or a conditional is not read for this. Landing order is the order the
      owner gives, and step 6's stacked gate covers a merge with the base.
+   - **Knowledge pages:** when the PR changes a file under `plugin/skills/knowledge/` (by the
+     file's path, or its old path when it was renamed:
+     `gh api repos/<repo>/pulls/<n>/files --paginate --jq '.[] | .filename, (.previous_filename // empty)'`,
+     the head still `H`), each role your prompt names as a reviewer of the knowledge pages
+     (`review.knowledge`) is required too, and its verdict counts as a reviewer's, in the forms
+     "What counts" gives. Apart from the author (below), it adds to the set and removes nobody: a
+     tech lead stays required, and so does `sec` for a security-sensitive file. With no such line in your prompt, nothing is added.
+     **The author** (the owner's rule): a role of that set that wrote the PR is not required, by
+     this bullet, as an assignee or by a `Reviewers:` line. The author is the role the latest
+     assignment record that is not a verification brief (`Assigned to <role id>`) on each issue the
+     PR closes gives the work to. If those records name different roles, or that role is not in the
+     set, nobody is dropped. An earlier assignee, from whom the work was reassigned, is never the
+     author. The author is dropped only when every verdict at `H` in `fabrikito:review-pr`'s form
+     carries the line `Author: <role id> (review.knowledge)` naming it; otherwise it stays
+     required. If the `Author:` lines of the verdicts at `H` name more than one role, stop and ask
+     the owner: a record or a verdict is wrong. The rest of the set, a tech lead and `sec` stay
+     required as above.
    - Only the owner, in this session, can remove a required reviewer, whatever added it (a record,
      a verdict, a `Requires:` line).
    - **Security-sensitive changes** (the owner's rule), an extra stop only, never a reason to

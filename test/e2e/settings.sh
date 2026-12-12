@@ -468,6 +468,23 @@ echo "$chk" | grep -qF "claude    : $RT/bin/claude, version 9.9.9" && echo "$chk
 mkdir -p $T/cc && cc -o $T/cc/claude $T/c.c && mv $T/cc/claude $T/bin/claude
 $S -c $T/team.yaml status | grep -E "^em " | grep -qF "$RT/state/bin/claude-9.9.9/claude" && ok "status: after the shared claude is replaced, em still runs its intact copy" || { bad "status after shared replace"; $S -c $T/team.yaml status; }
 echo "$chk" | grep -qF "updates   : Claude Code's auto-updater is off in every seat (DISABLE_AUTOUPDATER=1)" && ok "check: says the auto-updater is off in seats" || bad "check: updater line"
+# check shows how many heavy runs may hold the run lock at once, and where that number came from (#559):
+# the host file run-exclusive.slots in the lock's folder, lowered by FABRIKITO_RUN_SLOTS, or the default.
+ck_sf=$(dirname "$FABRIKITO_RUN_LOCK")/run-exclusive.slots; rm -f "$ck_sf"; mkdir -p -m 700 "$(dirname "$ck_sf")" # the lock folder: no run has made it before this area
+echo "$chk" | grep -qxF "run lock  : 1 at once (the default: there is no $ck_sf)" \
+  && ok "check: the run lock line shows 1 at once by default, naming the host file that would set it" || { bad "check: the run lock line by default"; echo "$chk" | grep "^run lock"; }
+echo 2 > "$ck_sf"
+ck2=$($S -c $T/team.yaml check 2>&1 | grep '^run lock'); ck1=$(FABRIKITO_RUN_SLOTS=1 $S -c $T/team.yaml check 2>&1 | grep '^run lock')
+rm -f "$ck_sf"
+[ "$ck2" = "run lock  : 2 at once (from $ck_sf)" ] && [ "$ck1" = "run lock  : 1 at once (FABRIKITO_RUN_SLOTS=1, lowering 2 in $ck_sf)" ] \
+  && ok "check: the run lock line shows the number from the host file, and the environment's lower one with what it lowers" || { bad "check: the run lock line with the host file"; echo "$ck2"; echo "$ck1"; }
+# In a lock folder its group can write, every run refuses the folder, so check shows that refusal and
+# not the file's number (sec on #568).
+(umask 077; echo 2 > "$ck_sf"); chmod 770 "$(dirname "$ck_sf")"
+ckg=$($S -c $T/team.yaml check 2>&1 | grep '^run lock')
+chmod 700 "$(dirname "$ck_sf")"; rm -f "$ck_sf"
+echo "$ckg" | grep -qF "$(dirname "$ck_sf") can be written by its group or by others (mode 770), and the lock is never taken in it" && ! echo "$ckg" | grep -qF "at once" \
+  && ok "check: the run lock line shows the refusal of a lock folder its group can write, not the number in it" || { bad "check: the run lock line in a folder its group can write"; echo "$ckg"; }
 echo "$chk" | grep -qF "add to" && ok "check: says the rules add to the user's and the repo's own settings" || bad "check: add-to note"
 # The gate runs as a Stop hook for roles with gate_on_stop (w1) and for no other role.
 hook=$(ruby -rjson -e 'j = JSON.parse(File.read(ARGV[0])); h = j.dig("hooks", "Stop", 0, "hooks", 0) || {}; puts [j["hooks"]["Stop"].size, h["type"], h["command"], *h["args"], h["timeout"], j["disableAllHooks"].inspect].join(" | ")' $T/state/settings/w1.json 2>&1)
@@ -1034,6 +1051,32 @@ other_teams: [{ state: $T/cs401a/ksx }]"; e0=$(ls -A $T/cs401a); ko=$($S -c $T/v
 mk "" "other_teams: [{ state: $T/cs401b/ST }]"; e0=$(ls -A $T/cs401b); ko=$(TEAM_STATE_DIR=$T/cs401b/st $S -c $T/v.yaml check 2>&1); rc=$?
 [ -z "$e0" ] && [ -z "$(ls -A $T/cs401b)" ] && [ $rc != 0 ] && echo "$ko" | grep -qF "other_teams: $T/cs401b/ST is this team's own state folder, holds it or sits inside it" \
   && ok "rejects an other_teams entry that is this team's own state folder spelt in another case, neither made yet, on any disk" || { bad "rejects other_teams: own state in another case, neither made (rc=$rc)"; echo "$ko" | tail -2; ls -A $T/cs401b; }
+# Each overlap both ways round, spelt the same or in another case, neither made (#477). The refusals compare
+# folded paths each way (path_overlap?). One that compared one way only would still refuse a state: key
+# that holds a listed folder, but under the other_teams message, since that refusal asks the same question
+# with the paths swapped; and it would accept an other_teams entry that holds this team's state folder
+# (qa on #474). So each case checks its own message, in a folder that stays empty, as above.
+ovl() { # ovl <what> <key|env> <state folder> <listed folder>: the state folder named by state: or TEAM_STATE_DIR
+  local ko rc msg e0; e0=$(ls -A $T/ov477)
+  if [ "$2" = key ]; then
+    mk "" "state: $3
+other_teams: [{ state: $4 }]"; ko=$($S -c $T/v.yaml check 2>&1); rc=$?
+    msg="state: $3 is, holds or sits inside the state folder of another team (other_teams: $4)"
+  else
+    mk "" "other_teams: [{ state: $4 }]"; ko=$(TEAM_STATE_DIR=$3 $S -c $T/v.yaml check 2>&1); rc=$?
+    msg="other_teams: $4 is this team's own state folder, holds it or sits inside it"
+  fi
+  [ -z "$e0" ] && [ -z "$(ls -A $T/ov477)" ] && [ $rc != 0 ] && echo "$ko" | grep -qF -- "$msg" \
+    && ok "rejects $1, neither made yet" || { bad "rejects $1, neither made (rc=$rc)"; echo "$ko" | tail -2; ls -A $T/ov477; }
+}
+mkdir -p $T/ov477
+ovl "state: a folder holding another team's listed state folder" key $T/ov477/a $T/ov477/a/sub
+ovl "state: a folder holding another team's listed state folder spelt in another case" key $T/ov477/B $T/ov477/b/sub
+ovl "state: inside another team's listed state folder spelt the same" key $T/ov477/c/sub $T/ov477/c
+ovl "an other_teams entry holding this team's own state folder" env $T/ov477/d/me $T/ov477/d
+ovl "an other_teams entry holding this team's own state folder spelt in another case" env $T/ov477/e/me $T/ov477/E
+ovl "an other_teams entry inside this team's own state folder" env $T/ov477/f $T/ov477/f/sub
+ovl "an other_teams entry inside this team's own state folder spelt in another case" env $T/ov477/g $T/ov477/G/sub
 # storage.volume's example names a mount point of this platform (#378).
 [ "$FAB_OS" = macos ] && vx="such as /Volumes/MyDrive" || vx="such as /mnt/data" # portable-ok: each platform's own example
 mk; sed 's|volume: [^,]*,|volume: "",|' $T/v.yaml > $T/novol.yaml

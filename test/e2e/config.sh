@@ -504,13 +504,13 @@ case " \$* " in *" cwd "*) ;; *) exec $reallsof "\$@" ;; esac # portable-ok: the
 echo "\$*" >> $T/lsof/calls # portable-ok: the lsof stand-in, asked on macOS only
 case \$(cat $T/lsof/mode 2>/dev/null) in # portable-ok: the lsof stand-in, asked on macOS only
   none) exit 0 ;;
-  hang) exec sleep 3131 ;;
+  hang) echo \$\$ > $T/lsof/hang.pid; exec sleep 3131 ;; # portable-ok: the lsof stand-in, asked on macOS only
   once) if [ ! -e $T/lsof/seen ]; then touch $T/lsof/seen; $reallsof "\$@"; printf 'p999999\nn%s\n' "$rw20"; exit 0; fi ;; # portable-ok: the lsof stand-in, asked on macOS only
 esac
 exec $reallsof "\$@" # portable-ok: the lsof stand-in, asked on macOS only
 L
 chmod +x $T/lsof/lsof # portable-ok: the lsof stand-in, asked on macOS only
-ls_up() { rm -f "$T/lsof/calls" "$T/lsof/seen"; echo "$1" > $T/lsof/mode; shift; nx=$(PATH=$T/lsof:$PATH TEAM_STATE_DIR=$T/state-rr "$@" $S -c $T/v.yaml up --no-view $LS_ROLES 2>&1); rc=$?; ls_calls=$(cat $T/lsof/calls 2>/dev/null | wc -l | tr -d ' '); } # portable-ok: the lsof stand-in, asked on macOS only
+ls_up() { rm -f "$T/lsof/calls" "$T/lsof/seen" "$T/lsof/hang.pid"; echo "$1" > $T/lsof/mode; shift; nx=$(PATH=$T/lsof:$PATH TEAM_STATE_DIR=$T/state-rr "$@" $S -c $T/v.yaml up --no-view $LS_ROLES 2>&1); rc=$?; ls_calls=$(cat $T/lsof/calls 2>/dev/null | wc -l | tr -d ' '); } # portable-ok: the lsof stand-in, asked on macOS only
 no_seat() { local r; for r in "$@"; do if tmux has-session -t "=tv-$r" 2>/dev/null; then return 1; fi; done; }
 # A real process in w20's worktree, and the real lsof: w21, which is free and comes first, is not started either.
 (cd "$VOL/$ROOT/team-w20" && exec sleep 300) & hp=$!
@@ -538,9 +538,13 @@ if [ "$FAB_OS" = macos ]; then
   LS_ROLES=w20 ls_up none env
   [ $rc -ne 0 ] && [ "$ls_calls" = 1 ] && echo "$nx" | grep -F "$ls_cmd" | grep -qF "gave no answer" && no_seat w20 \
     && ok "${LS_CASES[0]}" || { bad "up with an lsof that gives no answer (rc=$rc, lsof calls=$ls_calls)"; echo "$nx" | tail -3; } # portable-ok: the lsof stand-in, asked on macOS only
+  # The stand-in wrote its own pid before it became the sleep (exec keeps the pid): the check and the
+  # cleanup look at that one process, never at a pattern, so a stand-in of another e2e run on the host
+  # at the same time can neither fail this case nor be stopped by it (#566).
   LS_ROLES=w20 ls_up hang env TEAM_LSOF_TIMEOUT=2
-  [ $rc -ne 0 ] && echo "$nx" | grep -F "$ls_cmd" | grep -qF "no answer within 2s" && no_seat w20 && ! pgrep -f "sleep 3131" >/dev/null \
-    && ok "${LS_CASES[1]}" || { bad "up with an lsof that hangs (rc=$rc)"; echo "$nx" | tail -3; pgrep -fl "sleep 3131"; pkill -f "sleep 3131"; } # portable-ok: the lsof stand-in, asked on macOS only
+  ls_hp=$(cat $T/lsof/hang.pid 2>/dev/null); ls_live() { [ -n "$ls_hp" ] && ps -o command= -p "$ls_hp" 2>/dev/null | grep -qF "sleep 3131"; } # portable-ok: the lsof stand-in, asked on macOS only
+  [ $rc -ne 0 ] && echo "$nx" | grep -F "$ls_cmd" | grep -qF "no answer within 2s" && no_seat w20 && [ -n "$ls_hp" ] && ! ls_live \
+    && ok "${LS_CASES[1]}" || { bad "up with an lsof that hangs (rc=$rc, stand-in pid ${ls_hp:-none})"; echo "$nx" | tail -3; ls_live && { ps -o pid=,command= -p "$ls_hp"; kill "$ls_hp"; }; } # portable-ok: the lsof stand-in, asked on macOS only
   # The documented restart is down, then up at once, and a session's processes take a moment to go.
   LS_ROLES=w20 ls_up once env
   [ $rc -eq 0 ] && [ "$ls_calls" = 2 ] && tmux has-session -t '=tv-w20' 2>/dev/null \
@@ -743,4 +747,18 @@ for id in watch fabrikito; do
   [ $rc != 0 ] && echo "$out" | grep -qF "role id '$id' is reserved" && ok "rejects a role named $id" || { bad "role named $id (rc=$rc)"; echo "$out" | tail -2; }
 done
 reject "a role session of <prefix>-watch" "roles.em.session: tv-watch is reserved" "" "" ", session: tv-watch"
+# review.knowledge (#507): the roles that review a PR changing a file under plugin/skills/knowledge/. Leaving the
+# key out is valid; each refusal names the key.
+reject "review that is not a mapping (#507)" "review must be a mapping, such as review: { knowledge: [tl, sec] }" "" "review: [em]"
+reject "a key under review other than knowledge (#507)" "unknown key(s) under 'review': docs (allowed: knowledge)" "" "review: { docs: [em] }"
+reject "review.knowledge that is not a list (#507)" "review.knowledge must be a list of role ids" "" "review: { knowledge: em }"
+reject "an empty review.knowledge (#507)" "review.knowledge must name at least one role (leave the key out for none)" "" "review: { knowledge: [] }"
+reject "review.knowledge naming a role the team does not have (#507)" "review.knowledge: 'dw' is not a role id of this team (roles: em)" "" "review: { knowledge: [em, dw] }"
+reject "review.knowledge naming a role twice (#507)" "review.knowledge: 'em' is listed twice" "" "review: { knowledge: [em, em] }"
+mk "" "review: { knowledge: [em] }"; out=$($S -c $T/v.yaml check 2>&1); rc=$?
+[ $rc = 0 ] && echo "$out" | grep -qxF "reviews   : a PR that changes a file under plugin/skills/knowledge/ is reviewed by em too (review.knowledge)" \
+  && ok "accepts a valid review.knowledge, and check shows the set (#507)" || { bad "a valid review.knowledge (#507, rc=$rc)"; echo "$out" | grep -n 'review' | head -3; }
+mk; out=$($S -c $T/v.yaml check 2>&1); rc=$?
+[ $rc = 0 ] && echo "$out" | grep -qxF "reviews   : none set for the knowledge pages (review.knowledge)" \
+  && ok "without review.knowledge, check says none is set (#507)" || { bad "check without review.knowledge (#507, rc=$rc)"; echo "$out" | grep -n 'review' | head -3; }
 e2e_end=config # the last line: test/e2e.sh checks that the file ran to here

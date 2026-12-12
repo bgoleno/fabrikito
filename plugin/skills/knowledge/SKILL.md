@@ -25,3 +25,11 @@ was checked and on which versions. Read this index, then only the page you need.
 ## Pages
 
 - [`bash -n` and `ruby -c` check only the first file they are given](pages/syntax-check-one-file.md): why does a syntax check of several files pass when one of them is broken? (checked 2026-12)
+- [A tmux target written `=name` needs a trailing colon for pane and option commands](pages/tmux-exact-target-colon.md): why does `send-keys -t =name` fail, or `display-message` print nothing, for a session that is there? (checked 2026-12)
+- [tmux uses the default socket folder when `TMUX_TMPDIR` names a folder that is not there](pages/tmux-tmpdir-missing-folder.md): why did a tmux call meant for a private server reach the default one? (checked 2026-12)
+- [bash 3.2 runs the EXIT trap in a pipeline or background child that stops on an unset variable](pages/bash32-exit-trap-in-pipeline-child.md): why did a cleanup trap run while the script was still working? (checked 2026-12)
+- [bash 3.2 does not restart a builtin's pipe write interrupted by SIGCHLD](pages/bash32-interrupted-pipe-write.md): where does `echo: write error: Interrupted system call` come from under load? (checked 2026-12)
+- [A login shell on macOS builds `PATH` again, with the system's folders first](pages/login-shell-rebuilds-path.md): why does a command put first on `PATH` not run in a tmux pane or a login shell? (checked 2026-12)
+- [tmux's `pane_current_command` names the launcher script's shell, not the program it runs](pages/tmux-pane-command-under-launcher.md): why does a pane say `bash` while a program runs in it? (checked 2026-12)
+- [macOS's system ruby is 2.6: no endless methods, and its YAML refuses a colon in a flow scalar](pages/macos-system-ruby-2-6.md): why does ruby code or a YAML file that loads elsewhere fail with the system ruby? (checked 2026-12)
+- [Scripting iTerm needs a macOS Automation grant, and osascript waits while its prompt is open](pages/iterm-automation-prompt.md): why does an osascript call to iTerm hang with no message? (checked 2026-12)
