@@ -23,7 +23,7 @@ A different question, a Claude Code seat that uses another provider's model, is
 | The first harness | **Codex CLI** is recommended: it has an OS sandbox, command rules where the most restrictive wins, hooks that can refuse a tool call and hold the end of a turn, and one folder for all its state. OpenCode is second and GitHub Copilot CLI third. The owner decides (section 11). |
 | Harnesses that should not be seats | Aider and Amp have no rules a team could set, and Goose has no rules for single commands and no sandbox. Gemini CLI could be one, but its vendor has narrowed it to enterprise use. Grok Build, which absorbed Cursor's CLI in November 2026, is too new to build on. |
 | The rules | Kept by three means, none of them the same as Claude Code's: the harness's OS sandbox for writes, the harness's own rule files for what it can express, and one hook of fabrikito's that matches the team's command rules before a tool runs. `check` names, for each seat, every guard that is not kept. |
-| Messages | A seat on another harness has no `SendMessage`. Every message to it and from it goes through `say`, which already logs them. Claude Code seats keep `SendMessage` among themselves. |
+| Messages | A seat on another harness has no `SendMessage`. Every message to it and from it goes through `say`, which already logs them. On those routes no message text is in any command line. Claude Code seats keep `SendMessage` among themselves. |
 | How `say` reaches the seat | Through the harness's own channel for messages where it has one that works unattended, else by typing into its pane after reading its screen, as today. Which one is decided by a measurement with real sessions, before any code. |
 | Busy or idle | A state file that the seat's hooks write, the same mechanism [#315](../../../issues/315) plans for Claude Code. |
 | The roles such a seat may hold | Engineers and QA first. The engineering manager, the security seats, any role that holds the triage folder and any role that may merge stay on Claude Code, and `check` refuses anything else. |
@@ -353,25 +353,29 @@ The file is written by the seat's own hooks. It is a report, not proof, as the p
 ### Out of a seat
 
 A seat on another harness has no `SendMessage`. It sends with the launcher's `say`, the command
-every seat already has as its fallback [read]. One requirement holds on this route and on every
-other: **no message text is in any command line.** A message travels as a file the seat writes with
-its file tool, or on standard input, never as an argument of a process.
+every seat already has as its fallback [read].
+
+One requirement holds on every route to or from a seat on another harness, in both directions:
+**no message text is in any command line.** On those routes `say` takes the text from standard
+input or from a file, and a seat writes that file with its file tool. That includes a `say` from a
+Claude Code seat into a seat on another harness, so in a mixed team every seat's prompt sends that
+way (section 7).
 
 One thing stands in the way on a harness with a sandbox: `say` writes the message log and its own
 records in the team's state folder and talks to the tmux server, and a sandboxed command may do
-neither. There are two ways out, and the measurement picks:
+neither. There is one way out: a rule that lets the installed launcher's `say` run outside the
+sandbox. In Codex CLI's rule files `allow` means exactly that: the command runs outside the sandbox
+with no prompt [docs]. Such a rule is a door out of the sandbox, so section 6 says how narrow it
+must be, and the measurement says whether it can be made that narrow.
 
-- a rule that lets the launcher's `say` run outside the sandbox. In Codex CLI's rule files `allow`
-  means exactly that: the command runs outside the sandbox with no prompt [docs]. Such a rule is a
-  door out of the sandbox, so section 6 says how narrow it must be;
-- or the log and `say`'s records among the seat's writable folders, which lets every other command
-  of the seat write them too. This way needs a change of layout first. The log is a file directly in
-  the team's state folder, beside the generated settings, launch scripts and prompts [read]. Making
-  that folder writable would open all of them, and lose the first row of section 6's table. So the
-  log and `say`'s records would have to move into a folder of their own.
+There is no second way. Making the log and `say`'s records writable for the seat would answer the
+writes only, and at a cost: the log is a file directly in the team's state folder, beside the
+generated settings, launch scripts and prompts [read]. And a `say` that ran inside the sandbox
+would still have to reach the team's tmux server to deliver, through the socket that section 6
+keeps closed. So if the rule cannot be made safe, a seat on that harness cannot send: it still
+receives, and `check` and the docs say so plainly.
 
-The first keeps the log as protected as it is today and moves nothing, so it is preferred. The
-seat's progress note raises the same question (section 6).
+The seat's progress note raises a part of the same question, without the socket (section 6).
 
 `run-exclusive` and the gate are different. `run-exclusive` keeps its lock in a folder of the
 user's, and the gate writes to a test volume and starts tmux servers of its own [read]. Both run
@@ -547,6 +551,8 @@ If the owner chooses it, and unless the measurement removes an item:
 - If a commit needs the repository's `.git` writable, the seat can write the hooks and config that
   `git` runs, as a Claude Code seat can today, and the sandbox no longer holds for what `git` runs.
 - If the gate cannot run under the sandbox, the seat has no gate on stop.
+- If the rule that runs `say` outside the sandbox cannot be made safe, the seat receives messages
+  and cannot send any.
 - The hard rules are followed by a model they were never tried on.
 - Everything that is true today stays true: every seat runs as one OS user, and none of this is a
   security boundary ([#29](../../../issues/29)).
@@ -559,7 +565,9 @@ both directions: `say`. The roster tells each seat which is which (section 5).
 **Prompts.** `roles/common.md` and the role prompts name Claude Code's tools. A seat on another
 harness gets the same rules from the same source, with one short part for its harness in place of
 those names: it messages with `say` only, it writes its note with its own file tool, and it has no
-Skill tool. One source keeps the hard rules one text.
+Skill tool. One source keeps the hard rules one text. In a mixed team every seat's prompt, the
+Claude Code seats' too, tells it to give `say` its text on standard input or in a file (section 5).
+A team with no other harness keeps today's prompts, byte for byte.
 
 **Skills.** For a seat on another harness a skill is a file to read. Its prompt lists the skills its
 role uses with the path of each `SKILL.md` under the launcher's `plugin/skills/`, which is all a
@@ -698,8 +706,9 @@ run. On a throwaway team and repository, on a private tmux server, on macOS and 
   `fabrikito say`, `run-exclusive`, a write to its note, with the network closed, open to the forge
   and open. What fails, and with what message. Whether a command that a rule allows runs outside
   the sandbox, and whether one file, not a folder, can be made writable. From these the report
-  chooses how `say` and the note are written: by a command outside the sandbox, or after the log,
-  `say`'s records and each seat's note have moved into folders of their own.
+  says whether the one way for the seat to send works: the rule for the installed launcher's
+  `say`. For the note it chooses among one writable file, a folder of its own for each seat's
+  note, and a command of the launcher's that runs outside the sandbox.
 - **Config.** Whether a config file on a branch can switch the hooks off, widen the sandbox or add
   a server, with the project trusted and untrusted. Whether flags outrank it.
 - **Reads.** Whether a deny on the message log holds.
@@ -755,6 +764,8 @@ Beside [#578](../../../issues/578).
   no tool that harness lacks, tells the seat to message with `say` only, and lists its role's skills
   as files with their paths.
 - In a team with such a seat, the roster in every seat's prompt says how each seat is reached.
+- In a team with such a seat, every seat's prompt, the Claude Code seats' too, tells it to send
+  with `say` taking the text from standard input or from a file.
 - A team with no other harness renders the same prompts as before, byte for byte.
 - The e2e checks the rendered text.
 
@@ -767,21 +778,23 @@ defines it together with that issue.
   another team's session, a pane where the harness does not run, and every dialog the measurement
   listed. With the typing route it also refuses every screen it does not know.
 - A message sent while the seat is at a dialog changes nothing in the pane.
-- The seat sends with `say`, from inside its sandbox, and the line is in the log, by the way the
-  measurement chose. The seat writes its own note the same way.
-- `up` hands the seat its kickoff as its first message, by the same route, once the seat is at its
-  input.
-- No message text is in any command line, in either direction, the kickoff included: a message
-  travels as a file the seat writes with its file tool, or on standard input. A case shows that no
-  process started on either route has any part of the message among its arguments.
-- If a rule runs `say` outside the sandbox, it names the installed launcher by its absolute path
-  and the subcommand. The same subcommand of a `fabrikito` in the worktree is refused, and the
-  installed one takes no team file, state folder or role from a variable the seat set. A case
-  tries each. No rule runs `run-exclusive`, the gate or `git` outside the sandbox.
-- No other file of the team's state is writable from the seat: not the generated settings, launch
-  scripts or prompts, and not another seat's note. A case tries each. If the chosen way moves the
-  log, `say`'s records or the notes into folders of their own, this issue makes that move for every
-  seat, with `migrate` and the rules on those paths following it.
+- The seat sends with the installed launcher's `say`, which one rule runs outside the sandbox, and
+  the line is in the log. The rule names the launcher by its absolute path and the subcommand. The
+  same subcommand of a `fabrikito` in the worktree is refused, and the installed one takes no team
+  file, state folder or role from a variable the seat set. A case tries each. No rule runs
+  `run-exclusive`, the gate or `git` outside the sandbox.
+- If the measurement showed that this rule cannot be made safe, the seat does not send: `check`
+  says so for the seat, and so do the docs. It still receives.
+- `up` hands the seat its kickoff as its first message, by the route into the seat, once the seat
+  is at its input.
+- On every route to or from a seat on another harness, `say` takes the text from standard input
+  or from a file, the kickoff included, and no message text is in any command line. A case shows
+  that no process started on those routes has any part of the message among its arguments.
+- The seat writes its own note by the way the measurement chose. No other file of the team's
+  state is writable from the seat: not the log, the generated settings, launch scripts or prompts,
+  and not another seat's note. A case tries each. If the chosen way gives each seat's note a
+  folder of its own, this issue makes that move for every seat, with `migrate` and the rules on
+  those paths following it.
 - `status` shows working, idle or waiting for the seat, with the age, from the file its hooks write.
 - The e2e covers delivery, each refusal and each state with the stand-in.
 - The whole gate passes.
@@ -864,8 +877,10 @@ found in an official source, and the first harness's are the measurement's list:
 - **Codex CLI:** any statement on tmux; whether the lost Enter after a tmux paste is fixed, and in
   which version; when a queued message is delivered and whether it reaches an open session; whether
   a terminal UI attached to the app-server behaves as a normal one; whether a hook's command runs
-  inside the sandbox; whether the gate can run under `codex sandbox` with the seat's folders; how a
-  commit is made with `.git` read-only, from a linked worktree too; whether its own file tool is
+  inside the sandbox; whether the rule that runs the launcher's `say` outside the sandbox can be
+  made as narrow as section 6 asks, without which a seat cannot send; whether the gate can run
+  under `codex sandbox` with the seat's folders; how a commit is made with `.git` read-only, from
+  a linked worktree too; whether its own file tool is
   held by the OS sandbox; whether the temp folders can be taken out of the writable set; whether a
   trusted
   project's config can switch hooks off or widen the sandbox; whether a start hook's output reaches
