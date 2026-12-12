@@ -1478,6 +1478,12 @@ class TeamConfig
       # stays open: an Edit deny guards the file tools, not git, which writes there in every worktree.
       File.join(repo_path, '.git', 'hooks', '**'), File.join(repo_path, '.git', 'config'),
       File.join(repo_path, '.git', 'config.worktree'), [File.join(repo_path, '.git', 'worktrees'), '*/config.worktree'],
+      # git's other shared files there (#599): each submodule's hooks and config, at any depth under
+      # modules/ (a nested submodule's git folder is modules/<a>/modules/<b>), and each linked worktree's
+      # commondir and gitdir files, which name the shared repository and the worktree's own folder. When
+      # this .git is a file, none of these is where git keeps them, and check says so (#git_dir_warnings).
+      [File.join(repo_path, '.git', 'modules'), '**/hooks/**'], [File.join(repo_path, '.git', 'modules'), '**/config'],
+      [File.join(repo_path, '.git', 'worktrees'), '*/commondir'], [File.join(repo_path, '.git', 'worktrees'), '*/gitdir'],
       # project settings load from the seat's own folder without a trust prompt, hooks included;
       # the rest of its .claude/ (commands, agents, skills) is ordinary project work
       File.join(workdir(id), '.claude', 'settings.json'), File.join(workdir(id), '.claude', 'settings.local.json'),
@@ -2370,7 +2376,31 @@ class TeamConfig
 
   # What `check` warns about. Warnings do not stop a start.
   def warnings
-    held_message_warnings + merge_warnings + triage_warnings + state_warnings + note_deny_warnings + memory_warnings + limit_warnings
+    held_message_warnings + merge_warnings + triage_warnings + state_warnings + note_deny_warnings + memory_warnings + limit_warnings +
+      git_dir_warnings
+  end
+
+  # The Edit denies on the main checkout's git hooks and config name <repo.path>/.git/... (#590, #599).
+  # When that .git is a file (a clone made with --separate-git-dir, or a checkout that is itself a worktree
+  # or a submodule), git keeps them in the folder the file names, which the denies do not cover. A note, not
+  # a warning: such a checkout works, and the denies were only ever an accident guard. The gitdir line is
+  # read as #memory_root_from_file reads it, and joined as text (#joined).
+  def git_dir_warnings
+    g = File.join(repo_path, '.git')
+    return [] unless File.file?(g)
+
+    text = File.read(g, mode: 'rb').force_encoding(Encoding::UTF_8)
+    gd = text.valid_encoding? ? text[/\Agitdir: *([^\r\n]+)/, 1] : nil
+    unless gd
+      return ["note: the main checkout's .git (#{log_field(g)}) is a file that names no git folder (no gitdir line). " \
+              "The Edit denies on the repository's hooks and config name #{log_field(g)}/ and do not cover where git keeps them."]
+    end
+
+    ["note: the main checkout's .git (#{log_field(g)}) is a file, so git keeps the repository's hooks and config in the " \
+     "git folder it names (#{log_field(joined(repo_path, gd))}). The Edit denies on them name #{log_field(g)}/ and do not cover that folder."]
+  rescue SystemCallError => e
+    ["note: the main checkout's .git (#{log_field(g)}) is a file that cannot be read (#{log_field(e.message)}). " \
+     "The Edit denies on the repository's hooks and config name #{log_field(g)}/ and may not cover where git keeps them."]
   end
 
   # A project seat whose folder's checkout cannot be told (#409, see #memory_root) has only the
