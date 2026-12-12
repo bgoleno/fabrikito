@@ -179,6 +179,16 @@ gnu_stat $T/gnustat2; r0=$(wc -l < $RL)
 out=$(PATH=$T/gnustat2:$PATH TEAM_ROLE=em $S -c $T/tx.yaml say n1 "GNUSTAT text" 2>&1); rc=$?; sleep 0.5
 [ $rc -ne 0 ] && echo "$out" | grep -qF "input box" && ! echo "$out" | grep -qF "a symlink, a FIFO or a hard link" && [ "$(wc -l < $RL)" -eq $((r0 + 1)) ] && [ "$(tail -1 $RL | cut -f2-4)" = "em	n1	box-text" ] \
   && ok "say with a GNU stat first on PATH reads the logs' link counts: the refusal for the box goes out and is logged" || { bad "say with a GNU stat first on PATH (rc=$rc)"; echo "$out"; tail -2 $RL; }
+# And it still sees a second name (#565): the count the layer reads in GNU's form, once the BSD form fails,
+# is the real one, so a hard link at messages.log is refused as with the system's stat, and the file behind
+# the other name comes out byte for byte as it went in.
+printf 'other name\n' > $T/ml-sent; cp $T/ml-sent $T/ml-sent.want
+mv $T/state/messages.log $T/state/messages.log.keep && ln $T/ml-sent $T/state/messages.log
+[ $T/state/messages.log -ef $T/ml-sent ]; linked=$? # the link was made: the case means nothing otherwise
+out=$(PATH=$T/gnustat2:$PATH TEAM_ROLE=em $S -c $T/tx.yaml say n1 "GNUSTAT hardlink text" 2>&1); rc=$?; sleep 0.5
+rm "$T/state/messages.log" && mv "$T/state/messages.log.keep" "$T/state/messages.log"
+[ $linked = 0 ] && [ $rc -ne 0 ] && echo "$out" | grep -F "$T/state/messages.log" | grep -qF "a symlink, a FIFO or a hard link" && cmp -s $T/ml-sent $T/ml-sent.want && ! grep -qF "GNUSTAT hardlink text" $T/state/messages.log \
+  && ok "say with a GNU stat first on PATH refuses a hard link at messages.log and leaves the other name's file as it was" || { bad "say through a hard-linked messages.log with a GNU stat first on PATH (rc=$rc)"; echo "$out"; cat $T/ml-sent; }
 # With no shasum, the repeat refusal still works: the layer hashes with sha256sum on Linux (#377).
 if [ "$FAB_OS" = linux ]; then
   mkdir -p $T/noshasum; printf '#!/bin/sh
