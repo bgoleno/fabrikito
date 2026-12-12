@@ -277,6 +277,22 @@ for p in "$T/repo/.mcp.json" "$T/repo/.claude/settings.json" "$T/state/settings/
 done
 [ "$T" != "$RT" ] && [ -z "$missing" ] && ok "a protected path reached through a symlink is denied by both spellings" || { bad "configured spellings missing:$missing"; }
 rules $T/state/settings/w1.json deny | grep -E "^Edit\(/($RT|$T)/repo/\.claude/(\*\*|worktrees)" && bad "a deny covers <repo>/.claude/worktrees" || ok "no deny covers <repo>/.claude/worktrees (Claude Code's own worktrees stay editable)"
+# The main checkout's shared git hooks and config, which git runs or reads in every worktree and in the
+# owner's own checkout (#590): an Edit deny on each for every seat, in both spellings. The * in
+# worktrees/*/ is a glob over each linked worktree's folder, so it is not escaped. The rest of .git/
+# (objects, refs, each worktree's HEAD and index) stays open to the Edit tool, as git itself is.
+missing=""
+for s in em w1; do
+  for r in "$T" "$RT"; do
+    for p in "$r/repo/.git/hooks/**" "$r/repo/.git/config" "$r/repo/.git/config.worktree" "$r/repo/.git/worktrees/*/config.worktree"; do
+      rules $T/state/settings/$s.json deny | grep -qxF "Edit(/$p)" || missing="$missing $s:$p"
+    done
+  done
+done
+[ "$T" != "$RT" ] && [ -z "$missing" ] && ok "em.json, w1.json: Edit deny on the main checkout's .git/hooks, config, config.worktree and worktrees/*/config.worktree, both spellings (#590)" \
+  || { bad "the main checkout's .git denies missing:$missing"; rules $T/state/settings/w1.json deny | grep -F '/.git/'; }
+rules $T/state/settings/w1.json deny | grep -E "^Edit\(/($RT|$T)/repo/\.git(/\*\*|/worktrees/\*\*|/objects|/refs)?\)$" \
+  && bad "a deny covers all of the main checkout's .git/, its worktrees/, objects or refs" || ok "no deny covers all of the main checkout's .git/, its worktrees/, objects or refs (#590)"
 rules $T/state/settings/em.json deny | grep -qxF "Edit(/$RT/proj/.claude/settings.json)" && ok "em.json: protects em's own workdir settings" || bad "em.json: workdir settings deny"
 esc=$(TEAM_STATE_DIR='/tmp/sf-e2e-no[such]*dir' ruby $SRC/lib/team_config.rb $T/team.yaml settings em | ruby -rjson -e 'puts JSON.parse(STDIN.read)["permissions"]["deny"]' | grep "sf-e2e-no")
 echo "$esc" | grep -qxF "Edit(/$RTMP/sf-e2e-no\\[such\\]\\*dir/settings/**)" &&echo "$esc" | grep -qxF 'Edit(//tmp/sf-e2e-no\[such\]\*dir/settings/**)' && ok "glob characters in a protected path are escaped" || { bad "glob escaping"; echo "$esc"; }
