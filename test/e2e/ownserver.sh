@@ -20,7 +20,7 @@ ow_yaml() {
 }
 # owr <state folder> <env assignments...> <command...>: runs it through the recording stand-in with TMUX and
 # TMUX_TMPDIR unset, so nothing but the team file can lead it to a server; sets out, rc and calls.
-owr() { local st=$1; shift; : > $T/ow.log; out=$(env -u TMUX -u TMUX_TMPDIR OW_LOG=$T/ow.log "PATH=$T/owtmux:$PATH" TEAM_STATE_DIR=$st TEAM_VIEW=0 "$@" 2>&1 </dev/null); rc=$?; calls=$(grep -c . $T/ow.log); }
+owr() { local st=$1; shift; : > $T/ow.log; out=$(env -u TMUX -u TMUX_TMPDIR OW_LOG=$T/ow.log "PATH=$T/owtmux:$PATH" "TEAM_STATE_DIR=$st" TEAM_VIEW=0 "$@" 2>&1 </dev/null); rc=$?; calls=$(grep -c . $T/ow.log); }
 # ow_one <socket>: every recorded call but tmux -V begins with -S <socket>, and there was at least one.
 ow_one() { [ "$calls" -gt 0 ] && awk -F'\t' -v s="$1" '$1 == "-V" { next } !($1 == "-S" && $2 == s) { n++ } END { exit n > 0 }' $T/ow.log; }
 ow_show() { echo "rc=$rc calls=$calls"; sed 's/\t/ /g' $T/ow.log | head -5; echo "$out" | tail -4; }
@@ -81,15 +81,16 @@ ow_one "$s1" && echo "$out" | grep -qF "tmux server: $s1, running, pid $owpid" &
 # server's environment holds none of them: the same variables as the first team's, started from a plain shell.
 ow_yaml $T/ow2.yaml o2 o2 own
 s2=$OWT/ow2/tmux/server
-# The seat's temp folder pair (roles.<id>.tmpdir sets TMPDIR and CLAUDE_CODE_TMPDIR=<it>/claude) goes too, so its
-# TMPDIR is the plain shell's; a CLAUDE_* setting of the user's own (CLAUDE_OW_SETTING here) stays.
+# The seat's temp folder pair (roles.<id>.tmpdir sets TMPDIR and CLAUDE_CODE_TMPDIR=<it>/claude) goes too, and
+# TMPDIR is the per-user one the system gives a login (macOS; none on Linux), not the seat's nor the shared /tmp;
+# a CLAUDE_* setting of the user's own (CLAUDE_OW_SETTING here) stays.
 owr $T/ow2 TEAM_ROLE=sa TEAM_CONFIG=$T/sk.yaml TEAM_SCRIPT=$S CLAUDECODE=1 CLAUDE_CODE_ENTRYPOINT=cli CLAUDE_CODE_MESSAGING_TOKEN=x DISABLE_AUTOUPDATER=1 TMUX_PANE=%9 TMPDIR=$T/owseat CLAUDE_CODE_TMPDIR=$T/owseat/claude CLAUDE_OW_SETTING=1 $S -c $T/ow2.yaml up --no-view
 ow_one "$s2" && ow_up "$s2" o2-oa && ! ow_up "$s1" o2-oa && ! ow_up "$s2" o1-oa && ok "two teams with tmux_server: own run on two servers" || { bad "the second team's server"; ow_show; }
-owenv() { tmux -S "$1" show-environment -g 2>/dev/null | sed -n 's/^\([^=-][^=]*\)=.*/\1/p' | grep -vx CLAUDE_OW_SETTING | sort; }
+owenv() { tmux -S "$1" show-environment -g 2>/dev/null | sed -n 's/^\([^=-][^=]*\)=.*/\1/p' | grep -vxE "CLAUDE_OW_SETTING|TMPDIR" | sort; }
 e2=$(owenv "$s2")
 ! echo "$e2" | grep -qE '^(TEAM_.*|TMUX|TMUX_PANE|DISABLE_AUTOUPDATER|CLAUDECODE|CLAUDE_CODE_ENTRYPOINT|CLAUDE_CODE_MESSAGING_TOKEN|CLAUDE_CODE_TMPDIR)$' && echo "$e2" | grep -qx HOME && [ "$e2" = "$(owenv "$s1")" ] \
-  && [ "$(tmux -S "$s2" show-environment -g TMPDIR 2>&1)" = "$(tmux -S "$s1" show-environment -g TMPDIR 2>&1)" ] && tmux -S "$s2" show-environment -g CLAUDE_OW_SETTING >/dev/null 2>&1 \
-  && ok "a team started from a seat's shell gets the server environment a plain shell gives: none of the seat's variables, its TMPDIR neither, the user's own settings kept" || { bad "the second server's environment"; diff <(owenv "$s1") <(echo "$e2") | head -8; tmux -S "$s2" show-environment -g TMPDIR; }
+  && [ "$(tmux -S "$s2" show-environment -g TMPDIR 2>/dev/null)" = "$(ow_tmp=$(user_temp_dir) && echo "TMPDIR=$ow_tmp")" ] && tmux -S "$s2" show-environment -g CLAUDE_OW_SETTING >/dev/null 2>&1 \
+  && ok "a team started from a seat's shell gets the server environment a plain shell gives: none of the seat's variables, its TMPDIR the system's per-user one, the user's own settings kept" || { bad "the second server's environment"; diff <(owenv "$s1") <(echo "$e2") | head -8; tmux -S "$s2" show-environment -g TMPDIR; }
 
 # Stopping one team's server leaves the other's seats, and a bare kill-server (TMUX unset) ends neither.
 env -u TMUX TMUX_TMPDIR=$T/owbare tmux new-session -d -s owdummy 2>/dev/null
@@ -189,10 +190,10 @@ if le5=$($LE new 2>/dev/null) && [ -d "$le5" ]; then
   s5=$(cd "$le5" && pwd -P)/state/tmux/server
   $LE run "$le5" env TEAM_VIEW=0 $S -c $T/ow5.yaml up --no-view >/dev/null 2>&1
   p5=$(cat "$le5/state/tmux/server.pid" 2>/dev/null)
-  ow_up "$s5" o5-oa && [ -n "$p5" ] && ok "a team with tmux_server: own started under test/live-env.sh run is on the server in its state folder" || bad "o5 under live-env.sh: not on $s5 (pid '$p5')"
+  TMUX_GUARD_ROOTS=$le5 ow_up "$s5" o5-oa && [ -n "$p5" ] && ok "a team with tmux_server: own started under test/live-env.sh run is on the server in its state folder" || bad "o5 under live-env.sh: not on $s5 (pid '$p5')"
   # The environment's own run lock and its live-test label reach that server, as they reach the private one (#348, #115).
-  case $(tmux -S "$s5" show-environment -g FABRIKITO_RUN_LOCK 2>&1) in FABRIKITO_RUN_LOCK=*/lock/run-exclusive.lock) ow_lk=1 ;; *) ow_lk= ;; esac
-  [ -n "$ow_lk" ] && [ "$(tmux -S "$s5" show-environment -g TEAM_ROLE 2>&1)" = TEAM_ROLE=live-test ] && ok "a live test's run lock and its live-test label reach the team's own server" || bad "the live test's variables on o5's server: $(tmux -S "$s5" show-environment -g 2>&1 | grep -E '^(FABRIKITO_RUN_LOCK|TEAM_ROLE)=' | tr '\n' ' ')"
+  case $(TMUX_GUARD_ROOTS=$le5 tmux -S "$s5" show-environment -g FABRIKITO_RUN_LOCK 2>&1) in FABRIKITO_RUN_LOCK=*/lock/run-exclusive.lock) ow_lk=1 ;; *) ow_lk= ;; esac
+  [ -n "$ow_lk" ] && [ "$(TMUX_GUARD_ROOTS=$le5 tmux -S "$s5" show-environment -g TEAM_ROLE 2>&1)" = TEAM_ROLE=live-test ] && ok "a live test's run lock and its live-test label reach the team's own server" || bad "the live test's variables on o5's server: $(TMUX_GUARD_ROOTS=$le5 tmux -S "$s5" show-environment -g 2>&1 | grep -E '^(FABRIKITO_RUN_LOCK|TEAM_ROLE)=' | tr '\n' ' ')"
   $LE down "$le5" >/dev/null 2>&1; OW_LE=
   for i in 1 2 3 4 5 6; do [ -n "$p5" ] && kill -0 "$p5" 2>/dev/null || break; sleep 0.5; done
   if [ -n "$p5" ] && ! kill -0 "$p5" 2>/dev/null && [ ! -e "$le5" ]; then ok "test/live-env.sh down stops the team's own server before it removes the folder"
