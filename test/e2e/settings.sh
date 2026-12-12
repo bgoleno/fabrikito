@@ -468,6 +468,23 @@ echo "$chk" | grep -qF "claude    : $RT/bin/claude, version 9.9.9" && echo "$chk
 mkdir -p $T/cc && cc -o $T/cc/claude $T/c.c && mv $T/cc/claude $T/bin/claude
 $S -c $T/team.yaml status | grep -E "^em " | grep -qF "$RT/state/bin/claude-9.9.9/claude" && ok "status: after the shared claude is replaced, em still runs its intact copy" || { bad "status after shared replace"; $S -c $T/team.yaml status; }
 echo "$chk" | grep -qF "updates   : Claude Code's auto-updater is off in every seat (DISABLE_AUTOUPDATER=1)" && ok "check: says the auto-updater is off in seats" || bad "check: updater line"
+# check shows how many heavy runs may hold the run lock at once, and where that number came from (#559):
+# the host file run-exclusive.slots in the lock's folder, lowered by FABRIKITO_RUN_SLOTS, or the default.
+ck_sf=$(dirname "$FABRIKITO_RUN_LOCK")/run-exclusive.slots; rm -f "$ck_sf"; mkdir -p -m 700 "$(dirname "$ck_sf")" # the lock folder: no run has made it before this area
+echo "$chk" | grep -qxF "run lock  : 1 at once (the default: there is no $ck_sf)" \
+  && ok "check: the run lock line shows 1 at once by default, naming the host file that would set it" || { bad "check: the run lock line by default"; echo "$chk" | grep "^run lock"; }
+echo 2 > "$ck_sf"
+ck2=$($S -c $T/team.yaml check 2>&1 | grep '^run lock'); ck1=$(FABRIKITO_RUN_SLOTS=1 $S -c $T/team.yaml check 2>&1 | grep '^run lock')
+rm -f "$ck_sf"
+[ "$ck2" = "run lock  : 2 at once (from $ck_sf)" ] && [ "$ck1" = "run lock  : 1 at once (FABRIKITO_RUN_SLOTS=1, lowering 2 in $ck_sf)" ] \
+  && ok "check: the run lock line shows the number from the host file, and the environment's lower one with what it lowers" || { bad "check: the run lock line with the host file"; echo "$ck2"; echo "$ck1"; }
+# In a lock folder its group can write, every run refuses the folder, so check shows that refusal and
+# not the file's number (sec on #568).
+(umask 077; echo 2 > "$ck_sf"); chmod 770 "$(dirname "$ck_sf")"
+ckg=$($S -c $T/team.yaml check 2>&1 | grep '^run lock')
+chmod 700 "$(dirname "$ck_sf")"; rm -f "$ck_sf"
+echo "$ckg" | grep -qF "$(dirname "$ck_sf") can be written by its group or by others (mode 770), and the lock is never taken in it" && ! echo "$ckg" | grep -qF "at once" \
+  && ok "check: the run lock line shows the refusal of a lock folder its group can write, not the number in it" || { bad "check: the run lock line in a folder its group can write"; echo "$ckg"; }
 echo "$chk" | grep -qF "add to" && ok "check: says the rules add to the user's and the repo's own settings" || bad "check: add-to note"
 # The gate runs as a Stop hook for roles with gate_on_stop (w1) and for no other role.
 hook=$(ruby -rjson -e 'j = JSON.parse(File.read(ARGV[0])); h = j.dig("hooks", "Stop", 0, "hooks", 0) || {}; puts [j["hooks"]["Stop"].size, h["type"], h["command"], *h["args"], h["timeout"], j["disableAllHooks"].inspect].join(" | ")' $T/state/settings/w1.json 2>&1)
