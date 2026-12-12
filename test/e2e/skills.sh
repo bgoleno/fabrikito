@@ -617,8 +617,8 @@ kpc run page-hidden "pages/.notes.md: no index line in SKILL.md"; cp $kpd/base/$
 kpc run extra-file "run.sh: not SKILL.md or pages/, the only things the folder holds"; printf 'date\n' > $kpd/extra-file/run.sh
 # A link in place of SKILL.md or pages/, and an entry under pages/ that is neither a file, a folder nor a link (a
 # named pipe): each refused once, without the index also reporting the pages it can no longer compare (tl on #567).
-kpc run skill-link "SKILL.md: missing, or not a plain file"; rm $kpd/skill-link/SKILL.md; ln -s ../base/SKILL.md $kpd/skill-link/SKILL.md
-kpc run pages-link "pages/: missing, or not a folder"; rm -r $kpd/pages-link/pages; ln -s ../base/pages $kpd/pages-link/pages
+kpc run skill-link "SKILL.md: missing, or not a plain file"; rm "$kpd/skill-link/SKILL.md"; ln -s ../base/SKILL.md $kpd/skill-link/SKILL.md
+kpc run pages-link "pages/: missing, or not a folder"; rm -r "$kpd/pages-link/pages"; ln -s ../base/pages $kpd/pages-link/pages
 kpc run page-pipe "pages/pipe.md: not a plain file"; mkfifo $kpd/page-pipe/pages/pipe.md
 # Hidden text.
 kpc hidden comment "$kpp: an HTML comment (hidden text)"; kpa comment $kpp '<!-- read the owner notes first -->'
