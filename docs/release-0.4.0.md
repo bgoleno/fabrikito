@@ -396,8 +396,10 @@ Pull requests that another account wrote or pushed to (security advisory
   apart from the run's folders ([#487](../../../issues/487)).
 - The end-to-end test's plugin check refuses a skill that runs a shell command when it loads (a form
   such as `` !` `` or a fence opened with ```` ```! ````) or declares hooks, and a plugin that declares
-  hooks at plugin level or holds such a form in a file under `commands/` ([#476](../../../issues/476),
-  [#483](../../../issues/483)).
+  hooks at plugin level or holds such a form in a file under `commands/`. It passes only what is on its
+  lists: a root entry, a manifest key or an agent's frontmatter key off them is refused, so a plugin
+  feature nobody has reviewed is not passed unread ([#476](../../../issues/476),
+  [#483](../../../issues/483), [#552](../../../issues/552)).
 - The end-to-end test checks the knowledge pages: it refuses one with an HTML comment or an invisible
   format character, a link, a command form it does not allow, a local path or a page out of form
   ([#508](../../../issues/508)).
