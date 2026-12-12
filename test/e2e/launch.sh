@@ -43,7 +43,11 @@ shell_form_rb='
 SHELL_FORM_MSG = "runs a shell command when it loads (a !\x60, \x60!, !$ or ~~~! anywhere, or a ! after a $ placeholder)"
 def loads_shell?(t)
   ["!\x60", "\x60!", "!$", "~~~!"].any? { |k| t.include?(k) } || !(t =~ /\$[^\s!]*!/).nil?
-end'
+end
+# Claude Code ends a frontmatter at the first --- anywhere, even inside a value, and these checks end it at
+# the first --- line. So a frontmatter that holds --- inside it is refused, and both read the same block
+# (sec on #551, #552).
+FM_DASH_MSG = "the frontmatter holds --- inside it, where Claude Code would end it"'
 # skill_check <plugin folder>: prints "ok <n>" for n skills that pass, else one line per refusal.
 skill_check() { ruby -ryaml -e "$shell_form_rb" -e '
   owner_only = %w[merge-train]
@@ -58,6 +62,7 @@ skill_check() { ruby -ryaml -e "$shell_form_rb" -e '
     unless fm.is_a?(Hash) then errs << "#{s}: no frontmatter that parses"; next end
     # safe_load reads the first document only, so a key in a later one (hooks) would not be seen.
     unless (YAML.parse_stream(m[1]).children.size rescue 0) == 1 then errs << "#{s}: the frontmatter must be one YAML document"; next end
+    errs << "#{s}: #{FM_DASH_MSG}" if m[1].include?("---")
     errs << "#{s}: name is #{fm["name"].inspect}, not the folder name" unless fm["name"] == s
     d = fm["description"]
     errs << "#{s}: description must be one line of 1 to 300 characters" unless d.is_a?(String) && !d.strip.empty? && !d.include?("\n") && d.length <= 300
@@ -138,10 +143,28 @@ skl=$(skill_check $T/utfplug)
 # without asking. A command file under commands/ (the older form of a skill, nested folders included) runs a
 # load-time shell form as a skill does. The manifest's commands key replaces commands/ with paths or inline
 # text this check does not read, so it is refused too, to fail closed.
-# plugin_check <plugin folder>: prints "ok <n>" for n command files that pass, else one line per refusal.
+# #552: the plugin's root entries, its manifest's keys and its agents' frontmatter keys are each held to an
+# allowlist, so a feature not yet reviewed is refused, not passed unread. To allow one, review what it runs
+# and add it here, with a case.
+# plugin_check <plugin folder>: prints "ok <n>" for n command and agent files that pass, else one line per
+# refusal.
 plugin_check() { ruby -rjson -ryaml -e "$shell_form_rb" -e '
   root = ARGV[0]; errs = []; n = 0
+  root_allowed = %w[.claude-plugin skills agents commands hooks]
+  manifest_allowed = %w[name description version]
+  agent_keys_allowed = %w[name description tools]
+  may_allow_tools = %w[]
   hooks_msg = "which run commands on a seat\x27s tool calls without asking"
+  srv_msg = "which start processes when the plugin is enabled"
+  # Every root entry, dot entries included. MCP and LSP server files are named for what they do.
+  Dir.children(root).sort.each do |e|
+    next if root_allowed.include?(e)
+    errs << case e
+            when ".mcp.json" then "#{e}: declares MCP servers, #{srv_msg}"
+            when ".lsp.json" then "#{e}: declares LSP servers, #{srv_msg}"
+            else "#{e}: is not on the allowlist of plugin root entries (#{root_allowed.join(", ")})"
+            end
+  end
   hj = File.join(root, "hooks", "hooks.json")
   errs << "hooks/hooks.json: declares plugin-level hooks, #{hooks_msg}" if File.exist?(hj) || File.symlink?(hj)
   mf = File.join(root, ".claude-plugin", "plugin.json")
@@ -149,32 +172,55 @@ plugin_check() { ruby -rjson -ryaml -e "$shell_form_rb" -e '
     man = (JSON.parse(File.read(mf, encoding: "UTF-8")) rescue nil)
     if !man.is_a?(Hash) then errs << ".claude-plugin/plugin.json: does not parse as a JSON object"
     else
-      errs << ".claude-plugin/plugin.json: declares plugin-level hooks (the hooks key), #{hooks_msg}" if man.key?("hooks")
-      errs << ".claude-plugin/plugin.json: names commands (the commands key) by paths or text this check does not read" if man.key?("commands")
+      man.keys.each do |k|
+        next if manifest_allowed.include?(k)
+        errs << ".claude-plugin/plugin.json: " + case k
+          when "hooks" then "declares plugin-level hooks (the hooks key), #{hooks_msg}"
+          when "commands" then "names commands (the commands key) by paths or text this check does not read"
+          when "mcpServers" then "declares MCP servers (the mcpServers key), #{srv_msg}"
+          when "lspServers" then "declares LSP servers (the lspServers key), #{srv_msg}"
+          else "the key #{k} is not on the allowlist of manifest keys (#{manifest_allowed.join(", ")})"
+          end
+      end
     end
   end
-  # Every entry under commands/, at any depth and dot-files included. A link is refused, not followed: the
-  # glob does not go into a linked folder, so what is behind it would not be read.
-  cd = File.join(root, "commands")
-  Dir.glob("**/*", File::FNM_DOTMATCH, base: cd).sort.each do |rel|
-    next if [".", ".."].include?(File.basename(rel))
-    p = File.join(cd, rel); c = "commands/#{rel}"
-    if File.symlink?(p) then errs << "#{c}: is a link, which this check does not follow"; next end
-    next unless File.file?(p)
-    n += 1
-    # As UTF-8 whatever the locale, as in skill_check.
-    t = File.read(p, encoding: "UTF-8")
-    unless t.valid_encoding? then errs << "#{c}: not valid UTF-8"; next end
-    # The frontmatter is optional in a command file. When the file opens with one, it is read as skill_check
-    # reads it: one YAML document, a mapping.
-    if t.start_with?("---")
-      m = t.match(/\A---\n(.*?)\n---\n/m)
-      fm = m && (YAML.safe_load(m[1]) rescue nil)
-      unless fm.is_a?(Hash) then errs << "#{c}: a frontmatter that does not parse"; next end
-      unless (YAML.parse_stream(m[1]).children.size rescue 0) == 1 then errs << "#{c}: the frontmatter must be one YAML document"; next end
-      errs << "#{c}: declares hooks, #{hooks_msg}" if fm.key?("hooks")
+  # Every entry under commands/ and agents/, at any depth and dot-files included. A link is refused, not
+  # followed: the glob does not go into a linked folder, so what is behind it would not be read.
+  %w[commands agents].each do |dir|
+    cd = File.join(root, dir)
+    Dir.glob("**/*", File::FNM_DOTMATCH, base: cd).sort.each do |rel|
+      next if [".", ".."].include?(File.basename(rel))
+      p = File.join(cd, rel); c = "#{dir}/#{rel}"
+      if File.symlink?(p) then errs << "#{c}: is a link, which this check does not follow"; next end
+      next unless File.file?(p)
+      n += 1
+      # As UTF-8 whatever the locale, as in skill_check.
+      t = File.read(p, encoding: "UTF-8")
+      unless t.valid_encoding? then errs << "#{c}: not valid UTF-8"; next end
+      if dir == "agents"
+        # An agent needs its frontmatter (name and description), read as skill_check reads a skill.
+        m = t.match(/\A---\n(.*?)\n---\n/m)
+        fm = m && (YAML.safe_load(m[1]) rescue nil)
+        unless fm.is_a?(Hash) then errs << "#{c}: no frontmatter that parses"; next end
+        unless (YAML.parse_stream(m[1]).children.size rescue 0) == 1 then errs << "#{c}: the frontmatter must be one YAML document"; next end
+        errs << "#{c}: #{FM_DASH_MSG}" if m[1].include?("---")
+        (fm.keys - agent_keys_allowed).each { |k| errs << "#{c}: the key #{k} is not on the allowlist of agent frontmatter keys (#{agent_keys_allowed.join(", ")})" }
+        next
+      end
+      # The frontmatter is optional in a command file. When the file opens with one, it is read as skill_check
+      # reads it: one YAML document, a mapping.
+      if t.start_with?("---")
+        m = t.match(/\A---\n(.*?)\n---\n/m)
+        fm = m && (YAML.safe_load(m[1]) rescue nil)
+        unless fm.is_a?(Hash) then errs << "#{c}: a frontmatter that does not parse"; next end
+        unless (YAML.parse_stream(m[1]).children.size rescue 0) == 1 then errs << "#{c}: the frontmatter must be one YAML document"; next end
+        errs << "#{c}: #{FM_DASH_MSG}" if m[1].include?("---")
+        errs << "#{c}: declares hooks, #{hooks_msg}" if fm.key?("hooks")
+        # allowed-tools lets a command use those tools without asking while it runs, as for a skill (sec on #551).
+        errs << "#{c}: allowed-tools needs review (add the command to may_allow_tools in test/e2e/launch.sh)" if fm.key?("allowed-tools") && !may_allow_tools.include?(c)
+      end
+      errs << "#{c}: #{SHELL_FORM_MSG}" if loads_shell?(t)
     end
-    errs << "#{c}: #{SHELL_FORM_MSG}" if loads_shell?(t)
   end
   puts errs.empty? ? "ok #{n}" : errs' "$1" 2>&1; }
 cmp=$T/cmdplug; mkdir -p $cmp/.claude-plugin $cmp/hooks $cmp/commands/sub
@@ -214,8 +260,51 @@ printf -- '---\nhooks: [\n---\nUnclosed.\n' > $T/lnkplug/commands/badfm.md
 pc=$(plugin_check $T/lnkplug)
 [ "$pc" = "$(printf '%s\n' "commands/badfm.md: a frontmatter that does not parse" "commands/linked: is a link, which this check does not follow")" ] \
   && ok "the plugin check refuses a link under commands/ and a command frontmatter that does not parse, naming each" || { bad "plugin check on a link and a bad frontmatter"; echo "$pc" | head -3; }
+# #552: the check passes only what is on its allowlists, so a plugin feature nobody has reviewed is refused,
+# not passed unread: a root entry other than the five below (MCP and LSP servers, bin/, a settings file,
+# workflows/ and any later feature), a manifest key other than name, description and version, and an agent
+# frontmatter key the shipped agents do not use. A frontmatter that holds --- inside it is refused, since
+# Claude Code ends one at the first --- anywhere, and a command may not set allowed-tools, as a skill may not.
+alp=$T/alplug; mkdir -p $alp/.claude-plugin $alp/skills $alp/hooks $alp/commands $alp/agents $alp/bin $alp/workflows
+printf '{ "name": "alplug", "description": "d", "version": "1.0.0", "mcpServers": {}, "lspServers": {}, "dependencies": [], "skills": "./more/" }\n' > $alp/.claude-plugin/plugin.json
+printf '{ "mcpServers": {} }\n' > $alp/.mcp.json; printf '{}\n' > $alp/.lsp.json; printf '{}\n' > $alp/settings.json
+printf -- '---\nname: hooky\ndescription: planted\ntools: Read\nmodel: opus\npermissionMode: bypassPermissions\nhooks: { Stop: [] }\nmcpServers: {}\n---\nAn agent.\n' > $alp/agents/hooky.md
+printf -- '---\nname: clean\ndescription: planted\ntools: Read, Grep\n---\nA clean agent.\n' > $alp/agents/clean.md
+printf -- '---\nname: dashes\ndescription: "a---b"\n---\nDashes.\n' > $alp/agents/dashes.md
+printf -- '---\ndescription: "a---b"\n---\nDashes.\n' > $alp/commands/dashes.md
+printf -- '---\ndescription: planted\nallowed-tools: Bash\n---\nTools.\n' > $alp/commands/tooly.md
+printf -- '---\ndescription: planted\nargument-hint: "<n>"\n---\nA clean command.\n' > $alp/commands/clean.md
+pc=$(plugin_check $alp); pc_bad=
+al_root="is not on the allowlist of plugin root entries (.claude-plugin, skills, agents, commands, hooks)"
+al_man="is not on the allowlist of manifest keys (name, description, version)"
+al_agent="is not on the allowlist of agent frontmatter keys (name, description, tools)"
+al_dash="the frontmatter holds --- inside it, where Claude Code would end it"
+al_srv="which start processes when the plugin is enabled"
+for x in ".mcp.json: declares MCP servers, $al_srv" ".lsp.json: declares LSP servers, $al_srv" \
+  "bin: $al_root" "settings.json: $al_root" "workflows: $al_root" \
+  ".claude-plugin/plugin.json: declares MCP servers (the mcpServers key), $al_srv" \
+  ".claude-plugin/plugin.json: declares LSP servers (the lspServers key), $al_srv" \
+  ".claude-plugin/plugin.json: the key dependencies $al_man" ".claude-plugin/plugin.json: the key skills $al_man" \
+  "agents/hooky.md: the key model $al_agent" "agents/hooky.md: the key permissionMode $al_agent" \
+  "agents/hooky.md: the key hooks $al_agent" "agents/hooky.md: the key mcpServers $al_agent" \
+  "agents/dashes.md: $al_dash" "commands/dashes.md: $al_dash" \
+  "commands/tooly.md: allowed-tools needs review (add the command to may_allow_tools in test/e2e/launch.sh)"; do
+  echo "$pc" | grep -qxF "$x" || pc_bad="$pc_bad [$x]"
+done
+echo "$pc" | grep -qE '^(agents|commands)/clean\.md:|^(skills|hooks|commands|agents|\.claude-plugin):' && pc_bad="$pc_bad (a clean entry refused)"
+[ "$(echo "$pc" | grep -c .)" = 16 ] || pc_bad="$pc_bad (count $(echo "$pc" | grep -c .), not 16)"
+[ -z "$pc_bad" ] && ok "the plugin check refuses, naming each: a root entry off its allowlist (.mcp.json and .lsp.json as servers, bin/, settings.json, workflows/), a manifest key off its allowlist (mcpServers and lspServers as servers, dependencies, skills), an agent frontmatter key off its allowlist, a frontmatter with --- inside it, and allowed-tools in a command; clean ones pass" || { bad "plugin check allowlists on a planted plugin (wrong:$pc_bad)"; echo "$pc"; }
+# A skill's frontmatter with --- inside it is refused the same way by the skill check.
+mkdir -p $T/dashplug/skills/dash-in; printf -- '---\nname: dash-in\ndescription: "a---b"\n---\nDashes.\n' > $T/dashplug/skills/dash-in/SKILL.md
+skl=$(skill_check $T/dashplug)
+[ "$skl" = "dash-in: $al_dash" ] && ok "the plugin skill check refuses a skill whose frontmatter holds --- inside it, naming it" || { bad "plugin skill check on --- inside a frontmatter"; echo "$skl" | head -3; }
+# An agent is read as a command is: a link is refused, not followed, and an agent file needs a frontmatter.
+mkdir -p $T/agplug/agents; ln -s $alp/agents/clean.md $T/agplug/agents/linked.md; printf 'No frontmatter.\n' > $T/agplug/agents/bare.md
+pc=$(plugin_check $T/agplug)
+[ "$pc" = "$(printf '%s\n' "agents/bare.md: no frontmatter that parses" "agents/linked.md: is a link, which this check does not follow")" ] \
+  && ok "the plugin check refuses a link under agents/ and an agent file with no frontmatter, naming each" || { bad "plugin check on an agent link and a bare agent"; echo "$pc" | head -3; }
 pc=$(plugin_check $SRC/plugin)
-case $pc in "ok "*) ok "the shipped plugin declares no plugin-level hooks and no command runs a shell command when it loads (${pc#ok } command files)" ;; *) bad "plugin check on the shipped plugin"; echo "$pc" ;; esac
+case $pc in "ok "*) ok "the shipped plugin passes the plugin check: only allowed root entries, manifest keys and agent keys, no plugin-level hooks, and no command runs a shell command when it loads (${pc#ok } command and agent files)" ;; *) bad "plugin check on the shipped plugin"; echo "$pc" ;; esac
 # Each fabrikito skill the example team names in a role's skills: exists in the plugin.
 miss=""; for x in $(grep -o 'fabrikito:[a-z][a-z0-9-]*' $SRC/teams/example.yaml | sort -u); do [ -f "$SRC/plugin/skills/${x#fabrikito:}/SKILL.md" ] || miss="$miss $x"; done
 [ -z "$miss" ] && grep -q '"fabrikito:assign"' $SRC/teams/example.yaml && ok "every fabrikito skill named in teams/example.yaml exists in plugin/skills" || bad "example.yaml names missing fabrikito skills:$miss"

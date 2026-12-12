@@ -1471,6 +1471,13 @@ class TeamConfig
       # instructions kept under .claude/. Seats change these in their worktrees, never here.
       File.join(repo_path, '.mcp.json'), File.join(repo_path, '.claude', 'hooks', '**'),
       File.join(repo_path, '.claude', 'CLAUDE.md'), File.join(repo_path, '.claude', 'rules', '**'),
+      # the main checkout's shared git hooks and config, which git runs or reads in every worktree and in
+      # the owner's own checkout (#590): the repository's config, the main worktree's config.worktree,
+      # and each linked worktree's own (worktrees/<name>/config.worktree, a [folder, glob] pair: the
+      # folder is escaped and spelled both ways, the glob after it is kept as a glob). The rest of .git/
+      # stays open: an Edit deny guards the file tools, not git, which writes there in every worktree.
+      File.join(repo_path, '.git', 'hooks', '**'), File.join(repo_path, '.git', 'config'),
+      File.join(repo_path, '.git', 'config.worktree'), [File.join(repo_path, '.git', 'worktrees'), '*/config.worktree'],
       # project settings load from the seat's own folder without a trust prompt, hooks included;
       # the rest of its .claude/ (commands, agents, skills) is ordinary project work
       File.join(workdir(id), '.claude', 'settings.json'), File.join(workdir(id), '.claude', 'settings.local.json'),
@@ -1484,9 +1491,13 @@ class TeamConfig
          *%w[plugins skills agents commands hooks rules].map { |d| File.join(claude_home, d, '**') }]
       end
     ].flat_map do |p|
-      glob = p.end_with?('/**')
-      base = glob ? p[0...-3] : p
-      [spelled(base), real_path(base)].uniq.map { |b| glob ? "#{glob_escape(b)}/**" : glob_escape(b) }
+      # A path ending in /** is the folder and everything under it; a [folder, glob] pair is that glob
+      # under the folder. Only the folder is escaped and spelled both ways.
+      base, tail = if p.is_a?(Array) then p
+                   elsif p.end_with?('/**') then [p[0...-3], '**']
+                   else [p, nil]
+                   end
+      [spelled(base), real_path(base)].uniq.map { |b| tail ? "#{glob_escape(b)}/#{tail}" : glob_escape(b) }
     end.uniq
   end
 
