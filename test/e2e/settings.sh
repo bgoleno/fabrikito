@@ -293,6 +293,42 @@ done
   || { bad "the main checkout's .git denies missing:$missing"; rules $T/state/settings/w1.json deny | grep -F '/.git/'; }
 rules $T/state/settings/w1.json deny | grep -E "^Edit\(/($RT|$T)/repo/\.git(/\*\*|/worktrees/\*\*|/objects|/refs)?\)$" \
   && bad "a deny covers all of the main checkout's .git/, its worktrees/, objects or refs" || ok "no deny covers all of the main checkout's .git/, its worktrees/, objects or refs (#590)"
+# git's other shared files under the main checkout's .git/ (#599): each submodule's hooks and config, at any depth
+# under modules/ (a nested submodule's git folder is modules/<a>/modules/<b>), and each linked worktree's commondir
+# and gitdir files, which tell git where the shared repository and the worktree are. Every seat, both spellings.
+missing=""
+for s in em w1; do
+  for r in "$T" "$RT"; do
+    for p in "$r/repo/.git/modules/**/hooks/**" "$r/repo/.git/modules/**/config" "$r/repo/.git/worktrees/*/commondir" "$r/repo/.git/worktrees/*/gitdir"; do
+      rules $T/state/settings/$s.json deny | grep -qxF "Edit(/$p)" || missing="$missing $s:$p"
+    done
+  done
+done
+[ "$T" != "$RT" ] && [ -z "$missing" ] && ok "em.json, w1.json: Edit deny on each submodule's hooks and config under .git/modules/, and each worktree's commondir and gitdir, both spellings (#599)" \
+  || { bad "the main checkout's submodule and worktree-link denies missing:$missing"; rules $T/state/settings/w1.json deny | grep -F '/.git/'; }
+rules $T/state/settings/w1.json deny | grep -E "^Edit\(/($RT|$T)/repo/\.git/modules(/\*\*)?\)$" \
+  && bad "a deny covers all of the main checkout's .git/modules/" || ok "no deny covers all of the main checkout's .git/modules/ (#599)"
+# A main checkout whose .git is a file (#599): a clone made with --separate-git-dir, or a checkout that is itself a
+# worktree or a submodule. The denies name <repo.path>/.git/..., which is not where git keeps that repository, so
+# check says so, naming the .git file and the git folder it points to. Written by hand, no git run; the repository
+# folder is there, the checkout's seats are project seats, as no worktree is made. A checkout with a .git folder
+# (the test team's) gets no such note.
+G=$T/g599
+mkdir -p $G/state $G/main $G/sep.git $G/p1 && printf 'gitdir: %s\n' "$G/sep.git" > $G/main/.git || bad "g599: fixtures"
+cat > $G/team.yaml <<Y
+team: tg
+repo: { path: $G/main, github: local/origin.git, base: origin/main }
+project: { name: TestBoard, url: "https://github.com/users/x/projects/9" }
+storage: { volume: $VOL, root: $ROOT }
+sessions: { prefix: tg }
+prompts: { common: $SRC/roles/common.md }
+roles:
+  p1: { title: P1, workdir: { type: project, path: $G/p1 }, prompt_text: "p" }
+Y
+gchk=$(TEAM_STATE_DIR=$G/state $S -c $G/team.yaml check 2>&1)
+echo "$gchk" | grep -F "note: the main checkout's .git ($G/main/.git) is a file" | grep -qF "($G/sep.git)" \
+  && ok "check: a main checkout whose .git is a file gets a note naming it and the git folder it points to (#599)" \
+  || { bad "check: no note for a main checkout whose .git is a file"; echo "$gchk" | grep -n -i -E 'note|warning|git'; }
 rules $T/state/settings/em.json deny | grep -qxF "Edit(/$RT/proj/.claude/settings.json)" && ok "em.json: protects em's own workdir settings" || bad "em.json: workdir settings deny"
 esc=$(TEAM_STATE_DIR='/tmp/sf-e2e-no[such]*dir' ruby $SRC/lib/team_config.rb $T/team.yaml settings em | ruby -rjson -e 'puts JSON.parse(STDIN.read)["permissions"]["deny"]' | grep "sf-e2e-no")
 echo "$esc" | grep -qxF "Edit(/$RTMP/sf-e2e-no\\[such\\]\\*dir/settings/**)" &&echo "$esc" | grep -qxF 'Edit(//tmp/sf-e2e-no\[such\]\*dir/settings/**)' && ok "glob characters in a protected path are escaped" || { bad "glob escaping"; echo "$esc"; }
@@ -311,6 +347,9 @@ base_c=$(echo "$base_rules" | sed 's/^Bash(git push /Bash(git -C * push /')
 [ "$(rules $T/state/settings/em.json ask | grep -E '^Bash\(git (push|-C) ')" = "$base_rules"$'\n'"$base_c" ] && [ "$(echo "$base_c" | grep -c '^Bash(git -C \* push ')" = 8 ] \
   && ok "ask on a push to the base branch written git -C <dir> push: 8 more patterns, after the 8 kept as they were" || { bad "base-branch ask with git -C"; rules $T/state/settings/em.json ask; }
 chk=$($S -c $T/team.yaml check 2>&1)
+# The test team's main checkout has a .git folder: no note about it (#599, the case with a .git file is above).
+echo "$chk" | grep -qF "note: the main checkout's .git" && bad "check: a note about the main checkout's .git for a .git folder" \
+  || ok "check: no note about the main checkout's .git when it is a folder (#599)"
 # check names the fabrikito checkout the team runs from and its commit (#189): a team pinned to a
 # release runs from its own checkout. Not read from $SRC, which may be an export with no .git (tl on
 # #191): a throwaway git checkout of copied files, with a lightweight tag (plain describe skips one),
