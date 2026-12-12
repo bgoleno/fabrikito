@@ -794,6 +794,9 @@ cmd_check() {
   copy=$(printf '%s' "$COPY_PATHS" | paste -sd ',' - | sed 's/,/, /g')
   echo "copy      : ${copy:-none}$([ -n "$copy" ] && echo ' (from the main checkout into each new worktree)')"
   echo "updates   : Claude Code's auto-updater is off in every seat (DISABLE_AUTOUPDATER=1); update by hand, then down and up"
+  # How many heavy runs may hold the host run lock at once, and where that number came from (#559): the
+  # host file in the lock folder, FABRIKITO_RUN_SLOTS lowering it, or the default of 1.
+  echo "run lock  : $(ruby "$HERE/lib/run_exclusive.rb" --slots 2>&1)"
   if resolve_claude; then
     echo "claude    : $CLAUDE_SRC, version $CLAUDE_VERSION; seats run the team's copy $CLAUDE_COPY$([ -x "$CLAUDE_COPY" ] || echo ' (made at the next up)')"
   else
