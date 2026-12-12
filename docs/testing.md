@@ -333,6 +333,11 @@ seat runs has it. A new area file gets all of this without doing anything.
   (`TMUX_GUARD_ROOTS`: the scratch folder for `test/e2e.sh`, the environment's folder for
   `test/live-env.sh run`), every link resolved, and always with `-S` and that socket. The folder of the
   user's own servers, `/tmp/tmux-<uid>`, is never accepted, whatever the roots.
+- With no socket named, tmux checks its folder `tmux-<uid>` before every call: a folder, not a link, owned
+  by the user, with no permission for others. With `-S` it skips that check, so the guard makes it itself for
+  such a call and refuses as tmux would, with tmux's message ([#516](../../../issues/516)). The launcher
+  names its socket with `-S` and makes the same check itself ([#319](../../../issues/319)): the cases in
+  `test/e2e/live.sh` show `up` refused with that folder a link and with unsafe permissions.
 - Any other call fails, with a message that names it and the reason, and is recorded
   (`TMUX_GUARD_LOG`). A run fails at its end if the guard refused a call that no case asked for.
 - With no root that exists, every call is refused. The guard is in the tree and not in the scratch folder,
