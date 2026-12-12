@@ -226,34 +226,37 @@ nothing outside its scratch clone. Use it to see what a real run would do.
      that names it) and its verdict line names `H` (by a prefix of at least 7 characters). A
      verdict at an older head never counts, even where that reviewer has since posted a check of
      `H`: a reviewer who has checked `H` posts `READY at <H>`. If a required reviewer posted a
-     comment naming `H` after its latest verdict and it is not a verdict, stop and ask. `sec`'s
-     clearance line (below) is not such a comment.
+     comment naming `H` after its latest verdict and it is not a verdict, stop and ask. A triage
+     holder's clearance line (below) is not such a comment.
    - **Blocks:** stop if any reviewer's latest verdict on the PR is `CHANGES NEEDED`, or a QA
      check at `H` is `fail` or `could not check` (as above).
    - **Held security points** stop the train even when everything else is ready.
      - **A hold is a marker on the PR:** a PR comment whose whole text is one exact line,
-       `<role id>: one point sent to sec and the EM`, or, for sec's own point,
-       `sec: one change sent to the author and the EM` (`fabrikito:review-pr`,
+       `<role id>: one point sent to sec and the EM`, or, for a triage holder's own point,
+       `<holder id>: one change sent to the author and the EM` (`fabrikito:review-pr`,
        `fabrikito:verify-behavior`, `fabrikito:security-triage` step 6), whoever posted it. Its comment
        id (the number after `issuecomment-` in its URL) names the hold. The same words inside a
        longer comment (a verdict, a design note, a quote) are never a marker: verdicts and QA
        reports refer to a marker on a line `held point: <marker URL>`. If a marker seen earlier in
-       this run is edited or gone, stop. A marker posted by mistake still holds until sec clears it
+       this run is edited or gone, stop. A marker posted by mistake still holds until a triage holder clears it
        as below (`fabrikito:security-triage` step 6). Deleting or editing it clears nothing: a
        reference to it then stops the train (below).
-     - **Cleared** means a comment on the PR whose text starts with `sec` as a whole word (never
-       text quoted inside another comment), with the line
-       `sec: held points for #<n> cleared at <sha>: <comment id>, <comment id>` naming `H`
-       (`fabrikito:security-triage` step 6), alone or inside a `sec` verdict. It clears exactly the
-       markers it names. A marker that no such line at `H` names stops the train. Nothing else
+     - **Cleared** means a comment on the PR whose text starts with the role id of a triage holder as a whole word
+       (never text quoted inside another comment), with the line
+       `<holder id>: held points for #<n> cleared at <sha>: <comment id>, <comment id>` naming `H`
+       (`fabrikito:security-triage` step 6), alone or inside that holder's verdict, where `<holder id>`
+       is the role id the comment starts with. A triage holder is a role your hard rule 5 names as one
+       a possible finding goes to first, beside the EM (`sec` unless the team file names others). The
+       same line from any other role clears nothing, and neither does one whose id is not the one its
+       comment starts with. It clears exactly the markers it names. A marker that no such line at `H` names stops the train. Nothing else
        clears a hold: not a message, not a `READY` alone, not your judgment. A clearance at an
        older head does not count.
      - **A report with no marker yet:** read your progress note from its file (the path your
        role prompt names), not the copy shown at your session's start, which is cut short. An
        entry `marker owed for #<n> by <role id>` stops the train. A security report about this PR
        counts as marked only when it carries the URL of a marker on this PR. One that reached you
-       without it: write that entry, ask the reporter to post a marker and send its URL to sec and
-       you, then stop.
+       without it: write that entry, ask the reporter to post a marker and send its URL to a triage
+       holder and you, then stop.
      - **A reference to a marker that is gone or changed** stops the train. A reference is every id
        in a clearance line, and every link on a `held point: <URL>` line in a verdict or QA report
        (`fabrikito:review-pr` step 7, `fabrikito:verify-behavior` step 8; the line starts with
