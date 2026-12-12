@@ -328,8 +328,9 @@ Nothing else needs a step. The third old variable of step 2, `FACTORY_RUN_EXCLUS
   such as `` !` `` or a fence opened with ```` ```! ````) or declares hooks, and a plugin that declares
   hooks at plugin level or holds such a form in a file under `commands/` ([#476](../../../issues/476),
   [#483](../../../issues/483)).
-- The end-to-end test checks the knowledge pages: it refuses one with hidden text, a link, a command
-  form it does not allow, a local path or a page out of form ([#508](../../../issues/508)).
+- The end-to-end test checks the knowledge pages: it refuses one with an HTML comment or an invisible
+  format character, a link, a command form it does not allow, a local path or a page out of form
+  ([#508](../../../issues/508)).
 
 ## Known limits
 
