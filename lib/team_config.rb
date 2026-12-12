@@ -64,12 +64,13 @@ end
 
 # Text read from a file fabrikito does not own (a seat folder's .git file and its commondir, #434),
 # escaped as the launcher's log_field escapes a field before check prints it: a backslash, a control
-# character and a line or bidirectional formatting character (U+2028-U+202E, U+2066-U+2069) as \xHH
-# by byte (\\, \n, \r and \t by name), and in text that is not valid UTF-8 every byte from 0x80 up,
-# so nothing in it acts on the terminal that reads it.
+# character, a line or bidirectional formatting character (U+2028-U+202E, U+2066-U+2069) and a zero-width
+# character or bidi mark (U+061C, U+200B-U+200F, U+FEFF, #613: a path holding one prints unlike the folder
+# it names) as \xHH by byte (\\, \n, \r and \t by name), and in text that is not valid UTF-8 every byte
+# from 0x80 up, so nothing in it acts on the terminal that reads it.
 def log_field(s)
   s = s.to_s.dup.force_encoding('UTF-8')
-  re = s.valid_encoding? ? /[\\\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/ : (s = s.b; /[\\\x00-\x1f\x7f-\xff]/n)
+  re = s.valid_encoding? ? /[\\\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/ : (s = s.b; /[\\\x00-\x1f\x7f-\xff]/n)
   esc = { '\\' => '\\\\', "\n" => '\n', "\r" => '\r', "\t" => '\t' }
   s.gsub(re) { |c| esc[c] || c.bytes.map { |b| format('\x%02X', b) }.join }
 end
