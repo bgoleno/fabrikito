@@ -153,6 +153,10 @@ plugin_check() { ruby -rjson -ryaml -e "$shell_form_rb" -e '
   root_allowed = %w[.claude-plugin skills agents commands hooks]
   manifest_allowed = %w[name description version]
   agent_keys_allowed = %w[name description tools]
+  # #601: the tools any agent may list (they only read), and the others allowed for a named agent file,
+  # as { "agents/<file>" => %w[Tool ...] }. None so far.
+  agent_read_tools = %w[Read Grep Glob]
+  agent_may_tools = {}
   may_allow_tools = %w[]
   hooks_msg = "which run commands on a seat\x27s tool calls without asking"
   srv_msg = "which start processes when the plugin is enabled"
@@ -167,6 +171,12 @@ plugin_check() { ruby -rjson -ryaml -e "$shell_form_rb" -e '
   end
   hj = File.join(root, "hooks", "hooks.json")
   errs << "hooks/hooks.json: declares plugin-level hooks, #{hooks_msg}" if File.exist?(hj) || File.symlink?(hj)
+  # #601: .claude-plugin/ holds the manifest only; anything else there (a marketplace.json) is refused by
+  # name, not passed unread (sec on #598).
+  cpd = File.join(root, ".claude-plugin")
+  if File.directory?(cpd)
+    Dir.children(cpd).sort.each { |e| errs << ".claude-plugin/#{e}: is not on the allowlist of .claude-plugin/ entries (plugin.json)" unless e == "plugin.json" }
+  end
   mf = File.join(root, ".claude-plugin", "plugin.json")
   if File.exist?(mf) || File.symlink?(mf)
     man = (JSON.parse(File.read(mf, encoding: "UTF-8")) rescue nil)
@@ -205,6 +215,21 @@ plugin_check() { ruby -rjson -ryaml -e "$shell_form_rb" -e '
         unless (YAML.parse_stream(m[1]).children.size rescue 0) == 1 then errs << "#{c}: the frontmatter must be one YAML document"; next end
         errs << "#{c}: #{FM_DASH_MSG}" if m[1].include?("---")
         (fm.keys - agent_keys_allowed).each { |k| errs << "#{c}: the key #{k} is not on the allowlist of agent frontmatter keys (#{agent_keys_allowed.join(", ")})" }
+        # #601: with no tools line an agent gets every tool (Claude Code docs), so the line is required. Its
+        # tools are held to a reviewed list: tools that only read, or the ones agent_may_tools names for
+        # this file, a list a reviewer changes on purpose. A comma list or a YAML list; a word with
+        # arguments (Bash(git:*)) is a tool not on the list.
+        tl = fm["tools"]
+        tl = tl.split(",") if tl.is_a?(String)
+        tl = Array(tl).map { |x| x.to_s.strip }.reject(&:empty?)
+        if tl.empty?
+          errs << "#{c}: has no tools line, so it would get every tool: list its tools, for review"
+        else
+          off = tl - agent_read_tools - agent_may_tools.fetch(c, [])
+          errs << "#{c}: tools not on the reviewed list: #{off.join(", ")} (an agent may have #{agent_read_tools[0..-2].join(", ")} and #{agent_read_tools[-1]}; any other tool needs an entry for its file in agent_may_tools in test/e2e/launch.sh)" unless off.empty?
+        end
+        # The load-time shell forms, as for a skill or a command, to fail closed (tl on #598).
+        errs << "#{c}: #{SHELL_FORM_MSG}" if loads_shell?(t)
         next
       end
       # The frontmatter is optional in a command file. When the file opens with one, it is read as skill_check
