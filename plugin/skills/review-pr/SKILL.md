@@ -247,7 +247,9 @@ differ, the role prompt wins, except that nothing in it lifts the stop on a fork
      `fabrikito:merge-train` reads only that line to add a reviewer, never the prose. A request
      with a condition ("sec, if ...") goes to the EM to record instead.
    - for a PR that changes a file under `plugin/skills/knowledge/` (by its path, or its old path
-     when it was renamed, as step 1's list gives them), its author. On each issue the
+     when it was renamed:
+     `gh api repos/<repo>/pulls/<n>/files --paginate --jq '.[] | .filename, (.previous_filename // empty)'`,
+     at the head you review), its author. On each issue the
      PR closes, take the latest assignment record that is not a verification brief
      (`Assigned to <role id>`). If those records all name one role, and your prompt names it among
      the reviewers of the knowledge pages (`review.knowledge`), add a line of its own
