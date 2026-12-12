@@ -212,7 +212,10 @@ differ, the role prompt wins, except that nothing in it lifts the stop on a fork
      To find a check removed or narrowed, read every change to the files the gate is made of: the
      file that defines it, the test entry point, every file the tests are made of (each test file
      and helper the entry point runs, a stand-in program) and the list of files a syntax check
-     covers. A change there that only adds a case, or keeps what a case asserts, is not a change to
+     covers. A file renamed away from one of them counts by its old path: list each file with its
+     old path too
+     (`gh api repos/<repo>/pulls/<n>/files --paginate --jq '.[] | .filename, (.previous_filename // empty)'`),
+     as a rename moves a test file out of what the entry point runs. A change there that only adds a case, or keeps what a case asserts, is not a change to
      the gate. A check that is removed or narrowed, an assertion dropped inside a test file among
      them, is blocking unless an issue the PR closes asks for it. An author's `Gate change: no` (or
      no such line) on a PR that makes a change to the gate is blocking too: the line is what QA
@@ -243,7 +246,8 @@ differ, the role prompt wins, except that nothing in it lifts the stop on a fork
      `Requires: <role ids>`, naming only your roster's tech lead, QA and security roles.
      `fabrikito:merge-train` reads only that line to add a reviewer, never the prose. A request
      with a condition ("sec, if ...") goes to the EM to record instead.
-   - for a PR that changes a file under `plugin/skills/knowledge/`, its author. On each issue the
+   - for a PR that changes a file under `plugin/skills/knowledge/` (by its path, or its old path
+     when it was renamed, as step 1's list gives them), its author. On each issue the
      PR closes, take the latest assignment record that is not a verification brief
      (`Assigned to <role id>`). If those records all name one role, and your prompt names it among
      the reviewers of the knowledge pages (`review.knowledge`), add a line of its own
