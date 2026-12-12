@@ -19,7 +19,8 @@ exists, a team on a pinned release has none of it, and 0.3.0 is the latest relea
    remove it, before `up`. No rule of 0.4.0 names the old folder. If you upgraded without stopping
    first, 0.4.0 refuses `up` and `down` there: stop the seats with
    `TEAM_STATE_DIR=<the absolute path of the folder spelt without those characters> ./fabrikito down --yes`
-   (0.4.0 refuses a relative value), then move the contents. A team whose paths have none of these characters has nothing to do here.
+   (0.4.0 refuses a relative value), then move the contents. A team whose paths have none of these
+   characters has nothing to do here.
 
 2. **If you set a variable with an old name, add the new name beside it.** 0.4.0 reads both, and the
    new name wins when both are set. Drop the old name once no checkout from before the rename runs on
@@ -113,11 +114,15 @@ Nothing else needs a step. The third old variable of step 2, `FACTORY_RUN_EXCLUS
   renamed, a changed prefix or session name) on a `LEFTOVER` line, `down` lists it, and `down --yes`
   stops it ([Options](commands.md#the-commands)).
 
-**Knowledge pages** ([#506](../../../issues/506), [#509](../../../issues/509))
+**Knowledge pages** ([#506](../../../issues/506), [#507](../../../issues/507), [#508](../../../issues/508),
+[#509](../../../issues/509), [#510](../../../issues/510), [#511](../../../issues/511))
 
 - Every seat can load `/fabrikito:knowledge`: short pages of general, checked facts about tmux, bash,
   git, gh, ruby, Claude Code, macOS and Linux, with an index to read first. Each page says how its fact
-  was checked and on which versions. This release ships the skill and its first page.
+  was checked and on which versions. This release ships the skill with nine pages, on tmux, bash, ruby,
+  a login shell's `PATH` on macOS and scripting iTerm.
+  [Knowledge pages](knowledge.md) says what a page is, where a fact belongs, and how a page is read,
+  proposed and reviewed.
 - The pages come with the plugin, so a team run from a release reads that release's pages and gets new
   pages when it upgrades. With `sessions.claude.plugin: false` there are none
   ([Loading it](plugin.md#loading-it), [What comes from where](pinned-release.md#what-comes-from-where)).
@@ -127,6 +132,10 @@ Nothing else needs a step. The third old variable of step 2, `FACTORY_RUN_EXCLUS
   writes one. A lesson from a security finding goes to `sec` and the EM first. The shared prompt and
   `fabrikito:retro` say so ([Issues first](workflow.md#issues-first)). A team with its own copy of
   `roles/common.md` (`prompts.common`) has this rule only if it adds it.
+- `review.knowledge` in the team file names the roles that review a pull request that changes a page.
+  `check` shows them, every seat's prompt names them, and `review-pr`, `assign` and `merge-train` add
+  them to the reviewers a pull request already needs. Without the key nothing changes
+  ([The team file](team-file.md#its-parts)).
 
 **Folders whose name is not valid UTF-8, on Linux** ([#472](../../../issues/472),
 [#493](../../../issues/493))
@@ -147,8 +156,9 @@ Nothing else needs a step. The third old variable of step 2, `FACTORY_RUN_EXCLUS
   `triage: false` takes the folder from `sec`. `check` lists the holders on its `triage` line
   ([Second security seat](safety.md#second-security-seat), [The team file](team-file.md#its-parts)).
 - The message log keeps no body of a message to or from any role that holds the folder, not only `sec`
-  ([The message log](messaging.md#the-message-log)). Each seat learns the set when it starts: after you
-  add a security seat, restart the seats already running before a security point goes to the new one.
+  ([The message log](messaging.md#the-message-log)). Each seat learns the set, and its own rules on the
+  folder, when it starts: after you add a security seat or take the folder from one, restart the seats
+  already running, before a security point goes to a new one.
 
 ## Changed
 
@@ -224,6 +234,10 @@ Nothing else needs a step. The third old variable of step 2, `FACTORY_RUN_EXCLUS
 - On Linux, a folder whose ACL gives write to the running user alone is not refused.
 - `check` and `run-exclusive` load from an install folder whose name holds an invisible format
   character such as U+200C.
+- A file next to the lock, `run-exclusive.slots`, lets more than one heavy run hold the lock at once.
+  Without it runs go one at a time, as before, and `check` shows the number in force on its `run lock`
+  line ([More than one run at a time](testing.md#more-than-one-run-at-a-time),
+  [#559](../../../issues/559)).
 
 **The checks for the default tmux server** ([#418](../../../issues/418), [#463](../../../issues/463),
 [#469](../../../issues/469))
@@ -287,6 +301,9 @@ Nothing else needs a step. The third old variable of step 2, `FACTORY_RUN_EXCLUS
 - [Design: one team on several hosts](design-distributed-teams.md), with its
   [decision log](design-distributed-teams-decisions.md): a proposed design for a later release. Nothing
   in it is built ([#502](../../../issues/502)).
+- [Design: seats on other agent harnesses](design-other-harnesses.md) and
+  [Design: Claude Code seats on other providers' models](design-other-models.md): proposed designs.
+  Nothing in them is built ([#575](../../../issues/575), [#576](../../../issues/576)).
 
 **For contributors**
 
@@ -303,6 +320,8 @@ Nothing else needs a step. The third old variable of step 2, `FACTORY_RUN_EXCLUS
   such as `` !` `` or a fence opened with ```` ```! ````) or declares hooks, and a plugin that declares
   hooks at plugin level or holds such a form in a file under `commands/` ([#476](../../../issues/476),
   [#483](../../../issues/483)).
+- The end-to-end test checks the knowledge pages: it refuses one with hidden text, a link, a command
+  form it does not allow, a local path or a page out of form ([#508](../../../issues/508)).
 
 ## Known limits
 
