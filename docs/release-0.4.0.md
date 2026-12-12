@@ -18,8 +18,9 @@ exists, a team on a pinned release has none of it, and 0.3.0 is the latest relea
    the state folder: the notes, the message log and the triage records) into the configured one, or
    remove it, before `up`. No rule of 0.4.0 names the old folder. If you upgraded without stopping
    first, 0.4.0 refuses `up` and `down` there: stop the seats with
-   `TEAM_STATE_DIR=<the folder spelt without those characters> ./fabrikito down --yes`, then move the
-   contents. A team whose paths have none of these characters has nothing to do here.
+   `TEAM_STATE_DIR=<the absolute path of the folder spelt without those characters> ./fabrikito down --yes`
+   (0.4.0 refuses a relative value), then move the contents. A team whose paths have none of these
+   characters has nothing to do here.
 
 2. **If you set a variable with an old name, add the new name beside it.** 0.4.0 reads both, and the
    new name wins when both are set. Drop the old name once no checkout from before the rename runs on
@@ -113,6 +114,52 @@ Nothing else needs a step. The third old variable of step 2, `FACTORY_RUN_EXCLUS
   renamed, a changed prefix or session name) on a `LEFTOVER` line, `down` lists it, and `down --yes`
   stops it ([Options](commands.md#the-commands)).
 
+**Knowledge pages** ([#506](../../../issues/506), [#507](../../../issues/507), [#508](../../../issues/508),
+[#509](../../../issues/509), [#510](../../../issues/510), [#511](../../../issues/511))
+
+- Every seat can load `/fabrikito:knowledge`: short pages of general, checked facts about tmux, bash,
+  git, gh, ruby, Claude Code, macOS and Linux, with an index to read first. Each page says how its fact
+  was checked and on which versions, or why it was not run. This release ships the skill with nine
+  pages, on tmux, bash, ruby, a login shell's `PATH` on macOS and scripting iTerm.
+  [Knowledge pages](knowledge.md) says what a page is, where a fact belongs, and how a page is read,
+  proposed and reviewed.
+- The pages come with the plugin, so a team run from a release reads that release's pages and gets new
+  pages when it upgrades. With `sessions.claude.plugin: false` there are none
+  ([Loading it](plugin.md#loading-it), [What comes from where](pinned-release.md#what-comes-from-where)).
+  The `Edit` deny on `plugin/` keeps a seat's file tools from changing them: a guard against accidents,
+  not a boundary.
+- A seat that learns a general lesson about a tool sends it to the EM as a proposed page, and never
+  writes one. A lesson from a security finding goes to `sec` and the EM first. The shared prompt and
+  `fabrikito:retro` say so ([Issues first](workflow.md#issues-first)). A team with its own copy of
+  `roles/common.md` (`prompts.common`) has this rule only if it adds it.
+- `review.knowledge` in the team file names the roles that review a pull request that changes a page.
+  `check` shows them, every seat's prompt names them, and `review-pr`, `assign` and `merge-train` add
+  them to the reviewers a pull request already needs. Without the key nothing changes
+  ([The team file](team-file.md#its-parts)).
+
+**Folders whose name is not valid UTF-8, on Linux** ([#472](../../../issues/472),
+[#493](../../../issues/493))
+
+- Every command refuses a folder the team uses whose real path is not valid UTF-8, naming it and
+  saying "Rename that folder, or name another one" ("Rename that folder." for a team's state folder in
+  a state root). A Linux file system takes such a name, reached
+  through a link for example; APFS cannot make one. This covers `repo.path`, the home folder, Claude
+  Code's settings folders and files, the state folder with its triage folder, say records and message
+  log, a project seat's folder, a progress note, a seat's `tmpdir`, an `other_teams` state folder, a
+  state root that holds a team's state folder with such a name, and any path in a seat's rules.
+- If such a path reaches a seat's settings some other way, `up` stops before it starts that seat: the
+  step that writes the seat's settings names the problem in one line and writes no rules.
+
+**A second security seat** ([#343](../../../issues/343), [#492](../../../issues/492))
+
+- `triage: true` on a role makes it hold the security-triage record folder beside `sec`, and
+  `triage: false` takes the folder from `sec`. `check` lists the holders on its `triage` line
+  ([Second security seat](safety.md#second-security-seat), [The team file](team-file.md#its-parts)).
+- The message log keeps no body of a message to or from any role that holds the folder, not only `sec`
+  ([The message log](messaging.md#the-message-log)). Each seat learns the set, and its own rules on the
+  folder, when it starts: after you add a security seat or take the folder from one, restart the seats
+  already running, before a security point goes to a new one.
+
 ## Changed
 
 **Names left from the old project name** ([#273](../../../issues/273))
@@ -135,6 +182,14 @@ Nothing else needs a step. The third old variable of step 2, `FACTORY_RUN_EXCLUS
   `killall tmux`. `check` names them on each seat's line: 108 tmux patterns and 8 for `pkill` and
   `killall`. What is still not covered is in [Safety](safety.md), "What the rules cannot do".
 
+**The main checkout's git hooks and config are denied to `Edit`** ([#590](../../../issues/590))
+
+- Every seat's settings deny `Edit` on the main checkout's `.git/hooks/`, `.git/config`,
+  `.git/config.worktree` and each `.git/worktrees/*/config.worktree`, which git runs or reads in every
+  worktree, as they already did for its `.claude/` files. It guards the `Edit` tool against accidents,
+  not git: a hook installer, `git config` or a command run through another shell gets past it
+  ([Safety](safety.md)).
+
 **A push of the base written `git -C <dir> push` is asked too** ([#346](../../../issues/346))
 
 - The ask on a push to the base branch now also matches `git -C <dir> push ...`, the form a writer
@@ -150,6 +205,20 @@ Nothing else needs a step. The third old variable of step 2, `FACTORY_RUN_EXCLUS
   Code names after that folder's main checkout, which your sessions there load. `check` names that
   checkout on the seat's `added:` line, and warns when it cannot tell it (a worktree of a bare
   repository). Worktree seats are unchanged ([Safety](safety.md)).
+
+**A project seat's folder that is missing** ([#410](../../../issues/410))
+
+- When a `project` seat's folder is not there (a volume that is not mounted), `down`, `status`, `say`,
+  `flush`, `attach`, `view` and `titles` warn and go on, so a running team can still be listed,
+  messaged and stopped, and `status` shows the folder as "(missing)". `up`, `migrate` and `check` still
+  refuse, naming it: mount the volume, or correct the path in the team file. In 0.3.0 every command
+  stopped at that folder ([Troubleshooting](troubleshooting.md), "roles.<id>.workdir.path is not a
+  directory").
+
+**A GNU `stat` first on `PATH` on macOS** ([#550](../../../issues/550))
+
+- `up` checks the seats' copy of `claude`, and every other file-status read, with a GNU `stat` (such as
+  Homebrew's coreutils with `gnubin` first on `PATH`) as it does with the system's.
 
 **The memory deny's coverage warning** ([#434](../../../issues/434), [#448](../../../issues/448),
 [#449](../../../issues/449))
@@ -173,6 +242,10 @@ Nothing else needs a step. The third old variable of step 2, `FACTORY_RUN_EXCLUS
 - On Linux, a folder whose ACL gives write to the running user alone is not refused.
 - `check` and `run-exclusive` load from an install folder whose name holds an invisible format
   character such as U+200C.
+- A file next to the lock, `run-exclusive.slots`, lets more than one heavy run hold the lock at once.
+  Without it runs go one at a time, as before, and `check` shows the number in force on its `run lock`
+  line ([More than one run at a time](testing.md#more-than-one-run-at-a-time),
+  [#559](../../../issues/559)).
 
 **The checks for the default tmux server** ([#418](../../../issues/418), [#463](../../../issues/463),
 [#469](../../../issues/469))
@@ -182,11 +255,13 @@ Nothing else needs a step. The third old variable of step 2, `FACTORY_RUN_EXCLUS
   tmux ignores it. `--default-socket` is still the way to run on the default server
   ([Throwaway teams](commands.md#throwaway-teams)).
 
-**Paths with invisible characters on macOS** ([#442](../../../issues/442))
+**Paths with invisible characters on macOS** ([#442](../../../issues/442), [#497](../../../issues/497))
 
 - A path from the team file or the environment keeps every character, so a folder whose name holds
   U+200C to U+200F, U+202A to U+202E, U+206A to U+206F or U+FEFF is used as configured, not refused
   or replaced by another (step 1 above).
+- With such a character in the state folder's path, `status` shows each running seat's `claude` as it
+  does for any other path, not as `REPLACED`, and a second `up` does not ask to restart it.
 
 **The shared prompt** ([#407](../../../issues/407), [#439](../../../issues/439))
 
@@ -220,16 +295,23 @@ Nothing else needs a step. The third old variable of step 2, `FACTORY_RUN_EXCLUS
   then `merge-train` stops. `review-pr` tells a reviewer, `verify-behavior` tells QA and
   `security-triage` tells sec to link the marker itself on any line that mentions a held point.
 
-**The message log** ([#396](../../../issues/396))
+**The message log** ([#396](../../../issues/396), [#504](../../../issues/504))
 
-- A line separator (U+2028) or paragraph separator (U+2029) in a logged field is escaped, so a record
-  stays on one line ([The message log](messaging.md#the-message-log)).
+- A line separator (U+2028) or paragraph separator (U+2029) in a logged field is escaped, by `say` and
+  by the hook that logs `SendMessage` alike, so a record stays on one line
+  ([The message log](messaging.md#the-message-log)).
 
 **Documentation**
 
 - [Design: Linux hosts](design-linux.md) and [Design: keeping a team within the host's memory](design-resources.md)
   ([#371](../../../issues/371), [#374](../../../issues/374), [#414](../../../issues/414)).
 - The facts page and the 0.3.0 notes name v0.3.0 as the latest release ([#364](../../../issues/364)).
+- [Design: one team on several hosts](design-distributed-teams.md), with its
+  [decision log](design-distributed-teams-decisions.md): a proposed design for a later release. Nothing
+  in it is built ([#502](../../../issues/502)).
+- [Design: seats on other agent harnesses](design-other-harnesses.md) and
+  [Design: Claude Code seats on other providers' models](design-other-models.md): proposed designs.
+  Nothing in them is built ([#575](../../../issues/575), [#576](../../../issues/576)).
 
 **For contributors**
 
@@ -242,6 +324,13 @@ Nothing else needs a step. The third old variable of step 2, `FACTORY_RUN_EXCLUS
   ([Live tests](testing.md#live-tests), [#348](../../../issues/348)).
 - [On Linux](testing.md#on-linux) says what a local Linux run needs: a UTF-8 locale and a home folder
   apart from the run's folders ([#487](../../../issues/487)).
+- The end-to-end test's plugin check refuses a skill that runs a shell command when it loads (a form
+  such as `` !` `` or a fence opened with ```` ```! ````) or declares hooks, and a plugin that declares
+  hooks at plugin level or holds such a form in a file under `commands/` ([#476](../../../issues/476),
+  [#483](../../../issues/483)).
+- The end-to-end test checks the knowledge pages: it refuses one with an HTML comment or an invisible
+  format character, a link, a command form it does not allow, a local path or a page out of form
+  ([#508](../../../issues/508)).
 
 ## Known limits
 
@@ -253,6 +342,3 @@ The standing list is [Known limits](facts.md#known-limits). These are the ones t
 - **Ubuntu 24.04 is the only Linux tested.** WSL 2 and other distributions report `Linux`, so they are
   not refused, and are untested.
 - **The memory limits are read and shown, not enforced** ([#422](../../../issues/422)).
-- **On macOS, a state folder whose path holds one of the characters of step 1 makes `status` show
-  every running seat as `REPLACED`,** and a second `up` asks to restart a seat; restarting it does
-  not clear that ([#497](../../../issues/497)).
