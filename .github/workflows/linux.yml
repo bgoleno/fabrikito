@@ -24,8 +24,10 @@ jobs:
     # change it unannounced.
     runs-on: ubuntu-24.04
     # The e2e alone takes 35 to 45 minutes on these runners (two runs of #380: 35, and over 45, when the
-    # limit stopped it), so the limit leaves room for a slow runner.
-    timeout-minutes: 60
+    # limit stopped it), so the limit leaves room for a slow runner. Green runs now take 41 to 46 minutes,
+    # and a runner 1.4 to 1.5 times slower than another was cancelled at 60 with no failure (#570): 90
+    # leaves room for one about twice as slow as a typical run.
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash

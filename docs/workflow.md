@@ -30,7 +30,8 @@ allows disclosure. A lesson the seat is not sure about (whether it touches a sec
 guard, such as a permission rule, a hook or the tmux guard) counts as one. A page states a tool's
 behaviour or a safe practice, never a weakness of fabrikito or of the project the team works on, an
 exploit or its steps. [`fabrikito:retro`](../plugin/skills/retro/SKILL.md) names a knowledge page as
-one place a principle can go, under the same rule.
+one place a principle can go, under the same rule. See [Knowledge pages](knowledge.md) for what a page
+holds and how it is reviewed.
 
 ## Progress notes
 
