@@ -83,14 +83,31 @@ ow_yaml $T/ow2.yaml o2 o2 own
 s2=$OWT/ow2/tmux/server
 # The seat's temp folder pair (roles.<id>.tmpdir sets TMPDIR and CLAUDE_CODE_TMPDIR=<it>/claude) goes too, and
 # TMPDIR is the per-user one the system gives a login (macOS; none on Linux), not the seat's nor the shared /tmp;
-# a CLAUDE_* setting of the user's own (CLAUDE_OW_SETTING here) stays.
-owr $T/ow2 TEAM_ROLE=sa TEAM_CONFIG=$T/sk.yaml TEAM_SCRIPT=$S CLAUDECODE=1 CLAUDE_CODE_ENTRYPOINT=cli CLAUDE_CODE_MESSAGING_TOKEN=x DISABLE_AUTOUPDATER=1 TMUX_PANE=%9 TMPDIR=$T/owseat CLAUDE_CODE_TMPDIR=$T/owseat/claude CLAUDE_OW_SETTING=1 $S -c $T/ow2.yaml up --no-view
+# a CLAUDE_* setting of the user's own (CLAUDE_OW_SETTING here) stays, and so does the user's sign-in
+# (CLAUDE_CODE_OAUTH_TOKEN). A run-exclusive holder's marker goes (tl on #593): a seat would skip the host lock
+# while that holder lives. So do names of the kind Claude Code gives its own process variables, one a later
+# release adds included (CLAUDE_CODE_*_TOKEN, _SOCKET, _PORT, _ID and CLAUDE_CODE_SESSION*; sec on #593).
+owr $T/ow2 TEAM_ROLE=sa TEAM_CONFIG=$T/sk.yaml TEAM_STATE_REAL=$T/skst TEAM_SCRIPT=$S CLAUDECODE=1 CLAUDE_CODE_ENTRYPOINT=cli CLAUDE_CODE_MESSAGING_TOKEN=x DISABLE_AUTOUPDATER=1 TMUX_PANE=%9 TMPDIR=$T/owseat CLAUDE_CODE_TMPDIR=$T/owseat/claude CLAUDE_OW_SETTING=1 \
+  CLAUDE_CODE_OAUTH_TOKEN=ow-signin FABRIKITO_RUN_EXCLUSIVE_HELD=$T/owlock:1 FACTORY_RUN_EXCLUSIVE_HELD=$T/owlock:1 \
+  CLAUDE_CODE_LATER_TOKEN=x CLAUDE_CODE_LATER_SOCKET=x CLAUDE_CODE_LATER_PORT=1 CLAUDE_CODE_LATER_ID=x CLAUDE_CODE_SESSION_LATER=x \
+  AI_AGENT=claude-code_x GIT_EDITOR=true COREPACK_ENABLE_AUTO_PIN=0 NoDefaultCurrentDirectoryInExePath=1 $S -c $T/ow2.yaml up --no-view
 ow_one "$s2" && ow_up "$s2" o2-oa && ! ow_up "$s1" o2-oa && ! ow_up "$s2" o1-oa && ok "two teams with tmux_server: own run on two servers" || { bad "the second team's server"; ow_show; }
-owenv() { tmux -S "$1" show-environment -g 2>/dev/null | sed -n 's/^\([^=-][^=]*\)=.*/\1/p' | grep -vxE "CLAUDE_OW_SETTING|TMPDIR" | sort; }
+owenv() { tmux -S "$1" show-environment -g 2>/dev/null | sed -n 's/^\([^=-][^=]*\)=.*/\1/p' | grep -vxE "CLAUDE_OW_SETTING|CLAUDE_CODE_OAUTH_TOKEN|TMPDIR|AI_AGENT|GIT_EDITOR|COREPACK_ENABLE_AUTO_PIN|NoDefaultCurrentDirectoryInExePath" | sort; }
+# What Claude Code's Bash tool sets beside its own names: absent from the second server whatever the run's shell had.
+ow_bash=$(tmux -S "$s2" show-environment -g 2>/dev/null | grep -E '^(AI_AGENT|GIT_EDITOR|COREPACK_ENABLE_AUTO_PIN|NoDefaultCurrentDirectoryInExePath)=')
 e2=$(owenv "$s2")
-! echo "$e2" | grep -qE '^(TEAM_.*|TMUX|TMUX_PANE|DISABLE_AUTOUPDATER|CLAUDECODE|CLAUDE_CODE_ENTRYPOINT|CLAUDE_CODE_MESSAGING_TOKEN|CLAUDE_CODE_TMPDIR)$' && echo "$e2" | grep -qx HOME && [ "$e2" = "$(owenv "$s1")" ] \
+! echo "$e2" | grep -qE '^(TEAM_.*|TMUX|TMUX_PANE|DISABLE_AUTOUPDATER|CLAUDECODE|CLAUDE_CODE_ENTRYPOINT|CLAUDE_CODE_MESSAGING_TOKEN|CLAUDE_CODE_TMPDIR|(FABRIKITO|FACTORY)_RUN_EXCLUSIVE_HELD|CLAUDE_CODE_LATER_.*|CLAUDE_CODE_SESSION_LATER)$' && echo "$e2" | grep -qx HOME && [ "$e2" = "$(owenv "$s1")" ] \
   && [ "$(tmux -S "$s2" show-environment -g TMPDIR 2>/dev/null)" = "$(ow_tmp=$(user_temp_dir) && echo "TMPDIR=$ow_tmp")" ] && tmux -S "$s2" show-environment -g CLAUDE_OW_SETTING >/dev/null 2>&1 \
+  && [ "$(tmux -S "$s2" show-environment -g CLAUDE_CODE_OAUTH_TOKEN 2>/dev/null)" = CLAUDE_CODE_OAUTH_TOKEN=ow-signin ] && [ -z "$ow_bash" ] \
   && ok "a team started from a seat's shell gets the server environment a plain shell gives: none of the seat's variables, its TMPDIR the system's per-user one, the user's own settings kept" || { bad "the second server's environment"; diff <(owenv "$s1") <(echo "$e2") | head -8; tmux -S "$s2" show-environment -g TMPDIR; }
+
+# A shell with CLAUDE_CODE_TMPDIR set and no TMPDIR at all: up goes on (tl on #593). Under set -u, bash 4 and
+# later stop at an unset TMPDIR in the comparison of the pair; bash 3.2, macOS's, lets it through, so this case
+# shows the failure on Linux only.
+ow_yaml $T/ow7.yaml o7 o7 own
+owr $T/ow7 CLAUDECODE=1 CLAUDE_CODE_TMPDIR=$T/owseat/claude env -u TMPDIR $S -c $T/ow7.yaml up --no-view
+[ $rc = 0 ] && ow_up "$OWT/ow7/tmux/server" o7-oa && ok "up in own mode goes on with CLAUDE_CODE_TMPDIR set and TMPDIR unset" || { bad "up with TMPDIR unset (rc=$rc)"; ow_show; }
+owr $T/ow7 $S -c $T/ow7.yaml down --yes
 
 # Stopping one team's server leaves the other's seats, and a bare kill-server (TMUX unset) ends neither.
 env -u TMUX TMUX_TMPDIR=$T/owbare tmux new-session -d -s owdummy 2>/dev/null
@@ -172,6 +189,18 @@ owr3 TEAM_STATE_DIR=$T/ow3st $S -c $T/ow3.yaml say oa hi-320
 # passes the throwaway rule, so the label's own rule is what answers).
 owr3 TEAM_ROLE=live-test $S -c $T/ow3.yaml say --default-socket oa hi-320
 [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "TEAM_ROLE 'live-test'" && echo "$out" | grep -qF "TEAM_STATE_DIR" && ok "say as live-test is refused on a team's own server when TEAM_STATE_DIR did not name another state folder" || { bad "say as live-test without TEAM_STATE_DIR in own mode"; ow_show; }
+# A copy of a team file, used from a seat of the team (tl on #593): the seat carries TEAM_STATE_DIR, the team's
+# state folder, which is not the copy's own, so the folder alone would let the copy reach the team's server.
+# A shell that is a seat (TEAM_CONFIG another file) of the team whose state folder that is (TEAM_STATE_REAL) is
+# refused; the same seat with its own file goes on, as a throwaway seat under test/live-env.sh does.
+mkdir -p $T/owcp; cp $T/ow2.yaml $T/owcp/ow2.yaml
+for c in "down --yes" "say ob hi-cp-320" "attach oa" "titles"; do
+  owr $T/ow2 TEAM_ROLE=oa TEAM_CONFIG=$T/ow2.yaml TEAM_STATE_REAL=$OWT/ow2 $S -c $T/owcp/ow2.yaml $c
+  [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "a seat of the team" \
+    && ok "$c with a copy of the team file, from a seat of the team whose state folder it would use, is refused before any tmux call" || { bad "$c with a copy from a seat of the team (rc=$rc)"; ow_show; }
+done
+owr $T/ow2 TEAM_ROLE=oa TEAM_CONFIG=$T/ow2.yaml TEAM_STATE_REAL=$OWT/ow2 $S -c $T/ow2.yaml titles
+[ $rc = 0 ] && ! echo "$out" | grep -qF "a seat of the team" && ok "the seat's own team file goes on from that seat" || { bad "titles with the seat's own file"; ow_show; }
 # A socket folder that is no safe folder stops every command, with the reason, not only check and up.
 owr $T/owop $S -c $T/ow1.yaml status
 [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "open to others" && ok "status is refused, with the reason, when the socket folder is open to others" || { bad "status with an unsafe socket folder"; ow_show; }
@@ -197,7 +226,9 @@ if le5=$($LE new 2>/dev/null) && [ -d "$le5" ]; then
   $LE down "$le5" >/dev/null 2>&1; OW_LE=
   for i in 1 2 3 4 5 6; do [ -n "$p5" ] && kill -0 "$p5" 2>/dev/null || break; sleep 0.5; done
   if [ -n "$p5" ] && ! kill -0 "$p5" 2>/dev/null && [ ! -e "$le5" ]; then ok "test/live-env.sh down stops the team's own server before it removes the folder"
-  else bad "test/live-env.sh down left the team's own server (pid $p5) or the folder"; [ -z "$p5" ] || kill "$p5" 2>/dev/null; fi
+  else bad "test/live-env.sh down left the team's own server (pid $p5) or the folder"
+    # Only the server just seen alive, and still a tmux: a pid that has ended may be another process's by now.
+    [ -n "$p5" ] && kill -0 "$p5" 2>/dev/null && ps -p "$p5" -o comm= 2>/dev/null | grep -q tmux && kill "$p5" 2>/dev/null; fi
 else
   bad "test/live-env.sh new failed"
 fi

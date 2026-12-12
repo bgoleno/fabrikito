@@ -109,6 +109,9 @@ die() { echo "error: $*" >&2; exit 1; }
 # refuse_state_mismatch keys on it too.
 team_shell=""
 { [ -n "${TEAM_ROLE:-}" ] || [ -n "${TEAM_CONFIG:-}" ]; } && team_shell=1
+# The team file of the seat this shell is, if it is one, as it came: state_of_its_own (#320) needs it after
+# TEAM_CONFIG is set to this command's file below.
+SEAT_CONFIG=${TEAM_CONFIG:-}
 case ${1:-} in
   up | down | migrate)
     if [ -z "$config_named" ] && [ -n "$team_shell" ]; then
@@ -446,13 +449,16 @@ own_server_started() {
 # own stays; the seat's gives way to the per-user one a terminal gets, user_temp_dir, not to the shared /tmp).
 # Everything else stays, the user's own CLAUDE_* settings and a live test's run lock among them
 # (test/live-env.sh), and so does TEAM_ROLE=live-test, the label test/live-env.sh run gives its whole
-# environment on purpose. Claude Code names its process variables itself: one a later release adds is not
-# on this list until it is added. The values each seat needs it gets from up: -e on new-session, and its
+# environment on purpose, and the user's sign-in (CLAUDE_CODE_OAUTH_*). Claude Code names its process variables
+# itself: one a later release adds is caught only by the backstop below, by its name's shape, until it is
+# listed. A run-exclusive holder's marker goes too. The values each seat needs it gets from up: -e on new-session, and its
 # launcher. Only in own mode: the default server is the user's, started by them.
 tmux_call_fresh() (
-  local v ut
+  local v ut cc=${CLAUDECODE:-}
   if [ -n "$OWN_SOCK_DIR" ]; then
-    if [ -n "${CLAUDE_CODE_TMPDIR:-}" ] && [ "${CLAUDE_CODE_TMPDIR%/}" = "${TMPDIR%/}/claude" ]; then
+    # ${TMPDIR:-}: under set -u, bash 4 and later stop at an unset TMPDIR (tl on #593); bash 3.2 lets it through.
+    ut=${TMPDIR:-}
+    if [ -n "${CLAUDE_CODE_TMPDIR:-}" ] && [ -n "$ut" ] && [ "${CLAUDE_CODE_TMPDIR%/}" = "${ut%/}/claude" ]; then
       unset TMPDIR
       ut=$(user_temp_dir) && export TMPDIR=$ut
     fi
@@ -463,6 +469,19 @@ tmux_call_fresh() (
         CLAUDE_CODE_ENTRYPOINT | CLAUDE_CODE_EXECPATH | CLAUDE_CODE_SSE_PORT | CLAUDE_CODE_CHILD_SESSION) unset "$v" ;;
         CLAUDE_CODE_SESSION_ID | CLAUDE_CODE_SESSION_ATTENDED | CLAUDE_CODE_MESSAGING_SOCKET) unset "$v" ;;
         CLAUDE_CODE_MESSAGING_TOKEN | CLAUDE_CODE_DISABLE_AUTO_MEMORY | CLAUDE_CODE_TMPDIR) unset "$v" ;;
+        # A run-exclusive holder's marker (lib/run_exclusive.rb, held_by_parent?): it counts while that pid lives,
+        # whoever carries it, so every seat's run-exclusive would skip the host lock (tl on #593).
+        FABRIKITO_RUN_EXCLUSIVE_HELD | FACTORY_RUN_EXCLUSIVE_HELD) unset "$v" ;;
+        # The user's claude.ai sign-in, which Claude Code's docs name as theirs to set: it stays.
+        CLAUDE_CODE_OAUTH_*) ;;
+        # A backstop for a process variable a later Claude Code release adds, by the shape of the ones above, when
+        # up runs under Claude Code (sec on #593).
+        CLAUDE_CODE_SESSION* | CLAUDE_CODE_*_TOKEN | CLAUDE_CODE_*_SOCKET | CLAUDE_CODE_*_PORT | CLAUDE_CODE_*_ID)
+          [ -z "$cc" ] || unset "$v" ;;
+        # What Claude Code's Bash tool sets beside its own names (tl on #593). GIT_EDITOR only as it sets it
+        # (true), so a user's own editor stays.
+        AI_AGENT | COREPACK_ENABLE_AUTO_PIN | NoDefaultCurrentDirectoryInExePath) [ -z "$cc" ] || unset "$v" ;;
+        GIT_EDITOR) [ -z "$cc" ] || [ "$GIT_EDITOR" != true ] || unset GIT_EDITOR ;;
       esac
     done
   fi
@@ -483,9 +502,24 @@ tmux_call_fresh() (
 # folder only set by the variable is not enough: a real team's seats carry TEAM_STATE_DIR too when it was
 # started with one (up hands it on), so a copy of the team file used from such a seat would name the real
 # team's own folder, and with it the real team's server. Compared by real path, as the disk sees them.
+# Nor is a folder that came from a seat (tl on #593): a seat of a team started with TEAM_STATE_DIR carries it, and
+# the copy's own folder (.state/<team> beside the copy's fabrikito) is another one, so the folder alone would let a
+# copy used from that seat reach the team's server. So a shell that is a seat of another team file (SEAT_CONFIG)
+# whose state folder is this one (TEAM_STATE_REAL, which up gives every seat; a seat without it counts as one of
+# this folder) has no state folder of its own here. A seat using its own team file goes on, as a throwaway seat
+# under test/live-env.sh does. OWN_STATE_WHY says which it was, for the refusal.
 state_of_its_own() {
+  local st
+  OWN_STATE_WHY="TEAM_STATE_DIR is not set"
   [ "$(cfg get state.source)" = "TEAM_STATE_DIR in the environment" ] || return 1
-  [ "$(real_path "$STATE")" != "$(real_path "$(cfg get state.own_dir)")" ]
+  st=$(real_path "$STATE")
+  OWN_STATE_WHY="TEAM_STATE_DIR names the folder the team file names itself"
+  [ "$st" != "$(real_path "$(cfg get state.own_dir)")" ] || return 1
+  if [ -n "$SEAT_CONFIG" ] && [ "$(real_path "$SEAT_CONFIG")" != "$(real_path "$CONFIG")" ] \
+    && { [ -z "${TEAM_STATE_REAL:-}" ] || [ "$(real_path "$TEAM_STATE_REAL")" = "$st" ]; }; then
+    OWN_STATE_WHY="this shell is a seat of the team whose state folder TEAM_STATE_DIR names (its team file is $SEAT_CONFIG), so a copy used here would reach that team's server"
+    return 1
+  fi
 }
 refuse_default_tmux() {
   local cmd=$1 what=$2 rc=0 how
@@ -495,7 +529,7 @@ refuse_default_tmux() {
   # what makes a run a throwaway one there is a state folder of its own (state_of_its_own).
   if [ "$TMUX_SERVER" = own ]; then
     ! state_of_its_own || return 0
-    die "refusing to $what for $CONFIG: the team file is outside $HERE/teams/, so it looks like a throwaway team, and with sessions.tmux_server: own it would run on the server in its state folder ($TMUX_SOCK), where the real team with this file runs. Give it a state folder of its own, other than the one the team file names, with TEAM_STATE_DIR: d=\$($HERE/test/live-env.sh new); $HERE/test/live-env.sh run \"\$d\" $SELF -c $CONFIG $cmd. If this team is meant to run there, pass $cmd --default-socket."
+    die "refusing to $what for $CONFIG: the team file is outside $HERE/teams/, so it looks like a throwaway team, and with sessions.tmux_server: own it would run on the server in its state folder ($TMUX_SOCK), where the real team with this file runs ($OWN_STATE_WHY). Give it a state folder of its own, other than the one the team file names, with TEAM_STATE_DIR: d=\$($HERE/test/live-env.sh new); $HERE/test/live-env.sh run \"\$d\" $SELF -c $CONFIG $cmd. If this team is meant to run there, pass $cmd --default-socket."
   fi
   on_default_tmux || rc=$?
   [ $rc != 1 ] || return 0
