@@ -11,7 +11,10 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   prompts, the launcher (`fabrikito`, `lib/`, `roles/`, `plugin/`), any plugin given with `--plugin-dir`
   in `args`, and the claude `wrapper` (its whole `.app` bundle, if it is in one), the main checkout's `.mcp.json`, `.claude/settings.json`,
   `.claude/settings.local.json`, `.claude/CLAUDE.md`, and `.claude/hooks/`, `rules/`, `skills/`,
-  `agents/` and `commands/` (not the root `CLAUDE.md`, which is project work), the
+  `agents/` and `commands/` (not the root `CLAUDE.md`, which is project work), its `.git/hooks/`,
+  `.git/config`, `.git/config.worktree` and each `.git/worktrees/*/config.worktree`, which git runs or
+  reads in every worktree (an accident guard for the `Edit` tool, not for git, such as a hook installer
+  or `git config`, or a command run through another shell), the
   seat's own `.claude/settings.json` and `settings.local.json`, and Claude Code's user settings, MCP
   config, instructions, user-level rules (`rules/`) and extensions under `~/.claude` and in `~/.claude.json` (and, when
   `CLAUDE_CONFIG_DIR` is set where `up` runs, under that folder too, with the `.claude.json` inside
