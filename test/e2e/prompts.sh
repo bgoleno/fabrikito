@@ -142,8 +142,9 @@ st=$(rflat plugin/skills/security-triage/SKILL.md)
   && ok "skill security-triage has each triage holder sign its marker, clearance and record with its own role id, not sec" || bad "skill security-triage signs as sec, not as the holder's own role id (#554)"
 mt=$(rflat plugin/skills/merge-train/SKILL.md)
 echo "$mt" | grep -qF 'whose text starts with the role id of a triage holder as a whole word' \
-  && echo "$mt" | grep -qF 'The same line from any other role clears nothing' && ! echo "$mt" | grep -qF 'whose text starts with `sec` as a whole word' \
-  && ok "skill merge-train counts a clearance line only from a triage holder, the roles rule 5 names, and from no other role" || bad "skill merge-train counts a clearance only from sec, or from any role (#554)"
+  && echo "$mt" | grep -qF 'The same line from any other role clears nothing' && ! echo "$mt" | grep -qF 'starts with `sec` as a whole word' \
+  && echo "$mt" | grep -qF 'or a comment that starts with the role id of a triage holder as a whole word and has that holder'"'"'s clearance line' \
+  && ok "skill merge-train counts a clearance line only from a triage holder, the roles rule 5 names, and from no other role, as a held point's context too" || bad "skill merge-train counts a clearance only from sec, or from any role, here or as a held point's context (#554)"
 echo "--- prompts.project: a project addendum between the common and the role prompt (#190)"
 # A team on the shipped prompts adds its project's specifics in one file instead of copying
 # roles/common.md. Without the key, the rendered prompt must be exactly what it was: the common file,
