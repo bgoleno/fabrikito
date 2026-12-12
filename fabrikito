@@ -349,19 +349,116 @@ real_path() {
 # with -S, so no call depends on TMUX or TMUX_TMPDIR at the moment it runs, and tmux's silent fallback to
 # /tmp has nothing left to act on. When the path cannot be resolved it is used as written, which tmux
 # follows itself; refuse_default_tmux refuses a throwaway team then (#463). #305 makes it a server per team.
-TMUX_SOCK_RAW=$(tmux_socket_path; printf .); TMUX_SOCK_RAW=${TMUX_SOCK_RAW%.}
+# With sessions.tmux_server: own (#320) the socket is the team's own, <state>/tmux/server, whatever TMUX and
+# TMUX_TMPDIR say: the team file alone leads every command, and every hook, to the team's server. Its folder
+# is the launcher's to make (up) and check (own_sock_problem), so tmux_socket_dir_ready has nothing to do.
+TMUX_SERVER=$(cfg get sessions.tmux_server)
+if [ "$TMUX_SERVER" = own ]; then
+  OWN_SOCK_DIR=$STATE/tmux
+  TMUX_SOCK_RAW=$OWN_SOCK_DIR/server
+  TMUX_SOCK_DIR=""
+else
+  OWN_SOCK_DIR=""
+  TMUX_SOCK_RAW=$(tmux_socket_path; printf .); TMUX_SOCK_RAW=${TMUX_SOCK_RAW%.}
+  TMUX_SOCK_DIR=$(tmux_socket_dir; printf .); TMUX_SOCK_DIR=${TMUX_SOCK_DIR%.}
+fi
 TMUX_SOCK_REAL=$(real_path "$TMUX_SOCK_RAW") || TMUX_SOCK_REAL=""
 TMUX_SOCK=${TMUX_SOCK_REAL:-$TMUX_SOCK_RAW}
-TMUX_SOCK_DIR=$(tmux_socket_dir; printf .); TMUX_SOCK_DIR=${TMUX_SOCK_DIR%.}
+
+# Why the team's own socket folder cannot be used, or nothing when it can or is not there yet (up makes it).
+# It must be a folder of the user's, not a link, with no permission for anyone else: tmux checks the same of
+# the folder it makes itself, but not of one named with -S, and whoever can write in it can put another
+# server's socket in its place.
+own_sock_problem() {
+  local m
+  [ -n "$OWN_SOCK_DIR" ] || return 0
+  if [ -L "$OWN_SOCK_DIR" ]; then echo "is a link"; return 0; fi
+  [ -e "$OWN_SOCK_DIR" ] || return 0
+  if [ ! -d "$OWN_SOCK_DIR" ]; then echo "is not a folder"; return 0; fi
+  if [ ! -O "$OWN_SOCK_DIR" ]; then echo "is not yours"; return 0; fi
+  m=$(fs_mode_sys "$OWN_SOCK_DIR") || { echo "has a mode that could not be read"; return 0; }
+  [ "${m#"${m%??}"}" = 00 ] || { echo "is open to others than you (mode $m)"; return 0; }
+  # The socket's own name: the launcher names the socket by its real path, so a link there would lead every
+  # command to whatever server it points at.
+  [ ! -L "$OWN_SOCK_DIR/server" ] || echo "holds a link named server, where the team's socket belongs"
+}
+# The socket path's length in bytes, which is what tmux's limit counts.
+sock_len() { printf '%s' "$TMUX_SOCK" | LC_ALL=C wc -c | tr -d ' '; }
+# own_sock_refuse <what it would do>: in own mode, stop with the two ways out when the team's socket cannot be
+# used: a path over tmux's limit (sock_path_max), or a socket folder own_sock_problem refuses. check and up
+# call it before anything is made and before any tmux call. No other folder is tried: a fallback nobody
+# chose would put the team on a server nobody named.
+own_sock_refuse() {
+  local why n max
+  [ "$TMUX_SERVER" = own ] || return 0
+  max=$(sock_path_max); n=$(sock_len)
+  if [ "$n" -gt "$max" ]; then
+    why="the socket path $TMUX_SOCK is too long for tmux ($n bytes, at most $max)"
+  else
+    why=$(own_sock_problem)
+    [ -z "$why" ] || why="the socket folder $OWN_SOCK_DIR $why"
+  fi
+  [ -n "$why" ] || return 0
+  die "refusing to $1 with sessions.tmux_server: own: $why. Either give the team a shorter state folder (state: in the team file, or TEAM_STATE_DIR) whose tmux/ folder, if there, is a folder of yours with mode 700, or run the team on the default server (sessions.tmux_server: default)."
+}
 # Every tmux call of the launcher goes through here, with that socket (a case in test/e2e/live.sh holds
 # it so). tmux -V alone, in lib/host.sh, does not: it reaches no server. The launcher never stops a
 # server itself: down ends sessions by name, and the same case keeps tmux's command for it out of here.
 # When the socket is the one tmux would pick in its own folder (TMUX names none), that folder is first
 # made and checked as tmux does it for a call without -S (tmux_socket_dir_ready), on every call, as tmux.
+# In own mode the team's socket folder is checked instead, on every call, and a call is not made at all while
+# the folder is not there: no server can be, and only up makes the folder.
 tmux_call() {
-  [ -z "$TMUX_SOCK_DIR" ] || tmux_socket_dir_ready "$TMUX_SOCK_DIR" || return 1
+  if [ -n "$OWN_SOCK_DIR" ]; then
+    [ -d "$OWN_SOCK_DIR" ] && [ -z "$(own_sock_problem)" ] || return 1
+  else
+    [ -z "$TMUX_SOCK_DIR" ] || tmux_socket_dir_ready "$TMUX_SOCK_DIR" || return 1
+  fi
   command tmux -S "$TMUX_SOCK" "$@"
 }
+# After up's new-session in own mode (#320): the server ends with its last session (exit-empty, tmux's default,
+# set again here as the user's tmux config may turn it off), so down never stops a server itself; its pid goes to
+# <socket folder>/server.pid, for status and for whatever later stops a server that hangs (#310). Written
+# through a new file and a rename, so a file planted at the name is replaced, not written through.
+own_server_started() {
+  local pid
+  tmux_call set-option -s exit-empty on 2>/dev/null || true
+  pid=$(tmux_call display-message -p '#{pid}' 2>/dev/null) && [ -n "$pid" ] || return 0
+  printf '%s\n' "$pid" > "$OWN_SOCK_DIR/server.pid.$$" && mv -f "$OWN_SOCK_DIR/server.pid.$$" "$OWN_SOCK_DIR/server.pid" || rm -f "$OWN_SOCK_DIR/server.pid.$$"
+}
+# tmux_call for a call that may start the team's own server (up's new-session), with the variables that make
+# a shell a seat's left out: a server takes its global environment from the client that starts it, and every
+# pane of every seat inherits that. So a team started from inside another seat would hand that seat's
+# identity on to each of its own seats (#320): its TEAM_* (which say and the hooks read), TMUX and TMUX_PANE,
+# what Claude Code sets in its own process (CLAUDECODE, CLAUDE_PID, its session id, its messaging socket and
+# token, and the rest named below), and what the launcher sets for that seat alone (DISABLE_AUTOUPDATER,
+# CLAUDE_CODE_DISABLE_AUTO_MEMORY, and TMPDIR with CLAUDE_CODE_TMPDIR, the pair a roles.<id>.tmpdir sets:
+# TMPDIR is dropped only while CLAUDE_CODE_TMPDIR is that same folder's claude/, so a TMPDIR of the user's
+# own stays; the seat's gives way to the per-user one a terminal gets, user_temp_dir, not to the shared /tmp).
+# Everything else stays, the user's own CLAUDE_* settings and a live test's run lock among them
+# (test/live-env.sh), and so does TEAM_ROLE=live-test, the label test/live-env.sh run gives its whole
+# environment on purpose. Claude Code names its process variables itself: one a later release adds is not
+# on this list until it is added. The values each seat needs it gets from up: -e on new-session, and its
+# launcher. Only in own mode: the default server is the user's, started by them.
+tmux_call_fresh() (
+  local v ut
+  if [ -n "$OWN_SOCK_DIR" ]; then
+    if [ -n "${CLAUDE_CODE_TMPDIR:-}" ] && [ "${CLAUDE_CODE_TMPDIR%/}" = "${TMPDIR%/}/claude" ]; then
+      unset TMPDIR
+      ut=$(user_temp_dir) && export TMPDIR=$ut
+    fi
+    for v in $(compgen -e); do
+      case $v in
+        TEAM_ROLE) [ "$TEAM_ROLE" = live-test ] || unset TEAM_ROLE ;;
+        TEAM_* | TMUX | TMUX_PANE | DISABLE_AUTOUPDATER | CLAUDECODE | CLAUDE_PID | CLAUDE_EFFORT) unset "$v" ;;
+        CLAUDE_CODE_ENTRYPOINT | CLAUDE_CODE_EXECPATH | CLAUDE_CODE_SSE_PORT | CLAUDE_CODE_CHILD_SESSION) unset "$v" ;;
+        CLAUDE_CODE_SESSION_ID | CLAUDE_CODE_SESSION_ATTENDED | CLAUDE_CODE_MESSAGING_SOCKET) unset "$v" ;;
+        CLAUDE_CODE_MESSAGING_TOKEN | CLAUDE_CODE_DISABLE_AUTO_MEMORY | CLAUDE_CODE_TMPDIR) unset "$v" ;;
+      esac
+    done
+  fi
+  tmux_call "$@"
+)
 
 # A team file outside teams/ next to this script is taken for a throwaway one (a test), which must
 # not reach seats on the default tmux server, where the real team runs (#66). A copy of the real
@@ -372,9 +469,25 @@ tmux_call() {
 # sessions, and keeps any worktree a running process works in, whatever server it reaches (#121).
 # --default-socket overrides it for a team that is meant to run there.
 # Usage: refuse_default_tmux <command> <what it would do>.
+# Whether this command's state folder was named by TEAM_STATE_DIR and is another folder than the one the team
+# file names itself (its state:, or the default): what makes a run in own mode a throwaway one (#320). A
+# folder only set by the variable is not enough: a real team's seats carry TEAM_STATE_DIR too when it was
+# started with one (up hands it on), so a copy of the team file used from such a seat would name the real
+# team's own folder, and with it the real team's server. Compared by real path, as the disk sees them.
+state_of_its_own() {
+  [ "$(cfg get state.source)" = "TEAM_STATE_DIR in the environment" ] || return 1
+  [ "$(real_path "$STATE")" != "$(real_path "$(cfg get state.own_dir)")" ]
+}
 refuse_default_tmux() {
   local cmd=$1 what=$2 rc=0 how
   ! config_in_teams || return 0
+  # In own mode (#320) the real team with this file runs on the server in its state folder, not on the default
+  # one, and a copy of the file resolves to that same folder, so to the same server and the same sessions. So
+  # what makes a run a throwaway one there is a state folder of its own (state_of_its_own).
+  if [ "$TMUX_SERVER" = own ]; then
+    ! state_of_its_own || return 0
+    die "refusing to $what for $CONFIG: the team file is outside $HERE/teams/, so it looks like a throwaway team, and with sessions.tmux_server: own it would run on the server in its state folder ($TMUX_SOCK), where the real team with this file runs. Give it a state folder of its own, other than the one the team file names, with TEAM_STATE_DIR: d=\$($HERE/test/live-env.sh new); $HERE/test/live-env.sh run \"\$d\" $SELF -c $CONFIG $cmd. If this team is meant to run there, pass $cmd --default-socket."
+  fi
   on_default_tmux || rc=$?
   [ $rc != 1 ] || return 0
   how="Run it on a private server: d=\$($HERE/test/live-env.sh new); $HERE/test/live-env.sh run \"\$d\" $SELF -c $CONFIG $cmd (or unset TMUX, TEAM_CONFIG and TEAM_SCRIPT, point TMUX_TMPDIR at a folder that exists, and keep the -c). If this team is meant to run on the default server, pass $cmd --default-socket."
@@ -800,6 +913,18 @@ cmd_check() {
     echo "            $d ($(cat "$d/.how" 2>/dev/null || echo '?')):${users:- no running seat}"
   done
   echo "state     : $STATE ($(cfg get state.source))"
+  if [ "$TMUX_SERVER" = own ]; then
+    echo "tmux      : its own server, socket $TMUX_SOCK ($(sock_len) bytes, at most $(sock_path_max)) (sessions.tmux_server: own)"
+    own_sock_refuse "start the team"
+  else
+    echo "tmux      : the default server for this shell, socket $TMUX_SOCK (sessions.tmux_server: default)"
+  fi
+  # Another team file in teams/ with this file's own state folder (the same team: and no state:, or one state:
+  # for both): one state folder is one team's records and, in own mode, one tmux server (#320).
+  local same_f
+  while IFS= read -r same_f; do
+    [ -z "$same_f" ] || echo "ATTENTION $same_f resolves to the same state folder as this team file ($(cfg get state.own_dir)): the two would share one team's records and, with sessions.tmux_server: own, one tmux server. Give one of them another team: or state:."
+  done < <(cfg same_state_files "$HERE/teams")
   host_block "${CLAUDE_VERSION:-}"
   # Memory limits (#422): read, validated and added up here; nothing enforces them yet (memory C).
   cfg limits_report
@@ -842,6 +967,8 @@ cmd_up() {
   # Before anything else, tmux included: the refusal must not depend on what a tmux call would do.
   [ "$default_ok" = 1 ] || refuse_default_tmux up "start seats"
   refuse_state_mismatch up "$state_ok"
+  # The team's own socket (#320): too long a path, or a folder that is no safe folder, stops up here.
+  own_sock_refuse "start seats"
   # Which state folder, and where its name came from, before anything is written there: the one moment
   # a wrong one can still be seen. A team file in teams/ is a real team's, and its state folder coming
   # from the environment is unusual enough for a line of its own.
@@ -911,6 +1038,12 @@ cmd_up() {
   # makes it, owner-only, and nothing deletes a record (disposing of one is the owner's call).
   # mkdir -m sets the mode only on a folder it creates, so chmod gives an existing one the mode too.
   [ -z "$tdir" ] || { mkdir -p -m 700 "$tdir" && chmod 700 "$tdir"; }
+  # The team's own socket folder (#320), mode 700, made here and nowhere else; checked again first, since
+  # the state folder may have changed since the check above.
+  if [ -n "$OWN_SOCK_DIR" ]; then
+    own_sock_refuse "start seats"
+    [ -d "$OWN_SOCK_DIR" ] || mkdir -m 700 "$OWN_SOCK_DIR" || die "could not make the socket folder $OWN_SOCK_DIR"
+  fi
   ensure_claude_copy
   # What every session is given to say whose it is (foreign_session): the state folder exists by
   # now, so this is its whole real path (the path as written, should it not resolve: never nothing).
@@ -997,9 +1130,10 @@ cmd_up() {
     # inherit this team's state folder and write into it. TEAM_STATE_REAL and TEAM_GITHUB are
     # always set, and are no setting: nothing reads them from its own environment, only
     # foreign_session from the session's, to tell this team's session from another team's.
-    tmux_call new-session -d -s "$sess" -c "$dir" -x 220 -y 50 \
+    tmux_call_fresh new-session -d -s "$sess" -c "$dir" -x 220 -y 50 \
       -e "TEAM_ROLE=$r" -e "TEAM_CONFIG=$CONFIG" -e "TEAM_SCRIPT=$SELF" ${TEAM_STATE_DIR+-e "TEAM_STATE_DIR=$STATE"} \
       -e "TEAM_STATE_REAL=$sreal" -e "TEAM_GITHUB=$GITHUB"
+    [ -z "$OWN_SOCK_DIR" ] || own_server_started
     apply_title "$r"
     tmux_call send-keys -t "=$sess:" "$launch" Enter
     echo "start  $r: $(title "$r") -> tmux session $sess ($dir)"
@@ -1199,7 +1333,16 @@ cmd_view() {
 }
 
 cmd_status() {
-  local r sess where d
+  local r sess where d pid
+  # The team's own server (#320): its socket, and whether a server answers there, with its pid. has-session
+  # comes first, so with no server status still makes no call but has-session (see below).
+  if [ -n "$OWN_SOCK_DIR" ]; then
+    if tmux_call has-session 2>/dev/null && pid=$(tmux_call display-message -p '#{pid}' 2>/dev/null) && [ -n "$pid" ]; then
+      echo "tmux server: $TMUX_SOCK, running, pid $pid"
+    else
+      echo "tmux server: $TMUX_SOCK, not running"
+    fi
+  fi
   # EXE: the claude executable a running seat runs, or REPLACED (restart it: see seat_exe).
   printf '%-5s %-36s %-18s %-6s %s  %s\n' ROLE SEAT SESSION STATE WORKDIR EXE
   for r in $ROLES; do
@@ -2051,6 +2194,12 @@ sender_refusal() {
     owner) echo "TEAM_ROLE 'owner' is reserved: [from owner] is used only when TEAM_ROLE is unset, outside every seat"; return ;;
     launcher) echo "TEAM_ROLE 'launcher' is reserved for the kickoff's [from launcher] label"; return ;;
     live-test)
+      # In own mode (#320) the real team is on the server in its state folder, so the label is accepted only
+      # where TEAM_STATE_DIR named the state folder, as the throwaway-team rule does (refuse_default_tmux).
+      if [ "$TMUX_SERVER" = own ]; then
+        state_of_its_own || echo "TEAM_ROLE 'live-test' is for live tests in a state folder of their own (test/live-env.sh run sets TEAM_STATE_DIR), and this say, with sessions.tmux_server: own and no TEAM_STATE_DIR naming another state folder than the team file's own, addresses the team's own server ($TMUX_SOCK), where the real team runs"
+        return
+      fi
       r=0; on_default_tmux || r=$?
       case $r in
         0) echo "TEAM_ROLE 'live-test' is for live tests on a private tmux server (test/live-env.sh run), and this say addresses the default tmux server ($DEFAULT_SOCK), where the real team runs" ;;
@@ -2278,6 +2427,20 @@ cmd_attach() {
   check_role "$r"
   alive "$r" || die "$r is down"
   why=$(foreign_session "$r"); [ -z "$why" ] || die "refusing to attach to a seat: $why"
+  # From a pane of a tmux server, switch-client moves that pane's client to the seat, which only works on
+  # the server the seat is on. Asked of another server (a team on its own server, #320, attached from the
+  # user's own tmux), tmux would pick a client of the seat's server to switch instead, someone else's view.
+  # So from another server's pane attach stops, with the command to run from a plain terminal, quoted for
+  # the user's shell (a bare =name is expanded by zsh). TMUX's socket is compared by its real path, as the
+  # socket is; a TMUX whose socket part is empty (tmux ignores it, #469) is left to tmux, as before.
+  local tsock s q="'\\''"
+  if [ -n "${TMUX:-}" ] && [ -n "${TMUX%%,*}" ]; then
+    tsock=$(real_path "${TMUX%%,*}") || tsock=${TMUX%%,*}
+    if [ "$tsock" != "$TMUX_SOCK" ]; then
+      s=$TMUX_SOCK
+      die "refusing to attach from a pane of another tmux server (${TMUX%%,*}): $r runs on the server at $TMUX_SOCK, and switching a client there could move someone else's. From a plain terminal (not inside tmux), run: tmux -S '${s//\'/$q}' attach -t '=$(session "$r")'"
+    fi
+  fi
   if [ -n "${TMUX:-}" ]; then tmux_call switch-client -t "=$(session "$r")"; else tmux_call attach -t "=$(session "$r")"; fi
 }
 
@@ -2482,6 +2645,11 @@ cmd_down() {
     fi
   done <<<"$lo"
 }
+
+# In own mode (#320) a socket that cannot be used (own_sock_refuse) stops every command but check, which shows
+# it: tmux_call would fail each call without a word, so status would say no server runs, say that a seat is
+# down and down that there is nothing to stop, while the seats may still be running.
+case ${1:-} in up | status | view | titles | say | flush | attach | migrate | down) own_sock_refuse "run $1" ;; esac
 
 case "${1:-}" in
   check) cmd_check ;;

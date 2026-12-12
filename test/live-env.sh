@@ -144,6 +144,13 @@ case ${1:-} in
     # knows that run's folders only, and would refuse this environment's socket.
     guard_on "$r"
     if [ -S "$u/default" ]; then tmux -S "$u/default" kill-server 2>/dev/null || true; fi
+    # A team with sessions.tmux_server: own (#320) runs on a server of its own at <state>/tmux/server. Removing
+    # the folder would leave that server running with its socket gone, out of every command's reach. So it is
+    # stopped too, by -S, when its folder is a real folder of yours and the socket is no link.
+    o=$r/state/tmux
+    if [ -d "$o" ] && [ ! -L "$o" ] && [ -O "$o" ] && [ -S "$o/server" ] && [ ! -L "$o/server" ]; then
+      tmux -S "$o/server" kill-server 2>/dev/null || true
+    fi
     rm -rf "$r"
     ;;
   *) usage ;;
