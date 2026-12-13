@@ -169,6 +169,23 @@ chmod 600 $K/k4/.git
 [ "$(TEAM_STATE_DIR=$K/state ruby $SRC/lib/team_config.rb $K/team.yaml settings k5 | mnames)" = "$(srt $(enc $T/repo) $(enc $RT/repo) $(enc $M/clone) $(enc $RM/clone))" ] \
   && ok "auto-memory folder: a gitdir line starting with ~ names a folder ~ next to the .git file, as git reads it, not the home folder" \
   || { bad "auto-memory folder: gitdir with a leading ~"; TEAM_STATE_DIR=$K/state ruby $SRC/lib/team_config.rb $K/team.yaml settings k5 | mnames; }
+# log_field escapes the zero-width characters and bidi marks too (#613): U+200B to U+200F, U+061C and U+FEFF, which
+# would make a path print unlike the folder it names. One project seat per character, its commondir naming a folder
+# with that character in its name, as k1's does: check's coverage warning shows it as its bytes, never raw. The path
+# is joined as text (#434), so macOS's path functions, which drop some of these characters, never see it.
+Q=$T/q613; q613="200B:E2808B 200C:E2808C 200D:E2808D 200E:E2808E 200F:E2808F 061C:D89C FEFF:EFBBBF"
+mkdir -p $Q/state && { sed -n '/^team:/,/^roles:/p' $K/team.yaml
+  for qc in $q613; do qi=q$(printf '%s' "${qc%%:*}" | tr 'A-F' 'a-f'); qr=$(printf "$(printf '%s' "${qc#*:}" | sed 's/../\\x&/g')")
+    mkdir -p $Q/$qi $Q/$qi.git && printf 'gitdir: %s\n' "$Q/$qi.git" > $Q/$qi/.git && printf '%s\n' "$Q/x${qr}y" > $Q/$qi.git/commondir
+    echo "  $qi: { title: Q, workdir: { type: project, path: $Q/$qi }, prompt_text: \"p\" }"
+  done; } > $Q/team.yaml
+qchk=$(TEAM_STATE_DIR=$Q/state $S -c $Q/team.yaml check 2>&1)
+for qc in $q613; do qi=q$(printf '%s' "${qc%%:*}" | tr 'A-F' 'a-f'); qr=$(printf "$(printf '%s' "${qc#*:}" | sed 's/../\\x&/g')"); qe=$(printf '%s' "${qc#*:}" | sed 's/../\\x&/g')
+  echo "$qchk" | grep -qF "warning: $qi: the auto-memory deny does not cover the memory folder of its folder's repository ($Q/$qi: a worktree of a repository with no main checkout ($Q/x${qe}y))" \
+    && ! printf '%s' "$qchk" | LC_ALL=C grep -qF "$qr" \
+    && ok "check: a path holding U+${qc%%:*} is shown escaped in the coverage warning, never raw (#613)" \
+    || { bad "check: a path holding U+${qc%%:*} escaped (#613)"; echo "$qchk" | grep -F "$qi" | LC_ALL=C cat -v; }
+done
 # A project seat whose checkout resolves through a link to a folder whose name is not valid UTF-8 (#449): its .git
 # file is valid, and so is the commondir it leads to, which names a link to that folder. No memory folder can be
 # named after that real path: what Claude Code would make of the bytes is not known, and they cannot go into the
