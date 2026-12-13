@@ -77,7 +77,11 @@ storage:
 sessions:
   prefix: example             # tmux session name is <prefix>-<role id> unless a role sets `session`
   # Which tmux server the seats run on (#320). default (also when the key is absent): the server a plain
-  # `tmux` reaches from the shell that runs fabrikito, as before. own: a server of the team's own, at the
+  # `tmux` reaches from the shell that runs fabrikito, as before: the one TMUX names, else tmux-<uid>/default
+  # under TMUX_TMPDIR, read as tmux reads it (#605). That is /tmp when TMUX_TMPDIR is unset, empty or names
+  # nothing that is there, and a folder whose name holds a colon is one folder, used whole. A TMUX_TMPDIR that
+  # is there but is no folder (a file) is refused by check, up and every command that reaches the server, as
+  # tmux itself fails every call then. own: a server of the team's own, at the
   # socket <state>/tmux/server, which every command finds from this file alone; a stray `tmux kill-server`,
   # or another team's, then ends none of these seats. `check` shows the socket and its length, and refuses
   # one over tmux's limit (103 bytes on macOS, 107 on Linux) or a tmux/ folder that is a link, not yours, or
