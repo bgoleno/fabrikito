@@ -111,6 +111,18 @@ done
 for k in apiKeyHelper awsAuthRefresh awsCredentialExport otelHeadersHelper; do p5key "$k" "{\"$k\": \"v591val\"}"; done
 p5key statusLine '{"statusLine": {"type": "command", "command": "v591val"}}'
 p5key hooks '{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "v591val"}]}]}}'
+# sec on #627: a proxy and its certificate authority reach what an endpoint does, a header can carry a credential, and
+# the telemetry endpoints send the session's data elsewhere. NODE_TLS_REJECT_UNAUTHORIZED=0 beside a proxy lets it read
+# the requests as an extra CA does (tl on #627). Five more keys run commands (a file suggestion command, the folder's
+# MCP servers, plugins). The proxy names in lower case too, which many proxy agents read.
+for k in HTTPS_PROXY HTTP_PROXY https_proxy http_proxy NODE_EXTRA_CA_CERTS NODE_TLS_REJECT_UNAUTHORIZED ANTHROPIC_CUSTOM_HEADERS OTEL_EXPORTER_OTLP_ENDPOINT OTEL_EXPORTER_OTLP_TRACES_ENDPOINT; do
+  p5key "env.$k" "{\"env\": {\"FOO591\": \"v591val\", \"$k\": \"v591val\"}}"
+done
+p5key fileSuggestion '{"fileSuggestion": {"type": "command", "command": "v591val"}}'
+p5key enableAllProjectMcpServers '{"enableAllProjectMcpServers": true, "model": "v591val"}'
+p5key enabledMcpjsonServers '{"enabledMcpjsonServers": ["v591val"]}'
+p5key enabledPlugins '{"enabledPlugins": {"v591val@m": true}}'
+p5key extraKnownMarketplaces '{"extraKnownMarketplaces": {"v591val": {"source": {"source": "github", "repo": "v591val/x"}}}}'
 # Settings that set none of them: other variables, a name in another case (a variable name is case-sensitive), a longer
 # name, and the keys nested where they are not settings.
 p5clear
@@ -126,6 +138,19 @@ p5o=$(p5c check)
 printf '%s\n' "$p5o" | grep -qF "warning: $p5/seat/.claude/settings.json (s1) could not be read as JSON" && ! printf '%s\n' "$p5o" | grep -q v591val && ok "check names a project settings file that is not JSON, without its text" || { bad "check names a project settings file that is not JSON, without its text"; printf '%s\n' "$p5o" | grep -E "v591val|\.claude/settings"; }
 printf '%s\n' "$p5o" | grep -qF "warning: $p5/main/.claude/settings.local.json (the main checkout, s2) is not a plain file" && ok "check names a project settings path that is not a plain file, without reading it" || { bad "check names a project settings path that is not a plain file, without reading it"; printf '%s\n' "$p5o" | grep -F ".claude/settings"; }
 p5has "$p5o" "$p5/seat/.claude/settings.local.json" s1 apiKeyHelper && ok "check follows a link at a project settings file, as Claude Code does" || { bad "check follows a link at a project settings file, as Claude Code does"; printf '%s\n' "$p5o" | grep -F ".claude/settings"; }
+# A key that is not valid UTF-8 is no name check knows, and is passed over (sec on #627): JSON's \udc80 escape in the
+# seat folder, a raw byte 0xFF in the main checkout, each beside ANTHROPIC_BASE_URL (tl on #627). The other keys of each
+# file are still named, check reaches valid., and up goes on.
+p5clear; printf '{"env": {"\\u%s": "v591val", "ANTHROPIC_BASE_URL": "v591val"}}\n' dc80 > "$p5/seat/.claude/settings.json"
+printf '{"env": {"\377": "v591val", "ANTHROPIC_BASE_URL": "v591val"}, "apiKeyHelper": "v591val"}\n' > "$p5/main/.claude/settings.json"
+p5o=$(p5c check); p5rc=$?
+[ $p5rc = 0 ] && p5has "$p5o" "$p5/seat/.claude/settings.json" s1 env.ANTHROPIC_BASE_URL && p5has "$p5o" "$p5/main/.claude/settings.json" "the main checkout, s2" env.ANTHROPIC_BASE_URL \
+  && p5has "$p5o" "$p5/main/.claude/settings.json" "the main checkout, s2" apiKeyHelper && printf '%s\n' "$p5o" | grep -q '^valid\.$' && ! printf '%s\n' "$p5o" | grep -q v591val \
+  && ok "check passes over an env key that is not valid UTF-8 and names the others" || { bad "check passes over an env key that is not valid UTF-8 and names the others (rc=$p5rc)"; printf '%s\n' "$p5o" | tail -4; }
+p5o=$(p5c up --no-view s1); p5rc=$?
+[ $p5rc = 0 ] && p5has "$p5o" "$p5/seat/.claude/settings.json" s1 env.ANTHROPIC_BASE_URL && p5has "$p5o" "$p5/main/.claude/settings.json" "the main checkout" apiKeyHelper && tmux has-session -t '=tp-s1:' 2>/dev/null \
+  && ok "up passes over an env key that is not valid UTF-8, names the others and starts the seat" || { bad "up passes over an env key that is not valid UTF-8, names the others and starts the seat (rc=$p5rc)"; printf '%s\n' "$p5o" | tail -4; }
+p5c down --yes >/dev/null
 # up: the main checkout once, before any seat starts, and each seat it starts, after its folder is made; never one it
 # skips. s2 works in the main checkout, which is named once, as the main checkout's.
 p5clear; printf '%s\n' "$p5ok" > "$p5/seat/.claude/settings.json"

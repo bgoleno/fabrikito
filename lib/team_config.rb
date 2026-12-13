@@ -194,17 +194,26 @@ MERGE_PATTERNS = [
 # once the folder is trusted (#591).
 PROJECT_SETTINGS_FILES = %w[settings.json settings.local.json].freeze
 # What check and up name in them (#591): the variables in env that choose where a seat's requests go and with which
-# credential (an endpoint, a provider, a key or token), and the keys that make Claude Code run a command (hooks, and
-# the helpers that print a key, a credential, headers or the status line). A variable name is case-sensitive, so
-# only these spellings set one. Each pattern matches upper-case ASCII letters, digits and underscores only, so a
-# name check prints is never one that could act on the terminal; a value is never printed.
+# credential (an endpoint, a provider, a proxy and what lets it read the requests, a key, token or header),
+# and the keys that make Claude Code run a command (hooks; the helpers that print a key, a credential, headers, the
+# status line or file suggestions; the folder's MCP servers; plugins and their marketplaces). These are the keys
+# fabrikito knows of, not every way a settings file changes a seat: env alone can change what the seat's own commands
+# run (PATH, for one), so a file named or not still needs the owner's review. A variable name is case-sensitive, so
+# only these spellings set one (the proxy names are read in lower case too). Each pattern matches ASCII letters,
+# digits and underscores only, so a name check prints is never one that could act on the terminal; a value is never
+# printed.
 PROJECT_SETTINGS_ENV = [
   /\AANTHROPIC_(?:[A-Z0-9]+_)*BASE_URL\z/,                # ANTHROPIC_BASE_URL and each provider's, Bedrock to Foundry
   /\ACLAUDE_CODE_USE_[A-Z0-9_]+\z/,                         # provider selection: Bedrock, Vertex, Foundry, Mantle
   /\AANTHROPIC_(?:[A-Z0-9]+_)*(?:API_KEY|AUTH_TOKEN)\z/,    # ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, ANTHROPIC_AWS_API_KEY
-  /\AAWS_BEARER_TOKEN_BEDROCK\z/
+  /\AAWS_BEARER_TOKEN_BEDROCK\z/,
+  /\AANTHROPIC_CUSTOM_HEADERS\z/,                           # headers sent with each request, which can carry a credential
+  /\A(?:HTTPS?_PROXY|https?_proxy)\z/,                      # a proxy (sec on #627)
+  /\A(?:NODE_EXTRA_CA_CERTS|NODE_TLS_REJECT_UNAUTHORIZED)\z/, # with a proxy, a CA it holds or no check at all lets it read them (sec, tl)
+  /\AOTEL_EXPORTER_OTLP_(?:[A-Z]+_)?ENDPOINT\z/             # where the session's telemetry goes, and each signal's
 ].freeze
-PROJECT_SETTINGS_KEYS = %w[apiKeyHelper hooks statusLine awsAuthRefresh awsCredentialExport otelHeadersHelper].freeze
+PROJECT_SETTINGS_KEYS = %w[apiKeyHelper hooks statusLine awsAuthRefresh awsCredentialExport otelHeadersHelper fileSuggestion
+                           enableAllProjectMcpServers enabledMcpjsonServers enabledPlugins extraKnownMarketplaces].freeze
 # More than this is no settings file a person wrote: check and up name it instead of reading it all.
 PROJECT_SETTINGS_MAX = 1 << 20
 
@@ -2550,7 +2559,9 @@ class TeamConfig
     end
     return "#{head} could not be read as JSON. #{review}" unless data.is_a?(Hash)
 
-    env = data['env'].is_a?(Hash) ? data['env'].keys.map(&:to_s) : []
+    # A key that is not valid UTF-8 (JSON's \udc80, or a raw byte) can be none of the names above, and matching it
+    # would raise: it is passed over (sec on #627).
+    env = data['env'].is_a?(Hash) ? data['env'].keys.map(&:to_s).select(&:valid_encoding?) : []
     found = env.select { |k| PROJECT_SETTINGS_ENV.any? { |re| re.match?(k) } }.sort.map { |k| "env.#{k}" } +
             PROJECT_SETTINGS_KEYS.select { |k| data.key?(k) }
     return if found.empty?
