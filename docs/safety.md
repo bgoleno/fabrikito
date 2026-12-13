@@ -292,7 +292,13 @@ The [sandbox](https://code.claude.com/docs/en/sandboxing) is the OS-level contro
 whatever the command text, but the launcher does not turn it on: seats run without one unless settings
 that apply to them enable it. The hard rules in the shared prompt (`roles/common.md`) still apply;
 read them before changing them. A seat started in a folder Claude Code has not seen stops at a trust
-dialog until a human answers it once; `up` reports which seats those are.
+dialog until a human answers it once; `up` reports which seats those are. Answering it trusts the folder, and a
+project's `.claude/` settings (`settings.json` and `settings.local.json`) then apply in the seat. Their `env` can send
+the seat's requests, with its credential, to another address, and their `hooks` and helper commands run commands.
+fabrikito's generated settings set none of these, so review a folder's `.claude/` settings before answering its trust
+dialog. `check` and `up` name each such file in the main checkout or a seat's folder that sets an API endpoint, a key
+or token, a provider, `apiKeyHelper`, `hooks` or another command, with the key and never its value
+([#591](../../../issues/591)).
 
 ## Second security seat
 

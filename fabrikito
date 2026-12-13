@@ -1096,6 +1096,9 @@ cmd_up() {
   # now, so this is its whole real path (the path as written, should it not resolve: never nothing).
   sreal=$(real_path "$STATE") || sreal=""
   [ -n "$sreal" ] || sreal=$STATE
+  # Project settings that set where requests go, a credential or a command (#591): the main checkout once, before
+  # any seat starts, then each seat below once its folder is there (a worktree is made just before). A warning only.
+  cfg project_settings
   # Roles start in the order given (file order by default).
   for r in $roles; do
     sess=$(session "$r")
@@ -1109,6 +1112,7 @@ cmd_up() {
     dir=$(workdir "$r")
     if [ "$(wtype "$r")" = worktree ]; then ensure_worktree "$r"; fi
     [ -d "$dir" ] || die "working directory $dir does not exist"
+    cfg project_settings "$r"
     args_q=""
     while IFS= read -r a; do args_q="$args_q $(printf '%q' "$a")"; done < <(cfg claude_args "$r")
 
