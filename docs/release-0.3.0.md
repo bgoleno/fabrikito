@@ -1,8 +1,9 @@
 # Release notes: 0.3.0
 
 For someone who runs a team on 0.2.0. This page says what changed between the tags `v0.2.0` and
-`v0.3.0`, what to do when you upgrade, and what the release still does not do. 0.3.0 is the latest
-release (see [Project facts](facts.md#status)).
+`v0.3.0`, what to do when you upgrade, and what the release still does not do. 0.4.0 has since
+replaced it as the latest release: [Release notes: 0.4.0](release-0.4.0.md) (see
+[Project facts](facts.md#status)).
 
 ## When you upgrade
 
