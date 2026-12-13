@@ -34,8 +34,19 @@ require 'pathname'
 # from inside another chdir block, and no thread is started before this line.
 Dir.chdir(__dir__) { require './platform' }
 
+# A message can hold a value from the team file, the environment or a file fabrikito does not own (a path, a
+# key, a YAML error quoting a line), so it is shown as log_field shows a field (#561): a control, line or bidi
+# character would otherwise act on the terminal that reads it. Only the runs between backslashes go through
+# log_field, so a part a caller already escaped with it (\xHH, \\) is not escaped twice; a backslash is no
+# terminal control. Text that is not valid UTF-8 is taken as bytes, and log_field escapes each byte from 0x80 up.
 def die(msg)
-  warn "team config error: #{msg}"
+  s = msg.to_s.dup.force_encoding(Encoding::UTF_8)
+  shown = if s.valid_encoding?
+            s.gsub(/[^\\]+/) { |run| log_field(run) }
+          else
+            s.b.gsub(/[^\\]+/n) { |run| log_field(run).b }
+          end
+  warn "team config error: #{shown}"
   exit 1
 end
 

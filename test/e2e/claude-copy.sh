@@ -21,19 +21,59 @@ fc=$(TEAM_STATE_DIR=$T/state4 TEAM_VIEW=0 $S -c $T/tc.yaml up --no-view 2>&1); r
 echo "--- a running seat whose state folder path the process lister prints escaped is not REPLACED (#497)"
 # lsof prints #442's characters (which Ruby's File.expand_path dropped on macOS) as \xHH bytes: the copy's
 # path read back from it must be the one on disk, or status shows REPLACED and up asks for a restart. The
-# state folder sits alone in its own parent, so no other area counts it as a team beside its own.
+# state folder sits alone in its own parent, so no other area counts it as a team beside its own. status shows the path
+# escaped (#561), so the case looks for the copy's folder name, which the escape leaves as it is.
 e7=$T/st497/$(printf 'st\342\200\214\342\200\215\342\200\216\342\200\217\342\200\252\342\200\253\342\200\254\342\200\255\342\200\256\342\201\252\342\201\253\342\201\254\342\201\255\342\201\256\342\201\257\357\273\277')
 mkdir -p "$e7"; e7r=$(cd "$e7" && pwd -P)
 e7s() { TEAM_STATE_DIR="$e7" TEAM_VIEW=0 $S -c $T/tc.yaml "$@"; }
 e7s up --no-view >/dev/null 2>&1
 e7o=; for e7i in $(seq 1 50); do e7o=$(e7s status 2>&1); echo "$e7o" | grep -E '^x ' | grep -qE "/bin/claude-|REPLACED" && break; sleep 0.2; done
-echo "$e7o" | grep -E '^x ' | grep -qF "$e7r/bin/claude-" && ! echo "$e7o" | grep -E '^x ' | grep -qF REPLACED \
+echo "$e7o" | grep -E '^x ' | grep -qF "/bin/claude-" && ! echo "$e7o" | grep -E '^x ' | grep -qF REPLACED \
   && ok "status: a running seat whose state folder path is printed escaped shows its claude copy, not REPLACED" || { bad "status with an escaped state folder path"; echo "$e7o" | LC_ALL=C cat -v | tail -3; }
 e7o=$(e7s up --no-view 2>&1)
 echo "$e7o" | grep -qF "skip   x:" && ! echo "$e7o" | grep -qF ATTENTION \
   && ok "a second up with that state folder: no restart notice" || { bad "a second up with an escaped state folder path"; echo "$e7o" | LC_ALL=C cat -v | tail -3; }
 e7s down --yes >/dev/null 2>&1
 rm -rf "$T/st497"
+echo "--- check, status and up show a path that holds a tab or U+202E escaped (#561)"
+# A tab and U+202E in the state folder and in a seat's folder would act on the terminal that reads the output. They
+# are shown as log_field escapes them (\t, \xE2\x80\xAE), for display only: the seat still runs from those folders.
+# The state folder sits alone in its own parent, as #497's does.
+e8n=$(printf 'st\tx\342\200\256y'); e8=$T/st561/$e8n; e8w=$T/wd561/$e8n
+e8esc='st\tx\xE2\x80\xAEy'
+mkdir -p "$e8" "$e8w"
+printf 'team: tc\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { prefix: tc, claude: { wrapper: %s/bin/wrap } }\nroles:\n  x: { title: X, workdir: { type: project, path: "%s" }, prompt_text: "x" }\n' $T $VOL $ROOT $T "$e8w" > $T/t561.yaml
+e8s() { TEAM_STATE_DIR="$e8" TEAM_VIEW=0 $S -c $T/t561.yaml "$@"; }
+# e8raw <text>: whether it holds the raw tab or U+202E of the folder name.
+e8raw() { printf '%s' "$1" | LC_ALL=C grep -qF -e "$(printf 'st\t')" -e "$(printf '\342\200\256')"; }
+e8o=$(e8s check 2>&1); e8rc=$?
+[ $e8rc = 0 ] && printf '%s\n' "$e8o" | grep -qF "state     : $T/st561/$e8esc (TEAM_STATE_DIR in the environment)" && ! e8raw "$e8o" \
+  && ok "check: a state folder and a seat folder holding a tab and U+202E are shown escaped, on the state line and everywhere else" || { bad "check: a state folder and a seat folder holding a tab and U+202E are shown escaped, on the state line and everywhere else (rc=$e8rc)"; printf '%s\n' "$e8o" | LC_ALL=C grep -F -e st561 -e wd561 | LC_ALL=C cat -v; }
+# A running seat: its folder holds the tab and U+202E, and its state folder U+202E alone, beside the other one's parent.
+e8u=$T/su561/$(printf 'su\342\200\256y'); e8uesc='su\xE2\x80\xAEy'; mkdir -p "$e8u"; e8ur=$(cd "$T/su561" && pwd -P)/$e8uesc
+# status shows the copy by its real path (e8ur, escaped), as #497's case reads it.
+e8us() { TEAM_STATE_DIR="$e8u" TEAM_VIEW=0 $S -c $T/t561.yaml "$@"; }
+e8o=$(e8us up --no-view 2>&1)
+printf '%s\n' "$e8o" | grep -qF "state     : $T/su561/$e8uesc (" && printf '%s\n' "$e8o" | grep -qF "copied claude " && printf '%s\n' "$e8o" | grep -qF -e "-> tmux session tc-x ($T/wd561/$e8esc)" && ! e8raw "$e8o" \
+  && ok "up: the state, copy and start lines show a state folder and a seat folder holding a tab or U+202E escaped" || { bad "up: the state, copy and start lines show a state folder and a seat folder holding a tab or U+202E escaped"; printf '%s\n' "$e8o" | LC_ALL=C cat -v | tail -4; }
+e8o=; for e8i in $(seq 1 50); do e8o=$(e8us status 2>&1); echo "$e8o" | grep -E '^x ' | grep -qE "/bin/claude-|REPLACED" && break; sleep 0.2; done
+printf '%s\n' "$e8o" | grep -E '^x ' | grep -qF "$T/wd561/$e8esc  $e8ur/bin/claude-" && ! e8raw "$e8o" \
+  && ok "status: the WORKDIR and EXE columns of a seat whose folders hold a tab or U+202E are shown escaped" || { bad "status: the WORKDIR and EXE columns of a seat whose folders hold a tab or U+202E are shown escaped"; printf '%s\n' "$e8o" | LC_ALL=C cat -v | tail -3; }
+e8o=$(e8us up --no-view 2>&1)
+printf '%s\n' "$e8o" | grep -qF "skip   x:" && ! printf '%s\n' "$e8o" | grep -qF ATTENTION && ! e8raw "$e8o" \
+  && ok "up: a second up skips that seat with no restart notice (the escaped copy path is not REPLACED)" || { bad "up: a second up skips that seat with no restart notice (the escaped copy path is not REPLACED)"; printf '%s\n' "$e8o" | LC_ALL=C cat -v | tail -3; }
+e8us down --yes >/dev/null 2>&1
+# check's config errors print the team file's values escaped too (tl on #617): repo.path, a folder that is not there.
+printf 'team: tc\nrepo: { path: "%s/nope", github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { prefix: tc }\nroles:\n  x: { title: X, workdir: { type: project, path: %s/proj }, prompt_text: "x" }\n' "$e8w" $VOL $ROOT $T > $T/t561e.yaml
+e8o=$(TEAM_STATE_DIR="$e8" $S -c $T/t561e.yaml check 2>&1); e8rc=$?
+[ $e8rc != 0 ] && printf '%s\n' "$e8o" | grep -qF "team config error: repo.path is not a directory: $T/wd561/$e8esc/nope" && ! e8raw "$e8o" \
+  && ok "check: a config error shows a team-file value holding a tab and U+202E escaped" || { bad "check: a config error shows a team-file value holding a tab and U+202E escaped (rc=$e8rc)"; printf '%s\n' "$e8o" | LC_ALL=C cat -v | tail -3; }
+# Another: a role's tmpdir outside storage.volume, named in the error.
+printf 'team: tc\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { prefix: tc }\nroles:\n  x: { title: X, workdir: { type: project, path: "%s" }, tmpdir: "%s", prompt_text: "x" }\n' $T $VOL $ROOT "$e8w" "/$e8n" > $T/t561t.yaml
+e8o=$(TEAM_STATE_DIR="$e8" $S -c $T/t561t.yaml check 2>&1); e8rc=$?
+[ $e8rc != 0 ] && printf '%s\n' "$e8o" | grep -qF "team config error: roles.x.tmpdir (/$e8esc) must be a folder inside storage.volume" && ! e8raw "$e8o" \
+  && ok "check: a config error naming a role's folder holding a tab and U+202E shows it escaped" || { bad "check: a config error naming a role's folder holding a tab and U+202E shows it escaped (rc=$e8rc)"; printf '%s\n' "$e8o" | LC_ALL=C cat -v | tail -3; }
+rm -rf "$T/st561" "$T/su561" "$T/wd561"
 echo "--- up never writes or trusts a file of the state folder through a link (#194)"
 # #165 and #174 refuse a link at the state folders; these are the files in them. A link at a file
 # up writes (the prompt, the kickoff, the launch script) would have up write wherever it points; a
