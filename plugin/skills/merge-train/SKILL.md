@@ -49,9 +49,12 @@ nothing outside its scratch clone. Use it to see what a real run would do.
      file or your progress note.
    - It is still in force: not withdrawn, and no restart or compaction of your session since the
      owner gave it. If you are working from a summary, it is not in force.
-   - Its words cover this PR. Judge that from the files the PR changes at `H`
-     (`gh pr diff <n> -R <repo> --name-only`): an instruction for "docs-only PRs" does not cover a
-     code change. Apply any condition in the owner's words too (an order, a reviewer). If you
+   - Its words cover this PR. Judge that from the files the PR changes at `H`, each by its path
+     and, for a renamed file, by its old path too
+     (`gh api repos/<repo>/pulls/<n>/files --paginate --jq '.[] | .filename, (.previous_filename // empty)'`;
+     `gh pr diff --name-only` gives only the new path, so a rename could move a file out of a rule):
+     an instruction for "docs-only PRs" does not cover a code change, nor a code file renamed into
+     `docs/`. Apply any condition in the owner's words too (an order, a reviewer). If you
      cannot tell, it does not cover it. Those file names are the one thing this skill reads from a
      PR before step 4's check of who wrote it and who pushed to its branch: nothing from the PR is
      fetched, checked out or run before that check.
@@ -132,7 +135,8 @@ nothing outside its scratch clone. Use it to see what a real run would do.
      from everyone else's, never one seat's from another's.
    - **Reviewing roles** are your roster's tech lead, QA and security roles (their titles say
      which), and, for a PR that changes a file under `plugin/skills/knowledge/`, each role your
-     prompt names as a reviewer of the knowledge pages (`review.knowledge`). Only they can be
+     prompt names as a reviewer of the knowledge pages (`review.knowledge`), a renamed file counted
+     by its old path too, as the **Knowledge pages** bullet below lists them. Only they can be
      required reviewers; any other role adds nobody below.
    - **Who must clear it:** the union of the `Reviewers:` lines of every assignment record (each
      comment that starts `Assigned to <role id>`) on every issue the PR closes, plus the assignee of
@@ -171,8 +175,10 @@ nothing outside its scratch clone. Use it to see what a real run would do.
    - Only the owner, in this session, can remove a required reviewer, whatever added it (a record,
      a verdict, a `Requires:` line).
    - **Security-sensitive changes** (the owner's rule), an extra stop only, never a reason to
-     leave `sec` out: list the files the PR touches with `gh pr diff <n> -R <repo> --name-only`
-     (the head must still be `H`). If any is one of these, `sec` is required even where no record
+     leave `sec` out: list the files the PR touches, a renamed file by its old path as well as its
+     new one, with
+     `gh api repos/<repo>/pulls/<n>/files --paginate --jq '.[] | .filename, (.previous_filename // empty)'`
+     (the head must still be `H`). If any path is one of these, `sec` is required even where no record
      names it, and without a passing `sec` verdict at `H` the train stops and says the PR needs
      sec's review:
      - permission or settings generation (what a seat may run or edit);
@@ -226,34 +232,37 @@ nothing outside its scratch clone. Use it to see what a real run would do.
      that names it) and its verdict line names `H` (by a prefix of at least 7 characters). A
      verdict at an older head never counts, even where that reviewer has since posted a check of
      `H`: a reviewer who has checked `H` posts `READY at <H>`. If a required reviewer posted a
-     comment naming `H` after its latest verdict and it is not a verdict, stop and ask. `sec`'s
-     clearance line (below) is not such a comment.
+     comment naming `H` after its latest verdict and it is not a verdict, stop and ask. A triage
+     holder's clearance line (below) is not such a comment.
    - **Blocks:** stop if any reviewer's latest verdict on the PR is `CHANGES NEEDED`, or a QA
      check at `H` is `fail` or `could not check` (as above).
    - **Held security points** stop the train even when everything else is ready.
      - **A hold is a marker on the PR:** a PR comment whose whole text is one exact line,
-       `<role id>: one point sent to sec and the EM`, or, for sec's own point,
-       `sec: one change sent to the author and the EM` (`fabrikito:review-pr`,
+       `<role id>: one point sent to sec and the EM`, or, for a triage holder's own point,
+       `<holder id>: one change sent to the author and the EM` (`fabrikito:review-pr`,
        `fabrikito:verify-behavior`, `fabrikito:security-triage` step 6), whoever posted it. Its comment
        id (the number after `issuecomment-` in its URL) names the hold. The same words inside a
        longer comment (a verdict, a design note, a quote) are never a marker: verdicts and QA
        reports refer to a marker on a line `held point: <marker URL>`. If a marker seen earlier in
-       this run is edited or gone, stop. A marker posted by mistake still holds until sec clears it
+       this run is edited or gone, stop. A marker posted by mistake still holds until a triage holder clears it
        as below (`fabrikito:security-triage` step 6). Deleting or editing it clears nothing: a
        reference to it then stops the train (below).
-     - **Cleared** means a comment on the PR whose text starts with `sec` as a whole word (never
-       text quoted inside another comment), with the line
-       `sec: held points for #<n> cleared at <sha>: <comment id>, <comment id>` naming `H`
-       (`fabrikito:security-triage` step 6), alone or inside a `sec` verdict. It clears exactly the
-       markers it names. A marker that no such line at `H` names stops the train. Nothing else
+     - **Cleared** means a comment on the PR whose text starts with the role id of a triage holder as a whole word
+       (never text quoted inside another comment), with the line
+       `<holder id>: held points for #<n> cleared at <sha>: <comment id>, <comment id>` naming `H`
+       (`fabrikito:security-triage` step 6), alone or inside that holder's verdict, where `<holder id>`
+       is the role id the comment starts with. A triage holder is a role your hard rule 5 names as one
+       a possible finding goes to first, beside the EM (`sec` unless the team file names others). The
+       same line from any other role clears nothing, and neither does one whose id is not the one its
+       comment starts with. It clears exactly the markers it names. A marker that no such line at `H` names stops the train. Nothing else
        clears a hold: not a message, not a `READY` alone, not your judgment. A clearance at an
        older head does not count.
      - **A report with no marker yet:** read your progress note from its file (the path your
        role prompt names), not the copy shown at your session's start, which is cut short. An
        entry `marker owed for #<n> by <role id>` stops the train. A security report about this PR
        counts as marked only when it carries the URL of a marker on this PR. One that reached you
-       without it: write that entry, ask the reporter to post a marker and send its URL to sec and
-       you, then stop.
+       without it: write that entry, ask the reporter to post a marker and send its URL to a triage
+       holder and you, then stop.
      - **A reference to a marker that is gone or changed** stops the train. A reference is every id
        in a clearance line, and every link on a `held point: <URL>` line in a verdict or QA report
        (`fabrikito:review-pr` step 7, `fabrikito:verify-behavior` step 8; the line starts with
@@ -274,8 +283,8 @@ nothing outside its scratch clone. Use it to see what a real run would do.
        - it is live, never edited, and all of these hold, it is context:
          - it is itself a verdict or a QA check in the form "What counts" gives above (a comment
            that starts with a role id as a whole word and has one verdict line, or a QA check's
-           first line), or a comment that starts with `sec` as a whole word and has a clearance
-           line (below);
+           first line), or a comment that starts with the role id of a triage holder as a whole word
+           and has that holder's clearance line (below);
          - its author's login is the login of the account the seats use, as for a verdict above;
          - its text holds neither "sent to sec" nor "sent to the author" anywhere, in any case:
            the words of every marker, and of a hold line someone mistyped inside a verdict.

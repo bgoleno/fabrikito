@@ -169,6 +169,23 @@ chmod 600 $K/k4/.git
 [ "$(TEAM_STATE_DIR=$K/state ruby $SRC/lib/team_config.rb $K/team.yaml settings k5 | mnames)" = "$(srt $(enc $T/repo) $(enc $RT/repo) $(enc $M/clone) $(enc $RM/clone))" ] \
   && ok "auto-memory folder: a gitdir line starting with ~ names a folder ~ next to the .git file, as git reads it, not the home folder" \
   || { bad "auto-memory folder: gitdir with a leading ~"; TEAM_STATE_DIR=$K/state ruby $SRC/lib/team_config.rb $K/team.yaml settings k5 | mnames; }
+# log_field escapes the zero-width characters and bidi marks too (#613): U+200B to U+200F, U+061C and U+FEFF, which
+# would make a path print unlike the folder it names. One project seat per character, its commondir naming a folder
+# with that character in its name, as k1's does: check's coverage warning shows it as its bytes, never raw. The path
+# is joined as text (#434), so macOS's path functions, which drop some of these characters, never see it.
+Q=$T/q613; q613="200B:E2808B 200C:E2808C 200D:E2808D 200E:E2808E 200F:E2808F 061C:D89C FEFF:EFBBBF"
+mkdir -p $Q/state && { sed -n '/^team:/,/^roles:/p' $K/team.yaml
+  for qc in $q613; do qi=q$(printf '%s' "${qc%%:*}" | tr 'A-F' 'a-f'); qr=$(printf "$(printf '%s' "${qc#*:}" | sed 's/../\\x&/g')")
+    mkdir -p $Q/$qi $Q/$qi.git && printf 'gitdir: %s\n' "$Q/$qi.git" > $Q/$qi/.git && printf '%s\n' "$Q/x${qr}y" > $Q/$qi.git/commondir
+    echo "  $qi: { title: Q, workdir: { type: project, path: $Q/$qi }, prompt_text: \"p\" }"
+  done; } > $Q/team.yaml
+qchk=$(TEAM_STATE_DIR=$Q/state $S -c $Q/team.yaml check 2>&1)
+for qc in $q613; do qi=q$(printf '%s' "${qc%%:*}" | tr 'A-F' 'a-f'); qr=$(printf "$(printf '%s' "${qc#*:}" | sed 's/../\\x&/g')"); qe=$(printf '%s' "${qc#*:}" | sed 's/../\\x&/g')
+  echo "$qchk" | grep -qF "warning: $qi: the auto-memory deny does not cover the memory folder of its folder's repository ($Q/$qi: a worktree of a repository with no main checkout ($Q/x${qe}y))" \
+    && ! printf '%s' "$qchk" | LC_ALL=C grep -qF "$qr" \
+    && ok "check: a path holding U+${qc%%:*} is shown escaped in the coverage warning, never raw (#613)" \
+    || { bad "check: a path holding U+${qc%%:*} escaped (#613)"; echo "$qchk" | grep -F "$qi" | LC_ALL=C cat -v; }
+done
 # A project seat whose checkout resolves through a link to a folder whose name is not valid UTF-8 (#449): its .git
 # file is valid, and so is the commondir it leads to, which names a link to that folder. No memory folder can be
 # named after that real path: what Claude Code would make of the bytes is not known, and they cannot go into the
@@ -293,6 +310,57 @@ done
   || { bad "the main checkout's .git denies missing:$missing"; rules $T/state/settings/w1.json deny | grep -F '/.git/'; }
 rules $T/state/settings/w1.json deny | grep -E "^Edit\(/($RT|$T)/repo/\.git(/\*\*|/worktrees/\*\*|/objects|/refs)?\)$" \
   && bad "a deny covers all of the main checkout's .git/, its worktrees/, objects or refs" || ok "no deny covers all of the main checkout's .git/, its worktrees/, objects or refs (#590)"
+# git's other shared files under the main checkout's .git/ (#599): each submodule's hooks and config, at any depth
+# under modules/ (a nested submodule's git folder is modules/<a>/modules/<b>), and each linked worktree's commondir
+# and gitdir files, which tell git where the shared repository and the worktree are. Every seat, both spellings.
+missing=""
+for s in em w1; do
+  for r in "$T" "$RT"; do
+    for p in "$r/repo/.git/modules/**/hooks/**" "$r/repo/.git/modules/**/config" "$r/repo/.git/worktrees/*/commondir" "$r/repo/.git/worktrees/*/gitdir"; do
+      rules $T/state/settings/$s.json deny | grep -qxF "Edit(/$p)" || missing="$missing $s:$p"
+    done
+  done
+done
+[ "$T" != "$RT" ] && [ -z "$missing" ] && ok "em.json, w1.json: Edit deny on each submodule's hooks and config under .git/modules/, and each worktree's commondir and gitdir, both spellings (#599)" \
+  || { bad "the main checkout's submodule and worktree-link denies missing:$missing"; rules $T/state/settings/w1.json deny | grep -F '/.git/'; }
+rules $T/state/settings/w1.json deny | grep -E "^Edit\(/($RT|$T)/repo/\.git/modules(/\*\*)?\)$" \
+  && bad "a deny covers all of the main checkout's .git/modules/" || ok "no deny covers all of the main checkout's .git/modules/ (#599)"
+# A main checkout whose .git is a file (#599): a clone made with --separate-git-dir, or a checkout that is itself a
+# worktree or a submodule. The denies name <repo.path>/.git/..., which is not where git keeps that repository, so
+# check says so, naming the .git file and the git folder it points to. Written by hand, no git run; the repository
+# folder is there, the checkout's seats are project seats, as no worktree is made. A checkout with a .git folder
+# (the test team's) gets no such note.
+G=$T/g599
+mkdir -p $G/state $G/main $G/sep.git $G/p1 && printf 'gitdir: %s\n' "$G/sep.git" > $G/main/.git || bad "g599: fixtures"
+cat > $G/team.yaml <<Y
+team: tg
+repo: { path: $G/main, github: local/origin.git, base: origin/main }
+project: { name: TestBoard, url: "https://github.com/users/x/projects/9" }
+storage: { volume: $VOL, root: $ROOT }
+sessions: { prefix: tg }
+prompts: { common: $SRC/roles/common.md }
+roles:
+  p1: { title: P1, workdir: { type: project, path: $G/p1 }, prompt_text: "p" }
+Y
+gchk=$(TEAM_STATE_DIR=$G/state $S -c $G/team.yaml check 2>&1)
+echo "$gchk" | grep -F "note: the main checkout's .git ($G/main/.git) is a file" | grep -qF "($G/sep.git)" \
+  && ok "check: a main checkout whose .git is a file gets a note naming it and the git folder it points to (#599)" \
+  || { bad "check: no note for a main checkout whose .git is a file"; echo "$gchk" | grep -n -i -E 'note|warning|git'; }
+# A main checkout that is itself a linked worktree (tl on #610): its .git file names <repo>/.git/worktrees/<name>,
+# whose commondir file names the repository's git folder, where git keeps the hooks and config (as
+# `git rev-parse --git-path hooks` shows). The note names that folder, not the worktree's own. And a gitdir line
+# with a NUL byte, which no path can hold, gives a note, not a stack trace.
+mkdir -p $G/c/.git/worktrees/m $G/m $G/z && printf '../..\n' > $G/c/.git/worktrees/m/commondir \
+  && printf 'gitdir: %s\n' "$G/c/.git/worktrees/m" > $G/m/.git && printf 'gitdir: a\000b\n' > $G/z/.git || bad "g599: worktree and NUL fixtures"
+for r in m z; do sed "s#^repo: { path: $G/main,#repo: { path: $G/$r,#" $G/team.yaml > $G/team-$r.yaml; done
+gchk_m=$(TEAM_STATE_DIR=$G/state $S -c $G/team-m.yaml check 2>&1); gchk_z=$(TEAM_STATE_DIR=$G/state $S -c $G/team-z.yaml check 2>&1)
+echo "$gchk_m" | grep -F "note: the main checkout's .git ($G/m/.git) is a file" | grep -qF "($G/c/.git)" \
+  && ! echo "$gchk_m" | grep -F "note: the main checkout's .git" | grep -qF "($G/c/.git/worktrees/m)" \
+  && ok "check: a main checkout that is a linked worktree gets a note naming the repository's git folder from commondir, not the worktree's (#599)" \
+  || { bad "check: the note for a main checkout that is a linked worktree"; echo "$gchk_m" | grep -n -i -E 'note|\.rb:'; }
+echo "$gchk_z" | grep -qF "note: the main checkout's .git ($G/z/.git)" && ! echo "$gchk_z" | grep -qE '\.rb:[0-9]+:in' \
+  && ok "check: a .git file whose gitdir line holds a NUL byte gives a note and no stack trace (#599)" \
+  || { bad "check: a .git file with a NUL byte in its gitdir line"; echo "$gchk_z" | grep -n -i -E 'note|\.rb:|error'; }
 rules $T/state/settings/em.json deny | grep -qxF "Edit(/$RT/proj/.claude/settings.json)" && ok "em.json: protects em's own workdir settings" || bad "em.json: workdir settings deny"
 esc=$(TEAM_STATE_DIR='/tmp/sf-e2e-no[such]*dir' ruby $SRC/lib/team_config.rb $T/team.yaml settings em | ruby -rjson -e 'puts JSON.parse(STDIN.read)["permissions"]["deny"]' | grep "sf-e2e-no")
 echo "$esc" | grep -qxF "Edit(/$RTMP/sf-e2e-no\\[such\\]\\*dir/settings/**)" &&echo "$esc" | grep -qxF 'Edit(//tmp/sf-e2e-no\[such\]\*dir/settings/**)' && ok "glob characters in a protected path are escaped" || { bad "glob escaping"; echo "$esc"; }
@@ -311,6 +379,9 @@ base_c=$(echo "$base_rules" | sed 's/^Bash(git push /Bash(git -C * push /')
 [ "$(rules $T/state/settings/em.json ask | grep -E '^Bash\(git (push|-C) ')" = "$base_rules"$'\n'"$base_c" ] && [ "$(echo "$base_c" | grep -c '^Bash(git -C \* push ')" = 8 ] \
   && ok "ask on a push to the base branch written git -C <dir> push: 8 more patterns, after the 8 kept as they were" || { bad "base-branch ask with git -C"; rules $T/state/settings/em.json ask; }
 chk=$($S -c $T/team.yaml check 2>&1)
+# The test team's main checkout has a .git folder: no note about it (#599, the case with a .git file is above).
+echo "$chk" | grep -qF "note: the main checkout's .git" && bad "check: a note about the main checkout's .git for a .git folder" \
+  || ok "check: no note about the main checkout's .git when it is a folder (#599)"
 # check names the fabrikito checkout the team runs from and its commit (#189): a team pinned to a
 # release runs from its own checkout. Not read from $SRC, which may be an export with no .git (tl on
 # #191): a throwaway git checkout of copied files, with a lightweight tag (plain describe skips one),
