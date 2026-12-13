@@ -509,12 +509,22 @@ tmux_call_fresh() (
 # this folder) has no state folder of its own here. A seat using its own team file goes on, as a throwaway seat
 # under test/live-env.sh does. OWN_STATE_WHY says which it was, for the refusal.
 state_of_its_own() {
-  local st
+  local st real_f
   OWN_STATE_WHY="TEAM_STATE_DIR is not set"
   [ "$(cfg get state.source)" = "TEAM_STATE_DIR in the environment" ] || return 1
   st=$(real_path "$STATE")
   OWN_STATE_WHY="TEAM_STATE_DIR names the folder the team file names itself"
   [ "$st" != "$(real_path "$(cfg get state.own_dir)")" ] || return 1
+  # Nor a folder that a team file in teams/ resolves to itself (#633): a real team's, and in own mode its server.
+  # Another team file with the same prefix and repository, outside every seat, would reach that team's seats.
+  # A list that cannot be made (a path there that is not valid UTF-8) counts as a match: the rule fails closed.
+  OWN_STATE_WHY="the team files in $HERE/teams/ could not be compared with TEAM_STATE_DIR"
+  real_f=$(cfg files_with_state "$HERE/teams" "$st") || return 1
+  real_f=${real_f%%$'\n'*}
+  if [ -n "$real_f" ]; then
+    OWN_STATE_WHY="TEAM_STATE_DIR names the state folder of the team file $(log_field "$real_f") in $HERE/teams/, a real team's, so this would reach that team's server"
+    return 1
+  fi
   if [ -n "$SEAT_CONFIG" ] && [ "$(real_path "$SEAT_CONFIG")" != "$(real_path "$CONFIG")" ] \
     && { [ -z "${TEAM_STATE_REAL:-}" ] || [ "$(real_path "$TEAM_STATE_REAL")" = "$st" ]; }; then
     OWN_STATE_WHY="this shell is a seat of the team whose state folder TEAM_STATE_DIR names (its team file is $SEAT_CONFIG), so a copy used here would reach that team's server"
