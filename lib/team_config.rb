@@ -38,7 +38,8 @@ Dir.chdir(__dir__) { require './platform' }
 # key, a YAML error quoting a line), so it is shown as log_field shows a field (#561): a control, line or bidi
 # character would otherwise act on the terminal that reads it. Only the runs between backslashes go through
 # log_field, so a part a caller already escaped with it (\xHH, \\) is not escaped twice; a backslash is no
-# terminal control. Text that is not valid UTF-8 is taken as bytes, and log_field escapes each byte from 0x80 up.
+# terminal control, and is left as it is, so the message does not read back exactly (sec on #634). Text that is not
+# valid UTF-8 is taken as bytes, and log_field escapes each byte from 0x80 up.
 def die(msg)
   s = msg.to_s.dup.force_encoding(Encoding::UTF_8)
   shown = if s.valid_encoding?
@@ -1938,7 +1939,7 @@ class TeamConfig
              else ", deny on #{kills.size - sigs.size} tmux kill-server and kill-session patterns, short forms included, and #{sigs.size} pkill and killall tmux patterns"
              end
       note = merged['allow'].any? { |r| note_rules(id).include?(r) } ? ', Edit allow on its own progress note and deny on the other seats\'' : ''
-      tmp = merged['allow'].any? { |r| tmpdir_rules(id).include?(r) } ? ", Edit allow on its own temp folder (#{tmpdir(id)})" : ''
+      tmp = merged['allow'].any? { |r| tmpdir_rules(id).include?(r) } ? ", Edit allow on its own temp folder (#{log_field(tmpdir(id))})" : ''
       # A project seat's own checkout (#409) is named in the spelling found first: as configured, or as git
       # wrote it, so escaped (#434).
       own = memory_checkouts(id)[0] - [spelled(repo_path), real_path(repo_path)]
@@ -1956,13 +1957,13 @@ class TeamConfig
                 ", Read and Edit deny on #{other_teams.size} other teams' state folders" +
                   (watched.empty? ? '' : " (observer of #{watched.join(', ')}: may read its log and notes)")
               end
-      ownst = own_state_rules.empty? ? '' : ", Read and Edit deny on the team file's own state folder (#{own_state_folders.join(', ')}), which is not the one in use"
+      ownst = own_state_rules.empty? ? '' : ", Read and Edit deny on the team file's own state folder (#{own_state_folders.map { |p| log_field(p) }.join(', ')}), which is not the one in use"
       out << "    added: Edit deny on #{added} protected paths#{asks.positive? ? ", ask on #{asks} push-to-#{base_branch} patterns" : ''}#{kill}#{note}#{tmp}#{memo}#{log}#{triage}#{teams}#{ownst}"
       out << '    note : allow rules have no effect in bypassPermissions' if mode.start_with?('bypassPermissions') && !(merged['allow'] - added_rules).empty?
       out << '    note : ask rules are refused in dontAsk mode, not asked' if mode == 'dontAsk' && !merged['ask'].empty?
     end
     out << "note: no base-branch push rules (repo.base '#{repo['base']}' is not <remote>/<branch>)" if base_branch.nil?
-    out << "the full generated file: ruby #{File.join(INSTALL, 'lib', 'team_config.rb')} #{@path} settings <role>"
+    out << "the full generated file: ruby #{log_field(File.join(INSTALL, 'lib', 'team_config.rb'))} #{log_field(@path)} settings <role>"
     out
   end
 
@@ -2120,7 +2121,7 @@ class TeamConfig
     # The variable wins over the key: say so when the key names another folder that holds a team's state,
     # since every command run with the variable then acts on the wrong records.
     if ENV.key?('TEAM_STATE_DIR') && @c.key?('state') && (own = state_conflict)
-      out << "warning: the state folder is #{here} (from #{state_source}), but the team file's own state folder (#{own}, from #{own_state_source}) " \
+      out << "warning: the state folder is #{log_field(here)} (from #{state_source}), but the team file's own state folder (#{log_field(own)}, from #{own_state_source}) " \
              "holds a team's state and is a different folder. Settings, prompts, notes and the message log go to the first, and the seats' rules are " \
              'computed from it. If that is not meant, unset TEAM_STATE_DIR.'
     end
@@ -2129,10 +2130,10 @@ class TeamConfig
     from = state_source
     # One folder as the disk says: folded spelling would skip the warning below for another folder.
     if File.symlink?(d) && same_on_disk?(d, here)
-      out << "note: #{d} is a link to the state folder (#{here}); #{from} wins, so the link is unused and can be removed."
+      out << "note: #{log_field(d)} is a link to the state folder (#{log_field(here)}); #{from} wins, so the link is unused and can be removed."
     elsif File.symlink?(d) || (File.directory?(d) && !empty_dir?(d))
-      what = File.symlink?(d) ? "a link to #{real_path(d)}" : 'a folder with content'
-      out << "warning: the state folder is #{here} (from #{from}), but the default #{d} also exists (#{what}) and is a different folder. " \
+      what = File.symlink?(d) ? "a link to #{log_field(real_path(d))}" : 'a folder with content'
+      out << "warning: the state folder is #{log_field(here)} (from #{from}), but the default #{log_field(d)} also exists (#{what}) and is a different folder. " \
              'Seats will start with the notes, message log and triage records of this one, not that one. Move, do not copy (docs/pinned-release.md).'
     end
     out
@@ -2164,7 +2165,7 @@ class TeamConfig
     roles.keys.flat_map do |id|
       note = note_real_path(id)
       merged_permissions(id)['deny'].select { |r| edit_deny_covers?(r, note) }.map do |r|
-        "warning: #{id}: the deny #{r} covers its own progress note (#{note}), so the Edit allow on the note has no effect and #{id} cannot write it. " \
+        "warning: #{id}: the deny #{log_field(r)} covers its own progress note (#{log_field(note)}), so the Edit allow on the note has no effect and #{id} cannot write it. " \
           "Set state: in the team file to a folder that rule does not cover, or narrow the rule."
       end
     end
@@ -2433,12 +2434,12 @@ class TeamConfig
 
       if guessed
         also = holder ? " that of the folder holding the .git file (#{log_field(holder)})," : ''
-        next "warning: #{id}: the checkout of its folder's repository cannot be told (#{workdir(id)}: #{why}). " \
-             "The auto-memory deny names its own folder's memory folder, as outside a git repository,#{also} and the repository's (#{repo_path})."
+        next "warning: #{id}: the checkout of its folder's repository cannot be told (#{log_field(workdir(id))}: #{why}). " \
+             "The auto-memory deny names its own folder's memory folder, as outside a git repository,#{also} and the repository's (#{log_field(repo_path)})."
       end
 
-      "warning: #{id}: the auto-memory deny does not cover the memory folder of its folder's repository (#{workdir(id)}: #{why}). " \
-        "Only the repository's own folder (#{repo_path}) is denied."
+      "warning: #{id}: the auto-memory deny does not cover the memory folder of its folder's repository (#{log_field(workdir(id))}: #{why}). " \
+        "Only the repository's own folder (#{log_field(repo_path)}) is denied."
     end.compact
   end
 
@@ -2455,7 +2456,7 @@ class TeamConfig
               "If it is a security seat, set roles.#{id}.triage: true."
             end
       "warning: #{id} lists fabrikito:security-triage, but does not hold the triage record folder " \
-        "(#{File.join(state_dir, TRIAGE_DIR)}/), so it may not write records there. #{fix}"
+        "(#{log_field(File.join(state_dir, TRIAGE_DIR))}/), so it may not write records there. #{fix}"
     end
   end
 
@@ -2603,7 +2604,7 @@ class TeamConfig
       if w['type'] == 'project' && !File.directory?(workdir(id))
         die "roles.#{id}.workdir.path is not a directory: #{workdir(id)}" unless missing_ok
 
-        warn "warning: roles.#{id}.workdir.path is not a directory: #{workdir(id)} (a volume that is not mounted?). " \
+        warn "warning: roles.#{id}.workdir.path is not a directory: #{log_field(workdir(id))} (a volume that is not mounted?). " \
              'This command goes on; up, migrate and check refuse until it is there.'
       end
       validate_utf8_real_path("roles.#{id}.workdir.path", workdir(id)) if w['type'] == 'project'

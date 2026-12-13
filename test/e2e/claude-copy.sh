@@ -73,7 +73,22 @@ printf 'team: tc\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { 
 e8o=$(TEAM_STATE_DIR="$e8" $S -c $T/t561t.yaml check 2>&1); e8rc=$?
 [ $e8rc != 0 ] && printf '%s\n' "$e8o" | grep -qF "team config error: roles.x.tmpdir (/$e8esc) must be a folder inside storage.volume" && ! e8raw "$e8o" \
   && ok "check: a config error naming a role's folder holding a tab and U+202E shows it escaped" || { bad "check: a config error naming a role's folder holding a tab and U+202E shows it escaped (rc=$e8rc)"; printf '%s\n' "$e8o" | LC_ALL=C cat -v | tail -3; }
-rm -rf "$T/st561" "$T/su561" "$T/wd561"
+# The warnings name those folders escaped too (sec on #634). status, which goes on when a project seat's folder is
+# missing, warns about it.
+printf 'team: tc\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { prefix: tc }\nroles:\n  x: { title: X, workdir: { type: project, path: "%s/gone" }, prompt_text: "x" }\n' $T $VOL $ROOT "$e8w" > $T/t561m.yaml
+e8o=$(TEAM_STATE_DIR="$e8" $S -c $T/t561m.yaml status 2>&1)
+printf '%s\n' "$e8o" | grep -qF "warning: roles.x.workdir.path is not a directory: $T/wd561/$e8esc/gone" && ! e8raw "$e8o" \
+  && ok "status: the warning for a missing seat folder holding a tab and U+202E shows it escaped" || { bad "status: the warning for a missing seat folder holding a tab and U+202E shows it escaped"; printf '%s\n' "$e8o" | LC_ALL=C cat -v | tail -3; }
+# check, with TEAM_STATE_DIR naming one folder and state: another that holds a team's state, both holding them: the
+# state warning names both, and the triage warning (a seat that lists the triage skill but holds no record folder)
+# names the folder in the state folder.
+e8o2=$T/so561/$e8n; mkdir -p "$e8o2/settings" "$e8o2/launch" "$e8o2/prompts"
+printf 'team: tc\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nstate: "%s"\nsessions: { prefix: tc }\nroles:\n  x: { title: X, workdir: { type: project, path: "%s" }, prompt_text: "x", skills: ["fabrikito:security-triage"] }\n' $T $VOL $ROOT "$e8o2" "$e8w" > $T/t561s.yaml
+e8o=$(TEAM_STATE_DIR="$e8" $S -c $T/t561s.yaml check 2>&1); e8rc=$?
+[ $e8rc = 0 ] && printf '%s\n' "$e8o" | grep -qF "warning: the state folder is $T/st561/$e8esc (from TEAM_STATE_DIR in the environment), but the team file's own state folder ($T/so561/$e8esc, from state: in the team file)" \
+  && printf '%s\n' "$e8o" | grep -qF "($T/st561/$e8esc/triage/), so it may not write records there" && ! e8raw "$e8o" \
+  && ok "check: the state and triage warnings show state folders holding a tab and U+202E escaped" || { bad "check: the state and triage warnings show state folders holding a tab and U+202E escaped (rc=$e8rc)"; printf '%s\n' "$e8o" | LC_ALL=C grep -F -e st561 -e so561 | LC_ALL=C cat -v | head -5; }
+rm -rf "$T/st561" "$T/su561" "$T/wd561" "$T/so561"
 echo "--- up never writes or trusts a file of the state folder through a link (#194)"
 # #165 and #174 refuse a link at the state folders; these are the files in them. A link at a file
 # up writes (the prompt, the kickoff, the launch script) would have up write wherever it points; a

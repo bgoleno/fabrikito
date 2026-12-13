@@ -94,7 +94,23 @@ if [ "${1:-}" = run-exclusive ]; then
   exec ruby "$HERE/lib/run_exclusive.rb" "$@"
 fi
 
-die() { echo "error: $*" >&2; exit 1; }
+# A message can name a team-file value, the state folder or a seat's folder, so it is shown as log_field shows a
+# field (#561), as lib/team_config.rb's die shows one: only the runs between backslashes go through log_field, so a
+# part a caller already escaped (\xHH, \\) is not escaped twice. A backslash is no terminal control, and stays as
+# it is, so the text does not read back exactly. log_field is defined further down; die runs after the whole file is
+# read. Without ruby (the check for it dies) the message is fabrikito's own text, shown as it is.
+die() {
+  local s="$*" out="" part
+  command -v ruby >/dev/null 2>&1 || { echo "error: $s" >&2; exit 1; }
+  while :; do
+    case $s in
+      *\\*) part=${s%%\\*}; out="$out$(log_field "$part")\\"; s=${s#*\\} ;;
+      *) out="$out$(log_field "$s")"; break ;;
+    esac
+  done
+  echo "error: $out" >&2
+  exit 1
+}
 
 # up, down and migrate act on a whole team, so in a shell that carries a team's variables they take the
 # team file from -c and nowhere else. A seat's shell has its real team in TEAM_CONFIG, and a live test's
@@ -231,7 +247,7 @@ foreign_session() {
   if [ -n "$st" ] && [ "$st" != "$STATE" ]; then
     mine=$(real_path "$STATE") || mine=""
     [ -n "$mine" ] || mine=$STATE
-    if [ "$st" != "$mine" ]; then why="its state folder is $(log_field "$st"), this team's is $mine"; else mine=""; fi
+    if [ "$st" != "$mine" ]; then why="its state folder is $(log_field "$st"), this team's is $(log_field "$mine")"; else mine=""; fi
   else mine=""
   fi
   if [ -n "$gh" ] && [ "$gh" != "$GITHUB" ]; then
@@ -252,7 +268,7 @@ foreign_session() {
   elif [ "$file" = "$CONFIG" ]; then from=" (started with this same team file)"
   else from=" (started with the team file $(log_field "$file"))"
   fi
-  echo "session $sess is another team's$from, not this team's ($CONFIG): $why. Two team files with the same sessions.prefix name the same sessions on one tmux server, and so does one team file run with two state folders (TEAM_STATE_DIR). Give this team a prefix of its own, or run the command as the session's team: with its team file (-c) and its state folder. If the session is this team's own (its state folder was moved, or its repository renamed, while the seat ran), hand it over: $fix"
+  echo "session $sess is another team's$from, not this team's ($(log_field "$CONFIG")): $why. Two team files with the same sessions.prefix name the same sessions on one tmux server, and so does one team file run with two state folders (TEAM_STATE_DIR). Give this team a prefix of its own, or run the command as the session's team: with its team file (-c) and its state folder. If the session is this team's own (its state folder was moved, or its repository renamed, while the seat ran), hand it over: $fix"
 }
 
 # The seats this team started under an older team file (#412): sessions on the server that up started
@@ -908,9 +924,9 @@ cmd_check() {
     if fs=$(volume_fs "$VOLUME"); then
       fs_type=${fs%% *}
       fs_note=", $fs_type"
-      case ",${fs#* }," in *,noexec,*) fs_warn="warning: the storage volume $VOLUME is mounted noexec: the gate, the bootstrap and other programs cannot run from the worktrees and temp folders on it"$'\n' ;; esac
+      case ",${fs#* }," in *,noexec,*) fs_warn="warning: the storage volume $(log_field "$VOLUME") is mounted noexec: the gate, the bootstrap and other programs cannot run from the worktrees and temp folders on it"$'\n' ;; esac
       case $fs_type in
-        vfat | msdos | exfat | ntfs | ntfs3) fs_warn="${fs_warn}warning: the storage volume $VOLUME is $fs_type, which holds no Unix owners or modes: the owner-only temp folders (chmod 700) protect nothing there, and up stops if the chmod fails"$'\n' ;;
+        vfat | msdos | exfat | ntfs | ntfs3) fs_warn="${fs_warn}warning: the storage volume $(log_field "$VOLUME") is $fs_type, which holds no Unix owners or modes: the owner-only temp folders (chmod 700) protect nothing there, and up stops if the chmod fails"$'\n' ;;
       esac
     fi
     [ "$VOLUME" != / ] || fs_note="$fs_note; the root file system, so a missing disk cannot be detected"
