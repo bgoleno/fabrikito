@@ -459,8 +459,10 @@ own_server_started() {
 # what Claude Code sets in its own process (CLAUDECODE, CLAUDE_PID, its session id, its messaging socket and
 # token, and the rest named below), and what the launcher sets for that seat alone (DISABLE_AUTOUPDATER,
 # CLAUDE_CODE_DISABLE_AUTO_MEMORY, and TMPDIR with CLAUDE_CODE_TMPDIR, the pair a roles.<id>.tmpdir sets:
-# TMPDIR is dropped only while CLAUDE_CODE_TMPDIR is that same folder's claude/, so a TMPDIR of the user's
-# own stays; the seat's gives way to the per-user one a terminal gets, user_temp_dir, not to the shared /tmp).
+# the two are dropped only together, while CLAUDE_CODE_TMPDIR is TMPDIR's own claude/, so a TMPDIR or a
+# CLAUDE_CODE_TMPDIR of the user's own stays, and reaches a seat whose tmpdir is inherit, as on the default
+# server (#630); a user who set the two as such a pair themselves loses them, as they cannot be told apart from
+# a seat's. The seat's TMPDIR gives way to the per-user one a terminal gets, user_temp_dir, not to the shared /tmp).
 # Everything else stays, the user's own CLAUDE_* settings and a live test's run lock among them
 # (test/live-env.sh), and so does TEAM_ROLE=live-test, the label test/live-env.sh run gives its whole
 # environment on purpose, and the user's sign-in (CLAUDE_CODE_OAUTH_*). Claude Code names its process variables
@@ -473,7 +475,7 @@ tmux_call_fresh() (
     # ${TMPDIR:-}: under set -u, bash 4 and later stop at an unset TMPDIR (tl on #593); bash 3.2 lets it through.
     ut=${TMPDIR:-}
     if [ -n "${CLAUDE_CODE_TMPDIR:-}" ] && [ -n "$ut" ] && [ "${CLAUDE_CODE_TMPDIR%/}" = "${ut%/}/claude" ]; then
-      unset TMPDIR
+      unset TMPDIR CLAUDE_CODE_TMPDIR
       ut=$(user_temp_dir) && export TMPDIR=$ut
     fi
     for v in $(compgen -e); do
@@ -482,7 +484,7 @@ tmux_call_fresh() (
         TEAM_* | TMUX | TMUX_PANE | DISABLE_AUTOUPDATER | CLAUDECODE | CLAUDE_PID | CLAUDE_EFFORT) unset "$v" ;;
         CLAUDE_CODE_ENTRYPOINT | CLAUDE_CODE_EXECPATH | CLAUDE_CODE_SSE_PORT | CLAUDE_CODE_CHILD_SESSION) unset "$v" ;;
         CLAUDE_CODE_SESSION_ID | CLAUDE_CODE_SESSION_ATTENDED | CLAUDE_CODE_MESSAGING_SOCKET) unset "$v" ;;
-        CLAUDE_CODE_MESSAGING_TOKEN | CLAUDE_CODE_DISABLE_AUTO_MEMORY | CLAUDE_CODE_TMPDIR) unset "$v" ;;
+        CLAUDE_CODE_MESSAGING_TOKEN | CLAUDE_CODE_DISABLE_AUTO_MEMORY) unset "$v" ;;
         # A run-exclusive holder's marker (lib/run_exclusive.rb, held_by_parent?): it counts while that pid lives,
         # whoever carries it, so every seat's run-exclusive would skip the host lock (tl on #593).
         FABRIKITO_RUN_EXCLUSIVE_HELD | FACTORY_RUN_EXCLUSIVE_HELD) unset "$v" ;;

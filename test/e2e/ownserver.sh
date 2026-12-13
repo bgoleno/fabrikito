@@ -109,6 +109,25 @@ owr $T/ow7 CLAUDECODE=1 CLAUDE_CODE_TMPDIR=$T/owseat/claude env -u TMPDIR $S -c 
 [ $rc = 0 ] && ow_up "$OWT/ow7/tmux/server" o7-oa && ok "up in own mode goes on with CLAUDE_CODE_TMPDIR set and TMPDIR unset" || { bad "up with TMPDIR unset (rc=$rc)"; ow_show; }
 owr $T/ow7 $S -c $T/ow7.yaml down --yes
 
+# CLAUDE_CODE_TMPDIR of the user's own, not a role's pair (#630): one that is not <TMPDIR>/claude reaches the new
+# server, and so a pane of a seat whose tmpdir is inherit (ow_yaml's seats set none), as in default mode. A role's
+# pair still does not: in the second team above (TMPDIR=$T/owseat with CLAUDE_CODE_TMPDIR=$T/owseat/claude) a new
+# pane of its seat has no CLAUDE_CODE_TMPDIR. ow_pane_env <socket> <session> <name>: the value a new pane of that
+# session gets, read by a window that writes it to a file and ends.
+ow_pane_env() {
+  local f=$T/ow-pane-env.$3; rm -f "$f"
+  tmux -S "$1" new-window -d -t "=$2:" "printf '%s' \"\${$3-<unset>}\" > '$f'" 2>/dev/null || return 1
+  local i=0; while [ ! -s "$f" ] && [ $i -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
+  cat "$f" 2>/dev/null
+}
+ow_yaml $T/ow8.yaml o8 o8 own
+s8=$OWT/ow8/tmux/server
+owr $T/ow8 TMPDIR=$T/owusr CLAUDE_CODE_TMPDIR=$T/owusr-cc $S -c $T/ow8.yaml up --no-view
+[ $rc = 0 ] && [ "$(tmux -S "$s8" show-environment -g CLAUDE_CODE_TMPDIR 2>/dev/null)" = "CLAUDE_CODE_TMPDIR=$T/owusr-cc" ] && [ "$(ow_pane_env "$s8" o8-oa CLAUDE_CODE_TMPDIR)" = "$T/owusr-cc" ] \
+  && ok "in own mode a CLAUDE_CODE_TMPDIR of the user's own reaches the new server and a pane of an inherit seat" || { bad "a user's CLAUDE_CODE_TMPDIR in own mode (rc=$rc, server: $(tmux -S "$s8" show-environment -g CLAUDE_CODE_TMPDIR 2>&1), pane: $(ow_pane_env "$s8" o8-oa CLAUDE_CODE_TMPDIR))"; ow_show; }
+owr $T/ow8 $S -c $T/ow8.yaml down --yes
+[ "$(ow_pane_env "$s2" o2-oa CLAUDE_CODE_TMPDIR)" = "<unset>" ] && ok "in own mode a role's temp folder pair does not reach a pane of a seat on the new server" || bad "the role's pair in a new pane of o2-oa: $(ow_pane_env "$s2" o2-oa CLAUDE_CODE_TMPDIR)"
+
 # Stopping one team's server leaves the other's seats, and a bare kill-server (TMUX unset) ends neither.
 env -u TMUX TMUX_TMPDIR=$T/owbare tmux new-session -d -s owdummy 2>/dev/null
 env -u TMUX TMUX_TMPDIR=$T/owbare tmux kill-server 2>/dev/null; sleep 0.5
