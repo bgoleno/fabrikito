@@ -256,6 +256,28 @@ owr $T/owr8 $T/owinst/fabrikito -c $T/owq8.yaml down --yes
 sleep 0.5
 [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "$T/owinst/teams/r.yaml" && ow_up "$s8" o8-oa && ow_up "$s8" o8-ob \
   && ok "down with another team file and TEAM_STATE_DIR naming a real team's state folder is refused, naming that team's file, and its seats stay up (#633)" || { bad "down into a real team's state folder (rc=$rc)"; ow_show; }
+# The same run from another checkout of fabrikito, whose teams/ is empty (#633): it cannot know the real team's
+# file, so the throwaway run's session check answers. The sessions there were started with another team file
+# (TEAM_CONFIG), so they are not the throwaway team's, from the owner's shell or from a seat of a third team.
+mkdir -p $T/owinst2/teams; cp $SRC/fabrikito $T/owinst2/fabrikito; for p in lib roles plugin; do ln -s $SRC/$p $T/owinst2/$p; done
+# ow8_back: starts the real team again if a case before stopped it (on main, before #633), so each case stands alone.
+ow8_back() { ow_up "$s8" o8-oa && ow_up "$s8" o8-ob && return; owr3 $T/owinst/fabrikito -c $T/owinst/teams/r.yaml up --no-view; }
+ow8_back
+owr $T/owr8 TEAM_ROLE=live-test $T/owinst2/fabrikito -c $T/owq8.yaml say ob hi2-633
+[ $rc -ne 0 ] && echo "$out" | grep -qF "started with the team file $T/owinst/teams/r.yaml" && ow_up "$s8" o8-ob && ! grep -qF hi2-633 $T/owr8/messages.log 2>/dev/null \
+  && ok "say as live-test from another checkout, TEAM_STATE_DIR naming a real team's state folder, is refused: the seat was started with another team file (#633)" || { bad "say as live-test from another checkout into a real team's state folder (rc=$rc)"; ow_show; }
+ow8_back
+owr $T/owr8 $T/owinst2/fabrikito -c $T/owq8.yaml down --yes
+sleep 0.5
+[ $rc -ne 0 ] && echo "$out" | grep -qF "started with the team file $T/owinst/teams/r.yaml" && ow_up "$s8" o8-oa && ow_up "$s8" o8-ob \
+  && ok "down from another checkout, TEAM_STATE_DIR naming a real team's state folder, is refused before any kill, and the seats stay up (#633)" || { bad "down from another checkout into a real team's state folder (rc=$rc)"; ow_show; }
+for c in "down --yes" "titles"; do
+  ow8_back
+  owr $T/owr8 TEAM_ROLE=tx TEAM_CONFIG=$T/owt.yaml TEAM_STATE_REAL=$OWT/owtst $T/owinst2/fabrikito -c $T/owq8.yaml $c
+  sleep 0.5
+  [ $rc -ne 0 ] && echo "$out" | grep -qF "started with the team file $T/owinst/teams/r.yaml" && ow_up "$s8" o8-oa && ow_up "$s8" o8-ob \
+    && ok "$c from a seat of a third team, TEAM_STATE_DIR naming a real team's state folder, is refused, and the seats stay up (#633)" || { bad "$c from a third team's seat into a real team's state folder (rc=$rc)"; ow_show; }
+done
 owr3 $T/owinst/fabrikito -c $T/owinst/teams/r.yaml down --yes
 
 # No server is left behind by this area.
