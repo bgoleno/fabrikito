@@ -154,4 +154,24 @@ umd=$(diff $T/stu0022.modes $T/stu0002.modes)
 for p in ./say ./say/box-u1 ./bin/$cv ./bin/$cv/.how ./gate ./gate/u1.log ./gate/u1.count; do grep -q "^$p [0-7]" $T/stu0002.modes || umd="$umd missing:$p"; done
 [ -z "$umd" ] && ok "under umask 0002, up, say and the stop hook make every path in the state folder with the mode it has under 0022" \
   || { bad "state modes under umask 0002 differ from 0022 (< 0022, > 0002): $(echo "$umd" | grep '^[<>m]' | tr '\n' ' ')"; }
+echo "--- up starts a seat whose state folder path holds shell syntax, and types none of it (#562, #505)"
+# up typed the launch script's path into the seat pane's shell, which split it at a space or a tab, ran what follows a
+# ;, expanded $HOME and waited at an open quote, so the seat never started. The path now goes in the session's
+# environment and the typed line holds no byte of it. A shim before the tmux guard records each send-keys of up. The
+# state folder sits alone in its own parent, as #497's does.
+e9n=$(printf '%s\t%s' 'st562 x;touch ran562;y a'"'"'b\c$HOME' 'd'); e9=$T/s562/$e9n
+mkdir -p "$e9" "$T/w562" "$T/k562"
+printf 'team: tc\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { prefix: tc, claude: { wrapper: %s/bin/wrap } }\nroles:\n  x: { title: X, workdir: { type: project, path: %s/w562 }, prompt_text: "x" }\n' $T $VOL $ROOT $T $T > $T/t562.yaml
+printf '#!/bin/sh\nfor a in "$@"; do if [ "$a" = send-keys ]; then printf "%%s\\n" "$*" >> %s/k562/keys.log; break; fi; done\nexec %s "$@"\n' "$T" "$(command -v tmux)" > $T/k562/tmux && chmod +x $T/k562/tmux
+e9s() { TEAM_STATE_DIR="$e9" TEAM_VIEW=0 $S -c $T/t562.yaml "$@"; }
+PATH=$T/k562:$PATH e9s up --no-view >/dev/null 2>&1
+e9o=; for e9i in $(seq 1 50); do e9o=$(e9s status 2>&1); echo "$e9o" | grep -E '^x ' | grep -qE "/bin/claude-|REPLACED" && break; sleep 0.2; done
+echo "$e9o" | grep -E '^x ' | grep -qF "/bin/claude-" && ! echo "$e9o" | grep -E '^x ' | grep -qF REPLACED && [ -x "$e9/launch/x.sh" ] \
+  && ok "up starts a seat whose state folder holds a space, a tab, an apostrophe, a backslash, \$HOME and a ;" || { bad "up starts a seat whose state folder holds a space, a tab, an apostrophe, a backslash, \$HOME and a ;"; echo "$e9o" | LC_ALL=C cat -v | tail -3; }
+[ ! -e "$T/w562/ran562" ] && [ ! -e "$HOME/ran562" ] && ok "nothing after the ; in the state folder path is run" || { bad "nothing after the ; in the state folder path is run"; ls -l "$T/w562/ran562" "$HOME/ran562" 2>&1 | head -2; }
+e9k=$(grep -F 'send-keys -t =tc-x: ' "$T/k562/keys.log" 2>/dev/null)
+[ "$(printf '%s\n' "$e9k" | grep -c .)" = 1 ] && ! printf '%s' "$e9k" | grep -qF -e st562 -e /launch/ -e "$T" \
+  && ok "up types one constant line into the seat's pane, with no byte of the launch path" || { bad "up types one constant line into the seat's pane, with no byte of the launch path"; printf '%s\n' "$e9k" | LC_ALL=C cat -v | head -3; }
+e9s down --yes >/dev/null 2>&1
+rm -rf "$T/s562" "$T/w562" "$T/k562"
 e2e_end=claude-copy # the last line: test/e2e.sh checks that the file ran to here

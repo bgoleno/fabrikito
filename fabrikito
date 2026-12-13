@@ -1177,12 +1177,18 @@ cmd_up() {
     # inherit this team's state folder and write into it. TEAM_STATE_REAL and TEAM_GITHUB are
     # always set, and are no setting: nothing reads them from its own environment, only
     # foreign_session from the session's, to tell this team's session from another team's.
+    # TEAM_LAUNCH is the launch script's path, which the line typed below runs (#562, #505). The path holds the
+    # state folder's, which may hold a space, a tab, a quote, a backslash, a $ or a ;: typed into the pane's
+    # shell, it was split, expanded or run, and the seat did not start. So the path goes in the session's
+    # environment as data, and the typed line is a constant that holds no byte of it. Single quotes keep that
+    # line as it is in sh, bash, zsh and fish (fish takes no variable as a command name, so the line does not
+    # run "$TEAM_LAUNCH" itself); the bash it starts expands the variable once, quoted, and becomes the script.
     tmux_call_fresh new-session -d -s "$sess" -c "$dir" -x 220 -y 50 \
       -e "TEAM_ROLE=$r" -e "TEAM_CONFIG=$CONFIG" -e "TEAM_SCRIPT=$SELF" ${TEAM_STATE_DIR+-e "TEAM_STATE_DIR=$STATE"} \
-      -e "TEAM_STATE_REAL=$sreal" -e "TEAM_GITHUB=$GITHUB"
+      -e "TEAM_STATE_REAL=$sreal" -e "TEAM_GITHUB=$GITHUB" -e "TEAM_LAUNCH=$launch"
     [ -z "$OWN_SOCK_DIR" ] || own_server_started
     apply_title "$r"
-    tmux_call send-keys -t "=$sess:" "$launch" Enter
+    tmux_call send-keys -t "=$sess:" "bash -c 'exec \"\$TEAM_LAUNCH\"'" Enter
     echo "start  $r: $(title "$r") -> tmux session $sess ($dir)"
     started=$((started + 1))
     sleep 1

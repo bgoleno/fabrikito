@@ -81,7 +81,10 @@ session names, unknown placeholders and invalid UTF-8 stop the command before an
    - **Starts a tmux session** named for the seat, in the seat's folder, with `TEAM_ROLE`,
      `TEAM_CONFIG` and `TEAM_SCRIPT` set, and with the two values that say whose session it is
      (`TEAM_STATE_REAL` and `TEAM_GITHUB`: see `sessions` in [the team file](team-file.md)), gives
-     it its title, and types the launch script's path into its shell.
+     it its title, and starts the launch script in it. The script's path goes in the session's
+     environment (`TEAM_LAUNCH`), and the line typed into the shell is a constant that holds none of
+     it, so a space, a quote, a `$` or a `;` in the state folder's path is never split, expanded or
+     run ([#562](../../../issues/562)).
 5. **Reports seats that need a human.** A seat started in a folder Claude Code has not seen stops at
    a trust dialog until someone answers it once; `up` prints an `ATTENTION` line for each seat whose
    screen is not its input box.
