@@ -147,6 +147,21 @@ lt TMUX_TMPDIR=$T/tmpdir-file $T/inst/fabrikito -c $T/inst/teams/lt.yaml check
 lt_file_refused && ok "check refuses a TMUX_TMPDIR that is a file, naming it" || { bad "check with a TMUX_TMPDIR that is a file (rc=$rc)"; echo "$out" | tail -3; }
 lt TMUX_TMPDIR=$T/tmpdir-file $T/inst/fabrikito -c $T/inst/teams/lt.yaml status
 lt_file_refused && [ "$calls" = 0 ] && ok "status refuses a TMUX_TMPDIR that is a file, before any tmux call, instead of saying no server runs" || { bad "status with a TMUX_TMPDIR that is a file (rc=$rc, calls=$calls)"; echo "$out"; }
+# The file spelt with a trailing slash, or /.. after it (tl on #626). tmux takes what realpath(3) gives:
+# macOS's resolves both (the file, and the folder it is in) where stat fails, glibc's fails on both as stat
+# does, so tmux on Linux takes /tmp. The launcher follows each platform: on macOS it refuses the first and
+# uses the folder for the second; on Linux both go to /tmp.
+lt "TMUX_TMPDIR=$T/tmpdir-file/" $T/inst/fabrikito -c $T/inst/teams/lt.yaml up --no-view
+if [ "$FAB_OS" = macos ]; then
+  [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "TMUX_TMPDIR ($T/tmpdir-file/) is not a folder" && echo "$out" | grep -qF "couldn't create directory $lt_tr/tmpdir-file/tmux-$lt_uid" \
+    && ok "up refuses a TMUX_TMPDIR that is a file spelt with a trailing slash, as macOS's realpath resolves it to the file" || { bad "up with a TMUX_TMPDIR of a file and a trailing slash (rc=$rc, calls=$calls)"; echo "$out"; }
+else
+  [ "$calls" -gt 0 ] && grep -qF -- "-S /tmp/tmux-$lt_uid/default " $T/notmux.log && ok "up takes /tmp for a TMUX_TMPDIR that is a file spelt with a trailing slash, as glibc's realpath fails on it" || { bad "up with a TMUX_TMPDIR of a file and a trailing slash (rc=$rc, calls=$calls)"; echo "$out"; head -2 $T/notmux.log; }
+fi
+lt "TMUX_TMPDIR=$T/tmpdir-file/.." $T/inst/fabrikito -c $T/inst/teams/lt.yaml up --no-view
+if [ "$FAB_OS" = macos ]; then lt_want=$lt_tr/tmux-$lt_uid/default; else lt_want=/tmp/tmux-$lt_uid/default; fi
+[ "$calls" -gt 0 ] && grep -qF -- "-S $lt_want " $T/notmux.log && ! echo "$out" | grep -qF "is not a folder" \
+  && ok "up takes the socket folder tmux takes for a TMUX_TMPDIR of a file with /.. after it (macOS: the file's folder; Linux: /tmp)" || { bad "up with a TMUX_TMPDIR of a file and /.. (rc=$rc, calls=$calls, want $lt_want)"; echo "$out"; head -2 $T/notmux.log; }
 lt TMUX_TMPDIR=$T/tmpdir-file TMUX=$T/tmux/tmux-$lt_uid/default,1,0 $T/inst/fabrikito -c $T/inst/teams/lt.yaml up --no-view
 [ "$calls" -gt 0 ] && ! echo "$out" | grep -qF "is not a folder" && ok "up goes ahead with a TMUX_TMPDIR that is a file when TMUX names the socket (tmux then reads no TMUX_TMPDIR)" || { bad "up with a file TMUX_TMPDIR and TMUX set (rc=$rc, calls=$calls)"; echo "$out"; }
 # The same rule for down (with and without --yes), say, attach and view (#105). A team of two

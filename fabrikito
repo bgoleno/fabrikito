@@ -418,11 +418,13 @@ own_sock_refuse() {
 # ("couldn't create directory <it>/tmux-<uid>"); tmux_socket_path keeps it too, so each tmux_call would fail
 # without a word: status would say no server runs and down that there is nothing to stop. A team in teams/ went
 # to /tmp's server before #605, a server a plain tmux from this shell does not reach. Not when TMUX names the
-# socket (TMUX_SOCK_DIR is empty then): tmux reads no TMUX_TMPDIR. check, and every command that reaches a server,
-# call it before any tmux call.
+# socket (TMUX_SOCK_DIR is empty then): tmux reads no TMUX_TMPDIR. What it judges is the folder tmux_socket_path
+# took, which is the value as realpath(3) resolves it, so a file spelt with a trailing slash is a file on macOS
+# too (tl on #626). Every command that reaches a server calls it before any tmux call. check calls it on its
+# tmux line: the copies' seats it lists before that make no tmux call then, as tmux_socket_dir_ready fails first.
 tmpdir_refuse() {
-  local t=${TMUX_TMPDIR:-}
-  [ "$TMUX_SERVER" != own ] && [ -n "$TMUX_SOCK_DIR" ] && [ -n "$t" ] && [ -e "$t" ] && [ ! -d "$t" ] || return 0
+  local t=${TMUX_TMPDIR:-} p=${TMUX_SOCK_DIR%/*}
+  [ "$TMUX_SERVER" != own ] && [ -n "$TMUX_SOCK_DIR" ] && [ -n "$t" ] && [ -e "$p" ] && [ ! -d "$p" ] || return 0
   die "refusing to $1: TMUX_TMPDIR ($t) is not a folder, so tmux fails every call that names no socket (couldn't create directory $TMUX_SOCK_DIR), and this team runs on the default server for this shell (sessions.tmux_server: default). Point TMUX_TMPDIR at a folder, or unset it to use the server under /tmp."
 }
 # Every tmux call of the launcher goes through here, with that socket (a case in test/e2e/live.sh holds

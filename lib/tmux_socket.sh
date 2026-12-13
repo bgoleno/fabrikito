@@ -18,7 +18,14 @@ tmux_socket_path() {
     printf '%s' "${TMUX%%,*}"
   else
     d=${TMUX_TMPDIR:-}
-    [ -n "$d" ] && [ -e "$d" ] || d=/tmp
+    # tmux keeps the value when realpath(3) resolves it, and takes what realpath gives. stat agrees with
+    # realpath but for a file spelt with a trailing slash, /. or /.. after it, which macOS's realpath resolves
+    # (tl on #626): realpath_past_stat (lib/platform.sh) gives that answer there.
+    if [ -z "$d" ]; then
+      d=/tmp
+    elif [ ! -e "$d" ]; then
+      d=$(realpath_past_stat "$d") || d=/tmp
+    fi
     printf '%s' "$d/tmux-$(id -u)/default"
   fi
 }
