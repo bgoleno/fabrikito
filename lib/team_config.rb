@@ -666,7 +666,7 @@ class TeamConfig
       'REPO' => repo_path, 'WORKDIR' => workdir(id), 'WORKTREE_ROOT' => worktree_root,
       'VOLUME' => volume, 'GITHUB_REPO' => github, 'GITHUB_URL' => "https://github.com/#{github}",
       'PROJECT_NAME' => project['name'].to_s, 'PROJECT_URL' => project['url'].to_s, 'TEAM' => @c['team'].to_s, 'OWNER' => owner, 'ROSTER' => roster,
-      'GATE_MAX_BLOCKS' => gate_max_blocks.to_s, 'NOTE' => note_real_path(id),
+      'GATE_MAX_BLOCKS' => gate_max_blocks.to_s, 'NOTE' => note_real_path(id), 'TRIAGE' => triage_named,
       'DOCS_REPOS' => docs_repos.empty? ? 'none' : docs_repos.join(', ')
     }.merge(workdir_vars(id))
   end
@@ -1015,6 +1015,17 @@ class TeamConfig
   # The roles that hold the triage record folder, in file order.
   def triage_holders
     roles.keys.select { |id| triage_holder?(id) }
+  end
+
+  # The triage holders as the shared rules name them (@@TRIAGE@@, #554): where a possible finding goes
+  # first, beside the EM, and who rates it. "`sec`" for a team with no triage key, so its prompt is what it
+  # was; "`sec` or `sec2`" with a second holder. With no holder at all (triage: false on sec and none
+  # named), still `sec`, as before #343: the rules must name someone besides the EM.
+  def triage_named
+    ids = triage_holders
+    ids = [TRIAGE_WRITER] if ids.empty?
+    n = ids.map { |i| "`#{i}`" }
+    n.size <= 2 ? n.join(' or ') : "#{n[0..-2].join(', ')}, or #{n[-1]}"
   end
 
   # The triage folder's rules for seat id, as { 'allow' => [...], 'deny' => [...] } (see TRIAGE_WRITER).

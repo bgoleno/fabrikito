@@ -109,6 +109,42 @@ for r in $(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml ids); do
   [ $rc = 0 ] && [ $rn = 0 ] && [ -n "$want" ] && [ "$c" = "$want" ] && [ "$none" = "$want" ] \
     && ok "example seat $r renders the same under LC_ALL=C and with no locale" || { bad "example seat $r under LC_ALL=C (rc=$rc) or no locale (rc=$rn)"; echo "$c" | tail -2; }
 done
+# The triage holders (#554): every role with triage: true, and sec by default (#343). The shared rules name
+# them where they named sec: rule 5's recipients and raters, rule 8's private fix path and the knowledge
+# lesson, rendered from the team file, so a second holder is told findings come to it and every seat
+# sends them there. A role that holds no triage is not named. The example team, which sets no key, keeps
+# the rule 5 sentence of the case above byte for byte.
+th_team() { # th_team <sec's extra keys>: em, sec, sec2 (triage: true) and w1 in $T/v.yaml, on the shipped common prompt
+  mk "" "prompts: { common: $SRC/roles/common.md }" && printf '%s\n' "  sec: { title: S, workdir: { type: worktree }, prompt_text: p$1 }" \
+    "  sec2: { title: S2, workdir: { type: worktree }, prompt_text: p, triage: true }" "  w1: { title: W, workdir: { type: worktree }, prompt_text: p }" >> $T/v.yaml
+}
+th_team ""
+th_flat() { TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/v.yaml render "$1" 2>&1 | tr '\n' ' ' | tr -s ' '; }
+th_says() { # th_says <seat> <holders as rendered>: the three places name exactly those holders
+  local f; f=$(th_flat "$1")
+  echo "$f" | grep -qF "A possible security finding goes to $2 and the EM first, and nothing about it goes in an issue, PR or commit until $2 rates it;" \
+    && echo "$f" | grep -qF "it is tracked, and its change is reviewed, where $2 and the EM decide" \
+    && echo "$f" | grep -qF "A lesson from a security finding goes to $2 and the EM first: no issue is filed for it until $2 rates it"
+}
+for r in w1 sec2 em; do
+  th_says $r '`sec` or `sec2`' && ! th_flat $r | grep -qF '`w1` and the EM' \
+    && ok "with sec2 holding triage beside sec, seat $r's rules 5 and 8 and the knowledge lesson send a finding to sec or sec2 and the EM, and name no role that holds none" || { bad "seat $r's rules do not name the triage holders sec and sec2 (#554)"; th_flat $r | grep -o 'A possible security finding[^;]*;'; }
+done
+th_team ", triage: false"
+th_says w1 '`sec2`' && ! th_flat w1 | grep -qF '`sec` or' \
+  && ok "with sec2 the only triage holder (triage: false on sec), the rules name sec2 alone" || { bad "the rules with sec2 the only triage holder (#554)"; th_flat w1 | grep -o 'A possible security finding[^;]*;'; }
+# Each holder signs its own lines with its role id (security-triage), and the merge train counts a clearance
+# only from a triage holder, the roles rule 5 names: one signed by any other role clears nothing.
+st=$(rflat plugin/skills/security-triage/SKILL.md)
+! echo "$st" | grep -qF '`sec: ' && ! echo "$st" | grep -qF '`sec triage of' \
+  && echo "$st" | grep -qF '`<your role id>: held points for #<n> cleared at <short sha>: <comment id>, <comment id>`' \
+  && echo "$st" | grep -qF '`<your role id>: one change sent to the author and the EM`' && echo "$st" | grep -qF '`<your role id> triage of <source> at <sha>:' \
+  && ok "skill security-triage has each triage holder sign its marker, clearance and record with its own role id, not sec" || bad "skill security-triage signs as sec, not as the holder's own role id (#554)"
+mt=$(rflat plugin/skills/merge-train/SKILL.md)
+echo "$mt" | grep -qF 'whose text starts with the role id of a triage holder as a whole word' \
+  && echo "$mt" | grep -qF 'The same line from any other role clears nothing' && ! echo "$mt" | grep -qF 'starts with `sec` as a whole word' \
+  && echo "$mt" | grep -qF 'or a comment that starts with the role id of a triage holder as a whole word and has that holder'"'"'s clearance line' \
+  && ok "skill merge-train counts a clearance line only from a triage holder, the roles rule 5 names, and from no other role, as a held point's context too" || bad "skill merge-train counts a clearance only from sec, or from any role, here or as a held point's context (#554)"
 echo "--- prompts.project: a project addendum between the common and the role prompt (#190)"
 # A team on the shipped prompts adds its project's specifics in one file instead of copying
 # roles/common.md. Without the key, the rendered prompt must be exactly what it was: the common file,

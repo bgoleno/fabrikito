@@ -281,9 +281,9 @@ sk_has "$mt5" 'it is live, never edited, and all of these hold, it is context:' 
   && sk_has "$mt5" 'If one is missing (deleted) or its text is no longer exactly that line (edited), stop' \
   && ok "merge-train step 5 takes a live, never-edited verdict, QA check or clearance linked on an older held-point line as context, and still stops on one gone or edited, and on a held point: line that is not a marker" \
   || bad "merge-train step 5 does not tell a cleared hold's context link from a marker reference"
-sk_has "$mt5" 'it is itself a verdict or a QA check in the form "What counts" gives above (a comment that starts with a role id as a whole word and has one verdict line, or a QA check'"'"'s first line), or a comment that starts with `sec` as a whole word and has a clearance line (below);' \
-  && ok "merge-train step 5 takes as context only a linked verdict, QA check or sec clearance" \
-  || bad "merge-train step 5 does not limit a context link to a verdict, QA check or sec clearance"
+sk_has "$mt5" 'it is itself a verdict or a QA check in the form "What counts" gives above (a comment that starts with a role id as a whole word and has one verdict line, or a QA check'"'"'s first line), or a comment that starts with the role id of a triage holder as a whole word and has that holder'"'"'s clearance line (below);' \
+  && ok "merge-train step 5 takes as context only a linked verdict, QA check or triage holder's clearance" \
+  || bad "merge-train step 5 does not limit a context link to a verdict, QA check or triage holder's clearance"
 sk_has "$mt5" 'its author'"'"'s login is the login of the account the seats use, as for a verdict above;' \
   && ok "merge-train step 5 takes as context only a linked comment by the seats' login" \
   || bad "merge-train step 5 does not limit a context link to the seats' login"
