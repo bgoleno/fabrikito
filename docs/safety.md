@@ -12,9 +12,11 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   in `args`, and the claude `wrapper` (its whole `.app` bundle, if it is in one), the main checkout's `.mcp.json`, `.claude/settings.json`,
   `.claude/settings.local.json`, `.claude/CLAUDE.md`, and `.claude/hooks/`, `rules/`, `skills/`,
   `agents/` and `commands/` (not the root `CLAUDE.md`, which is project work), its `.git/hooks/`,
-  `.git/config`, `.git/config.worktree` and each `.git/worktrees/*/config.worktree`, which git runs or
-  reads in every worktree (an accident guard for the `Edit` tool, not for git, such as a hook installer
-  or `git config`, or a command run through another shell), the
+  `.git/config`, `.git/config.worktree`, each `.git/worktrees/*/config.worktree`, `commondir` and `gitdir`,
+  and each submodule's hooks and config under `.git/modules/`, which git runs or reads in every worktree
+  (an accident guard for the `Edit` tool, not for git, such as a hook installer or `git config`, or a
+  command run through another shell; it covers nothing when the main checkout's `.git` is a file, which
+  `check` notes, or when `core.hooksPath` points the hooks elsewhere), the
   seat's own `.claude/settings.json` and `settings.local.json`, and Claude Code's user settings, MCP
   config, instructions, user-level rules (`rules/`) and extensions under `~/.claude` and in `~/.claude.json` (and, when
   `CLAUDE_CONFIG_DIR` is set where `up` runs, under that folder too, with the `.claude.json` inside

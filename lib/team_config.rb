@@ -1539,6 +1539,12 @@ class TeamConfig
       # stays open: an Edit deny guards the file tools, not git, which writes there in every worktree.
       File.join(repo_path, '.git', 'hooks', '**'), File.join(repo_path, '.git', 'config'),
       File.join(repo_path, '.git', 'config.worktree'), [File.join(repo_path, '.git', 'worktrees'), '*/config.worktree'],
+      # git's other shared files there (#599): each submodule's hooks and config, at any depth under
+      # modules/ (a nested submodule's git folder is modules/<a>/modules/<b>), and each linked worktree's
+      # commondir and gitdir files, which name the shared repository and the worktree's own folder. When
+      # this .git is a file, none of these is where git keeps them, and check says so (#git_dir_warnings).
+      [File.join(repo_path, '.git', 'modules'), '**/hooks/**'], [File.join(repo_path, '.git', 'modules'), '**/config'],
+      [File.join(repo_path, '.git', 'worktrees'), '*/commondir'], [File.join(repo_path, '.git', 'worktrees'), '*/gitdir'],
       # project settings load from the seat's own folder without a trust prompt, hooks included;
       # the rest of its .claude/ (commands, agents, skills) is ordinary project work
       File.join(workdir(id), '.claude', 'settings.json'), File.join(workdir(id), '.claude', 'settings.local.json'),
@@ -2437,7 +2443,45 @@ class TeamConfig
   # What `check` warns about. Warnings do not stop a start.
   def warnings
     held_message_warnings + merge_warnings + triage_warnings + state_warnings + note_deny_warnings + memory_warnings + limit_warnings +
+      git_dir_warnings +
       project_settings_warnings
+  end
+
+  # The Edit denies on the main checkout's git hooks and config name <repo.path>/.git/... (#590, #599).
+  # When that .git is a file (a clone made with --separate-git-dir, or a checkout that is itself a worktree
+  # or a submodule), git keeps them in the folder the file names, which the denies do not cover. A note, not
+  # a warning: such a checkout works, and the denies were only ever an accident guard. The gitdir line is
+  # read as #memory_root_from_file reads it, and joined as text (#joined). A checkout that is a linked
+  # worktree names <repo>/.git/worktrees/<name>, whose commondir file names the repository's git folder:
+  # git keeps the hooks and config there (`git rev-parse --git-path hooks`), so that is the folder named
+  # (tl on #610). A NUL byte, which no path holds, makes Pathname raise ArgumentError: a note too.
+  def git_dir_warnings
+    g = File.join(repo_path, '.git')
+    return [] unless File.file?(g)
+
+    gd = git_dir_line(g)
+    unless gd
+      return ["note: the main checkout's .git (#{log_field(g)}) is a file that names no git folder (no gitdir line). " \
+              "The Edit denies on the repository's hooks and config name #{log_field(g)}/ and do not cover where git keeps them."]
+    end
+
+    gd = joined(repo_path, gd)
+    cf = File.join(gd, 'commondir')
+    if File.file?(cf)
+      ct = File.read(cf, mode: 'rb').force_encoding(Encoding::UTF_8)
+      gd = joined(gd, ct.strip) if ct.valid_encoding? && !ct.strip.empty?
+    end
+    ["note: the main checkout's .git (#{log_field(g)}) is a file, so git keeps the repository's hooks and config in the " \
+     "git folder it leads to (#{log_field(gd)}). The Edit denies on them name #{log_field(g)}/ and do not cover that folder."]
+  rescue SystemCallError, ArgumentError => e
+    ["note: the main checkout's .git (#{log_field(g)}) is a file whose git folder cannot be read (#{log_field(e.message)}). " \
+     "The Edit denies on the repository's hooks and config name #{log_field(g)}/ and may not cover where git keeps them."]
+  end
+
+  # The gitdir line of a .git file, as #memory_root_from_file reads it, or nil.
+  def git_dir_line(g)
+    text = File.read(g, mode: 'rb').force_encoding(Encoding::UTF_8)
+    text.valid_encoding? ? text[/\Agitdir: *([^\r\n]+)/, 1] : nil
   end
 
   # A project seat whose folder's checkout cannot be told (#409, see #memory_root) has only the

@@ -121,6 +121,17 @@ before=$(runs); PATH=$T/gnustat:$PATH gate s9
 [ $rc = 2 ] && [ "$(runs)" = $((before + 1)) ] && echo "$err" | grep -qF "gate failed (exit 1): $T/gate.sh" && ! echo "$err" | grep -qF "is a symlink, a hard link" \
   && ok "the hook with a GNU stat first on PATH reads gate/w9.log's link count and runs the gate" || { bad "the hook with a GNU stat first on PATH (rc=$rc, gate runs $before -> $(runs))"; echo "$err"; }
 rm -f "$T/gstate/gate/w9.log"
+# And it still sees a second name (#565): the count the layer reads in GNU's form, once the BSD form fails,
+# is the real one, so a hard link at the log or the count is refused as with the system's stat. No gate
+# runs, and the sentinel behind the other name comes out byte for byte as it went in.
+for f in log count; do
+  # The gate run just above wrote a count, so the name is cleared first; -ef checks the link was made.
+  rm -f "$T/gstate/gate/w9.$f" && ln $T/gsent/w9.$f $T/gstate/gate/w9.$f
+  before=$(runs); PATH=$T/gnustat:$PATH gate s10
+  [ $T/gstate/gate/w9.$f -ef $T/gsent/w9.$f ] && [ $rc = 2 ] && echo "$err" | grep -qF "$T/gstate/gate/w9.$f is a symlink, a hard link" && [ "$(runs)" = "$before" ] && diff -r $T/gsent $T/gsent.want >/dev/null \
+    && ok "the hook with a GNU stat first on PATH refuses a hard link at gate/w9.$f, runs no gate, and leaves the other name's file as it was" || { bad "a hard link at gate/w9.$f with a GNU stat first on PATH (rc=$rc, gate runs $before -> $(runs))"; echo "$err"; diff -r $T/gsent $T/gsent.want; }
+  rm "$T/gstate/gate/w9.$f"
+done
 # The hook needs the platform layer beside it for its hard-link guard (#377). Without it, it runs no
 # gate and sends the seat back saying so, rather than run with the guard off.
 mkdir -p $T/nolayer && cp $SRC/lib/stop_gate.sh $T/nolayer/ && touch $T/g/new.txt
