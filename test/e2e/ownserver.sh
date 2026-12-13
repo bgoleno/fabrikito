@@ -240,8 +240,26 @@ ow_yaml $T/owinst/teams/a.yaml o6 o6a own; ow_yaml $T/owinst/teams/b.yaml o6 o6b
 out=$(env -u TEAM_STATE_DIR $T/owinst/fabrikito -c $T/owinst/teams/a.yaml check 2>&1); rc=$?
 echo "$out" | grep -F "b.yaml" | grep -qF "same state folder" && ! echo "$out" | grep -qF "c.yaml" && ok "check names another team file in teams/ with the same team:, and the state folder they share" || { bad "check with two team files of one team: (rc=$rc)"; echo "$out" | grep -i -E 'same|b\.yaml' | head -3; }
 
+# A TEAM_STATE_DIR that names a real team's state folder is no state folder of its own (#633): a real team (a file
+# in teams/) runs on its own server, and another team file outside teams/ with the same prefix and repository,
+# run from the owner's shell with TEAM_STATE_DIR naming that team's folder, would reach its seats on that server.
+# Its own state folder is another one, and no seat's variables are set, so only the files in teams/ tell it apart.
+ow_yaml $T/owinst/teams/r.yaml o8 o8 own; printf 'state: %s/owr8\n' $T >> $T/owinst/teams/r.yaml
+ow_yaml $T/owq8.yaml o9 o8 own
+s8=$OWT/owr8/tmux/server
+owr3 $T/owinst/fabrikito -c $T/owinst/teams/r.yaml up --no-view
+ow_one "$s8" && ow_up "$s8" o8-ob || { bad "the real team in teams/ did not start on its own server (#633)"; ow_show; }
+owr $T/owr8 TEAM_ROLE=live-test $T/owinst/fabrikito -c $T/owq8.yaml say ob hi-633
+[ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "$T/owinst/teams/r.yaml" && ow_up "$s8" o8-ob && ! grep -qF hi-633 $T/owr8/messages.log 2>/dev/null \
+  && ok "say as live-test with another team file and TEAM_STATE_DIR naming a real team's state folder is refused, naming that team's file, before any tmux call (#633)" || { bad "say as live-test into a real team's state folder (rc=$rc)"; ow_show; }
+owr $T/owr8 $T/owinst/fabrikito -c $T/owq8.yaml down --yes
+sleep 0.5
+[ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "$T/owinst/teams/r.yaml" && ow_up "$s8" o8-oa && ow_up "$s8" o8-ob \
+  && ok "down with another team file and TEAM_STATE_DIR naming a real team's state folder is refused, naming that team's file, and its seats stay up (#633)" || { bad "down into a real team's state folder (rc=$rc)"; ow_show; }
+owr3 $T/owinst/fabrikito -c $T/owinst/teams/r.yaml down --yes
+
 # No server is left behind by this area.
-for s in "$s1" "$s2" "$s3" "$s4"; do
+for s in "$s1" "$s2" "$s3" "$s4" "$s8"; do
   if [ -S "$s" ] && tmux -S "$s" has-session 2>/dev/null; then bad "a server is left at $s"; tmux -S "$s" kill-server 2>/dev/null; fi
 done
 e2e_end=ownserver # the last line: test/e2e.sh checks that the file ran to here
