@@ -95,6 +95,40 @@ A seat's tmux session is a shell that runs claude. Quitting claude leaves the sh
 alive, and `up` then skips that seat; run `down --yes <role>` first to start it fresh. `down` kills the
 tmux session and keeps the worktree, and closing the iTerm tab only detaches from the seats.
 
+## The watcher of the tmux server
+
+When a team's tmux server stops, every seat stops with it. A watcher records when that happened, and
+whether `down` did it ([#324](../../../issues/324)).
+
+- **What it is.** One small process per state folder (`lib/server_watch.rb`). `up` starts it at the end,
+  when at least one seat runs and no watcher does; two `up` runs at once leave one. Once a second it checks
+  that the server's pid is still there, and once a minute that the pid still belongs to the process that
+  started as the server. It makes no tmux call, so a stuck server cannot hold it.
+- **On its own.** It runs as a daemon: in a session of its own, a child of no process of the team's, with
+  `/` as its folder and only its lock file open. Stopping the server, closing the terminal that ran `up`,
+  and a TERM to `up`'s process group all leave it running.
+- **When it ends.** Once it has written the record of a stop. On the default server
+  (`sessions.tmux_server: default`) the server also serves other sessions, so the watcher ends as well
+  when `down` has stopped the team's seats, or else when the server ends. `status` says whether it runs
+  (`watcher: running, pid <n>`).
+- **Where the record is.** `<state>/watch/stops/<time>.txt`, owner-only, one file per stop: the time the
+  watcher saw it, its check interval (how much earlier the stop may have come), the socket, the server's
+  pid and start time, how long it ran, the team file, and the class.
+- **What each class means.**
+  - `expected`: `down` stopped the last of the team's seats, and the server ended with them. The record
+    names who ran `down`: a role (from `TEAM_ROLE`), or a shell with no `TEAM_ROLE` (your terminal, or a
+    script). A `down` that leaves a seat running records nothing.
+  - `unexpected`: the server ended without `down`. That covers an orderly end (its last session closed, a
+    `kill-server`, a TERM) as well as a kill or a crash. These cannot be told apart, because tmux leaves its
+    socket file in each case (seen in tmux 3.4 and 3.8a).
+- **What `status` and `up` say.** After an unexpected stop, both print
+  `NOTICE the team's tmux server stopped unexpectedly at <time>, without down (record: <path>)` until the
+  team is started again. When the server is gone and there is no record, they say which of two causes
+  applies: the machine restarted after the server started, or the watcher was not running. After a
+  `down`, `status` prints the last stop on one line, without a notice.
+- **What it does not do.** It records and nothing else: it starts and stops nothing, and tells nobody at
+  the moment of the stop. It does not say which process stopped the server.
+
 ## What a seat is made of
 
 - **A role.** Its prompt is appended to Claude Code's system prompt, so it survives a compaction. It

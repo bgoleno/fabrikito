@@ -92,6 +92,7 @@ prompts: settings gate
 exclusive: settings worktrees delivery warnings gate
 live: settings delivery
 ownserver: settings delivery
+watcher: settings delivery ownserver
 "
 # e2e_need <area>: the areas it needs, as the list above says (none: nothing).
 e2e_need() { printf '%s\n' "$E2E_NEEDS" | sed -n "s/^$1:[[:space:]]*//p"; }
@@ -278,6 +279,21 @@ e2e_stop_own_servers() {
     [ -S "$s" ] && [ ! -L "$s" ] && [ ! -L "${s%/*}" ] && tmux -S "$s" kill-server 2>/dev/null
   done < <(find "$T_TOP" -path "*/tmux/server" -type s 2>/dev/null)
 }
+# The watchers this run's ups started (#324, lib/server_watch.rb): one per state folder, holding the lock
+# <state>/watch/watcher.lock with its pid in it. Each ends by itself within a second of its server, so after
+# the servers are stopped none should run. e2e_watchers lists "<pid> <folder>" for each lock still held under
+# the scratch folder (find does not follow links); e2e_stop_watchers sends TERM to each by that exact pid,
+# never by a pattern: a pid read from a lock that is held is the watcher's own (tl on #324).
+e2e_watchers() {
+  local l d p
+  while IFS= read -r l; do
+    d=${l%/watcher.lock}
+    p=$(ruby "$SRC/lib/server_watch.rb" running "$d" 2>/dev/null) || continue
+    case $p in '' | *[!0-9]*) continue ;; esac
+    [ "$p" -gt 1 ] && [ "$p" != $$ ] && echo "$p $d"
+  done < <(find "$T_TOP" -path "*/watch/watcher.lock" -type f 2>/dev/null)
+}
+e2e_stop_watchers() { local p d; while read -r p d; do kill -TERM "$p" 2>/dev/null; done < <(e2e_watchers); }
 # True only in the shell that started the run. $$ is that shell's pid in every child too, and
 # BASH_SUBSHELL is still 0 in the child that matters below, so this asks the kernel: the parent of a
 # process that this shell starts is this shell. If /bin/sh cannot be started the answer is no, and nothing
@@ -309,7 +325,7 @@ on_exit() {
   # stop the server and remove the scratch folder under a run that carried on, and the next one found
   # TMUX_TMPDIR gone. A child removes nothing and stops nothing, and exits with the status it had.
   e2e_top || return 0
-  e2e_stop_server; e2e_stop_own_servers
+  e2e_stop_server; e2e_stop_own_servers; e2e_stop_watchers
   [ -n "${LIVE_D:-}" ] && "$SRC/test/live-env.sh" down "$LIVE_D" 2>/dev/null
   [ -n "${OW_LE:-}" ] && "$SRC/test/live-env.sh" down "$OW_LE" 2>/dev/null
   for w in "$VOL/$ROOT"/*; do [ -d "$w" ] && git -C "$T/repo" worktree remove --force "$w" 2>/dev/null; done
@@ -346,7 +362,7 @@ skip(){ echo "skip: $1 ($2)"; skipn=$((skipn+1)); e2e_blank "$1" || e2e_names="$
 # return, continue or break ends the file (continue and break also act on the loop that sources it).
 # So each file's last line is e2e_end=<its name>, checked after it is sourced, and the list of files
 # that got there is checked after the loop, which catches the continue and break that skip the check.
-AREAS="platform launch settings say say-sender guard worktrees tmpdir view delivery boxtext config skills warnings host gate hooks claude-copy prompts audit exclusive live ownserver"
+AREAS="platform launch settings say say-sender guard worktrees tmpdir view delivery boxtext config skills warnings host gate hooks claude-copy prompts audit exclusive live ownserver watcher"
 E2E_DIR=$SRC/test/e2e
 for e2e_f in "$E2E_DIR"/*.sh; do e2e_a=${e2e_f##*/}; e2e_a=${e2e_a%.sh}; [ "$e2e_a" = lib ] && continue
   case " $AREAS " in *" $e2e_a "*) ;; *) echo "test/e2e/$e2e_a.sh is not in AREAS in test/e2e.sh: add it there, or it never runs" >&2; exit 2 ;; esac
@@ -477,6 +493,9 @@ echo "--- tmux guard"
 echo "--- cleanup"
 # down finds its server through TMUX_TMPDIR, so it runs only while the run's own socket is there (#306).
 e2e_own_server && "$S" -c "$T/team.yaml" down --yes >/dev/null 2>&1; e2e_stop_server; e2e_stop_own_servers
+# Every watcher ends by itself once its server is gone (#324): none may outlive the run. Any left is stopped.
+e2e_wl=; for e2e_i in 1 2 3 4 5 6 7 8 9 10 11 12; do e2e_wl=$(e2e_watchers); [ -z "$e2e_wl" ] && break; sleep 0.25; done
+[ -z "$e2e_wl" ] && ok "no watcher of a team's tmux server outlives the run: each ended with its server" || { bad "watchers still running after their servers stopped: $(echo $e2e_wl)"; e2e_stop_watchers; }
 for w in team-w1 team-w2; do git -C "$T/repo" worktree remove --force "$VOL/$ROOT/$w" 2>/dev/null; git -C "$T/repo" worktree remove --force "$T/repo/.claude/worktrees/$w" 2>/dev/null; done
 # The user's home after the run (#400), now that the run's server and every shell on it are stopped. A shell
 # saves its history as it ends, so this waits a moment first. A history file with more lines naming the run

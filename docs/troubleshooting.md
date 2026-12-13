@@ -83,6 +83,13 @@ at the worktree volume from `repo.bootstrap`. See [Package stores](team-file.md#
 
 ## Running seats
 
+### `status` or `up` says "NOTICE the team's tmux server stopped unexpectedly"
+
+The team's tmux server ended without `down`, and every seat ended with it. The notice gives the time the
+watcher saw the stop and the path of its record. Read the record to see how long the server ran. `up` starts
+the team again, and the notice then goes away. If the notice says no stop was recorded, either the machine
+restarted or the watcher was not running. See [The watcher of the tmux server](how-it-works.md#the-watcher-of-the-tmux-server).
+
 ### A seat is silent and does not answer
 
 It may be waiting at a permission prompt: an ask rule still prompts in every mode, bypass
