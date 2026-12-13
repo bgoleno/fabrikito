@@ -358,11 +358,12 @@ sw_probe() {
 }
 # The command of each recorded call: the first word after tmux's own options (-S and -f take a value). And
 # the command of each tmux_call in fabrikito's source, since a run does not make every one (tl on #513:
-# resize-window runs only for a small window, delete-buffer only after a failed paste).
+# resize-window runs only for a small window, delete-buffer only after a failed paste). A tmux_call_fresh is one
+# too (#320), and a tmux_call that passes its own arguments on ("$@", in tmux_call_fresh) names no command itself.
 skverbs=$(awk -F'\t' '{ i = 1; while ($i ~ /^-/) { if ($i == "-S" || $i == "-L" || $i == "-f") i += 2; else i++ } if ($i != "") print $i }' $T/sk-all.log | sort -u)
 sksrcv=$(awk '{ l = $0; sub(/^[[:space:]]*#.*/, "", l)
-  while (match(l, /tmux_call[[:space:]]+[^;&|)]*/)) { n = split(substr(l, RSTART, RLENGTH), w, /[[:space:]]+/); l = substr(l, RSTART + RLENGTH)
-    for (i = 2; i <= n; i++) { if (w[i] == "-S" || w[i] == "-L" || w[i] == "-f") { i++; continue } if (w[i] !~ /^-/) { print w[i]; break } } } }' $SRC/fabrikito | sort -u)
+  while (match(l, /tmux_call(_fresh)?[[:space:]]+[^;&|)]*/)) { n = split(substr(l, RSTART, RLENGTH), w, /[[:space:]]+/); l = substr(l, RSTART + RLENGTH)
+    for (i = 2; i <= n; i++) { if (w[i] == "-S" || w[i] == "-L" || w[i] == "-f") { i++; continue } if (w[i] == "\"$@\"") break; if (w[i] !~ /^-/) { print w[i]; break } } } }' $SRC/fabrikito | sort -u)
 skallv=$(printf '%s\n%s\n' "$skverbs" "$sksrcv" | grep . | sort -u)
 swfail=
 for v in $skallv; do sw_probe "$v" || swfail="$swfail $v($?)"; done

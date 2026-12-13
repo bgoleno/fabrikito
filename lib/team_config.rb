@@ -133,7 +133,10 @@ REPO_KEYS = %w[path github base gate gate_timeout gate_max_blocks bootstrap copy
 DOCS_REPOS_MAX = 10
 REPO_RE = %r{\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\z}.freeze
 STORAGE_KEYS = %w[volume root].freeze
-SESSION_KEYS = %w[prefix claude].freeze
+SESSION_KEYS = %w[prefix claude tmux_server].freeze
+# sessions.tmux_server (#320): own, a tmux server of the team's own at a socket in its state folder; default,
+# the server a plain tmux call reaches, as before (and when the key is absent).
+TMUX_SERVERS = %w[own default].freeze
 CLAUDE_KEYS = %w[wrapper args model effort permission_mode plugin auto_memory].freeze
 PROMPT_KEYS = %w[common project].freeze
 # The #117 budget for one seat's rendered prompt: every line is loaded on every task.
@@ -495,6 +498,37 @@ class TeamConfig
 
   def owner
     (@c['owner'] || 'the owner').to_s
+  end
+
+  def tmux_server
+    (sessions.key?('tmux_server') ? sessions['tmux_server'] : 'default').to_s
+  end
+
+  # The other team files in <dir> (the launcher's teams/) whose own state folder is this file's (#320): the same
+  # team: with no state:, or a state: naming the same folder. One state folder is one team's records and,
+  # with sessions.tmux_server: own, one tmux server, so check names them. A file that does not parse, or
+  # whose state: is not a usable path, is passed over: its own check says what is wrong with it.
+  def same_state_files(dir)
+    mine = real_path(own_state_dir)
+    me = real_path(@path)
+    Dir.glob(File.join(dir, '*.{yaml,yml}')).sort.select do |f|
+      next false if real_path(f) == me
+
+      c = (YAML.safe_load(File.read(f)) rescue nil)
+      next false unless c.is_a?(Hash) && c['team'].is_a?(String) && !c['team'].empty?
+
+      s = c['state']
+      other = if s.nil? then File.join(INSTALL, '.state', c['team'])
+              elsif s.is_a?(String) && s.start_with?('/', '~/') && !s.split('/').include?('..') then (expand(s) rescue nil)
+              end
+      other && real_path(other) == mine
+    end
+  end
+
+  # The team's own tmux socket for sessions.tmux_server: own (#320), by its real path: the one fabrikito names,
+  # and whose length check measures.
+  def own_socket
+    real_path(File.join(state_dir, 'tmux', 'server'))
   end
 
   def prefix
@@ -1786,11 +1820,16 @@ class TeamConfig
   # roster's session names map a recipient to its role. Exec form: no shell quoting. It never blocks
   # or alters the message (lib/log_message.sh), and 5s is a backstop: it normally takes milliseconds.
   # --triage= names the roles that hold the triage folder (#492), whose messages the log keeps no body
-  # of: the same set check prints (#343). It is always the third argument, where the script looks for it.
+  # of: the same set check prints (#343). It is always the third argument, where the script looks for it,
+  # after the --tmux-socket= that own mode puts first and the script takes off before it counts (#320).
   def log_message_hook(id)
+    args = [File.join(state_dir, 'messages.log'), id, "--triage=#{triage_holders.join(',')}",
+            *roles.keys.map { |r| "#{session(r)}=#{r}" }]
+    # With sessions.tmux_server: own (#320) the hook is told the team's socket, rather than relying on TMUX in
+    # the seat's environment.
+    args.unshift("--tmux-socket=#{own_socket}") if tmux_server == 'own'
     { 'type' => 'command', 'command' => File.join(INSTALL, 'lib', 'log_message.sh'),
-      'args' => [File.join(state_dir, 'messages.log'), id, "--triage=#{triage_holders.join(',')}",
-                 *roles.keys.map { |r| "#{session(r)}=#{r}" }],
+      'args' => args,
       'timeout' => 5 }
   end
 
@@ -2495,6 +2534,7 @@ class TeamConfig
     die 'storage.root is required and must be relative to the volume' if storage['root'].to_s.empty? || storage['root'].to_s.start_with?('/')
     die 'storage.root must not contain ..' if storage['root'].to_s.split('/').include?('..')
     die "sessions.prefix must match #{PREFIX_RE.source}" unless prefix =~ PREFIX_RE
+    die "sessions.tmux_server must be 'own' or 'default'" unless TMUX_SERVERS.include?(tmux_server)
     die 'display.iterm must be true or false' unless [true, false].include?(view_iterm)
     die "display.window must be 'full' or 'keep'" unless %w[full keep].include?(view_window)
     die "display.primary '#{view_primary}' is not a role id (roles: #{roles.keys.join(' ')})" unless roles.key?(view_primary)
@@ -2640,6 +2680,7 @@ when 'validate'
   # the commands that take one.
   cfg.validate(missing_ok: args.first == '--missing-project-ok')
 when 'ids' then puts cfg.roles.keys
+when 'same_state_files' then puts cfg.same_state_files(args.fetch(0) { die 'same_state_files needs a folder' })
 when 'get'
   key = args.fetch(0) { die 'get needs a key' }
   case key
@@ -2654,6 +2695,7 @@ when 'get'
   when 'storage.root' then puts cfg.root
   when 'storage.worktree_root' then puts cfg.worktree_root
   when 'sessions.prefix' then puts cfg.prefix
+  when 'sessions.tmux_server' then puts cfg.tmux_server
   when 'display.iterm' then puts cfg.view_iterm
   when 'display.primary' then puts cfg.view_primary
   when 'display.window' then puts cfg.view_window

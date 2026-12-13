@@ -4,7 +4,7 @@
 # generated settings (#39). It appends one line per native message to the team's messages.log in
 # say's format (docs/messaging.md, "The message log"): time, sender role, recipient, outcome, message.
 #
-#   log_message.sh <log file> <sender role> [--triage=<role>,...] [<session>=<role> ...]
+#   log_message.sh [--tmux-socket=<path>] <log file> <sender role> [--triage=<role>,...] [<session>=<role> ...]
 #
 # The hook input (JSON) arrives on stdin: tool_input.to and tool_input.message, and tool_response
 # (PostToolUse) or error (PostToolUseFailure). The outcome is "sent" when SendMessage put the message
@@ -29,15 +29,21 @@
 # it prints nothing and exits 0 whatever happens, so a log it cannot write costs a line, not the
 # message. The hook's own timeout (5s) is a backstop; the uds: lookup gives up after 2s by itself.
 set -u
+# --tmux-socket=<path> first: the team's own server (sessions.tmux_server: own, #320), named by the settings
+# fabrikito writes, so the lookup does not depend on TMUX in the seat's environment.
+given=
+case ${1:-} in --tmux-socket=*) given=${1#--tmux-socket=}; shift ;; esac
 log=${1:-} from=${2:-}
 [ -n "$log" ] && [ -n "$from" ] || exit 0
 shift 2
-# The tmux socket the uds: lookup names with -S (#319): the one a plain tmux call from this seat reaches,
-# by the launcher's own rule (lib/tmux_socket.sh). tmux follows its links itself. Its folder is made and
-# checked first as tmux does without -S (tmux_socket_dir_ready). When the rule cannot be loaded, or tmux
-# would refuse the folder, the lookup is skipped, and the address is written as given, its body withheld.
+# The tmux socket the uds: lookup names with -S (#319): the one given, else the one a plain tmux call from
+# this seat reaches, by the launcher's own rule (lib/tmux_socket.sh). tmux follows its links itself. Its folder
+# is made and checked first as tmux does without -S (tmux_socket_dir_ready). When the rule cannot be loaded, or
+# tmux would refuse the folder, the lookup is skipped, and the address is written as given, its body withheld.
 sock=
-if . "${0%/*}/platform.sh" 2>/dev/null && . "${0%/*}/tmux_socket.sh" 2>/dev/null; then
+if [ -n "$given" ]; then
+  sock=$given
+elif . "${0%/*}/platform.sh" 2>/dev/null && . "${0%/*}/tmux_socket.sh" 2>/dev/null; then
   sock=$(tmux_socket_path; printf .); sock=${sock%.}
   sdir=$(tmux_socket_dir; printf .); sdir=${sdir%.}
   [ -z "$sdir" ] || tmux_socket_dir_ready "$sdir" 2>/dev/null || sock=

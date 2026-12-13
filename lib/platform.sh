@@ -72,6 +72,18 @@ fs_mode_sys() {
   fs_mode "${1:-}"
 }
 
+# sock_path_max: the longest socket path tmux can connect to or listen on, in bytes: the size of a socket
+# address's sun_path less its closing NUL, 104 on macOS and 108 on Linux (#320). tmux fails a longer one.
+sock_path_max() { if [ "$FAB_OS" = macos ]; then echo 103; else echo 107; fi; }
+
+# user_temp_dir: the per-user temp folder the system gives a login that sets no TMPDIR of its own, as a
+# terminal gets it: on macOS, the DARWIN_USER_TEMP_DIR launchd hands it as TMPDIR (under /var/folders,
+# trailing slash and all). Linux gives none, so it fails there, as it does on any other answer (#320).
+user_temp_dir() {
+  [ "$FAB_OS" = macos ] || return 1
+  pf_out '/.+' "$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)"
+}
+
 # epoch_time <seconds>: that moment in local time, as 2026-12-02T09:30:00. Only digits are taken: BSD
 # `date -r` given a path prints that file's time instead.
 epoch_time() {

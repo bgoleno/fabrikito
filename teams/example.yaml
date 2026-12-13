@@ -76,6 +76,18 @@ storage:
 
 sessions:
   prefix: example             # tmux session name is <prefix>-<role id> unless a role sets `session`
+  # Which tmux server the seats run on (#320). default (also when the key is absent): the server a plain
+  # `tmux` reaches from the shell that runs fabrikito, as before. own: a server of the team's own, at the
+  # socket <state>/tmux/server, which every command finds from this file alone; a stray `tmux kill-server`,
+  # or another team's, then ends none of these seats. `check` shows the socket and its length, and refuses
+  # one over tmux's limit (103 bytes on macOS, 107 on Linux) or a tmux/ folder that is a link, not yours, or
+  # open to others: give the team a shorter state folder, or use default. With own, a team file outside
+  # teams/ runs only with a state folder named by TEAM_STATE_DIR (test/live-env.sh run names one), or with
+  # --default-socket. Session names stay machine-wide in SendMessage, so `prefix` must stay unique either way.
+  # To switch a running team, run `down` first, then set the key and run `up`: each command looks on the
+  # server the key names, so with the key changed under it the seats on the default server are not found,
+  # and up would start a second set beside them.
+  # tmux_server: own
   claude:
     # Optional program that runs claude, for example an app that holds macOS privacy grants
     # (Downloads, removable volumes) that a seat started from tmux would otherwise lack. Linux has

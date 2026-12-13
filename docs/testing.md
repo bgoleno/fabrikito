@@ -202,7 +202,10 @@ need two spellings to differ wherever the run is ([#249](../../../issues/249)). 
 scratch folder by hand removes `$T_TOP`, since `$T` is the link.
 
 A `TMPDIR` can be at most 65 characters, in the spelling you give and as its real path, with a user id of
-three digits: tmux refuses a socket path over 103 characters, and the run adds 38. A longer one is refused
+three digits: tmux refuses a socket path over 103 characters, and the run adds 38. The teams the run starts
+on a server of their own (`sessions.tmux_server: own`, [#320](../../../issues/320)) have their socket at
+`<state>/tmux/server` under the scratch folder, at most 36 characters past `TMPDIR`, so the same limit covers
+them; a team of yours with that key has its own limit, which `check` shows. A longer `TMPDIR` is refused
 at once, with the limit for your user id, and makes nothing. Folders outside `TMPDIR` are `TEST_VOLUME`'s
 throwaway folder, and `test/live-env.sh`'s own under `/tmp`; the run removes both.
 
