@@ -122,6 +122,23 @@ g TMUX_TMPDIR=../run/tmux -- ls; passed "a relative TMUX_TMPDIR, from the curren
 g TMUX=,1,0 -- ls; passed "a TMUX that names no socket is left aside, as tmux does" -S "$OWN" ls
 g -- -L other ls; passed "-L: that name in the run's tmux folder" -S "$R/tmux/tmux-$uid/other" ls
 both "-L with TMUX_TMPDIR gone" "TMUX_TMPDIR=$R/gone" -- -L other
+# tmux's own check of tmux-<uid> (#516). With no socket named, tmux refuses that folder unless it is a
+# folder, not a link, owned by the user, with no permission for others, and says so (tmux 3.8a, by hand:
+# rc 1, "directory <folder> has unsafe permissions" or "<folder> is not a directory", a group permission
+# accepted). The guard passes the call on with -S, which skips that check, so it makes it itself, with
+# tmux's message, the folder named as tmux names it (TMUX_TMPDIR resolved).
+# tmuxsays <message>: refused as tmux would refuse, with its message after the guard's own words.
+tmuxsays() { refused && case $err in *"tmux-guard: refused: tmux $call: $1") true ;; *) false ;; esac; }
+mkdir -p "$R/u1/tmux-$uid" "$R/u2/tmux-$uid" "$R/u3" "$R/u3-to" "$R/u4" && chmod 705 "$R/u1/tmux-$uid" && chmod 750 "$R/u2/tmux-$uid" && chmod 700 "$R/u3-to"
+ln -s "$R/u3-to" "$R/u3/tmux-$uid"; : > "$R/u4/tmux-$uid"
+g "TMUX_TMPDIR=$R/u1" -- ls; tmuxsays "directory $R/u1/tmux-$uid has unsafe permissions"; check "refused as tmux would, tmux-<uid> with a permission for others (705): tmux's message" $?
+g "TMUX_TMPDIR=$R/u1" -- kill-server; tmuxsays "directory $R/u1/tmux-$uid has unsafe permissions"; check "refused as tmux would, tmux-<uid> with a permission for others: kill-server" $?
+g "TMUX_TMPDIR=$R/u1" -- -L other ls; tmuxsays "directory $R/u1/tmux-$uid has unsafe permissions"; check "refused as tmux would, -L into tmux-<uid> with a permission for others" $?
+g "TMUX_TMPDIR=$X/lnk/u1" -- ls; tmuxsays "directory $R/u1/tmux-$uid has unsafe permissions"; check "refused as tmux would, TMUX_TMPDIR through a link: the folder named by its resolved path, as tmux names it" $?
+g "TMUX_TMPDIR=$R/u3" -- ls; tmuxsays "$R/u3/tmux-$uid is not a directory"; check "refused as tmux would, tmux-<uid> a link that stays in the run's folder: tmux's message" $?
+g "TMUX_TMPDIR=$R/u4" -- ls; tmuxsays "$R/u4/tmux-$uid is not a directory"; check "refused as tmux would, tmux-<uid> a file: tmux's message" $?
+g "TMUX_TMPDIR=$R/u2" -- ls; passed "tmux-<uid> with a permission for its group only (750), which tmux accepts" -S "$R/u2/tmux-$uid/default" ls
+g "TMUX_TMPDIR=$R/u1" -- -S "$R/u1/tmux-$uid/default" ls; passed "-S into a tmux-<uid> tmux would refuse without -S: tmux does not check it with -S, nor does the guard" -S "$R/u1/tmux-$uid/default" ls
 both "-L with a name that leaves the folder" -- -L ../../../out/d/default
 
 echo "--- a call inside a tmux pane: TMUX names the socket, and tmux follows it before TMUX_TMPDIR"
