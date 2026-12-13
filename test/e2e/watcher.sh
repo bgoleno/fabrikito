@@ -80,7 +80,8 @@ owr $T/ww $S -c $T/ww.yaml status
 
 # Killed outright (KILL to the server's pid): unexpected too.
 srv=$(ww_srv "$sw"); n=$(ww_n $wd)
-[ -n "$srv" ] && [ "$(ps -o comm= -p "$srv" | sed 's,.*/,,')" = tmux ] && kill -KILL "$srv"
+# Only a tmux process is sent the KILL: its name is "tmux" on macOS, "tmux: server" on Linux (setproctitle).
+case $(ps -o comm= -p "${srv:-1}" 2>/dev/null | sed "s,.*/,,") in tmux*) kill -KILL "$srv" ;; esac
 ww_wait ww_more $wd "$n"; rec=$(ww_last $wd)
 ww_more $wd "$n" && grep -qx 'class: unexpected' "$rec" && grep -qx "server pid: $srv" "$rec" && ww_wait ww_gone $wd \
   && ok "a server killed outright (KILL to its pid) is recorded as unexpected, and the watcher ends" || { bad "the record of a KILL (server $srv)"; cat "$rec" 2>/dev/null; }
