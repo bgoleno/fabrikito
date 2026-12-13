@@ -1,8 +1,9 @@
-# Release notes: 0.4.0 (not released yet)
+# Release notes: 0.4.0
 
-For someone who runs a team on 0.3.0. 0.4.0 is not released: this page lists the changes on `main`
-since the tag `v0.3.0` that a team notices, and grows as changes merge. Until the tag `v0.4.0`
-exists, a team on a pinned release has none of it, and 0.3.0 is the latest release (see
+For someone who runs a team on 0.3.0. This page says what changed between the tags `v0.3.0` and
+`v0.4.0` that a team notices, what to do when you upgrade, and what the release still does not do.
+0.4.0 is the latest release, with a
+[GitHub Release page](https://github.com/bgoleno/fabrikito/releases/tag/v0.4.0) (see
 [Project facts](facts.md#status)).
 
 ## When you upgrade
