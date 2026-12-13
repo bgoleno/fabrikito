@@ -184,7 +184,9 @@ one. Put it in a temporary folder and run it on a private server.
 With `sessions.tmux_server: own`, the real team with a file runs on the server in its state folder, and
 a copy of the file resolves to the same folder, so to the same server ([#320](../../../issues/320)).
 There a throwaway run needs a state folder of its own: `TEAM_STATE_DIR` naming a folder other than the
-one the team file names itself, compared by real path (`test/live-env.sh run` sets one). In a seat's
+one the team file names itself, compared by real path (`test/live-env.sh run` sets one). The folder is
+compared with this team file's own only, so a `TEAM_STATE_DIR` that names a real team's state folder,
+used with another team file that gives the same sessions and repository, is not told apart. In a seat's
 shell it does not count for any file other than that seat's own team file when `TEAM_STATE_DIR` names
 that seat's team folder, or when the seat does not say which folder is its team's, because a real
 team's seats carry the variable too. Otherwise the commands above refuse the same way, before any tmux

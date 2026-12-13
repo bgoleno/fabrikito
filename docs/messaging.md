@@ -189,8 +189,10 @@ With `sessions.tmux_server: own` ([#320](../../../issues/320)), `say` decides by
 instead: it accepts `live-test` only when `TEAM_STATE_DIR` names a state folder other than the one the
 team file names itself, as the rule for throwaway teams does
 ([Throwaway teams](commands.md#throwaway-teams)), and refuses it otherwise, even with
-`--default-socket`. So a real team on its own server, in the state folder its file names, never receives
-`[from live-test]`.
+`--default-socket`. So `say` refuses `[from live-test]` to a real team on its own server, in the state
+folder its file names, from its own team file or a copy of it. The limit: a `TEAM_STATE_DIR` that names
+that state folder, used with another team file that gives the same sessions and repository, is not told
+apart.
 
 ## The kickoff
 
