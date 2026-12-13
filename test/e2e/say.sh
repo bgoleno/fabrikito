@@ -155,8 +155,18 @@ bidi_scan "$bd/repo"
 git -C "$bd/repo" add untracked.sh
 # Its config names an fsmonitor program that leaves a mark: the listing runs nothing the repository names.
 printf '#!/bin/sh\n: > "%s/fsmonitor-ran"\nexit 1\n' "$bd" > "$bd/fsmonitor" && chmod +x "$bd/fsmonitor" && git -C "$bd/repo" config core.fsmonitor "$bd/fsmonitor"
+# The case proves something only if that setup took (#618): with no program configured, or one that
+# cannot run, no mark could be left and the case would pass without testing anything. So it is read
+# back before the scan, and a setup that did not take fails under its own name.
+bd_fsm=$(git -C "$bd/repo" config --get core.fsmonitor 2>&1)
+[ "$bd_fsm" = "$bd/fsmonitor" ] && [ -f "$bd/fsmonitor" ] && [ -x "$bd/fsmonitor" ] && bd_fsm_ok=1 || bd_fsm_ok=
 GIT_TEST_ASSUME_DIFFERENT_OWNER=1 bidi_scan "$bd/repo"
-[ ! -e "$bd/fsmonitor-ran" ] && ok "bidi scan: the listing of a checkout runs no core.fsmonitor program its repository config names" || bad "bidi scan: git ls-files ran the core.fsmonitor program of the checkout it listed"
+if [ -z "$bd_fsm_ok" ]; then
+  bad "bidi scan: the fsmonitor case's setup did not take, so it could not test the listing"
+  printf '%s\n' "core.fsmonitor of the checkout: [$bd_fsm], want [$bd/fsmonitor]" "$(ls -l "$bd/fsmonitor" 2>&1)"
+else
+  [ ! -e "$bd/fsmonitor-ran" ] && ok "bidi scan: the listing of a checkout runs no core.fsmonitor program its repository config names" || bad "bidi scan: git ls-files ran the core.fsmonitor program of the checkout it listed"
+fi
 [ $bidi_rc = 1 ] && [ "$bidi_msg" = "untracked.sh:2" ] && ok "bidi scan: a checkout owned by another user is listed under the run's own git config, and a tracked override fails it" || bad "bidi scan of a checkout owned by another user: rc $bidi_rc, $bidi_msg"
 # The same checkout through a link of its own: listed all the same (#445).
 ln -s repo "$bd/via"
