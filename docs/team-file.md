@@ -54,8 +54,10 @@ the reference for each key, and the file to copy.
   - `default` (also when the key is absent): the server a plain `tmux` reaches from the shell that
     runs fabrikito, as before.
   - `own`: a server of the team's own, at the socket `<state>/tmux/server`. Every command finds it from
-    the team file alone, whatever `TMUX` or `TMUX_TMPDIR` say. A `tmux kill-server` run against another
-    server, the default one or another team's, ends none of the team's seats ([Safety](safety.md)).
+    its state folder alone (the team file's, or the one `TEAM_STATE_DIR` names), whatever `TMUX` or
+    `TMUX_TMPDIR` say, so `down` finds the seats only in the state folder `up` used. A
+    `tmux kill-server` run against another server, the default one or another team's, ends none of the
+    team's seats ([Safety](safety.md)).
     `check` prints the socket and its length. `check` and every command that reaches the server refuse
     a socket path longer than tmux takes (103 bytes on macOS, 107 on Linux) and a `tmux/` folder that
     is a link, not a folder, not yours, open to others, or holds a link named `server`

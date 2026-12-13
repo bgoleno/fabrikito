@@ -140,8 +140,10 @@ Options:
   - `down` kills the team's sessions by name on its socket and never the server, which ends by itself
     after its last session.
 - `--default-socket` (on `up`, `down`, `say`, `flush`, `attach`, `view` and `titles`) lets a team file
-  outside `teams/` run on the default tmux server: see [Throwaway teams](#throwaway-teams). On `say`,
-  `flush` and `attach` it must be the first argument.
+  outside `teams/` run where the team with that file runs: on the default tmux server, or, with
+  `sessions.tmux_server: own`, on the server in its state folder, which for a copy of a real team's file
+  is the real team's server. So it is only for a team meant to run there: see
+  [Throwaway teams](#throwaway-teams). On `say`, `flush` and `attach` it must be the first argument.
 - `--state-from-env` (on `up`, `down` and `migrate`) says that the state folder in `TEAM_STATE_DIR` is
   meant for a team file that has a state folder of its own: see
   [The state folder from the environment](#the-state-folder-from-the-environment).
@@ -182,10 +184,12 @@ one. Put it in a temporary folder and run it on a private server.
 With `sessions.tmux_server: own`, the real team with a file runs on the server in its state folder, and
 a copy of the file resolves to the same folder, so to the same server ([#320](../../../issues/320)).
 There a throwaway run needs a state folder of its own: `TEAM_STATE_DIR` naming a folder other than the
-one the team file names itself, compared by real path (`test/live-env.sh run` sets one). A seat's shell
-does not count when `TEAM_STATE_DIR` names its own team's folder and the file is a copy of that seat's
-team file, because a real team's seats carry the variable too. Otherwise the commands above refuse the
-same way, before any tmux call, and `--default-socket` is still the override.
+one the team file names itself, compared by real path (`test/live-env.sh run` sets one). In a seat's
+shell it does not count for any file other than that seat's own team file when `TEAM_STATE_DIR` names
+that seat's team folder, or when the seat does not say which folder is its team's, because a real
+team's seats carry the variable too. Otherwise the commands above refuse the same way, before any tmux
+call. `--default-socket` is still the override, and here it runs the file on the server in its state
+folder, where the real team with that file runs, so it is only for a team meant to run there.
 
 ### The state folder from the environment
 
