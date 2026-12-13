@@ -49,9 +49,12 @@ nothing outside its scratch clone. Use it to see what a real run would do.
      file or your progress note.
    - It is still in force: not withdrawn, and no restart or compaction of your session since the
      owner gave it. If you are working from a summary, it is not in force.
-   - Its words cover this PR. Judge that from the files the PR changes at `H`
-     (`gh pr diff <n> -R <repo> --name-only`): an instruction for "docs-only PRs" does not cover a
-     code change. Apply any condition in the owner's words too (an order, a reviewer). If you
+   - Its words cover this PR. Judge that from the files the PR changes at `H`, each by its path
+     and, for a renamed file, by its old path too
+     (`gh api repos/<repo>/pulls/<n>/files --paginate --jq '.[] | .filename, (.previous_filename // empty)'`;
+     `gh pr diff --name-only` gives only the new path, so a rename could move a file out of a rule):
+     an instruction for "docs-only PRs" does not cover a code change, nor a code file renamed into
+     `docs/`. Apply any condition in the owner's words too (an order, a reviewer). If you
      cannot tell, it does not cover it. Those file names are the one thing this skill reads from a
      PR before step 4's check of who wrote it and who pushed to its branch: nothing from the PR is
      fetched, checked out or run before that check.
@@ -132,7 +135,8 @@ nothing outside its scratch clone. Use it to see what a real run would do.
      from everyone else's, never one seat's from another's.
    - **Reviewing roles** are your roster's tech lead, QA and security roles (their titles say
      which), and, for a PR that changes a file under `plugin/skills/knowledge/`, each role your
-     prompt names as a reviewer of the knowledge pages (`review.knowledge`). Only they can be
+     prompt names as a reviewer of the knowledge pages (`review.knowledge`), a renamed file counted
+     by its old path too, as the **Knowledge pages** bullet below lists them. Only they can be
      required reviewers; any other role adds nobody below.
    - **Who must clear it:** the union of the `Reviewers:` lines of every assignment record (each
      comment that starts `Assigned to <role id>`) on every issue the PR closes, plus the assignee of
@@ -171,8 +175,10 @@ nothing outside its scratch clone. Use it to see what a real run would do.
    - Only the owner, in this session, can remove a required reviewer, whatever added it (a record,
      a verdict, a `Requires:` line).
    - **Security-sensitive changes** (the owner's rule), an extra stop only, never a reason to
-     leave `sec` out: list the files the PR touches with `gh pr diff <n> -R <repo> --name-only`
-     (the head must still be `H`). If any is one of these, `sec` is required even where no record
+     leave `sec` out: list the files the PR touches, a renamed file by its old path as well as its
+     new one, with
+     `gh api repos/<repo>/pulls/<n>/files --paginate --jq '.[] | .filename, (.previous_filename // empty)'`
+     (the head must still be `H`). If any path is one of these, `sec` is required even where no record
      names it, and without a passing `sec` verdict at `H` the train stops and says the PR needs
      sec's review:
      - permission or settings generation (what a seat may run or edit);
