@@ -11,7 +11,7 @@ The placeholders below stand for your own paths and names:
 | Placeholder | What it is |
 |---|---|
 | `<install>` | Your main checkout of fabrikito. |
-| `<release>` | A tag or a commit of fabrikito, for example `v0.1.0`, the first release tag. Release tags are annotated, and a tag's message holds that release's notes, including any change to the state layout. Creating and pushing a tag is the owner's step. A commit works the same way, and `check` names a lightweight tag as well as an annotated one. |
+| `<release>` | A tag or a commit of fabrikito, for example `v0.4.0`, the latest release tag. Release tags are annotated. The messages of `v0.1.0` to `v0.3.0` hold that release's notes, including any change to the state layout; from `v0.4.0` the notes are the release's page in `docs/` ([Release notes: 0.4.0](release-0.4.0.md)), and the tag's message holds only its name. Creating and pushing a tag is the owner's step. A commit works the same way, and `check` names a lightweight tag as well as an annotated one. |
 | `<releases>` | A folder outside `<install>` that holds one checkout per release, for example `<releases>/fabrikito-<release>`. |
 | `<state>` | The team's state folder, outside every checkout, on the same volume as `<install>`. |
 | `<team>` | The team's name (`team:` in the team file). |
@@ -175,9 +175,11 @@ commands of one copy of the team file reach the seats the other copy started, be
 team's by the state folder and the repository `up` stored in it, not by the path of the team file
 ([`sessions`](team-file.md)). That is safe only while the two releases agree on two things:
 
-- **The state layout.** If the new release's notes (its tag's message: `git -C <install> tag -n99 -l <new>`;
-  for 0.3.0 also [Release notes: 0.3.0](release-0.3.0.md), step 3)
-  say it changed what is kept in the state folder, or how, upgrade with a full restart instead.
+- **The state layout.** If the new release's notes (up to 0.3.0 its tag's message:
+  `git -C <install> tag -n99 -l <new>`, and for 0.3.0 also [Release notes: 0.3.0](release-0.3.0.md),
+  step 3; from 0.4.0 its page in `docs/`) say it changed what is kept in the state folder, or how,
+  upgrade with a full restart instead. [Release notes: 0.4.0](release-0.4.0.md#when-you-upgrade) says
+  a team on a pinned release restarts as a whole.
 - **The team file.** Each checkout has its own copy of the team file, and an old seat's `say` reads the
   old copy. A changed team file (a role added or removed, a changed prefix or session name, a changed
   roster) needs a full restart, not a rolling one.
