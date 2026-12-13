@@ -199,7 +199,9 @@ for l in C none; do
   out=$(rn $l render); echo "$out" | grep -qxF "em Zo$E $T/proj$E $T/dir$E/fabrikito $T/state$E/messages.log" \
     && ok "non-ASCII owner, workdir, TEAM_SCRIPT and TEAM_LOG render byte for byte ($l)" || { bad "non-ASCII render ($l)"; echo "$out" | tail -2; }
   out=$(rn $l kickoff); echo "$out" | grep -qF "or Zo$E." && ok "the kickoff names the non-ASCII owner ($l)" || { bad "non-ASCII kickoff ($l)"; echo "$out" | tail -2; }
-  out=$(rn $l settings); echo "$out" | ruby -rjson -e 'd = JSON.parse(STDIN.read)["permissions"]["deny"]; exit(ARGV.all? { |w| d.include?(w) } ? 0 : 1)' \
+  # The check's own ruby reads as UTF-8 (-E, #366), whatever the run's locale: only team_config.rb is the one
+  # under test in C or none here, and outside a UTF-8 locale ARGV would be binary and never equal the parsed rules.
+  out=$(rn $l settings); echo "$out" | ruby -E UTF-8 -rjson -e 'd = JSON.parse(STDIN.read)["permissions"]["deny"]; exit(ARGV.all? { |w| d.include?(w) } ? 0 : 1)' \
     "Edit(/$T/proj$E/.claude/settings.json)" "Edit(/$T/state$E/settings/**)" "Edit(/$T/home$E/.claude/settings.json)" "Edit(/$NT)" \
     && ok "settings with a non-ASCII workdir, state folder, home, config folder and team file folder ($l)" || { bad "non-ASCII settings ($l)"; echo "$out" | tail -2; }
   out=$(rn $l permissions_report); [ $? = 0 ] && echo "$out" | grep -qF "[em]" && ok "check's permission report with a non-ASCII home ($l)" || { bad "non-ASCII permissions_report ($l)"; echo "$out" | tail -2; }

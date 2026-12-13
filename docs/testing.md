@@ -76,10 +76,10 @@ env -u TMUX TEST_VOLUME=/mnt/fab-e2e test/e2e.sh
 Two more things the run needs, which a CI runner has and a minimal container may not
 ([#487](../../../issues/487)):
 
-- **A UTF-8 locale,** such as `LANG=C.UTF-8`. Without one, Ruby reads files as US-ASCII: the check of
-  the skills' frontmatter stops with `invalid byte sequence in US-ASCII` on a skill that holds non-ASCII
-  text, and a settings case whose paths hold a non-ASCII character reports its rules missing. `up`
-  needs one too ([Linux](commands.md#linux)).
+- **A UTF-8 locale,** such as `LANG=C.UTF-8`. `up` needs one ([Linux](commands.md#linux)). On macOS the
+  end-to-end test gives the same result with no locale, with `LC_ALL=C` and under a UTF-8 locale
+  ([#366](../../../issues/366)): its own checks read as UTF-8 whatever the locale. A Linux run without a
+  UTF-8 locale has not been tried, so set one there.
 - **A home folder apart from the run's folders.** Some settings cases name the home folder, and the
   folder that holds it, and expect the refusal that names the home folder. If that holding folder also
   holds `TMPDIR` (where the run keeps its state folder) or the test volume, an earlier refusal answers
@@ -105,8 +105,8 @@ hand (`gh workflow run linux.yml --ref <branch>`). Its check, `gate`, is require
 
 That job is the reference setup for a Linux run: its mounts, its `TMPDIR` (with a comment that says
 why) and its command are in [`.github/workflows/linux.yml`](../.github/workflows/linux.yml). It sets
-no locale, and the locale cases above pass there, so the runner's default is a UTF-8 one. When a local
-Linux run fails where the job passes, compare its environment with the job's first.
+no locale of its own. When a local Linux run fails where the job passes, compare its environment with the
+job's first.
 
 ### One run at a time
 
