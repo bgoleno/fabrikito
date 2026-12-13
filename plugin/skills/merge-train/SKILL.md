@@ -161,7 +161,7 @@ nothing outside its scratch clone. Use it to see what a real run would do.
      the head still `H`), each role your prompt names as a reviewer of the knowledge pages
      (`review.knowledge`) is required too, and its verdict counts as a reviewer's, in the forms
      "What counts" gives. Apart from the author (below), it adds to the set and removes nobody: a
-     tech lead stays required, and so does `sec` for a security-sensitive file. With no such line in your prompt, nothing is added.
+     tech lead stays required, and so does a triage holder for a security-sensitive file. With no such line in your prompt, nothing is added.
      **The author** (the owner's rule): a role of that set that wrote the PR is not required, by
      this bullet, as an assignee or by a `Reviewers:` line. The author is the role the latest
      assignment record that is not a verification brief (`Assigned to <role id>`) on each issue the
@@ -170,17 +170,19 @@ nothing outside its scratch clone. Use it to see what a real run would do.
      author. The author is dropped only when every verdict at `H` in `fabrikito:review-pr`'s form
      carries the line `Author: <role id> (review.knowledge)` naming it; otherwise it stays
      required. If the `Author:` lines of the verdicts at `H` name more than one role, stop and ask
-     the owner: a record or a verdict is wrong. The rest of the set, a tech lead and `sec` stay
-     required as above.
+     the owner: a record or a verdict is wrong. The rest of the set, a tech lead and a triage holder
+     stay required as above.
    - Only the owner, in this session, can remove a required reviewer, whatever added it (a record,
      a verdict, a `Requires:` line).
    - **Security-sensitive changes** (the owner's rule), an extra stop only, never a reason to
-     leave `sec` out: list the files the PR touches, a renamed file by its old path as well as its
-     new one, with
+     drop a reviewer the set requires: list the files the PR touches, a renamed file by its old path
+     as well as its new one, with
      `gh api repos/<repo>/pulls/<n>/files --paginate --jq '.[] | .filename, (.previous_filename // empty)'`
-     (the head must still be `H`). If any path is one of these, `sec` is required even where no record
-     names it, and without a passing `sec` verdict at `H` the train stops and says the PR needs
-     sec's review:
+     (the head must still be `H`). If any path is one of these, a triage holder (a role your hard
+     rule 5 names, as **Cleared** below says) is required even where no record names one, and
+     without a passing verdict at `H` from a triage holder the train stops and says the PR needs a
+     triage holder's review. A verdict from any other role, `sec` included when it holds no triage,
+     does not count for this stop; with `sec` the only holder, as by default, it is sec's verdict:
      - permission or settings generation (what a seat may run or edit);
      - hooks, and code that runs unattended in every seat;
      - anything that types into, pastes into or sends keys or messages to another session;

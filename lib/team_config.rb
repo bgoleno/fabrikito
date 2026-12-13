@@ -2491,7 +2491,7 @@ class TeamConfig
   # names the key that makes it a holder (#343). The EM is never told to set it: validate refuses
   # triage: true on the log reader, so its advice is to take the skill off instead.
   def triage_warnings
-    roles.keys.reject { |id| triage_holder?(id) }.select { |id| skills(id).any? { |n, _| n == 'fabrikito:security-triage' } }.map do |id|
+    no_triage_holder_warnings + roles.keys.reject { |id| triage_holder?(id) }.select { |id| skills(id).any? { |n, _| n == 'fabrikito:security-triage' } }.map do |id|
       fix = if id == LOG_READER
               'The EM keeps read-only access to the records and may not hold the folder ' \
                 "(roles.#{id}.triage: true is refused): take the skill off #{id}, and name a security seat."
@@ -2501,6 +2501,17 @@ class TeamConfig
       "warning: #{id} lists fabrikito:security-triage, but does not hold the triage record folder " \
         "(#{File.join(state_dir, TRIAGE_DIR)}/), so it may not write records there. #{fix}"
     end
+  end
+
+  # With no triage holder (triage: false on sec and none named, or no sec role), @@TRIAGE@@ still names sec
+  # (#triage_named), so the rules send a finding to a seat that cannot write a triage record, and merge-train,
+  # which reads the holders from rule 5, would count that seat's clearance (sec on #615, #616).
+  def no_triage_holder_warnings
+    return [] unless triage_holders.empty?
+
+    ["warning: no role holds the triage record folder, so the shared rules still name `#{TRIAGE_WRITER}` as the seat a " \
+     'possible security finding goes to and that rates it, though no seat can write a triage record. ' \
+     'Name a security seat with roles.<id>.triage: true.']
   end
 
   # Under the default inbound rule a message between the two classes is held in either direction:
