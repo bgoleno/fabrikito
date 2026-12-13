@@ -1,7 +1,7 @@
 ---
 title: "Scripting iTerm needs a macOS Automation grant, and osascript waits while its prompt is open"
 applies: iTerm, osascript, macOS
-checked: "not run, by the exception recorded on #510 (no seat runs this line): written from fabrikito's own time limit on osascript and its message (iTerm 3.7.9 on macOS 27 in use), 2026-12"
+checked: "iTerm 3.7.9 on macOS 27.3, the line run once by the owner from an iTerm tab with iTerm running (no seat runs it, #510): it printed 1, rc 0, and no Automation prompt was shown, 2026-12"
 source: "#510"
 ---
 

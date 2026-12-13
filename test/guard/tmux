@@ -23,7 +23,8 @@
 # one TMUX names, else tmux-<uid>/default under TMUX_TMPDIR. Its folder is resolved through every link
 # (tmux connects through links) and must then be inside a root, and must never be /tmp/tmux-<uid>, the
 # folder of the user's own servers, whatever the roots are. A socket the caller named (-S, TMUX) is
-# passed on as written; one from TMUX_TMPDIR by its resolved path, as tmux itself would use it.
+# passed on as written; one from TMUX_TMPDIR by its resolved path, as tmux itself would use it. For that
+# one, tmux's own check of its folder, which -S skips, is made here, with tmux's message (#516).
 #
 # It guards against mistakes, not against a process that means to get out: one that runs the real tmux by
 # its path, or sets these variables, is not held. Nor is a caller whose PATH was built again without the
@@ -169,6 +170,16 @@ else
     [ -n "$pdir" ] && inside "$pdir" || refuse "TMUX_TMPDIR ($t) is not inside this run's folders ($TMUX_GUARD_ROOTS), or none of them is there any more"
     mkdir -m 700 "$pdir/tmux-$uid" 2>/dev/null || [ -d "$pdir/tmux-$uid" ] || refuse "cannot make $pdir/tmux-$uid"
   fi
+  # tmux's own check of that folder (make_label in tmux.c), made before every call that names no socket and
+  # skipped with -S: a folder, not a link, owned by the user, with no permission for others (a group
+  # permission is accepted). This guard passes the call on with -S, so it makes the check itself and refuses
+  # as tmux would, with tmux's message, naming the folder as tmux does, under TMUX_TMPDIR resolved (#516).
+  # find, not stat, whose options differ between platforms.
+  resolve "$t"
+  [ -n "$pdir" ] || refuse "TMUX_TMPDIR ($t) cannot be entered"
+  base=$pdir/tmux-$uid
+  if [ -L "$base" ] || [ ! -d "$base" ]; then refuse "$base is not a directory"; fi
+  [ -n "$(find "$base" -prune -user "$uid" ! -perm -004 ! -perm -002 ! -perm -001 2>/dev/null)" ] || refuse "directory $base has unsafe permissions"
   resolve "$dir"
   [ -n "$pdir" ] || refuse "the socket's folder cannot be entered ($dir)"
   sock=$pdir/$name
