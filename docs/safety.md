@@ -120,8 +120,8 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   other teams found and listed, and each seat's denies. Settings are written at `up`, so a team that starts
   after a seat does is covered from that seat's next restart. Teams on one machine still share the
   machine user, so these denies are an accident guard, like the others: a command that reads or
-  writes another way is not stopped. They also share the tmux server and the shared `claude`
-  executable the copies come from.
+  writes another way is not stopped. They also share the shared `claude` executable the copies come
+  from, and the default tmux server unless a team has one of its own (`sessions.tmux_server: own`).
 
   An observer may read the observed team's message log, which records that team's messages in full
   except those to or from `sec` (their body is not logged, [#227](../../../issues/227)), so it can still

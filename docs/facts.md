@@ -117,7 +117,8 @@ Say these as the docs say them. Do not strengthen them.
   test runs them with a stand-in `claude` only. Source: [Linux](commands.md#linux);
   [#382](../../../issues/382). <!-- until the live check of #382 -->
 - **One machine, one OS user.** Every seat of every team on a machine runs as the same user, shares
-  the tmux server and the GitHub credential, and can be typed into by any process of that user.
+  the GitHub credential (and the default tmux server, unless its team has one of its own), and can be
+  typed into by any process of that user.
   Source: [Safety](safety.md).
 - **`say` depends on how Claude Code draws its input box.** It recognises the box as Claude Code
   2.1.316 draws it, and refuses rather than guess, so a Claude Code update that changes the box makes

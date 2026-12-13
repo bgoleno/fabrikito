@@ -62,14 +62,16 @@ the reference for each key, and the file to copy.
     a socket path longer than tmux takes (103 bytes on macOS, 107 on Linux) and a `tmux/` folder that
     is a link, not a folder, not yours, open to others, or holds a link named `server`
     ([Troubleshooting](troubleshooting.md#check-or-up-stops-refusing-to--with-sessionstmux_server-own)).
-    A team file outside `teams/` runs in this mode only with a state folder of its own
-    ([Throwaway teams](commands.md#throwaway-teams)).
+    A team file outside `teams/` runs in this mode only with a state folder of its own, or with
+    `--default-socket`, which runs it on the server in its state folder: for a copy of a real team's
+    file, the real team's server ([Throwaway teams](commands.md#throwaway-teams)).
 
   Keep `sessions.prefix` unique on the machine in either mode: Claude Code's `SendMessage` addresses a
   seat by its session name across every server. To switch a running team from one server to the other,
   run `down` first, then change the key and run `up`. Each command looks on the server the key names,
-  so with the key changed under running seats it does not find them, and `up` would start a second set
-  beside them. Two team files in `teams/` with one state folder (the same `team:` and no `state:`, or
+  so with the key changed under running seats it does not find them. `up` then stops at the running
+  seats' worktrees and starts no seat; only a seat that works in a project folder would get a second
+  session beside the running one ([The commands](commands.md#the-commands)). Two team files in `teams/` with one state folder (the same `team:` and no `state:`, or
   one `state:`) share one team's records and, in this mode, one server: `check` names the other file.
 - **Removing or renaming a role, or changing `sessions.prefix` or a role's `session`,** changes the
   session names the file gives, while the seats started from the old file keep running under their old
