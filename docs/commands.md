@@ -123,8 +123,22 @@ Options:
   `check` refuse, naming it. `down`, `status`, `say`, `flush`, `attach`, `view` and `titles` warn and go
   on, so a running team can still be listed, messaged and stopped, and `status` shows the folder as
   "(missing)". See [Troubleshooting](troubleshooting.md).
-- `attach` with no role attaches to the first role in the team file. Run from inside tmux, it switches
-  your tmux client to the seat instead of attaching.
+- `attach` with no role attaches to the first role in the team file. Run from a pane of the seat's own
+  tmux server, it switches your tmux client to the seat instead of attaching. Run from a pane of
+  another tmux server (your own tmux, with the team on `sessions.tmux_server: own`), it stops and
+  prints the command to run from a plain terminal, `tmux -S '<socket>' attach -t '=<session>'`,
+  because switching a client of the seat's server could move someone else's view.
+- With `sessions.tmux_server: own` ([The team file](team-file.md#its-parts)):
+  - `check` prints the team's socket and its length against tmux's limit (`tmux      : its own server,
+    socket ...`), and refuses a socket it cannot use. Every command that reaches the server refuses it
+    too, before any tmux call. Each refusal names the two ways out: a shorter state folder, or
+    `sessions.tmux_server: default`.
+  - `status` starts with a line for the server: `tmux server: <socket>, running, pid <pid>`, or
+    `not running`.
+  - `up` starts the server with the first seat, sets tmux's `exit-empty` on, and records the server's
+    pid in `<state>/tmux/server.pid`.
+  - `down` kills the team's sessions by name on its socket and never the server, which ends by itself
+    after its last session.
 - `--default-socket` (on `up`, `down`, `say`, `flush`, `attach`, `view` and `titles`) lets a team file
   outside `teams/` run on the default tmux server: see [Throwaway teams](#throwaway-teams). On `say`,
   `flush` and `attach` it must be the first argument.
@@ -164,6 +178,14 @@ acted on under its full path and shown escaped, never split in two ([#134](../..
 `up --default-socket` passes the option on to the view it opens. So a throwaway team file never goes in
 `teams/`, neither this checkout's nor a worktree's copy of it: there every command takes it for a real
 one. Put it in a temporary folder and run it on a private server.
+
+With `sessions.tmux_server: own`, the real team with a file runs on the server in its state folder, and
+a copy of the file resolves to the same folder, so to the same server ([#320](../../../issues/320)).
+There a throwaway run needs a state folder of its own: `TEAM_STATE_DIR` naming a folder other than the
+one the team file names itself, compared by real path (`test/live-env.sh run` sets one). A seat's shell
+does not count when `TEAM_STATE_DIR` names its own team's folder and the file is a copy of that seat's
+team file, because a real team's seats carry the variable too. Otherwise the commands above refuse the
+same way, before any tmux call, and `--default-socket` is still the override.
 
 ### The state folder from the environment
 
