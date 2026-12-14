@@ -182,8 +182,17 @@ seat drives sends as `[from live-test]`, never as `[from owner]`. No role id can
 ids hold no hyphen. `say` refuses it when it addresses the default tmux server, where the real team runs,
 even with `--default-socket`.
 It works that out from `TMUX` and `TMUX_TMPDIR`, before any tmux command. The limit: a real team the owner
-runs on a tmux server other than the default one is not told apart from a test team, and can receive
-`[from live-test]`.
+runs on a tmux server other than the default one, and not with `sessions.tmux_server: own`, is not told
+apart from a test team, and can receive `[from live-test]`.
+
+With `sessions.tmux_server: own` ([#320](../../../issues/320)), `say` decides by the state folder
+instead: it accepts `live-test` only when `TEAM_STATE_DIR` names a state folder other than the one the
+team file names itself, as the rule for throwaway teams does
+([Throwaway teams](commands.md#throwaway-teams)), and refuses it otherwise, even with
+`--default-socket`. So `say` refuses `[from live-test]` to a real team on its own server, in the state
+folder its file names, from its own team file or a copy of it. The limit: a `TEAM_STATE_DIR` that names
+that state folder, used with another team file that gives the same sessions and repository, is not told
+apart.
 
 ## The kickoff
 

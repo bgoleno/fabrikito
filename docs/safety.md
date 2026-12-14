@@ -55,7 +55,8 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   they do anywhere;
 - a `Bash` deny on a typed `tmux kill-server` or `tmux kill-session` ([#308](../../../issues/308)), and
   on a typed `pkill tmux` or `killall tmux` ([#358](../../../issues/358)), for every seat: each can end
-  other seats, or every team on the machine, since teams share a tmux server. It is a deny and not an
+  other seats, or every team on the machine, since teams on the default tmux server share it (a team
+  on a server of its own: below). It is a deny and not an
   ask, because an ask parks a seat at a prompt until someone answers, and a deny answers at once in
   every mode. Each tmux command is listed with every short form tmux takes for it (`kill-ser` to
   `kill-serve`, `kill-ses` to `kill-sessio`; tmux refuses `kill-s` and `kill-se` as ambiguous). The 108
@@ -121,8 +122,8 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   other teams found and listed, and each seat's denies. Settings are written at `up`, so a team that starts
   after a seat does is covered from that seat's next restart. Teams on one machine still share the
   machine user, so these denies are an accident guard, like the others: a command that reads or
-  writes another way is not stopped. They also share the tmux server and the shared `claude`
-  executable the copies come from.
+  writes another way is not stopped. They also share the shared `claude` executable the copies come
+  from, and the default tmux server unless a team has one of its own (`sessions.tmux_server: own`).
 
   An observer may read the observed team's message log, which records that team's messages in full
   except those to or from `sec` (their body is not logged, [#227](../../../issues/227)), so it can still
@@ -225,8 +226,33 @@ What the rules cannot do:
   script.
 - The deny on ending a tmux server or session is a guard against the accident of typing a command
   that does it, not a boundary. The boundary is elsewhere: a tmux server per team
-  ([#305](../../../issues/305)), and tests whose tmux calls can reach only their own server
+  ([#305](../../../issues/305), open), and tests whose tmux calls can reach only their own server
   ([#306](../../../issues/306), [#307](../../../issues/307)).
+  - A team can opt in to a server of its own now, with `sessions.tmux_server: own`
+    ([#320](../../../issues/320), [The team file](team-file.md#its-parts)). Then a `tmux kill-server`
+    that reaches another server, the default one or another team's, ends none of its seats (an e2e
+    case runs one with `TMUX` unset and finds both teams' seats still up), and `down` ends the team's
+    sessions by name, never its server. It does not cover a `tmux kill-server` run from a pane of the
+    team's own server, a seat's shell included, since tmux sets `TMUX` there to that server; nor
+    `pkill tmux`, `killall tmux` or a `kill` of the server's pid, which end any server. So the deny on
+    `tmux kill-server`, `tmux kill-session`, `pkill tmux` and `killall tmux` stays. Nothing denies a
+    `kill` of a pid.
+  - With `own`, `up` starts the server with the variables that make a shell a seat's left out, since a
+    server takes its environment from the client that starts it and every pane inherits it. So a team
+    started from inside a seat does not hand that seat's identity to its own seats. Left out: the
+    seat's `TEAM_*` (but `TEAM_ROLE=live-test`), `TMUX`, `TMUX_PANE`, the variables Claude Code sets in
+    its own process (its session id, messaging socket and token among them), `CLAUDE_EFFORT`,
+    `DISABLE_AUTOUPDATER`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY`, `CLAUDE_CODE_TMPDIR` (always) and a
+    `run-exclusive` holder's marker, which would let every seat skip the host lock. `TMPDIR` goes only
+    while it is a role's temp folder (`CLAUDE_CODE_TMPDIR` is that folder's `claude/`), so a `TMPDIR` of
+    the user's own stays; on macOS the seat's gives way to the per-user one a terminal gets, and on
+    Linux the server then has no `TMPDIR`. Under Claude Code, names of the shape of its process
+    variables (`CLAUDE_CODE_SESSION*` and `CLAUDE_CODE_` names ending in `_TOKEN`, `_SOCKET`, `_PORT` or
+    `_ID`) go too, as do the variables its Bash tool sets (`GIT_EDITOR` only when it is `true`). The
+    user's sign-in (`CLAUDE_CODE_OAUTH_*`), the user's other `CLAUDE_*` settings and a live test's run
+    lock stay. A variable Claude Code adds later under another shape is not caught until the list names
+    it. The default server is the user's, started by
+    them, and `up` leaves its environment alone.
   - Covered, when typed: `tmux kill-server` and `tmux kill-session` with every short form tmux takes
     for them, with options before and arguments after, alone or behind `env`; and `pkill tmux` and
     `killall tmux`, with options or other patterns or names before or after `tmux`.
