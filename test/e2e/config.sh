@@ -648,6 +648,23 @@ lim_res=$(ruby -e 'puts((Integer(ARGV[0]) * 0.25).round)' "$lim_ram"); lim_free=
 case $FAB_OS in macos) lim_want_src="sysctl hw.memsize" ;; *) lim_want_src="MemTotal in /proc/meminfo" ;; esac # portable-ok: the expected source, worked out apart from the layer it checks
 # Each case's state folder sits in a root of its own, so the teams check finds there are the case's.
 lim_check() { TEAM_STATE_DIR=$1 $S -c $2 check 2>&1; }
+# lim_ere <text>: the text as an extended regular expression that matches only itself.
+lim_ere() { printf '%s' "$1" | sed 's/[][\\.*^$+?(){}|]/\\&/g'; }
+# The default auto seat limit, worked out here from the rule the docs give (docs/design-resources.md,
+# section 3), not taken from the code it checks: the larger of half the team's limit and the job limit plus
+# the allowance for claude (2.5 GB + 1.0 GB), never more than the team's limit. With one team the team's
+# limit is RAM minus the reserve, so which of the three the seat gets depends on the host's RAM: half the
+# team's from about 9.3 GB, the job plus the allowance under that, and the team's limit itself under about
+# 4.7 GB, where check also warns that the team's limit is under the job plus the allowance (#490).
+lim_need=$(((5 << 29) + (1 << 30))); lim_sh=$((lim_free / 2))
+if [ $lim_sh -ge $lim_need ]; then
+  lim_seat=$lim_sh lim_from="auto: half the team's limit"
+elif [ $lim_need -gt $lim_free ]; then
+  lim_seat=$lim_free lim_from="auto: job + allowance (3.5 GB), capped at the team's limit"
+else
+  lim_seat=$lim_need lim_from="auto: job + allowance, more than half the team's limit ($(lim_gb $lim_sh))"
+fi
+lim_warn="warning: memory: the team's limit, $(lim_gb $lim_free) (auto: $(lim_gb $lim_free) / 1 team), is under the job limit plus the allowance for claude (2.5 GB + 1.0 GB): a job of the default size is stopped by the team's limit before its own"
 mkdir -p $T/lim/one
 mk; out=$(lim_check $T/lim/one/tv $T/v.yaml); rc=$?
 [ $rc = 0 ] && [ "$lim_src" = "$lim_want_src" ] &&
@@ -655,9 +672,10 @@ mk; out=$(lim_check $T/lim/one/tv $T/v.yaml); rc=$?
   echo "$out" | grep -qxF "            teams added up: 1: this one" &&
   echo "$out" | grep -qxF "            team limit: $(lim_gb $lim_free) (auto: $(lim_gb $lim_free) / 1 team)" &&
   echo "$out" | grep -qxF "            each seat's claude is allowed 1.0 GB beside its job; watch interval 5s; nothing is enforced yet" &&
-  echo "$out" | grep -qE "^em +$(lim_gb $((lim_free / 2))) +2\.5 GB +4h +- +auto: half the team's limit$" &&
+  echo "$out" | grep -qE "^em +$(lim_ere "$(lim_gb $lim_seat)") +2\.5 GB +4h +- +$(lim_ere "$lim_from")$" &&
+  if [ $lim_need -gt $lim_free ]; then echo "$out" | grep -qxF "$lim_warn"; else ! echo "$out" | grep -q "^warning: memory"; fi &&
   ok "limits: a team file without limits: gets the defaults, and check prints the RAM from the platform layer, the reserve and each seat's limits" ||
-  { bad "limits: the defaults in check (rc=$rc, ram source '$lim_src')"; echo "$out" | grep -E -A5 "^limits|error" | head -8; }
+  { bad "limits: the defaults in check (rc=$rc, ram source '$lim_src', expected em: $(lim_gb $lim_seat), $lim_from)"; echo "$out" | grep -E -A5 "^limits|^warning: memory|error" | head -9; }
 # ruby lib/platform.rb parse-meminfo: Linux's reading, checked on either platform.
 printf 'MemTotal:       16303512 kB\nMemFree:         1234 kB\n' > $T/lim/meminfo
 [ "$(ruby $SRC/lib/platform.rb parse-meminfo $T/lim/meminfo)" = $((16303512 * 1024)) ] && printf 'MemFree: 1 kB\n' > $T/lim/meminfo2 && ! ruby $SRC/lib/platform.rb parse-meminfo $T/lim/meminfo2 >/dev/null &&
