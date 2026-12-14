@@ -777,7 +777,9 @@ m498() { CLAUDE_CONFIG_DIR=$C/cfg TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_con
 mk; mplain=$(m498 $T/v.yaml)
 n498=$(printf '%s\n' "$mplain" | sed -n "s#^Edit(/$C/cfg/projects/\([^/]*\)/memory/\*\*)\$#\1#p" | sort -u)
 want=$(for n in $n498; do printf 'Edit(/%s/cfg/projects/%s/memory/**)\nEdit(/%s/cfg/projects/%s/memory/**)\n' "$C" "$n" "$RC" "$n"; done | sort -u)
-[ "$C" != "$RC" ] && printf '%s\n' "$n498" | grep -qxF "$(enc "$RT/repo")" && [ "$mplain" = "$want" ] \
+# -e: an encoded name starts with a -, which grep would read as its options (GNU grep refuses it; macOS's grep
+# read -Volumes-... as -V, printed its version and exited 0, so the check passed without looking).
+[ "$C" != "$RC" ] && printf '%s\n' "$n498" | grep -qxF -e "$(enc "$RT/repo")" && [ "$mplain" = "$want" ] \
   && ok "memory deny with no link: each name in both spellings of the config folder, and nothing else (#498)" \
   || { bad "memory deny with no link (#498)"; printf '%s\n' "$mplain"; }
 # projects/ is a link to another folder: each name is denied there too, beside the two configured spellings.
@@ -787,20 +789,20 @@ want2=$(printf '%s\n' "$want" $(for n in $n498; do printf 'Edit(/%s/projreal/%s/
 [ "$mlink" = "$want2" ] && ok "memory deny with projects/ a link: each name is denied at the link's real folder too (#498)" \
   || { bad "memory deny with projects/ a link (#498)"; printf '%s\n' "$mlink"; }
 # The memory folder of one name is itself a link: that name is denied at its real folder too, the others as before.
-rm $C/cfg/projects && mkdir -p $C/cfg/projects/$(enc "$RT/repo") $C/memreal && ln -s $C/memreal $C/cfg/projects/$(enc "$RT/repo")/memory
+rm "$C/cfg/projects" && mkdir -p $C/cfg/projects/$(enc "$RT/repo") $C/memreal && ln -s $C/memreal $C/cfg/projects/$(enc "$RT/repo")/memory
 mmem=$(m498 $T/v.yaml)
 want3=$(printf '%s\n' "$want" "Edit(/$RC/memreal/**)" | sort -u)
 [ "$mmem" = "$want3" ] && ok "memory deny with one name's memory folder a link: that folder's real location is denied too (#498)" \
   || { bad "memory deny with a memory folder a link (#498)"; printf '%s\n' "$mmem"; }
 # A name over 200 characters is denied by its first 200 and a * (the hash cannot be computed): through a linked
 # projects/ only that folder is resolved, and the glob stays after it.
-rm $C/cfg/projects/$(enc "$RT/repo")/memory && rm -r $C/cfg/projects && ln -s $C/projreal $C/cfg/projects
+rm "$C/cfg/projects/$(enc "$RT/repo")/memory" && rm -r "$C/cfg/projects" && ln -s $C/projreal $C/cfg/projects
 L498=$C/$(printf 'L%.0s' $(seq 1 210)); ln -s $T/repo $L498
 mk; sed_inplace "s#{ path: $T/repo,#{ path: $L498,#" $T/v.yaml
 mlong=$(m498 $T/v.yaml); long=$(enc "$L498")
-[ ${#long} -gt 200 ] && printf '%s\n' "$mlong" | grep -qxF "Edit(/$RC/projreal/${long:0:200}*/memory/**)" \
-  && printf '%s\n' "$mlong" | grep -qxF "Edit(/$C/cfg/projects/${long:0:200}*/memory/**)" \
+[ ${#long} -gt 200 ] && printf '%s\n' "$mlong" | grep -qxF -e "Edit(/$RC/projreal/${long:0:200}*/memory/**)" \
+  && printf '%s\n' "$mlong" | grep -qxF -e "Edit(/$C/cfg/projects/${long:0:200}*/memory/**)" \
   && ok "memory deny with projects/ a link and a name over 200 characters: the glob is kept under the real folder (#498)" \
   || { bad "memory deny, long name through a linked projects/ (#498)"; printf '%s\n' "$mlong"; }
-rm -f $L498
+rm -f "$L498"
 e2e_end=config # the last line: test/e2e.sh checks that the file ran to here
