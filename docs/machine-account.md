@@ -10,10 +10,12 @@ you must do yourself, and what changes for merging.
 
 - **The history tells you and the seats apart.** PRs, comments and pushes come from `your-bot`; what
   comes from `your-login` is yours.
-- **The seats hold a collaborator's rights, not yours.** On a repository owned by a personal account,
-  GitHub has two levels: the owner and collaborators. A collaborator can push and can create, merge and
-  close pull requests; changing the repository's settings is the owner's. Today seats act with the
-  owner's rights ([Safety](safety.md), under "What the rules cannot do").
+- **The seats hold a collaborator's rights, not yours,** as long as your own GitHub credentials are out
+  of their reach ([Keep your credentials out of the seats' reach](#keep-your-credentials-out-of-the-seats-reach)).
+  On a repository owned by a personal account, GitHub has two levels: the owner and collaborators. A
+  collaborator can push and can create, merge and close pull requests; changing the repository's
+  settings is the owner's. Today seats act with the owner's rights ([Safety](safety.md), under "What the
+  rules cannot do").
 - **The team's reach is the account's.** The token reaches only the repositories `your-bot` is invited
   to. Removing the collaborator, or revoking the token, cuts the team off in one step.
 - **The checks that read "the seats' login" stop counting your own text as a seat's.** See
@@ -99,12 +101,35 @@ Only you can do these: GitHub requires a human to create the account, and each i
 6. **Set the commit author,** if commits should carry the account's name: `user.name` and `user.email`
    in the repository's git config, with the account's no-reply address from its e-mail settings. The
    token decides who pushes; these decide whose name a commit carries.
+7. **Check it from a seat.** In a seat's shell (or a shell started the way the seats are), run
+   `gh auth status`: it must name `your-bot` as the active account for github.com, with its token
+   stored by `gh`, not taken from `GH_TOKEN` or `GITHUB_TOKEN`. Then `git remote -v` in each seat's
+   worktree must show `https://` remotes.
 
-`gh` can hold several accounts for a host, with one active, and keeps that in its configuration folder
-(`GH_CONFIG_DIR`, by default `~/.config/gh`). Every process of your OS user that does not set
-`GH_CONFIG_DIR` uses the same active account. On a host where you work as the same OS user as the
-seats, your own `gh` acts as `your-bot` too. Do not switch it back to `your-login` (`gh auth switch`)
-while the seats run: they would act as you.
+## Keep your credentials out of the seats' reach
+
+The seats run as your OS user, so a GitHub credential of yours that this OS user can read acts as you
+from a seat too. Three common ones undo the separation without any sign:
+
+- **A `gh` signed in as `your-login` in the seats' configuration.** `gh` can hold several accounts for a
+  host, with one active, and keeps them in its configuration folder (`GH_CONFIG_DIR`, by default
+  `~/.config/gh`). Every process of your OS user that does not set `GH_CONFIG_DIR` reads the same one.
+  Running `gh auth login` as `your-login` there adds your account to the configuration every seat reads
+  and can make it the active one; `gh auth switch` to `your-login` does make it active. Either way the
+  seats then act as you. To use `gh` as yourself, use the PR page in a browser, another OS user or
+  host, or a `gh` with a configuration folder of its own:
+  `GH_CONFIG_DIR=<a folder of its own> gh auth login`, and the same `GH_CONFIG_DIR` on each later call.
+- **An SSH remote.** `gh auth setup-git` makes `git` use `gh` as its credential helper, which serves
+  HTTPS. A remote written `git@github.com:...` does not use it: `git` pushes with the SSH key it finds,
+  your own if it is yours. Keep the seats' remotes on HTTPS, or give `your-bot` an SSH key of its own
+  and leave the seats none of yours.
+- **Your own `GH_TOKEN` or `GITHUB_TOKEN`** in the shell or profile that starts the seats. Either one
+  takes precedence over the `your-bot` login `gh` has stored, so a token of yours there makes every
+  seat act as you.
+
+Step 7 checks for the last two from a seat. The limit: a machine account keeps the seats from acting as
+you by accident, and keeps the history apart. It is no boundary against a seat that sets out to use a
+credential of yours that its OS user can read.
 
 ## What changes
 
@@ -115,19 +140,28 @@ while the seats run: they would act as you.
   merge gate comment the same way, and the shared prompt has every seat check a PR's author against it
   before running anything from the PR. That login becomes `your-bot`. Your own comments are no longer
   read as a seat's: the merge procedure lists them and never counts them.
-- **Who merges.** A collaborator can merge a pull request. What stops `your-bot` is a ruleset on the base
-  branch with the **Restrict updates** rule: only the actors on the ruleset's bypass list can then update
-  the branch, a merge included. With only the repository admin role (yours) on that list, only you can
-  merge. The engineering manager then does not merge. You type `/fabrikito:merge-train <n> --dry-run`
-  in its session (only the owner starts that skill); it runs every check and reports
-  `would merge #<n> at <head>`. You then merge that PR at that head, from the PR page or with
-  `gh pr merge <n> --merge --match-head-commit <head>` from a `gh` signed in as `your-login` (not the
-  seats' `gh`: see the note above). A dry run posts no merge gate comment.
+- **Who merges.** A collaborator can merge a pull request. What is meant to stop `your-bot` is a ruleset
+  on the base branch with the **Restrict updates** rule, with only the repository admin role (yours) on
+  its bypass list. GitHub's documentation words that rule as who "can push to" the branch; it does not
+  say that merging a pull request counts. Check it once, before relying on it: with the ruleset on, sign
+  in to GitHub as `your-bot` in a private browser window and open one of its open pull requests. The
+  merge button must refuse to merge. If it offers to merge, click nothing: the rule does not stop
+  `your-bot` on your repository, so this setup does not hold there.
+  With the rule holding, the engineering manager does not merge. You type
+  `/fabrikito:merge-train <n> --dry-run` in its session (only the owner starts that skill); it runs every
+  check and reports `would merge #<n> at <head>`. You then merge that PR at that head, from the PR page,
+  or with `gh pr merge <n> --merge --match-head-commit <head>` from a `gh` that is yours alone
+  ([Keep your credentials out of the seats' reach](#keep-your-credentials-out-of-the-seats-reach)). A
+  dry run posts no merge gate comment.
 - **The other options:**
   - *A bypass that reaches the machine account.* GitHub's bypass list takes roles, teams and apps, not a
     single user, and its mode "For pull requests only" lets an actor merge through a PR while still
-    refusing its direct pushes. The engineering manager then merges as today. The bypass is open to every
-    seat's token, and a role on the list covers every collaborator who holds it.
+    refusing its direct pushes. GitHub's documentation lists the roles the list may name, but does not
+    say which of them a collaborator on a repository owned by a personal account holds, so whether a
+    role entry reaches `your-bot` there is not stated. Confirm it in your repository's own ruleset form,
+    and with the check above, before relying on it. If it does, the engineering manager merges as today;
+    the bypass is open to every seat's token, and a role on the list covers every collaborator who holds
+    it.
   - *An organization.* Moving the repositories to a GitHub organization makes fine-grained tokens and
     finer repository roles possible. It moves the repositories, so it is a change of its own.
 
