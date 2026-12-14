@@ -204,17 +204,12 @@ module ServerWatch
     return false unless pid.to_s =~ /\A[1-9][0-9]*\z/
 
     Process.kill(0, pid.to_i)
-    start.to_s.empty? || same_start?(pid.to_i, start)
+    # A start time ps cannot read is not the writer's: unlike the server checks (gone, alive?), this one fails
+    # closed, so a mark left by a down killed outright, whose pid another process took, counts only within
+    # PENDING_FOR while ps cannot run, and a later crash is not taken for down's (sec and sec2 on #632).
+    start.to_s.empty? || Platform.proc_start(pid.to_i) == start
   rescue SystemCallError
     false
-  end
-
-  # Whether the pid kill(0) has just found is the process that started at `start`. A start time ps cannot read
-  # (it could not run) is no evidence that it is not, so the pid counts as that process, as in gone (sec2 on
-  # #632).
-  def same_start?(pid, start)
-    now = Platform.proc_start(pid)
-    now.nil? || now == start
   end
 
   # The moment from which a mark counts for the watcher of this server file.
@@ -231,7 +226,9 @@ module ServerWatch
     return false unless pid.positive?
 
     Process.kill(0, pid)
-    same_start?(pid, srv['start'])
+    # A start time ps cannot read is no evidence that the server is gone, as in gone (sec2 on #632).
+    now = Platform.proc_start(pid)
+    now.nil? || now == srv['start']
   rescue SystemCallError
     false
   end
