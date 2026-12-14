@@ -419,10 +419,12 @@ echo "--- the knowledge skill: its frontmatter, its rules for a reader, its inde
 # frontmatter fields, the four sections in order and no URL. The pages' full check (what they may hold) is
 # #508's, not this case's. kn_check <folder> prints "ok <index lines>" or one line per fault; it is also run on
 # planted folders below the knowledge pages' check, for the file: rule the two share (#643).
-# kp_file_rb: that rule. file: followed by anything but whitespace or the end of the line, in any case: the URI
-# form, a link destination, an autolink, a reference definition or an HTML attribute, failing closed. Prose
-# such as "the team file: its key" passes (as ruled on #567), and so does a line that ends in file:.
-kp_file_rb='KP_FILE_URI = /file:(?=\S)/i'
+# kp_file_rb: that rule. file: followed by anything but a space or the end of the line, in any case: the URI
+# form, a link destination, an autolink, a reference definition or an HTML attribute, failing closed. A tab
+# after it is refused too, as a URL parser drops a tab (sec on #657). Prose such as "the team file: its key"
+# passes (as ruled on #567), and so does a line that ends in file:. $, not \z: the #506 assertion reads a whole
+# page as one string, where \z is the end of the page and a newline is not a space.
+kp_file_rb='KP_FILE_URI = /file:(?! |$)/i'
 kn_check() { ruby -ryaml -e "$kp_file_rb" -e '
   d = ARGV[0]; errs = []; n = 0
   f = File.join(d, "SKILL.md")
@@ -481,9 +483,10 @@ echo "--- the knowledge pages' own check (#508)"
 #   rule the #506 assertion shares (kp_file_rb, #643): prose such as "the team file: its key" passes (tl on
 #   #567).
 # - Commands, in a code block: after a line's block-quote markers and list markers, a fence at most three
-#   columns past its container's content column (#643), closed only by its own character at its length or
-#   longer, with the quote markers of the line that opened it and no list marker, at most three columns past
-#   that column, or a line indented by a tab or four spaces, a deeper fence line among them (sec and tl on
+#   columns past its container's content column (#643, a tab to the next tab stop of four columns, sec on #657),
+#   closed only by its own character at its length or longer, with the quote markers of the line that opened it
+#   and no list marker, at most three columns past that column, or a line indented by four columns, a deeper
+#   fence line among them (sec and tl on
 #   #567, #569, #597). In it, the line that opens a fence included: a tmux call without -S or -L (a
 #   segment of the line, split at ; && || |), and the design's forms, each allowed only by a reviewed "#
 #   vault-ok: <reason>" at the end of its line. A word in prose is not a command. kill matches the kill
@@ -583,8 +586,12 @@ kp_check() { ruby -ryaml -e "$shell_form_rb" -e "$kp_file_rb" -e '
         # another prefix is code. That column is where the prefix of the opening line ends or, on a line that
         # continues a list item, the column of the item (sec on #597). Outside a fence, a line indented by
         # four columns is code (an indented block). That fails closed: indented prose is checked as code (sec
-        # on #567). A tab counts as four columns.
-        lt = l.gsub("\t", "    "); deep = false
+        # on #567). A tab advances to the next tab stop of four columns, as CommonMark 2.2 has it: after "> " a
+        # tab is two columns, and right after ">" it is three, one of them the space after the marker (sec on
+        # #657).
+        col = 0
+        lt = l.gsub(/[^\t]*\t/) { |s| n = 4 - (col + s.size - 1) % 4; col += s.size - 1 + n; s.chop + " " * n }
+        deep = false
         q = lt[/\A(?: {0,3}>[ ]?)*/]; m = lt[q.size..-1][/\A(?: {0,3}(?:[-*+]|\d{1,9}[.)])(?: |\z))*/]
         pw = q.size + m.size; c = lt[pw..-1]; ind = c[/\A */].size
         if fence
