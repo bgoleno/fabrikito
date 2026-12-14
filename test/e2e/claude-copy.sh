@@ -72,26 +72,32 @@ e8h=$(printf '%s\n' "$e8o" | LC_ALL=C sed -n 's/^NOTICE x: .* TEAM_STATE_REAL //
   && ok "status: the NOTICE's handover for a state folder holding U+FEFF is ASCII only and reads back as the folder" || { bad "status: the NOTICE's handover for a state folder holding U+FEFF is ASCII only and reads back as the folder"; printf '%s\n' "$e8o" | LC_ALL=C grep -F NOTICE | LC_ALL=C cat -v | cut -c1-200; printf '%s\n' "$e8h" | LC_ALL=C cat -v; }
 e8us down --yes >/dev/null 2>&1
 # up's lines for a worktree seat name its folder too: storage.root holds the tab and U+202E, so the worktree's path
-# does. The line for a new worktree, the start line, and the two lines for a worktree that is not marked set up (a
-# clean one, set up again; one with a new file, left as it is, with the bootstrap to run by hand, whose folder is
-# quoted to paste: ASCII only, and it reads back as the folder).
+# does. First the line for a new worktree and the start line.
 e8wt=$VOL/$ROOT/$e8n/team-w; e8wesc=$VOL/$ROOT/$e8esc/team-w; mkdir -p "$T/sw561/s"
-printf 'team: tc\nrepo: { path: %s/repo, github: local/origin.git, bootstrap: "true" }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: "%s" }\nsessions: { prefix: tc, claude: { wrapper: %s/bin/wrap } }\nroles:\n  w: { title: W, workdir: { type: worktree }, prompt_text: "w" }\n' $T $VOL "$ROOT/$e8n" $T > $T/t561w.yaml
+e8wy() { printf 'team: tc\nrepo: { path: %s/repo, github: local/origin.git, bootstrap: "true" }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: "%s" }\nsessions: { prefix: tc, claude: { wrapper: %s/bin/wrap } }\nroles:\n  w: { title: W, workdir: { type: worktree }, prompt_text: "w" }\n' $T $VOL "$ROOT/$1" $T > $T/t561w.yaml; }
+e8wy "$e8n"
 e8ws() { TEAM_STATE_DIR="$T/sw561/s" TEAM_VIEW=0 $S -c $T/t561w.yaml "$@"; }
 e8o=$(e8ws up --no-view 2>&1); e8rc=$?
 [ $e8rc = 0 ] && printf '%s\n' "$e8o" | grep -qF "  created worktree $e8wesc" && printf '%s\n' "$e8o" | grep -qF -e "-> tmux session tc-w ($e8wesc)" && ! e8raw "$e8o" \
   && ok "up: the line for a new worktree and its seat's start line show a worktree folder holding a tab and U+202E escaped" || { bad "up: the line for a new worktree and its seat's start line show a worktree folder holding a tab and U+202E escaped (rc=$e8rc)"; printf '%s\n' "$e8o" | LC_ALL=C cat -v | tail -4; }
+e8ws down --yes >/dev/null 2>&1; git -C $T/repo worktree remove --force "$e8wt" 2>/dev/null; rmdir "$VOL/$ROOT/$e8n" 2>/dev/null
+# Then the two lines for a worktree that is not marked set up: a clean one, set up again, and one with a new file,
+# left as it is, with the bootstrap to run by hand, whose folder is quoted to paste (ASCII only, and it reads back
+# as the folder). up refuses an existing worktree whose path holds a control character (it cannot match that path
+# in what lsof prints), so this worktree's path holds U+202E alone.
+e8wn=$(printf 'wr\342\200\256y'); e8wt=$VOL/$ROOT/$e8wn/team-w; e8wesc=$VOL/$ROOT/'wr\xE2\x80\xAEy'/team-w
+e8wy "$e8wn"; e8ws up --no-view >/dev/null 2>&1
 e8ws down --yes >/dev/null 2>&1; rm -f "$T/sw561/s/setup/w"
 e8o=$(e8ws up --no-view 2>&1); e8rc=$?
 [ $e8rc = 0 ] && printf '%s\n' "$e8o" | grep -qF "  w: $e8wesc is not marked set up (a start was stopped" && ! e8raw "$e8o" \
-  && ok "up: the line for a clean worktree that is not marked set up shows its folder holding a tab and U+202E escaped" || { bad "up: the line for a clean worktree that is not marked set up shows its folder holding a tab and U+202E escaped (rc=$e8rc)"; printf '%s\n' "$e8o" | LC_ALL=C cat -v | tail -4; }
+  && ok "up: the line for a clean worktree that is not marked set up shows its folder holding U+202E escaped" || { bad "up: the line for a clean worktree that is not marked set up shows its folder holding U+202E escaped (rc=$e8rc)"; printf '%s\n' "$e8o" | LC_ALL=C cat -v | tail -4; }
 e8ws down --yes >/dev/null 2>&1; rm -f "$T/sw561/s/setup/w"; : > "$e8wt/new561"
 e8o=$(e8ws up --no-view 2>&1); e8rc=$?
 e8h=$(printf '%s\n' "$e8o" | LC_ALL=C sed -n 's/.*run the bootstrap by hand: cd \(.*\) && env \$(env .*/\1/p'); e8v=; [ -z "$e8h" ] || eval "e8v=$e8h" 2>/dev/null
 [ $e8rc = 0 ] && printf '%s\n' "$e8o" | grep -qF "  w: $e8wesc is not marked set up, and it has changed or new files, so" && ! e8raw "$e8o" \
   && [ -n "$e8h" ] && [ "$e8v" = "$e8wt" ] && ! printf '%s' "$e8h" | LC_ALL=C grep -q '[^ -~]' \
   && ok "up: the line for a changed worktree that is not marked set up shows its folder escaped, and the folder in the bootstrap to run by hand is ASCII only and reads back" || { bad "up: the line for a changed worktree that is not marked set up shows its folder escaped, and the folder in the bootstrap to run by hand is ASCII only and reads back (rc=$e8rc)"; printf '%s\n' "$e8o" | LC_ALL=C grep -F "not marked set up" | LC_ALL=C cat -v | cut -c1-400; printf '%s\n' "$e8h" | LC_ALL=C cat -v; }
-e8ws down --yes >/dev/null 2>&1; git -C $T/repo worktree remove --force "$e8wt" 2>/dev/null; rmdir "$VOL/$ROOT/$e8n" 2>/dev/null
+e8ws down --yes >/dev/null 2>&1; git -C $T/repo worktree remove --force "$e8wt" 2>/dev/null; rmdir "$VOL/$ROOT/$e8wn" 2>/dev/null
 # check's config errors print the team file's values escaped too (tl on #617): repo.path, a folder that is not there.
 printf 'team: tc\nrepo: { path: "%s/nope", github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { prefix: tc }\nroles:\n  x: { title: X, workdir: { type: project, path: %s/proj }, prompt_text: "x" }\n' "$e8w" $VOL $ROOT $T > $T/t561e.yaml
 e8o=$(TEAM_STATE_DIR="$e8" $S -c $T/t561e.yaml check 2>&1); e8rc=$?
