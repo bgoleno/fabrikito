@@ -459,10 +459,11 @@ own_server_started() {
 # what Claude Code sets in its own process (CLAUDECODE, CLAUDE_PID, its session id, its messaging socket and
 # token, and the rest named below), and what the launcher sets for that seat alone (DISABLE_AUTOUPDATER,
 # CLAUDE_CODE_DISABLE_AUTO_MEMORY, and TMPDIR with CLAUDE_CODE_TMPDIR, the pair a roles.<id>.tmpdir sets:
-# the two are dropped only together, while CLAUDE_CODE_TMPDIR is TMPDIR's own claude/, so a TMPDIR or a
-# CLAUDE_CODE_TMPDIR of the user's own stays, and reaches a seat whose tmpdir is inherit, as on the default
-# server (#630); a user who set the two as such a pair themselves loses them, as they cannot be told apart from
-# a seat's. The seat's TMPDIR gives way to the per-user one a terminal gets, user_temp_dir, not to the shared /tmp).
+# each is dropped only while it is the seat's, told by TEAM_TMPDIR, the mark the seat's launcher sets, or,
+# without it, by CLAUDE_CODE_TMPDIR being TMPDIR's own claude/. So a TMPDIR or a CLAUDE_CODE_TMPDIR of the
+# user's own stays, and reaches a seat whose tmpdir is inherit, as on the default server (#630); a user who set
+# the two as such a pair themselves loses them, as they cannot be told apart from a seat's. The seat's TMPDIR
+# gives way to the per-user one a terminal gets, user_temp_dir, not to the shared /tmp).
 # Everything else stays, the user's own CLAUDE_* settings and a live test's run lock among them
 # (test/live-env.sh), and so does TEAM_ROLE=live-test, the label test/live-env.sh run gives its whole
 # environment on purpose, and the user's sign-in (CLAUDE_CODE_OAUTH_*). Claude Code names its process variables
@@ -470,12 +471,18 @@ own_server_started() {
 # listed. A run-exclusive holder's marker goes too. The values each seat needs it gets from up: -e on new-session, and its
 # launcher. Only in own mode: the default server is the user's, started by them.
 tmux_call_fresh() (
-  local v ut cc=${CLAUDECODE:-}
+  local v ut tt ct cc=${CLAUDECODE:-}
   if [ -n "$OWN_SOCK_DIR" ]; then
     # ${TMPDIR:-}: under set -u, bash 4 and later stop at an unset TMPDIR (tl on #593); bash 3.2 lets it through.
-    ut=${TMPDIR:-}
-    if [ -n "${CLAUDE_CODE_TMPDIR:-}" ] && [ -n "$ut" ] && [ "${CLAUDE_CODE_TMPDIR%/}" = "${ut%/}/claude" ]; then
-      unset TMPDIR CLAUDE_CODE_TMPDIR
+    ut=${TMPDIR:-}; tt=${TEAM_TMPDIR:-}; ct=${CLAUDE_CODE_TMPDIR:-}
+    # The seat's pair: by the mark its launcher sets (TEAM_TMPDIR, the role's folder), whatever TMPDIR is now
+    # (sec on #644); without the mark, while CLAUDE_CODE_TMPDIR is TMPDIR's claude/. Each of the two goes when
+    # it is the seat's.
+    if [ -n "$ct" ] && { { [ -n "$tt" ] && [ "${ct%/}" = "${tt%/}/claude" ]; } || { [ -n "$ut" ] && [ "${ct%/}" = "${ut%/}/claude" ]; }; }; then
+      unset CLAUDE_CODE_TMPDIR
+    fi
+    if [ -n "$ut" ] && { { [ -n "$tt" ] && [ "${ut%/}" = "${tt%/}" ]; } || { [ -n "$ct" ] && [ "${ct%/}" = "${ut%/}/claude" ]; }; }; then
+      unset TMPDIR
       ut=$(user_temp_dir) && export TMPDIR=$ut
     fi
     for v in $(compgen -e); do
@@ -1180,6 +1187,9 @@ cmd_up() {
         echo '# TMPDIR alone would leave the scratchpads and task output of Claude Code on the internal disk.'
         printf 'export TMPDIR=%q\n' "$t"
         printf 'export CLAUDE_CODE_TMPDIR=%q\n' "$t/claude"
+        echo "# The mark of the seat's pair, for tmux_call_fresh: a team started from this seat in own mode leaves the"
+        echo "# seat's CLAUDE_CODE_TMPDIR out of its server even when TMPDIR was changed or unset since (sec on #644)."
+        printf 'export TEAM_TMPDIR=%q\n' "$t"
       fi
       printf 'claude_bin=%q\n' "$CLAUDE_COPY"
       echo 'if [ -n "$wrapper" ] && [ -x "$wrapper" ]; then run=("$wrapper" "$claude_bin"); else run=("$claude_bin"); fi'

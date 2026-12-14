@@ -105,9 +105,20 @@ e2=$(owenv "$s2")
 # later stop at an unset TMPDIR in the comparison of the pair; bash 3.2, macOS's, lets it through, so this case
 # shows the failure on Linux only.
 ow_yaml $T/ow7.yaml o7 o7 own
-owr $T/ow7 CLAUDECODE=1 CLAUDE_CODE_TMPDIR=$T/owseat/claude env -u TMPDIR $S -c $T/ow7.yaml up --no-view
+# The shell is a seat's: its launcher's mark TEAM_TMPDIR names the role's folder (sec and tl on #644).
+owr $T/ow7 CLAUDECODE=1 TEAM_TMPDIR=$T/owseat CLAUDE_CODE_TMPDIR=$T/owseat/claude env -u TMPDIR $S -c $T/ow7.yaml up --no-view
 [ $rc = 0 ] && ow_up "$OWT/ow7/tmux/server" o7-oa && ok "up in own mode goes on with CLAUDE_CODE_TMPDIR set and TMPDIR unset" || { bad "up with TMPDIR unset (rc=$rc)"; ow_show; }
+# ow_no_cc <socket>: true when the server's global environment has no CLAUDE_CODE_TMPDIR.
+ow_no_cc() { ! tmux -S "$1" show-environment -g CLAUDE_CODE_TMPDIR 2>/dev/null | grep -q '^CLAUDE_CODE_TMPDIR='; }
+ow_no_cc "$OWT/ow7/tmux/server" && ok "a seat's CLAUDE_CODE_TMPDIR does not reach a new own server when the seat's TMPDIR is unset" || bad "the seat's pair with TMPDIR unset: $(tmux -S "$OWT/ow7/tmux/server" show-environment -g CLAUDE_CODE_TMPDIR 2>&1)"
 owr $T/ow7 $S -c $T/ow7.yaml down --yes
+# The same seat with its TMPDIR changed to a folder under its own (a mktemp -d, say): its CLAUDE_CODE_TMPDIR stays
+# out of the new server too.
+ow_yaml $T/ow9.yaml o9 o9 own; mkdir -p $T/owseat/sub
+owr $T/ow9 CLAUDECODE=1 TEAM_TMPDIR=$T/owseat CLAUDE_CODE_TMPDIR=$T/owseat/claude TMPDIR=$T/owseat/sub $S -c $T/ow9.yaml up --no-view
+[ $rc = 0 ] && ow_up "$OWT/ow9/tmux/server" o9-oa && ow_no_cc "$OWT/ow9/tmux/server" \
+  && ok "a seat's CLAUDE_CODE_TMPDIR does not reach a new own server when the seat's TMPDIR was changed" || { bad "the seat's pair with TMPDIR changed (rc=$rc): $(tmux -S "$OWT/ow9/tmux/server" show-environment -g CLAUDE_CODE_TMPDIR 2>&1)"; ow_show; }
+owr $T/ow9 $S -c $T/ow9.yaml down --yes
 
 # CLAUDE_CODE_TMPDIR of the user's own, not a role's pair (#630): one that is not <TMPDIR>/claude reaches the new
 # server, and so a pane of a seat whose tmpdir is inherit (ow_yaml's seats set none), as in default mode. A role's
