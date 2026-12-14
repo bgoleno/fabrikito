@@ -28,6 +28,11 @@ wp=$(ww_wp $wd); srv=$(ww_srv "$sw")
 [ $rc = 0 ] && [ -n "$wp" ] && [ -n "$srv" ] && ok "up starts a watcher of the team's tmux server, one that holds the lock in <state>/watch" || { bad "up started no watcher (rc=$rc, watcher=$wp, server=$srv)"; ow_show; }
 owr $T/ww $S -c $T/ww.yaml status
 echo "$out" | grep -qF "watcher: running, pid $wp" && ok "status shows the watcher running, with its pid" || { bad "status's watcher line"; echo "$out" | tail -3; }
+# test/e2e.sh's own listing of the run's watchers, which its end-of-run check and its cleanup use, finds this
+# one, and knows it by its folder however that is spelt: through the scratch link (as up was given it), by its
+# real path, with a trailing slash (tl and sec on #632). Another folder is not its.
+e2e_watchers | grep -q "^$wp " && e2e_watcher_is "$wp" "$wd" && e2e_watcher_is "$wp" "$wd/" && e2e_watcher_is "$wp" "$(cd -P "$wd" && pwd)" && ! e2e_watcher_is "$wp" "$T" \
+  && ok "test/e2e.sh's listing of the run's watchers finds a running watcher and knows it by its folder, however spelt" || bad "test/e2e.sh's listing of watchers: '$(e2e_watchers | tr "\n" " ")', watcher $wp on $wd"
 # Detached: not a child of the server, nor of this shell, and in a process group of its own.
 ww_pp=$(ps -o ppid= -p "${wp:-1}" | tr -d ' '); ww_pg=$(ps -o pgid= -p "${wp:-1}" | tr -d ' ')
 [ -n "$wp" ] && [ "$ww_pp" != "$srv" ] && [ "$ww_pp" != $$ ] && [ "$ww_pg" != "$(ps -o pgid= -p $$ | tr -d ' ')" ] && [ "$(ww_count $wd)" = 1 ] \
@@ -172,6 +177,25 @@ tmux -S "$sw" kill-server 2>/dev/null
 ww_wait ww_more $wd "$n"; rec=$(ww_last $wd)
 ww_more $wd "$n" && grep -qx 'class: unexpected' "$rec" && ok "a pending mark whose down is gone does not make a stop more than 10 s later expected" || { bad "a stale pending mark"; cat "$rec" 2>/dev/null; }
 rm -f "$wd/down.pending"
+# A down that dies after its last kill keeps its mark, and the stop is recorded as down's (tl on #632): as when
+# the seat that runs down is the last one killed, and its down gets a hangup. A stand-in tmux passes every call
+# on and, after a kill-session that leaves the server with no session, sends a HUP to the down that called it.
+wwt=$(command -v tmux); mkdir -p $T/wwhup
+printf '#!/bin/sh\n"%s" "$@"; rc=$?\ncase " $* " in *" kill-session "*)\n  s=; p=; for a in "$@"; do [ "$p" = -S ] && s=$a; p=$a; done\n  [ -n "$s" ] && ! "%s" -S "$s" has-session 2>/dev/null && kill -HUP $PPID ;;\nesac\nexit $rc\n' "$wwt" "$wwt" > $T/wwhup/tmux; chmod +x $T/wwhup/tmux
+owr $T/ww $S -c $T/ww.yaml up --no-view
+wp=$(ww_wp $wd); n=$(ww_n $wd)
+owr $T/ww TEAM_ROLE=wx "PATH=$T/wwhup:$PATH" $S -c $T/ww.yaml down --yes
+wwrc=$rc; ww_wait ww_more $wd "$n"; rec=$(ww_last $wd)
+[ $wwrc = 129 ] && ww_more $wd "$n" && grep -qx 'class: expected' "$rec" && grep -q '^by: down, run by role wx at ' "$rec" \
+  && ok "a down that gets a hangup after its last kill keeps its mark: the stop is recorded as down's" || { bad "a down hung up after its last kill (rc=$wwrc)"; cat "$rec" 2>/dev/null; }
+# esc in lib/server_watch.rb (the notice lines, the mark's who) escapes what fabrikito's log_field does (tl and
+# sec on #632), compared on one value: a backslash, a tab, a line break, ESC, a C1 control, U+061C, U+200B, U+200E,
+# U+200F, U+FEFF, U+202E and U+2066. Both must give the same text, all of it printable ASCII.
+wwv=$(printf 'a\\b\tc\nd\x1be\xc2\x85f\xd8\x9cg\xe2\x80\x8bh\xe2\x80\x8ei\xe2\x80\x8fj\xef\xbb\xbfk\xe2\x80\xael\xe2\x81\xa6m')
+wwe=$(ruby -e 'require ARGV.shift; print ServerWatch.esc(ARGV[0])' "$WR" "$wwv" 2>&1)
+wwl=$(eval "$(sed -n '/^log_field() {/,/^}/p' "$SRC/fabrikito")"; log_field "$wwv")
+[ -n "$wwl" ] && [ "$wwe" = "$wwl" ] && ! printf '%s' "$wwe" | LC_ALL=C grep -q '[^ -~]' \
+  && ok "esc in lib/server_watch.rb escapes as log_field does: the same text for controls, zero-width characters and bidi marks" || bad "esc and log_field differ: esc '$(printf '%s' "$wwe" | LC_ALL=C cat -v)', log_field '$(printf '%s' "$wwl" | LC_ALL=C cat -v)'"
 # A named down of every seat that leaves a leftover session of the team (in own mode, the server runs on)
 # writes no mark: here ob becomes a leftover once the team file names oa alone.
 owr $T/ww $S -c $T/ww.yaml up --no-view

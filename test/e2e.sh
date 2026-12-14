@@ -282,21 +282,30 @@ e2e_stop_own_servers() {
 # The watchers this run's ups started (#324, lib/server_watch.rb): one per state folder, holding the lock
 # <state>/watch/watcher.lock with its pid in it. Each ends by itself within a second of its server, so after
 # the servers are stopped none should run. e2e_watchers lists "<pid> <folder>" for each lock still held under
-# the scratch folder (find does not follow links); e2e_stop_watchers sends TERM to each by that exact pid,
-# never by a pattern: a pid read from a lock that is held is the watcher's own (tl on #324).
+# the scratch folder (find does not follow links), every one of them, so the check at the end counts each lock
+# still held; e2e_stop_watchers sends TERM to each by that exact pid, never by a pattern, and only once
+# e2e_watcher_is says the pid is still that folder's watcher: a new one writes its pid a moment after it takes
+# the lock, and in that moment the lock holds the last one's (tl on #324, sec on #632).
 e2e_watchers() {
   local l d p
   while IFS= read -r l; do
     d=${l%/watcher.lock}
     p=$(ruby "$SRC/lib/server_watch.rb" running "$d" 2>/dev/null) || continue
     case $p in '' | *[!0-9]*) continue ;; esac
-    # The pid must still be that folder's watcher: a new one writes its pid a moment after it takes the lock,
-    # and in that moment the lock holds the last one's (sec on #632).
-    case $(ps -o args= -p "$p" 2>/dev/null) in *"server_watch.rb run $d") ;; *) continue ;; esac
     [ "$p" -gt 1 ] && [ "$p" != $$ ] && echo "$p $d"
   done < <(find "$T_TOP" -path "*/watch/watcher.lock" -type f 2>/dev/null)
 }
-e2e_stop_watchers() { local p d; while read -r p d; do kill -TERM "$p" 2>/dev/null; done < <(e2e_watchers); }
+# e2e_watcher_is <pid> <folder>: true when that pid runs "server_watch.rb run <the folder>". The two folders are
+# compared by real path, not by spelling: find spells a folder by the scratch folder itself, a watcher by the
+# folder its up was given, which is reached through the scratch link, or has a trailing or doubled slash
+# (tl and sec on #632).
+e2e_watcher_is() {
+  local a r1 r2
+  a=$(ps -o args= -p "$1" 2>/dev/null) || return 1
+  case $a in *"/server_watch.rb run "*) a=${a##*/server_watch.rb run } ;; *) return 1 ;; esac
+  r1=$(cd -P -- "$a" 2>/dev/null && pwd) && r2=$(cd -P -- "$2" 2>/dev/null && pwd) && [ -n "$r1" ] && [ "$r1" = "$r2" ]
+}
+e2e_stop_watchers() { local p d; while read -r p d; do e2e_watcher_is "$p" "$d" && kill -TERM "$p" 2>/dev/null; done < <(e2e_watchers); }
 # True only in the shell that started the run. $$ is that shell's pid in every child too, and
 # BASH_SUBSHELL is still 0 in the child that matters below, so this asks the kernel: the parent of a
 # process that this shell starts is this shell. If /bin/sh cannot be started the answer is no, and nothing

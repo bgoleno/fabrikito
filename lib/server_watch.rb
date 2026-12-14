@@ -110,11 +110,13 @@ module ServerWatch
   end
 
   # A value shown on one line, escaped as fabrikito's log_field escapes it: a backslash, a control character
-  # and the characters that reorder text are written as escapes (#561, #634).
+  # and the characters that reorder text or hide (the zero-width ones and the bidi marks, #613) are written as
+  # escapes (#561, #634). The class is log_field's, character for character; a case in test/e2e/watcher.sh
+  # compares the two on one value, so they cannot drift apart (tl and sec on #632).
   def esc(v)
     s = v.to_s.dup.force_encoding('UTF-8')
     re = if s.valid_encoding?
-           /[\\\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/
+           /[\\\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/
          else
            s = s.b
            /[\\\x00-\x1f\x7f-\xff]/n
@@ -175,23 +177,28 @@ module ServerWatch
   # A pending mark (down before its kills are done) counts only while the down that wrote it still runs, or
   # for a stop seen within PENDING_FOR seconds of it: a down killed outright, which no trap of its own can
   # catch, leaves one behind, and a later crash must not read as down's (qa on #632).
+  # down.pending is read first: done renames it to down, so a rename between the two reads still finds down
+  # (tl on #632).
   def mark(dir, since, seen = nil)
-    %w[down down.pending].each do |n|
+    %w[down.pending down].each do |n|
       f = read_fields(path(dir, n))
       t = f['time'] && (Time.iso8601(f['time']).to_i rescue nil)
       next unless t && since && t >= since
-      next if n == 'down.pending' && !writer_alive?(f['pid']) && !(seen && seen.to_i - t <= PENDING_FOR)
+      next if n == 'down.pending' && !writer_alive?(f['pid'], f['pid start']) && !(seen && seen.to_i - t <= PENDING_FOR)
 
       return f.merge('state' => n)
     end
     nil
   end
 
-  def writer_alive?(pid)
+  # Whether the down that wrote a pending mark still runs: its pid is there and started when the writer did, so
+  # a pid reused after a down killed outright is not taken for it (tl and sec on #632). A mark with no start
+  # (ps failed when it was written) goes by the pid alone.
+  def writer_alive?(pid, start)
     return false unless pid.to_s =~ /\A[1-9][0-9]*\z/
 
     Process.kill(0, pid.to_i)
-    true
+    start.to_s.empty? || Platform.proc_start(pid.to_i) == start
   rescue SystemCallError
     false
   end
@@ -341,7 +348,10 @@ module ServerWatch
     case what
     when 'pending'
       # who comes from TEAM_ROLE: escaped onto one line, so it cannot add a line of its own (sec on #632).
-      write_file(path(dir, 'down.pending'), "time: #{utc(Time.now)}\nwho: #{esc(who)}\npid: #{Process.ppid}\n")
+      # pid start: the writer's start time, read by writer_alive?.
+      wstart = Platform.proc_start(Process.ppid)
+      write_file(path(dir, 'down.pending'),
+                 "time: #{utc(Time.now)}\nwho: #{esc(who)}\npid: #{Process.ppid}\n#{wstart ? "pid start: #{wstart}\n" : ''}")
     when 'done'
       File.rename(path(dir, 'down.pending'), path(dir, 'down')) if File.exist?(path(dir, 'down.pending'))
     when 'clear'

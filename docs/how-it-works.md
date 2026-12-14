@@ -126,7 +126,9 @@ whether `down` did it ([#324](../../../issues/324)).
   - `expected`: `down` stopped the last of the team's seats, and the server ended with them. The record
     names who ran `down`: a role (from `TEAM_ROLE`), or a shell with no `TEAM_ROLE` (your terminal, or a
     script). A `down` that leaves anything of the team running (a seat, or a leftover session) records
-    nothing. `down` writes a mark in `<state>/watch` before its kills, and removes it if it stops part way.
+    nothing. `down` writes a mark in `<state>/watch` before its kills, and removes it if it stops part way
+    with seats still running. A `down` that ends after its last kill (killed with the seat it runs in, say)
+    keeps its mark.
     A mark counts only while the watcher that sees it was running, so an older one never decides a later
     stop.
   - `unexpected`: the server ended without `down`. That covers an orderly end (its last session closed, a
