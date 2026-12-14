@@ -156,12 +156,18 @@ module ServerWatch
   # Whether the server is gone, and why when the cause is not plain: kill(pid, 0) fails with ESRCH when the
   # pid is not there, and with EPERM when it is another user's process, which the server, the user's, cannot
   # be: a reused pid (tl on #324). A pid of the user's whose start time changed is reused too.
+  # A start time that cannot be read after kill(0) has just found the pid (ps could not run: a fork refused
+  # under load) is no evidence either way, so it is not taken for a stop (sec2 on #632): the watcher reads it
+  # again at the next start-time check, START_EVERY ticks later, and so on for as long as it stays unreadable,
+  # with no limit. Meanwhile kill(0) runs every tick, so a server that ends is still recorded ('its pid is
+  # gone'). If the start time never becomes readable, the one stop it cannot see is a pid that another process
+  # of the user's took over: that is recorded at the first start-time check that reads it, with that time.
   def gone(pid, start, tick)
     Process.kill(0, pid)
     return nil unless (tick % START_EVERY).zero?
 
     now = Platform.proc_start(pid)
-    return 'its pid is gone' if now.nil?
+    return nil if now.nil?
 
     now == start ? nil : "its pid #{pid} was taken by another process (started #{now}); found at a start-time check, which comes once a minute"
   rescue Errno::ESRCH
@@ -198,9 +204,17 @@ module ServerWatch
     return false unless pid.to_s =~ /\A[1-9][0-9]*\z/
 
     Process.kill(0, pid.to_i)
-    start.to_s.empty? || Platform.proc_start(pid.to_i) == start
+    start.to_s.empty? || same_start?(pid.to_i, start)
   rescue SystemCallError
     false
+  end
+
+  # Whether the pid kill(0) has just found is the process that started at `start`. A start time ps cannot read
+  # (it could not run) is no evidence that it is not, so the pid counts as that process, as in gone (sec2 on
+  # #632).
+  def same_start?(pid, start)
+    now = Platform.proc_start(pid)
+    now.nil? || now == start
   end
 
   # The moment from which a mark counts for the watcher of this server file.
@@ -217,7 +231,7 @@ module ServerWatch
     return false unless pid.positive?
 
     Process.kill(0, pid)
-    Platform.proc_start(pid) == srv['start']
+    same_start?(pid, srv['start'])
   rescue SystemCallError
     false
   end

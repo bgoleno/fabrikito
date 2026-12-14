@@ -111,7 +111,8 @@ whether `down` did it ([#324](../../../issues/324)).
 - **What it is.** One small process per state folder (`lib/server_watch.rb`). `up` starts it at the end,
   when at least one seat runs and no watcher does; two `up` runs at once leave one. Once a second it checks
   that the server's pid is still there, and once a minute that the pid still belongs to the process that
-  started as the server. It makes no tmux call, so a stuck server cannot hold it.
+  started as the server. A start time `ps` cannot read is not taken for a stop: it is read again a minute
+  later. It makes no tmux call, so a stuck server cannot hold it.
 - **On its own.** It runs as a daemon: in a session of its own, a child of no process of the team's, with
   `/` as its folder and only its lock file open. Stopping the server, closing the terminal that ran `up`,
   and a TERM to `up`'s process group all leave it running.

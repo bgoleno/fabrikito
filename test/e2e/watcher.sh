@@ -196,6 +196,20 @@ wwe=$(ruby -e 'require ARGV.shift; print ServerWatch.esc(ARGV[0])' "$WR" "$wwv" 
 wwl=$(eval "$(sed -n '/^log_field() {/,/^}/p' "$SRC/fabrikito")"; log_field "$wwv")
 [ -n "$wwl" ] && [ "$wwe" = "$wwl" ] && ! printf '%s' "$wwe" | LC_ALL=C grep -q '[^ -~]' \
   && ok "esc in lib/server_watch.rb escapes as log_field does: the same text for controls, zero-width characters and bidi marks" || bad "esc and log_field differ: esc '$(printf '%s' "$wwe" | LC_ALL=C cat -v)', log_field '$(printf '%s' "$wwl" | LC_ALL=C cat -v)'"
+# A start time that cannot be read (ps cannot run: a fork refused under load) is no sign that a pid kill(0) has
+# just found is gone (sec2 on #632). Called on a sleep of the run's own, at a start-time check (tick 60), with
+# a PATH where no ps is found: gone says nothing, and alive? and writer_alive? take the pid for its process.
+# The control: the same calls on a pid that has ended still say it is gone.
+sleep 300 & wwz=$!
+wwzs=$(ruby -e 'require ARGV.shift; print Platform.proc_start(ARGV[0].to_i)' "$SRC/lib/platform.rb" "$wwz")
+# PATH is cleared after the require: ruby's own startup runs uname.
+ww_nops() { ruby -e 'require ARGV.shift; pid, st = ARGV[0].to_i, ARGV[1]; ENV["PATH"] = ARGV[2]
+  p [ServerWatch.gone(pid, st, 60), ServerWatch.alive?("pid" => pid.to_s, "start" => st), ServerWatch.writer_alive?(pid.to_s, st)]' "$WR" "$1" "$2" "$T/wwnops" 2>&1; }
+wwnops=$(ww_nops $wwz "$wwzs")
+kill $wwz; wait $wwz 2>/dev/null
+wwend=$(ww_nops $wwz "$wwzs")
+[ -n "$wwzs" ] && [ "$wwnops" = '[nil, true, true]' ] && [ "$wwend" = '["its pid is gone", false, false]' ] \
+  && ok "a start time ps cannot read leaves a live server, and down's writer, taken for running; an ended pid is still gone" || bad "a start time ps cannot read (start '$wwzs'): live $wwnops, ended $wwend"
 # A named down of every seat that leaves a leftover session of the team (in own mode, the server runs on)
 # writes no mark: here ob becomes a leftover once the team file names oa alone.
 owr $T/ww $S -c $T/ww.yaml up --no-view
