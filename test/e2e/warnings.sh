@@ -38,7 +38,11 @@ mkdir -p $T/wn1/state $T/wn2/state
 mo=$(TEAM_STATE_DIR=$T/wn1/state ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml warnings 2>&1)
 [ -z "$mo" ] && ok "the example team as shipped has no warnings" || { bad "example team warnings"; echo "$mo"; }
 mk "permission_mode: auto" "$(rule deny "$guard")"; w9
-TEAM_STATE_DIR=$T/wn2/state $S -c $T/v.yaml check 2>&1 | grep -qF "warning: " && bad "team-wide merge deny: unexpected warning" || ok "a team-wide deny on the merge patterns: no merge warning"
+# check's host block warns on Linux when the locale's character set is not UTF-8 (lib/host.sh): a warning
+# about the host, not the team file, which a Linux run with no locale or LC_ALL=C prints (#611). It is left
+# out here, and only it, so the case gives the same result under any locale.
+wn2=$(TEAM_STATE_DIR=$T/wn2/state $S -c $T/v.yaml check 2>&1 | grep -F "warning: " | grep -vF "warning: the locale's character set is ")
+[ -z "$wn2" ] && ok "a team-wide deny on the merge patterns: no merge warning" || { bad "team-wide merge deny: unexpected warning"; echo "$wn2"; }
 mk "permission_mode: auto" "" ", permissions: { ask: [$guard] }"; w9
 mw=$($S -c $T/v.yaml check 2>&1)
 echo "$mw" | grep -qF "warning: w9 could merge a PR without being asked: no deny or ask rule matches $all." && ! echo "$mw" | grep -q "warning: em could merge" && ok "a role added without a merge deny or ask is named, with every missing pattern" || { bad "merge warning for w9"; echo "$mw" | grep warning; }

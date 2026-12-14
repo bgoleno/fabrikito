@@ -75,28 +75,31 @@ sudo mount -t tmpfs -o "size=2g,exec,mode=0755,uid=$(id -u),gid=$(id -g)" fab-e2
 env -u TMUX TEST_VOLUME=/mnt/fab-e2e test/e2e.sh
 ```
 
-Two more things the run needs, which a CI runner has and a minimal container may not
-([#487](../../../issues/487)):
+The end-to-end test needs no locale of its own. On macOS ([#366](../../../issues/366)) and on Linux
+([#611](../../../issues/611)) it gives the same result with no locale, with `LC_ALL=C` and under a UTF-8
+locale: its own checks read as UTF-8 whatever the locale. Without a UTF-8 locale on Linux, `check` prints
+a warning about the locale in its host block, and the case that expects no warning at all leaves that one
+out. `up` itself does need a UTF-8 locale on Linux ([Linux](commands.md#linux)).
 
-- **A UTF-8 locale,** such as `LANG=C.UTF-8`. `up` needs one ([Linux](commands.md#linux)). On macOS the
-  end-to-end test gives the same result with no locale, with `LC_ALL=C` and under a UTF-8 locale
-  ([#366](../../../issues/366)): its own checks read as UTF-8 whatever the locale. A Linux run without a
-  UTF-8 locale has not been tried, so set one there.
-- **A home folder apart from the run's folders.** Some settings cases name the home folder, and the
-  folder that holds it, and expect the refusal that names the home folder. If that holding folder also
-  holds `TMPDIR` (where the run keeps its state folder) or the test volume, an earlier refusal answers
-  first (`... is this team's own state folder, holds it or sits inside it`) and the case fails. The
-  same goes for a `TMPDIR` inside the home folder. So keep `TMPDIR` and the test volume out of `HOME`
-  and out of the folder that holds `HOME`. A `HOME` of `/tmp/home`, with the test volume or `TMPDIR` at
-  `/tmp`, fails.
+One more thing the run needs, which a CI runner has and a minimal container may not
+([#487](../../../issues/487)): **a home folder apart from the run's folders.** Some settings cases name
+the home folder, and the folder that holds it, and expect the refusal that names the home folder. If that
+holding folder also holds `TMPDIR` (where the run keeps its state folder) or the test volume, an earlier
+refusal answers first (`... is this team's own state folder, holds it or sits inside it`) and the case
+fails. The same goes for a `TMPDIR` inside the home folder. So keep `TMPDIR` and the test volume out of
+`HOME` and out of the folder that holds `HOME`. A `HOME` of `/tmp/home`, with the test volume or `TMPDIR`
+at `/tmp`, fails.
 
-A run in a container, with the tmpfs above, that meets both:
+A run in a container, with the tmpfs above, that meets it:
 
 ```
-export LANG=C.UTF-8 HOME=/tmp/h/home TMPDIR=/tmp/fab-e2e-tmp
+export HOME=/tmp/h/home TMPDIR=/tmp/fab-e2e-tmp
 mkdir -p "$HOME" "$TMPDIR"
 env -u TMUX TEST_VOLUME=/mnt/fab-e2e test/e2e.sh
 ```
+
+In a container with about 8 GB of memory, one case, `limits: the defaults in check`, fails whatever the
+locale ([#490](../../../issues/490)).
 
 The run takes the host's run lock as it does on macOS ([One heavy run at a time](gate.md#one-heavy-run-at-a-time)).
 
