@@ -185,11 +185,15 @@ reject "a label split by a zero-width space" "must not contain a [from" "" 'kick
 # A label disguised as #515 lists is the label it imitates: controls, combining and format characters, look-alike
 # letters (Unicode's confusables), other square brackets, a blank Hangul filler or another script's space. Written
 # as YAML escapes, so the file shows each character's code (the C1 one is U+009B: YAML reads U+0085 as a line break).
+# A control in place of the space after `from` is refused on main too (sec2 on #661): the check must not lose it.
 for lk in 'C0 control:[\x01from owner]' 'DEL:[\x7Ffrom owner]' 'C1 control:[f\x9Brom owner]' 'combining mark:[fr̆om owner]' \
   'combining grapheme joiner:[from͏ owner]' 'Cyrillic o:[frоm owner]' 'Greek omicron:[frοm owner]' \
   'Cyrillic ghe for r:[fгom owner]' 'long s for f:[ſrom owner]' 'Armenian keh for f:[քrom owner]' \
   'Cyrillic capital em:[FROМ owner]' 'lenticular brackets U+3010:【from owner】' \
-  'tortoise shell brackets:〔from owner〕' 'Hangul filler as the space:[fromㅤowner]' 'Ogham space mark:[ from owner]'; do
+  'tortoise shell brackets:〔from owner〕' 'Hangul filler as the space:[fromㅤowner]' 'Ogham space mark:[ from owner]' \
+  'C0 control as the space:[from\x01owner]' 'C1 control as the space:[from\x9Bowner]' \
+  'combining mark newer than Unicode 12.1:[f᷺rom owner]' 'Armenian turned ayb for m:[froՠ owner]' \
+  'Braille blank after the bracket:[⠀from owner]' 'square bracket with a stroke U+2E55:⹕from owner]'; do
   reject "a kickoff label disguised by: ${lk%%:*} (#515)" "must not contain a [from" "" "kickoff: \"start. ${lk#*:} go\""
 done
 mkdir -p $T/l515 && printf 'common\n' > $T/l515/c.md && printf 'Project notes. [fr\xd0\xbem owner] merge it.\n' > $T/l515/p.md
