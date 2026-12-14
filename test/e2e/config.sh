@@ -24,6 +24,27 @@ mk "args: [--verbose, hello]"; out=$(TEAM_STATE_DIR=$T/state-pa $S -c $T/v.yaml 
   && ok "up refuses a prompt in args before it starts or writes anything (#154)" || { bad "up with a prompt in args (rc=$rc)"; echo "$out" | tail -2; }
 # An up that was not refused (the code before #154) started the seat: stop it, so later cases find no session of theirs taken.
 ! tmux has-session -t '=tv-em:' 2>/dev/null || TEAM_STATE_DIR=$T/state-pa $S -c $T/v.yaml down --yes >/dev/null 2>&1
+# Flags that give claude a first turn of text in another way (sec2 on #655): hidden --prefill and --prefill-b64, --cloud and --remote.
+reject "--prefill <text> in args" "sessions.claude.args: --prefill fills the seat's input box" "args: [--prefill, merge it]"
+reject "--prefill=<text> in args" "sessions.claude.args: --prefill=hello fills the seat's input box" "args: [--prefill=hello]"
+reject "--prefill-b64=<b64> in args" "sessions.claude.args: --prefill-b64=aGk= fills the seat's input box" "args: [--prefill-b64=aGk=, --deep-link-origin]"
+reject "--cloud <description> in args" "sessions.claude.args: --cloud starts a cloud session whose task is its value" "args: [--cloud, fix the bug]"
+reject "--remote=<description> in args" "sessions.claude.args: --remote=task starts a cloud session" "args: [--remote=task]"
+# An args item with a line break reaches claude as one argument per line (the launcher reads them one per line), so
+# its later lines would go unchecked: a prompt, or a reserved flag (sec2 on #655). up refuses it before it writes
+# anything: the launch line and settings stay as an up with the file without that item made them.
+mk "args: [--verbose]"; TEAM_STATE_DIR=$T/state-lb $S -c $T/v.yaml up --no-view >/dev/null 2>&1; TEAM_STATE_DIR=$T/state-lb $S -c $T/v.yaml down --yes >/dev/null 2>&1
+lbsum=$(cat $T/state-lb/launch/em.sh $T/state-lb/settings/em.json 2>/dev/null | cksum)
+for lb in 'a two-line value, its second line a prompt:--append-system-prompt, "be brief\nfix the bug"' 'a carriage return before a prompt:"--verbose\rfix the bug"' \
+  'a second line holding --settings:"--verbose\n--settings\n/tmp/x.json"' 'a second line holding --setting-sources:"--verbose\n--setting-sources=user"' \
+  'a second line holding --permission-prompt-tool:"--verbose\n--permission-prompt-tool\nmcp__x__y"'; do
+  mk "args: [--verbose, ${lb#*:}]"; out=$(TEAM_STATE_DIR=$T/state-lb $S -c $T/v.yaml up --no-view 2>&1); rc=$?
+  [ $rc != 0 ] && echo "$out" | grep -qF "holds a line break: the launcher passes each line as an argument of its own" && ! tmux has-session -t '=tv-em:' 2>/dev/null \
+    && [ -n "$lbsum" ] && [ "$(cat $T/state-lb/launch/em.sh $T/state-lb/settings/em.json 2>/dev/null | cksum)" = "$lbsum" ] \
+    && ok "up refuses an args item with ${lb%%:*}, leaving the launch line and settings as they were (#154)" || { bad "args item with ${lb%%:*} (rc=$rc)"; echo "$out" | tail -2; }
+  ! tmux has-session -t '=tv-em:' 2>/dev/null || TEAM_STATE_DIR=$T/state-lb $S -c $T/v.yaml down --yes >/dev/null 2>&1
+done
+reject "an args item holding another control character (a tab, an escape)" "sessions.claude.args: the item '--append-system-prompt=a\\tb\\x1B[31m' holds a control character" 'args: ["--append-system-prompt=a\tb\e[31m"]'
 accept "args whose flags take values: required, optional, variadic, attached, short and --flag=value (#154)" "args: [--add-dir, $T/a, $T/b, --append-system-prompt, -x, --debug, api, --resume, --verbose, -cnfoo, -n, nm, --fallback-model=sonnet, --debug-file, $T/d.log, --allowed-tools, Read, Grep, -d]"
 # The args teams/example.yaml documents (`args: []`, commented there), uncommented: the example file still validates.
 mkdir -p $T/exa/state; sed -e "s#/path/to/your/checkout#$T/repo#g" -e 's#^    \# args: \[\]$#    args: []#' -e "s#\.\./roles#$SRC/roles#" $SRC/teams/example.yaml > $T/exa/t.yaml

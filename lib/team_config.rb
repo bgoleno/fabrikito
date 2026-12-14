@@ -245,6 +245,16 @@ ARG_VALUES = {
   variadic: %w[--add-dir --allowedTools --allowed-tools --betas --disallowedTools --disallowed-tools --file
                --mcp-config --tools]
 }.flat_map { |kind, flags| flags.map { |f| [f, kind] } }.to_h.freeze
+# Long flags that give claude a first turn of text, refused in every spelling (#154): --print prints the answer
+# to a prompt; the hidden --prefill and --prefill-b64 of 2.1.316 fill the input box, sent at the next Enter;
+# --cloud and its hidden alias --remote make their value the task of a cloud session (sec2 on #655).
+ARG_PROMPT_FLAGS = {
+  '--print' => 'runs claude in print mode with a prompt',
+  '--prefill' => "fills the seat's input box with text, sent at its next Enter",
+  '--prefill-b64' => "fills the seat's input box with text, sent at its next Enter",
+  '--cloud' => 'starts a cloud session whose task is its value',
+  '--remote' => 'starts a cloud session whose task is its value'
+}.freeze
 # The long flags the same --help lists with no value: a bare word after one of these is no value of it,
 # so the refusal names no --flag=value spelling for it.
 ARG_NO_VALUE = %w[--allow-dangerously-skip-permissions --ax-screen-reader --bg --background --bare --brief --chrome
@@ -923,10 +933,25 @@ class TeamConfig
   # A prompt in args would reach every seat as its first turn, with no label, as if the owner had typed it;
   # a seat's first turn is its kickoff (#154). The launcher puts these args before fabrikito's own flags and
   # the kickoff, so a bare word anywhere here, not as a flag's value (ARG_VALUES), is a prompt for claude.
-  # Refused: -p and --print (alone, as --print=..., or among short flags such as -cp), a bare word, and
+  # Refused: -p, and the flags of ARG_PROMPT_FLAGS (--print, --prefill, --cloud and others, alone or as
+  # --flag=...; -p also among short flags such as -cp), a bare word, and
   # anything after `--`. A flag not in ARG_VALUES takes no value, so a bare word after one is refused too,
   # with the --flag=value spelling named. A flag that needs a value and is last would take fabrikito's next
   # flag as its value, so it is refused as well.
+  # The launcher reads the args one per line (cmd_up, `cfg claude_args`), so an item holding a line break
+  # would reach claude as several arguments, each unchecked: a two-line value's later line a prompt, or a
+  # reserved flag past RESERVED_FLAGS (sec2 on #655). Refused before both checks, and so is every other control
+  # character (C0, DEL, C1: a carriage return, a tab, an escape), which no flag or value needs (sec on #655).
+  def validate_args_lines
+    bad = args.find { |a| a =~ /\p{Cc}/ } or return
+
+    if bad =~ /[\n\r]/
+      die "sessions.claude.args: the item '#{log_field(bad)}' holds a line break: the launcher passes each line as an argument " \
+          'of its own, so its later lines would reach claude unchecked (a prompt, or a reserved flag). Write it on one line.'
+    end
+    die "sessions.claude.args: the item '#{log_field(bad)}' holds a control character (shown escaped): no flag or value needs one. Remove it."
+  end
+
   def validate_args_prompt
     a = args
     i = 0
@@ -947,7 +972,7 @@ class TeamConfig
       end
       if arg.start_with?('--')
         flag = arg.split('=', 2).first
-        die "sessions.claude.args: #{log_field(arg)} runs claude in print mode with a prompt: #{why}" if flag == '--print'
+        die "sessions.claude.args: #{log_field(arg)} #{ARG_PROMPT_FLAGS[flag]}: #{why}" if ARG_PROMPT_FLAGS.key?(flag)
         next if arg.include?('=')
 
         i = take_value(a, i, flag)
@@ -2865,6 +2890,7 @@ class TeamConfig
     prompts_project
     roles.each_key { |id| render(id) } # unknown @@placeholders and a project label fail here, not at launch
     any_mode = claude.key?('permission_mode') || roles.values.any? { |r| r.key?('permission_mode') }
+    validate_args_lines
     args.each do |a|
       flag = a.split('=', 2).first
       when_reserved, why = RESERVED_FLAGS[flag]
