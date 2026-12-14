@@ -189,9 +189,14 @@ sleep 30 & wwsl=$!
 ruby "$WR" start $T/wwf/w $T/wwf/nosock "$wwsl" own $T/wwf/t.yaml; sleep 1.5
 [ ! -s $T/wwf/target ] && ww_gone $T/wwf/w && ok "a link at the watcher's lock is not written through, and no watcher runs on it" || bad "the lock through a link: target '$(head -c 80 $T/wwf/target | tr "\n" " ")', watcher $(ww_running $T/wwf/w)"
 rm -f "$T/wwf/w/watcher.lock"; mkfifo $T/wwf/w/watcher.lock; mv $T/wwf/w/server $T/wwf/server.real 2>/dev/null; mkfifo $T/wwf/w/server
-( ruby "$WR" running $T/wwf/w; ruby "$WR" notice $T/wwf/w stopped ) >/dev/null 2>&1 & wwq=$!
-i=0; while kill -0 $wwq 2>/dev/null && [ $i -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
-if kill -0 $wwq 2>/dev/null; then kill $wwq; bad "running or notice hung on a FIFO in the watcher's folder"; else ok "running and notice do not hang on a FIFO at the lock or the server file"; fi
+# Each probe is a process of its own, so one that hangs is stopped by its own pid and outlives no run.
+ruby "$WR" running $T/wwf/w >/dev/null 2>&1 & wwq1=$!
+ruby "$WR" notice $T/wwf/w stopped >/dev/null 2>&1 & wwq2=$!
+i=0; while { kill -0 $wwq1 || kill -0 $wwq2; } 2>/dev/null && [ $i -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
+if { kill -0 $wwq1 || kill -0 $wwq2; } 2>/dev/null; then
+  kill $wwq1 $wwq2 2>/dev/null; bad "running or notice hung on a FIFO in the watcher's folder"
+else ok "running and notice do not hang on a FIFO at the lock or the server file"; fi
+wait $wwq1 $wwq2 2>/dev/null
 kill $wwsl 2>/dev/null; wait $wwsl 2>/dev/null
 
 # No watcher of this area is left running (test/e2e.sh's cleanup checks the whole run).
