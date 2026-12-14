@@ -82,7 +82,10 @@ session names, unknown placeholders and invalid UTF-8 stop the command before an
    - **Starts a tmux session** named for the seat, in the seat's folder, with `TEAM_ROLE`,
      `TEAM_CONFIG` and `TEAM_SCRIPT` set, and with the two values that say whose session it is
      (`TEAM_STATE_REAL` and `TEAM_GITHUB`: see `sessions` in [the team file](team-file.md)), gives
-     it its title, and starts the launch script in it. The script's path goes in the session's
+     it its title, and starts the launch script in it. The state folder and the team file are stored
+     a second time as hex digits (`TEAM_STATE_HEX`, `TEAM_CONFIG_HEX`), and that copy is the one
+     compared when a session has it: tmux 3.0 to 3.4 print a `$` in a value with a backslash before
+     it, and hex digits as they are ([#505](../../../issues/505)). The script's path goes in the session's
      environment (`TEAM_LAUNCH`), and the line typed into the shell is a constant that holds none of
      it, so a space, a quote, a `$` or a `;` in the state folder's path is never split, expanded or
      run ([#562](../../../issues/562)).

@@ -172,6 +172,82 @@ echo "$e9o" | grep -E '^x ' | grep -qF "/bin/claude-" && ! echo "$e9o" | grep -E
 e9k=$(grep -F 'send-keys -t =tc-x: ' "$T/k562/keys.log" 2>/dev/null)
 [ "$(printf '%s\n' "$e9k" | grep -c .)" = 1 ] && ! printf '%s' "$e9k" | grep -qF -e st562 -e /launch/ -e "$T" \
   && ok "up types one constant line into the seat's pane, with no byte of the launch path" || { bad "up types one constant line into the seat's pane, with no byte of the launch path"; printf '%s\n' "$e9k" | LC_ALL=C cat -v | head -3; }
+# tmux 3.0 to 3.4 print a command's output with a backslash before a $ that a letter, _ or { follows; 3.5 and later
+# do not. show-environment then gave this state folder's path back changed, and every command took the team's own
+# seat for another team's: down left it up, and say and a second up were refused (a run on tmux 3.4 showed it). up
+# now stores the path a second time as hex digits, which every tmux prints as they are, and that copy is the one
+# compared. A stand-in before the guard prints show-environment's output as those versions do, so these cases
+# run the same on any tmux. They are the team's own say, up and down, another team's say, up and down (still
+# refused, with the seat, its pane and the first team's state as they were), a seat the team file no longer names,
+# and a session that has no hex copy (started before it was stored), which the handover gives the team.
+mkdir -p "$T/k562b"
+sed "s|@TMUX@|$(command -v tmux)|g" > "$T/k562b/tmux" <<'E9_TMUX'
+#!/bin/sh
+# stand-in: show-environment's output as tmux 3.0 to 3.4 print it, a backslash before a $ that a letter, _ or { follows
+for a in "$@"; do
+  if [ "$a" = show-environment ]; then
+    o=$(@TMUX@ "$@"); rc=$?
+    [ -z "$o" ] || printf '%s\n' "$o" | sed 's/\$\([A-Za-z_{]\)/\\$\1/g'
+    exit $rc
+  fi
+done
+exec @TMUX@ "$@"
+E9_TMUX
+chmod +x "$T/k562b/tmux"
+e9t() { PATH=$T/k562b:$PATH e9s "$@"; }
+e9w() { e9o=; for e9i in $(seq 1 50); do e9o=$(e9s status 2>&1); echo "$e9o" | grep -E '^x ' | grep -qE "/bin/claude-|REPLACED" && break; sleep 0.2; done; }
+e9p() { tmux display-message -p -t '=tc-x:' '#{pane_pid}' 2>/dev/null; }
+e9h() { printf '%s' "$1" | od -An -tx1 | tr -d ' \n'; }
+# What another team's command must leave as it was: the first team's state folder, file by file, and the
+# session's environment, pane text and pane process.
+e9z() { (cd "$e9" && find . -type f | LC_ALL=C sort | while IFS= read -r p; do printf '%s %s\n' "$p" "$(cksum < "$p")"; done); tmux show-environment -t '=tc-x:' 2>&1; tmux capture-pane -p -t '=tc-x:' 2>&1; e9p; }
+e9r=$(cd "$e9" && pwd -P)
+"$T/k562b/tmux" show-environment -t '=tc-x:' TEAM_STATE_REAL 2>&1 | grep -qF '\$HOME' \
+  && ok "the stand-in tmux prints the seat's state folder with a backslash before \$HOME, as tmux 3.0 to 3.4 do" || { bad "the stand-in tmux prints the seat's state folder with a backslash before \$HOME, as tmux 3.0 to 3.4 do"; "$T/k562b/tmux" show-environment -t '=tc-x:' TEAM_STATE_REAL 2>&1 | LC_ALL=C cat -v | head -2; }
+for e9i in $(seq 1 50); do tmux capture-pane -p -t '=tc-x:' 2>/dev/null | grep -q '❯' && break; sleep 0.2; done
+e9d=$(PATH=$T/k562b:$PATH TEAM_ROLE=live-test TEAM_STATE_DIR="$e9" $S -c $T/t562.yaml say x "K562-OWN-SAY" 2>&1); rc=$?; sleep 1
+[ $rc = 0 ] && keytext $T/keys-x.log | grep -q "K562-OWN-SAY" \
+  && ok "say reaches the team's own seat when tmux prints its state folder's \$HOME with a backslash" || { bad "say reaches the team's own seat when tmux prints its state folder's \$HOME with a backslash (rc=$rc)"; echo "$e9d" | tail -2 | cut -c1-500 | LC_ALL=C cat -v; }
+e9i=$(e9p); e9d=$(e9t up --no-view 2>&1); rc=$?
+[ $rc = 0 ] && [ -n "$e9i" ] && [ "$(e9p)" = "$e9i" ] && ! echo "$e9d" | grep -qF "another team's" && ! e9t status 2>&1 | grep -q '^NOTICE' \
+  && ok "a second up takes that seat for the team's own and leaves it running, and status has no notice for it" || { bad "a second up takes that seat for the team's own and leaves it running, and status has no notice for it (rc=$rc)"; echo "$e9d" | tail -2 | cut -c1-500 | LC_ALL=C cat -v; e9t status 2>&1 | grep '^NOTICE' | cut -c1-300 | LC_ALL=C cat -v; }
+# Another team: the same team file with another state folder, whose path holds $HOME too.
+e9x=$T/s562c/'o562 c$HOME'; mkdir -p "$e9x"
+e9v() { PATH=$T/k562b:$PATH TEAM_ROLE=live-test TEAM_STATE_DIR="$e9x" TEAM_VIEW=0 $S -c $T/t562.yaml "$@"; }
+e9z > $T/k562b/before
+e9d=$(e9v say x "K562-OTHER-SAY" 2>&1); rc1=$?; e9u=$(e9v up --no-view 2>&1); rc2=$?; e9k=$(e9v down --yes 2>&1); rc3=$?; sleep 1
+e9z > $T/k562b/after
+[ $rc1 != 0 ] && [ $rc2 != 0 ] && [ $rc3 != 0 ] && echo "$e9d" | grep -qF "session tc-x is another team's" && echo "$e9u" | grep -qF "session tc-x is another team's" && echo "$e9k" | grep -qF "session tc-x is another team's" \
+  && ! keytext $T/keys-x.log | grep -q "K562-OTHER-SAY" && [ -s $T/k562b/before ] && cmp -s $T/k562b/before $T/k562b/after \
+  && ok "another team's say, up and down are still refused there, and leave the seat, its pane and the first team's state as they were" || { bad "another team's say, up and down are still refused there, and leave the seat, its pane and the first team's state as they were (rc=$rc1 $rc2 $rc3)"; printf '%s\n' "$e9d" "$e9u" "$e9k" | cut -c1-200 | LC_ALL=C cat -v | head -6; diff $T/k562b/before $T/k562b/after | LC_ALL=C cat -v | head -6; }
+e9d=$(e9t down --yes 2>&1); rc=$?
+[ $rc = 0 ] && ! tmux has-session -t '=tc-x' 2>/dev/null \
+  && ok "down stops the team's own seat when tmux prints its state folder's \$HOME with a backslash" || { bad "down stops the team's own seat when tmux prints its state folder's \$HOME with a backslash (rc=$rc)"; echo "$e9d" | tail -2 | cut -c1-500 | LC_ALL=C cat -v; }
+e9s down --yes >/dev/null 2>&1
+# A seat the team file no longer names (#412) is known by the same stored path: down --yes stops it.
+e9t up --no-view >/dev/null 2>&1; e9w
+cp $T/t562.yaml $T/k562b/t562.keep
+sed 's/^  x: { title: X/  y: { title: Y/' $T/k562b/t562.keep > $T/t562.yaml
+e9d=$(e9t down --yes 2>&1); rc=$?
+[ $rc = 0 ] && grep -q '^  y: ' $T/t562.yaml && echo "$e9d" | grep -qxF "killed tc-x (role x, a seat this team file no longer names)" && ! tmux has-session -t '=tc-x' 2>/dev/null \
+  && ok "down --yes stops a seat the team file no longer names when tmux prints its state folder's \$HOME with a backslash" || { bad "down --yes stops a seat the team file no longer names when tmux prints its state folder's \$HOME with a backslash (rc=$rc)"; echo "$e9d" | tail -2 | cut -c1-500 | LC_ALL=C cat -v; }
+cp $T/k562b/t562.keep $T/t562.yaml
+e9s down --yes >/dev/null 2>&1
+# The hex copy decides when a session has one: a copy that is no hex digits is not this team's folder, on any tmux.
+e9t up --no-view >/dev/null 2>&1; e9w
+tmux set-environment -t '=tc-x:' TEAM_STATE_HEX zz 2>/dev/null
+e9d=$(e9s down --yes 2>&1); rc=$?
+[ $rc != 0 ] && tmux has-session -t '=tc-x' 2>/dev/null && echo "$e9d" | grep -qF "session tc-x is another team's" && echo "$e9d" | grep -qF "TEAM_STATE_HEX is not hex digits" \
+  && ok "a session whose stored hex copy of the state folder is no hex digits is refused as another team's" || { bad "a session whose stored hex copy of the state folder is no hex digits is refused as another team's (rc=$rc)"; echo "$e9d" | tail -2 | cut -c1-500 | LC_ALL=C cat -v; }
+# A session with no hex copy, as one started before it was stored: where tmux prints the path changed it is
+# refused, as it was, and the refusal's command, which sets the hex copy too, hands it to the team. It is run
+# only when it is exactly the expected command, as printed, from a shell that would reach another server.
+tmux set-environment -u -t '=tc-x:' TEAM_STATE_HEX 2>/dev/null; tmux set-environment -u -t '=tc-x:' TEAM_CONFIG_HEX 2>/dev/null
+e9k="tmux -S $(cd $T/tmux/tmux-$(id -u) && pwd -P)/default set-environment -t '=tc-x'"
+e9d=$(e9t down --yes 2>&1); rc=$?; e9u=${e9d##*hand it over: }; e9u=${e9u%%$'\n'*}
+[ $rc != 0 ] && tmux has-session -t '=tc-x' 2>/dev/null && [ "$e9u" = "$e9k TEAM_STATE_REAL $(printf '%q' "$e9r"); $e9k TEAM_STATE_HEX $(e9h "$e9r")" ] \
+  && env -u TMUX -u TMUX_TMPDIR bash -c "$e9u" && e9d=$(e9t down --yes 2>&1) && ! tmux has-session -t '=tc-x' 2>/dev/null \
+  && ok "a session with no hex copy is refused where tmux prints its path changed, and the refusal's command, run as printed, gives the team the seat" || { bad "a session with no hex copy is refused where tmux prints its path changed, and the refusal's command, run as printed, gives the team the seat (rc=$rc)"; echo "$e9d" | tail -2 | cut -c1-900 | LC_ALL=C cat -v; printf '%s\n' "$e9k TEAM_STATE_REAL $(printf '%q' "$e9r"); $e9k TEAM_STATE_HEX $(e9h "$e9r")" | LC_ALL=C cat -v; }
 e9s down --yes >/dev/null 2>&1
 # The apostrophe above leaves an untouched shell waiting at an open quote, so nothing after the ; would run even
 # without the fix. A state folder with only a space and a ; shows the ; is not run: without the fix, the pane runs
@@ -179,7 +255,7 @@ e9s down --yes >/dev/null 2>&1
 e9=$T/s562b/"st562b x;touch ran562b;y"; mkdir -p "$e9"; e9r=$(cd "$e9" && pwd -P)
 e9s up --no-view >/dev/null 2>&1
 e9o=; for e9i in $(seq 1 50); do e9o=$(e9s status 2>&1); echo "$e9o" | grep -E '^x ' | grep -qE "/bin/claude-|REPLACED" && break; sleep 0.2; done
-echo "$e9o" | grep -E '^x ' | grep -qF "/bin/claude-" && [ ! -e "$T/w562/ran562b" ] && [ ! -e "$HOME/ran562b" ] \
+echo "$e9o" | grep -E '^x ' | grep -qF "$e9r/bin/claude-" && [ ! -e "$T/w562/ran562b" ] && [ ! -e "$HOME/ran562b" ] \
   && ok "up starts a seat whose state folder holds a space and a ;, and runs nothing after the ;" || { bad "up starts a seat whose state folder holds a space and a ;, and runs nothing after the ;"; echo "$e9o" | LC_ALL=C cat -v | tail -3; ls -l "$T/w562/ran562b" "$HOME/ran562b" 2>&1 | head -2; }
 # The seat's claude is the team's copy, under the state folder. On macOS ps names a process by its executable's
 # whole path, and seat_exe took the second field of that line, which a space in the path cut short: status
@@ -192,6 +268,12 @@ mkdir -p $T/cc && cc -o $T/cc/claude $T/c.c && mv $T/cc/claude "$e9c"
 e9o=$(e9s status 2>&1); e9u=$(e9s up --no-view 2>&1)
 echo "$e9o" | grep -E '^x ' | grep -q REPLACED && echo "$e9u" | grep -q "ATTENTION x .*replaced" \
   && ok "status shows REPLACED and up asks for a restart when that seat's claude copy is replaced" || { bad "status shows REPLACED and up asks for a restart when that seat's claude copy is replaced"; echo "$e9o" | LC_ALL=C cat -v | tail -1; echo "$e9u" | LC_ALL=C cat -v | tail -3; }
+# No damage to a session with no hex copy whose path tmux prints as it is (no $ in it): it is compared by the
+# path, as before, and is still the team's own, under the stand-in too.
+tmux set-environment -u -t '=tc-x:' TEAM_STATE_HEX 2>/dev/null; tmux set-environment -u -t '=tc-x:' TEAM_CONFIG_HEX 2>/dev/null
+e9d=$(e9t down --yes 2>&1); rc=$?
+[ $rc = 0 ] && ! tmux has-session -t '=tc-x' 2>/dev/null && ! echo "$e9d" | grep -qF "another team's" \
+  && ok "a session with no hex copy, whose state folder path tmux prints as it is, is still the team's own: down stops it" || { bad "a session with no hex copy, whose state folder path tmux prints as it is, is still the team's own: down stops it (rc=$rc)"; echo "$e9d" | tail -2 | cut -c1-500 | LC_ALL=C cat -v; }
 e9s down --yes >/dev/null 2>&1
-rm -rf "$T/s562" "$T/s562b" "$T/w562" "$T/k562"
+rm -rf "$T/s562" "$T/s562b" "$T/s562c" "$T/w562" "$T/k562" "$T/k562b"
 e2e_end=claude-copy # the last line: test/e2e.sh checks that the file ran to here
