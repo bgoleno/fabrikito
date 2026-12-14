@@ -766,11 +766,14 @@ echo "--- the memory deny through a linked folder (#498)"
 # further along (projects/, or the memory folder itself) is a link, Claude Code before 2.1.268 compared the
 # rule with the folder's real location only, so the deny also names that location, as protected paths do with
 # the deepest folder that exists. Without a link the rules are the same as before. A config folder of the run's
-# own (CLAUDE_CONFIG_DIR), so nothing under the user's ~/.claude is read or made. m498 <file>: the sorted memory
-# denies under that folder, both spellings ($C and its real path $RC).
+# own (CLAUDE_CONFIG_DIR), so nothing under the user's ~/.claude is read or made. m498 <file>: the sorted Edit
+# denies under this case's folder, both spellings ($C and its real path $RC), but for the config folder's other
+# protected paths (its settings, .claude.json, plugins/ and the rest): so the memory denies, wherever a link
+# leads them, and any other rule that would appear there.
 C=$T/c498; mkdir -p $C/cfg; RC=$(cd $C && pwd -P)
 m498() { CLAUDE_CONFIG_DIR=$C/cfg TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb "$1" settings em \
-  | ruby -rjson -e 'puts JSON.parse(STDIN.read)["permissions"]["deny"].select { |r| r.end_with?("/memory/**)") && (r.include?(ARGV[0]) || r.include?(ARGV[1])) }.sort' "$C/" "$RC/"; }
+  | ruby -rjson -e 'puts JSON.parse(STDIN.read)["permissions"]["deny"].select { |r| p = r[%r{\AEdit\(/(.*)\)\z}, 1]
+      p && ARGV.any? { |x| p.start_with?(x) } && ARGV.none? { |x| p.start_with?("#{x}cfg/") && !p.start_with?("#{x}cfg/projects/") } }.sort' "$C/" "$RC/"; }
 mk; mplain=$(m498 $T/v.yaml)
 n498=$(printf '%s\n' "$mplain" | sed -n "s#^Edit(/$C/cfg/projects/\([^/]*\)/memory/\*\*)\$#\1#p" | sort -u)
 want=$(for n in $n498; do printf 'Edit(/%s/cfg/projects/%s/memory/**)\nEdit(/%s/cfg/projects/%s/memory/**)\n' "$C" "$n" "$RC" "$n"; done | sort -u)
