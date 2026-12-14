@@ -1919,17 +1919,19 @@ class TeamConfig
   def permissions_report
     added_by = ->(e) { e[2] == 'fabrikito' }
     out = []
-    # Other teams' state folders (#197): what was found and listed, and the links passed over.
+    # Other teams' state folders (#197): what was found and listed, and the links passed over. Each path is
+    # shown as log_field shows a field (#561): a folder found beside this team's state folder has whatever
+    # name it was given, and the reason for a skip can name the worktree folder.
     teams = other_teams.map do |t|
       obs = t['observers'].empty? ? '' : "; observers: #{t['observers'].join(', ')}"
-      "#{t['path']} (#{t['how']}#{obs})"
+      "#{log_field(t['path'])} (#{t['how']}#{obs})"
     end
     out << "other teams: #{teams.empty? ? 'none' : teams.join(', ')}"
-    other_teams_found[1].each { |p, why| out << "skipped   : #{p} (#{why})" }
+    other_teams_found[1].each { |p, why| out << "skipped   : #{log_field(p)} (#{log_field(why)})" }
     # Who holds the triage record folder (#343); each seat's added line below says what it may do there.
     held = triage_holders
     out << if held.empty? then 'triage    : no role holds the record folder (roles.<id>.triage), so none is made'
-           else "triage    : #{File.join(state_dir, TRIAGE_DIR)}/ held by #{held.join(', ')}#{roles.key?(LOG_READER) ? "; #{LOG_READER} may read it" : ''}"
+           else "triage    : #{log_field(File.join(state_dir, TRIAGE_DIR))}/ held by #{held.join(', ')}#{roles.key?(LOG_READER) ? "; #{LOG_READER} may read it" : ''}"
            end
     out << "permissions per seat (they add to the rules in ~/.claude/settings.json and the repo's .claude/ settings, which still apply):"
     roles.each_key do |id|
@@ -1969,7 +1971,7 @@ class TeamConfig
                elsif id == LOG_READER then ', Read allow and Edit deny on the triage record folder'
                else ', Edit and Read deny on the triage record folder'
                end
-      watched = other_teams.select { |t| t['observers'].include?(id) }.map { |t| t['path'] }
+      watched = other_teams.select { |t| t['observers'].include?(id) }.map { |t| log_field(t['path']) }
       teams = if other_teams.empty? then ''
               else
                 ", Read and Edit deny on #{other_teams.size} other teams' state folders" +
@@ -2374,7 +2376,7 @@ class TeamConfig
     out = []
     out << "limits    : RAM #{fmt_size(host_ram[0])} (#{host_ram[1]}), reserve #{fmt_pc(reserve_percent)} (#{fmt_size(reserve_bytes)}): " \
            "#{fmt_size(teams_free)} for the teams on this host"
-    others = other_teams.map { |t| "#{t['path']} (#{t['how']})" }
+    others = other_teams.map { |t| "#{log_field(t['path'])} (#{t['how']})" }
     out << "            teams added up: #{teams_counted}: #{['this one', *others].join(', ')}"
     tv = size_bytes(limit('team', 'memory'), 'limits.team.memory', auto: true)
     how = if tv == :auto
@@ -2408,7 +2410,7 @@ class TeamConfig
     share = auto_team_share
     sum = own + (share * other_teams.size)
     if sum > teams_free
-      parts = ["this team #{fmt_size(own)}"] + other_teams.map { |t| "#{t['path']} #{fmt_size(share)}" }
+      parts = ["this team #{fmt_size(own)}"] + other_teams.map { |t| "#{log_field(t['path'])} #{fmt_size(share)}" }
       note = other_teams.empty? ? '' : " (its auto share: check cannot read another team's file)"
       out << "warning: memory: the team limits of the #{teams_counted} team#{teams_counted == 1 ? '' : 's'} on this host add up to " \
              "#{fmt_size(sum)}, more than RAM minus the reserve (#{fmt_size(teams_free)}): #{parts.join(', ')}#{other_teams.size > 1 ? ' each' : ''}#{note}"

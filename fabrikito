@@ -134,6 +134,13 @@ die() {
   exit 1
 }
 
+# A value quoted for a command the reader is to paste (status's handover, the bootstrap to run by hand), where
+# log_field's text would not read back as the value. printf %q, in the C locale: there it writes every byte from
+# 0x80 up as an octal escape, so the text is ASCII only and reads back as the value in any locale. In a UTF-8
+# locale bash 3.2 leaves the bytes from 0xA0 up as they are, and U+FEFF (EF BB BF) came out whole (#561). The
+# subshell keeps the locale to this one printf: bash 3.2 does not apply a `LC_ALL=C printf` prefix to its builtin.
+shell_q() { (export LC_ALL=C; printf '%q' "$1"); }
+
 # up, down and migrate act on a whole team, so in a shell that carries a team's variables they take the
 # team file from -c and nowhere else. A seat's shell has its real team in TEAM_CONFIG, and a live test's
 # (test/live-env.sh run: TEAM_ROLE=live-test, TEAM_CONFIG dropped) falls back to teams/team.yaml, the real
@@ -281,9 +288,9 @@ foreign_session() {
   # the refusal may be read in one shell and its command typed in another (a refusal in a live test,
   # its command pasted into a plain terminal), where a bare `tmux set-environment` would relabel a
   # session of the same name on another server, which with a copied team file is the real team's seat.
-  t="tmux -S $(printf '%q' "$(tmux_socket)") set-environment -t '=$sess'"
-  [ -z "$mine" ] || fix="$t TEAM_STATE_REAL $(printf '%q' "$mine")"
-  [ -z "$gh" ] || fix="${fix:+$fix; }$t TEAM_GITHUB $(printf '%q' "$GITHUB")"
+  t="tmux -S $(shell_q "$(tmux_socket)") set-environment -t '=$sess'"
+  [ -z "$mine" ] || fix="$t TEAM_STATE_REAL $(shell_q "$mine")"
+  [ -z "$gh" ] || fix="${fix:+$fix; }$t TEAM_GITHUB $(shell_q "$GITHUB")"
   # The file that started the session is named when it is another one. With one team file and two
   # state folders it is this command's own, and the same path printed twice would say nothing.
   if [ -z "$file" ]; then from=""
@@ -714,13 +721,13 @@ ensure_worktree() {
           # Run as up runs it (bootstrap_worktree): without the messaging and tmux variables, which a seat's
           # shell that this is pasted into holds (its messaging token must not reach an install), and with
           # no terminal input. The names are listed when it runs, so one a later Claude Code adds is dropped too.
-          byhand="Once you have looked at the tree, run the bootstrap by hand: cd $(printf '%q' "$dir") && env \$(env | sed -n 's/^\\(CLAUDE_CODE_MESSAGING_[^=]*\\)=.*/-u \\1/p') -u CLAUDECODE -u TMUX -u TMUX_PANE TEAM_ROLE=$id TEAM_REPO=$(printf '%q' "$REPO")${t:+ TMPDIR=$(printf '%q' "$t")} bash -c $(printf '%q' "$BOOTSTRAP") </dev/null"
+          byhand="Once you have looked at the tree, run the bootstrap by hand: cd $(shell_q "$dir") && env \$(env | sed -n 's/^\\(CLAUDE_CODE_MESSAGING_[^=]*\\)=.*/-u \\1/p') -u CLAUDECODE -u TMUX -u TMUX_PANE TEAM_ROLE=$id TEAM_REPO=$(shell_q "$REPO")${t:+ TMPDIR=$(shell_q "$t")} bash -c $(shell_q "$BOOTSTRAP") </dev/null"
         fi
         copy=$(printf '%s' "$COPY_PATHS" | paste -sd ',' - | sed 's/,/, /g')
-        [ -z "$copy" ] || byhand="$byhand That leaves out repo.copy ($copy): copy those from $REPO yourself."
-        echo "  $id: $dir is not marked set up, and $why, so repo.copy and repo.bootstrap did not run there: they act on what the tree holds, and only a tree that is clean at a commit of $BASE is set up again. The seat starts in it as it is. $byhand"
+        [ -z "$copy" ] || byhand="$byhand That leaves out repo.copy ($copy): copy those from $(log_field "$REPO") yourself."
+        echo "  $id: $(log_field "$dir") is not marked set up, and $(log_field "$why"), so repo.copy and repo.bootstrap did not run there: they act on what the tree holds, and only a tree that is clean at a commit of $BASE is set up again. The seat starts in it as it is. $byhand"
       else
-        echo "  $id: $dir is not marked set up (a start was stopped, or repo.copy or repo.bootstrap came later); setting it up now"
+        echo "  $id: $(log_field "$dir") is not marked set up (a start was stopped, or repo.copy or repo.bootstrap came later); setting it up now"
         bootstrap_worktree "$id" "$dir" existing
       fi
     fi
@@ -746,7 +753,7 @@ ensure_worktree() {
   BOOT_DIR=$dir BOOT_NEW=new BOOT_ID=$id
   trap 'boot_interrupted' INT TERM HUP
   git -C "$REPO" worktree add --detach "$dir" "$(base_ref)" >/dev/null
-  echo "  created worktree $dir"
+  echo "  created worktree $(log_field "$dir")"
   if setup_wanted; then
     bootstrap_worktree "$id" "$dir" new
   else
@@ -839,7 +846,7 @@ bootstrap_worktree() {
     # and cp write through it. The target's deepest existing folder is checked before mkdir -p,
     # which itself writes through such a link.
     if [ ! -e "$REPO/$p" ] && [ ! -L "$REPO/$p" ]; then
-      echo "  warning: repo.copy: $REPO/$p does not exist; not copied" >&2
+      echo "  warning: repo.copy: $(log_field "$REPO/$p") does not exist; not copied" >&2
     elif ! inside "$(cd "$(dirname "$REPO/$p")" && pwd -P)" "$real_repo"; then
       setup_failed "repo.copy: $p is outside the main checkout (a symlinked folder leads out of it)"
     elif [ -n "$(find "$REPO/$p" -type l -print -quit 2>/dev/null)" ]; then
@@ -912,7 +919,7 @@ boot_interrupted() {
 setup_failed() {
   trap - INT TERM HUP
   if [ "$BOOT_NEW" = new ]; then
-    git -C "$REPO" worktree remove --force "$BOOT_DIR" >/dev/null 2>&1 || echo "  warning: could not remove $BOOT_DIR; remove it before the next up" >&2
+    git -C "$REPO" worktree remove --force "$BOOT_DIR" >/dev/null 2>&1 || echo "  warning: could not remove $(log_field "$BOOT_DIR"); remove it before the next up" >&2
     [ -z "$BOOT_ID" ] || rm -f "$(setup_pending "$BOOT_ID")"
     die "$1; the new worktree was removed, so the next up sets it up again"
   fi

@@ -62,7 +62,36 @@ printf '%s\n' "$e8o" | grep -E '^x ' | grep -qF "$T/wd561/$e8esc  $e8ur/bin/clau
 e8o=$(e8us up --no-view 2>&1)
 printf '%s\n' "$e8o" | grep -qF "skip   x:" && ! printf '%s\n' "$e8o" | grep -qF ATTENTION && ! e8raw "$e8o" \
   && ok "up: a second up skips that seat with no restart notice (the escaped copy path is not REPLACED)" || { bad "up: a second up skips that seat with no restart notice (the escaped copy path is not REPLACED)"; printf '%s\n' "$e8o" | LC_ALL=C cat -v | tail -3; }
+# status's NOTICE for another team's session ends with the handover, a command to paste, whose values come from
+# printf %q. In a UTF-8 locale bash 3.2's %q leaves bytes from 0xA0 up as they are, so U+FEFF (EF BB BF) came out
+# raw (sec on #634). The values are quoted in the C locale now: ASCII only, and they read back as the path.
+e8f=$T/sf561/$(printf 'sf\357\273\277y'); mkdir -p "$e8f"; e8fr=$(cd "$e8f" && pwd -P)
+e8o=$(TEAM_STATE_DIR="$e8f" TEAM_VIEW=0 $S -c $T/t561.yaml status 2>&1)
+e8h=$(printf '%s\n' "$e8o" | LC_ALL=C sed -n 's/^NOTICE x: .* TEAM_STATE_REAL //p'); e8v=; [ -z "$e8h" ] || eval "e8v=$e8h" 2>/dev/null
+[ -n "$e8h" ] && [ "$e8v" = "$e8fr" ] && ! printf '%s' "$e8o" | LC_ALL=C grep -qF "$(printf '\357\273\277')" && ! e8raw "$e8o" \
+  && ok "status: the NOTICE's handover for a state folder holding U+FEFF is ASCII only and reads back as the folder" || { bad "status: the NOTICE's handover for a state folder holding U+FEFF is ASCII only and reads back as the folder"; printf '%s\n' "$e8o" | LC_ALL=C grep -F NOTICE | LC_ALL=C cat -v | cut -c1-200; printf '%s\n' "$e8h" | LC_ALL=C cat -v; }
 e8us down --yes >/dev/null 2>&1
+# up's lines for a worktree seat name its folder too: storage.root holds the tab and U+202E, so the worktree's path
+# does. The line for a new worktree, the start line, and the two lines for a worktree that is not marked set up (a
+# clean one, set up again; one with a new file, left as it is, with the bootstrap to run by hand, whose folder is
+# quoted to paste: ASCII only, and it reads back as the folder).
+e8wt=$VOL/$ROOT/$e8n/team-w; e8wesc=$VOL/$ROOT/$e8esc/team-w; mkdir -p "$T/sw561/s"
+printf 'team: tc\nrepo: { path: %s/repo, github: local/origin.git, bootstrap: "true" }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: "%s" }\nsessions: { prefix: tc, claude: { wrapper: %s/bin/wrap } }\nroles:\n  w: { title: W, workdir: { type: worktree }, prompt_text: "w" }\n' $T $VOL "$ROOT/$e8n" $T > $T/t561w.yaml
+e8ws() { TEAM_STATE_DIR="$T/sw561/s" TEAM_VIEW=0 $S -c $T/t561w.yaml "$@"; }
+e8o=$(e8ws up --no-view 2>&1); e8rc=$?
+[ $e8rc = 0 ] && printf '%s\n' "$e8o" | grep -qF "  created worktree $e8wesc" && printf '%s\n' "$e8o" | grep -qF -e "-> tmux session tc-w ($e8wesc)" && ! e8raw "$e8o" \
+  && ok "up: the line for a new worktree and its seat's start line show a worktree folder holding a tab and U+202E escaped" || { bad "up: the line for a new worktree and its seat's start line show a worktree folder holding a tab and U+202E escaped (rc=$e8rc)"; printf '%s\n' "$e8o" | LC_ALL=C cat -v | tail -4; }
+e8ws down --yes >/dev/null 2>&1; rm -f "$T/sw561/s/setup/w"
+e8o=$(e8ws up --no-view 2>&1); e8rc=$?
+[ $e8rc = 0 ] && printf '%s\n' "$e8o" | grep -qF "  w: $e8wesc is not marked set up (a start was stopped" && ! e8raw "$e8o" \
+  && ok "up: the line for a clean worktree that is not marked set up shows its folder holding a tab and U+202E escaped" || { bad "up: the line for a clean worktree that is not marked set up shows its folder holding a tab and U+202E escaped (rc=$e8rc)"; printf '%s\n' "$e8o" | LC_ALL=C cat -v | tail -4; }
+e8ws down --yes >/dev/null 2>&1; rm -f "$T/sw561/s/setup/w"; : > "$e8wt/new561"
+e8o=$(e8ws up --no-view 2>&1); e8rc=$?
+e8h=$(printf '%s\n' "$e8o" | LC_ALL=C sed -n 's/.*run the bootstrap by hand: cd \(.*\) && env \$(env .*/\1/p'); e8v=; [ -z "$e8h" ] || eval "e8v=$e8h" 2>/dev/null
+[ $e8rc = 0 ] && printf '%s\n' "$e8o" | grep -qF "  w: $e8wesc is not marked set up, and it has changed or new files, so" && ! e8raw "$e8o" \
+  && [ -n "$e8h" ] && [ "$e8v" = "$e8wt" ] && ! printf '%s' "$e8h" | LC_ALL=C grep -q '[^ -~]' \
+  && ok "up: the line for a changed worktree that is not marked set up shows its folder escaped, and the folder in the bootstrap to run by hand is ASCII only and reads back" || { bad "up: the line for a changed worktree that is not marked set up shows its folder escaped, and the folder in the bootstrap to run by hand is ASCII only and reads back (rc=$e8rc)"; printf '%s\n' "$e8o" | LC_ALL=C grep -F "not marked set up" | LC_ALL=C cat -v | cut -c1-400; printf '%s\n' "$e8h" | LC_ALL=C cat -v; }
+e8ws down --yes >/dev/null 2>&1; git -C $T/repo worktree remove --force "$e8wt" 2>/dev/null; rmdir "$VOL/$ROOT/$e8n" 2>/dev/null
 # check's config errors print the team file's values escaped too (tl on #617): repo.path, a folder that is not there.
 printf 'team: tc\nrepo: { path: "%s/nope", github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { prefix: tc }\nroles:\n  x: { title: X, workdir: { type: project, path: %s/proj }, prompt_text: "x" }\n' "$e8w" $VOL $ROOT $T > $T/t561e.yaml
 e8o=$(TEAM_STATE_DIR="$e8" $S -c $T/t561e.yaml check 2>&1); e8rc=$?
@@ -88,7 +117,22 @@ e8o=$(TEAM_STATE_DIR="$e8" $S -c $T/t561s.yaml check 2>&1); e8rc=$?
 [ $e8rc = 0 ] && printf '%s\n' "$e8o" | grep -qF "warning: the state folder is $T/st561/$e8esc (from TEAM_STATE_DIR in the environment), but the team file's own state folder ($T/so561/$e8esc, from state: in the team file)" \
   && printf '%s\n' "$e8o" | grep -qF "($T/st561/$e8esc/triage/), so it may not write records there" && ! e8raw "$e8o" \
   && ok "check: the state and triage warnings show state folders holding a tab and U+202E escaped" || { bad "check: the state and triage warnings show state folders holding a tab and U+202E escaped (rc=$e8rc)"; printf '%s\n' "$e8o" | LC_ALL=C grep -F -e st561 -e so561 | LC_ALL=C cat -v | head -5; }
-rm -rf "$T/st561" "$T/su561" "$T/wd561" "$T/so561"
+# check's lines for the state folders beside this team's own (sec on #634): another team's folder found there, listed
+# with an observer, and a symlink check passes over, each with a name holding a tab and U+202E, as this team's own has.
+# The permissions report names them on its other teams, skipped and observer lines, and this team's own on its triage
+# line (the seat holds the record folder); the limits block names the other team's on its teams added up line and in
+# its warning (this team's 50% beside the other's auto share is more than RAM minus the reserve).
+e8p=$T/sp561; e8pn=$(printf 'ot\tx\342\200\256y'); e8pesc='ot\tx\xE2\x80\xAEy'; e8ln=$(printf 'ln\tx\342\200\256y'); e8lesc='ln\tx\xE2\x80\xAEy'
+mkdir -p "$e8p/$e8n" "$e8p/$e8pn/settings" "$e8p/$e8pn/launch" "$e8p/$e8pn/prompts" "$T/sq561/tz/settings" "$T/sq561/tz/launch" "$T/sq561/tz/prompts"
+ln -s "$T/sq561/tz" "$e8p/$e8ln"
+printf 'team: tc\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { prefix: tc }\nother_teams: [ { state: "%s", observers: [x] } ]\nlimits: { team: { memory: 50%% } }\nroles:\n  x: { title: X, workdir: { type: project, path: "%s" }, prompt_text: "x", triage: true }\n' $T $VOL $ROOT "$e8p/$e8pn" "$e8w" > $T/t561o.yaml
+e8o=$(TEAM_STATE_DIR="$e8p/$e8n" $S -c $T/t561o.yaml check 2>&1); e8rc=$?
+[ $e8rc = 0 ] && printf '%s\n' "$e8o" | grep -qF "other teams: $e8p/$e8pesc (" && printf '%s\n' "$e8o" | grep -qF "skipped   : $e8p/$e8lesc (a symlink" \
+  && printf '%s\n' "$e8o" | grep -qF "(observer of $e8p/$e8pesc: may read its log and notes)" && printf '%s\n' "$e8o" | grep -qF "triage    : $e8p/$e8esc/triage/ held by x" \
+  && ok "check: the other teams, skipped, observer and triage lines show a state folder holding a tab and U+202E escaped" || { bad "check: the other teams, skipped, observer and triage lines show a state folder holding a tab and U+202E escaped (rc=$e8rc)"; printf '%s\n' "$e8o" | LC_ALL=C grep -F -e sp561 | LC_ALL=C cat -v | cut -c1-300 | head -5; }
+[ $e8rc = 0 ] && printf '%s\n' "$e8o" | grep -qF "teams added up: 2: this one, $e8p/$e8pesc (" && printf '%s\n' "$e8o" | grep -F "warning: memory: " | grep -qF ", $e8p/$e8pesc " && ! e8raw "$e8o" \
+  && ok "check: the limits block and its warning show another team's state folder holding a tab and U+202E escaped, and no line shows it raw" || { bad "check: the limits block and its warning show another team's state folder holding a tab and U+202E escaped, and no line shows it raw (rc=$e8rc)"; printf '%s\n' "$e8o" | LC_ALL=C grep -F -e "teams added up" -e "warning: memory" | LC_ALL=C cat -v | cut -c1-400; }
+rm -rf "$T/st561" "$T/su561" "$T/wd561" "$T/so561" "$T/sf561" "$T/sp561" "$T/sq561" "$T/sw561"
 echo "--- up never writes or trusts a file of the state folder through a link (#194)"
 # #165 and #174 refuse a link at the state folders; these are the files in them. A link at a file
 # up writes (the prompt, the kickoff, the launch script) would have up write wherever it points; a
