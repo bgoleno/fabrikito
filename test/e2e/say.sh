@@ -39,6 +39,12 @@ logged w2 NOT-DELIVERED $'csi \xc2\x9b31m osc \xc2\x9d0;x\xc2\x9c rlo \xe2\x80\x
 # U+2028 and U+2029, the line and paragraph separators, are escaped the same way (#396): a reader that takes
 # either for a line break would see one record as two. Accented and other non-ASCII text stays as it is.
 logged w2 NOT-DELIVERED $'line sep \xe2\x80\xa8 para sep \xe2\x80\xa9, accented é ✓' 'line sep \xE2\x80\xA8 para sep \xE2\x80\xA9, accented é ✓' "a message with U+2028 and U+2029, and accented text"
+# The zero-width characters and bidi marks too (#613): U+200B to U+200F, U+061C and U+FEFF, one case each. A path
+# holding one would read in the log unlike the folder it names.
+for qc in 200B:E2808B 200C:E2808C 200D:E2808D 200E:E2808E 200F:E2808F 061C:D89C FEFF:EFBBBF; do
+  qe=$(printf '%s' "${qc#*:}" | sed 's/../\\x&/g')
+  logged w2 NOT-DELIVERED "see /d$(printf "$qe")e/f" "see /d${qe}e/f" "a message with a path holding U+${qc%%:*} (#613)"
+done
 logged w2 NOT-DELIVERED $'not utf-8: \x9b, \xff' 'not utf-8: \x9B, \xFF' "a message that is not valid UTF-8"
 # say delivers a message body with control bytes as plain text. What the seat receives for one say is two
 # pastes (the label, then the body) and the Enter: four ESC, all of them the paste marks, and one CR, the
@@ -149,8 +155,18 @@ bidi_scan "$bd/repo"
 git -C "$bd/repo" add untracked.sh
 # Its config names an fsmonitor program that leaves a mark: the listing runs nothing the repository names.
 printf '#!/bin/sh\n: > "%s/fsmonitor-ran"\nexit 1\n' "$bd" > "$bd/fsmonitor" && chmod +x "$bd/fsmonitor" && git -C "$bd/repo" config core.fsmonitor "$bd/fsmonitor"
+# The case proves something only if that setup took (#618): with no program configured, or one that
+# cannot run, no mark could be left and the case would pass without testing anything. So it is read
+# back before the scan, and a setup that did not take fails under its own name.
+bd_fsm=$(git -C "$bd/repo" config --get core.fsmonitor 2>&1)
+[ "$bd_fsm" = "$bd/fsmonitor" ] && [ -f "$bd/fsmonitor" ] && [ -x "$bd/fsmonitor" ] && bd_fsm_ok=1 || bd_fsm_ok=
 GIT_TEST_ASSUME_DIFFERENT_OWNER=1 bidi_scan "$bd/repo"
-[ ! -e "$bd/fsmonitor-ran" ] && ok "bidi scan: the listing of a checkout runs no core.fsmonitor program its repository config names" || bad "bidi scan: git ls-files ran the core.fsmonitor program of the checkout it listed"
+if [ -z "$bd_fsm_ok" ]; then
+  bad "bidi scan: the fsmonitor case's setup did not take, so it could not test the listing"
+  printf '%s\n' "core.fsmonitor of the checkout: [$bd_fsm], want [$bd/fsmonitor]" "$(ls -l "$bd/fsmonitor" 2>&1)"
+else
+  [ ! -e "$bd/fsmonitor-ran" ] && ok "bidi scan: the listing of a checkout runs no core.fsmonitor program its repository config names" || bad "bidi scan: git ls-files ran the core.fsmonitor program of the checkout it listed"
+fi
 [ $bidi_rc = 1 ] && [ "$bidi_msg" = "untracked.sh:2" ] && ok "bidi scan: a checkout owned by another user is listed under the run's own git config, and a tracked override fails it" || bad "bidi scan of a checkout owned by another user: rc $bidi_rc, $bidi_msg"
 # The same checkout through a link of its own: listed all the same (#445).
 ln -s repo "$bd/via"

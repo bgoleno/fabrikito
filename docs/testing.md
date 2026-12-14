@@ -27,7 +27,9 @@ a seat's ([Which team file](commands.md#which-team-file)).
 Each call checks the folder on its own (made by `new`, its tmux folder not `/tmp`), so it works from a fresh
 shell each time. Setting `TMUX_TMPDIR` by hand is easy to get wrong: tmux 3.7 follows `$TMUX` when it is set,
 and falls back to the default server, silently, when `TMUX_TMPDIR` is empty or names a folder that does not
-exist. A throwaway team's worktrees on the volume are not removed by `down`; remove them by their paths.
+exist. A value with a colon is one folder to tmux, not a list, and a file there makes tmux fail every call; the
+launcher follows the first and refuses the second ([#605](../../../issues/605), `sessions` in
+`teams/example.yaml`). A throwaway team's worktrees on the volume are not removed by `down`; remove them by their paths.
 
 `run` also puts the [tmux guard](#the-tmux-guard) first on `PATH`, for that folder: a tmux call the command
 makes, or a command it runs makes, gets through only to a socket inside `$d`, whatever `TMUX`,
