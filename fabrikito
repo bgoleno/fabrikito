@@ -2119,6 +2119,22 @@ say_plain() {
     print s.gsub(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/, "")' -- "$1"
 }
 
+# The number of the first line of plain text $1 (say_plain's output) that starts with a [from ...] label, or
+# nothing (#514). Such a line reads in the seat's pane as a separate message from that sender, so say refuses
+# the message rather than mark its lines: the seat and the log then keep exactly what was typed, as for a
+# kickoff and prompts.project, which team_config refuses by the same test. The line is read as a reader sees
+# it: NFKC (a fullwidth bracket is a bracket), format characters (Cf) out, any case, after leading white
+# space; U+2028 and U+2029 break lines too. The two are built with pack, and \p{Cf} from a UTF-8 string:
+# ruby 2.6 refuses a \u escape above U+007F in a -e script under LC_ALL=C. Exits 1 if ruby fails.
+say_label_line() {
+  ruby --disable-gems -e '
+    s = ARGV[0].dup.force_encoding("UTF-8")
+    sep = Regexp.new("[\n" + [0x2028, 0x2029].pack("U*") + "]"); cf = Regexp.new("\\p{Cf}".encode("UTF-8"))
+    s.split(sep, -1).each_with_index do |l, i|
+      if l.unicode_normalize(:nfkc).gsub(cf, "") =~ /\A[[:space:]]*\[[[:space:]]*from\b/i then print i + 1; break end
+    end' -- "$1"
+}
+
 # One messages.log field, escaped so a record stays on one line and the terminal reading the log
 # with tail cannot be driven by the message (an ESC or CSI sequence could retitle it or hide lines;
 # a bidi override could reorder how the line shows): backslash becomes \\, newline \n, CR \r, tab
@@ -2318,6 +2334,13 @@ cmd_say() {
     why=$(sender_refusal "$from")
   fi
   [ -z "$why" ] && [ "$to" = "$from" ] && why="a seat cannot message itself"
+  # A line that starts with a [from ...] label would read as a separate message from that sender (#514). It
+  # is checked once the sender is known, so the log line names it, and before anything is pasted.
+  if [ -z "$why" ]; then
+    if r=$(say_label_line "$text"); then
+      [ -z "$r" ] || why="line $r of the message starts with a [from ...] label, so it would read in the seat's pane as a separate message from that sender. Nothing was sent: reword that line (a label inside a line, in backticks or after \"> \" is fine)"
+    else why="the message could not be checked for a [from ...] label line (ruby failed), so nothing was sent"; fi
+  fi
   # The label is pasted on its own, before the message (deliver_one, #150).
   label="[from $from] "
   # What say creates is for the owner only: the state folder when up has not made it, and messages.log,
