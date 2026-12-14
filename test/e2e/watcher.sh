@@ -51,7 +51,10 @@ fi
 # Two ups at once leave one watcher.
 wp=$(ww_running $wd); [ -n "$wp" ] && kill -TERM "$wp"; ww_wait ww_gone $wd
 owr $T/ww sh -c "'$S' -c '$T/ww.yaml' up --no-view & '$S' -c '$T/ww.yaml' up --no-view & wait"
-sleep 1
+# The watcher that loses the lock tries it for up to two seconds before it ends (run in lib/server_watch.rb),
+# so the count is waited for: a second watcher still there after ten seconds fails.
+ww_one() { [ "$(ww_count "$1")" = 1 ]; }
+ww_wait ww_one $wd
 [ -n "$(ww_running $wd)" ] && [ "$(ww_count $wd)" = 1 ] && ok "two ups at once leave one watcher" || bad "two ups at once: $(ww_count $wd) watchers"
 
 # Stopped behind the launcher's back (kill-server on its socket): recorded within seconds, as unexpected,
@@ -126,7 +129,70 @@ tmux -S "$wds" new-session -d -s wd-other 'sleep 600'
 out=$(env -u TMUX TMUX_TMPDIR=$T/wdtmux TEAM_STATE_DIR=$T/wd TEAM_VIEW=0 $S -c $T/wd.yaml down --yes 2>&1)
 ww_wait ww_gone $wdd && [ "$(ww_n $wdd)" = 0 ] && tmux -S "$wds" has-session -t '=wd-other' 2>/dev/null \
   && ok "in default mode, down's mark ends the watcher while the server serves others, with nothing recorded" || bad "default mode after down: watcher $(ww_running $wdd), records $(ww_n $wdd)"
+# After that down the server runs on: status says so, with no NOTICE that it is gone (tl on #632).
+out=$(env -u TMUX TMUX_TMPDIR=$T/wdtmux TEAM_STATE_DIR=$T/wd TEAM_VIEW=0 $S -c $T/wd.yaml status 2>&1)
+! echo "$out" | grep -qF NOTICE && echo "$out" | grep -qF "its tmux server runs on" && ok "after a down in default mode, status says the server runs on, with no notice that it is gone" || { bad "status after a default-mode down"; echo "$out" | tail -3; }
+# A second up on the same server keeps its watcher, which records a later stop (tl and sec on #632): the first
+# down's mark is not this watcher's.
+out=$(env -u TMUX TMUX_TMPDIR=$T/wdtmux TEAM_STATE_DIR=$T/wd TEAM_VIEW=0 $S -c $T/wd.yaml up --no-view 2>&1); rc=$?
+wdp=$(ww_wp $wdd); sleep 2.5
+[ $rc = 0 ] && [ -n "$wdp" ] && [ "$(ww_running $wdd)" = "$wdp" ] && [ ! -e $wdd/down ] && ok "a second up after a default-mode down keeps its watcher, and the old mark is gone" || bad "the second up's watcher in default mode (started $wdp, now $(ww_running $wdd), mark $(ls $wdd | tr "\n" " "))"
+tmux -S "$wds" kill-server 2>/dev/null
+ww_wait ww_more $wdd 0 && grep -qx 'class: unexpected' "$(ww_last $wdd)" && ok "that watcher records a later stop of the default server as unexpected" || bad "no record of the default server's stop after a second up (records $(ww_n $wdd))"
 [ -S "$wds" ] && tmux -S "$wds" kill-server 2>/dev/null
+
+# down's mark (tl, sec and qa on #632). A TEAM_ROLE with a line break cannot add a line of its own to the mark:
+# it is escaped onto one, and the mark's own time counts.
+owr $T/ww $S -c $T/ww.yaml up --no-view
+wp=$(ww_wp $wd); n=$(ww_n $wd)
+owr $T/ww "TEAM_ROLE=wx
+time: 2099-01-01T00:00:00Z" $S -c $T/ww.yaml down --yes
+ww_wait ww_more $wd "$n"; rec=$(ww_last $wd)
+ww_more $wd "$n" && grep -qx 'class: expected' "$rec" && grep -qF 'by: down, run by role wx\ntime: 2099-01-01T00:00:00Z at ' "$rec" && [ "$(grep -c '^time: 2099' "$rec")" -eq 0 ] \
+  && ok "a TEAM_ROLE with a line break is escaped onto one line of the mark, which keeps its own time" || { bad "down's mark with a line break in TEAM_ROLE"; cat "$rec" 2>/dev/null; }
+# A down that fails part way (a kill-session failing, under set -e) leaves no mark behind: a later crash is
+# unexpected. A stand-in tmux fails kill-session and passes every other call on.
+mkdir -p $T/wwfail; printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = kill-session ] && exit 1; done\nexec %s "$@"\n' "$(command -v tmux)" > $T/wwfail/tmux; chmod +x $T/wwfail/tmux
+owr $T/ww $S -c $T/ww.yaml up --no-view
+wp=$(ww_wp $wd); n=$(ww_n $wd)
+owr $T/ww "PATH=$T/wwfail:$PATH" $S -c $T/ww.yaml down --yes
+[ $rc -ne 0 ] && [ ! -e $wd/down.pending ] && [ ! -e $wd/down ] && [ "$(ww_running $wd)" = "$wp" ] && ok "a down that fails part way removes its mark, and the watcher runs on" || bad "a failed down: rc=$rc, marks: $(ls $wd | tr "\n" " "), watcher $wp -> $(ww_running $wd)"
+srv=$(ww_srv "$sw")
+case $(ps -o comm= -p "${srv:-1}" 2>/dev/null | sed "s,.*/,,") in tmux*) kill -KILL "$srv" ;; esac
+ww_wait ww_more $wd "$n"; rec=$(ww_last $wd)
+ww_more $wd "$n" && grep -qx 'class: unexpected' "$rec" && ok "a crash after a failed down is recorded as unexpected" || { bad "the stop after a failed down"; cat "$rec" 2>/dev/null; }
+# A pending mark whose down is gone (killed outright, so no trap ran) counts for no stop more than 10 s after
+# it: here a mark written by a process that has ended, then a stop 11 s later.
+owr $T/ww $S -c $T/ww.yaml up --no-view
+wp=$(ww_wp $wd); n=$(ww_n $wd); sleep 1
+sh -c 'exit 0' & wwdead=$!; wait $wwdead
+printf 'time: %s\nwho: role gone\npid: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$wwdead" > $wd/down.pending
+sleep 11
+tmux -S "$sw" kill-server 2>/dev/null
+ww_wait ww_more $wd "$n"; rec=$(ww_last $wd)
+ww_more $wd "$n" && grep -qx 'class: unexpected' "$rec" && ok "a pending mark whose down is gone does not make a stop more than 10 s later expected" || { bad "a stale pending mark"; cat "$rec" 2>/dev/null; }
+rm -f $wd/down.pending
+# A named down of every seat that leaves a leftover session of the team (in own mode, the server runs on)
+# writes no mark: here ob becomes a leftover once the team file names oa alone.
+owr $T/ww $S -c $T/ww.yaml up --no-view
+wp=$(ww_wp $wd); n=$(ww_n $wd); cp $T/ww.yaml $T/ww.yaml.full; grep -v '^  ob:' $T/ww.yaml.full > $T/ww.yaml
+owr $T/ww $S -c $T/ww.yaml down --yes oa
+[ ! -e $wd/down ] && [ ! -e $wd/down.pending ] && ow_up "$sw" ww-ob && [ "$(ww_running $wd)" = "$wp" ] && ok "a named down that leaves a leftover session of the team writes no mark, and the watcher runs on" || bad "a named down with a leftover: marks $(ls $wd | tr "\n" " "), ob up: $(ow_up "$sw" ww-ob && echo yes || echo no), watcher $wp -> $(ww_running $wd)"
+cp $T/ww.yaml.full $T/ww.yaml
+owr $T/ww $S -c $T/ww.yaml down --yes; ww_wait ww_gone $wd
+
+# The watcher's files are opened as state files are (#194, sec on #632): a link at the lock is not written
+# through, and a FIFO there or at the server file does not hang running or notice. Here the watcher watches a
+# sleep of this run's, in a folder of its own, and every process is this run's.
+mkdir -p -m 700 $T/wwf/w/stops; : > $T/wwf/target; ln -s $T/wwf/target $T/wwf/w/watcher.lock
+sleep 30 & wwsl=$!
+ruby "$WR" start $T/wwf/w $T/wwf/nosock "$wwsl" own $T/wwf/t.yaml; sleep 1.5
+[ ! -s $T/wwf/target ] && ww_gone $T/wwf/w && ok "a link at the watcher's lock is not written through, and no watcher runs on it" || bad "the lock through a link: target '$(head -c 80 $T/wwf/target | tr "\n" " ")', watcher $(ww_running $T/wwf/w)"
+rm -f $T/wwf/w/watcher.lock; mkfifo $T/wwf/w/watcher.lock; mv $T/wwf/w/server $T/wwf/server.real 2>/dev/null; mkfifo $T/wwf/w/server
+( ruby "$WR" running $T/wwf/w; ruby "$WR" notice $T/wwf/w stopped ) >/dev/null 2>&1 & wwq=$!
+i=0; while kill -0 $wwq 2>/dev/null && [ $i -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
+if kill -0 $wwq 2>/dev/null; then kill $wwq; bad "running or notice hung on a FIFO in the watcher's folder"; else ok "running and notice do not hang on a FIFO at the lock or the server file"; fi
+kill $wwsl 2>/dev/null; wait $wwsl 2>/dev/null
 
 # No watcher of this area is left running (test/e2e.sh's cleanup checks the whole run).
 for d in $wd $wdd; do ww_gone "$d" || { bad "a watcher is left on $d"; kill -TERM "$(ww_running "$d")"; }; done

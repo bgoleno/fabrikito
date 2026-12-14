@@ -117,15 +117,21 @@ whether `down` did it ([#324](../../../issues/324)).
 - **What each class means.**
   - `expected`: `down` stopped the last of the team's seats, and the server ended with them. The record
     names who ran `down`: a role (from `TEAM_ROLE`), or a shell with no `TEAM_ROLE` (your terminal, or a
-    script). A `down` that leaves a seat running records nothing.
+    script). A `down` that leaves anything of the team running (a seat, or a leftover session) records
+    nothing. `down` writes a mark in `<state>/watch` before its kills, and removes it if it stops part way.
+    A mark counts only while the watcher that sees it was running, so an older one never decides a later
+    stop.
   - `unexpected`: the server ended without `down`. That covers an orderly end (its last session closed, a
     `kill-server`, a TERM) as well as a kill or a crash. These cannot be told apart, because tmux leaves its
     socket file in each case (seen in tmux 3.4 and 3.8a).
+  - The class is evidence, not proof. It rests on `down`'s mark, a file that any process of yours can write,
+    a seat's included.
 - **What `status` and `up` say.** After an unexpected stop, both print
   `NOTICE the team's tmux server stopped unexpectedly at <time>, without down (record: <path>)` until the
   team is started again. When the server is gone and there is no record, they say which of two causes
   applies: the machine restarted after the server started, or the watcher was not running. After a
-  `down`, `status` prints the last stop on one line, without a notice.
+  `down`, `status` prints the last stop on one line, without a notice. On the default server, which runs on
+  after `down`, that line says so. Paths are printed escaped, as on every line that names the state folder.
 - **What it does not do.** It records and nothing else: it starts and stops nothing, and tells nobody at
   the moment of the stop. It does not say which process stopped the server.
 

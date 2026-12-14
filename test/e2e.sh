@@ -290,6 +290,9 @@ e2e_watchers() {
     d=${l%/watcher.lock}
     p=$(ruby "$SRC/lib/server_watch.rb" running "$d" 2>/dev/null) || continue
     case $p in '' | *[!0-9]*) continue ;; esac
+    # The pid must still be that folder's watcher: a new one writes its pid a moment after it takes the lock,
+    # and in that moment the lock holds the last one's (sec on #632).
+    case $(ps -o args= -p "$p" 2>/dev/null) in *"server_watch.rb run $d") ;; *) continue ;; esac
     [ "$p" -gt 1 ] && [ "$p" != $$ ] && echo "$p $d"
   done < <(find "$T_TOP" -path "*/watch/watcher.lock" -type f 2>/dev/null)
 }

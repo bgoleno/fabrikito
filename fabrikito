@@ -1455,7 +1455,7 @@ cmd_status() {
   # stopped, while no seat of the team runs.
   local wp
   if wp=$(watch_rb running "$WATCH_DIR" 2>/dev/null); then
-    echo "watcher: running, pid $wp (records a stop of the team's tmux server in $WATCH_DIR/stops)"
+    echo "watcher: running, pid $wp (records a stop of the team's tmux server in $(log_field "$WATCH_DIR")/stops)"
   else
     echo "watcher: not running"
   fi
@@ -2706,9 +2706,12 @@ cmd_down() {
     a=$(foreign_session "$r"); [ -z "$a" ] || die "refusing to stop seats: $a"
   done
   [ -n "$named" ] && lo="" || lo=$(leftover_sessions)
-  # down's mark for the watcher (#324): written before the kills when they will leave none of the team's
-  # seats running, so a server that ends with the last of them is recorded as stopped by down, and by whom.
-  # A down that leaves a seat running writes none. Made done after the kills, or removed if a seat survived.
+  # down's mark for the watcher (#324): written before the kills when they will leave nothing of the team's
+  # running (no seat, and no leftover session: one a named down leaves alone keeps an own server alive, tl on
+  # #632), so a server that ends with the last of them is recorded as stopped by down, and by whom. A down that
+  # leaves anything running writes none. After the kills it is made done, or removed if something survived; and
+  # removed by the trap below whatever ends down before that: a signal, or a failed command under set -e (tl on
+  # #632), so a mark never outlives the down that wrote it.
   local marked=0 rest=0 kills=0 who
   if [ $yes -eq 1 ]; then
     for r in $ROLES; do
@@ -2716,9 +2719,15 @@ cmd_down() {
       case " $roles " in *" $r "*) kills=1 ;; *) rest=1 ;; esac
     done
     [ -z "$lo" ] || kills=1
+    [ -z "$named" ] || [ -z "$(leftover_sessions)" ] || rest=1
     if [ $rest = 0 ] && [ $kills = 1 ]; then
       if [ -n "${TEAM_ROLE:-}" ]; then who="role $TEAM_ROLE"; else who="a shell with no TEAM_ROLE (the owner's terminal, or a script)"; fi
-      watch_rb mark "$WATCH_DIR" pending "$who" 2>/dev/null && marked=1
+      if watch_rb mark "$WATCH_DIR" pending "$who" 2>/dev/null; then
+        marked=1
+        trap 'watch_rb mark "$WATCH_DIR" clear 2>/dev/null || true' EXIT
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
+      fi
     fi
   fi
   for r in $roles; do
@@ -2746,9 +2755,14 @@ cmd_down() {
     fi
   done <<<"$lo"
   if [ $marked = 1 ]; then
+    # Done only when nothing of the team is left: no seat, no leftover session, and in own mode no session at
+    # all on the team's server, which then ends.
     rest=0
     for r in $ROLES; do alive "$r" && rest=1; done
+    [ -z "$(leftover_sessions)" ] || rest=1
+    if [ "$TMUX_SERVER" = own ] && tmux_call has-session 2>/dev/null; then rest=1; fi
     if [ $rest = 0 ]; then watch_rb mark "$WATCH_DIR" done 2>/dev/null || true; else watch_rb mark "$WATCH_DIR" clear 2>/dev/null || true; fi
+    trap - EXIT INT TERM
   fi
 }
 
