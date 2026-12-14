@@ -263,8 +263,12 @@ mkdir -p $T/owinst2/teams; cp $SRC/fabrikito $T/owinst2/fabrikito; for p in lib 
 # ow8_back: starts the real team again if a case before stopped it (on main, before #633), so each case stands alone.
 ow8_back() { ow_up "$s8" o8-oa && ow_up "$s8" o8-ob && return; owr3 $T/owinst/fabrikito -c $T/owinst/teams/r.yaml up --no-view; }
 ow8_back
+# The refusal here comes from the session check, after say has opened the log of the state folder TEAM_STATE_DIR
+# names, and say records every attempt, a refused one as NOT-DELIVERED ("the text was typed either way"). So the
+# check is that no line with the message records it as delivered, not that there is no line at all.
 owr $T/owr8 TEAM_ROLE=live-test $T/owinst2/fabrikito -c $T/owq8.yaml say ob hi2-633
-[ $rc -ne 0 ] && echo "$out" | grep -qF "started with the team file $T/owinst/teams/r.yaml" && ow_up "$s8" o8-ob && ! grep -qF hi2-633 $T/owr8/messages.log 2>/dev/null \
+[ $rc -ne 0 ] && echo "$out" | grep -qF "started with the team file $T/owinst/teams/r.yaml" && ow_up "$s8" o8-ob \
+  && ! { grep -F hi2-633 $T/owr8/messages.log 2>/dev/null | grep -vqF NOT-DELIVERED; } \
   && ok "say as live-test from another checkout, TEAM_STATE_DIR naming a real team's state folder, is refused: the seat was started with another team file (#633)" || { bad "say as live-test from another checkout into a real team's state folder (rc=$rc)"; ow_show; }
 ow8_back
 owr $T/owr8 $T/owinst2/fabrikito -c $T/owq8.yaml down --yes
