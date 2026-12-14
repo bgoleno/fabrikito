@@ -168,11 +168,19 @@ tr_says $T/v616.yaml em q1 f1 '`sec2`' && ! tr_flat $T/v616.yaml q1 | grep -qF '
   && ok "with sec2 the only triage holder, the em, qa and fs prompts name sec2 alone" || bad "the em, qa and fs prompts with sec2 the only triage holder (#616)"
 tr_says $SRC/teams/example.yaml em qa fs1 '`sec`' \
   && ok "the example team, whose holder is sec, renders the em, qa and fs lines that name sec as before" || bad "the example team's em, qa and fs lines that name sec changed (#616)"
+# The shared rules hold an author's push while a triage holder says it is checking the head (tl on #641):
+# sec2 when it is the only holder (v616.yaml as th_roles left it above), sec as before in the example team.
+tr_flat $T/v616.yaml q1 | grep -qF 'or QA or `sec2` says it is checking that head' && ! tr_flat $T/v616.yaml q1 | grep -qF 'or QA or `sec` says it is checking' \
+  && tr_flat $SRC/teams/example.yaml qa | grep -qF 'or QA or `sec` says it is checking that head' \
+  && ok "the shared rules hold a push while a triage holder says it is checking the head: sec2 alone names sec2, the example team sec as before" || bad "the shared rules' push hold names sec, not the triage holders (#616)"
 # merge-train's security-sensitive rule asks for a holder's passing verdict, as its clearance check does
 # (sec on #615): with sec the only holder that is sec's, as before.
 echo "$mt" | grep -qF 'without a passing verdict at `H` from a triage holder the train stops and says the PR needs a triage holder'"'"'s review' \
   && ! echo "$mt" | grep -qF 'passing `sec` verdict' && ! echo "$mt" | grep -qF 'and so does `sec` for a security-sensitive file' \
   && ! echo "$mt" | grep -qF 'a tech lead and `sec` stay required' \
+  && echo "$mt" | grep -qF 'A verdict from a role rule 5 does not name does not count for this stop' && ! echo "$mt" | grep -qF 'included when it holds no triage' \
+  && echo "$mt" | grep -qF 'If a triage holder wrote the PR (the author, as **The author** above finds it), its own verdict does not count for this stop: another holder'"'"'s passing verdict at `H` does, and with no other holder, stop and ask the owner.' \
+  && ! echo "$mt" | grep -qF 'If the security role wrote the PR itself' \
   && ok "skill merge-train requires a triage holder's passing verdict for a security-sensitive change, not sec's by role" || bad "skill merge-train requires sec's verdict by role for a security-sensitive change (#616)"
 echo "--- prompts.project: a project addendum between the common and the role prompt (#190)"
 # A team on the shipped prompts adds its project's specifics in one file instead of copying

@@ -37,9 +37,9 @@ held "one seat inheriting beside one with a mode" note "em"
 mkdir -p $T/wn1/state $T/wn2/state
 mo=$(TEAM_STATE_DIR=$T/wn1/state ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml warnings 2>&1)
 [ -z "$mo" ] && ok "the example team as shipped has no warnings" || { bad "example team warnings"; echo "$mo"; }
-mk "permission_mode: auto" "$(rule deny "$guard")"; w9
-# This team has no triage holder, which check warns about (#616): that one warning is set aside, no other.
-TEAM_STATE_DIR=$T/wn2/state $S -c $T/v.yaml check 2>&1 | grep -F "warning: " | grep -qvF "warning: no role holds the triage record folder" && bad "team-wide merge deny: unexpected warning" || ok "a team-wide deny on the merge patterns: no merge warning"
+# w9 holds the triage folder: with no holder, check warns about that (#616), and this case expects no warning at all.
+mk "permission_mode: auto" "$(rule deny "$guard")"; w9 "triage: true"
+TEAM_STATE_DIR=$T/wn2/state $S -c $T/v.yaml check 2>&1 | grep -qF "warning: " && bad "team-wide merge deny: unexpected warning" || ok "a team-wide deny on the merge patterns: no merge warning"
 mk "permission_mode: auto" "" ", permissions: { ask: [$guard] }"; w9
 mw=$($S -c $T/v.yaml check 2>&1)
 echo "$mw" | grep -qF "warning: w9 could merge a PR without being asked: no deny or ask rule matches $all." && ! echo "$mw" | grep -q "warning: em could merge" && ok "a role added without a merge deny or ask is named, with every missing pattern" || { bad "merge warning for w9"; echo "$mw" | grep warning; }
