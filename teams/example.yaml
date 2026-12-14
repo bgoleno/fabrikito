@@ -77,7 +77,12 @@ storage:
 sessions:
   prefix: example             # tmux session name is <prefix>-<role id> unless a role sets `session`
   # Which tmux server the seats run on (#320). default (also when the key is absent): the server a plain
-  # `tmux` reaches from the shell that runs fabrikito, as before. own: a server of the team's own, at the
+  # `tmux` reaches from the shell that runs fabrikito, as before: the one TMUX names, else tmux-<uid>/default
+  # under TMUX_TMPDIR, read as tmux reads it (#605). That is /tmp when TMUX_TMPDIR is unset, empty or names
+  # nothing that is there, and a folder whose name holds a colon is one folder, used whole. A TMUX_TMPDIR that
+  # is there but is no folder (a file; on macOS also a file spelt with a trailing slash, which macOS's realpath
+  # resolves) is refused by check, up and every command that reaches the server, as tmux itself fails every
+  # call then. own: a server of the team's own, at the
   # socket <state>/tmux/server, which every command finds from this file alone; a stray `tmux kill-server`,
   # or another team's, then ends none of these seats. `check` shows the socket and its length, and refuses
   # one over tmux's limit (103 bytes on macOS, 107 on Linux) or a tmux/ folder that is a link, not yours, or
@@ -85,8 +90,9 @@ sessions:
   # teams/ runs only with a state folder named by TEAM_STATE_DIR (test/live-env.sh run names one), or with
   # --default-socket. Session names stay machine-wide in SendMessage, so `prefix` must stay unique either way.
   # To switch a running team, run `down` first, then set the key and run `up`: each command looks on the
-  # server the key names, so with the key changed under it the seats on the default server are not found,
-  # and up would start a second set beside them.
+  # server the key names, so with the key changed under it the running seats are not found: up then stops
+  # at their worktrees and starts no seat, and only a seat that works in a project folder would get a second
+  # session beside the running one.
   # tmux_server: own
   claude:
     # Optional program that runs claude, for example an app that holds macOS privacy grants

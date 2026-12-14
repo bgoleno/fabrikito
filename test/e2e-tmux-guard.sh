@@ -107,7 +107,7 @@ both "TMUX_TMPDIR names a folder that is not there" "TMUX_TMPDIR=$R/gone"
 case $err in *"TMUX_TMPDIR names a folder that is not there ($R/gone)"*) true ;; *) false ;; esac; check "the message for a TMUX_TMPDIR that is not there names the folder" $?
 both "TMUX_TMPDIR holds a colon" "TMUX_TMPDIR=$R/tmux:$R/tmux"
 mkdir "$R/a:b"
-both "TMUX_TMPDIR is a folder of the run's with a colon in its name (a list of folders to tmux)" "TMUX_TMPDIR=$R/a:b"
+both "TMUX_TMPDIR is a folder of the run's with a colon in its name (one folder to tmux, refused by the guard)" "TMUX_TMPDIR=$R/a:b"
 both "TMUX_TMPDIR is /tmp" TMUX_TMPDIR=/tmp
 both "TMUX_TMPDIR is another folder, outside the run's" "TMUX_TMPDIR=$X/out/tmux"
 [ ! -e "$X/out/tmux/tmux-$uid" ]; check "the guard made no tmux-<uid> in a folder that is not the run's" $?
