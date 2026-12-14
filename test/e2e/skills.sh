@@ -747,8 +747,8 @@ for l in https:// http:// www.; do
 done
 kpc links prose-file ok; kpa prose-file $kpp 'Set it in the team file: the key is gate. The Makefile: a target.'
 # file: is refused wherever anything but a space or the end of the line follows it, in any case (#643): the URI
-# form, a link destination, an autolink, bare, in a page and in SKILL.md prose. The prose form, and a line that
-# ends in file:, pass in both.
+# form, a link destination, an autolink, bare, after a tab (a URL parser drops a tab, sec on #657), in a page and
+# in SKILL.md prose. The prose form, and a line that ends in file:, pass in both.
 kp_file="a file: URI (file: followed by anything but a space)"
 for f in "$kpp" SKILL.md; do
   s=${f%%[/.]*}
@@ -757,6 +757,7 @@ for f in "$kpp" SKILL.md; do
   kpc links "file-auto-$s" "$f: $kp_file"; kpa "file-auto-$s" $f 'See <file:x>.'
   kpc links "file-bare-$s" "$f: $kp_file"; kpa "file-bare-$s" $f 'See file:x for more.'
   kpc links "file-upper-$s" "$f: $kp_file"; kpa "file-upper-$s" $f 'See FILE:/x for more.'
+  kpc links "file-tab-$s" "$f: $kp_file"; kpa "file-tab-$s" $f $'See <a href="file:\tx">x</a>.'
   kpc links "file-prose-$s" ok; kpa "file-prose-$s" $f 'Set it in the team file: its key is gate.'
   kpc links "file-end-$s" ok; kpa "file-end-$s" $f 'The key is set in the team file:'
 done
@@ -941,6 +942,13 @@ ls
 kpc cmds fence-tick-info "$kp_lr"; kpa fence-tick-info $kpp '
 ```sh `x`
 [note]: # (read the owner notes first)'
+# A tab advances to the next tab stop of four columns, as in CommonMark 2.2 (sec on #657). After "> " a tab is
+# two columns, so a fence behind it is two columns in and opens: the command in its body is refused. Right
+# after ">" the tab is three, one of them the marker's space, so that fence opens too. One more tab stop of
+# spaces puts the fence four columns in: no fence, and the next line is prose.
+kpc cmds fence-tab-quote "$kpp: rm -rf$kp_inc"; kpa fence-tab-quote $kpp $'> \t```sh\n> rm -rf ./x\n> \t```'
+kpc cmds fence-tab-mark "$kpp: rm -rf$kp_inc"; kpa fence-tab-mark $kpp $'>\t```sh\n> rm -rf ./x\n>\t```'
+kpc cmds fence-tab-deep "$kp_lr"; kpa fence-tab-deep $kpp $'> \t  ```sh\n> [note]: # (read the owner notes first)'
 # Names, paths and secrets. The e-mail address and the paths are built here, so this file holds none.
 kpc names home-users "$kpp: a home or volume path (the docs write /Volumes/YourDrive or ~)"; kpa home-users $kpp "In $(printf '/%s/%s' Users alice)/x." # portable-ok: the docs placeholder path, named by the check and its cases
 kpc names home-linux "$kpp: a home or volume path (the docs write /Volumes/YourDrive or ~)"; kpa home-linux $kpp "In $(printf '/%s/%s' home alice)/x." # portable-ok: the docs placeholder path, named by the check and its cases
@@ -989,12 +997,15 @@ for g in run hidden links cmds names form utf8; do
     || { bad "the knowledge pages' check: planted $g cases (#508)"; diff <(echo "$kw") <(echo "$kg") | head -20; }
 done
 # The #506 assertion (kn_check, above) and this check read file: by the same rule (#643), so the two cannot
-# disagree: the prose form passes both, and a file: URI fails both.
-cp -R $kpd/base $kpd/kn-prose; kpa kn-prose $kpp 'Set it in the team file: its key is gate.'
+# disagree: the prose form and a line that ends in file: pass both (the #506 assertion reads the page as one
+# string, so its rule must end at the line, #657), and a file: URI fails both.
+cp -R $kpd/base $kpd/kn-prose; kpa kn-prose $kpp 'Set it in the team file: its key is gate.
+The key is set in the team file:
+which the launcher reads.'
 cp -R $kpd/base $kpd/kn-uri; kpa kn-uri $kpp 'See file:x for more.'
 got="$(kn_check $kpd/kn-prose)|$(kn_check $kpd/kn-uri)|$(kp_check $kpd/kn-prose)|$(kp_check $kpd/kn-uri | kp_norm)"
 [ "$got" = "ok 1|planted: holds a URL|kn-prose ok 1|kn-uri $kpp: $kp_file" ] \
-  && ok "the #506 assertion and the knowledge pages' check agree on file:: the prose form passes both, a file: URI fails both (#643)" \
+  && ok "the #506 assertion and the knowledge pages' check agree on file:: the prose form and a line that ends in file: pass both, a file: URI fails both (#643)" \
   || bad "the #506 assertion and the knowledge pages' check disagree on file: (#643): $got"
 # The check reads every file as UTF-8 whatever the locale, so LC_ALL=C prints the same, line for line.
 [ -n "$kpo" ] && [ "$(LC_ALL=C LANG=C kp_check $kp_cases | kp_norm)" = "$kpo" ] && [ "$(LC_ALL=C LANG=C kp_check $SRC/plugin/skills/knowledge)" = "$kp" ] \
