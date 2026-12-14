@@ -22,6 +22,8 @@ reject "a flag that takes a value as the last item of args" "sessions.claude.arg
 mk "args: [--verbose, hello]"; out=$(TEAM_STATE_DIR=$T/state-pa $S -c $T/v.yaml up --no-view 2>&1); rc=$?
 [ $rc != 0 ] && echo "$out" | grep -qF "sessions.claude.args: 'hello' is a prompt, not a flag" && ! tmux has-session -t '=tv-em:' 2>/dev/null && [ ! -e $T/state-pa/launch ] \
   && ok "up refuses a prompt in args before it starts or writes anything (#154)" || { bad "up with a prompt in args (rc=$rc)"; echo "$out" | tail -2; }
+# An up that was not refused (the code before #154) started the seat: stop it, so later cases find no session of theirs taken.
+! tmux has-session -t '=tv-em:' 2>/dev/null || TEAM_STATE_DIR=$T/state-pa $S -c $T/v.yaml down --yes >/dev/null 2>&1
 accept "args whose flags take values: required, optional, variadic, attached, short and --flag=value (#154)" "args: [--add-dir, $T/a, $T/b, --append-system-prompt, -x, --debug, api, --resume, --verbose, -cnfoo, -n, nm, --fallback-model=sonnet, --debug-file, $T/d.log, --allowed-tools, Read, Grep, -d]"
 # The args teams/example.yaml documents (`args: []`, commented there), uncommented: the example file still validates.
 mkdir -p $T/exa/state; sed -e "s#/path/to/your/checkout#$T/repo#g" -e 's#^    \# args: \[\]$#    args: []#' -e "s#\.\./roles#$SRC/roles#" $SRC/teams/example.yaml > $T/exa/t.yaml
