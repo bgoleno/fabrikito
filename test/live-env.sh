@@ -6,7 +6,7 @@
 #
 #   test/live-env.sh new                 make one; prints its folder (/tmp/sf-live.XXXXXX)
 #   test/live-env.sh run <dir> <cmd...>  run cmd in it: TMUX_TMPDIR=<dir>/tmux, TEAM_STATE_DIR=<dir>/state
-#                                        (both absolute), TEAM_VIEW=0, TEAM_ROLE=live-test; TMUX, TEAM_CONFIG/SCRIPT unset;
+#                                        (both absolute), TEAM_VIEW=0, TEAM_ROLE=live-test; a seat's own names unset;
 #                                        the tmux guard first on PATH, for <dir>; a run lock of its own
 #   test/live-env.sh down <dir>          stop its tmux server and remove the folder
 #
@@ -39,6 +39,33 @@
 # run-exclusive makes the lock/ folder, owner-only, in <dir>, which is the caller's alone; down removes it.
 # Sessions on the environment's tmux server, a throwaway team's seats among them, have both variables too:
 # the server takes them from the run that starts it.
+#
+# What run clears and what it passes on (#329). A seat's environment holds its identity, and the private
+# server, with every session on it, takes its environment from the run that starts it. So a live test run
+# from a seat would hand that seat's identity to the throwaway seats, and behave differently from the same
+# test run from a terminal. run clears, before it sets its own names:
+#   - every TEAM_* name (the seat's role, team file, launcher, state folder and repository: TEAM_ROLE,
+#     TEAM_CONFIG, TEAM_SCRIPT, TEAM_STATE_DIR, TEAM_STATE_REAL, TEAM_GITHUB, TEAM_VIEW and any other), then
+#     sets TEAM_STATE_DIR, TEAM_VIEW and TEAM_ROLE as above;
+#   - every name that starts with CLAUDE: what Claude Code sets in its own process (CLAUDECODE, CLAUDE_PID,
+#     CLAUDE_EFFORT, its session id, messaging socket and token), what up sets for one seat (CLAUDE_CODE_TMPDIR,
+#     the auto memory switch), and any other CLAUDE_* setting. Passed on, as what a throwaway claude needs to
+#     sign in and reach its service: CLAUDE_CODE_OAUTH_* (the user's claude.ai sign-in, which Claude Code's
+#     docs name as the user's to set), CLAUDE_CONFIG_DIR (the folder that holds the sign-in and settings:
+#     up hands it to a seat only when its own environment has it) and CLAUDE_CODE_USE_* (the provider);
+#   - TMUX and TMUX_PANE (the seat's tmux server and pane), DISABLE_AUTOUPDATER (set by up for a seat), and a
+#     run-exclusive holder's marker (FABRIKITO_RUN_EXCLUSIVE_HELD, FACTORY_RUN_EXCLUSIVE_HELD), which counts
+#     while that pid lives, whoever carries it;
+#   - what Claude Code's Bash tool sets beside its own names, only when run is called from Claude Code
+#     (CLAUDECODE set): AI_AGENT, COREPACK_ENABLE_AUTO_PIN, NoDefaultCurrentDirectoryInExePath, and
+#     GIT_EDITOR when it is `true`, as the tool sets it, so a user's own editor stays.
+# The list follows up's own for a team started from a seat (tmux_call_fresh in fabrikito, #320), but goes
+# further: up keeps the user's other CLAUDE_* settings, and run clears all but the three above, so a live
+# test cannot come to rely on one a seat happens to carry. Everything else is passed on as the caller has
+# it: PATH (where claude and the tools are, with the tmux guard put first), HOME (claude's settings and
+# sign-in under ~/.claude), TMPDIR (where temp files go: a seat's own folder, when run from one), the
+# locale, ANTHROPIC_* and every other name. Those, and the three CLAUDE names above, are what a live test
+# needs from its caller (docs/testing.md, Live tests).
 #
 # Why the folder is checked and not just exported: tmux 3.7 uses $TMUX when it is set, and falls back to
 # /tmp, silently, when TMUX_TMPDIR is empty or names a folder that does not exist. A typo then reaches
@@ -126,7 +153,16 @@ case ${1:-} in
     # fallback, teams/team.yaml next to it: fabrikito itself refuses up, down and migrate without -c
     # where TEAM_ROLE is set, as it is below. A seat's own role gives way to the driver label (see the top).
     s=$(cd -P -- "$r/state" && pwd -P) || die "$r/state does not exist"
-    unset TMUX TEAM_CONFIG TEAM_SCRIPT
+    # A calling seat's own names, as the top says (#329).
+    cc=${CLAUDECODE:-}
+    for v in $(compgen -e); do
+      case $v in
+        CLAUDE_CODE_OAUTH_* | CLAUDE_CONFIG_DIR | CLAUDE_CODE_USE_*) ;;
+        TEAM_* | CLAUDE* | TMUX | TMUX_PANE | DISABLE_AUTOUPDATER | FABRIKITO_RUN_EXCLUSIVE_HELD | FACTORY_RUN_EXCLUSIVE_HELD) unset "$v" ;;
+        AI_AGENT | COREPACK_ENABLE_AUTO_PIN | NoDefaultCurrentDirectoryInExePath) [ -z "$cc" ] || unset "$v" ;;
+        GIT_EDITOR) [ -z "$cc" ] || [ "$GIT_EDITOR" != true ] || unset GIT_EDITOR ;;
+      esac
+    done
     export TMUX_TMPDIR=$r/tmux TEAM_STATE_DIR=$s TEAM_VIEW=0 TEAM_ROLE=live-test
     # The environment's own run lock, under the new and the old name (see the top).
     export FABRIKITO_RUN_LOCK=$r/lock/run-exclusive.lock FACTORY_RUN_LOCK=$r/lock/run-exclusive.lock
