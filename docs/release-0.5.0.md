@@ -10,12 +10,17 @@ notices, what to do when you upgrade, and what the release still does not do. Th
 Nothing is required so far for most teams. A team file without the new key `sessions.tmux_server`
 runs on the default tmux server, as 0.4.0 does.
 
-One case needs a step: a team on the default server whose shell sets `TMUX_TMPDIR` to a value with a
-colon, or to a file. 0.4.0 ran such a team on the server under `/tmp`; 0.5.0 reads `TMUX_TMPDIR` as
-tmux does ([#605](../../../issues/605), below), so it looks for the seats under the folder with the
-colon, or refuses to run. Stop such a team with 0.4.0 (`./fabrikito down --yes`) before you upgrade,
-then point `TMUX_TMPDIR` at a folder, or unset it, and run `up`. (With `TMUX_TMPDIR` unset, 0.5.0
-also finds seats that 0.4.0 started under `/tmp`.)
+One case needs a step: a team on the default server, run from a shell outside tmux whose `TMUX_TMPDIR`
+names a folder with a colon in its name, or a file. 0.4.0 ran such a team on the server under `/tmp`;
+0.5.0 reads `TMUX_TMPDIR` as tmux does ([#605](../../../issues/605), below), so it looks for the seats
+under the folder with the colon, or refuses to run. Stop such a team with 0.4.0 (`./fabrikito down --yes`)
+before you upgrade. A folder with a colon can then stay: `up` starts the team there. A file must
+go: point `TMUX_TMPDIR` at a folder, or unset it, then run `up`. If the step is skipped, 0.5.0 does not
+see the running seats: with a folder with a colon, `status` shows no seat and `down --yes` stops nothing
+and exits 0; with a file, every command that reaches the server refuses, `down` included, and `check`
+stops at its `tmux` line naming the file. With `TMUX_TMPDIR` unset, 0.5.0 finds the seats 0.4.0 started
+under `/tmp`. A value with a colon that names nothing still means `/tmp`, as before, and a shell inside
+tmux reads no `TMUX_TMPDIR`: neither needs the step.
 
 To move a running team to a server of its own, stop it first: run `./fabrikito down --yes`, then set
 `sessions.tmux_server: own` and run `up`. Each command looks for the seats on the server the key names,
@@ -46,8 +51,9 @@ beside the running one. The same holds for a move back to `default`.
   else's, and prints the command to run from a plain terminal: `tmux -S '<socket>' attach -t '=<session>'`.
 - `down` ends each seat's session by name and never stops the whole server.
 - A team file outside `teams/` with this key runs only with a state folder of its own, named by
-  `TEAM_STATE_DIR` (`test/live-env.sh run` names one), or with `--default-socket`: otherwise it would
-  run on the real team's server.
+  `TEAM_STATE_DIR` (`test/live-env.sh run` names one). `--default-socket` lets it run anyway, on the
+  server in its state folder, which for a copy of a real team's file is the real team's server: so the
+  flag is only for a team meant to run there.
 - Session names stay machine-wide in `SendMessage`, so `sessions.prefix` must stay unique on the host
   with either value.
 
@@ -91,8 +97,8 @@ beside the running one. The same holds for a move back to `default`.
 **The rules name every triage holder, not only `sec`** ([#554](../../../issues/554))
 
 - A team with a second triage holder (`triage: true` on a second security seat) has every seat's rules
-  send a possible security finding to both holders (for example "`sec` or `sec2`") and the EM, and
-  wait for one of them to rate it. Each holder signs its triage lines with its own role id, and
+  send a possible security finding to the EM and to a holder, any of them (the rules read "`sec` or
+  `sec2`"), and wait for a holder to rate it. Each holder signs its triage lines with its own role id, and
   `fabrikito:merge-train` counts a clearance only from a holder. A team without the key, or with no
   holder at all, still names `sec`. See the `triage` key in
   [The team file](team-file.md).
