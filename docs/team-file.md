@@ -50,6 +50,29 @@ the reference for each key, and the file to copy.
   session over (a session started before these were stored has neither, and is taken for the seat
   until it next starts). One team file run with another state folder (`TEAM_STATE_DIR` on `up` and
   not on `down`) is stopped the same way.
+- `sessions.tmux_server` ([#320](../../../issues/320)): which tmux server the seats run on.
+  - `default` (also when the key is absent): the server a plain `tmux` reaches from the shell that
+    runs fabrikito, as before.
+  - `own`: a server of the team's own, at the socket `<state>/tmux/server`. Every command finds it from
+    its state folder alone (the team file's, or the one `TEAM_STATE_DIR` names), whatever `TMUX` or
+    `TMUX_TMPDIR` say, so `down` finds the seats only in the state folder `up` used. A
+    `tmux kill-server` run against another server, the default one or another team's, ends none of the
+    team's seats ([Safety](safety.md)).
+    `check` prints the socket and its length. `check` and every command that reaches the server refuse
+    a socket path longer than tmux takes (103 bytes on macOS, 107 on Linux) and a `tmux/` folder that
+    is a link, not a folder, not yours, open to others, or holds a link named `server`
+    ([Troubleshooting](troubleshooting.md#check-or-up-stops-refusing-to--with-sessionstmux_server-own)).
+    A team file outside `teams/` runs in this mode only with a state folder of its own, or with
+    `--default-socket`, which runs it on the server in its state folder: for a copy of a real team's
+    file, the real team's server ([Throwaway teams](commands.md#throwaway-teams)).
+
+  Keep `sessions.prefix` unique on the machine in either mode: Claude Code's `SendMessage` addresses a
+  seat by its session name across every server. To switch a running team from one server to the other,
+  run `down` first, then change the key and run `up`. Each command looks on the server the key names,
+  so with the key changed under running seats it does not find them. `up` then stops at the running
+  seats' worktrees and starts no seat; only a seat that works in a project folder would get a second
+  session beside the running one ([The commands](commands.md#the-commands)). Two team files in `teams/` with one state folder (the same `team:` and no `state:`, or
+  one `state:`) share one team's records and, in this mode, one server: `check` names the other file.
 - **Removing or renaming a role, or changing `sessions.prefix` or a role's `session`,** changes the
   session names the file gives, while the seats started from the old file keep running under their old
   names. Run `down` before the edit and `up` after it. If the file was edited first, `status` names each
