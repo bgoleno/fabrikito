@@ -74,6 +74,15 @@ fs_mode_sys() {
 
 # sock_path_max: the longest socket path tmux can connect to or listen on, in bytes: the size of a socket
 # address's sun_path less its closing NUL, 104 on macOS and 108 on Linux (#320). tmux fails a longer one.
+# realpath_past_stat <path>: on macOS, the path as realpath(3) resolves it, for a path stat cannot find
+# (#605, tl on #626). macOS's realpath resolves a file spelt with a trailing slash, /. or /.. after it,
+# where stat fails with ENOTDIR, and tmux takes realpath's answer for TMUX_TMPDIR. glibc's realpath fails on
+# those as stat does, so on Linux this fails, and the stat answer stands. Ruby's File.realpath gives
+# macOS's answer on both platforms (seen in Ruby 2.6 on macOS and 3.2 on Linux), hence the platform test.
+realpath_past_stat() {
+  [ "$FAB_OS" = macos ] || return 1
+  pf_out '/.+' "$(ruby -e 'print File.realpath(ARGV[0])' -- "$1" 2>/dev/null)"
+}
 sock_path_max() { if [ "$FAB_OS" = macos ]; then echo 103; else echo 107; fi; }
 
 # user_temp_dir: the per-user temp folder the system gives a login that sets no TMPDIR of its own, as a

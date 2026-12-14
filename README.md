@@ -29,7 +29,9 @@ Code is still to come (issue #382).
 - **Seats are isolated and persistent.** A seat can have a git worktree of its own, created detached at your
   base ref (the example gives one to every seat but the manager), so engineers do not overwrite each
   other's files. Each runs in its own tmux session, so closing the iTerm tab only detaches; `down` is
-  what stops a seat, and it keeps the worktree.
+  what stops a seat, and it keeps the worktree. A team can opt in to a tmux server of its own
+  (`sessions.tmux_server: own`), so a `tmux kill-server` aimed at another server leaves its seats
+  running ([The team file](docs/team-file.md#its-parts)).
 - **Seats talk, and the talk is on record.** Seats message each other by session name with Claude Code's
   own cross-session messaging. Every message a seat sends, and every message you send with `say`, is
   appended to a log, `.state/<team>/messages.log`.

@@ -182,8 +182,17 @@ seat drives sends as `[from live-test]`, never as `[from owner]`. No role id can
 ids hold no hyphen. `say` refuses it when it addresses the default tmux server, where the real team runs,
 even with `--default-socket`.
 It works that out from `TMUX` and `TMUX_TMPDIR`, before any tmux command. The limit: a real team the owner
-runs on a tmux server other than the default one is not told apart from a test team, and can receive
-`[from live-test]`.
+runs on a tmux server other than the default one, and not with `sessions.tmux_server: own`, is not told
+apart from a test team, and can receive `[from live-test]`.
+
+With `sessions.tmux_server: own` ([#320](../../../issues/320)), `say` decides by the state folder
+instead: it accepts `live-test` only when `TEAM_STATE_DIR` names a state folder other than the one the
+team file names itself, as the rule for throwaway teams does
+([Throwaway teams](commands.md#throwaway-teams)), and refuses it otherwise, even with
+`--default-socket`. So `say` refuses `[from live-test]` to a real team on its own server, in the state
+folder its file names, from its own team file or a copy of it. The limit: a `TEAM_STATE_DIR` that names
+that state folder, used with another team file that gives the same sessions and repository, is not told
+apart.
 
 ## The kickoff
 
@@ -210,8 +219,9 @@ Each `say` (`say all` included) appends exactly one line of five tab-separated f
 sender and the message are escaped so the record stays on one line and holds no terminal control
 codes: a backslash is written `\\`, a newline `\n`, a carriage return `\r`, a tab `\t`. Every other C0
 control (below U+0020), DEL, C1 control (U+0080 to U+009F), line or paragraph separator (U+2028,
-U+2029: some viewers break a line there) and bidi embedding, override or isolate
-(U+202A to U+202E, U+2066 to U+2069) is written as its UTF-8 bytes, each as `\xHH` (two upper-case hex
+U+2029: some viewers break a line there), bidi embedding, override or isolate
+(U+202A to U+202E, U+2066 to U+2069), and zero-width character or bidi mark (U+061C, U+200B to
+U+200F, U+FEFF: a path holding one reads unlike the folder it names) is written as its UTF-8 bytes, each as `\xHH` (two upper-case hex
 digits): U+009B is `\xC2\x9B`. Other text, such as `é` or `✓`, is written as it is. A message that is
 not valid UTF-8 has every byte from 0x80 up written as `\xHH`. If the escaping itself fails, the field
 reads `<log_field failed>`. The escaping is reversible: `printf '%b' "<field>"` in bash gives back

@@ -153,13 +153,14 @@ elif [ -z "$has_l" ] && [ -n "${TMUX:-}" ] && [ "${TMUX#,}" = "$TMUX" ]; then
   [ -n "$pdir" ] || refuse "the folder of the socket TMUX names is not there ($dir)"
 else
   # No socket named: tmux-<uid>/<name> under TMUX_TMPDIR. Here tmux would take /tmp for an empty value or
-  # a folder that is not there, and a value with a colon is a list to it; the guard takes none of these.
+  # a folder that is not there; the guard takes neither. A value with a colon tmux takes whole, as one folder
+  # (#605), but the guard refuses it too: its own roots (TMUX_GUARD_ROOTS) are split on colons.
   name=${label:-default}
   [ -z "$has_l" ] || [ -n "$label" ] || refuse "-L names no socket"
   case $name in */*) refuse "the socket name -L gives holds a slash ($name)" ;; esac
   t=${TMUX_TMPDIR:-}
   [ -n "$t" ] || refuse "TMUX_TMPDIR is not set or is empty, and tmux would then use /tmp, which is not this run's"
-  case $t in *:*) refuse "TMUX_TMPDIR holds a colon ($t), which tmux reads as a list of folders" ;; esac
+  case $t in *:*) refuse "TMUX_TMPDIR holds a colon ($t), which the guard does not take, as its roots (TMUX_GUARD_ROOTS) are split on colons" ;; esac
   [ -d "$t" ] || refuse "TMUX_TMPDIR names a folder that is not there ($t), and tmux would then use /tmp, which is not this run's"
   [ ! "$t" -ef /tmp ] || refuse "TMUX_TMPDIR ($t) is /tmp, where the user's own servers have their sockets"
   dir=$t/tmux-$uid

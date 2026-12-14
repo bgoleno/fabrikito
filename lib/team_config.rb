@@ -64,12 +64,13 @@ end
 
 # Text read from a file fabrikito does not own (a seat folder's .git file and its commondir, #434),
 # escaped as the launcher's log_field escapes a field before check prints it: a backslash, a control
-# character and a line or bidirectional formatting character (U+2028-U+202E, U+2066-U+2069) as \xHH
-# by byte (\\, \n, \r and \t by name), and in text that is not valid UTF-8 every byte from 0x80 up,
-# so nothing in it acts on the terminal that reads it.
+# character, a line or bidirectional formatting character (U+2028-U+202E, U+2066-U+2069) and a zero-width
+# character or bidi mark (U+061C, U+200B-U+200F, U+FEFF, #613: a path holding one prints unlike the folder
+# it names) as \xHH by byte (\\, \n, \r and \t by name), and in text that is not valid UTF-8 every byte
+# from 0x80 up, so nothing in it acts on the terminal that reads it.
 def log_field(s)
   s = s.to_s.dup.force_encoding('UTF-8')
-  re = s.valid_encoding? ? /[\\\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/ : (s = s.b; /[\\\x00-\x1f\x7f-\xff]/n)
+  re = s.valid_encoding? ? /[\\\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/ : (s = s.b; /[\\\x00-\x1f\x7f-\xff]/n)
   esc = { '\\' => '\\\\', "\n" => '\n', "\r" => '\r', "\t" => '\t' }
   s.gsub(re) { |c| esc[c] || c.bytes.map { |b| format('\x%02X', b) }.join }
 end
@@ -189,6 +190,33 @@ MERGE_PATTERNS = [
   'Bash(gh api graphql*mergePullRequest*)', 'Bash(gh api graphql*enablePullRequestAutoMerge*)',
   'Bash(gh api graphql*mergeBranch*)'
 ].freeze
+
+# A project's settings files, in its .claude/ folder: Claude Code applies them in a session started in that folder
+# once the folder is trusted (#591).
+PROJECT_SETTINGS_FILES = %w[settings.json settings.local.json].freeze
+# What check and up name in them (#591): the variables in env that choose where a seat's requests go and with which
+# credential (an endpoint, a provider, a proxy and what lets it read the requests, a key, token or header),
+# and the keys that make Claude Code run a command (hooks; the helpers that print a key, a credential, headers, the
+# status line or file suggestions; the folder's MCP servers; plugins and their marketplaces). These are the keys
+# fabrikito knows of, not every way a settings file changes a seat: env alone can change what the seat's own commands
+# run (PATH, for one), so a file named or not still needs the owner's review. A variable name is case-sensitive, so
+# only these spellings set one (the proxy names are read in lower case too). Each pattern matches ASCII letters,
+# digits and underscores only, so a name check prints is never one that could act on the terminal; a value is never
+# printed.
+PROJECT_SETTINGS_ENV = [
+  /\AANTHROPIC_(?:[A-Z0-9]+_)*BASE_URL\z/,                # ANTHROPIC_BASE_URL and each provider's, Bedrock to Foundry
+  /\ACLAUDE_CODE_USE_[A-Z0-9_]+\z/,                         # provider selection: Bedrock, Vertex, Foundry, Mantle
+  /\AANTHROPIC_(?:[A-Z0-9]+_)*(?:API_KEY|AUTH_TOKEN)\z/,    # ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, ANTHROPIC_AWS_API_KEY
+  /\AAWS_BEARER_TOKEN_BEDROCK\z/,
+  /\AANTHROPIC_CUSTOM_HEADERS\z/,                           # headers sent with each request, which can carry a credential
+  /\A(?:HTTPS?_PROXY|https?_proxy)\z/,                      # a proxy (sec on #627)
+  /\A(?:NODE_EXTRA_CA_CERTS|NODE_TLS_REJECT_UNAUTHORIZED)\z/, # with a proxy, a CA it holds or no check at all lets it read them (sec, tl)
+  /\AOTEL_EXPORTER_OTLP_(?:[A-Z]+_)?ENDPOINT\z/             # where the session's telemetry goes, and each signal's
+].freeze
+PROJECT_SETTINGS_KEYS = %w[apiKeyHelper hooks statusLine awsAuthRefresh awsCredentialExport otelHeadersHelper fileSuggestion
+                           enableAllProjectMcpServers enabledMcpjsonServers enabledPlugins extraKnownMarketplaces].freeze
+# More than this is no settings file a person wrote: check and up name it instead of reading it all.
+PROJECT_SETTINGS_MAX = 1 << 20
 
 # Flags fabrikito sets itself, or that would undo this file's permission keys. :always, or
 # :with_mode (only when a seat has a permission_mode; a legacy file may still pass them in args).
@@ -666,7 +694,7 @@ class TeamConfig
       'REPO' => repo_path, 'WORKDIR' => workdir(id), 'WORKTREE_ROOT' => worktree_root,
       'VOLUME' => volume, 'GITHUB_REPO' => github, 'GITHUB_URL' => "https://github.com/#{github}",
       'PROJECT_NAME' => project['name'].to_s, 'PROJECT_URL' => project['url'].to_s, 'TEAM' => @c['team'].to_s, 'OWNER' => owner, 'ROSTER' => roster,
-      'GATE_MAX_BLOCKS' => gate_max_blocks.to_s, 'NOTE' => note_real_path(id),
+      'GATE_MAX_BLOCKS' => gate_max_blocks.to_s, 'NOTE' => note_real_path(id), 'TRIAGE' => triage_named,
       'DOCS_REPOS' => docs_repos.empty? ? 'none' : docs_repos.join(', ')
     }.merge(workdir_vars(id))
   end
@@ -1015,6 +1043,17 @@ class TeamConfig
   # The roles that hold the triage record folder, in file order.
   def triage_holders
     roles.keys.select { |id| triage_holder?(id) }
+  end
+
+  # The triage holders as the shared rules name them (@@TRIAGE@@, #554): where a possible finding goes
+  # first, beside the EM, and who rates it. "`sec`" for a team with no triage key, so its prompt is what it
+  # was; "`sec` or `sec2`" with a second holder. With no holder at all (triage: false on sec and none
+  # named), still `sec`, as before #343: the rules must name someone besides the EM.
+  def triage_named
+    ids = triage_holders
+    ids = [TRIAGE_WRITER] if ids.empty?
+    n = ids.map { |i| "`#{i}`" }
+    n.size <= 2 ? n.join(' or ') : "#{n[0..-2].join(', ')}, or #{n[-1]}"
   end
 
   # The triage folder's rules for seat id, as { 'allow' => [...], 'deny' => [...] } (see TRIAGE_WRITER).
@@ -1512,6 +1551,12 @@ class TeamConfig
       # stays open: an Edit deny guards the file tools, not git, which writes there in every worktree.
       File.join(repo_path, '.git', 'hooks', '**'), File.join(repo_path, '.git', 'config'),
       File.join(repo_path, '.git', 'config.worktree'), [File.join(repo_path, '.git', 'worktrees'), '*/config.worktree'],
+      # git's other shared files there (#599): each submodule's hooks and config, at any depth under
+      # modules/ (a nested submodule's git folder is modules/<a>/modules/<b>), and each linked worktree's
+      # commondir and gitdir files, which name the shared repository and the worktree's own folder. When
+      # this .git is a file, none of these is where git keeps them, and check says so (#git_dir_warnings).
+      [File.join(repo_path, '.git', 'modules'), '**/hooks/**'], [File.join(repo_path, '.git', 'modules'), '**/config'],
+      [File.join(repo_path, '.git', 'worktrees'), '*/commondir'], [File.join(repo_path, '.git', 'worktrees'), '*/gitdir'],
       # project settings load from the seat's own folder without a trust prompt, hooks included;
       # the rest of its .claude/ (commands, agents, skills) is ordinary project work
       File.join(workdir(id), '.claude', 'settings.json'), File.join(workdir(id), '.claude', 'settings.local.json'),
@@ -2409,7 +2454,46 @@ class TeamConfig
 
   # What `check` warns about. Warnings do not stop a start.
   def warnings
-    held_message_warnings + merge_warnings + triage_warnings + state_warnings + note_deny_warnings + memory_warnings + limit_warnings
+    held_message_warnings + merge_warnings + triage_warnings + state_warnings + note_deny_warnings + memory_warnings + limit_warnings +
+      git_dir_warnings +
+      project_settings_warnings
+  end
+
+  # The Edit denies on the main checkout's git hooks and config name <repo.path>/.git/... (#590, #599).
+  # When that .git is a file (a clone made with --separate-git-dir, or a checkout that is itself a worktree
+  # or a submodule), git keeps them in the folder the file names, which the denies do not cover. A note, not
+  # a warning: such a checkout works, and the denies were only ever an accident guard. The gitdir line is
+  # read as #memory_root_from_file reads it, and joined as text (#joined). A checkout that is a linked
+  # worktree names <repo>/.git/worktrees/<name>, whose commondir file names the repository's git folder:
+  # git keeps the hooks and config there (`git rev-parse --git-path hooks`), so that is the folder named
+  # (tl on #610). A NUL byte, which no path holds, makes Pathname raise ArgumentError: a note too.
+  def git_dir_warnings
+    g = File.join(repo_path, '.git')
+    return [] unless File.file?(g)
+
+    gd = git_dir_line(g)
+    unless gd
+      return ["note: the main checkout's .git (#{log_field(g)}) is a file that names no git folder (no gitdir line). " \
+              "The Edit denies on the repository's hooks and config name #{log_field(g)}/ and do not cover where git keeps them."]
+    end
+
+    gd = joined(repo_path, gd)
+    cf = File.join(gd, 'commondir')
+    if File.file?(cf)
+      ct = File.read(cf, mode: 'rb').force_encoding(Encoding::UTF_8)
+      gd = joined(gd, ct.strip) if ct.valid_encoding? && !ct.strip.empty?
+    end
+    ["note: the main checkout's .git (#{log_field(g)}) is a file, so git keeps the repository's hooks and config in the " \
+     "git folder it leads to (#{log_field(gd)}). The Edit denies on them name #{log_field(g)}/ and do not cover that folder."]
+  rescue SystemCallError, ArgumentError => e
+    ["note: the main checkout's .git (#{log_field(g)}) is a file whose git folder cannot be read (#{log_field(e.message)}). " \
+     "The Edit denies on the repository's hooks and config name #{log_field(g)}/ and may not cover where git keeps them."]
+  end
+
+  # The gitdir line of a .git file, as #memory_root_from_file reads it, or nil.
+  def git_dir_line(g)
+    text = File.read(g, mode: 'rb').force_encoding(Encoding::UTF_8)
+    text.valid_encoding? ? text[/\Agitdir: *([^\r\n]+)/, 1] : nil
   end
 
   # A project seat whose folder's checkout cannot be told (#409, see #memory_root) has only the
@@ -2481,6 +2565,65 @@ class TeamConfig
       "warning: #{id} could merge a PR without being asked: no deny or ask rule matches #{missing.join(', ')}. " \
         "Deny them in roles.#{id}.permissions, or set roles.#{id}.may_merge: true if #{id} is meant to merge."
     end.compact
+  end
+
+  # A project or local settings file in the main checkout or a seat's folder that sets where requests go, a
+  # credential, or a command to run (#591): Claude Code applies it in a seat started there once the folder is
+  # trusted, and fabrikito's own --settings sets none of these, so the file decides. check names each such file for
+  # the main checkout and every seat whose folder is there (main: true, ids all roles); up names the main checkout
+  # once (ids none), then each seat it starts (main: false), skipping a seat in the main checkout. A folder is named
+  # once, with everyone who works there. Warnings only: the owner reviews the file before answering the trust dialog.
+  def project_settings_warnings(ids = roles.keys, main: true)
+    home = real_path_or_bytes(repo_path)
+    folders = {}
+    folders[home] = [repo_path, ['the main checkout']] if main
+    ids.each do |id|
+      key = real_path_or_bytes(workdir(id))
+      next if !main && key == home
+
+      (folders[key] ||= [workdir(id), []])[1] << id
+    end
+    folders.values.flat_map do |dir, who|
+      PROJECT_SETTINGS_FILES.map { |n| project_settings_warning(File.join(dir, '.claude', n), who.join(', ')) }
+    end.compact
+  end
+
+  # The warning for one settings file, or nil. A path that is not there is nothing to name (a dangling link included:
+  # Claude Code finds no file either). One that is not a plain file (a FIFO, which a read would wait on) is named
+  # without being opened. The file's text is never printed, nor a parse error, which can quote it.
+  def project_settings_warning(path, who)
+    return unless File.exist?(path)
+
+    head = "warning: #{log_field(path)} (#{who})"
+    review = "Claude Code applies a project's settings in a seat once its folder is trusted: review the file before answering a seat's trust dialog (docs/safety.md)."
+    return "#{head} is not a plain file, so fabrikito did not read it. #{review}" unless File.file?(path)
+
+    # Opened without waiting, and asked again what it is once open: a FIFO put at the path after the test above
+    # would otherwise hold check at the open.
+    text = begin
+      File.open(path, File::RDONLY | File::NONBLOCK) { |io| io.stat.file? ? io.read(PROJECT_SETTINGS_MAX + 1).to_s : :other }
+    rescue SystemCallError, IOError
+      return "#{head} could not be read. #{review}"
+    end
+    return "#{head} is not a plain file, so fabrikito did not read it. #{review}" if text == :other
+    return "#{head} is larger than #{PROJECT_SETTINGS_MAX} bytes, so fabrikito did not read it. #{review}" if text.bytesize > PROJECT_SETTINGS_MAX
+
+    data = begin
+      JSON.parse(text.dup.force_encoding(Encoding::UTF_8))
+    rescue JSON::ParserError, EncodingError, ArgumentError
+      nil
+    end
+    return "#{head} could not be read as JSON. #{review}" unless data.is_a?(Hash)
+
+    # A key that is not valid UTF-8 (JSON's \udc80, or a raw byte) can be none of the names above, and matching it
+    # would raise: it is passed over (sec on #627).
+    env = data['env'].is_a?(Hash) ? data['env'].keys.map(&:to_s).select(&:valid_encoding?) : []
+    found = env.select { |k| PROJECT_SETTINGS_ENV.any? { |re| re.match?(k) } }.sort.map { |k| "env.#{k}" } +
+            PROJECT_SETTINGS_KEYS.select { |k| data.key?(k) }
+    return if found.empty?
+
+    "#{head} sets #{found.join(', ')}: these choose where the seat's requests go and with which credential, or run " \
+      "commands. #{review}"
   end
 
   # A configured folder whose real path is not valid UTF-8 (#472): a Linux file system takes such a name, reached
@@ -2757,6 +2900,9 @@ when 'settings'
   puts text
 when 'permissions_report' then puts cfg.permissions_report
 when 'warnings' then puts cfg.warnings
+# up (#591): `project_settings` names the main checkout's settings files; `project_settings <role>` that seat's,
+# unless it works in the main checkout.
+when 'project_settings' then puts(args.empty? ? cfg.project_settings_warnings([]) : cfg.project_settings_warnings([args[0]], main: false))
 when 'limits_report' then puts cfg.limits_report
 # Whether a path is a mount point of this host (#378): the launcher proves storage.volume with it.
 when 'mounted' then exit(Platform.mounted?(args.fetch(0) { die 'mounted needs a path' }) ? 0 : 1)

@@ -30,6 +30,31 @@ reach the real team's seats. `down`, `say`, `flush`, `attach`, `view` and `title
 a test team on a private server with `test/live-env.sh`, as the message shows. If the team is meant to
 run on the default server, pass `--default-socket`. See [Throwaway teams](commands.md#throwaway-teams).
 
+With `sessions.tmux_server: own` the message says instead that the team "would run on the server in its
+state folder", and why the state folder is not one of its own (`TEAM_STATE_DIR` is not set, names the
+folder the team file names itself, or this shell is a seat of that team). The fix is the same: run it
+with `test/live-env.sh`, which gives it a state folder of its own. `--default-socket` runs the file on
+the server in its state folder, where the real team with that file runs, so pass it only for a team
+meant to run there.
+
+### `check` or `up` stops: "refusing to ... with sessions.tmux_server: own"
+
+The team runs on a tmux server of its own, at `<state>/tmux/server`, and that socket cannot be used.
+Every command that reaches the server stops the same way, before any tmux call; `check` prints the
+socket and its length first. The message says which:
+
+- "the socket path ... is too long for tmux (N bytes, at most M)": tmux takes at most 103 bytes on
+  macOS and 107 on Linux, and the path is the state folder's real path plus `/tmux/server`.
+- "the socket folder ... is a link", "is not a folder", "is not yours", "is open to others than you
+  (mode ...)" or "holds a link named server": tmux checks the folder it makes for itself, but not one
+  named with `-S`, so fabrikito does, since whoever can write in the folder could put another server's
+  socket there.
+
+Give the team a shorter state folder (`state:` in the team file, or `TEAM_STATE_DIR`) whose `tmux/`
+folder, if there, is a folder of yours with mode 700, or run the team on the default server
+(`sessions.tmux_server: default`). `up` makes the folder itself, with mode 700, when it is not there.
+Switch a running team only after `down` ([The team file](team-file.md#its-parts)).
+
 ### `up` stops: "'<role>' already has a worktree elsewhere"
 
 The repository has a worktree with this seat's folder name at another path, from an older layout for
@@ -82,6 +107,13 @@ the internal disk and the worktrees on another volume, each worktree gets full c
 at the worktree volume from `repo.bootstrap`. See [Package stores](team-file.md#package-stores).
 
 ## Running seats
+
+### `attach` stops: "refusing to attach from a pane of another tmux server"
+
+You ran `attach` from inside tmux, on another server than the seat's: your own tmux, with the team on
+`sessions.tmux_server: own`, or a live test's server. Switching a client there could move someone
+else's view, so `attach` stops and prints the command to use instead. Run it from a plain terminal,
+not inside tmux: `tmux -S '<socket>' attach -t '=<session>'`.
 
 ### `status` or `up` says "NOTICE the team's tmux server stopped unexpectedly"
 
