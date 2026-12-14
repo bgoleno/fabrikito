@@ -2121,17 +2121,21 @@ say_plain() {
 
 # The number of the first line of plain text $1 (say_plain's output) that starts with a [from ...] label, or
 # nothing (#514). Such a line reads in the seat's pane as a separate message from that sender, so say refuses
-# the message rather than mark its lines: the seat and the log then keep exactly what was typed, as for a
-# kickoff and prompts.project, which team_config refuses by the same test. The line is read as a reader sees
-# it: NFKC (a fullwidth bracket is a bracket), format characters (Cf) out, any case, after leading white
-# space; U+2028 and U+2029 break lines too. The two are built with pack, and \p{Cf} from a UTF-8 string:
-# ruby 2.6 refuses a \u escape above U+007F in a -e script under LC_ALL=C. Exits 1 if ruby fails.
+# the message rather than mark its lines: the seat and the log then keep exactly what was typed, as
+# team_config does for a kickoff and prompts.project (which refuses a label anywhere in the text; here only a
+# label at a line start reads as a new message). The line is read as a reader sees it: NFKC (a fullwidth
+# bracket is a bracket); format characters (Cf), marks (M) and unassigned characters (Cn) out, as they draw
+# nothing on their own (ruby 2.6 reads marks newer than Unicode 12.1 as Cn; sec2 on #662); the Hangul fillers
+# U+115F, U+1160, U+3164 and U+FFA0 as spaces, as they draw a blank; any case, after leading white space;
+# U+2028 and U+2029 break lines too. Those characters are built with pack, and the classes from a UTF-8
+# string: ruby 2.6 refuses a \u escape above U+007F in a -e script under LC_ALL=C. Exits 1 if ruby fails.
 say_label_line() {
   ruby --disable-gems -e '
     s = ARGV[0].dup.force_encoding("UTF-8")
-    sep = Regexp.new("[\n" + [0x2028, 0x2029].pack("U*") + "]"); cf = Regexp.new("\\p{Cf}".encode("UTF-8"))
+    sep = Regexp.new("[\n" + [0x2028, 0x2029].pack("U*") + "]"); gone = Regexp.new("[\\p{Cf}\\p{M}\\p{Cn}]".encode("UTF-8"))
+    fill = Regexp.new("[" + [0x115F, 0x1160, 0x3164, 0xFFA0].pack("U*") + "]")
     s.split(sep, -1).each_with_index do |l, i|
-      if l.unicode_normalize(:nfkc).gsub(cf, "") =~ /\A[[:space:]]*\[[[:space:]]*from\b/i then print i + 1; break end
+      if l.unicode_normalize(:nfkc).gsub(gone, "").gsub(fill, " ") =~ /\A[[:space:]]*\[[[:space:]]*from\b/i then print i + 1; break end
     end' -- "$1"
 }
 
