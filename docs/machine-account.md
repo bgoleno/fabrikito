@@ -127,7 +127,13 @@ from a seat too. Three common ones undo the separation without any sign:
   takes precedence over the `your-bot` login `gh` has stored, so a token of yours there makes every
   seat act as you.
 
-Step 7 checks for the last two from a seat. The limit: a machine account keeps the seats from acting as
+Less common ones work the same way: an `ssh-agent` holding your key that a seat reaches through
+`SSH_AUTH_SOCK`, or your github.com login in `~/.netrc` or in git's own credential store, which `git`
+may use before `gh` (not tested).
+
+Step 7 checks for the three above from a seat: `gh auth status` names the active account and where its
+token comes from, and `git remote -v` shows an SSH remote. It does not look for the less common ones.
+The limit: a machine account keeps the seats from acting as
 you by accident, and keeps the history apart. It is no boundary against a seat that sets out to use a
 credential of yours that its OS user can read.
 
@@ -158,8 +164,10 @@ credential of yours that its OS user can read.
     single user, and its mode "For pull requests only" lets an actor merge through a PR while still
     refusing its direct pushes. GitHub's documentation lists the roles the list may name, but does not
     say which of them a collaborator on a repository owned by a personal account holds, so whether a
-    role entry reaches `your-bot` there is not stated. Confirm it in your repository's own ruleset form,
-    and with the check above, before relying on it. If it does, the engineering manager merges as today;
+    role entry reaches `your-bot` there is not stated. Confirm it before relying on it: in your
+    repository's own ruleset form, and with the browser check above, which here must show the opposite
+    result: signed in as `your-bot`, the merge button of its pull request offers to merge (click
+    nothing). If it does, the engineering manager merges as today;
     the bypass is open to every seat's token, and a role on the list covers every collaborator who holds
     it.
   - *An organization.* Moving the repositories to a GitHub organization makes fine-grained tokens and
