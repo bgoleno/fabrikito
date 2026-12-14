@@ -1574,7 +1574,10 @@ ensure_claude_copy() {
 seat_exe() {
   local tty pid exe
   tty=$(tmux_call display-message -p -t "=$(session "$1"):" '#{pane_tty}' 2>/dev/null) || { echo "?"; return; }
-  pid=$(ps -t "${tty#/dev/}" -o pid=,comm= | awk '$2 ~ /(^|\/)claude(\.exe)?$/ { print $1; exit }')
+  # The whole of comm, not awk's second field: on macOS comm is the executable's path, and the team's copy is
+  # under the state folder, whose path may hold a space or a tab (#505).
+  pid=$(ps -t "${tty#/dev/}" -o pid=,comm= |
+    awk '{ p = $1; sub(/^[ \t]*[0-9]+[ \t]+/, ""); if ($0 ~ /(^|\/)claude(\.exe)?$/) { print p; exit } }')
   [ -n "$pid" ] || { echo "-"; return; }
   exe=$(exe_of_pid "$pid") && [ -n "$exe" ] || { echo "?"; return; }
   echo "$exe"

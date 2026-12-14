@@ -176,11 +176,22 @@ e9s down --yes >/dev/null 2>&1
 # The apostrophe above leaves an untouched shell waiting at an open quote, so nothing after the ; would run even
 # without the fix. A state folder with only a space and a ; shows the ; is not run: without the fix, the pane runs
 # touch ran562b in the seat folder.
-e9=$T/s562b/"st562b x;touch ran562b;y"; mkdir -p "$e9"
+e9=$T/s562b/"st562b x;touch ran562b;y"; mkdir -p "$e9"; e9r=$(cd "$e9" && pwd -P)
 e9s up --no-view >/dev/null 2>&1
 e9o=; for e9i in $(seq 1 50); do e9o=$(e9s status 2>&1); echo "$e9o" | grep -E '^x ' | grep -qE "/bin/claude-|REPLACED" && break; sleep 0.2; done
 echo "$e9o" | grep -E '^x ' | grep -qF "/bin/claude-" && [ ! -e "$T/w562/ran562b" ] && [ ! -e "$HOME/ran562b" ] \
   && ok "up starts a seat whose state folder holds a space and a ;, and runs nothing after the ;" || { bad "up starts a seat whose state folder holds a space and a ;, and runs nothing after the ;"; echo "$e9o" | LC_ALL=C cat -v | tail -3; ls -l "$T/w562/ran562b" "$HOME/ran562b" 2>&1 | head -2; }
+# The seat's claude is the team's copy, under the state folder. On macOS ps names a process by its executable's
+# whole path, and seat_exe took the second field of that line, which a space in the path cut short: status
+# showed no executable, check listed no seat for the copy, and up did not say when the copy was replaced.
+e9k=$(e9s check 2>&1 | grep -F "/bin/claude-")
+echo "$e9o" | grep -E '^x ' | grep -qF "$e9r/bin/claude-" && printf '%s\n' "$e9k" | grep -qE '\): x$' \
+  && ok "status and check name the claude copy a seat runs when the state folder path holds a space" || { bad "status and check name the claude copy a seat runs when the state folder path holds a space"; echo "$e9o" | LC_ALL=C cat -v | tail -1; printf '%s\n' "$e9k" | LC_ALL=C cat -v | tail -2; }
+for e9c in "$e9"/bin/claude-*/claude; do break; done
+mkdir -p $T/cc && cc -o $T/cc/claude $T/c.c && mv $T/cc/claude "$e9c"
+e9o=$(e9s status 2>&1); e9u=$(e9s up --no-view 2>&1)
+echo "$e9o" | grep -E '^x ' | grep -q REPLACED && echo "$e9u" | grep -q "ATTENTION x .*replaced" \
+  && ok "status shows REPLACED and up asks for a restart when that seat's claude copy is replaced" || { bad "status shows REPLACED and up asks for a restart when that seat's claude copy is replaced"; echo "$e9o" | LC_ALL=C cat -v | tail -1; echo "$e9u" | LC_ALL=C cat -v | tail -3; }
 e9s down --yes >/dev/null 2>&1
 rm -rf "$T/s562" "$T/s562b" "$T/w562" "$T/k562"
 e2e_end=claude-copy # the last line: test/e2e.sh checks that the file ran to here
