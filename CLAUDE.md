@@ -33,10 +33,11 @@ together in one iTerm tab. Read `README.md` for the overview, `docs/` for use, a
 ## Rules for this repo
 - Nothing tracked may name a specific project, person, drive or path of the user's. A project's own team
   file and prompts live in the git-ignored `teams/` and `projects/`. Scan after `git add` and before
-  committing (`git grep` reads tracked files, so a new file counts once it is staged), with your own
-  values in place of `<names>` and `<owner login>`:
-  `git grep -n -i -E "<names>" | sed -E 's#github\.com/<owner login>/fabrikito(\.git)?([^-_.A-Za-z0-9]|$)#\2#g' | grep -i -E "<names>"`
-  must print nothing. `<names>` is one pattern, `a|b|c`: your login and your name, your e-mail address,
+  committing (`git grep --cached` reads what is staged, so it sees what the commit will hold, a new file
+  included), with your own values in place of `<names>` and `<owner login>`:
+  `git grep --cached -n -i -E "<names>" | sed -E 's#github\.com/<owner login>/fabrikito(\.git)?([^-_.A-Za-z0-9]|$)#\2#g' | grep -i -E "<names>|^Binary file "`
+  must print nothing. For a binary file `git grep` prints only `Binary file <path> matches`, which the
+  last `grep` keeps: check such a file by hand. `<names>` is one pattern, `a|b|c`: your login and your name, your e-mail address,
   the user name in your home folder's path, each drive name, and the name of each other project you run
   a team for (fabrikito's former name, `software-factory`, which the code keeps for the old lock folder,
   #273, is not one). The `sed` removes the one allowed form, the repository's own URL, and only where the
