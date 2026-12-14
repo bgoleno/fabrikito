@@ -295,7 +295,22 @@ The [sandbox](https://code.claude.com/docs/en/sandboxing) is the OS-level contro
 whatever the command text, but the launcher does not turn it on: seats run without one unless settings
 that apply to them enable it. The hard rules in the shared prompt (`roles/common.md`) still apply;
 read them before changing them. A seat started in a folder Claude Code has not seen stops at a trust
-dialog until a human answers it once; `up` reports which seats those are.
+dialog until a human answers it once; `up` reports which seats those are. Answering it trusts the folder, and a
+project's `.claude/` settings (`settings.json` and `settings.local.json`) then apply in the seat. Their `env` can send
+the seat's requests, with its credential, to another address, and their `hooks` and helper commands run commands.
+fabrikito's generated settings set none of these, so review a folder's `.claude/` settings before answering its trust
+dialog. `check` and `up` name a file in the main checkout or a seat's folder that sets one of the keys they know of,
+with the key and never its value ([#591](../../../issues/591)):
+- in `env`: an API endpoint (`ANTHROPIC_BASE_URL` and each provider's), a provider (`CLAUDE_CODE_USE_*`), a key or
+  token (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and the like, `AWS_BEARER_TOKEN_BEDROCK`),
+  `ANTHROPIC_CUSTOM_HEADERS`, a proxy (`HTTPS_PROXY`, `HTTP_PROXY`, in either case), `NODE_EXTRA_CA_CERTS` or
+  `NODE_TLS_REJECT_UNAUTHORIZED`, and the telemetry endpoints (`OTEL_EXPORTER_OTLP_*ENDPOINT`);
+- at the top level: `hooks`, `apiKeyHelper`, `statusLine`, `fileSuggestion`, `awsAuthRefresh`, `awsCredentialExport`,
+  `otelHeadersHelper`, `enableAllProjectMcpServers`, `enabledMcpjsonServers`, `enabledPlugins` and
+  `extraKnownMarketplaces`.
+
+That list is not every way a settings file changes a seat (`env` alone can change what the seat's own commands run,
+through `PATH` for one), so a file they do not name still needs the review.
 
 ## Second security seat
 

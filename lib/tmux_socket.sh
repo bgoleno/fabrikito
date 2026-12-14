@@ -5,17 +5,27 @@
 # The socket path a plain `tmux` command run from here reaches, as written, worked out the way tmux 3.7
 # picks it: the one named in $TMUX when that is set and its socket part is not empty (tmux, and
 # test/guard/tmux, ignore a value that starts with a comma, #469), else tmux-<uid>/default under
-# TMUX_TMPDIR. tmux falls back to /tmp, silently, when TMUX_TMPDIR is empty or names a folder that does
-# not exist (seen 2026-10-30), so those count as /tmp. A value with a colon is taken as /tmp too, since it
-# cannot be told apart. Callers take it with a . after it, which keeps a trailing newline the $( ) would drop.
+# TMUX_TMPDIR. tmux falls back to /tmp, silently, when TMUX_TMPDIR is empty or names nothing that is there
+# (seen 2026-10-30), so those count as /tmp. tmux expands TMUX_TMPDIR after it splits its list of socket
+# folders on colons (make_label and expand_paths in tmux.c), so a value with a colon is one folder to it, used
+# whole when it is there (seen in tmux 3.4 and 3.8a, #605). A value that is there but is no folder (a file) is
+# kept too, as tmux keeps it: tmux then fails every call that names no socket, and so does
+# tmux_socket_dir_ready for the folder below it; fabrikito refuses it by name first (tmpdir_refuse). Callers
+# take it with a . after it, which keeps a trailing newline the $( ) would drop.
 tmux_socket_path() {
   local d
   if [ -n "${TMUX:-}" ] && [ "${TMUX#,}" = "$TMUX" ]; then
     printf '%s' "${TMUX%%,*}"
   else
     d=${TMUX_TMPDIR:-}
-    case $d in "" | *:*) d=/tmp ;; esac
-    [ -d "$d" ] || d=/tmp
+    # tmux keeps the value when realpath(3) resolves it, and takes what realpath gives. stat agrees with
+    # realpath but for a file spelt with a trailing slash, /. or /.. after it, which macOS's realpath resolves
+    # (tl on #626): realpath_past_stat (lib/platform.sh) gives that answer there.
+    if [ -z "$d" ]; then
+      d=/tmp
+    elif [ ! -e "$d" ]; then
+      d=$(realpath_past_stat "$d") || d=/tmp
+    fi
     printf '%s' "$d/tmux-$(id -u)/default"
   fi
 }

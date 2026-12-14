@@ -124,6 +124,46 @@ lt $S -c $T/lt.yaml up --no-view --default-socket
 mkdir -p $T/inst/teams; cp $SRC/fabrikito $T/inst/fabrikito; for p in lib roles plugin; do ln -s $SRC/$p $T/inst/$p; done; cp $T/lt.yaml $T/inst/teams/lt.yaml
 lt $T/inst/fabrikito -c $T/inst/teams/lt.yaml up --no-view
 [ "$calls" -gt 0 ] && ! echo "$out" | grep -qF "default tmux server" && ok "up goes ahead on the default server for a team file in teams/" || { bad "up for a team file in teams/ (rc=$rc, calls=$calls)"; echo "$out"; }
+# Two TMUX_TMPDIR layouts tmux reads otherwise than a plain folder (#605). tmux expands TMUX_TMPDIR after it
+# splits its list of socket folders on colons, so a value with a colon is one folder to it: used when it is
+# there, /tmp when not. And it takes a value that is there but is no folder, then fails every call that names
+# no socket ("couldn't create directory <it>/tmux-<uid>"). The launcher follows the first and refuses the
+# second, naming it; before #605 it took /tmp for both, so a team in teams/ went to the default server.
+lt_tr=$(cd -P -- $T && pwd -P); lt_uid=$(id -u)
+mkdir -p "$T/co:lon"
+lt "TMUX_TMPDIR=$T/co:lon" $S -c $T/lt.yaml up --no-view
+[ "$calls" -gt 0 ] && grep -qF -- "-S $lt_tr/co:lon/tmux-$lt_uid/default " $T/notmux.log && ! echo "$out" | grep -qF "default tmux server" \
+  && ok "up follows tmux for a TMUX_TMPDIR folder whose name holds a colon: its socket is in that folder, not under /tmp" || { bad "up with a TMUX_TMPDIR folder whose name holds a colon (rc=$rc, calls=$calls)"; echo "$out"; cat $T/notmux.log; }
+lt "TMUX_TMPDIR=$T/co:lon" $S -c $T/lt.yaml check
+echo "$out" | grep -qF "socket $lt_tr/co:lon/tmux-$lt_uid/default (sessions.tmux_server: default)" \
+  && ok "check shows the socket in a TMUX_TMPDIR folder whose name holds a colon" || { bad "check with a TMUX_TMPDIR folder whose name holds a colon (rc=$rc)"; echo "$out" | grep -F "tmux      :"; }
+lt "TMUX_TMPDIR=$T/no:such" $S -c $T/lt.yaml up --no-view
+refused_default && ok "up refuses a TMUX_TMPDIR with a colon that names no folder (tmux then uses /tmp)" || { bad "up with a TMUX_TMPDIR with a colon that names no folder (rc=$rc, calls=$calls)"; echo "$out"; }
+printf 'x\n' > $T/tmpdir-file
+lt_file_refused() { [ $rc -ne 0 ] && echo "$out" | grep -qF "TMUX_TMPDIR ($T/tmpdir-file) is not a folder" && echo "$out" | grep -qF "couldn't create directory $T/tmpdir-file/tmux-$lt_uid"; }
+lt TMUX_TMPDIR=$T/tmpdir-file $T/inst/fabrikito -c $T/inst/teams/lt.yaml up --no-view
+lt_file_refused && [ "$calls" = 0 ] && ok "up refuses a TMUX_TMPDIR that is a file, naming it, before any tmux call, for a team file in teams/ (tmux fails every call then)" || { bad "up with a TMUX_TMPDIR that is a file (rc=$rc, calls=$calls)"; echo "$out"; }
+lt TMUX_TMPDIR=$T/tmpdir-file $T/inst/fabrikito -c $T/inst/teams/lt.yaml check
+lt_file_refused && ok "check refuses a TMUX_TMPDIR that is a file, naming it" || { bad "check with a TMUX_TMPDIR that is a file (rc=$rc)"; echo "$out" | tail -3; }
+lt TMUX_TMPDIR=$T/tmpdir-file $T/inst/fabrikito -c $T/inst/teams/lt.yaml status
+lt_file_refused && [ "$calls" = 0 ] && ok "status refuses a TMUX_TMPDIR that is a file, before any tmux call, instead of saying no server runs" || { bad "status with a TMUX_TMPDIR that is a file (rc=$rc, calls=$calls)"; echo "$out"; }
+# The file spelt with a trailing slash, or /.. after it (tl on #626). tmux takes what realpath(3) gives:
+# macOS's resolves both (the file, and the folder it is in) where stat fails, glibc's fails on both as stat
+# does, so tmux on Linux takes /tmp. The launcher follows each platform: on macOS it refuses the first and
+# uses the folder for the second; on Linux both go to /tmp.
+lt "TMUX_TMPDIR=$T/tmpdir-file/" $T/inst/fabrikito -c $T/inst/teams/lt.yaml up --no-view
+if [ "$FAB_OS" = macos ]; then
+  [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "TMUX_TMPDIR ($T/tmpdir-file/) is not a folder" && echo "$out" | grep -qF "couldn't create directory $lt_tr/tmpdir-file/tmux-$lt_uid" \
+    && ok "up refuses a TMUX_TMPDIR that is a file spelt with a trailing slash, as macOS's realpath resolves it to the file" || { bad "up with a TMUX_TMPDIR of a file and a trailing slash (rc=$rc, calls=$calls)"; echo "$out"; }
+else
+  [ "$calls" -gt 0 ] && grep -qF -- "-S /tmp/tmux-$lt_uid/default " $T/notmux.log && ok "up takes /tmp for a TMUX_TMPDIR that is a file spelt with a trailing slash, as glibc's realpath fails on it" || { bad "up with a TMUX_TMPDIR of a file and a trailing slash (rc=$rc, calls=$calls)"; echo "$out"; head -2 $T/notmux.log; }
+fi
+lt "TMUX_TMPDIR=$T/tmpdir-file/.." $T/inst/fabrikito -c $T/inst/teams/lt.yaml up --no-view
+if [ "$FAB_OS" = macos ]; then lt_want=$lt_tr/tmux-$lt_uid/default; else lt_want=/tmp/tmux-$lt_uid/default; fi
+[ "$calls" -gt 0 ] && grep -qF -- "-S $lt_want " $T/notmux.log && ! echo "$out" | grep -qF "is not a folder" \
+  && ok "up takes the socket folder tmux takes for a TMUX_TMPDIR of a file with /.. after it (macOS: the file's folder; Linux: /tmp)" || { bad "up with a TMUX_TMPDIR of a file and /.. (rc=$rc, calls=$calls, want $lt_want)"; echo "$out"; head -2 $T/notmux.log; }
+lt TMUX_TMPDIR=$T/tmpdir-file TMUX=$T/tmux/tmux-$lt_uid/default,1,0 $T/inst/fabrikito -c $T/inst/teams/lt.yaml up --no-view
+[ "$calls" -gt 0 ] && ! echo "$out" | grep -qF "is not a folder" && ok "up goes ahead with a TMUX_TMPDIR that is a file when TMUX names the socket (tmux then reads no TMUX_TMPDIR)" || { bad "up with a file TMUX_TMPDIR and TMUX set (rc=$rc, calls=$calls)"; echo "$out"; }
 # The same rule for down (with and without --yes), say, attach and view (#105). A team of two
 # stand-in seats (fw-fa, fw-fb) runs on the e2e's private server. A copy of its team file outside
 # teams/ is then used with TMUX and TMUX_TMPDIR unset, so the launcher takes the default server, and
