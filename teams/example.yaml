@@ -90,8 +90,9 @@ sessions:
   # teams/ runs only with a state folder named by TEAM_STATE_DIR (test/live-env.sh run names one), or with
   # --default-socket. Session names stay machine-wide in SendMessage, so `prefix` must stay unique either way.
   # To switch a running team, run `down` first, then set the key and run `up`: each command looks on the
-  # server the key names, so with the key changed under it the seats on the default server are not found,
-  # and up would start a second set beside them.
+  # server the key names, so with the key changed under it the running seats are not found: up then stops
+  # at their worktrees and starts no seat, and only a seat that works in a project folder would get a second
+  # session beside the running one.
   # tmux_server: own
   claude:
     # Optional program that runs claude, for example an app that holds macOS privacy grants
