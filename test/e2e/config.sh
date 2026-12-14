@@ -796,7 +796,7 @@ want3=$(printf '%s\n' "$want" "Edit(/$RC/memreal/**)" | sort -u)
   || { bad "memory deny with a memory folder a link (#498)"; printf '%s\n' "$mmem"; }
 # A name over 200 characters is denied by its first 200 and a * (the hash cannot be computed): through a linked
 # projects/ only that folder is resolved, and the glob stays after it.
-rm "$C/cfg/projects/$(enc "$RT/repo")/memory" && rm -r "$C/cfg/projects" && ln -s $C/projreal $C/cfg/projects
+e498=$(enc "$RT/repo"); rm "$C/cfg/projects/$e498/memory" && rm -r "$C/cfg/projects" && ln -s $C/projreal $C/cfg/projects
 L498=$C/$(printf 'L%.0s' $(seq 1 210)); ln -s $T/repo $L498
 mk; sed_inplace "s#{ path: $T/repo,#{ path: $L498,#" $T/v.yaml
 mlong=$(m498 $T/v.yaml); long=$(enc "$L498")
