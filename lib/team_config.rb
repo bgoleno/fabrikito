@@ -229,6 +229,31 @@ RESERVED_FLAGS = {
   '--allow-dangerously-skip-permissions' => [:with_mode, 'use permission_mode']
 }.freeze
 
+# How claude reads the flags that take a value, from `claude --help` of Claude Code 2.1.316 (#154): its
+# parser (commander) gives a :required flag the next argument whatever it is, an :optional one the next
+# argument unless it starts with '-', and a :variadic one every next argument up to one that starts with
+# '-'. `--flag=value` is one argument. Every flag not listed takes no value. A short flag is listed under
+# its own letter. validate_args_prompt uses it so a flag's value is not taken for a prompt.
+ARG_VALUES = {
+  required: %w[--agent --agents --append-system-prompt --append-system-prompt-file --autocompact --debug-file
+               --effort --environment --fallback-model --input-format --json-schema --max-budget-usd --model -n
+               --name --output-format --permission-mode --permission-prompt-tool --permission-prompts --plugin-dir
+               --plugin-url --remote-control-session-name-prefix --session-id --setting-sources --settings
+               --system-prompt --system-prompt-file --system-prompt-snapshot],
+  optional: %w[--cloud -d --debug --from-pr --prompt-suggestions --remote-control -r --resume --teleport -w
+               --worktree],
+  variadic: %w[--add-dir --allowedTools --allowed-tools --betas --disallowedTools --disallowed-tools --file
+               --mcp-config --tools]
+}.flat_map { |kind, flags| flags.map { |f| [f, kind] } }.to_h.freeze
+# The long flags the same --help lists with no value: a bare word after one of these is no value of it,
+# so the refusal names no --flag=value spelling for it.
+ARG_NO_VALUE = %w[--allow-dangerously-skip-permissions --ax-screen-reader --bg --background --bare --brief --chrome
+                  --continue --dangerously-skip-permissions --desktop --disable-slash-commands
+                  --exclude-dynamic-system-prompt-sections --fork-session --forward-subagent-text --help --ide
+                  --include-hook-events --include-partial-messages --no-chrome --no-session-persistence --print
+                  --replay-user-messages --restricted --safe-mode --strict-mcp-config --tmux --verbose
+                  --version].freeze
+
 # Folders fabrikito owns under the state folder: settings, launch and prompts are rewritten for every
 # start; bin holds the copies of claude the seats run, made by up when missing (#50); setup holds the
 # mark up writes once a new worktree's repo.copy and repo.bootstrap have finished (#10). Seats may not
@@ -893,6 +918,67 @@ class TeamConfig
     a = claude['args'] || []
     die "'sessions.claude.args' must be a list" unless a.is_a?(Array)
     a.map(&:to_s)
+  end
+
+  # A prompt in args would reach every seat as its first turn, with no label, as if the owner had typed it;
+  # a seat's first turn is its kickoff (#154). The launcher puts these args before fabrikito's own flags and
+  # the kickoff, so a bare word anywhere here, not as a flag's value (ARG_VALUES), is a prompt for claude.
+  # Refused: -p and --print (alone, as --print=..., or among short flags such as -cp), a bare word, and
+  # anything after `--`. A flag not in ARG_VALUES takes no value, so a bare word after one is refused too,
+  # with the --flag=value spelling named. A flag that needs a value and is last would take fabrikito's next
+  # flag as its value, so it is refused as well.
+  def validate_args_prompt
+    a = args
+    i = 0
+    why = 'it would reach every seat as its first turn, with no label, as if the owner had typed it; a seat\'s first turn is its kickoff'
+    while i < a.length
+      arg = a[i]
+      i += 1
+      if arg == '--'
+        rest = a[i..-1]
+        die "sessions.claude.args: '#{log_field(rest.first)}' after '--' is a prompt: #{why}" unless rest.empty?
+        die "sessions.claude.args: '--' ends claude's flags, so whatever follows it is a prompt: #{why}"
+      end
+      unless arg.start_with?('-') && arg != '-'
+        prev = i > 1 ? a[i - 2] : nil
+        unknown = prev&.start_with?('--') && !prev.include?('=') && !ARG_VALUES.key?(prev) && !ARG_NO_VALUE.include?(prev)
+        hint = unknown ? " (if it is the value of #{log_field(prev)}, write '#{log_field("#{prev}=#{arg}")}')" : ''
+        die "sessions.claude.args: '#{log_field(arg)}' is a prompt, not a flag#{hint}: #{why}"
+      end
+      if arg.start_with?('--')
+        flag = arg.split('=', 2).first
+        die "sessions.claude.args: #{log_field(arg)} runs claude in print mode with a prompt: #{why}" if flag == '--print'
+        next if arg.include?('=')
+
+        i = take_value(a, i, flag)
+        next
+      end
+      # Short flags: -x, or several together (-cv). A letter that takes a value takes the rest of the
+      # argument, or the next argument.
+      arg[1..-1].each_char.with_index do |c, k|
+        die "sessions.claude.args: #{log_field(arg)} runs claude in print mode with a prompt: #{why}" if c == 'p'
+        next unless ARG_VALUES.key?("-#{c}")
+
+        i = take_value(a, i, "-#{c}") if k == arg.length - 2
+        break
+      end
+    end
+  end
+
+  # The index after flag's value, for a flag whose value is the next argument (ARG_VALUES).
+  def take_value(a, i, flag)
+    case ARG_VALUES[flag]
+    when :required
+      die "sessions.claude.args: #{log_field(flag)} takes a value, and it is the last item, so it would take fabrikito's next flag instead" if i >= a.length
+      i + 1
+    when :optional
+      i < a.length && !a[i].start_with?('-') ? i + 1 : i
+    when :variadic
+      i += 1 while i < a.length && !a[i].start_with?('-')
+      i
+    else
+      i
+    end
   end
 
   # The mode as `check` shows it. A legacy file sets it with a flag in args instead.
@@ -2786,6 +2872,7 @@ class TeamConfig
 
       die "sessions.claude.args: #{flag} is reserved: #{why}"
     end
+    validate_args_prompt
     # Bad rules and useless duplicates fail here, and so does a rule naming a path that is not valid UTF-8.
     roles.each_key { |id| validate_utf8_rules(id) }
     true

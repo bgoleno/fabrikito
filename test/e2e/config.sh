@@ -10,6 +10,23 @@ reject "a mode with --allow-dangerously-skip-permissions in args" "--allow-dange
 reject "--settings in args" "--settings is reserved" "args: [--settings, x.json]"
 reject "--setting-sources in args" "--setting-sources is reserved" "args: [--setting-sources=project]"
 reject "--permission-prompt-tool in args" "--permission-prompt-tool is reserved" "args: [--permission-prompt-tool, mcp__x__y]"
+# A prompt in args would reach every seat as an unlabelled first turn (#154). Flags read from claude 2.1.316's --help.
+reject "-p in args" "sessions.claude.args: -p runs claude in print mode with a prompt" "args: [-p]"
+reject "--print=<text> in args" "sessions.claude.args: --print=hello runs claude in print mode" "args: [--verbose, --print=hello]"
+reject "-p among short flags in args (-cp)" "sessions.claude.args: -cp runs claude in print mode" "args: [-cp]"
+reject "a trailing bare word in args" "sessions.claude.args: 'hello' is a prompt, not a flag: it would" "args: [--model, opus, --verbose, hello]"
+reject "a bare word between flags in args" "sessions.claude.args: 'fix the bug' is a prompt, not a flag" "args: [--model, opus, fix the bug, --verbose]"
+reject "a bare word after a flag claude's help does not list, naming the --flag=value spelling" "sessions.claude.args: 'val' is a prompt, not a flag (if it is the value of --new-flag, write '--new-flag=val')" "args: [--new-flag, val]"
+reject "a bare word after -- in args" "sessions.claude.args: 'hello' after '--' is a prompt" "args: [--verbose, --, hello]"
+reject "a flag that takes a value as the last item of args" "sessions.claude.args: --model takes a value, and it is the last item" "args: [--verbose, --model]"
+mk "args: [--verbose, hello]"; out=$(TEAM_STATE_DIR=$T/state-pa $S -c $T/v.yaml up --no-view 2>&1); rc=$?
+[ $rc != 0 ] && echo "$out" | grep -qF "sessions.claude.args: 'hello' is a prompt, not a flag" && ! tmux has-session -t '=tv-em:' 2>/dev/null && [ ! -e $T/state-pa/launch ] \
+  && ok "up refuses a prompt in args before it starts or writes anything (#154)" || { bad "up with a prompt in args (rc=$rc)"; echo "$out" | tail -2; }
+accept "args whose flags take values: required, optional, variadic, attached, short and --flag=value (#154)" "args: [--add-dir, $T/a, $T/b, --append-system-prompt, -x, --debug, api, --resume, --verbose, -cnfoo, -n, nm, --fallback-model=sonnet, --debug-file, $T/d.log, --allowed-tools, Read, Grep, -d]"
+# The args teams/example.yaml documents (`args: []`, commented there), uncommented: the example file still validates.
+mkdir -p $T/exa/state; sed -e "s#/path/to/your/checkout#$T/repo#g" -e 's#^    \# args: \[\]$#    args: []#' -e "s#\.\./roles#$SRC/roles#" $SRC/teams/example.yaml > $T/exa/t.yaml
+grep -qxF '    args: []' $T/exa/t.yaml && out=$(env TEAM_STATE_DIR=$T/exa/state ruby $SRC/lib/team_config.rb $T/exa/t.yaml validate 2>&1) \
+  && ok "accepts the args of teams/example.yaml, uncommented (#154)" || { bad "the args of teams/example.yaml (#154)"; echo "$out" | tail -2; }
 reject "a lowercase tool name" "must start with an uppercase letter" "" "$(rule deny '"bash(ls)"')"
 reject "an unclosed specifier" "must be Tool or Tool(specifier)" "" "$(rule deny '"Bash(ls"')"
 reject "an empty specifier" "empty specifier" "" "$(rule deny '"Bash()"')"
