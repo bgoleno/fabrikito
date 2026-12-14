@@ -181,8 +181,8 @@ nothing outside its scratch clone. Use it to see what a real run would do.
      (the head must still be `H`). If any path is one of these, a triage holder (a role your hard
      rule 5 names, as **Cleared** below says) is required even where no record names one, and
      without a passing verdict at `H` from a triage holder the train stops and says the PR needs a
-     triage holder's review. A verdict from any other role, `sec` included when it holds no triage,
-     does not count for this stop; with `sec` the only holder, as by default, it is sec's verdict:
+     triage holder's review. A verdict from a role rule 5 does not name does not count for this stop;
+     with `sec` the only role it names, as by default, it is sec's verdict:
      - permission or settings generation (what a seat may run or edit);
      - hooks, and code that runs unattended in every seat;
      - anything that types into, pastes into or sends keys or messages to another session;
@@ -201,8 +201,10 @@ nothing outside its scratch clone. Use it to see what a real run would do.
        and the `review-pr`, `security-triage` and `verify-behavior` skills (the last defines the
        QA marker below).
 
-     If you cannot tell whether a file is one of these, stop and ask. If the security role wrote
-     the PR itself, its own verdict cannot clear it: stop and ask the owner.
+     If you cannot tell whether a file is one of these, stop and ask. If a triage holder wrote the
+     PR (the author, as **The author** above finds it), its own verdict does not count for this
+     stop: another holder's passing verdict at `H` does, and with no other holder, stop and ask the
+     owner.
    - **What counts:** only verdicts posted on the PR, in each role's documented form:
      - A PR review, or a PR comment whose text starts with the reviewer's role id as a whole word
        (followed by a space or a colon, so a `tl2` verdict is not `tl`'s), with one verdict line: a
