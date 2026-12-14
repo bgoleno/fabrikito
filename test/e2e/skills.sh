@@ -419,7 +419,11 @@ echo "--- the knowledge skill: its frontmatter, its rules for a reader, its inde
 # frontmatter fields, the four sections in order and no URL. The pages' full check (what they may hold) is
 # #508's, not this case's. kn_check <folder> prints "ok <index lines>" or one line per fault; it is also run on
 # planted folders below the knowledge pages' check, for the file: rule the two share (#643).
-kn_check() { ruby -ryaml -e '
+# kp_file_rb: that rule. file: followed by anything but whitespace or the end of the line, in any case: the URI
+# form, a link destination, an autolink, a reference definition or an HTML attribute, failing closed. Prose
+# such as "the team file: its key" passes (as ruled on #567), and so does a line that ends in file:.
+kp_file_rb='KP_FILE_URI = /file:(?=\S)/i'
+kn_check() { ruby -ryaml -e "$kp_file_rb" -e '
   d = ARGV[0]; errs = []; n = 0
   f = File.join(d, "SKILL.md")
   t = File.exist?(f) ? File.read(f, encoding: "UTF-8") : nil
@@ -444,7 +448,7 @@ kn_check() { ruby -ryaml -e '
     hs = p.lines.map(&:chomp).grep(/\A## /)
     errs << "#{slug}: sections #{hs.inspect}" unless hs == ["## The fact", "## How to see it", "## What it costs", "## Instead"]
     errs << "#{slug}: a heading deeper than ###" if p =~ /^####/
-    errs << "#{slug}: holds a URL" if p =~ %r{https?://|www\.|file:}i
+    errs << "#{slug}: holds a URL" if p =~ %r{https?://|www\.}i || p =~ KP_FILE_URI
   end
   Dir[File.join(d, "pages", "*")].sort.each { |pf| s = File.basename(pf, ".md"); errs << "pages/#{File.basename(pf)} has no index line" unless slugs.include?(s) }
   errs << "no index line" if n.zero?
@@ -472,9 +476,10 @@ echo "--- the knowledge pages' own check (#508)"
 #   a control character but tab (C0, DEL and C1), a variation selector, a line or paragraph separator, a
 #   Hangul filler or the Braille blank (#569), and a line that starts a link-reference definition, which
 #   renders as nothing (tl and sec on #567, #569, #597).
-# - Links: http://, https://, www. or file:/, in any case, as the design lists them (file: in the URI form
-#   only, so prose such as "the team file: its key" is not a link, tl on #567), and a protocol-relative //host
-#   at the start of a word or as a link target (#569).
+# - Links: http://, https://, www., in any case, as the design lists them, and a protocol-relative //host at
+#   the start of a word or as a link target (#569). file: followed by anything but a space, in any case, by the
+#   rule the #506 assertion shares (kp_file_rb, #643): prose such as "the team file: its key" passes (tl on
+#   #567).
 # - Commands, in a code block: after a line's block-quote markers and list markers, a fence at most three
 #   columns past its container's content column (#643), closed only by its own character at its length or
 #   longer, with the quote markers of the line that opened it and no list marker, at most three columns past
@@ -492,7 +497,7 @@ echo "--- the knowledge pages' own check (#508)"
 # Files are read as UTF-8 whatever the locale, so LC_ALL=C gives the same result, and one that is not valid
 # UTF-8 is refused by name. The Ruby source is ASCII (escapes, not characters), as LC_ALL=C reads -e as
 # US-ASCII.
-kp_check() { ruby -ryaml -e "$shell_form_rb" -e '
+kp_check() { ruby -ryaml -e "$shell_form_rb" -e "$kp_file_rb" -e '
   sections = ["## The fact", "## How to see it", "## What it costs", "## Instead"]
   page_keys = %w[title applies checked source]
   index_re = /\A- \[(.+)\]\(pages\/([a-z0-9][a-z0-9-]*)\.md\): (\S.*\?) \(checked (\d{4}-\d{2})\)\z/
@@ -558,7 +563,9 @@ kp_check() { ruby -ryaml -e "$shell_form_rb" -e '
         # Links are read in code blocks too, so a //comment with no space after the slashes is refused (tl on
         # #597). /users/ and /volumes/ are read in any case, so gh api /users/<login> is refused as a home
         # path too.
-        e.(at, "a link (http://, https://, www., file:/ or //host)") if l =~ %r{https?://|www\.|file:/|(?:\A|[\s(<\[\{"\x27\x60=])//[a-z0-9]}i
+        e.(at, "a link (http://, https://, www. or //host)") if l =~ %r{https?://|www\.|(?:\A|[\s(<\[\{"\x27\x60=])//[a-z0-9]}i
+        # file: by the rule the #506 assertion uses too (kp_file_rb, #643).
+        e.(at, "a file: URI (file: followed by anything but a space)") if l =~ KP_FILE_URI
         e.(at, "a home or volume path (the docs write /Volumes/YourDrive or ~)") if l =~ %r{/((?i:users)|home)/[\w.-]} || l =~ %r{/(?i:volumes)/(?!YourDrive(?![\w.-]))[\w.-]} # portable-ok: the docs placeholder path, named by the check and its cases
         e.(at, "an e-mail address") if l =~ /[\w.%+-]+@[\w-]+(\.[\w-]+)*\.[A-Za-z]{2,}/
         e.(at, "an advisory id (GHSA-)") if l =~ /GHSA-/i
