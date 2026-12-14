@@ -64,12 +64,13 @@ end
 
 # Text read from a file fabrikito does not own (a seat folder's .git file and its commondir, #434),
 # escaped as the launcher's log_field escapes a field before check prints it: a backslash, a control
-# character and a line or bidirectional formatting character (U+2028-U+202E, U+2066-U+2069) as \xHH
-# by byte (\\, \n, \r and \t by name), and in text that is not valid UTF-8 every byte from 0x80 up,
-# so nothing in it acts on the terminal that reads it.
+# character, a line or bidirectional formatting character (U+2028-U+202E, U+2066-U+2069) and a zero-width
+# character or bidi mark (U+061C, U+200B-U+200F, U+FEFF, #613: a path holding one prints unlike the folder
+# it names) as \xHH by byte (\\, \n, \r and \t by name), and in text that is not valid UTF-8 every byte
+# from 0x80 up, so nothing in it acts on the terminal that reads it.
 def log_field(s)
   s = s.to_s.dup.force_encoding('UTF-8')
-  re = s.valid_encoding? ? /[\\\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/ : (s = s.b; /[\\\x00-\x1f\x7f-\xff]/n)
+  re = s.valid_encoding? ? /[\\\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/ : (s = s.b; /[\\\x00-\x1f\x7f-\xff]/n)
   esc = { '\\' => '\\\\', "\n" => '\n', "\r" => '\r', "\t" => '\t' }
   s.gsub(re) { |c| esc[c] || c.bytes.map { |b| format('\x%02X', b) }.join }
 end
@@ -678,7 +679,7 @@ class TeamConfig
       'REPO' => repo_path, 'WORKDIR' => workdir(id), 'WORKTREE_ROOT' => worktree_root,
       'VOLUME' => volume, 'GITHUB_REPO' => github, 'GITHUB_URL' => "https://github.com/#{github}",
       'PROJECT_NAME' => project['name'].to_s, 'PROJECT_URL' => project['url'].to_s, 'TEAM' => @c['team'].to_s, 'OWNER' => owner, 'ROSTER' => roster,
-      'GATE_MAX_BLOCKS' => gate_max_blocks.to_s, 'NOTE' => note_real_path(id),
+      'GATE_MAX_BLOCKS' => gate_max_blocks.to_s, 'NOTE' => note_real_path(id), 'TRIAGE' => triage_named,
       'DOCS_REPOS' => docs_repos.empty? ? 'none' : docs_repos.join(', ')
     }.merge(workdir_vars(id))
   end
@@ -1027,6 +1028,17 @@ class TeamConfig
   # The roles that hold the triage record folder, in file order.
   def triage_holders
     roles.keys.select { |id| triage_holder?(id) }
+  end
+
+  # The triage holders as the shared rules name them (@@TRIAGE@@, #554): where a possible finding goes
+  # first, beside the EM, and who rates it. "`sec`" for a team with no triage key, so its prompt is what it
+  # was; "`sec` or `sec2`" with a second holder. With no holder at all (triage: false on sec and none
+  # named), still `sec`, as before #343: the rules must name someone besides the EM.
+  def triage_named
+    ids = triage_holders
+    ids = [TRIAGE_WRITER] if ids.empty?
+    n = ids.map { |i| "`#{i}`" }
+    n.size <= 2 ? n.join(' or ') : "#{n[0..-2].join(', ')}, or #{n[-1]}"
   end
 
   # The triage folder's rules for seat id, as { 'allow' => [...], 'deny' => [...] } (see TRIAGE_WRITER).

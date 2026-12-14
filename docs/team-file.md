@@ -89,6 +89,10 @@ the reference for each key, and the file to copy.
   holds it. Without the key only the role with id `sec` holds it. Set `triage: true` on a second
   security seat; `triage: false` takes the folder from `sec`. The role with id `em` reads the records
   and may not hold them, so `triage: true` on it is refused. Every other seat is denied the folder.
+  The holders are also the seats the shared rules send a possible security finding to, beside the EM,
+  and the ones that rate it (`@@TRIAGE@@` in `roles/common.md`, [#554](../../../issues/554)): each signs
+  its triage lines with its own role id, and the merge train counts a clearance only from a holder.
+  With no holder at all, the rules still name `sec`.
   `check` names the holders and each seat's access. See [Second security seat](safety.md#second-security-seat).
   A role added while the team runs is started by the next `up`, but the seats already running do not
   know it until they are restarted: see [What `up` does](how-it-works.md#what-up-does), step 4.
