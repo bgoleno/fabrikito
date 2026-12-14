@@ -114,7 +114,7 @@ module ServerWatch
   def esc(v)
     s = v.to_s.dup.force_encoding('UTF-8')
     re = if s.valid_encoding?
-           /[\\\u0000-\u001f\u007f-\u009f -‮⁦-⁩]/
+           /[\\\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/
          else
            s = s.b
            /[\\\x00-\x1f\x7f-\xff]/n
