@@ -24,6 +24,11 @@ owr() { local st=$1; shift; : > $T/ow.log; out=$(env -u TMUX -u TMUX_TMPDIR OW_L
 # ow_one <socket>: every recorded call but tmux -V begins with -S <socket>, and there was at least one.
 ow_one() { [ "$calls" -gt 0 ] && awk -F'\t' -v s="$1" '$1 == "-V" { next } !($1 == "-S" && $2 == s) { n++ } END { exit n > 0 }' $T/ow.log; }
 ow_show() { echo "rc=$rc calls=$calls"; sed 's/\t/ /g' $T/ow.log | head -5; echo "$out" | tail -4; }
+# ow_tail: for a failed case whose command was not run through owr: every line of $out that holds "error" (a
+# refusal, or the write error of #101, which is inside the captured output and so reaches the log only from
+# here), then its last lines. A filter for the lines the case looks for prints nothing when they are missing,
+# which is when the log is needed (#649).
+ow_tail() { echo "$out" | grep -i -F error | head -5; echo "the last lines of its output:"; echo "$out" | tail -5; }
 # ow_up <socket> <session>: whether that session runs on the server at that socket.
 ow_up() { tmux -S "$1" has-session -t "=$2" 2>/dev/null; }
 
@@ -133,7 +138,7 @@ owr $T/ow2 "TMUX=$T/tmux/tmux-$(id -u)/default,1,0" $S -c $T/ow2.yaml attach oa
   && ok "attach from a pane of another tmux server switches no client, and gives the command to run from a plain terminal" || { bad "attach from another server's pane"; ow_show; }
 # The SendMessage log hook: its settings name the team's socket, and a uds: address of o2-ob's pane process
 # resolves to ob through it, with TMUX unset and TMUX_TMPDIR naming no folder.
-grep -qF -- "--tmux-socket=$s2" $T/ow2/settings/oa.json && ok "the seats' log hook is given the team's socket, by its real path" || { bad "the log hook's arguments in own mode"; grep -o 'log_message.sh[^]]*' $T/ow2/settings/oa.json | head -2; }
+grep -qF -- "--tmux-socket=$s2" $T/ow2/settings/oa.json && ok "the seats' log hook is given the team's socket, by its real path" || { bad "the log hook's arguments in own mode"; grep -o 'log_message.sh[^]]*' $T/ow2/settings/oa.json | head -2 | grep . || echo "no log_message.sh in $T/ow2/settings/oa.json: $(ls -l $T/ow2/settings/oa.json 2>&1)"; }
 owpp=$(tmux -S "$s2" display-message -p -t '=o2-ob:' '#{pane_pid}' 2>/dev/null)
 : > $T/ow-msg.log
 printf '%s' '{"hook_event_name":"PostToolUse","tool_name":"SendMessage","tool_input":{"to":"uds:/x/'$owpp'.sock","message":"hello-320"},"tool_response":{"success":true}}' \
@@ -238,7 +243,7 @@ fi
 mkdir -p $T/owinst/teams; cp $SRC/fabrikito $T/owinst/fabrikito; for p in lib roles plugin; do ln -s $SRC/$p $T/owinst/$p; done
 ow_yaml $T/owinst/teams/a.yaml o6 o6a own; ow_yaml $T/owinst/teams/b.yaml o6 o6b own; ow_yaml $T/owinst/teams/c.yaml o7 o7 own
 out=$(env -u TEAM_STATE_DIR $T/owinst/fabrikito -c $T/owinst/teams/a.yaml check 2>&1); rc=$?
-echo "$out" | grep -F "b.yaml" | grep -qF "same state folder" && ! echo "$out" | grep -qF "c.yaml" && ok "check names another team file in teams/ with the same team:, and the state folder they share" || { bad "check with two team files of one team: (rc=$rc)"; echo "$out" | grep -i -E 'same|b\.yaml' | head -3; }
+echo "$out" | grep -F "b.yaml" | grep -qF "same state folder" && ! echo "$out" | grep -qF "c.yaml" && ok "check names another team file in teams/ with the same team:, and the state folder they share" || { bad "check with two team files of one team: (rc=$rc)"; ow_tail; }
 
 # No server is left behind by this area.
 for s in "$s1" "$s2" "$s3" "$s4"; do
