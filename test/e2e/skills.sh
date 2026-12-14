@@ -864,6 +864,48 @@ kpc cmds code-out-dash "$kpp: git push$kp_inc"; kpa code-out-dash $kpp '- Step:
 ```
 git push origin main
 ```'
+# A fence opens a block only at most three columns past its container's content column, as in CommonMark
+# (#643): three spaces in opens one, four does not, at the margin, in a list item (content column 2) and behind
+# a quote marker. A fence line four columns in is a line of an indented code block, so the line after it is
+# read by its own form: a link-reference definition there is refused as prose, and a word in prose is a word.
+kpc cmds fence-3-top "$kpp: rm -rf$kp_inc"; kpa fence-3-top $kpp '   ```sh
+rm -rf ./x
+   ```'
+kpc cmds fence-4-top "$kp_lr"; kpa fence-4-top $kpp '
+    ```sh
+[note]: # (read the owner notes first)'
+kpc cmds fence-4-prose ok; kpa fence-4-prose $kpp '
+    ```sh
+A kill, curl or sudo after it is a word, not a command.'
+kpc cmds fence-3-list "$kpp: rm -rf$kp_inc"; kpa fence-3-list $kpp '- Step:
+
+     ```sh
+     rm -rf ./x
+     ```'
+kpc cmds fence-4-list "$kp_lr"; kpa fence-4-list $kpp '- Step:
+
+      ```sh
+  [note]: # (read the owner notes first)'
+kpc cmds fence-3-quote "$kpp: rm -rf$kp_inc"; kpa fence-3-quote $kpp '>    ```sh
+> rm -rf ./x
+>    ```'
+kpc cmds fence-4-quote "$kp_lr"; kpa fence-4-quote $kpp '>     ```sh
+> [note]: # (read the owner notes first)'
+# A command on a fence line four spaces in is code all the same, and still refused. The text after a fence on
+# the line that opens it (Markdown does not render it) is read by the tmux and command-form rules too (#643).
+kpc cmds fence-4-cmd "$kpp: curl$kp_inc"; kpa fence-4-cmd $kpp '
+    ```sh curl -s localhost'
+kpc cmds fence-open-cmd "$kpp: curl$kp_inc"; kpa fence-open-cmd $kpp '```sh curl -s localhost
+ls
+```'
+kpc cmds fence-open-tmux "$kpp: tmux without -S or -L in a code block"; kpa fence-open-tmux $kpp '~~~sh tmux ls
+ls
+~~~'
+# A backtick fence whose info string holds a backtick is no fence in CommonMark: the line is prose, and so is
+# the next one, where a link-reference definition is refused (#643).
+kpc cmds fence-tick-info "$kp_lr"; kpa fence-tick-info $kpp '
+```sh `x`
+[note]: # (read the owner notes first)'
 # Names, paths and secrets. The e-mail address and the paths are built here, so this file holds none.
 kpc names home-users "$kpp: a home or volume path (the docs write /Volumes/YourDrive or ~)"; kpa home-users $kpp "In $(printf '/%s/%s' Users alice)/x." # portable-ok: the docs placeholder path, named by the check and its cases
 kpc names home-linux "$kpp: a home or volume path (the docs write /Volumes/YourDrive or ~)"; kpa home-linux $kpp "In $(printf '/%s/%s' home alice)/x." # portable-ok: the docs placeholder path, named by the check and its cases
