@@ -473,10 +473,11 @@ echo "--- the knowledge pages' own check (#508)"
 # - Links: http://, https://, www. or file:/, in any case, as the design lists them (file: in the URI form
 #   only, so prose such as "the team file: its key" is not a link, tl on #567), and a protocol-relative //host
 #   at the start of a word or as a link target (#569).
-# - Commands, in a code block: after a line's block-quote markers and list markers, a fence at any
-#   indentation, closed only by its own character at its length or longer, with the quote markers of the line
-#   that opened it and no list marker, at most three columns past its container's content column, or a line
-#   indented by a tab or four spaces (sec and tl on #567, #569, #597). In it: a tmux call without -S or -L (a
+# - Commands, in a code block: after a line's block-quote markers and list markers, a fence at most three
+#   columns past its container's content column (#643), closed only by its own character at its length or
+#   longer, with the quote markers of the line that opened it and no list marker, at most three columns past
+#   that column, or a line indented by a tab or four spaces, a deeper fence line among them (sec and tl on
+#   #567, #569, #597). In it, the line that opens a fence included: a tmux call without -S or -L (a
 #   segment of the line, split at ; && || |), and the design's forms, each allowed only by a reviewed "#
 #   vault-ok: <reason>" at the end of its line. A word in prose is not a command. kill matches the kill
 #   command, not tmux kill-server (tmux's own rule covers that).
@@ -563,25 +564,35 @@ kp_check() { ruby -ryaml -e "$shell_form_rb" -e '
         e.(at, "an em dash") if l.include?("\u2014")
         # Markdown reads the container prefix of a line first: block-quote markers (each > with one optional
         # space) and list markers (-, *, +, or digits and a . or a closing parenthesis, then a space). A fence
-        # or an indented block after it is one as at the margin (sec on #567, #569). A fence opens at any
-        # indentation and closes only on a line of the same character, at least as long, with nothing after
-        # it, no list marker and as many quote markers as the opening line (tl on #597), at most three columns
+        # or an indented block after it is one as at the margin (sec on #567, #569). A fence opens at most three
+        # columns past the content column of its container, as CommonMark has it; a fence line further in is a
+        # line of an indented code block (#643). It closes only on a line of the same character, at least as
+        # long, with nothing after it, no list marker and as many quote markers as the opening line (tl on
+        # #597), at most three columns
         # past the content column of its container and not left of it, as CommonMark has it: a ~~~ line in a
         # backtick block, a shorter fence, a deeper one, one left of a list item (tl on #597) or one behind
         # another prefix is code. That column is where the prefix of the opening line ends or, on a line that
         # continues a list item, the column of the item (sec on #597). Outside a fence, a line indented by
         # four columns is code (an indented block). That fails closed: indented prose is checked as code (sec
         # on #567). A tab counts as four columns.
-        lt = l.gsub("\t", "    ")
+        lt = l.gsub("\t", "    "); deep = false
         q = lt[/\A(?: {0,3}>[ ]?)*/]; m = lt[q.size..-1][/\A(?: {0,3}(?:[-*+]|\d{1,9}[.)])(?: |\z))*/]
         pw = q.size + m.size; c = lt[pw..-1]; ind = c[/\A */].size
         if fence
           if m.empty? && q.count(">") == qd && c =~ /\A *(\x60{3,}|~{3,}) *\z/ && $1[0] == fence[0] && $1.size >= fence.size && (ccol..ccol + 3).cover?(pw + ind) then fence = nil; next end
         else
           if !m.empty? then lcol = pw elsif c =~ /\S/ && q.size + ind < lcol then lcol = 0 end
-          if c =~ /\A *(\x60{3,}|~{3,})/ then fence = $1; qd = q.count(">"); ccol = m.empty? && lcol > 0 && q.size + ind >= lcol ? lcol : pw; next end
+          # A backtick fence may not have a backtick in its info string, or it is no fence (CommonMark 4.5).
+          if c =~ /\A *(\x60{3,}|~{3,})(.*)\z/ && !($1[0] == "\x60" && $2.include?("\x60"))
+            oc = m.empty? && lcol > 0 && q.size + ind >= lcol ? lcol : pw
+            # Opened only at most three columns past the container content column (#643): a fence line further
+            # in is a line of an indented code block, so it is code below, and the next line is read by its own
+            # form. The opening line is not skipped: the text after its fence, which Markdown does not render,
+            # goes through the tmux and command rules below.
+            if pw + ind - oc <= 3 then fence = $1; qd = q.count(">"); ccol = oc else deep = true end
+          end
         end
-        unless fence || c =~ /\A {4}/
+        unless fence || deep || c =~ /\A {4}/
           hs << l if l.start_with?("## ")
           e.(at, "a heading deeper than ###") if l.start_with?("####")
           # A link-reference definition renders as nothing, and its label, destination and title can hold text
