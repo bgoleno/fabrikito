@@ -384,8 +384,9 @@ real_path() {
 # hex_of <text>: its bytes as hex digits, two for each. unhex <digits>: the bytes back; 1, printing nothing,
 # for anything but pairs of those digits. The form in which up stores a path in a session for foreign_session
 # and leftover_values to read back (#505): tmux prints hex digits as they are, and a path not always.
-# The digits are listed one by one: a range such as a-f takes in other letters in some locales.
-hex_of() { printf '%s' "$1" | od -An -tx1 | tr -dc '0123456789abcdef'; }
+# The digits are listed one by one: a range such as a-f takes in other letters in some locales. od has -v
+# because without it a 16-byte row that repeats the row before it is printed as a *, and its bytes are lost.
+hex_of() { printf '%s' "$1" | od -An -v -tx1 | tr -dc '0123456789abcdef'; }
 unhex() {
   case $1 in ''|*[!0123456789abcdef]*) return 1 ;; esac
   [ $(( ${#1} % 2 )) -eq 0 ] || return 1

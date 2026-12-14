@@ -314,7 +314,7 @@ TEAM_STATE_DIR=$T/ownlink/sa TEAM_ROLE=ob $S -c $OA say oa "through a link OWN-O
 own_sock="$(cd $T/tmux/tmux-$(id -u) && pwd -P)/default"; own_t="tmux -S $own_sock set-environment -t '=ow-oa'"
 own_fix() { own_fixed=${own_out##*hand it over: }; own_fixed=${own_fixed%%$'\n'*}; }
 # The state folder is stored as its path and again as hex digits (#505), so its handover is two commands.
-own_hex() { printf '%s' "$1" | od -An -tx1 | tr -d ' \n'; }
+own_hex() { printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n'; }
 own_out=$(ob env TEAM_ROLE=ob $S -c $OB say oa "x" 2>&1); own_fix
 [ "$own_fixed" = "$own_t TEAM_STATE_REAL $own_real/sb; $own_t TEAM_STATE_HEX $(own_hex "$own_real/sb")" ] && env -u TMUX -u TMUX_TMPDIR bash -c "$own_fixed" \
   && ob env TEAM_ROLE=ob $S -c $OB say oa "after the handover OWN-OK-3" >/dev/null 2>&1 && sleep 1 && keytext $T/keys-oa.log | grep -q "OWN-OK-3" \

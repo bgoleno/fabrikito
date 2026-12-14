@@ -197,7 +197,7 @@ chmod +x "$T/k562b/tmux"
 e9t() { PATH=$T/k562b:$PATH e9s "$@"; }
 e9w() { e9o=; for e9i in $(seq 1 50); do e9o=$(e9s status 2>&1); echo "$e9o" | grep -E '^x ' | grep -qE "/bin/claude-|REPLACED" && break; sleep 0.2; done; }
 e9p() { tmux display-message -p -t '=tc-x:' '#{pane_pid}' 2>/dev/null; }
-e9h() { printf '%s' "$1" | od -An -tx1 | tr -d ' \n'; }
+e9h() { printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n'; }
 # What another team's command must leave as it was: the first team's state folder, file by file, and the
 # session's environment, pane text and pane process.
 e9z() { (cd "$e9" && find . -type f | LC_ALL=C sort | while IFS= read -r p; do printf '%s %s\n' "$p" "$(cksum < "$p")"; done); tmux show-environment -t '=tc-x:' 2>&1; tmux capture-pane -p -t '=tc-x:' 2>&1; e9p; }
@@ -275,5 +275,21 @@ e9d=$(e9t down --yes 2>&1); rc=$?
 [ $rc = 0 ] && ! tmux has-session -t '=tc-x' 2>/dev/null && ! echo "$e9d" | grep -qF "another team's" \
   && ok "a session with no hex copy, whose state folder path tmux prints as it is, is still the team's own: down stops it" || { bad "a session with no hex copy, whose state folder path tmux prints as it is, is still the team's own: down stops it (rc=$rc)"; echo "$e9d" | tail -2 | cut -c1-500 | LC_ALL=C cat -v; }
 e9s down --yes >/dev/null 2>&1
-rm -rf "$T/s562" "$T/s562b" "$T/s562c" "$T/w562" "$T/k562" "$T/k562b"
+# od prints a * in place of a 16-byte row that repeats the row before it, unless it is given -v. The hex copy was
+# made without it, so a path with such a row was stored 16 bytes short for each row left out, and the team's own
+# say and down were refused on every tmux. 48 identical characters hold two such rows wherever the name starts
+# in the path. The stored copy is checked by its length (two digits for each byte), not by a helper that makes
+# it the same way.
+e9=$T/s562d/$(printf '%048d' 0); mkdir -p "$e9"; e9r=$(cd "$e9" && pwd -P)
+e9s up --no-view >/dev/null 2>&1; e9w
+for e9i in $(seq 1 50); do tmux capture-pane -p -t '=tc-x:' 2>/dev/null | grep -q '❯' && break; sleep 0.2; done
+e9k=$(tmux show-environment -t '=tc-x:' TEAM_STATE_HEX 2>/dev/null); e9k=${e9k#TEAM_STATE_HEX=}
+e9d=$(TEAM_ROLE=live-test TEAM_STATE_DIR="$e9" $S -c $T/t562.yaml say x "K562-ROW-SAY" 2>&1); rc=$?; sleep 1
+[ $rc = 0 ] && keytext $T/keys-x.log | grep -q "K562-ROW-SAY" && [ "${#e9k}" = "$((2 * $(printf '%s' "$e9r" | wc -c)))" ] && [ "$e9k" = "$(e9h "$e9r")" ] \
+  && ok "say reaches the team's own seat when its state folder's name is 48 identical characters, and the stored hex copy has two digits for each byte of the path" || { bad "say reaches the team's own seat when its state folder's name is 48 identical characters, and the stored hex copy has two digits for each byte of the path (rc=$rc, ${#e9k} digits for $(printf '%s' "$e9r" | wc -c | tr -d ' ') bytes)"; echo "$e9d" | tail -2 | cut -c1-500 | LC_ALL=C cat -v; }
+e9d=$(e9s down --yes 2>&1); rc=$?
+[ $rc = 0 ] && ! tmux has-session -t '=tc-x' 2>/dev/null && ! echo "$e9d" | grep -qF "another team's" \
+  && ok "down --yes stops the team's own seat when its state folder's name is 48 identical characters" || { bad "down --yes stops the team's own seat when its state folder's name is 48 identical characters (rc=$rc)"; echo "$e9d" | tail -2 | cut -c1-500 | LC_ALL=C cat -v; }
+e9s down --yes >/dev/null 2>&1
+rm -rf "$T/s562" "$T/s562b" "$T/s562c" "$T/s562d" "$T/w562" "$T/k562" "$T/k562b"
 e2e_end=claude-copy # the last line: test/e2e.sh checks that the file ran to here

@@ -116,7 +116,7 @@ out=$(TEAM_STATE_DIR=$T/unlogstate TEAM_ROLE=w1 $S -c $T/team.yaml say w2 "log c
 # em was started with the state folder $T/state, and a say run with another one is another team's say
 # (test/e2e/tmpdir.sh has those cases): em is handed to this folder for the one say, with the command a
 # refusal gives, and back after it.
-ss_hand() { local d; d=$(cd "$1" && pwd -P); tmux set-environment -t '=tt-em' TEAM_STATE_REAL "$d"; tmux set-environment -t '=tt-em' TEAM_STATE_HEX "$(printf '%s' "$d" | od -An -tx1 | tr -d ' \n')"; }
+ss_hand() { local d; d=$(cd "$1" && pwd -P); tmux set-environment -t '=tt-em' TEAM_STATE_REAL "$d"; tmux set-environment -t '=tt-em' TEAM_STATE_HEX "$(printf '%s' "$d" | od -An -v -tx1 | tr -d ' \n')"; }
 ss_hand $T/unlogstate
 out=$(TEAM_STATE_DIR=$T/unlogstate TEAM_ROLE=w1 $S -c $T/team.yaml say em "delivered, log cannot be written" 2>&1); rc=$?; sleep 1
 ss_hand $T/state
