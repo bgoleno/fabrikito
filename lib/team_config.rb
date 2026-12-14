@@ -942,14 +942,31 @@ class TeamConfig
   # would reach claude as several arguments, each unchecked: a two-line value's later line a prompt, or a
   # reserved flag past RESERVED_FLAGS (sec2 on #655). Refused before both checks, and so is every other control
   # character (C0, DEL, C1: a carriage return, a tab, an escape), which no flag or value needs (sec on #655).
+  # The launcher reads every item of claude_args, not only the args, so each seat's items are checked too: a
+  # model value (sessions.claude.model or roles.<id>.model) is one of them (sec2 on #655). The args come first, so
+  # an args item is named by its own key.
   def validate_args_lines
-    bad = args.find { |a| a =~ /\p{Cc}/ } or return
+    args.each { |a| refuse_control(a, 'sessions.claude.args: the item') }
+    roles.each_key do |id|
+      claude_args(id).each do |a|
+        next unless a =~ /\p{Cc}/
 
-    if bad =~ /[\n\r]/
-      die "sessions.claude.args: the item '#{log_field(bad)}' holds a line break: the launcher passes each line as an argument " \
+        key = if a == model(id) then role(id)['model'] ? "roles.#{id}.model" : 'sessions.claude.model'
+              else "the claude arguments of roles.#{id}"
+              end
+        refuse_control(a, "#{key}: the value")
+      end
+    end
+  end
+
+  def refuse_control(item, what)
+    return unless item =~ /\p{Cc}/
+
+    if item =~ /[\n\r]/
+      die "#{what} '#{log_field(item)}' holds a line break: the launcher passes each line as an argument " \
           'of its own, so its later lines would reach claude unchecked (a prompt, or a reserved flag). Write it on one line.'
     end
-    die "sessions.claude.args: the item '#{log_field(bad)}' holds a control character (shown escaped): no flag or value needs one. Remove it."
+    die "#{what} '#{log_field(item)}' holds a control character (shown escaped): no flag or value needs one. Remove it."
   end
 
   def validate_args_prompt
