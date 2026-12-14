@@ -61,7 +61,7 @@ ruby --disable-gems -rjson -e '
 
   def field(s)
     s = s.to_s.dup.force_encoding("UTF-8")
-    re = s.valid_encoding? ? /[\\\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/ : (s = s.b; /[\\\x00-\x1f\x7f-\xff]/n)
+    re = s.valid_encoding? ? /[\\\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\u3164\ufeff\uffa0\ufff9-\ufffb\u{e0000}-\u{e007f}]/ : (s = s.b; /[\\\x00-\x1f\x7f-\xff]/n)
     esc = { "\\" => "\\\\", "\n" => "\\n", "\r" => "\\r", "\t" => "\\t" }
     s.gsub(re) { |c| esc[c] || c.bytes.map { |b| format("\\x%02X", b) }.join }
   end
