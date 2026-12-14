@@ -341,8 +341,9 @@ Seven fixes, in these areas (security advisory
   `--state-from-env` says the variable is meant. `up` and `check` print the state folder and where it
   came from;
 - where a reviewer reads a pull request's head: `review-pr` takes it into a folder outside the seat's
-  worktree, `verify-behavior` runs it from an export there, and a fork's pull request is read by its diff
-  only. The tech lead's and QA's prompts point at the skills. The settings `up` writes keep the team's
+  worktree, `verify-behavior` runs it from an export there, and a fork's pull request that the seats' own
+  account opened is read by its diff only (one another account wrote is not read at all, as the next list
+  says). The tech lead's and QA's prompts point at the skills. The settings `up` writes keep the team's
   hooks on when a settings file in the seat's folder switches hooks off;
 - where a review takes its bar from: `security-triage` reads the security policy from the base branch,
   `review-pr` runs the checks the base branch defines plus any the pull request adds, and `merge-train`
@@ -359,7 +360,8 @@ Pull requests that another account wrote or pushed to (security advisory
 [GHSA-p3gh-492w-6fhf](https://github.com/bgoleno/fabrikito/security/advisories/GHSA-p3gh-492w-6fhf)):
 
 - Rule 9 of the shared prompt, and `review-pr`, `verify-behavior`, `security-triage` and `merge-train`,
-  check who wrote a pull request and who pushed to its branch, not only where its branch lives. When
+  check who wrote a pull request and, for a branch in this repository, who pushed to it, not only where
+  its branch lives. When
   another account wrote it, another account pushed to its branch, no push matches its current head, or
   its branch name holds anything but letters, digits, `.`, `_`, `-` and `/`, its diff is not read and its
   head is not fetched, checked out or run: the seat given it tells the engineering manager and waits.
@@ -376,7 +378,7 @@ Pull requests that another account wrote or pushed to (security advisory
 
 - [Design: Linux hosts](design-linux.md) and [Design: keeping a team within the host's memory](design-resources.md)
   ([#371](../../../issues/371), [#374](../../../issues/374), [#414](../../../issues/414)).
-- The facts page and the 0.3.0 notes name v0.3.0 as the latest release ([#364](../../../issues/364)).
+- The facts page and the 0.3.0 notes named v0.3.0 as the latest release ([#364](../../../issues/364)).
 - [Design: one team on several hosts](design-distributed-teams.md), with its
   [decision log](design-distributed-teams-decisions.md): a proposed design for a later release. Nothing
   in it is built ([#502](../../../issues/502)).
