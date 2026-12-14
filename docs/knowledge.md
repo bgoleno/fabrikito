@@ -185,9 +185,9 @@ In a folder you made for it:
 A check in the e2e test reads the knowledge skill's folder, `plugin/skills/knowledge/`: its `SKILL.md`
 and everything under `pages/` ([#508](../../../issues/508), with later rules from
 [#569](../../../issues/569)). A list of names cannot catch what a page must never hold, so the check
-refuses by form instead. It reads each file in full, as UTF-8 whatever the locale, and fails closed: when it
-cannot tell whether something is allowed, it refuses it. Each refusal is one line, naming the file, the
-line where there is one, and what it refuses.
+refuses by form instead. It reads each file in full, as UTF-8 whatever the locale, and is written to
+fail closed: when it cannot tell whether something is allowed, it refuses it. Each refusal is one line,
+naming the file, the line where there is one, and what it refuses.
 
 ### What it refuses
 
@@ -226,10 +226,9 @@ Commands, in a code block only (a word in prose is not a command):
   `dangerouslyDisableSandbox`. Each of these passes only with `# vault-ok: <reason>` at the end of its
   line, which the page's reviewers then check. The marker does not lift the `tmux` rule.
 
-A code block is what Markdown renders as code: a fence of three or more backticks or tildes at any
-indentation, and behind block-quote or list markers, or a line indented by four spaces or a tab. A fence
-ends only at a line of the same character and at least its length, as Markdown reads it. Indented prose
-is checked as code.
+The check reads as a code block a fence of three or more backticks or tildes at any indentation, also
+behind block-quote or list markers, and a line indented by four spaces or a tab. A fence ends only at a
+line of the same character and at least its length. Indented prose is checked as code.
 
 Names, paths and secrets:
 
@@ -250,6 +249,17 @@ Form ([The format](#the-format)):
   from its page's; a page with no index line;
 - a file that is not valid UTF-8.
 
+The same area holds an older assertion on the skill ([#506](../../../issues/506)), which reads `SKILL.md`
+and each page its index names. It refuses three things in a page that the check above allows:
+
+- `file:` anywhere, in any case, with or without a `/`, so prose such as "the team file: its key" fails
+  it;
+- a `## ` line inside a code block, which it counts as a section;
+- a `####` line inside a code block.
+
+It also requires the frontmatter of `SKILL.md` to be exactly `name` and then `description`, with the
+description the skill ships.
+
 ### Running it
 
 The check runs in the `skills` area of the e2e test, in `test/e2e/skills.sh`, on the shipped folder and
@@ -262,4 +272,6 @@ E2E_AREAS=skills env -u TMUX TEST_VOLUME=/Volumes/YourDrive test/e2e.sh
 
 On the shipped pages it prints `PASS the knowledge pages' check passes the shipped skill and its <n>
 page(s)`. A refusal prints `FAIL the knowledge pages' check refuses the shipped skill or pages`, followed
-by one line per refusal, such as `knowledge pages/<slug>.md:<line>: an em dash`.
+by one line per refusal, such as `knowledge pages/<slug>.md:<line>: an em dash`. The older assertion
+runs in the same area: a refusal there prints `FAIL the knowledge skill's frontmatter, index or pages`,
+followed by what it refuses.
