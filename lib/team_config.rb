@@ -1642,6 +1642,12 @@ class TeamConfig
   # folder are denied. A seat with auto memory off still has its file tools; this keeps them out
   # of the folder the owner's own sessions load at every start. A project seat's folder outside the
   # repository has a folder of its own as well (#409, see #memory_checkouts), denied to that seat.
+  #
+  # A link further along (projects/, projects/<name> or memory itself) leads the folder elsewhere, and Claude
+  # Code before 2.1.268 compared an Edit rule with that real location only (#498). So each memory folder is
+  # denied at its real path too, resolved as protected paths are, through the deepest folder that exists. A
+  # name cut to 200 characters and a * cannot be resolved, so only projects/ is, with the glob kept after it.
+  # Without a link the real path is one of the spellings above, and uniq keeps the rules as they were.
   def memory_paths(id)
     names = memory_checkouts(id)[0].map do |p|
       n = p.gsub(/[^A-Za-z0-9]/, '-')
@@ -1650,6 +1656,10 @@ class TeamConfig
     claude_config_locations.flat_map do |home, _|
       [spelled(home), real_path(home)].uniq.flat_map do |h|
         names.map { |n| "#{glob_escape(File.join(h, 'projects'))}/#{n}/memory/**" }
+      end + names.map do |n|
+        if n.end_with?('*') then "#{glob_escape(real_path(File.join(spelled(home), 'projects')))}/#{n}/memory/**"
+        else "#{glob_escape(real_path(File.join(spelled(home), 'projects', n, 'memory')))}/**"
+        end
       end
     end.uniq
   end
