@@ -177,10 +177,10 @@ e9s down --yes >/dev/null 2>&1
 # without the fix. A state folder with only a space and a ; shows the ; is not run: without the fix, the pane runs
 # touch ran562b in the seat folder.
 e9=$T/s562b/"st562b x;touch ran562b;y"; mkdir -p "$e9"
-e9s up --no-view >/dev/null 2>&1
+e9u=$(e9s up --no-view 2>&1)
 e9o=; for e9i in $(seq 1 50); do e9o=$(e9s status 2>&1); echo "$e9o" | grep -E '^x ' | grep -qE "/bin/claude-|REPLACED" && break; sleep 0.2; done
 echo "$e9o" | grep -E '^x ' | grep -qF "/bin/claude-" && [ ! -e "$T/w562/ran562b" ] && [ ! -e "$HOME/ran562b" ] \
-  && ok "up starts a seat whose state folder holds a space and a ;, and runs nothing after the ;" || { bad "up starts a seat whose state folder holds a space and a ;, and runs nothing after the ;"; echo "$e9o" | LC_ALL=C cat -v | tail -3; ls -l "$T/w562/ran562b" "$HOME/ran562b" 2>&1 | head -2; }
+  && ok "up starts a seat whose state folder holds a space and a ;, and runs nothing after the ;" || { bad "up starts a seat whose state folder holds a space and a ;, and runs nothing after the ;"; echo "$e9o" | LC_ALL=C cat -v | tail -3; printf '%s\n' "$e9u" | grep -E "^(start|skip|error|refus)" | LC_ALL=C cat -v; find "$T/" -name ran562b 2>/dev/null | head -3; tmux capture-pane -p -t '=tc-x:' 2>&1 | grep . | tail -4 | LC_ALL=C cat -v; ls "$HOME/ran562b" 2>/dev/null; }
 e9s down --yes >/dev/null 2>&1
 rm -rf "$T/s562" "$T/s562b" "$T/w562" "$T/k562"
 e2e_end=claude-copy # the last line: test/e2e.sh checks that the file ran to here
