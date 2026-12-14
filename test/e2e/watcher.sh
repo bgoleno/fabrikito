@@ -171,7 +171,7 @@ sleep 11
 tmux -S "$sw" kill-server 2>/dev/null
 ww_wait ww_more $wd "$n"; rec=$(ww_last $wd)
 ww_more $wd "$n" && grep -qx 'class: unexpected' "$rec" && ok "a pending mark whose down is gone does not make a stop more than 10 s later expected" || { bad "a stale pending mark"; cat "$rec" 2>/dev/null; }
-rm -f $wd/down.pending
+rm -f "$wd/down.pending"
 # A named down of every seat that leaves a leftover session of the team (in own mode, the server runs on)
 # writes no mark: here ob becomes a leftover once the team file names oa alone.
 owr $T/ww $S -c $T/ww.yaml up --no-view
@@ -188,7 +188,7 @@ mkdir -p -m 700 $T/wwf/w/stops; : > $T/wwf/target; ln -s $T/wwf/target $T/wwf/w/
 sleep 30 & wwsl=$!
 ruby "$WR" start $T/wwf/w $T/wwf/nosock "$wwsl" own $T/wwf/t.yaml; sleep 1.5
 [ ! -s $T/wwf/target ] && ww_gone $T/wwf/w && ok "a link at the watcher's lock is not written through, and no watcher runs on it" || bad "the lock through a link: target '$(head -c 80 $T/wwf/target | tr "\n" " ")', watcher $(ww_running $T/wwf/w)"
-rm -f $T/wwf/w/watcher.lock; mkfifo $T/wwf/w/watcher.lock; mv $T/wwf/w/server $T/wwf/server.real 2>/dev/null; mkfifo $T/wwf/w/server
+rm -f "$T/wwf/w/watcher.lock"; mkfifo $T/wwf/w/watcher.lock; mv $T/wwf/w/server $T/wwf/server.real 2>/dev/null; mkfifo $T/wwf/w/server
 ( ruby "$WR" running $T/wwf/w; ruby "$WR" notice $T/wwf/w stopped ) >/dev/null 2>&1 & wwq=$!
 i=0; while kill -0 $wwq 2>/dev/null && [ $i -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
 if kill -0 $wwq 2>/dev/null; then kill $wwq; bad "running or notice hung on a FIFO in the watcher's folder"; else ok "running and notice do not hang on a FIFO at the lock or the server file"; fi
