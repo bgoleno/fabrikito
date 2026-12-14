@@ -293,7 +293,9 @@ What the rules cannot do:
   accidents. It is not a gate that only the owner can pass.
 - Seats act with the owner's GitHub rights, so they can change a ruleset or branch protection through
   the API. No rule here stops that (an ask that matched it would also stall seats reading the
-  settings); [#29](../../../issues/29) tracks the fix.
+  settings); [#29](../../../issues/29) tracks the fix. Running the seats under a separate GitHub
+  account gives them a collaborator's rights instead ([A machine account for the
+  seats](machine-account.md)).
 - Settings above these files apply as well: managed settings, and, depending on the account, installed
   mods, which can approve calls these rules would stop.
 - Paths in Read and Edit rules: `//path` is absolute, `~/path` is under the home folder, `./path` or a
