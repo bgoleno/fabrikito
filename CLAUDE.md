@@ -32,15 +32,19 @@ together in one iTerm tab. Read `README.md` for the overview, `docs/` for use, a
 
 ## Rules for this repo
 - Nothing tracked may name a specific project, person, drive or path of the user's. A project's own team
-  file and prompts live in the git-ignored `teams/` and `projects/`. Scan before committing, with your
-  own values in place of `<names>` and `<owner login>`:
-  `git grep -n -i -E "<names>" | sed 's#github\.com/<owner login>/fabrikito##g' | grep -i -E "<names>"`
-  must print nothing. `<names>` is one pattern, `a|b|c`: your login and your name, the user name in your
-  home folder's path, each drive name, and the name of each other project you run a team for
-  (fabrikito's former name, `software-factory`, which the code keeps for the old lock folder, #273, is
-  not one). The `sed` removes the one allowed form, the repository's own URL, so a name elsewhere on that
-  line still prints. The scan covers every tracked file, the knowledge pages (`plugin/skills/knowledge/`)
-  included; their own check, in the skills e2e area, refuses what a list of names cannot catch (#508).
+  file and prompts live in the git-ignored `teams/` and `projects/`. Scan after `git add` and before
+  committing (`git grep` reads tracked files, so a new file counts once it is staged), with your own
+  values in place of `<names>` and `<owner login>`:
+  `git grep -n -i -E "<names>" | sed -E 's#github\.com/<owner login>/fabrikito(\.git)?([^-_.A-Za-z0-9]|$)#\2#g' | grep -i -E "<names>"`
+  must print nothing. `<names>` is one pattern, `a|b|c`: your login and your name, your e-mail address,
+  the user name in your home folder's path, each drive name, and the name of each other project you run
+  a team for (fabrikito's former name, `software-factory`, which the code keeps for the old lock folder,
+  #273, is not one). The `sed` removes the one allowed form, the repository's own URL, and only where the
+  repository name ends there, so a name elsewhere on that line, or in a URL to `fabrikito-<x>`, still
+  prints. Run the same `grep -i -E "<names>"` on the commit message too. Report the result as "name scan:
+  nothing printed", never with your values filled in: they are what the scan looks for. The scan covers
+  every tracked file, the knowledge pages (`plugin/skills/knowledge/`) included; their own check, in the
+  skills e2e area, refuses what a list of names cannot catch (#508).
 - Issues first: every change to this repository starts as a GitHub issue, filed before work begins. Its PR
   names at least one issue and links each issue it completes with its own `Closes #<n>` (one PR may close
   several issues; `Refs #<n>` for an issue it does not complete), and fills in
