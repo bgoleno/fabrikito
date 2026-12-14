@@ -159,7 +159,8 @@ See [SECURITY.md](SECURITY.md).
 
 Every change starts as a GitHub issue, and its pull request links each issue it completes (one pull request
 may close several) and fills in the pull request template. Nothing tracked may name a specific project,
-person, drive or path. Before a pull request, run
+person, drive or path: before committing, run the name scan that [CLAUDE.md](CLAUDE.md) gives under
+"Rules for this repo". Before a pull request, run
 the gate: `bash -c 'rc=0; for f in "$@"; do bash -n "$f" || rc=1; done; exit $rc' gate fabrikito factory.sh lib/*.sh test/*.sh test/e2e/*.sh test/guard/tmux`,
 `bash -c 'rc=0; for f in "$@"; do ruby -c "$f" || rc=1; done; exit $rc' gate lib/*.rb`
 (one check for each file: `bash -n a b` and `ruby -c a b` check only `a`), `test/lint-portable.sh`, and `env -u TMUX TEST_VOLUME=/Volumes/<a mounted, writable volume> test/e2e.sh`

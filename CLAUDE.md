@@ -32,10 +32,15 @@ together in one iTerm tab. Read `README.md` for the overview, `docs/` for use, a
 
 ## Rules for this repo
 - Nothing tracked may name a specific project, person, drive or path of the user's. A project's own team
-  file and prompts live in the git-ignored `teams/` and `projects/`. Scan before committing:
-  `git grep -n -i -E "<project name>|<owner name>"` must print nothing. The scan covers every tracked
-  file, the knowledge pages (`plugin/skills/knowledge/`) included; their own check, in the skills e2e
-  area, refuses what a list of names cannot catch (#508).
+  file and prompts live in the git-ignored `teams/` and `projects/`. Scan before committing, with your
+  own values in place of `<names>` and `<owner login>`:
+  `git grep -n -i -E "<names>" | sed 's#github\.com/<owner login>/fabrikito##g' | grep -i -E "<names>"`
+  must print nothing. `<names>` is one pattern, `a|b|c`: your login and your name, the user name in your
+  home folder's path, each drive name, and the name of each other project you run a team for
+  (fabrikito's former name, `software-factory`, which the code keeps for the old lock folder, #273, is
+  not one). The `sed` removes the one allowed form, the repository's own URL, so a name elsewhere on that
+  line still prints. The scan covers every tracked file, the knowledge pages (`plugin/skills/knowledge/`)
+  included; their own check, in the skills e2e area, refuses what a list of names cannot catch (#508).
 - Issues first: every change to this repository starts as a GitHub issue, filed before work begins. Its PR
   names at least one issue and links each issue it completes with its own `Closes #<n>` (one PR may close
   several issues; `Refs #<n>` for an issue it does not complete), and fills in
