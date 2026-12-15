@@ -234,6 +234,45 @@ if [ $T/OWSEAT -ef $T/owseat ]; then
 else
   skip "on a volume that does not tell letter case apart, a seat's TMPDIR and CLAUDE_CODE_TMPDIR spelled in other case do not reach a new own server (#676)" "this volume tells letter case apart"
 fi
+# As mkdir -p reads a value with a part not made yet (tl and sec on #682, #687): it makes the folders one at a
+# time, so a .. climbs out of a folder it just made to where that folder really is. owlnk7 links to owusr7/deep,
+# and owusr7/owin7 links to the seat's folder: <owlnk7>/new/../../owin7/x is made inside the seat's folder, while
+# its deepest existing folder (owusr7/deep) and its text ($T/owin7/x) both say the user's. Neither goes to the
+# new server. Control: the same shape whose last link (owout7) leads to a folder of the user's own reaches the
+# server as written.
+mkdir -p $T/owusr7/deep; ln -s $T/owusr7/deep $T/owlnk7; ln -s $T/owseat $T/owusr7/owin7; ln -s $T/owusr2 $T/owusr7/owout7
+ow_yaml $T/ow21.yaml o21 o21 own
+owr $T/ow21 CLAUDECODE=1 TEAM_TMPDIR=$T/owseat CLAUDE_CODE_TMPDIR=$T/owlnk7/new/../../owin7/cc21 TMPDIR=$T/owlnk7/new/../../owin7/sub21 $S -c $T/ow21.yaml up --no-view
+[ $rc = 0 ] && ow_up "$OWT/ow21/tmux/server" o21-oa && ow_usr_tmp "$OWT/ow21/tmux/server" \
+  && ok "a seat's TMPDIR that mkdir -p makes inside its folder, by a .. out of a part not made yet past a link, does not reach a new own server (#687)" || { bad "the seat's TMPDIR as mkdir -p reads it (rc=$rc): $(tmux -S "$OWT/ow21/tmux/server" show-environment -g TMPDIR 2>&1)"; ow_show; }
+ow_no_cc "$OWT/ow21/tmux/server" && ok "a seat's CLAUDE_CODE_TMPDIR that mkdir -p makes inside its folder, by a .. out of a part not made yet past a link, does not reach a new own server (#687)" \
+  || bad "the seat's CLAUDE_CODE_TMPDIR as mkdir -p reads it reached the new server: $(tmux -S "$OWT/ow21/tmux/server" show-environment -g CLAUDE_CODE_TMPDIR 2>&1)"
+owr $T/ow21 $S -c $T/ow21.yaml down --yes
+ow_yaml $T/ow22.yaml o22 o22 own
+owr $T/ow22 CLAUDECODE=1 TEAM_TMPDIR=$T/owseat CLAUDE_CODE_TMPDIR=$T/owlnk7/new/../../owout7/cc22 TMPDIR=$T/owlnk7/new/../../owout7/sub22 $S -c $T/ow22.yaml up --no-view
+[ $rc = 0 ] && ow_up "$OWT/ow22/tmux/server" o22-oa && [ "$(tmux -S "$OWT/ow22/tmux/server" show-environment -g TMPDIR 2>/dev/null)" = "TMPDIR=$T/owlnk7/new/../../owout7/sub22" ] \
+  && [ "$(tmux -S "$OWT/ow22/tmux/server" show-environment -g CLAUDE_CODE_TMPDIR 2>/dev/null)" = "CLAUDE_CODE_TMPDIR=$T/owlnk7/new/../../owout7/cc22" ] \
+  && ok "a TMPDIR and CLAUDE_CODE_TMPDIR that mkdir -p makes in a folder of the user's own, past the same links, reach the new server as written (#687)" \
+  || { bad "the user's pair as mkdir -p reads it (rc=$rc): $(tmux -S "$OWT/ow22/tmux/server" show-environment -g TMPDIR 2>&1) $(tmux -S "$OWT/ow22/tmux/server" show-environment -g CLAUDE_CODE_TMPDIR 2>&1)"; ow_show; }
+owr $T/ow22 $S -c $T/ow22.yaml down --yes
+# A deepest existing folder that cannot be entered (#687): the rule takes the folder above it, where the disk has
+# it, not the text alone. owlock is a folder of the seat's with no permissions: <owlnk>/owlock/sub reaches it
+# through the link to the seat's folder, and owlnklk links to it. Both are the seat's. A skip where the folder can
+# still be entered (run as root).
+mkdir -p $T/owseat/owlock; ln -s $T/owseat/owlock $T/owlnklk; chmod 000 $T/owseat/owlock
+if ! (cd $T/owseat/owlock) 2>/dev/null; then
+  ow_yaml $T/ow23.yaml o23 o23 own
+  owr $T/ow23 CLAUDECODE=1 TEAM_TMPDIR=$T/owseat CLAUDE_CODE_TMPDIR=$T/owlnklk/cc23 TMPDIR=$T/owlnk/owlock/sub23 $S -c $T/ow23.yaml up --no-view
+  [ $rc = 0 ] && ow_up "$OWT/ow23/tmux/server" o23-oa && ow_usr_tmp "$OWT/ow23/tmux/server" \
+    && ok "a seat's TMPDIR whose deepest existing folder cannot be entered is decided by the folder above it and does not reach a new own server (#687)" || { bad "the seat's TMPDIR under a folder it cannot enter (rc=$rc): $(tmux -S "$OWT/ow23/tmux/server" show-environment -g TMPDIR 2>&1)"; ow_show; }
+  ow_no_cc "$OWT/ow23/tmux/server" && ok "a seat's CLAUDE_CODE_TMPDIR through a link to a folder it cannot enter does not reach a new own server (#687)" \
+    || bad "the seat's CLAUDE_CODE_TMPDIR through a link to a folder it cannot enter reached the new server: $(tmux -S "$OWT/ow23/tmux/server" show-environment -g CLAUDE_CODE_TMPDIR 2>&1)"
+  owr $T/ow23 $S -c $T/ow23.yaml down --yes
+else
+  skip "a seat's TMPDIR whose deepest existing folder cannot be entered is decided by the folder above it and does not reach a new own server (#687)" "a folder with no permissions can still be entered here"
+  skip "a seat's CLAUDE_CODE_TMPDIR through a link to a folder it cannot enter does not reach a new own server (#687)" "a folder with no permissions can still be entered here"
+fi
+chmod 755 $T/owseat/owlock
 
 # CLAUDE_CODE_TMPDIR of the user's own, not a role's pair (#630): one that is not <TMPDIR>/claude reaches the new
 # server, and so a pane of a seat whose tmpdir is inherit (ow_yaml's seats set none), as in default mode. A role's
