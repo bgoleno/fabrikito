@@ -805,9 +805,52 @@ class TeamConfig
   # not carry a [from ...] label that could read as another sender's. Checked after substitution and
   # on a normalised copy, as the kickoff is. Returns the text unsubstituted (render substitutes all).
   def check_project_text(text, id)
-    norm = subst(text, id).unicode_normalize(:nfkc).gsub(/\p{Cf}/, '')
-    die "prompts.project must not contain a [from ...] label: it would read as another sender's" if norm =~ /\[\s*from\b/i
+    die "prompts.project must not contain a [from ...] label: it would read as another sender's" if from_label?(subst(text, id))
     text
+  end
+
+  # Characters that look like the letters of `[from` and are not them (#515): every one-character entry of
+  # Unicode 18.0.0's confusables.txt for f, r, o, F, R, O, M and [, less the ASCII ones and those NFKD already
+  # turns into the letter or into another entry; for m, the file's one-character entries for `rn`, which is how
+  # it spells m (sec2 on #661); and the square brackets of other forms, from U+3010 on, which the file does not
+  # list for [.
+  LABEL_LOOKALIKES = {
+    'm' => "\u{560}\u{11700}\u{118E3}",
+    'f' => "\u{17F}\u{192}\u{284}\u{584}\u{1E9D}\u{A799}\u{AB35}\u{1017E}",
+    'F' => "\u{3DC}\u{7D3}\u{15B4}\u{A4DD}\u{A798}\u{10287}\u{102A5}\u{10525}\u{118A2}\u{118C2}\u{1CCDB}\u{1D213}",
+    'r' => "\u{433}\u{1D26}\u{2C85}\u{AB47}\u{AB48}\u{AB81}\u{16A19}",
+    'R' => "\u{1A6}\u{24C}\u{13A1}\u{13D2}\u{1587}\u{A4E3}\u{104B4}\u{16F35}\u{1CCE7}\u{1D216}",
+    'o' => "\u{3BF}\u{3C3}\u{3ED}\u{43E}\u{585}\u{5E1}\u{647}\u{665}\u{6BE}\u{6C1}\u{6D5}\u{6F5}\u{7CB}\u{840}\u{966}" \
+           "\u{9E6}\u{A66}\u{AE6}\u{B66}\u{BE6}\u{C02}\u{C66}\u{C82}\u{D02}\u{D20}\u{D66}\u{D82}\u{E50}\u{ED0}" \
+           "\u{101D}\u{1040}\u{10FF}\u{110B}\u{11BC}\u{17E0}\u{1A45}\u{1A80}\u{1A90}\u{1BEA}\u{1C82}\u{1D0F}\u{1D11}" \
+           "\u{2C9F}\u{AB3D}\u{1042C}\u{104EA}\u{1092C}\u{10D07}\u{11124}\u{11302}\u{114D0}\u{118C8}\u{118D7}",
+    'O' => "\u{39F}\u{41E}\u{555}\u{7C0}\u{B20}\u{CE6}\u{12D0}\u{1CBF}\u{2C9E}\u{2D54}\u{3007}\u{A4F3}\u{10292}" \
+           "\u{102AB}\u{1030F}\u{10404}\u{104C2}\u{10516}\u{10C17}\u{118B5}\u{118E0}\u{11DE0}\u{16AE9}\u{1CCE4}" \
+           "\u{1CCF0}\u{1E140}\u{1E2F0}\u{1FBF0}",
+    'M' => "\u{39C}\u{3FA}\u{41C}\u{13B7}\u{15F0}\u{16D6}\u{2C98}\u{A4DF}\u{102B0}\u{10311}\u{10C21}\u{1CCE2}",
+    '[' => "\u{2045}\u{2772}\u{27E6}\u{298B}\u{298D}\u{298F}\u{2997}\u{2E55}\u{2E57}\u{3010}\u{3014}\u{3016}" \
+           "\u{3018}\u{301A}"
+  }.freeze
+  LABEL_FROM = LABEL_LOOKALIKES.values.join.freeze
+  LABEL_TO = LABEL_LOOKALIKES.map { |to, from| to * from.length }.join.freeze
+  # Characters that render blank and are no space to Unicode: the Hangul fillers, the Khitan filler, the Braille
+  # blank and the null notehead. A reader takes one between `from` and the role for a space.
+  LABEL_BLANKS = "\u{115F}\u{1160}\u{3164}\u{FFA0}\u{16FE4}\u{2800}\u{1D159}"
+
+  # Whether text written by the owner (a kickoff, prompts.project) holds a [from ...] label, also in a spelling
+  # a reader would still take for one (#515): compatibility forms (NFKD: full-width, mathematical), look-alike
+  # letters and brackets (LABEL_LOOKALIKES, before NFKD too, as NFKD makes the long s an s), the blanks
+  # (LABEL_BLANKS) as spaces, then combining marks, format characters (zero-width, bidi, soft hyphen, tags) and
+  # controls other than whitespace removed. Text in other scripts and other brackets is left as it is: only `[`
+  # followed by `from` as a word counts, with any spaces between.
+  # Unassigned characters (\p{Cn}) are removed with the marks: to system ruby 2.6 (Unicode 12.1) every mark or
+  # format character of a later Unicode is one. Two copies are matched, as a control or such a character inside
+  # `from` hides it when kept, and one in place of the space after it joins `from` to the next word when removed:
+  # removed in one copy, a space in the other (sec2 on #661).
+  def from_label?(text)
+    t = text.tr(LABEL_FROM, LABEL_TO).unicode_normalize(:nfkd).tr(LABEL_FROM, LABEL_TO)
+    t = t.tr(LABEL_BLANKS, ' ').gsub(/[\p{M}\p{Cf}]/, '')
+    [t.gsub(/\p{Cn}|(?!\s)\p{Cc}/, ''), t.gsub(/[\p{Cn}\p{Cc}]/, ' ')].any? { |c| c.match?(/\[[\s\p{Z}]*from\b/i) }
   end
 
   # Lines a seat's rendered prompt has, counted as wc -l counts the output of `render`.
@@ -894,10 +937,10 @@ class TeamConfig
     text = subst(tpl.to_s, id)
     # A label inside the text would make part of it read as another sender's (`[from owner]`). The
     # check runs on the substituted text, so a label cannot arrive through a role's title or the
-    # owner's name, and on a normalised copy, so `[ From`, full-width brackets and zero-width
-    # characters are caught too. Its one false positive, a word like `[from-scratch]`, is harmless.
-    norm = text.unicode_normalize(:nfkc).gsub(/\p{Cf}/, '')
-    die "the kickoff for #{id} must not contain a [from ...] label: #{KICKOFF_LABEL} is added in front of it" if norm =~ /\[\s*from\b/i
+    # owner's name, and on a normalised copy (from_label?), so `[ From`, full-width brackets, look-alike
+    # letters and invisible characters are caught too. Its one false positive, a word like
+    # `[from-scratch]`, is harmless.
+    die "the kickoff for #{id} must not contain a [from ...] label: #{KICKOFF_LABEL} is added in front of it" if from_label?(text)
     "#{KICKOFF_LABEL} #{text}"
   end
 
