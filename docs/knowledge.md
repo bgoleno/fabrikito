@@ -214,7 +214,8 @@ Hidden text, which a reviewer reading the diff may miss:
   for code, such as a line after a fence that ended with its block quote or list item, or one after a
   fence-like line in an HTML block. So a code line of that shape is refused too. A label may run over
   lines: a `[` whose `]` is on a later line, with `:` right after it and no blank line between, starts
-  a definition too. A link such as `[the fact](#the-fact)` is not one, whether its text is on one line
+  a definition too. A line with only a list marker (`*` or `1.`) is not blank here, since an empty list
+  item cannot interrupt a paragraph. A link such as `[the fact](#the-fact)` is not one, whether its text is on one line
   or several.
 
 Links, in prose and in code:

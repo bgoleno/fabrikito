@@ -632,10 +632,13 @@ kp_check() { ruby -ryaml -e "$shell_form_rb" -e "$kp_file_rb" -e '
         # A label may run over lines (CommonMark example 208; sec on #660): a [ at the place of a definition whose ] is
         # not on its line opens one, and the next lines, each after its container prefix, are read for its first ]
         # that is not escaped. A ] with : right after it makes the opening line a definition, refused there; any
-        # other ], or a blank line (the paragraph ends), closes it. Every line, code included, as above.
+        # other ], or a line blank after its quote markers alone (the paragraph ends), closes it. A line with only a
+        # list marker does not: an empty list item cannot interrupt a paragraph (CommonMark example 285; sec on #686).
+        # A line with only - is a setext underline, which ends it as a heading; it is kept open there too, the safe
+        # side. Every line, code included, as above.
         lc = lt.sub(kp_pre, "")
         if lopen
-          if lc.strip.empty? then lopen = nil
+          if lt.sub(/\A(?: *>)*/, "").strip.empty? then lopen = nil
           elsif (j = kp_close.(lc)) then e.(lopen, "a link-reference definition (hidden text)") if lc[j + 1] == ":"; lopen = nil
           end
         elsif lc.start_with?("[") && kp_close.(lc[1..-1]).nil? then lopen = at
