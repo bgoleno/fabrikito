@@ -546,9 +546,10 @@ own_server_started() {
 # what Claude Code sets in its own process (CLAUDECODE, CLAUDE_PID, its session id, its messaging socket and
 # token, and the rest named below), and what the launcher sets for that seat alone (DISABLE_AUTOUPDATER,
 # CLAUDE_CODE_DISABLE_AUTO_MEMORY, and TMPDIR with CLAUDE_CODE_TMPDIR, the pair a roles.<id>.tmpdir sets:
-# each is dropped only while it is the seat's, told by TEAM_TMPDIR, the mark the seat's launcher sets, or,
-# without it, by CLAUDE_CODE_TMPDIR being TMPDIR's own claude/. So a TMPDIR or a CLAUDE_CODE_TMPDIR of the
-# user's own stays, and reaches a seat whose tmpdir is inherit, as on the default server (#630); a user who set
+# each is dropped only while it is the seat's, told by TEAM_TMPDIR, the mark the seat's launcher sets (the value
+# at or under that folder, #645), or, without it, by CLAUDE_CODE_TMPDIR being TMPDIR's own claude/. So a TMPDIR or
+# a CLAUDE_CODE_TMPDIR of the user's own stays, and reaches a seat whose tmpdir is inherit, as on the default
+# server (#630); a user who set
 # the two as such a pair themselves loses them, as they cannot be told apart from a seat's. The seat's TMPDIR
 # gives way to the per-user one a terminal gets, user_temp_dir, not to the shared /tmp).
 # Everything else stays, the user's own CLAUDE_* settings and a live test's run lock among them
@@ -563,12 +564,13 @@ tmux_call_fresh() (
     # ${TMPDIR:-}: under set -u, bash 4 and later stop at an unset TMPDIR (tl on #593); bash 3.2 lets it through.
     ut=${TMPDIR:-}; tt=${TEAM_TMPDIR:-}; ct=${CLAUDE_CODE_TMPDIR:-}
     # The seat's pair: by the mark its launcher sets (TEAM_TMPDIR, the role's folder), whatever TMPDIR is now
-    # (sec on #644); without the mark, while CLAUDE_CODE_TMPDIR is TMPDIR's claude/. Each of the two goes when
-    # it is the seat's.
-    if [ -n "$ct" ] && { { [ -n "$tt" ] && [ "${ct%/}" = "${tt%/}/claude" ]; } || { [ -n "$ut" ] && [ "${ct%/}" = "${ut%/}/claude" ]; }; }; then
+    # (sec on #644): each of the two goes while it is at or under that folder (#645), so a TMPDIR the seat changed
+    # to a folder of its own (a mktemp -d) goes too. at_or_under compares whole path segments: <seat>-other is
+    # the user's own. Without the mark, while CLAUDE_CODE_TMPDIR is TMPDIR's claude/, as before.
+    if [ -n "$ct" ] && { { [ -n "$tt" ] && at_or_under "$ct" "$tt"; } || { [ -n "$ut" ] && [ "${ct%/}" = "${ut%/}/claude" ]; }; }; then
       unset CLAUDE_CODE_TMPDIR
     fi
-    if [ -n "$ut" ] && { { [ -n "$tt" ] && [ "${ut%/}" = "${tt%/}" ]; } || { [ -n "$ct" ] && [ "${ct%/}" = "${ut%/}/claude" ]; }; }; then
+    if [ -n "$ut" ] && { { [ -n "$tt" ] && at_or_under "$ut" "$tt"; } || { [ -n "$ct" ] && [ "${ct%/}" = "${ut%/}/claude" ]; }; }; then
       unset TMPDIR
       ut=$(user_temp_dir) && export TMPDIR=$ut
     fi
@@ -967,6 +969,16 @@ bootstrap_worktree() {
 
 # Whether real path $1 is $2 or inside it.
 inside() { case "$1/" in "$2"/*) return 0 ;; *) return 1 ;; esac; }
+
+# Whether path $1 is folder $2 or under it, by whole path segments: trailing slashes on either side change nothing,
+# and /a/b-other is not under /a/b (#645). By the text only: a link or a .. in either is not resolved, so a
+# path that reaches the folder another way (through a link) does not count, and /a/b/../c counts as under /a/b
+# (for tmux_call_fresh the side that leaves the value out).
+at_or_under() {
+  local f=$2
+  while [ "$f" != "${f%/}" ]; do f=${f%/}; done
+  inside "$1" "$f"
+}
 
 # The real path of the deepest folder of $1 that exists.
 deepest_real_dir() {
