@@ -2,10 +2,25 @@
 # The seats' claude copy: replaced, failed, mid-reinstall, a link. Uses the running em. Also the
 # files up writes in the state folder, never written through a link.
 echo "--- the seats' claude copy: replaced, failed, mid-reinstall"
+# Printed only when one of the two cases below fails (#680): the steps seat_exe in fabrikito takes for em,
+# each with what it gave, so a failure can be classified (an empty ps or lsof, which seat_exe shows as "-"
+# or "?", or a wrong result). Read again after the failure, so it shows the state then, not at the check.
+cc_seat() {
+  local tty rc pid exe
+  tty=$(tmux display-message -p -t '=tt-em:' '#{pane_tty}' 2>&1); rc=$?
+  echo "seat_exe's steps for em, read again now: pane tty (rc=$rc): $tty"
+  echo "processes on that tty (ps -t, pid and command):"; ps -t "${tty#/dev/}" -o pid=,comm= 2>&1
+  pid=$(ps -t "${tty#/dev/}" -o pid=,comm= 2>/dev/null | awk '$2 ~ /(^|\/)claude(\.exe)?$/ { print $1; exit }')
+  exe=$(exe_of_pid "${pid:-}" 2>&1); rc=$?
+  echo "the claude process: '${pid:-}'; exe_of_pid (rc=$rc): '$exe' (REPLACED, a path, or empty when it gives nothing)"
+  echo "the copy at $CP: device and inode $(fs_dev_ino "$CP" 2>&1)"
+}
 # Built under the name claude, so the new copy still matches the shared file (see settings.sh, #208).
 mkdir -p $T/cc && cc -o $T/cc/claude $T/c.c && mv $T/cc/claude $CP
-$S -c $T/team.yaml status | grep -E "^em " | grep -q REPLACED && ok "status: a seat whose claude file was replaced under it shows REPLACED" || { bad "status REPLACED"; $S -c $T/team.yaml status; }
-TEAM_VIEW=0 $S -c $T/team.yaml up --no-view em 2>&1 | grep -q "ATTENTION em .*replaced" && ok "up: ATTENTION for a running seat whose claude was replaced" || bad "up: ATTENTION for a replaced claude"
+$S -c $T/team.yaml status | grep -E "^em " | grep -q REPLACED && ok "status: a seat whose claude file was replaced under it shows REPLACED" || { bad "status REPLACED"; $S -c $T/team.yaml status; cc_seat; }
+cc_t=$SECONDS; cc_up=$(TEAM_VIEW=0 $S -c $T/team.yaml up --no-view em 2>&1); cc_rc=$?; cc_t=$((SECONDS - cc_t))
+printf '%s\n' "$cc_up" | grep -q "ATTENTION em .*replaced" && ok "up: ATTENTION for a running seat whose claude was replaced" \
+  || { bad "up: ATTENTION for a replaced claude"; echo "up printed (rc=$cc_rc, in about $cc_t s):"; printf '%s\n' "$cc_up"; echo "status after it:"; $S -c $T/team.yaml status; cc_seat; }
 printf 'team: tc\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { prefix: tc, claude: { wrapper: %s/bin/wrap } }\nroles:\n  x: { title: X, workdir: { type: project, path: %s/proj }, prompt_text: "x" }\n' $T $VOL $ROOT $T $T > $T/tc.yaml
 mkdir -p $T/state2/bin && chmod a-w $T/state2/bin
 fc=$(TEAM_STATE_DIR=$T/state2 TEAM_VIEW=0 $S -c $T/tc.yaml up --no-view 2>&1); rc=$?; chmod u+w $T/state2/bin
