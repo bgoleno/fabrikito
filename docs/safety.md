@@ -92,7 +92,8 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   existing folder too) when some role holds it; nothing deletes a record. A team where no role holds
   it gets no record folder, and every seat but `em` is denied it. `check` prints who holds the folder
   on its `triage` line and each seat's access on its `added` line, and warns about a role that lists
-  the skill but does not hold the folder. Like the log's, these denies are an accident guard, not a
+  the skill but does not hold the folder, and about a team where no role holds it (the rules then
+  still send a finding to `sec`, #616). Like the log's, these denies are an accident guard, not a
   boundary. As with any settings change, a seat that is already running when `up` writes these rules
   keeps its old settings until it restarts;
 - denies on **other teams' state folders** (#197), when more than one team runs on the machine. For each

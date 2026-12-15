@@ -755,6 +755,15 @@ t0chk=$($S -c $T/sec0.yaml check 2>&1)
   && echo "$t0chk" | grep -qxF "warning: sec lists fabrikito:security-triage, but does not hold the triage record folder ($T/state/triage/), so it may not write records there. If it is a security seat, set roles.sec.triage: true." \
   && ok "triage roles: sec with triage: false holds nothing: no folder, both denies, em still reads, check says no role holds it and warns about sec (#343)" \
   || { bad "triage roles: sec opted out:$t0"; echo "$t0chk" | grep -E "^triage|warning|error"; }
+# With no holder at all the shared rules still name sec (the fallback of @@TRIAGE@@, #554), so a finding goes
+# to a seat that cannot write a triage record, and merge-train counts that seat's clearance. check warns, for
+# sec opted out and for a team with no sec role, and names the fix; not when sec or sec2 holds (#616).
+nh="warning: no role holds the triage record folder, so the shared rules still name \`sec\` as the seat a possible security finding goes to and that rates it, though no seat can write a triage record. Name a security seat with roles.<id>.triage: true."
+nhchk=$($S -c $T/team.yaml check 2>&1)
+echo "$t0chk" | grep -qxF "$nh" && echo "$nhchk" | grep -qxF "$nh" && ! grep -qE '^  sec:' $T/team.yaml \
+  && ! echo "$t2chk" | grep -qF "warning: no role holds" && ! $S -c $T/sec.yaml check 2>&1 | grep -qF "warning: no role holds" \
+  && ok "triage roles: check warns when no role holds the triage folder (sec with triage: false, or no sec role), naming the fix, and not when sec or sec2 holds it (#616)" \
+  || { bad "triage roles: the warning for no triage holder (#616)"; echo "$t0chk" | grep -F "no role holds"; echo "$nhchk" | grep -F "no role holds"; }
 # triage is a strict boolean, as may_merge is: a string is refused, naming the key.
 tbad=""
 for v in '"true"' 'sec'; do
