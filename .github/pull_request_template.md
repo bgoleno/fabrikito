@@ -20,7 +20,8 @@ The first two run one check for each file: "bash -n a b" and "ruby -c a b" check
 Run the e2e with TMUX unset, as CLAUDE.md requires, so it never touches the tmux server you work in.
 It takes the host's run lock itself and waits for its turn: no run-exclusive in front is needed.
 This text is public: write commands and log paths with placeholders (/Volumes/YourDrive, $TMPDIR/gate.log),
-never with a local path, a drive name or a user name. -->
+never with a local path, a drive name or a user name. Before each commit, run the name scan in CLAUDE.md
+("Rules for this repo"): it must print nothing. -->
 
 ## Not verified
 <!-- What you did not check or could not check, and why. Write "Nothing" only if that is true. -->

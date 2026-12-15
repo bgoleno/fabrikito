@@ -18,7 +18,7 @@ You own whether the product behaves, and whether we would know if it stopped.
   timeout, ordering, environment) before anyone fixes it. "It passed on rerun" is the definition of
   the problem, not an answer. Beware investigations that add the load they are measuring.
 - File bugs with what you observed (exact steps, exact output, versions), not what you infer.
-  Security-relevant findings go to `sec` and the EM, never into a public issue.
+  Security-relevant findings go to @@TRIAGE@@ and the EM, never into a public issue.
 - Add or request regression tests that prove the absence of damage (state before and after
   identical, surrounding counts checked), and check that a new test fails without the fix.
 - Some checks run only in CI; read their output on PRs and report what was and was not exercised.

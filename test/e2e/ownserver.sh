@@ -105,9 +105,39 @@ e2=$(owenv "$s2")
 # later stop at an unset TMPDIR in the comparison of the pair; bash 3.2, macOS's, lets it through, so this case
 # shows the failure on Linux only.
 ow_yaml $T/ow7.yaml o7 o7 own
-owr $T/ow7 CLAUDECODE=1 CLAUDE_CODE_TMPDIR=$T/owseat/claude env -u TMPDIR $S -c $T/ow7.yaml up --no-view
+# The shell is a seat's: its launcher's mark TEAM_TMPDIR names the role's folder (sec and tl on #644).
+owr $T/ow7 CLAUDECODE=1 TEAM_TMPDIR=$T/owseat CLAUDE_CODE_TMPDIR=$T/owseat/claude env -u TMPDIR $S -c $T/ow7.yaml up --no-view
 [ $rc = 0 ] && ow_up "$OWT/ow7/tmux/server" o7-oa && ok "up in own mode goes on with CLAUDE_CODE_TMPDIR set and TMPDIR unset" || { bad "up with TMPDIR unset (rc=$rc)"; ow_show; }
+# ow_no_cc <socket>: true when the server's global environment has no CLAUDE_CODE_TMPDIR.
+ow_no_cc() { ! tmux -S "$1" show-environment -g CLAUDE_CODE_TMPDIR 2>/dev/null | grep -q '^CLAUDE_CODE_TMPDIR='; }
+ow_no_cc "$OWT/ow7/tmux/server" && ok "a seat's CLAUDE_CODE_TMPDIR does not reach a new own server when the seat's TMPDIR is unset" || bad "the seat's pair with TMPDIR unset: $(tmux -S "$OWT/ow7/tmux/server" show-environment -g CLAUDE_CODE_TMPDIR 2>&1)"
 owr $T/ow7 $S -c $T/ow7.yaml down --yes
+# The same seat with its TMPDIR changed to a folder under its own (a mktemp -d, say): its CLAUDE_CODE_TMPDIR stays
+# out of the new server too.
+ow_yaml $T/ow9.yaml o9 o9 own; mkdir -p $T/owseat/sub
+owr $T/ow9 CLAUDECODE=1 TEAM_TMPDIR=$T/owseat CLAUDE_CODE_TMPDIR=$T/owseat/claude TMPDIR=$T/owseat/sub $S -c $T/ow9.yaml up --no-view
+[ $rc = 0 ] && ow_up "$OWT/ow9/tmux/server" o9-oa && ow_no_cc "$OWT/ow9/tmux/server" \
+  && ok "a seat's CLAUDE_CODE_TMPDIR does not reach a new own server when the seat's TMPDIR was changed" || { bad "the seat's pair with TMPDIR changed (rc=$rc): $(tmux -S "$OWT/ow9/tmux/server" show-environment -g CLAUDE_CODE_TMPDIR 2>&1)"; ow_show; }
+owr $T/ow9 $S -c $T/ow9.yaml down --yes
+
+# CLAUDE_CODE_TMPDIR of the user's own, not a role's pair (#630): one that is not <TMPDIR>/claude reaches the new
+# server, and so a pane of a seat whose tmpdir is inherit (ow_yaml's seats set none), as in default mode. A role's
+# pair still does not: in the second team above (TMPDIR=$T/owseat with CLAUDE_CODE_TMPDIR=$T/owseat/claude) a new
+# pane of its seat has no CLAUDE_CODE_TMPDIR. ow_pane_env <socket> <session> <name>: the value a new pane of that
+# session gets, read by a window that writes it to a file and ends.
+ow_pane_env() {
+  local f=$T/ow-pane-env.$3; rm -f "$f"
+  tmux -S "$1" new-window -d -t "=$2:" "printf '%s' \"\${$3-<unset>}\" > '$f'" 2>/dev/null || return 1
+  local i=0; while [ ! -s "$f" ] && [ $i -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
+  cat "$f" 2>/dev/null
+}
+ow_yaml $T/ow8.yaml o8 o8 own
+s8=$OWT/ow8/tmux/server
+owr $T/ow8 TMPDIR=$T/owusr CLAUDE_CODE_TMPDIR=$T/owusr-cc $S -c $T/ow8.yaml up --no-view
+[ $rc = 0 ] && [ "$(tmux -S "$s8" show-environment -g CLAUDE_CODE_TMPDIR 2>/dev/null)" = "CLAUDE_CODE_TMPDIR=$T/owusr-cc" ] && [ "$(ow_pane_env "$s8" o8-oa CLAUDE_CODE_TMPDIR)" = "$T/owusr-cc" ] \
+  && ok "in own mode a CLAUDE_CODE_TMPDIR of the user's own reaches the new server and a pane of an inherit seat" || { bad "a user's CLAUDE_CODE_TMPDIR in own mode (rc=$rc, server: $(tmux -S "$s8" show-environment -g CLAUDE_CODE_TMPDIR 2>&1), pane: $(ow_pane_env "$s8" o8-oa CLAUDE_CODE_TMPDIR))"; ow_show; }
+owr $T/ow8 $S -c $T/ow8.yaml down --yes
+[ "$(ow_pane_env "$s2" o2-oa CLAUDE_CODE_TMPDIR)" = "<unset>" ] && ok "in own mode a role's temp folder pair does not reach a pane of a seat on the new server" || bad "the role's pair in a new pane of o2-oa: $(ow_pane_env "$s2" o2-oa CLAUDE_CODE_TMPDIR)"
 
 # Stopping one team's server leaves the other's seats, and a bare kill-server (TMUX unset) ends neither.
 env -u TMUX TMUX_TMPDIR=$T/owbare tmux new-session -d -s owdummy 2>/dev/null
