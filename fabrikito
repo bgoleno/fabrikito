@@ -982,25 +982,33 @@ at_or_under() {
 }
 
 # Whether path $1 is folder $2 or under it, as written (at_or_under) or as the disk takes them (#676), so a value
-# that names the folder another way counts too: through a link, or with //, . or .. in it. $1 goes by its deepest
-# folder that exists (deepest_real_dir), so a part not made yet is decided by the folder above it; a relative $1 or
-# $2 is taken from the current folder. $1 counts too when a copy with ., .. and // resolved by its text alone
-# (text_path) is at or under $2 so resolved, or its deepest folder that exists is: the disk cannot resolve a ..
-# after a folder that is not there, but a program that joins the path as text (Node path.join) lands under the
-# folder (tl2 and sec on #682). Each comparison only adds folders that count. $2 goes by its real path only while
-# it is a folder: the deepest existing folder of one that is not there could be a folder far above it, and
-# everything under that would count. A path that cannot be resolved (a folder it cannot enter) is compared by its
-# text only.
+# that names the folder another way counts too: through a link, with //, . or .. in it, or in other letter case on
+# a volume that does not tell case apart. $1 goes by its deepest folder that exists, as the disk resolves it
+# (deepest_real_dir, cd -P: a .. right after a link goes up from where the link leads), so a part not made yet is
+# decided by the folder above it; a relative $1 or $2 is taken from the current folder. $1 counts too when a copy
+# with ., .. and // resolved by its text alone (text_path) is at or under $2 so resolved, or its deepest folder that
+# exists is: the disk cannot resolve a .. after a folder that is not there, but a program that joins the path as
+# text (Node path.join) lands under the folder (tl2 and sec on #682). On the disk the two are compared by identity,
+# not by name: that folder, or one above it up to /, is the same folder as $2 ([ -ef ]: device and inode), as
+# bash 3.2's pwd -P keeps a name in the case it was typed in. Each comparison only adds folders that count. $2 is
+# compared on the disk only while it is a folder: the deepest existing folder of one that is not there could be a
+# folder far above it, and everything under that would count. A path that cannot be resolved (a folder it cannot
+# enter) is compared by its text only.
 at_or_under_disk() {
-  local v=$1 m=$2 n f r
+  local v=$1 m=$2 n r
   at_or_under "$1" "$2" && return 0
   case $v in /*) ;; *) v=$PWD/$v ;; esac
   case $m in /*) ;; *) m=$PWD/$m ;; esac
   n=$(text_path "$v")
   at_or_under "$n" "$(text_path "$m")" && return 0
-  [ -d "$m" ] && f=$(CDPATH='' cd -- "$m" 2>/dev/null && pwd -P) && [ -n "$f" ] || return 1
+  [ -d "$m" ] || return 1
   for r in "$v" "$n"; do
-    r=$(deepest_real_dir "$r" 2>/dev/null) && [ -n "$r" ] && inside "$r" "$f" && return 0
+    r=$(deepest_real_dir "$r" 2>/dev/null) && [ -n "$r" ] || continue
+    while :; do
+      [ "$r" -ef "$m" ] && return 0
+      [ "$r" != / ] || break
+      r=$(dirname "$r")
+    done
   done
   return 1
 }
@@ -1021,11 +1029,12 @@ text_path() {
   case $1 in /*) printf "%s\n" "${out:-/}" ;; *) out=${out#/}; printf "%s\n" "${out:-.}" ;; esac
 }
 
-# The real path of the deepest folder of $1 that exists.
+# The real path of the deepest folder of $1 that exists. cd -P, so a .. right after a link goes up from where the
+# link leads, as the disk takes it, not from the link's own folder (tl2 and sec on #682).
 deepest_real_dir() {
   local d=$1
   while [ ! -d "$d" ]; do d=$(dirname "$d"); done
-  (cd "$d" && pwd -P)
+  (CDPATH='' cd -P -- "$d" && pwd -P)
 }
 
 boot_interrupted() {

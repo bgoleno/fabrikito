@@ -251,10 +251,13 @@ What the rules cannot do:
     `TMPDIR` was changed or unset. "Under" goes by whole path segments, a trailing slash changing
     nothing: `<folder>-other` is not under `<folder>`. It compares the paths as written and as the disk
     takes them, so a value that reaches the folder through a link, or is spelled with `//`, `.` or
-    `..`, is the seat's too. A value whose folder is not made yet goes by its deepest folder that
-    exists. A `..` after a folder that is not there is also resolved by the text, as a program that
-    joins paths as text does: for the folder `<parent>/<name>`, `<parent>/<missing>/../<name>/x` is
-    the seat's. The mark goes by its real path while it is a folder, and as written otherwise. Without
+    `..`, is the seat's too. A `..` right after a link goes up from where the link leads, as the disk
+    takes it. On the disk the folders are compared by identity, not by name, so a spelling in other
+    letter case is the seat's too on a volume that does not tell case apart (macOS's default). A value
+    whose folder is not made yet goes by its deepest folder that exists. A `..` after a folder that is
+    not there is also resolved by the text, as a program that joins paths as text does: for the folder
+    `<parent>/<name>`, `<parent>/<missing>/../<name>/x` is the seat's. The mark is compared on the disk
+    while it is a folder, and as written otherwise. Without
     the mark, they go while `CLAUDE_CODE_TMPDIR` is `TMPDIR`'s `claude/`, compared as written. So a
     `TMPDIR` or a `CLAUDE_CODE_TMPDIR` of the user's own, outside the seat's folder, stays and reaches a
     seat with no `tmpdir`, as on the default server. A user who set such a pair
