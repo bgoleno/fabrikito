@@ -769,6 +769,39 @@ kpc hidden lr-next-paren "$kp_lr"; kpa lr-next-paren $kpp '[note]: /a/b
 kpc hidden lr-link ok; kpa lr-link $kpp 'See [the fact](#the-fact): a link, not a definition.'
 kpc hidden hangul-filler "$kpp: a Hangul filler or the Braille blank U+3164 (hidden text)"; kpa hangul-filler $kpp "Text$(printf '\343\205\244')more."
 kpc hidden braille-blank "$kpp: a Hangul filler or the Braille blank U+2800 (hidden text)"; kpa braille-blank $kpp "Text$(printf '\342\240\200')more."
+# The definition rule on every line, code included, after the container prefix and indentation (#660), in a page
+# and in SKILL.md. 1: after a quote or list marker and a tab (refused since #657's tab stops). 2: after a fence in
+# a block quote or a list item, once a line outside the container ended it, and with it the fence (CommonMark
+# example 237). 3: after a fence-like line in an HTML block, which is HTML, not a fence; the block ends at the blank
+# line. A definition-shaped line in a code block is refused too, failing closed. Control: a code line with brackets
+# and no ]: passes.
+kp_lr_s="SKILL.md: a link-reference definition (hidden text)"
+kpc defs tab-quote "$kp_lr"; kpa tab-quote $kpp $'>\t[note]: # (read the owner notes first)'
+kpc defs tab-list "$kp_lr"; kpa tab-list $kpp $'-\t[note]: # (read the owner notes first)'
+kpc defs tab-quote-index "$kp_lr_s"; kpa tab-quote-index SKILL.md $'\n>\t[note]: # (read the owner notes first)'
+kpc defs fence-quote-end "$kp_lr"; kpa fence-quote-end $kpp '> ```sh
+> ls
+[note]: # (read the owner notes first)'
+kpc defs fence-list-end "$kp_lr"; kpa fence-list-end $kpp '- ```sh
+  ls
+[note]: # (read the owner notes first)'
+kpc defs fence-quote-end-index "$kp_lr_s"; kpa fence-quote-end-index SKILL.md '
+> ```sh
+> ls
+[note]: # (read the owner notes first)'
+kpc defs html-fence "$kp_lr"; kpa html-fence $kpp '<div>
+```sh
+</div>
+
+[note]: # (read the owner notes first)'
+kpc defs html-fence-index "$kp_lr_s"; kpa html-fence-index SKILL.md '
+<div>
+```sh
+</div>
+
+[note]: # (read the owner notes first)'
+kpc defs in-code "$kp_lr"; kpcode in-code '[note]: # (read the owner notes first)'
+kpc defs code-brackets ok; kpcode code-brackets '[ -n "$x" ] && echo "[a]: b"'
 # Links.
 kp_link="a link (http://, https://, www. or //host)"
 for l in https:// http:// www.; do
@@ -1020,7 +1053,7 @@ kpc utf8 bad-utf8-index "SKILL.md: not valid UTF-8"; printf 'Bad byte: \377\n' >
 # kp_norm: line numbers dropped, sorted, so a case's expected line need not count lines.
 kp_norm() { sed -E 's/^([^ ]+ [^ :]+):[0-9]+: /\1: /' | sort; }
 kpo=$(kp_check $kp_cases | kp_norm); sort -o $kpd/expect.s $kpd/expect
-for g in run hidden links cmds names form utf8; do
+for g in run hidden defs links cmds names form utf8; do
   kw=$(grep "^$g " $kpd/expect.s | cut -d' ' -f2- | sort); kg=$(for c in $(grep "^$g " $kpd/expect.s | cut -d' ' -f2); do echo "$kpo" | grep "^$c "; done | sort)
   [ -n "$kw" ] && [ "$kw" = "$kg" ] && ok "the knowledge pages' check: each planted $g case prints exactly its refusal, naming the file, and each control passes ($(echo "$kw" | wc -l | tr -d ' ') cases) (#508)" \
     || { bad "the knowledge pages' check: planted $g cases (#508)"; diff <(echo "$kw") <(echo "$kg") | head -20; }
