@@ -18,10 +18,11 @@ before you upgrade. A folder with a colon can then stay: `up` starts the team th
 go: point `TMUX_TMPDIR` at a folder, or unset it, then run `up`. If the step is skipped, 0.5.0 does not
 see the running seats: with a folder with a colon, `status` shows no seat and `down --yes` stops nothing
 and exits 0; with a file, every command that reaches the server refuses, `down` included, and `check`
-stops at its `tmux` line naming the file. An `up` run then, with a folder with a colon, starts the team
-on that folder's server while the 0.4.0 seats keep running under `/tmp`: it refuses a seat whose
-worktree a running process still works in, and starts a seat that works in a project folder a second
-time. With `TMUX_TMPDIR` unset, 0.5.0 finds the seats 0.4.0 started
+stops at its `tmux` line naming the file. An `up` run then, with a folder with a colon, looks for the
+seats on that folder's server while the 0.4.0 seats keep running under `/tmp`. If a seat it would start
+has a worktree that a running process still works in, it starts no seat at all. Otherwise it starts the
+seats it was asked for on that server, so a seat that works in a project folder runs a second time
+beside its 0.4.0 session (for example with `up <role>` naming only such seats). With `TMUX_TMPDIR` unset, 0.5.0 finds the seats 0.4.0 started
 under `/tmp`. A value with a colon that names nothing still means `/tmp`, as before, and a shell inside
 tmux reads no `TMUX_TMPDIR`: neither needs the step.
 
