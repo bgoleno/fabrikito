@@ -4,7 +4,7 @@
 # file refuses a label anywhere in its text, say one at the start of a line, where it reads as a new message.
 #
 # Required by lib/team_config.rb; run by fabrikito as `ruby lib/from_label.rb line <text>`, which prints the
-# number of the first line of <text> that starts with a label, or nothing. Runs on system ruby 2.6.
+# number of the first line of <text> that starts with a label, or 0. Runs on system ruby 2.6.
 
 module FromLabel
   # Characters that read as the letters of `[from` and are not them (#515): every one-character entry of
@@ -51,12 +51,13 @@ module FromLabel
   # (BLANKS) as spaces, then combining marks, format characters (zero-width, bidi, soft hyphen, tags) and
   # unassigned characters (\p{Cn}) removed: to system ruby 2.6 (Unicode 12.1) every mark or format character of
   # a later Unicode is one. Two copies, as a control inside `from` hides it when kept, and one in place of the
-  # space after it joins `from` to the next word when removed: controls other than whitespace removed in one
-  # copy, a space in the other (sec2 on #661).
+  # space after it joins `from` to the next word when removed: every control but a tab and a newline removed in
+  # one copy, exactly what say_plain takes out of what say pastes, so a carriage return, vertical tab or form
+  # feed inside `from` hides nothing (tl and sec on #688); every control a space in the other (sec2 on #661).
   def copies(text)
     t = text.tr(FROM, TO).unicode_normalize(:nfkd).tr(FROM, TO)
     t = t.tr(BLANKS, ' ').gsub(/[\p{M}\p{Cf}]/, '')
-    [t.gsub(/\p{Cn}|(?!\s)\p{Cc}/, ''), t.gsub(/[\p{Cn}\p{Cc}]/, ' ')]
+    [t.gsub(/\p{Cn}|(?![\t\n])\p{Cc}/, ''), t.gsub(/[\p{Cn}\p{Cc}]/, ' ')]
   end
 
   # Whether text holds a label anywhere (a kickoff, prompts.project).
@@ -76,6 +77,7 @@ if $PROGRAM_NAME == __FILE__
   abort 'usage: from_label.rb line <text>' unless ARGV.length == 2 && ARGV[0] == 'line'
   text = ARGV[1].dup.force_encoding('UTF-8')
   abort 'from_label.rb: the text is not valid UTF-8' unless text.valid_encoding?
-  n = FromLabel.line(text)
-  print n if n
+  # 0 when no line starts with a label: say takes anything but a number for a failed check, so a run that
+  # printed nothing fails closed (sec on #688).
+  print FromLabel.line(text) || 0
 end

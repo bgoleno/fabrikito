@@ -193,8 +193,9 @@ not. Text is read as a reader sees it, by one rule that `say` and the team file'
   combining marks such as a variation selector, and unassigned characters;
 - characters that draw a blank count as spaces: the Hangul fillers (U+115F, U+1160, U+3164, U+FFA0), the
   Khitan filler U+16FE4, the Braille blank U+2800 and the null notehead U+1D159;
-- a control character is read both ways, taken out and as a space, and the text matches if either reading
-  holds a label;
+- a control character other than a tab or a newline is read both ways, taken out (as `say` takes it out of
+  what it pastes) and as a space, and the text matches if either reading holds a label. So a carriage return
+  inside `from` hides nothing. A tab is white space, and a newline breaks a line;
 - for `say`, a newline, U+2028 and U+2029 break lines, and a line matches when the label comes first, after
   any spaces.
 

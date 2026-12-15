@@ -2314,13 +2314,14 @@ say_plain() {
     print s.gsub(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/, "")' -- "$1"
 }
 
-# The number of the first line of message $1 that starts with a [from ...] label, or nothing (#514). Such a line
+# The number of the first line of message $1 that starts with a [from ...] label, or 0 (#514). Such a line
 # reads in the seat's pane as a separate message from that sender, so say refuses the message rather than mark
 # its lines: the seat and the log then keep exactly what was typed. The reading is lib/from_label.rb's, which
 # the team file's check of a kickoff and prompts.project shares (#663): they refuse a label anywhere in the text,
 # say one at a line start, where it reads as a new message. It reads the message as given, before say_plain
 # takes its controls out, as the team file reads a kickoff: a control in place of the space after `from` then
-# counts as that space, as it does there. Exits non-zero if ruby fails.
+# counts as that space, as it does there, and a carriage return, vertical tab or form feed inside `from` hides
+# nothing, as say_plain takes them out (tl and sec on #688). Exits non-zero if ruby fails.
 say_label_line() {
   ruby --disable-gems "$HERE/lib/from_label.rb" line "$1"
 }
@@ -2506,8 +2507,10 @@ cmd_say() {
   # A line that starts with a [from ...] label would read as a separate message from that sender (#514). It
   # is checked once the sender is known, so the log line names it, and before anything is pasted.
   if [ -z "$why" ]; then
-    if r=$(say_label_line "$*"); then
-      [ -z "$r" ] || why="line $r of the message starts with a [from ...] label, so it would read in the seat's pane as a separate message from that sender. Nothing was sent: reword that line (a label inside a line, in backticks or after \"> \" is fine)"
+    # Anything but a number is a failed check (sec on #688): a run that printed nothing does not pass.
+    r=$(say_label_line "$*") || r=
+    if [ -n "$r" ] && [ -z "${r//[0-9]/}" ]; then
+      [ "$r" = 0 ] || why="line $r of the message starts with a [from ...] label, so it would read in the seat's pane as a separate message from that sender. Nothing was sent: reword that line (a label inside a line, in backticks or after \"> \" is fine)"
     else why="the message could not be checked for a [from ...] label line (ruby failed), so nothing was sent"; fi
   fi
   # The label is pasted on its own, before the message (deliver_one, #150).
