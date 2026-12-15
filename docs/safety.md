@@ -243,10 +243,14 @@ What the rules cannot do:
     started from inside a seat does not hand that seat's identity to its own seats. Left out: the
     seat's `TEAM_*` (but `TEAM_ROLE=live-test`), `TMUX`, `TMUX_PANE`, the variables Claude Code sets in
     its own process (its session id, messaging socket and token among them), `CLAUDE_EFFORT`,
-    `DISABLE_AUTOUPDATER`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY`, `CLAUDE_CODE_TMPDIR` (always) and a
-    `run-exclusive` holder's marker, which would let every seat skip the host lock. `TMPDIR` goes only
-    while it is a role's temp folder (`CLAUDE_CODE_TMPDIR` is that folder's `claude/`), so a `TMPDIR` of
-    the user's own stays; on macOS the seat's gives way to the per-user one a terminal gets, and on
+    `DISABLE_AUTOUPDATER`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY` and a `run-exclusive` holder's marker,
+    which would let every seat skip the host lock. `TMPDIR` and `CLAUDE_CODE_TMPDIR` each go only while
+    they are a role's temp folder: the seat's launcher marks its folder in `TEAM_TMPDIR`, so the seat's
+    `CLAUDE_CODE_TMPDIR` goes even after its `TMPDIR` was changed or unset; without the mark, while
+    `CLAUDE_CODE_TMPDIR` is `TMPDIR`'s `claude/`. So a `TMPDIR` or a `CLAUDE_CODE_TMPDIR` of the user's
+    own stays and reaches a seat with no `tmpdir`, as on the default server. A user who set such a pair
+    themselves loses it too, as it cannot be told from a seat's. On macOS the seat's `TMPDIR` gives way to
+    the per-user one a terminal gets, and on
     Linux the server then has no `TMPDIR`. Under Claude Code, names of the shape of its process
     variables (`CLAUDE_CODE_SESSION*` and `CLAUDE_CODE_` names ending in `_TOKEN`, `_SOCKET`, `_PORT` or
     `_ID`) go too, as do the variables its Bash tool sets (`GIT_EDITOR` only when it is `true`). The
