@@ -548,6 +548,28 @@ tmux_call() {
   fi
   command tmux -S "$TMUX_SOCK" "$@"
 }
+# The watcher of the team's tmux server (#324, lib/server_watch.rb): one per state folder, in <state>/watch.
+# It records when the server stopped, and whether down stopped it; it makes no tmux call itself.
+WATCH_DIR=$STATE/watch
+watch_rb() { ruby "$HERE/lib/server_watch.rb" "$@"; }
+# watch_ensure: at the end of up, a watcher for the server the team's seats run on, when at least one of them
+# runs and no watcher does. Started with every standard file /dev/null, so nothing waits on it.
+watch_ensure() {
+  local r pid any=0
+  for r in $ROLES; do alive "$r" && { any=1; break; }; done
+  [ "$any" = 1 ] || return 0
+  pid=$(tmux_call display-message -p '#{pid}' 2>/dev/null) && [ -n "$pid" ] || return 0
+  watch_rb start "$WATCH_DIR" "$TMUX_SOCK" "$pid" "${TMUX_SERVER:-default}" "$CONFIG" </dev/null >/dev/null 2>&1 \
+    || echo "warning: could not start the watcher of the team's tmux server (lib/server_watch.rb); a stop of the server will not be recorded" >&2
+}
+# watch_notice: what status and up say about the team's last stop: nothing while the team's server runs, else
+# the record of its last stop, or why there is none (the machine restarted, or the watcher was not running).
+watch_notice() {
+  local r now=stopped
+  [ -d "$WATCH_DIR" ] || return 0
+  for r in $ROLES; do alive "$r" && { now=running; break; }; done
+  watch_rb notice "$WATCH_DIR" "$now" 2>/dev/null || true
+}
 # After up's new-session in own mode (#320): the server ends with its last session (exit-empty, tmux's default,
 # set again here as the user's tmux config may turn it off), so down never stops a server itself; its pid goes to
 # <socket folder>/server.pid, for status and for whatever later stops a server that hangs (#310). Written
@@ -1170,6 +1192,8 @@ cmd_up() {
   refuse_state_mismatch up "$state_ok"
   # The team's own socket (#320): too long a path, or a folder that is no safe folder, stops up here.
   own_sock_refuse "start seats"
+  # How the team's server last stopped, when it did without down (#324): said before any seat starts again.
+  watch_notice | grep '^NOTICE' || true
   # Which state folder, and where its name came from, before anything is written there: the one moment
   # a wrong one can still be seen. A team file in teams/ is a real team's, and its state folder coming
   # from the environment is unusual enough for a line of its own.
@@ -1370,6 +1394,8 @@ cmd_up() {
       echo "ATTENTION $r is not at its input box (a startup dialog?): $SELF attach $r, answer it, detach (ctrl-b d)"
     fi
   done
+  # The watcher of the server the seats run on (#324): started now if none runs, also when no seat started.
+  watch_ensure
   echo "Attach with: $SELF attach <role>"
   # Show the team: one iTerm tab with every running seat. A failure here never fails `up`.
   if [ "$started" -gt 0 ] && [ "$want_view" = 1 ] && [ "$VIEW_ITERM" = true ] && [ "${TEAM_VIEW:-1}" != 0 ] && [ "$FAB_OS" != macos ]; then
@@ -1601,6 +1627,15 @@ cmd_status() {
     echo "LEFTOVER $(log_field "$lo_s"): role $(log_field "$lo_r"), started with the team file $(log_field "$lo_f"); this team file names no seat with that session (a role removed or renamed, or a changed prefix or session name): down --yes stops it"
   done < <(leftover_sessions)
   status_box_notices
+  # The watcher of the team's server (#324), read from its lock: no tmux call. Then how the server last
+  # stopped, while no seat of the team runs.
+  local wp
+  if wp=$(watch_rb running "$WATCH_DIR" 2>/dev/null); then
+    echo "watcher: running, pid $wp (records a stop of the team's tmux server in $(log_field "$WATCH_DIR")/stops)"
+  else
+    echo "watcher: not running"
+  fi
+  watch_notice
 }
 
 # One notice per seat whose input box refused SAY_NOTICE_COUNT or more sends (#212), for the owner or the
@@ -2830,6 +2865,35 @@ cmd_down() {
     a=$(foreign_session "$r"); [ -z "$a" ] || die "refusing to stop seats: $a"
   done
   [ -n "$named" ] && lo="" || lo=$(leftover_sessions)
+  # down's mark for the watcher (#324): written before the kills when they will leave nothing of the team's
+  # running (no seat, and no leftover session: one a named down leaves alone keeps an own server alive, tl on
+  # #632), so a server that ends with the last of them is recorded as stopped by down, and by whom. A down that
+  # leaves anything running writes none. After the kills down_mark_end makes it done, or removes it if something
+  # survived. The trap below runs the same check whatever ends down before that: a failed command under set -e
+  # (tl on #632) leaves seats running, and the mark goes; a down that dies after its last kill (a HUP when the
+  # seat that runs it is the last one killed, a PIPE from `down --yes | head -1`, an INT) leaves nothing, and its
+  # mark is made done, as the stop is down's (tl on #632).
+  local marked=0 rest=0 kills=0 who
+  if [ $yes -eq 1 ]; then
+    for r in $ROLES; do
+      alive "$r" || continue
+      case " $roles " in *" $r "*) kills=1 ;; *) rest=1 ;; esac
+    done
+    [ -z "$lo" ] || kills=1
+    [ -z "$named" ] || [ -z "$(leftover_sessions)" ] || rest=1
+    if [ $rest = 0 ] && [ $kills = 1 ]; then
+      if [ -n "${TEAM_ROLE:-}" ]; then who="role $TEAM_ROLE"; else who="a shell with no TEAM_ROLE (the owner's terminal, or a script)"; fi
+      if watch_rb mark "$WATCH_DIR" pending "$who" 2>/dev/null; then
+        marked=1
+        # Each signal by a trap of its own, so the EXIT trap runs on every bash, whichever it is.
+        trap 'down_mark_end' EXIT
+        trap 'exit 129' HUP
+        trap 'exit 130' INT
+        trap 'exit 141' PIPE
+        trap 'exit 143' TERM
+      fi
+    fi
+  fi
   for r in $roles; do
     alive "$r" || continue
     if [ $yes -eq 1 ]; then
@@ -2854,6 +2918,20 @@ cmd_down() {
       echo "would kill $(log_field "$lo_s") (role $(log_field "$lo_r"), started with the team file $(log_field "$lo_f"), a seat this team file no longer names); rerun with --yes"
     fi
   done <<<"$lo"
+  if [ $marked = 1 ]; then
+    trap - EXIT HUP INT PIPE TERM
+    down_mark_end
+  fi
+}
+# down_mark_end: down's mark after its kills (#324), at its end or from its EXIT trap. Done only when nothing of
+# the team is left: no seat, no leftover session, and in own mode no session at all on the team's server, which
+# then ends. Removed otherwise. It prints nothing, so it can run after a PIPE or a HUP.
+down_mark_end() {
+  local r left=0
+  for r in $ROLES; do alive "$r" && left=1; done
+  [ -z "$(leftover_sessions)" ] || left=1
+  if [ "$TMUX_SERVER" = own ] && tmux_call has-session 2>/dev/null; then left=1; fi
+  if [ $left = 0 ]; then watch_rb mark "$WATCH_DIR" done 2>/dev/null || true; else watch_rb mark "$WATCH_DIR" clear 2>/dev/null || true; fi
 }
 
 # In own mode (#320) a socket that cannot be used (own_sock_refuse) stops every command but check, which shows
