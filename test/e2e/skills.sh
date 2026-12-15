@@ -164,7 +164,7 @@ sk_has "$mt" 'Run steps 4 to 6 for each PR in the order given, one PR at a time,
   && ok "merge-train: the PRs are gated as one stack, and merged in order only after the whole run at its top passes" || bad "merge-train: step 3 does not gate the stack before any merge"
 sk_has "$mt" 'until you find the first PR whose tree fails while the tree just below it passed (or is `B0`)' && sk_has "$mt" 'A lower merge of the stack has no whole run of its own: its tree is never run in full.' \
   && sk_has "$mt" 'fails in a way the top'"'"'s run did not, or you cannot tell where the failure starts, stop the train before any merge and report every run' \
-  && sk_has "$mt" 'Start it with `env -u E2E_AREAS`' && sk_has "$mt" 'a result line that names the parts it ran is a failure of the train, never a whole run' \
+  && sk_has "$mt" "Start it with the repository's own option that narrows its suite unset" && sk_has "$mt" 'a result line that names the parts it ran is a failure of the train, never a whole run' \
   && ok "merge-train: the whole run is once, on the top of the stack, whole, a lower merge has none of its own, and a failure is bisected" || bad "merge-train: step 6 does not say where the whole run is or how a failure is bisected"
 # The counts of the run that clears the train are compared with the base's last whole run before any
 # merge (#431): a drop no PR explains stops the train, and the comparison is never skipped.
@@ -181,6 +181,28 @@ sk_has "$gd" 'one whole run per stacked batch' && sk_has "$gd" 'Base citation fo
   && ok "docs/gate.md: one whole run per stacked batch, and the base citation line of the merge gate comment" || bad "docs/gate.md does not describe the stacked gate and its comment"
 sk_has "$(sk_flat $SRC/docs/workflow.md)" 'and the whole test suite once, on the top of the stack, before any of them merges' && ! sk_has "$(sk_flat $SRC/docs/workflow.md)" 'engineering manager runs the whole gate on exactly what lands, the pull request merged onto the base' \
   && ok "docs/workflow.md: the merge gate is one whole run per stacked batch, not one per merge" || bad "docs/workflow.md still says the whole gate runs before every merge"
+# The pace is stated once, in the Testing section team_config generates in every seat's prompt (#640, the
+# prompts area checks the section). The five skills that run or cite the gate point to it for what is run at
+# each head, before a task and at the merge gate, carry no copy of the paragraph that stated it, and name no
+# E2E_AREAS (a skill every team loads names no option of this launcher's). Their procedure stays: the
+# definition of a change to the gate is the same text in the three skills that use it.
+tg_bad=
+for k in ready-for-review review-pr verify-behavior start-task merge-train; do
+  f=$SRC/plugin/skills/$k/SKILL.md
+  grep -q E2E_AREAS $f && tg_bad="$tg_bad $k(E2E_AREAS)"
+  grep -qF '**The gate at each head**' $f && tg_bad="$tg_bad $k(paragraph)"
+  sk_has "$(sk_flat $f)" "your prompt's **Testing** section" || tg_bad="$tg_bad $k(pointer)"
+done
+tg_def=
+for k in ready-for-review review-pr verify-behavior; do
+  tg_def="$tg_def$(sk_flat $SRC/plugin/skills/$k/SKILL.md | grep -o '[*][*]A change to the gate[*][*] is any of these:.*(where cases share one shell: a counter, a helper or a variable)[.]' | cksum)|"
+done
+[ "$(printf '%s' "$tg_def" | tr '|' '\n' | sort -u | wc -l | tr -d ' ')" = 1 ] && ! printf '%s' "$tg_def" | grep -q '^4294967295 0|' || tg_bad="$tg_bad definition"
+[ -z "$tg_bad" ] && ok "the gate skills point to the prompt's Testing section, carry no copy of the pace paragraph, name no E2E_AREAS, and keep one definition of a change to the gate" \
+  || bad "the gate skills and the Testing section:$tg_bad"
+sk_has "$(sk_flat $SRC/docs/plugin.md)" 'the pace a seat tests at, in its **Testing** section' && sk_has "$(sk_flat $SRC/docs/gate.md)" 'generated **Testing** section' && sk_has "$(sk_flat $SRC/docs/workflow.md)" 'generated **Testing** section' \
+  && ! grep -qF '**The gate at each head**' $SRC/docs/gate.md $SRC/docs/workflow.md \
+  && ok "docs/gate.md and docs/workflow.md describe the generated Testing section, and docs/plugin.md lists it among the rules a skill points to" || bad "the docs do not describe the generated Testing section"
 sk_has "$(sk_flat $SRC/plugin/skills/assign/SKILL.md)" "always when it touches a file on \`fabrikito:merge-train\`'s list of security-sensitive changes" \
   && ok "assign: a change to a file on merge-train's security-sensitive list gets the security reviewer at assignment" || bad "assign: the Reviewers line does not point at merge-train's list"
 
