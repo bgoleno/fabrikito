@@ -177,6 +177,24 @@ logging NOT-DELIVERED. It refuses an empty or whitespace-only message the same w
 command, for one seat and for `all` ([#157](../../../issues/157)); with `TEAM_ROLE` unset, that refusal is
 logged under the sender `?`.
 
+`say` refuses a message with a line that starts with a `[from …]` label
+([#514](../../../issues/514)), the first line included. In the seat's pane, such a line would read as a
+separate message from that sender. The line is read as a reader sees it:
+- control characters are taken out;
+- it is NFKC-normalised, so a fullwidth bracket is a bracket;
+- characters that draw nothing on their own are taken out: format characters such as a zero-width space,
+  combining marks such as a variation selector, and unassigned characters;
+- the Hangul fillers (U+115F, U+1160, U+3164, U+FFA0) count as spaces, since they draw a blank;
+- any case matches, after any leading white space;
+- U+2028 and U+2029 count as line breaks.
+
+The refusal names the line, sends no keys to any seat and is logged as NOT-DELIVERED, under the sender. The
+log keeps the message in its escaped form, so the label starts no line of the log either. `say` refuses
+such a message rather than mark its lines, so what a seat reads and what the log records stay exactly what
+was typed, as for a kickoff and `prompts.project`. Those refuse a label anywhere in their text; `say` refuses
+one only at the start of a line, since only there does it read as a new message. A label inside a line, in
+backticks, or after `> ` is delivered as before.
+
 `live-test` is the driver label. `test/live-env.sh run` sets `TEAM_ROLE=live-test`, so a live test that a
 seat drives sends as `[from live-test]`, never as `[from owner]`. No role id can be `live-test`, since role
 ids hold no hyphen. `say` refuses it when it addresses the default tmux server, where the real team runs,
