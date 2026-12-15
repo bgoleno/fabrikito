@@ -208,8 +208,12 @@ Hidden text, which a reviewer reading the diff may miss:
   other than tab (so a file with Windows line endings is refused on every line), a variation selector, a
   line or paragraph separator, a Hangul filler or the Braille blank. A page about such a character names
   it by its code point;
-- outside a code block, a line that starts a link-reference definition (`[label]: ...`), which renders
-  as nothing. A link such as `[the fact](#the-fact)` is not one.
+- a line that starts a link-reference definition (`[label]: ...`), which renders as nothing. It is read
+  on every line, code blocks included, after any block-quote markers, list markers and indentation
+  ([#660](../../../issues/660)). A Markdown renderer can read as a definition a line the check would take
+  for code, such as a line after a fence that ended with its block quote or list item, or one after a
+  fence-like line in an HTML block. So a code line of that shape is refused too. A link such as
+  `[the fact](#the-fact)` is not one.
 
 Links, in prose and in code:
 

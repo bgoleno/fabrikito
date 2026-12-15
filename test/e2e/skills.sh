@@ -499,7 +499,8 @@ echo "--- the knowledge pages' own check (#508)"
 # - Hidden text: an HTML comment, a Unicode format character (category Cf: the zero-width and bidi controls),
 #   a control character but tab (C0, DEL and C1), a variation selector, a line or paragraph separator, a
 #   Hangul filler or the Braille blank (#569), and a line that starts a link-reference definition, which
-#   renders as nothing (tl and sec on #567, #569, #597).
+#   renders as nothing (tl and sec on #567, #569, #597), read on every line, code included, after the
+#   container prefix and indentation (#660).
 # - Links: http://, https://, www., in any case, as the design lists them, and a protocol-relative //host at
 #   the start of a word or as a link target (#569). file: followed by anything but a space, in any case, by the
 #   rule the #506 assertion shares (kp_file_rb, #643): prose such as "the team file: its key" passes (tl on
@@ -616,6 +617,14 @@ kp_check() { ruby -ryaml -e "$shell_form_rb" -e "$kp_file_rb" -e '
         deep = false
         q = lt[/\A(?: {0,3}>[ ]?)*/]; m = lt[q.size..-1][/\A(?: {0,3}(?:[-*+]|\d{1,9}[.)])(?: |\z))*/]
         pw = q.size + m.size; c = lt[pw..-1]; ind = c[/\A */].size
+        # A link-reference definition renders as nothing, and its label, destination and title can hold text
+        # that a seat reads and a reader of the page does not see. Its destination and title may start on
+        # the next lines, so every line that starts one is refused, whatever follows (tl and sec on #567,
+        # #597). Read on every line, code included, after any run of quote markers, list markers and
+        # indentation (#660): where this check takes a line for code and Markdown does not (a fence its
+        # container ended, CommonMark example 237; a fence-like line in an HTML block; a block quote indented
+        # into a list item), the line is still refused. That fails closed: a code line of that shape is refused too.
+        e.(at, "a link-reference definition (hidden text)") if lt =~ /\A(?: *(?:>|(?:[-*+]|\d{1,9}[.)])(?= |\z)))* *\[(?:[^\]\\]|\\.)+\]:/
         if fence
           if m.empty? && q.count(">") == qd && c =~ /\A *(\x60{3,}|~{3,}) *\z/ && $1[0] == fence[0] && $1.size >= fence.size && (ccol..ccol + 3).cover?(pw + ind) then fence = nil; next end
         else
@@ -633,11 +642,6 @@ kp_check() { ruby -ryaml -e "$shell_form_rb" -e "$kp_file_rb" -e '
         unless fence || deep || c =~ /\A {4}/
           hs << l if l.start_with?("## ")
           e.(at, "a heading deeper than ###") if l.start_with?("####")
-          # A link-reference definition renders as nothing, and its label, destination and title can hold text
-          # that a seat reads and a reader of the page does not see. Its destination and title may start on
-          # the next lines, so every line that starts one is refused, whatever follows (tl and sec on #567,
-          # #597).
-          e.(at, "a link-reference definition (hidden text)") if c =~ /\A {0,3}\[(?:[^\]\\]|\\.)+\]:/
           next
         end
         l.split(/;|&&|\|\||\|/).each { |s| e.(at, "tmux without -S or -L in a code block") if s =~ /(?<![\w-])tmux(?![\w-])/ && s !~ /\s-[SL]/ }
