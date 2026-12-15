@@ -500,7 +500,7 @@ echo "--- the knowledge pages' own check (#508)"
 #   a control character but tab (C0, DEL and C1), a variation selector, a line or paragraph separator, a
 #   Hangul filler or the Braille blank (#569), and a line that starts a link-reference definition, which
 #   renders as nothing (tl and sec on #567, #569, #597), read on every line, code included, after the
-#   container prefix and indentation (#660).
+#   container prefix and indentation, with a label that runs over lines (#660).
 # - Links: http://, https://, www., in any case, as the design lists them, and a protocol-relative //host at
 #   the start of a word or as a link target (#569). file: followed by anything but a space, in any case, by the
 #   rule the #506 assertion shares (kp_file_rb, #643): prose such as "the team file: its key" passes (tl on
@@ -544,6 +544,10 @@ kp_check() { ruby -ryaml -e "$shell_form_rb" -e "$kp_file_rb" -e '
   ]
   creds = %w[ghp_ gho_ ghs_ ghu_ ghr_ github_pat_ sk-ant- AKIA -----BEGIN]
   dump = ->(s) { s.to_s.dump[1..-2] }
+  # A line after its container prefix (quote markers, list markers, indentation), and the place of the first ] in a
+  # text that is not escaped (#660).
+  kp_pre = /\A(?: *(?:>|(?:[-*+]|\d{1,9}[.)])(?= |\z)))* */
+  kp_close = ->(s) { i = 0; while i < s.size; return i if s[i] == "]"; i += s[i] == "\\" ? 2 : 1; end; nil }
   out = []
   ARGV.each do |d|
     errs = []; e = ->(f, why) { errs << "#{f}: #{why}" }
@@ -572,7 +576,7 @@ kp_check() { ruby -ryaml -e "$shell_form_rb" -e "$kp_file_rb" -e '
     heads = {}
     texts.each do |rel, t|
       unless t.valid_encoding? then e.(rel, "not valid UTF-8"); heads[rel] = nil; next end
-      fence = nil; ccol = 0; lcol = 0; qd = 0; hs = []
+      fence = nil; ccol = 0; lcol = 0; qd = 0; hs = []; lopen = nil
       t.split("\n", -1).each_with_index do |l, i|
         at = "#{rel}:#{i + 1}"
         e.(at, SHELL_FORM_MSG) if loads_shell?(l)
@@ -625,6 +629,17 @@ kp_check() { ruby -ryaml -e "$shell_form_rb" -e "$kp_file_rb" -e '
         # container ended, CommonMark example 237; a fence-like line in an HTML block; a block quote indented
         # into a list item), the line is still refused. That fails closed: a code line of that shape is refused too.
         e.(at, "a link-reference definition (hidden text)") if lt =~ /\A(?: *(?:>|(?:[-*+]|\d{1,9}[.)])(?= |\z)))* *\[(?:[^\]\\]|\\.)+\]:/
+        # A label may run over lines (CommonMark example 208; sec on #660): a [ at the place of a definition whose ] is
+        # not on its line opens one, and the next lines, each after its container prefix, are read for its first ]
+        # that is not escaped. A ] with : right after it makes the opening line a definition, refused there; any
+        # other ], or a blank line (the paragraph ends), closes it. Every line, code included, as above.
+        lc = lt.sub(kp_pre, "")
+        if lopen
+          if lc.strip.empty? then lopen = nil
+          elsif (j = kp_close.(lc)) then e.(lopen, "a link-reference definition (hidden text)") if lc[j + 1] == ":"; lopen = nil
+          end
+        elsif lc.start_with?("[") && kp_close.(lc[1..-1]).nil? then lopen = at
+        end
         if fence
           if m.empty? && q.count(">") == qd && c =~ /\A *(\x60{3,}|~{3,}) *\z/ && $1[0] == fence[0] && $1.size >= fence.size && (ccol..ccol + 3).cover?(pw + ind) then fence = nil; next end
         else

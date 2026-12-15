@@ -212,8 +212,10 @@ Hidden text, which a reviewer reading the diff may miss:
   on every line, code blocks included, after any block-quote markers, list markers and indentation
   ([#660](../../../issues/660)). A Markdown renderer can read as a definition a line the check would take
   for code, such as a line after a fence that ended with its block quote or list item, or one after a
-  fence-like line in an HTML block. So a code line of that shape is refused too. A link such as
-  `[the fact](#the-fact)` is not one.
+  fence-like line in an HTML block. So a code line of that shape is refused too. A label may run over
+  lines: a `[` whose `]` is on a later line, with `:` right after it and no blank line between, starts
+  a definition too. A link such as `[the fact](#the-fact)` is not one, whether its text is on one line
+  or several.
 
 Links, in prose and in code:
 
