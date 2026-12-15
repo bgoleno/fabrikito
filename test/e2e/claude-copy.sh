@@ -67,7 +67,10 @@ printf '%s\n' "$e8o" | grep -qF "skip   x:" && ! printf '%s\n' "$e8o" | grep -qF
 # raw (sec on #634). The values are quoted in the C locale now: ASCII only, and they read back as the path.
 e8f=$T/sf561/$(printf 'sf\357\273\277y'); mkdir -p "$e8f"; e8fr=$(cd "$e8f" && pwd -P)
 e8o=$(TEAM_STATE_DIR="$e8f" TEAM_VIEW=0 $S -c $T/t561.yaml status 2>&1)
-e8h=$(printf '%s\n' "$e8o" | LC_ALL=C sed -n 's/^NOTICE x: .* TEAM_STATE_REAL //p'); e8v=; [ -z "$e8h" ] || eval "e8v=$e8h" 2>/dev/null
+# The handover has a second command after that value, for the hex copy (#505). The value is cut off before it: the
+# eval below reads a value back, and with the second command left on, it would run it and give this team's seat
+# to the folder of this case.
+e8h=$(printf '%s\n' "$e8o" | LC_ALL=C sed -n '/^NOTICE x: .* TEAM_STATE_REAL /{s///;s/; tmux -S .*//;p;}'); e8v=; [ -z "$e8h" ] || eval "e8v=$e8h" 2>/dev/null
 [ -n "$e8h" ] && [ "$e8v" = "$e8fr" ] && ! printf '%s' "$e8o" | LC_ALL=C grep -qF "$(printf '\357\273\277')" && ! e8raw "$e8o" \
   && ok "status: the NOTICE's handover for a state folder holding U+FEFF is ASCII only and reads back as the folder" || { bad "status: the NOTICE's handover for a state folder holding U+FEFF is ASCII only and reads back as the folder"; printf '%s\n' "$e8o" | LC_ALL=C grep -F NOTICE | LC_ALL=C cat -v | cut -c1-200; printf '%s\n' "$e8h" | LC_ALL=C cat -v; }
 e8us down --yes >/dev/null 2>&1
