@@ -18,7 +18,11 @@ before you upgrade. A folder with a colon can then stay: `up` starts the team th
 go: point `TMUX_TMPDIR` at a folder, or unset it, then run `up`. If the step is skipped, 0.5.0 does not
 see the running seats: with a folder with a colon, `status` shows no seat and `down --yes` stops nothing
 and exits 0; with a file, every command that reaches the server refuses, `down` included, and `check`
-stops at its `tmux` line naming the file. With `TMUX_TMPDIR` unset, 0.5.0 finds the seats 0.4.0 started
+stops at its `tmux` line naming the file. An `up` run then, with a folder with a colon, looks for the
+seats on that folder's server while the 0.4.0 seats keep running under `/tmp`. If a seat it would start
+has a worktree that a running process still works in, it starts no seat at all. Otherwise it starts the
+seats it was asked for on that server, so a seat that works in a project folder runs a second time
+beside its 0.4.0 session (for example with `up <role>` naming only such seats). With `TMUX_TMPDIR` unset, 0.5.0 finds the seats 0.4.0 started
 under `/tmp`. A value with a colon that names nothing still means `/tmp`, as before, and a shell inside
 tmux reads no `TMUX_TMPDIR`: neither needs the step.
 
@@ -44,8 +48,12 @@ beside the running one. The same holds for a move back to `default`.
   default server. `up` makes the folder with mode 700.
 - `up` starts the server with an environment of its own: it leaves out the seat's `TEAM_*` variables
   (but `TEAM_ROLE=live-test`), `TMUX`, `TMUX_PANE` and Claude Code's process variables, so a seat on it
-  does not inherit those of the shell that ran `up`. The server ends when its last seat does, and its
-  pid is in `<state>/tmux/server.pid`.
+  does not inherit those of the shell that ran `up`. A `TMPDIR` or `CLAUDE_CODE_TMPDIR` of the user's
+  own stays and reaches a seat with no `tmpdir`, as on the default server; a seat's own pair goes. A
+  seat's launcher marks its temp folder in `TEAM_TMPDIR`, so its `CLAUDE_CODE_TMPDIR` goes even after
+  its `TMPDIR` changed. A seat started before the upgrade has no mark until it is restarted: until then
+  its `CLAUDE_CODE_TMPDIR` goes only while it is its `TMPDIR`'s `claude/` ([#630](../../../issues/630)).
+  The server ends when its last seat does, and its pid is in `<state>/tmux/server.pid`.
 - `status` prints the server's line: `tmux server: <socket>, running, pid <n>`, or `not running`.
 - `attach` from a pane of another tmux server refuses, since switching that client could move someone
   else's, and prints the command to run from a plain terminal: `tmux -S '<socket>' attach -t '=<session>'`.
@@ -56,6 +64,29 @@ beside the running one. The same holds for a move back to `default`.
   flag is only for a team meant to run there.
 - Session names stay machine-wide in `SendMessage`, so `sessions.prefix` must stay unique on the host
   with either value.
+- The reference pages describe the key where it applies ([#624](../../../issues/624)): the
+  [team file](team-file.md#its-parts), [Commands](commands.md), [How it works](how-it-works.md),
+  [Messaging](messaging.md), [Safety](safety.md), and two new
+  [Troubleshooting](troubleshooting.md#check-or-up-stops-refusing-to--with-sessionstmux_server-own)
+  entries, for the refusals of `check` and `up` and of
+  [`attach`](troubleshooting.md#attach-stops-refusing-to-attach-from-a-pane-of-another-tmux-server).
+
+**`check` and `up` name project settings that redirect a seat or run commands** ([#591](../../../issues/591))
+
+- A seat started in a trusted folder applies that project's `.claude/settings.json` and
+  `.claude/settings.local.json`. `check` and `up` print a warning naming such a file in the main checkout
+  or a seat's folder when it sets an API endpoint, a provider, a key or token, custom headers, a proxy,
+  a CA setting or a telemetry endpoint in `env`, or a key that runs a command or loads servers and
+  plugins (`hooks`, `apiKeyHelper`, `statusLine` and others). The warning names the key, never its
+  value, and a file it cannot read as JSON is named too. It is a warning only: review the file before
+  answering the seat's trust dialog. The full list is in [Safety](safety.md); a file it does not name
+  still needs that review.
+
+**A machine account for the seats** ([#503](../../../issues/503))
+
+- A new page, [A machine account for the seats](machine-account.md), describes running a team's seats
+  under a separate GitHub account: GitHub's rules for one, the token, your steps, keeping your own
+  credentials out of the seats' reach, and what changes for merging.
 
 ## Changed
 
@@ -83,6 +114,10 @@ beside the running one. The same holds for a move back to `default`.
 - The iTerm Automation page (`/fabrikito:knowledge`) records the owner's run of its check line: iTerm
   3.7.9 on macOS 27.3, run once from an iTerm tab with iTerm running, printed `1`, exit 0, and showed no
   Automation prompt. 0.4.0's page said the line had not been run.
+- A new page: a grep pattern that starts with a dash is read as options, and BSD and GNU grep then
+  differ ([#665](../../../issues/665)).
+- [Knowledge pages](knowledge.md#the-pages-own-check) says what the pages' own check refuses and how
+  to run it ([#603](../../../issues/603)).
 
 **A renamed file counts by its old path too** ([#556](../../../issues/556))
 
@@ -102,6 +137,12 @@ beside the running one. The same holds for a move back to `default`.
   `fabrikito:merge-train` counts a clearance only from a holder. A team without the key, or with no
   holder at all, still names `sec`. See the `triage` key in
   [The team file](team-file.md).
+- The role prompts of the EM, QA and the engineers, and the shared push hold, name the holders the
+  same way, and `fabrikito:merge-train` needs a passing verdict from a holder for a security-sensitive
+  PR; a holder who wrote the PR cannot clear it with its own verdict ([#616](../../../issues/616)). With `sec` the only holder, the
+  rendered prompts are as before.
+- `check` warns when no role holds the triage record folder: the rules then still name `sec`, though
+  no seat can write a triage record ([#616](../../../issues/616)).
 
 **The message log escapes zero-width characters and bidi marks** ([#613](../../../issues/613))
 
@@ -110,6 +151,15 @@ beside the running one. The same holds for a move back to `default`.
   already did for control characters and bidi overrides. The team file checks escape them the same way
   in the paths, keys and file text their messages quote (a seat folder's `.git` file among them). A
   path holding one now shows the hidden character instead of reading like another folder. See [The message log](messaging.md#the-message-log).
+
+**`check`, `status` and `up` show paths escaped** ([#561](../../../issues/561))
+
+- Where `check`, `status` and `up` print the state folder, a seat folder or the `claude` path, a tab, a
+  control character or a bidi mark in it is shown escaped (`\t`, `\xE2\x80\xAE`), as the message log
+  shows a field, so it no longer acts on the terminal. Every config error shows the team-file value it
+  quotes the same way. A command they print for you to paste (`status`'s notice for another team's
+  session, `up`'s bootstrap to run by hand) quotes the value in ASCII so that it still reads back as
+  the path. Only the display changes: fabrikito stores and uses the path itself.
 
 **The default server is found as tmux finds it** ([#605](../../../issues/605))
 
@@ -139,6 +189,9 @@ beside the running one. The same holds for a move back to `default`.
 - The refusal of a hard link at the message log and at the gate hook's log and count, and of a team's
   `claude` copy that is a hard link to the shared `claude`, is checked with GNU `stat` first on `PATH`
   too ([#565](../../../issues/565), [#604](../../../issues/604)).
+- The name scan in `CLAUDE.md` strips the repository's own URL before it greps again, so it prints
+  nothing on `main`; it scans what is staged, names what goes in `<names>`, and covers binary files and
+  the commit message ([#354](../../../issues/354)).
 - `test/live-env.sh down` stops a team's own server at `<dir>/state/tmux/server`, by its socket, before
   it removes the folder ([#320](../../../issues/320), [Live tests](testing.md#live-tests)).
 
