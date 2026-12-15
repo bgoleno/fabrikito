@@ -1432,11 +1432,12 @@ zout=$(zic validate 2>&1); zrc=$?
 # and settings denies edits to the copy's own lib folder, named with the character kept; run-exclusive runs a
 # command.
 # The install folder is printed as the system resolves it ($RQ, not the link $Q), since $T is reached by a link.
+# check shows the folder escaped where it names it as a path (#561: f\xE2\x80\x8Cab), so both spellings map to <install>.
 ZF="$Q/f${Z}ab" ZP="$Q/fplain" ZFR="$RQ/f${Z}ab" ZPR="$RQ/fplain"
 for zd in "$ZF" "$ZP"; do mkdir -p "$zd" && cp -R $SRC/fabrikito $SRC/lib $SRC/roles $SRC/plugin "$zd/" || bad "z465: a copy in $zd"; done
 zchk() { env -u TEAM_STATE_DIR CLAUDE_CONFIG_DIR="$Q/c${Z}fg" "$1/fabrikito" -c "$Q/d${Z}ir/team.yaml" check 2>&1; }
 zpo=$(zchk "$ZP"); zprc=$?; zfo=$(zchk "$ZF"); zfrc=$?
-[ "$zprc" = 0 ] && [ "$zfrc" = 0 ] && [ "$(printf '%s\n' "$zfo" | sed -e "s|$ZFR|<install>|g" -e "s|$ZF|<install>|g")" = "$(printf '%s\n' "$zpo" | sed -e "s|$ZPR|<install>|g" -e "s|$ZP|<install>|g")" ] \
+[ "$zprc" = 0 ] && [ "$zfrc" = 0 ] && [ "$(printf '%s\n' "$zfo" | sed -e "s|${ZFR%%$Z*}\\\\xE2\\\\x80\\\\x8C${ZFR#*$Z}|<install>|g" -e "s|${ZF%%$Z*}\\\\xE2\\\\x80\\\\x8C${ZF#*$Z}|<install>|g" -e "s|$ZFR|<install>|g" -e "s|$ZF|<install>|g")" = "$(printf '%s\n' "$zpo" | sed -e "s|$ZPR|<install>|g" -e "s|$ZP|<install>|g")" ] \
   && ok "check from a copy installed in a folder with U+200C in its name prints what the same copy prints from a plain folder" \
   || { bad "check from an install folder with U+200C (rc=$zfrc, plain rc=$zprc)"; printf '%s\n' "$zfo" | tail -3 | LC_ALL=C cat -v; }
 zfv() { "$@" ruby "$ZF/lib/team_config.rb" "$Q/d${Z}ir/team.yaml" validate >/dev/null 2>&1 && "$@" ruby "$ZF/lib/team_config.rb" "$Q/d${Z}ir/team.yaml" settings z1 2>/dev/null | grep -qF "\"Edit(/$ZFR/lib/**)\""; }
