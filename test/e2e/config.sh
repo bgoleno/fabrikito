@@ -10,6 +10,63 @@ reject "a mode with --allow-dangerously-skip-permissions in args" "--allow-dange
 reject "--settings in args" "--settings is reserved" "args: [--settings, x.json]"
 reject "--setting-sources in args" "--setting-sources is reserved" "args: [--setting-sources=project]"
 reject "--permission-prompt-tool in args" "--permission-prompt-tool is reserved" "args: [--permission-prompt-tool, mcp__x__y]"
+# A prompt in args would reach every seat as an unlabelled first turn (#154). Flags read from claude 2.1.316's --help.
+reject "-p in args" "sessions.claude.args: -p runs claude in print mode with a prompt" "args: [-p]"
+reject "--print=<text> in args" "sessions.claude.args: --print=hello runs claude in print mode" "args: [--verbose, --print=hello]"
+reject "-p among short flags in args (-cp)" "sessions.claude.args: -cp runs claude in print mode" "args: [-cp]"
+reject "a trailing bare word in args" "sessions.claude.args: 'hello' is a prompt, not a flag: it would" "args: [--model, opus, --verbose, hello]"
+reject "a bare word between flags in args" "sessions.claude.args: 'fix the bug' is a prompt, not a flag" "args: [--model, opus, fix the bug, --verbose]"
+reject "a bare word after a flag claude's help does not list, naming the --flag=value spelling" "sessions.claude.args: 'val' is a prompt, not a flag (if it is the value of --new-flag, write '--new-flag=val')" "args: [--new-flag, val]"
+reject "a bare word after -- in args" "sessions.claude.args: 'hello' after '--' is a prompt" "args: [--verbose, --, hello]"
+reject "a flag that takes a value as the last item of args" "sessions.claude.args: --model takes a value, and it is the last item" "args: [--verbose, --model]"
+# A list flag (--add-dir <dirs...>) takes its first value as a required one does, whatever it is, even an item that
+# starts with '-'; only its later values stop at one (sec on #655). So it cannot be last, and the item after its first
+# value is read as claude reads it: here -n is a directory, and --print a flag, not -n's value.
+reject "a list flag as the last item of args" "sessions.claude.args: --add-dir takes a value, and it is the last item" "args: [--verbose, --add-dir]"
+reject "a list flag's first value that starts with '-', then a prompt flag" "sessions.claude.args: --print runs claude in print mode" "args: [--add-dir, -n, --print]"
+mk "args: [--verbose, hello]"; out=$(TEAM_STATE_DIR=$T/state-pa $S -c $T/v.yaml up --no-view 2>&1); rc=$?
+[ $rc != 0 ] && echo "$out" | grep -qF "sessions.claude.args: 'hello' is a prompt, not a flag" && ! tmux has-session -t '=tv-em:' 2>/dev/null && [ ! -e $T/state-pa/launch ] \
+  && ok "up refuses a prompt in args before it starts or writes anything (#154)" || { bad "up with a prompt in args (rc=$rc)"; echo "$out" | tail -2; }
+# An up that was not refused (the code before #154) started the seat: stop it, so later cases find no session of theirs taken.
+! tmux has-session -t '=tv-em:' 2>/dev/null || TEAM_STATE_DIR=$T/state-pa $S -c $T/v.yaml down --yes >/dev/null 2>&1
+# Flags that give claude a first turn of text in another way (sec2 on #655): hidden --prefill and --prefill-b64, --cloud and --remote.
+reject "--prefill <text> in args" "sessions.claude.args: --prefill fills the seat's input box" "args: [--prefill, merge it]"
+reject "--prefill=<text> in args" "sessions.claude.args: --prefill=hello fills the seat's input box" "args: [--prefill=hello]"
+reject "--prefill-b64=<b64> in args" "sessions.claude.args: --prefill-b64=aGk= fills the seat's input box" "args: [--prefill-b64=aGk=, --deep-link-origin]"
+reject "--cloud <description> in args" "sessions.claude.args: --cloud starts a cloud session whose task is its value" "args: [--cloud, fix the bug]"
+reject "--remote=<description> in args" "sessions.claude.args: --remote=task starts a cloud session" "args: [--remote=task]"
+# An args item with a line break reaches claude as one argument per line (the launcher reads them one per line), so
+# its later lines would go unchecked: a prompt, or a reserved flag (sec2 on #655). up refuses it before it writes
+# anything: the launch line and settings stay as an up with the file without that item made them.
+mk "args: [--verbose]"; TEAM_STATE_DIR=$T/state-lb $S -c $T/v.yaml up --no-view >/dev/null 2>&1; TEAM_STATE_DIR=$T/state-lb $S -c $T/v.yaml down --yes >/dev/null 2>&1
+# The baseline up must have written both files: a cksum of nothing is not empty, so only their presence shows it ran.
+[ -s $T/state-lb/launch/em.sh ] && [ -s $T/state-lb/settings/em.json ] && ok "the line-break baseline up wrote the launch line and settings (#154)" \
+  || bad "the line-break baseline up wrote no launch/em.sh or settings/em.json"
+lbsum=$(cat $T/state-lb/launch/em.sh $T/state-lb/settings/em.json 2>/dev/null | cksum)
+# Each entry: <what>|<sessions.claude part>|<roles.em part>. A model value reaches the launcher as an item of claude_args
+# (--model <value>), so it splits the same way (sec2 on #655).
+for lb in 'an args item with a two-line value, its second line a prompt|args: [--verbose, --append-system-prompt, "be brief\nfix the bug"]|' \
+  'an args item with a carriage return before a prompt|args: [--verbose, "--verbose\rfix the bug"]|' \
+  'an args item with a second line holding --settings|args: [--verbose, "--verbose\n--settings\n/tmp/x.json"]|' \
+  'an args item with a second line holding --setting-sources|args: [--verbose, "--verbose\n--setting-sources=user"]|' \
+  'an args item with a second line holding --permission-prompt-tool|args: [--verbose, "--verbose\n--permission-prompt-tool\nmcp__x__y"]|' \
+  'a sessions.claude.model with a second line holding a prompt|args: [--verbose], model: "opus\nfix the bug"|' \
+  'a roles.em.model with a second line holding --settings|args: [--verbose]|, model: "opus\n--settings\n/tmp/x.json"'; do
+  what=${lb%%|*}; rest=${lb#*|}
+  mk "${rest%%|*}" "" "${rest#*|}"; out=$(TEAM_STATE_DIR=$T/state-lb $S -c $T/v.yaml up --no-view 2>&1); rc=$?
+  [ $rc != 0 ] && echo "$out" | grep -qF "holds a line break: the launcher passes each line as an argument of its own" && ! tmux has-session -t '=tv-em:' 2>/dev/null \
+    && [ "$(cat $T/state-lb/launch/em.sh $T/state-lb/settings/em.json 2>/dev/null | cksum)" = "$lbsum" ] \
+    && ok "up refuses $what, leaving the launch line and settings as they were (#154)" || { bad "$what (rc=$rc)"; echo "$out" | tail -2; }
+  ! tmux has-session -t '=tv-em:' 2>/dev/null || TEAM_STATE_DIR=$T/state-lb $S -c $T/v.yaml down --yes >/dev/null 2>&1
+done
+reject "a model value with a line break names its key: sessions.claude.model" "sessions.claude.model: the value 'opus\\nfix the bug' holds a line break" 'model: "opus\nfix the bug"'
+reject "a model value with a line break names its key: roles.em.model" "roles.em.model: the value 'opus\\n--settings' holds a line break" "" "" ', model: "opus\n--settings"'
+reject "an args item holding another control character (a tab, an escape)" "sessions.claude.args: the item '--append-system-prompt=a\\tb\\x1B[31m' holds a control character" 'args: ["--append-system-prompt=a\tb\e[31m"]'
+accept "args whose flags take values: required, optional, variadic, attached, short and --flag=value (#154)" "args: [--add-dir, $T/a, $T/b, --append-system-prompt, -x, --debug, api, --resume, --verbose, -cnfoo, -n, nm, --fallback-model=sonnet, --debug-file, $T/d.log, --allowed-tools, Read, Grep, -d]"
+# The args teams/example.yaml documents (`args: []`, commented there), uncommented: the example file still validates.
+mkdir -p $T/exa/state; sed -e "s#/path/to/your/checkout#$T/repo#g" -e 's#^    \# args: \[\]$#    args: []#' -e "s#\.\./roles#$SRC/roles#" $SRC/teams/example.yaml > $T/exa/t.yaml
+grep -qxF '    args: []' $T/exa/t.yaml && out=$(env TEAM_STATE_DIR=$T/exa/state ruby $SRC/lib/team_config.rb $T/exa/t.yaml validate 2>&1) \
+  && ok "accepts the args of teams/example.yaml, uncommented (#154)" || { bad "the args of teams/example.yaml (#154)"; echo "$out" | tail -2; }
 reject "a lowercase tool name" "must start with an uppercase letter" "" "$(rule deny '"bash(ls)"')"
 reject "an unclosed specifier" "must be Tool or Tool(specifier)" "" "$(rule deny '"Bash(ls"')"
 reject "an empty specifier" "empty specifier" "" "$(rule deny '"Bash()"')"

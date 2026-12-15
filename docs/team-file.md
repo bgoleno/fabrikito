@@ -42,7 +42,9 @@ the reference for each key, and the file to copy.
   a state folder shared with other teams' folders in one parent treats them as other teams.
 - `sessions`: tmux name prefix, an optional claude `wrapper`, `args`, and an optional default `model`,
   `effort` and `permission_mode`. Unset means the flag is omitted and the seat inherits
-  `~/.claude/settings.json`. `sessions.claude.plugin` (default `true`) loads the fabrikito plugin into
+  `~/.claude/settings.json`. `check` and `up` refuse a prompt in `args` (`-p`, `--print`, `--prefill`,
+  `--cloud`, a word that is no flag's value, or an item over two lines): it would reach every seat as its first turn with no label, as if the owner had
+  typed it. They also refuse a line break in a `model` value, which reaches claude the same way. `sessions.claude.plugin` (default `true`) loads the fabrikito plugin into
   every seat: see [The fabrikito plugin](plugin.md). Two teams on one tmux server need two prefixes:
   `up` stores its state folder and `repo.github` in each session it starts, and `up`, `down`, `say`,
   `flush`, `attach`, `view` and `titles` stop at a session whose stored state folder or repository is

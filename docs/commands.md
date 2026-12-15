@@ -65,8 +65,8 @@ What differs from macOS:
   line.
 - **A UTF-8 locale.** `check` warns when the locale's character set is not UTF-8: `say` finds Claude
   Code's input box by the box-drawing characters it draws, and could refuse every send. Set
-  `LANG=C.UTF-8`, or another UTF-8 locale, where `up` runs. The end-to-end test needs one as well
-  ([On Linux](testing.md#on-linux)).
+  `LANG=C.UTF-8`, or another UTF-8 locale, where `up` runs. The end-to-end test does not need one: it
+  gives the same result under any locale ([On Linux](testing.md#on-linux)).
 - **Not checked yet on a Linux host:** cross-session messaging between seats, `say` against a real
   Claude Code, and the seats' hooks. The end-to-end test runs on Linux with a stand-in `claude`
   ([Testing](testing.md#on-linux)); the check with a real one is still to come
@@ -184,10 +184,13 @@ one. Put it in a temporary folder and run it on a private server.
 With `sessions.tmux_server: own`, the real team with a file runs on the server in its state folder, and
 a copy of the file resolves to the same folder, so to the same server ([#320](../../../issues/320)).
 There a throwaway run needs a state folder of its own: `TEAM_STATE_DIR` naming a folder other than the
-one the team file names itself, compared by real path (`test/live-env.sh run` sets one). The folder is
-compared with this team file's own only, so a `TEAM_STATE_DIR` that names a real team's state folder,
-used with another team file that gives the same sessions and repository, is not told apart. In a seat's
-shell it does not count for any file other than that seat's own team file when `TEAM_STATE_DIR` names
+one the team file names itself, compared by real path (`test/live-env.sh run` sets one), and other
+than the one any team file in this checkout's `teams/` names, a real team's
+([#633](../../../issues/633)). A real team the launcher cannot see that way (its file is in another
+checkout's `teams/`, or elsewhere) is still kept apart: in such a run a session counts as the
+throwaway team's only when it was started with this same team file (its `TEAM_CONFIG`, by real path),
+so the commands refuse a real team's seats on that server whatever shell or checkout runs them. In a
+seat's shell it does not count for any file other than that seat's own team file when `TEAM_STATE_DIR` names
 that seat's team folder, or when the seat does not say which folder is its team's, because a real
 team's seats carry the variable too. Otherwise the commands above refuse the same way, before any tmux
 call. `--default-socket` is still the override, and here it runs the file on the server in its state

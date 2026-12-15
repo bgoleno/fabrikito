@@ -161,6 +161,9 @@ team_shell=""
 # The team file of the seat this shell is, if it is one, as it came: state_of_its_own (#320) needs it after
 # TEAM_CONFIG is set to this command's file below.
 SEAT_CONFIG=${TEAM_CONFIG:-}
+# Set by refuse_default_tmux when this command is a throwaway run in own mode (state_of_its_own passed): its
+# session check (foreign_session) then takes only the sessions its own team file started for its own (#633).
+THROWAWAY_OWN=""
 case ${1:-} in
   up | down | migrate)
     if [ -z "$config_named" ] && [ -n "$team_shell" ]; then
@@ -254,8 +257,8 @@ alive() { tmux_call has-session -t "=$(session "$1")" 2>/dev/null; }
 # started with, and this command would read and write another, so the answer names that case too.
 # A value the session does not have does not decide: a session started by a release before these
 # two were stored has neither, and one made by hand under a seat's name has none at all, and both
-# count as the seat, as before (caller_seat says why). TEAM_CONFIG is only printed, to say which
-# file started the session. This guards against a mistake, not an attack: whoever can run tmux can
+# count as the seat, as before (caller_seat says why). TEAM_CONFIG is printed, to say which file started
+# the session, and decides only in a throwaway run in own mode (#633, below). This guards against a mistake, not an attack: whoever can run tmux can
 # set the values. That is also the way out when a state folder was moved or a repository renamed
 # while seats ran (down is refused then too), and the answer gives the command.
 # The state folder and the team file are stored a second time as hex digits (TEAM_STATE_HEX and
@@ -285,9 +288,25 @@ foreign_session() {
     esac
   done <<<"$env"
   # The hex copies, when the session has them (above). A state folder's that is no hex is no folder
-  # of this team's, so the session is refused; the team file is only printed, and stays as tmux gave it.
+  # of this team's, so the session is refused. The team file's is read here, before the comparison of a
+  # throwaway run below, which decides by the file, so that a path with a $ in it compares as it was
+  # stored on every tmux. One that is no hex leaves the file as tmux gave it: compared as written, it is
+  # refused there on a tmux that changed it, and outside a throwaway run it is only printed.
   if [ -n "$hx" ]; then st=$(unhex "$hx" 2>/dev/null) || st="(not readable: its TEAM_STATE_HEX is not hex digits)"; fi
   if [ -n "$fhx" ] && t=$(unhex "$fhx" 2>/dev/null); then file=$t; fi
+  # A throwaway run in own mode (THROWAWAY_OWN, #633) knows real teams only by the team files in its own
+  # teams/, so a TEAM_STATE_DIR naming the state folder of a team it cannot see (one run from another checkout,
+  # or whose file is elsewhere) reaches that team's server, where the sessions have this team's names, state
+  # folder and repository. What they do not have is this team file: up stores the file that started each
+  # session (TEAM_CONFIG), and a throwaway run's own seats were started with its own file. So there, a session
+  # started with another file (by real path), or with none recorded, is not this team's, whatever shell or
+  # checkout runs the command. A real team (a file in teams/, or --default-socket) is not a throwaway run, so
+  # its seats started from another copy of its file (docs/pinned-release.md) stay its own.
+  if [ -n "$THROWAWAY_OWN" ] && { [ -z "$file" ] || [ "$(real_path "$file")" != "$(real_path "$CONFIG")" ]; }; then
+    if [ -n "$file" ]; then from="the team file $(log_field "$file")"; else from="no team file recorded (its session has no TEAM_CONFIG)"; fi
+    echo "session $sess was started with $from, not with this throwaway team's file ($CONFIG), on the server in the state folder TEAM_STATE_DIR names ($STATE): it is another team's, and a throwaway run with sessions.tmux_server: own acts only on the sessions its own team file started. Give the throwaway run a state folder of its own: d=\$($HERE/test/live-env.sh new); $HERE/test/live-env.sh run \"\$d\" $SELF -c $CONFIG <command>"
+    return
+  fi
   # The stored path is a real one, so only a state folder written another way needs resolving.
   # If the path cannot be resolved (ruby failed), the folder is compared as written: with an empty
   # value here the handover would set the stored value to nothing, which ends the check for the session.
@@ -621,12 +640,22 @@ tmux_call_fresh() (
 # this folder) has no state folder of its own here. A seat using its own team file goes on, as a throwaway seat
 # under test/live-env.sh does. OWN_STATE_WHY says which it was, for the refusal.
 state_of_its_own() {
-  local st
+  local st real_f
   OWN_STATE_WHY="TEAM_STATE_DIR is not set"
   [ "$(cfg get state.source)" = "TEAM_STATE_DIR in the environment" ] || return 1
   st=$(real_path "$STATE")
   OWN_STATE_WHY="TEAM_STATE_DIR names the folder the team file names itself"
   [ "$st" != "$(real_path "$(cfg get state.own_dir)")" ] || return 1
+  # Nor a folder that a team file in teams/ resolves to itself (#633): a real team's, and in own mode its server.
+  # Another team file with the same prefix and repository, outside every seat, would reach that team's seats.
+  # A list that cannot be made (a path there that is not valid UTF-8) counts as a match: the rule fails closed.
+  OWN_STATE_WHY="the team files in $HERE/teams/ could not be compared with TEAM_STATE_DIR"
+  real_f=$(cfg files_with_state "$HERE/teams" "$st") || return 1
+  real_f=${real_f%%$'\n'*}
+  if [ -n "$real_f" ]; then
+    OWN_STATE_WHY="TEAM_STATE_DIR names the state folder of the team file $(log_field "$real_f") in $HERE/teams/, a real team's, so this would reach that team's server"
+    return 1
+  fi
   if [ -n "$SEAT_CONFIG" ] && [ "$(real_path "$SEAT_CONFIG")" != "$(real_path "$CONFIG")" ] \
     && { [ -z "${TEAM_STATE_REAL:-}" ] || [ "$(real_path "$TEAM_STATE_REAL")" = "$st" ]; }; then
     OWN_STATE_WHY="this shell is a seat of the team whose state folder TEAM_STATE_DIR names (its team file is $SEAT_CONFIG), so a copy used here would reach that team's server"
@@ -640,7 +669,7 @@ refuse_default_tmux() {
   # one, and a copy of the file resolves to that same folder, so to the same server and the same sessions. So
   # what makes a run a throwaway one there is a state folder of its own (state_of_its_own).
   if [ "$TMUX_SERVER" = own ]; then
-    ! state_of_its_own || return 0
+    if state_of_its_own; then THROWAWAY_OWN=1; return 0; fi
     die "refusing to $what for $CONFIG: the team file is outside $HERE/teams/, so it looks like a throwaway team, and with sessions.tmux_server: own it would run on the server in its state folder ($TMUX_SOCK), where the real team with this file runs ($OWN_STATE_WHY). Give it a state folder of its own, other than the one the team file names, with TEAM_STATE_DIR: d=\$($HERE/test/live-env.sh new); $HERE/test/live-env.sh run \"\$d\" $SELF -c $CONFIG $cmd. If this team is meant to run there, pass $cmd --default-socket."
   fi
   on_default_tmux || rc=$?

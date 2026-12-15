@@ -233,8 +233,9 @@ The check reads as a code block a fence of three or more backticks or tildes at 
 behind block-quote or list markers (counted from where the item's or quote's text starts), and a line
 indented by four columns. A tab moves to the next tab stop of four columns, as in CommonMark. A fence line
 four or more columns in opens no fence: it is a line of indented code, and the line after it is read by its
-own form ([#643](../../../issues/643)). A backtick fence whose info string holds a backtick is no fence
-either: both lines are prose. A fence ends only at a line of the same character and at least its length.
+own form ([#643](../../../issues/643)). A backtick fence line whose info string holds a backtick opens
+no fence either: it and each line after it are read by their own form, so at the margin the line is prose,
+and so is the next unless it opens a fence. A fence ends only at a line of the same character and at least its length.
 The line that opens a fence is read as code too, so a command after the fence characters is refused.
 Indented prose is checked as code.
 
