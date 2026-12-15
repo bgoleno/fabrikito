@@ -37,7 +37,8 @@ held "one seat inheriting beside one with a mode" note "em"
 mkdir -p $T/wn1/state $T/wn2/state
 mo=$(TEAM_STATE_DIR=$T/wn1/state ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml warnings 2>&1)
 [ -z "$mo" ] && ok "the example team as shipped has no warnings" || { bad "example team warnings"; echo "$mo"; }
-mk "permission_mode: auto" "$(rule deny "$guard")"; w9
+# w9 holds the triage folder: with no holder, check warns about that (#616), and this case expects no warning at all.
+mk "permission_mode: auto" "$(rule deny "$guard")"; w9 "triage: true"
 # check's host block warns on Linux when the locale's character set is not UTF-8 (lib/host.sh): a warning
 # about the host, not the team file, which a Linux run with no locale or LC_ALL=C prints (#611). It is left
 # out here, and only it, so the case gives the same result under any locale.

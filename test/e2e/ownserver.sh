@@ -23,17 +23,23 @@ ow_yaml() {
 owr() { local st=$1; shift; : > $T/ow.log; out=$(env -u TMUX -u TMUX_TMPDIR OW_LOG=$T/ow.log "PATH=$T/owtmux:$PATH" "TEAM_STATE_DIR=$st" TEAM_VIEW=0 "$@" 2>&1 </dev/null); rc=$?; calls=$(grep -c . $T/ow.log); }
 # ow_one <socket>: every recorded call but tmux -V begins with -S <socket>, and there was at least one.
 ow_one() { [ "$calls" -gt 0 ] && awk -F'\t' -v s="$1" '$1 == "-V" { next } !($1 == "-S" && $2 == s) { n++ } END { exit n > 0 }' $T/ow.log; }
-ow_show() { echo "rc=$rc calls=$calls"; sed 's/\t/ /g' $T/ow.log | head -5; echo "$out" | tail -4; }
+# ow_tail: what a failed case prints of $out: every line that holds "error" (a refusal, or the write error of
+# #101, which is inside the captured output and so reaches the log only from here), then its last lines. A
+# filter for the lines the case looks for prints nothing when they are missing, which is when the log is
+# needed (#649).
+ow_tail() { echo "$out" | grep -i -F error | head -5; echo "the last lines of its output:"; echo "$out" | tail -5; }
+# ow_show: for a failed case run through owr: the exit status, the first tmux calls recorded, then ow_tail.
+ow_show() { echo "rc=$rc calls=$calls"; sed 's/\t/ /g' $T/ow.log | head -5; ow_tail; }
 # ow_up <socket> <session>: whether that session runs on the server at that socket.
 ow_up() { tmux -S "$1" has-session -t "=$2" 2>/dev/null; }
 
 # The key: own or default, nothing else.
 ow_yaml $T/owbad.yaml ob ob bogus
 out=$($S -c $T/owbad.yaml check 2>&1); rc=$?
-[ $rc -ne 0 ] && echo "$out" | grep -qF "sessions.tmux_server must be 'own' or 'default'" && ok "check rejects a sessions.tmux_server that is neither own nor default" || { bad "check with sessions.tmux_server: bogus (rc=$rc)"; echo "$out" | tail -2; }
+[ $rc -ne 0 ] && echo "$out" | grep -qF "sessions.tmux_server must be 'own' or 'default'" && ok "check rejects a sessions.tmux_server that is neither own nor default" || { bad "check with sessions.tmux_server: bogus (rc=$rc)"; ow_tail; }
 ow_yaml $T/owdef.yaml od od default
 out=$($S -c $T/owdef.yaml check 2>&1); rc=$?
-[ $rc = 0 ] && echo "$out" | grep -qF "tmux      : the default server" && ok "check accepts sessions.tmux_server: default and says the team uses the default server" || { bad "check with sessions.tmux_server: default (rc=$rc)"; echo "$out" | grep -F tmux; echo "$out" | tail -2; }
+[ $rc = 0 ] && echo "$out" | grep -qF "tmux      : the default server" && ok "check accepts sessions.tmux_server: default and says the team uses the default server" || { bad "check with sessions.tmux_server: default (rc=$rc)"; echo "$out" | grep -F tmux; ow_tail; }
 
 # check shows the socket and its length, and makes nothing.
 ow_yaml $T/ow1.yaml o1 o1 own
@@ -105,9 +111,39 @@ e2=$(owenv "$s2")
 # later stop at an unset TMPDIR in the comparison of the pair; bash 3.2, macOS's, lets it through, so this case
 # shows the failure on Linux only.
 ow_yaml $T/ow7.yaml o7 o7 own
-owr $T/ow7 CLAUDECODE=1 CLAUDE_CODE_TMPDIR=$T/owseat/claude env -u TMPDIR $S -c $T/ow7.yaml up --no-view
+# The shell is a seat's: its launcher's mark TEAM_TMPDIR names the role's folder (sec and tl on #644).
+owr $T/ow7 CLAUDECODE=1 TEAM_TMPDIR=$T/owseat CLAUDE_CODE_TMPDIR=$T/owseat/claude env -u TMPDIR $S -c $T/ow7.yaml up --no-view
 [ $rc = 0 ] && ow_up "$OWT/ow7/tmux/server" o7-oa && ok "up in own mode goes on with CLAUDE_CODE_TMPDIR set and TMPDIR unset" || { bad "up with TMPDIR unset (rc=$rc)"; ow_show; }
+# ow_no_cc <socket>: true when the server's global environment has no CLAUDE_CODE_TMPDIR.
+ow_no_cc() { ! tmux -S "$1" show-environment -g CLAUDE_CODE_TMPDIR 2>/dev/null | grep -q '^CLAUDE_CODE_TMPDIR='; }
+ow_no_cc "$OWT/ow7/tmux/server" && ok "a seat's CLAUDE_CODE_TMPDIR does not reach a new own server when the seat's TMPDIR is unset" || bad "the seat's pair with TMPDIR unset: $(tmux -S "$OWT/ow7/tmux/server" show-environment -g CLAUDE_CODE_TMPDIR 2>&1)"
 owr $T/ow7 $S -c $T/ow7.yaml down --yes
+# The same seat with its TMPDIR changed to a folder under its own (a mktemp -d, say): its CLAUDE_CODE_TMPDIR stays
+# out of the new server too.
+ow_yaml $T/ow9.yaml o9 o9 own; mkdir -p $T/owseat/sub
+owr $T/ow9 CLAUDECODE=1 TEAM_TMPDIR=$T/owseat CLAUDE_CODE_TMPDIR=$T/owseat/claude TMPDIR=$T/owseat/sub $S -c $T/ow9.yaml up --no-view
+[ $rc = 0 ] && ow_up "$OWT/ow9/tmux/server" o9-oa && ow_no_cc "$OWT/ow9/tmux/server" \
+  && ok "a seat's CLAUDE_CODE_TMPDIR does not reach a new own server when the seat's TMPDIR was changed" || { bad "the seat's pair with TMPDIR changed (rc=$rc): $(tmux -S "$OWT/ow9/tmux/server" show-environment -g CLAUDE_CODE_TMPDIR 2>&1)"; ow_show; }
+owr $T/ow9 $S -c $T/ow9.yaml down --yes
+
+# CLAUDE_CODE_TMPDIR of the user's own, not a role's pair (#630): one that is not <TMPDIR>/claude reaches the new
+# server, and so a pane of a seat whose tmpdir is inherit (ow_yaml's seats set none), as in default mode. A role's
+# pair still does not: in the second team above (TMPDIR=$T/owseat with CLAUDE_CODE_TMPDIR=$T/owseat/claude) a new
+# pane of its seat has no CLAUDE_CODE_TMPDIR. ow_pane_env <socket> <session> <name>: the value a new pane of that
+# session gets, read by a window that writes it to a file and ends.
+ow_pane_env() {
+  local f=$T/ow-pane-env.$3; rm -f "$f"
+  tmux -S "$1" new-window -d -t "=$2:" "printf '%s' \"\${$3-<unset>}\" > '$f'" 2>/dev/null || return 1
+  local i=0; while [ ! -s "$f" ] && [ $i -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
+  cat "$f" 2>/dev/null
+}
+ow_yaml $T/ow8.yaml o8 o8 own
+s8=$OWT/ow8/tmux/server
+owr $T/ow8 TMPDIR=$T/owusr CLAUDE_CODE_TMPDIR=$T/owusr-cc $S -c $T/ow8.yaml up --no-view
+[ $rc = 0 ] && [ "$(tmux -S "$s8" show-environment -g CLAUDE_CODE_TMPDIR 2>/dev/null)" = "CLAUDE_CODE_TMPDIR=$T/owusr-cc" ] && [ "$(ow_pane_env "$s8" o8-oa CLAUDE_CODE_TMPDIR)" = "$T/owusr-cc" ] \
+  && ok "in own mode a CLAUDE_CODE_TMPDIR of the user's own reaches the new server and a pane of an inherit seat" || { bad "a user's CLAUDE_CODE_TMPDIR in own mode (rc=$rc, server: $(tmux -S "$s8" show-environment -g CLAUDE_CODE_TMPDIR 2>&1), pane: $(ow_pane_env "$s8" o8-oa CLAUDE_CODE_TMPDIR))"; ow_show; }
+owr $T/ow8 $S -c $T/ow8.yaml down --yes
+[ "$(ow_pane_env "$s2" o2-oa CLAUDE_CODE_TMPDIR)" = "<unset>" ] && ok "in own mode a role's temp folder pair does not reach a pane of a seat on the new server" || bad "the role's pair in a new pane of o2-oa: $(ow_pane_env "$s2" o2-oa CLAUDE_CODE_TMPDIR)"
 
 # Stopping one team's server leaves the other's seats, and a bare kill-server (TMUX unset) ends neither.
 env -u TMUX TMUX_TMPDIR=$T/owbare tmux new-session -d -s owdummy 2>/dev/null
@@ -133,7 +169,7 @@ owr $T/ow2 "TMUX=$T/tmux/tmux-$(id -u)/default,1,0" $S -c $T/ow2.yaml attach oa
   && ok "attach from a pane of another tmux server switches no client, and gives the command to run from a plain terminal" || { bad "attach from another server's pane"; ow_show; }
 # The SendMessage log hook: its settings name the team's socket, and a uds: address of o2-ob's pane process
 # resolves to ob through it, with TMUX unset and TMUX_TMPDIR naming no folder.
-grep -qF -- "--tmux-socket=$s2" $T/ow2/settings/oa.json && ok "the seats' log hook is given the team's socket, by its real path" || { bad "the log hook's arguments in own mode"; grep -o 'log_message.sh[^]]*' $T/ow2/settings/oa.json | head -2; }
+grep -qF -- "--tmux-socket=$s2" $T/ow2/settings/oa.json && ok "the seats' log hook is given the team's socket, by its real path" || { bad "the log hook's arguments in own mode"; grep -o 'log_message.sh[^]]*' $T/ow2/settings/oa.json | head -2 | grep . || echo "no log_message.sh in $T/ow2/settings/oa.json: $(ls -l $T/ow2/settings/oa.json 2>&1)"; }
 owpp=$(tmux -S "$s2" display-message -p -t '=o2-ob:' '#{pane_pid}' 2>/dev/null)
 : > $T/ow-msg.log
 printf '%s' '{"hook_event_name":"PostToolUse","tool_name":"SendMessage","tool_input":{"to":"uds:/x/'$owpp'.sock","message":"hello-320"},"tool_response":{"success":true}}' \
@@ -235,10 +271,15 @@ fi
 
 # check says so when another team file in teams/ has the same team:, which means the same state folder and,
 # in own mode, the same server.
+# TEAM_STATE_DIR names a folder of the run, as in the cases above. With none, check's state folder was the
+# files' default, <install>/.state/o6, and the install here is the checkout the run started from (lib is a
+# link into it): the socket's length then followed the checkout's path, and from a checkout with a long one
+# check refused the socket and ended before the notice (#649). The notice does not depend on the variable:
+# it compares the state folders the files name themselves.
 mkdir -p $T/owinst/teams; cp $SRC/fabrikito $T/owinst/fabrikito; for p in lib roles plugin; do ln -s $SRC/$p $T/owinst/$p; done
 ow_yaml $T/owinst/teams/a.yaml o6 o6a own; ow_yaml $T/owinst/teams/b.yaml o6 o6b own; ow_yaml $T/owinst/teams/c.yaml o7 o7 own
-out=$(env -u TEAM_STATE_DIR $T/owinst/fabrikito -c $T/owinst/teams/a.yaml check 2>&1); rc=$?
-echo "$out" | grep -F "b.yaml" | grep -qF "same state folder" && ! echo "$out" | grep -qF "c.yaml" && ok "check names another team file in teams/ with the same team:, and the state folder they share" || { bad "check with two team files of one team: (rc=$rc)"; echo "$out" | grep -i -E 'same|b\.yaml' | head -3; }
+owr $T/ow6 $T/owinst/fabrikito -c $T/owinst/teams/a.yaml check
+[ $rc = 0 ] && echo "$out" | grep -F "b.yaml" | grep -qF "same state folder" && ! echo "$out" | grep -qF "c.yaml" && ok "check names another team file in teams/ with the same team:, and the state folder they share" || { bad "check with two team files of one team: (rc=$rc)"; ow_show; }
 
 # No server is left behind by this area.
 for s in "$s1" "$s2" "$s3" "$s4"; do
