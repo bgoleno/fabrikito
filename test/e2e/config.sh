@@ -19,6 +19,11 @@ reject "a bare word between flags in args" "sessions.claude.args: 'fix the bug' 
 reject "a bare word after a flag claude's help does not list, naming the --flag=value spelling" "sessions.claude.args: 'val' is a prompt, not a flag (if it is the value of --new-flag, write '--new-flag=val')" "args: [--new-flag, val]"
 reject "a bare word after -- in args" "sessions.claude.args: 'hello' after '--' is a prompt" "args: [--verbose, --, hello]"
 reject "a flag that takes a value as the last item of args" "sessions.claude.args: --model takes a value, and it is the last item" "args: [--verbose, --model]"
+# A list flag (--add-dir <dirs...>) takes its first value as a required one does, whatever it is, even an item that
+# starts with '-'; only its later values stop at one (sec on #655). So it cannot be last, and the item after its first
+# value is read as claude reads it: here -n is a directory, and --print a flag, not -n's value.
+reject "a list flag as the last item of args" "sessions.claude.args: --add-dir takes a value, and it is the last item" "args: [--verbose, --add-dir]"
+reject "a list flag's first value that starts with '-', then a prompt flag" "sessions.claude.args: --print runs claude in print mode" "args: [--add-dir, -n, --print]"
 mk "args: [--verbose, hello]"; out=$(TEAM_STATE_DIR=$T/state-pa $S -c $T/v.yaml up --no-view 2>&1); rc=$?
 [ $rc != 0 ] && echo "$out" | grep -qF "sessions.claude.args: 'hello' is a prompt, not a flag" && ! tmux has-session -t '=tv-em:' 2>/dev/null && [ ! -e $T/state-pa/launch ] \
   && ok "up refuses a prompt in args before it starts or writes anything (#154)" || { bad "up with a prompt in args (rc=$rc)"; echo "$out" | tail -2; }

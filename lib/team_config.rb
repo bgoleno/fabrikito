@@ -231,8 +231,9 @@ RESERVED_FLAGS = {
 
 # How claude reads the flags that take a value, from `claude --help` of Claude Code 2.1.316 (#154): its
 # parser (commander) gives a :required flag the next argument whatever it is, an :optional one the next
-# argument unless it starts with '-', and a :variadic one every next argument up to one that starts with
-# '-'. `--flag=value` is one argument. Every flag not listed takes no value. A short flag is listed under
+# argument unless it starts with '-', and a :variadic one (declared `<x...>`) the next argument whatever it
+# is, as a :required one, then every next argument up to one that starts with '-' (sec on #655). So a
+# :required or :variadic flag cannot be the last item. `--flag=value` is one argument. Every flag not listed takes no value. A short flag is listed under
 # its own letter. validate_args_prompt uses it so a flag's value is not taken for a prompt.
 ARG_VALUES = {
   required: %w[--agent --agents --append-system-prompt --append-system-prompt-file --autocompact --debug-file
@@ -1010,14 +1011,15 @@ class TeamConfig
   # The index after flag's value, for a flag whose value is the next argument (ARG_VALUES).
   def take_value(a, i, flag)
     case ARG_VALUES[flag]
-    when :required
+    when :required, :variadic
       die "sessions.claude.args: #{log_field(flag)} takes a value, and it is the last item, so it would take fabrikito's next flag instead" if i >= a.length
-      i + 1
+      # A :variadic flag's first value is taken as a :required one is, whatever it starts with; only the later
+      # values stop at an item that starts with '-' (sec on #655).
+      i += 1
+      i += 1 while ARG_VALUES[flag] == :variadic && i < a.length && !a[i].start_with?('-')
+      i
     when :optional
       i < a.length && !a[i].start_with?('-') ? i + 1 : i
-    when :variadic
-      i += 1 while i < a.length && !a[i].start_with?('-')
-      i
     else
       i
     end
