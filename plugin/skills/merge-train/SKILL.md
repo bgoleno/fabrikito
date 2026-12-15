@@ -74,9 +74,10 @@ nothing outside its scratch clone. Use it to see what a real run would do.
    - Find the repository's whole gate (every check it defines: its contribution guide, `CLAUDE.md`
      or `AGENTS.md`). If a check needs a setting the repository names (for example a test volume)
      and it is not set, stop. Never drop a check from the gate.
-3. **Gate the PRs as one stack, then merge them in order.** One whole run per stacked batch is the
-   owner's pace ruling (recorded on the repository's issue #453, and confirmed with the bisection
-   below for issue #431): the test suite runs once, on the top of the stack, and not on each merge.
+3. **Gate the PRs as one stack, then merge them in order.** What runs at the merge gate is what your
+   prompt's **Testing** section says. One whole run per stacked batch is the owner's pace ruling
+   (recorded on the repository's issue #453, and confirmed with the bisection below for issue #431):
+   the test suite runs once, on the top of the stack, and not on each merge.
    - Run steps 4 to 6 for each PR in the order given, one PR at a time, each stacked on the ones
      before it. At the first PR that fails one of them, the stack ends at the PR before it: that PR
      and every PR after it are not reached, and if it is the first PR, the train stops. Then run the
@@ -161,7 +162,7 @@ nothing outside its scratch clone. Use it to see what a real run would do.
      the head still `H`), each role your prompt names as a reviewer of the knowledge pages
      (`review.knowledge`) is required too, and its verdict counts as a reviewer's, in the forms
      "What counts" gives. Apart from the author (below), it adds to the set and removes nobody: a
-     tech lead stays required, and so does `sec` for a security-sensitive file. With no such line in your prompt, nothing is added.
+     tech lead stays required, and so does a triage holder for a security-sensitive file. With no such line in your prompt, nothing is added.
      **The author** (the owner's rule): a role of that set that wrote the PR is not required, by
      this bullet, as an assignee or by a `Reviewers:` line. The author is the role the latest
      assignment record that is not a verification brief (`Assigned to <role id>`) on each issue the
@@ -170,17 +171,19 @@ nothing outside its scratch clone. Use it to see what a real run would do.
      author. The author is dropped only when every verdict at `H` in `fabrikito:review-pr`'s form
      carries the line `Author: <role id> (review.knowledge)` naming it; otherwise it stays
      required. If the `Author:` lines of the verdicts at `H` name more than one role, stop and ask
-     the owner: a record or a verdict is wrong. The rest of the set, a tech lead and `sec` stay
-     required as above.
+     the owner: a record or a verdict is wrong. The rest of the set, a tech lead and a triage holder
+     stay required as above.
    - Only the owner, in this session, can remove a required reviewer, whatever added it (a record,
      a verdict, a `Requires:` line).
    - **Security-sensitive changes** (the owner's rule), an extra stop only, never a reason to
-     leave `sec` out: list the files the PR touches, a renamed file by its old path as well as its
-     new one, with
+     drop a reviewer the set requires: list the files the PR touches, a renamed file by its old path
+     as well as its new one, with
      `gh api repos/<repo>/pulls/<n>/files --paginate --jq '.[] | .filename, (.previous_filename // empty)'`
-     (the head must still be `H`). If any path is one of these, `sec` is required even where no record
-     names it, and without a passing `sec` verdict at `H` the train stops and says the PR needs
-     sec's review:
+     (the head must still be `H`). If any path is one of these, a triage holder (a role your hard
+     rule 5 names, as **Cleared** below says) is required even where no record names one, and
+     without a passing verdict at `H` from a triage holder the train stops and says the PR needs a
+     triage holder's review. A verdict from a role rule 5 does not name does not count for this stop;
+     with `sec` the only role it names, as by default, it is sec's verdict:
      - permission or settings generation (what a seat may run or edit);
      - hooks, and code that runs unattended in every seat;
      - anything that types into, pastes into or sends keys or messages to another session;
@@ -199,8 +202,10 @@ nothing outside its scratch clone. Use it to see what a real run would do.
        and the `review-pr`, `security-triage` and `verify-behavior` skills (the last defines the
        QA marker below).
 
-     If you cannot tell whether a file is one of these, stop and ask. If the security role wrote
-     the PR itself, its own verdict cannot clear it: stop and ask the owner.
+     If you cannot tell whether a file is one of these, stop and ask. If a triage holder wrote the
+     PR (the author, as **The author** above finds it), its own verdict does not count for this
+     stop: another holder's passing verdict at `H` does, and with no other holder, stop and ask the
+     owner.
    - **What counts:** only verdicts posted on the PR, in each role's documented form:
      - A PR review, or a PR comment whose text starts with the reviewer's role id as a whole word
        (followed by a space or a colon, so a `tl2` verdict is not `tl`'s), with one verdict line: a
@@ -336,8 +341,8 @@ nothing outside its scratch clone. Use it to see what a real run would do.
      `git rev-parse HEAD^{tree}`. This PR's merge must give this tree (step 9).
    - **The whole run,** once, after this step for the last PR of the stack: run the test suite on the
      stack as it then stands, the top of the stack (every PR of the stack merged onto `B0`), from
-     the top's list of checks. Start it with `env -u E2E_AREAS` (or the repository's own variable
-     that narrows its suite), so that nothing left in your shell narrows it: a result line that
+     the top's list of checks. Start it with the repository's own option that narrows its suite unset
+     (its contribution guide names it), so that nothing left in your shell narrows it: a result line that
      names the parts it ran is a failure of the train, never a whole run. Keep the command and its
      result line, and the tree it ran on (the last PR's `T`). Classify a failure as above. A lower
      merge of the stack has no whole run of its own: its tree is never run in full. Only a

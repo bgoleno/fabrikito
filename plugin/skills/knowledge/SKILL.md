@@ -25,6 +25,7 @@ was checked and on which versions. Read this index, then only the page you need.
 ## Pages
 
 - [`bash -n` and `ruby -c` check only the first file they are given](pages/syntax-check-one-file.md): why does a syntax check of several files pass when one of them is broken? (checked 2026-12)
+- [A grep pattern that starts with a dash is read as options, and BSD and GNU grep then differ](pages/grep-pattern-leading-dash.md): why does a grep check pass on macOS and fail on Linux, or pass without reading its input? (checked 2026-12)
 - [A tmux target written `=name` needs a trailing colon for pane and option commands](pages/tmux-exact-target-colon.md): why does `send-keys -t =name` fail, or `display-message` print nothing, for a session that is there? (checked 2026-12)
 - [tmux uses the default socket folder when `TMUX_TMPDIR` names a folder that is not there](pages/tmux-tmpdir-missing-folder.md): why did a tmux call meant for a private server reach the default one? (checked 2026-12)
 - [bash 3.2 runs the EXIT trap in a pipeline or background child that stops on an unset variable](pages/bash32-exit-trap-in-pipeline-child.md): why did a cleanup trap run while the script was still working? (checked 2026-12)
@@ -33,3 +34,4 @@ was checked and on which versions. Read this index, then only the page you need.
 - [tmux's `pane_current_command` names the launcher script's shell, not the program it runs](pages/tmux-pane-command-under-launcher.md): why does a pane say `bash` while a program runs in it? (checked 2026-12)
 - [macOS's system ruby is 2.6: no endless methods, and its YAML refuses a colon in a flow scalar](pages/macos-system-ruby-2-6.md): why does ruby code or a YAML file that loads elsewhere fail with the system ruby? (checked 2026-12)
 - [Scripting iTerm needs a macOS Automation grant, and osascript waits while its prompt is open](pages/iterm-automation-prompt.md): why does an osascript call to iTerm hang with no message? (checked 2026-12)
+- [In Claude Code's Bash tool, `grep` can be a shell function that skips binary and git-ignored files](pages/claude-code-bash-tool-grep-function.md): why does a `grep` typed into the tool find less than, or print differently from, the same `grep` in a script? (checked 2026-12)

@@ -16,8 +16,9 @@ skill's `description` says whom it is for and when to use it. `/fabrikito:ping` 
 Every seat loads every skill. A skill reaches its role through its description and through that role's
 `skills:` in the team file (`teams/example.yaml` names each one where it belongs). Two skills run only
 when typed: see [Skills started by typing them](#skills-started-by-typing-them). A skill is the
-procedure. The rules it applies (a brief's fields, the review bar) stay in the role prompt, which the
-skill points to rather than copies, and a skill stops if the prompt lacks them. `test/e2e/launch.sh`
+procedure. The rules it applies (a brief's fields, the review bar, and the pace a seat tests at, in its
+**Testing** section, which `lib/team_config.rb` generates in every seat's prompt) stay in the prompt, which
+the skill points to rather than copies, and a skill stops if the prompt lacks them. `test/e2e/launch.sh`
 checks every skill's frontmatter, so adding one needs no new test code. `/fabrikito:knowledge` is not a
 procedure but an index of checked facts about the tools a team uses: see [Knowledge pages](knowledge.md).
 

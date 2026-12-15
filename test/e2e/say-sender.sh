@@ -116,9 +116,10 @@ out=$(TEAM_STATE_DIR=$T/unlogstate TEAM_ROLE=w1 $S -c $T/team.yaml say w2 "log c
 # em was started with the state folder $T/state, and a say run with another one is another team's say
 # (test/e2e/tmpdir.sh has those cases): em is handed to this folder for the one say, with the command a
 # refusal gives, and back after it.
-tmux set-environment -t '=tt-em' TEAM_STATE_REAL "$(cd $T/unlogstate && pwd -P)"
+ss_hand() { local d; d=$(cd "$1" && pwd -P); tmux set-environment -t '=tt-em' TEAM_STATE_REAL "$d"; tmux set-environment -t '=tt-em' TEAM_STATE_HEX "$(printf '%s' "$d" | od -An -v -tx1 | tr -d ' \n')"; }
+ss_hand $T/unlogstate
 out=$(TEAM_STATE_DIR=$T/unlogstate TEAM_ROLE=w1 $S -c $T/team.yaml say em "delivered, log cannot be written" 2>&1); rc=$?; sleep 1
-tmux set-environment -t '=tt-em' TEAM_STATE_REAL "$(cd $T/state && pwd -P)"
+ss_hand $T/state
 [ $rc -ne 0 ] && echo "$out" | grep -qF "(the message was delivered)" && tmux capture-pane -p -t "=tt-em:" | grep -qF "[from w1] delivered, log cannot be written" &&
   ok "say whose log cannot be written after delivering says the message was delivered" || { bad "say delivered with an unwritable log (rc=$rc)"; echo "$out"; }
 echo "--- say across tmux servers (#115): never [from owner] from a pane of another server"
@@ -186,7 +187,9 @@ out=$(env TMUX=,1,0 TMUX_TMPDIR=$T/tmux TEAM_ROLE=live-test $S -c $T/team.yaml s
   && tail -c +$((k + 1)) $T/keys-w1.log | keytext | grep -qF "[from live-test] live-test, empty TMUX socket part, private server" &&
   ok "TEAM_ROLE=live-test with a TMUX whose socket part is empty and the run's private TMUX_TMPDIR is delivered there" || { bad "live-test with TMUX=,1,0 and a private TMUX_TMPDIR (rc=$rc)"; echo "$out"; tail -1 $T/state/messages.log; }
 # 5. This test's own process: when a tmux server is among its ancestors (run from a seat), say with
-# TEAM_ROLE unset from it is refused. Run from a plain terminal, it has none, and this is not asserted.
+# TEAM_ROLE unset from it is refused. Run from a plain terminal or detached, it has none, and the case
+# is a skip under its own name (#631): a NOTE counted nothing, so pass + skip differed by one between
+# a run from a pane and a detached run of the same tree, and gates are compared by their counts.
 anc_tmux() { local p=$$ pp c; while [ "$p" -gt 1 ]; do read -r pp c < <(ps -o ppid=,comm= -p "$p") || return 1
   case ${c##*/} in tmux|tmux:*|"tmux "*) return 0 ;; esac; p=$pp; done; return 1; }
 if anc_tmux; then
@@ -194,7 +197,7 @@ if anc_tmux; then
   out=$(env -u TEAM_ROLE $S -c $T/team.yaml say w1 "from the test process inside tmux" 2>&1); rc=$?; sleep 1
   [ $rc -ne 0 ] && lastlog '?' w1 'from the test process inside tmux' && [ "$(wc -c < $T/keys-w1.log)" = "$k" ] && echo "$out" | grep -q "another tmux server" &&
     ok "say with TEAM_ROLE unset from this test's process, inside another tmux server's pane, is refused" || { bad "say from the test process inside tmux (rc=$rc)"; echo "$out"; tail -1 $T/state/messages.log; }
-else echo "NOTE no tmux server among this test's ancestors (not run from a tmux pane): the test-process case is not asserted"; fi
+else skip "say with TEAM_ROLE unset from this test's process, inside another tmux server's pane, is refused" "no tmux server among this test's ancestors: not run from a tmux pane"; fi
 lenv $S -c $T/xs.yaml down --yes >/dev/null 2>&1; $SRC/test/live-env.sh down "$LIVE_D"; [ ! -e "$LIVE_D" ] && LIVE_D= && ok "the live-env environment is removed" || bad "live-env down"
 echo "--- say refuses a TEAM_ROLE that is not a sender of this team (#89)"
 # notsender <TEAM_ROLE> <what>: say exits non-zero naming TEAM_ROLE, sends w1 no keys at all, and

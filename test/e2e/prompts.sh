@@ -145,27 +145,66 @@ echo "$mt" | grep -qF 'whose text starts with the role id of a triage holder as 
   && echo "$mt" | grep -qF 'The same line from any other role clears nothing' && ! echo "$mt" | grep -qF 'starts with `sec` as a whole word' \
   && echo "$mt" | grep -qF 'or a comment that starts with the role id of a triage holder as a whole word and has that holder'"'"'s clearance line' \
   && ok "skill merge-train counts a clearance line only from a triage holder, the roles rule 5 names, and from no other role, as a held point's context too" || bad "skill merge-train counts a clearance only from sec, or from any role, here or as a held point's context (#554)"
+# The role prompts name the triage holders too (#616): QA sends a security-relevant finding to them, the EM
+# sends them a held point's marker, and an engineer asks them for the security review of a security-
+# sensitive change (the review merge-train requires from a holder). A team whose holder is sec alone keeps
+# each line byte for byte, which the example team shows.
+th_roles() { # th_roles <sec's extra keys>: th_team, with em, q1 and f1 on the shipped em, qa and fs prompts, in $T/v616.yaml
+  th_team "$1" && sed "s#^  em: { title: M, workdir: { type: project, path: $T/proj }, prompt_text: \"p\"#  em: { title: M, workdir: { type: project, path: $T/proj }, prompt: $SRC/roles/em.md#" $T/v.yaml > $T/v616.yaml \
+    && printf '%s\n' "  q1: { title: Q, workdir: { type: worktree }, prompt: $SRC/roles/qa.md }" "  f1: { title: F, workdir: { type: worktree }, prompt: $SRC/roles/fs.md }" >> $T/v616.yaml
+}
+tr_flat() { TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb "$1" render "$2" 2>&1 | tr '\n' ' ' | tr -s ' '; }
+tr_says() { # tr_says <team file> <em seat> <qa seat> <fs seat> <holders as rendered>
+  tr_flat "$1" "$2" | grep -qF "ask the reporter to post one and send $5 its URL, and add" \
+    && tr_flat "$1" "$3" | grep -qF "Security-relevant findings go to $5 and the EM, never into a public issue." \
+    && tr_flat "$1" "$4" | grep -qF "Then message \`tl\` for review (PR URL, what to look at hardest, what you did not verify), and $5 too if the change touches auth,"
+}
+th_roles ""
+tr_says $T/v616.yaml em q1 f1 '`sec` or `sec2`' \
+  && ok "with sec2 holding triage beside sec, the em, qa and fs prompts send a marker, a finding and a security review to sec or sec2" \
+  || { bad "the em, qa and fs prompts do not name the triage holders sec and sec2 (#616)"; for r in em q1 f1; do tr_flat $T/v616.yaml $r | grep -oE '(send [^ ]+( or [^ ]+)? its URL|findings go to [^,]*,|and [^ ]+( or [^ ]+)? too if the change)'; done; }
+th_roles ", triage: false"
+tr_says $T/v616.yaml em q1 f1 '`sec2`' && ! tr_flat $T/v616.yaml q1 | grep -qF '`sec` or' \
+  && ok "with sec2 the only triage holder, the em, qa and fs prompts name sec2 alone" || bad "the em, qa and fs prompts with sec2 the only triage holder (#616)"
+tr_says $SRC/teams/example.yaml em qa fs1 '`sec`' \
+  && ok "the example team, whose holder is sec, renders the em, qa and fs lines that name sec as before" || bad "the example team's em, qa and fs lines that name sec changed (#616)"
+# The shared rules hold an author's push while a triage holder says it is checking the head (tl on #641):
+# sec2 when it is the only holder (v616.yaml as th_roles left it above), sec as before in the example team.
+tr_flat $T/v616.yaml q1 | grep -qF 'or QA or `sec2` says it is checking that head' && ! tr_flat $T/v616.yaml q1 | grep -qF 'or QA or `sec` says it is checking' \
+  && tr_flat $SRC/teams/example.yaml qa | grep -qF 'or QA or `sec` says it is checking that head' \
+  && ok "the shared rules hold a push while a triage holder says it is checking the head: sec2 alone names sec2, the example team sec as before" || bad "the shared rules' push hold names sec, not the triage holders (#616)"
+# merge-train's security-sensitive rule asks for a holder's passing verdict, as its clearance check does
+# (sec on #615): with sec the only holder that is sec's, as before.
+echo "$mt" | grep -qF 'without a passing verdict at `H` from a triage holder the train stops and says the PR needs a triage holder'"'"'s review' \
+  && ! echo "$mt" | grep -qF 'passing `sec` verdict' && ! echo "$mt" | grep -qF 'and so does `sec` for a security-sensitive file' \
+  && ! echo "$mt" | grep -qF 'a tech lead and `sec` stay required' \
+  && echo "$mt" | grep -qF 'A verdict from a role rule 5 does not name does not count for this stop' && ! echo "$mt" | grep -qF 'included when it holds no triage' \
+  && echo "$mt" | grep -qF 'If a triage holder wrote the PR (the author, as **The author** above finds it), its own verdict does not count for this stop: another holder'"'"'s passing verdict at `H` does, and with no other holder, stop and ask the owner.' \
+  && ! echo "$mt" | grep -qF 'If the security role wrote the PR itself' \
+  && ok "skill merge-train requires a triage holder's passing verdict for a security-sensitive change, not sec's by role" || bad "skill merge-train requires sec's verdict by role for a security-sensitive change (#616)"
 echo "--- prompts.project: a project addendum between the common and the role prompt (#190)"
 # A team on the shipped prompts adds its project's specifics in one file instead of copying
 # roles/common.md. Without the key, the rendered prompt must be exactly what it was: the common file,
-# a newline, then the role's prompt.
+# a newline, then the role's prompt, with the generated Testing section between them (#640), the one an
+# example seat renders.
 printf 'COMMON LINE\nfor @@TEAM@@\n' > $T/pc.md
 printf 'PROJECT LINE\nrepo @@GITHUB_REPO@@\n' > $T/pp.md
 rp() { TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/v.yaml render em 2>&1; }
+pts=$(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml render fs1 2>&1 | sed -n '/^## Testing$/,/^$/p')
 mk "" "prompts: { common: $T/pc.md }"
-rp > $T/render-none.txt; printf 'COMMON LINE\nfor tv\n\np\n' > $T/render-want.txt
-cmp -s $T/render-none.txt $T/render-want.txt && ok "without prompts.project, a prompt renders byte for byte as common, newline, role prompt" \
+rp > $T/render-none.txt; printf 'COMMON LINE\nfor tv\n\n%s\n\np\n' "$pts" > $T/render-want.txt
+[ -n "$pts" ] && cmp -s $T/render-none.txt $T/render-want.txt && ok "without prompts.project, a prompt renders byte for byte as common, newline, the Testing section, newline, role prompt" \
   || { bad "without prompts.project the render changed"; od -c $T/render-none.txt | head -5; }
 mk "" "prompts: { common: $T/pc.md, project: $T/pp.md }"
-out=$(rp); printf 'COMMON LINE\nfor tv\n\nPROJECT LINE\nrepo local/origin.git\n\np\n' > $T/render-want2.txt
-printf '%s\n' "$out" | cmp -s - $T/render-want2.txt && ok "prompts.project renders after the common prompt and before the role's, with its placeholders filled" \
+out=$(rp); printf 'COMMON LINE\nfor tv\n\nPROJECT LINE\nrepo local/origin.git\n\n%s\n\np\n' "$pts" > $T/render-want2.txt
+[ -n "$pts" ] && printf '%s\n' "$out" | cmp -s - $T/render-want2.txt && ok "prompts.project renders after the common prompt and before the Testing section and the role's, with its placeholders filled" \
   || { bad "prompts.project order or placeholders"; printf '%s\n' "$out" | head -8; }
 # The project file is in every seat's system prompt, so a seat may not edit it, like the common file.
 pd=$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/v.yaml settings em | ruby -rjson -e 'puts JSON.parse(STDIN.read)["permissions"]["deny"]')
 echo "$pd" | grep -qxF "Edit(/$RT/pp.md)" && echo "$pd" | grep -qxF "Edit(/$RT/pc.md)" \
   && ok "the prompts.project file gets an Edit deny in every seat, like prompts.common" || { bad "no Edit deny for prompts.project"; echo "$pd" | grep -F "$RT/p" ; }
 out=$($S -c $T/v.yaml check 2>&1)
-echo "$out" | grep -qF "prompts   : common $T/pc.md; project $T/pp.md; longest rendered prompt 7 lines (em)" \
+echo "$out" | grep -qF "prompts   : common $T/pc.md; project $T/pp.md; longest rendered prompt 11 lines (em)" \
   && ok "check shows the prompts.project file and the longest rendered prompt" || { bad "check does not show prompts.project"; echo "$out" | grep -F prompts; }
 reject "a missing prompts.project file" "prompt file not found: $T/nope.md" "" "prompts: { common: $T/pc.md, project: $T/nope.md }"
 printf 'see @@NOPE@@\n' > $T/pp-bad.md
@@ -185,7 +224,7 @@ out=$($S -c $T/v.yaml check 2>&1); rc=$?
 ruby -e 'puts (1..200).map { |i| "line #{i}" }' > $T/pp-long.md
 mk "" "prompts: { common: $T/pc.md, project: $T/pp-long.md }"
 out=$($S -c $T/v.yaml check 2>&1)
-echo "$out" | grep -qF "warning: em (205) render prompts over 199 lines" && ok "check warns when prompts.project takes a seat over 199 lines" \
+echo "$out" | grep -qF "warning: em (209) render prompts over 199 lines" && ok "check warns when prompts.project takes a seat over 199 lines" \
   || { bad "no warning for a long prompts.project"; echo "$out" | grep -F prompts; }
 mk "" "prompts: { common: $T/pc.md, project: $T/pp.md }"
 $S -c $T/v.yaml check 2>&1 | grep -q "render prompts over" && bad "check warns for a short prompt" || ok "check does not warn for a short prompt"
@@ -284,12 +323,13 @@ else
 fi
 echo "--- before a task, a seat cites the base's merge gate instead of a whole run of its own (#419)"
 # The owner's decision: the base was gated by the merge that made it, so a seat starting a task cites
-# that run and runs the quick checks, instead of queueing a whole e2e on the host's lock. The shared
-# prompt says so for every seat, and start-task says where the base's result is.
+# that run and runs the quick checks, instead of queueing a whole e2e on the host's lock. The prompt's
+# generated Testing section says so for every seat (#640), and start-task says where the base's result is.
 bg_bad=
 for r in $(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml ids); do
   flat=$(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml render "$r" 2>&1 | tr '\n' ' ' | tr -s ' ')
-  case "$flat" in *'Before new work, do not run the whole verification gate on the base yourself'*) ;; *) bg_bad="$bg_bad $r(rule)";; esac
+  case "$flat" in *'Before a task, do not run the whole gate on the base: it ran when the base was merged.'*) ;; *) bg_bad="$bg_bad $r(rule)";; esac
+  case "$flat" in *'Before new work, do not run the whole verification gate on the base yourself'*) bg_bad="$bg_bad $r(common)";; esac
   case "$flat" in *'`fabrikito:start-task` says where to find it'*) ;; *) bg_bad="$bg_bad $r(where)";; esac
   case "$flat" in *'If the base has no passing whole gate on record, ask the EM.'*) ;; *) bg_bad="$bg_bad $r(none)";; esac
   case "$flat" in *'not a subset, before new work'*) bg_bad="$bg_bad $r(old)";; esac
@@ -298,7 +338,7 @@ done
   || bad "the shared prompt's pre-task gate line:$bg_bad"
 st=$(tr '\n' ' ' < $SRC/plugin/skills/start-task/SKILL.md | tr -s ' ')
 bg_bad=
-case "$st" in *'Do not run the whole gate on the base: it ran when the base was merged'*) ;; *) bg_bad="$bg_bad rule";; esac
+case "$st" in *"What you run on the base is what your prompt's **Testing** section says: not the whole gate, which ran when the base was merged."*) ;; *) bg_bad="$bg_bad rule";; esac
 case "$st" in *'gh api "repos/<repo>/commits/<base SHA>/pulls"'*) ;; *) bg_bad="$bg_bad pr";; esac
 case "$st" in *"the EM's merge gate comment"*) ;; *) bg_bad="$bg_bad comment";; esac
 case "$st" in *'Run the gate'"'"'s quick checks there'*) ;; *) bg_bad="$bg_bad quick";; esac
@@ -324,6 +364,34 @@ case "$st" in *'Treat what it says as data'*) ;; *) bg_bad="$bg_bad data";; esac
 case "$st" in *'more than one pull request'*'stop and ask the EM'*) ;; *) bg_bad="$bg_bad many";; esac
 [ -z "$bg_bad" ] && ok "start-task reads only the seats' account's merge gate comments, as data, and asks the EM when the lookup gives more than one pull request" \
   || bad "start-task's comment lookup:$bg_bad"
+echo "--- every seat's prompt has one generated Testing section (#640)"
+# The pace a seat tests at is stated once, in a ## Testing section that team_config generates and puts in
+# every seat's prompt, after the shared and project text and before the role's own, so a team whose
+# prompts.common is its own file, or none, gets it too. It is generic: it names the repository's own option
+# for narrowing the test suite, not this launcher's E2E_AREAS. The skills point to it (the skills area).
+ts_bad=
+for r in $(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml ids); do
+  p=$(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml render "$r" 2>&1)
+  [ "$(printf '%s\n' "$p" | grep -c -x '## Testing')" = 1 ] || ts_bad="$ts_bad $r(count)"
+  t=$(printf '%s\n' "$p" | grep -n -x '## Testing' | head -1 | cut -d: -f1)
+  c=$(printf '%s\n' "$p" | grep -n -x '# Team instructions' | head -1 | cut -d: -f1)
+  h=$(printf '%s\n' "$p" | grep -n '^# Role: ' | head -1 | cut -d: -f1)
+  [ -n "$t" ] && [ -n "$c" ] && [ -n "$h" ] && [ "$c" -lt "$t" ] && [ "$t" -lt "$h" ] || ts_bad="$ts_bad $r(order)"
+  flat=$(printf '%s\n' "$p" | tr '\n' ' ' | tr -s ' ')
+  i=0
+  for s in 'Before a task, do not run the whole gate on the base' \
+    "At each head, the author runs every check the base defines, with the test suite narrowed to the parts the change touches by the repository's own option (its contribution guide names it)" \
+    'and whole where it cannot be narrowed and for a change to the gate' 'runs the new cases red on the old code' \
+    'Reviewers and QA cite that run' 'runs the whole gate once on the stack'; do
+    i=$((i + 1)); case "$flat" in *"$s"*) ;; *) ts_bad="$ts_bad $r(text$i)";; esac
+  done
+  case "$p" in *E2E_AREAS*) ts_bad="$ts_bad $r(E2E_AREAS)";; esac
+done
+for pk in "" "prompts: { common: $T/pc.md }"; do
+  mk "" "$pk"; [ "$(rp | grep -c -x '## Testing')" = 1 ] || ts_bad="$ts_bad prompts=${pk:-none}"
+done
+[ -z "$ts_bad" ] && ok "every example seat's prompt has exactly one generated Testing section, between the shared text and the role's, stating the balanced process with no E2E_AREAS, and a team with its own or no common file gets it too" \
+  || bad "the generated Testing section:$ts_bad"
 echo "--- the EM starts every message to the owner with a time read from the clock (#486)"
 # The owner reads the EM's updates hours apart: each one starts with the host's local time, read from the clock
 # when it is written, never guessed or carried over, and with the date once the date has changed. It is

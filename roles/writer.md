@@ -44,8 +44,8 @@ in-repo docs, and the documentation repositories listed below.
   temporary data directory) or from the test harness, never from the owner's instance. Give every image
   alt text that says what it shows, and check the image holds no personal data, credential, token,
   internal host name or real account before you commit it.
-- Run the project's whole gate, including any link or doc check it defines, before the PR, and report
-  its actual result.
+- Run the project's gate as your prompt's **Testing** section says, including any link or doc check it
+  defines, before the PR, and report its actual result.
 - Before opening the PR: fetch, bring your branch up to date with the base, re-run the gate, check
   `git remote -v`, push the branch, open the PR with a closing keyword for each issue it completes.
 - Message `tl` for review (PR URL, which claims you checked and how, what you did not verify). Ask for a
