@@ -15,6 +15,7 @@ Reference documentation for fabrikito. The [README](../README.md) introduces the
 | [Pinned releases](pinned-release.md) | Run a team from a checkout of its own, fixed at a release, so changes here do not reach its running seats: the one-time move of its state, a rolling upgrade, and removing an old release. |
 | [Messaging](messaging.md) | See how seats message each other: which messages Claude Code holds, what `say` checks before it types into a seat, the kickoff, and the format of the message log. |
 | [Safety](safety.md) | See what the generated permission rules cover (protected files, the base-branch push ask, the message log, other teams' state, auto memory) and what they cannot do. |
+| [A machine account for the seats](machine-account.md) | Run a team's seats under a separate GitHub machine account: GitHub's rules for one, the token it needs and where it goes, your steps, what changes for merging, and when to switch. |
 | [Updating Claude Code](updating-claude-code.md) | Update Claude Code on a running team: why seats run the team's own copy of claude, how to update, and how to remove old copies. |
 | [Project facts](facts.md) | Describe the project elsewhere (a site, a talk) without overclaiming: checked statements on what it is, what it does, what it needs, the safety model, known limits and status, each with its source. |
 | [Release notes: 0.3.0](release-0.3.0.md) | Upgrade from 0.2.0: what to do first, what is new, what changed, and the limits this release leaves. |
