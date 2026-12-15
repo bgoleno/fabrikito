@@ -191,6 +191,16 @@ owr $T/ow16 CLAUDECODE=1 TEAM_TMPDIR=$T/owseat CLAUDE_CODE_TMPDIR=$T/owusr5/new6
   && ok "from a seat in own mode, a CLAUDE_CODE_TMPDIR not made yet whose deepest existing folder is the user's reaches the new server (#676)" \
   || bad "the user's CLAUDE_CODE_TMPDIR not made yet: $(tmux -S "$OWT/ow16/tmux/server" show-environment -g CLAUDE_CODE_TMPDIR 2>&1)"
 owr $T/ow16 $S -c $T/ow16.yaml down --yes
+# A .. right after a folder that is not there, leading into the seat's (tl2 and sec on #682): the disk cannot
+# resolve it, but a program that joins the path as text (Node's path.join) lands in the seat's folder. The value
+# with ., .. and // resolved by its text is the seat's, so neither goes to the new server (#676).
+ow_yaml $T/ow17.yaml o17 o17 own
+owr $T/ow17 CLAUDECODE=1 TEAM_TMPDIR=$T/owseat CLAUDE_CODE_TMPDIR=$T/owgone/../owseat/cc7 TMPDIR=$T/owgone/../owseat/sub7 $S -c $T/ow17.yaml up --no-view
+[ $rc = 0 ] && ow_up "$OWT/ow17/tmux/server" o17-oa && ow_usr_tmp "$OWT/ow17/tmux/server" \
+  && ok "a seat's TMPDIR with a .. after a folder not made yet, leading into its folder, does not reach a new own server (#676)" || { bad "the seat's TMPDIR with a .. after a missing folder (rc=$rc): $(tmux -S "$OWT/ow17/tmux/server" show-environment -g TMPDIR 2>&1)"; ow_show; }
+ow_no_cc "$OWT/ow17/tmux/server" && ok "a seat's CLAUDE_CODE_TMPDIR with a .. after a folder not made yet, leading into its folder, does not reach a new own server (#676)" \
+  || bad "the seat's CLAUDE_CODE_TMPDIR with a .. after a missing folder reached the new server: $(tmux -S "$OWT/ow17/tmux/server" show-environment -g CLAUDE_CODE_TMPDIR 2>&1)"
+owr $T/ow17 $S -c $T/ow17.yaml down --yes
 
 # CLAUDE_CODE_TMPDIR of the user's own, not a role's pair (#630): one that is not <TMPDIR>/claude reaches the new
 # server, and so a pane of a seat whose tmpdir is inherit (ow_yaml's seats set none), as in default mode. A role's
