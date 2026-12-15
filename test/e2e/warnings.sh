@@ -37,7 +37,8 @@ held "one seat inheriting beside one with a mode" note "em"
 mkdir -p $T/wn1/state $T/wn2/state
 mo=$(TEAM_STATE_DIR=$T/wn1/state ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml warnings 2>&1)
 [ -z "$mo" ] && ok "the example team as shipped has no warnings" || { bad "example team warnings"; echo "$mo"; }
-mk "permission_mode: auto" "$(rule deny "$guard")"; w9
+# w9 holds the triage folder: with no holder, check warns about that (#616), and this case expects no warning at all.
+mk "permission_mode: auto" "$(rule deny "$guard")"; w9 "triage: true"
 TEAM_STATE_DIR=$T/wn2/state $S -c $T/v.yaml check 2>&1 | grep -qF "warning: " && bad "team-wide merge deny: unexpected warning" || ok "a team-wide deny on the merge patterns: no merge warning"
 mk "permission_mode: auto" "" ", permissions: { ask: [$guard] }"; w9
 mw=$($S -c $T/v.yaml check 2>&1)

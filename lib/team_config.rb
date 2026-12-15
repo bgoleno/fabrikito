@@ -34,8 +34,20 @@ require 'pathname'
 # from inside another chdir block, and no thread is started before this line.
 Dir.chdir(__dir__) { require './platform' }
 
+# A message can hold a value from the team file, the environment or a file fabrikito does not own (a path, a
+# key, a YAML error quoting a line), so it is shown as log_field shows a field (#561): a control, line or bidi
+# character would otherwise act on the terminal that reads it. Only the runs between backslashes go through
+# log_field, so a part a caller already escaped with it (\xHH, \\) is not escaped twice; a backslash is no
+# terminal control, and is left as it is, so the message does not read back exactly (sec on #634). Text that is not
+# valid UTF-8 is taken as bytes, and log_field escapes each byte from 0x80 up.
 def die(msg)
-  warn "team config error: #{msg}"
+  s = msg.to_s.dup.force_encoding(Encoding::UTF_8)
+  shown = if s.valid_encoding?
+            s.gsub(/[^\\]+/) { |run| log_field(run) }
+          else
+            s.b.gsub(/[^\\]+/n) { |run| log_field(run).b }
+          end
+  warn "team config error: #{shown}"
   exit 1
 end
 
@@ -66,11 +78,13 @@ end
 # escaped as the launcher's log_field escapes a field before check prints it: a backslash, a control
 # character, a line or bidirectional formatting character (U+2028-U+202E, U+2066-U+2069) and a zero-width
 # character or bidi mark (U+061C, U+200B-U+200F, U+FEFF, #613: a path holding one prints unlike the folder
-# it names) as \xHH by byte (\\, \n, \r and \t by name), and in text that is not valid UTF-8 every byte
+# it names), and the other invisible characters (#619: U+00AD, U+034F, U+115F, U+1160, U+3164, U+FFA0,
+# U+180B-U+180F, U+2060-U+2064, U+206A-U+206F, U+FFF9-U+FFFB, U+E0000-U+E007F; the launcher's comment says
+# which stay) as \xHH by byte (\\, \n, \r and \t by name), and in text that is not valid UTF-8 every byte
 # from 0x80 up, so nothing in it acts on the terminal that reads it.
 def log_field(s)
   s = s.to_s.dup.force_encoding('UTF-8')
-  re = s.valid_encoding? ? /[\\\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/ : (s = s.b; /[\\\x00-\x1f\x7f-\xff]/n)
+  re = s.valid_encoding? ? /[\\\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\u3164\ufeff\uffa0\ufff9-\ufffb\u{e0000}-\u{e007f}]/ : (s = s.b; /[\\\x00-\x1f\x7f-\xff]/n)
   esc = { '\\' => '\\\\', "\n" => '\n', "\r" => '\r', "\t" => '\t' }
   s.gsub(re) { |c| esc[c] || c.bytes.map { |b| format('\x%02X', b) }.join }
 end
@@ -788,24 +802,91 @@ class TeamConfig
     out
   end
 
-  # common, then the project's addendum (prompts.project), then the role's own prompt and skills.
-  # Without prompts.project the text is exactly what it was before the key existed (#190).
+  # common, then the project's addendum (prompts.project), then the Testing section, then the role's own
+  # prompt and skills. Without prompts.project the text is common, the Testing section and the role's (#190).
   def render(id)
     common = prompts_common
     own = role_prompt(id)
     own = "#{own.chomp}\n\n#{skills_section(id)}" unless skills(id).empty?
     project = prompts_project
     middle = project ? "#{check_project_text(project, id).chomp}\n\n" : ''
-    subst(common + "\n" + middle + own, id)
+    subst(common + "\n" + middle + testing_section + "\n" + own, id)
+  end
+
+  # The pace a seat tests at, stated once for every seat (#640, step 1 of #639): the skills that run or cite
+  # the gate point here instead of each carrying it. It is generated, not a placeholder in roles/common.md,
+  # so a team whose prompts.common is its own file, or none, gets it too; and generic, so it names the
+  # repository's own option for narrowing its test suite, not this launcher's. Two long bullets, not one per
+  # rule: every line counts toward the prompt budget (#117), and the EM's prompt is near its cap. It names no
+  # skill a seat may not use (merge-train is the EM's): the e2e reads a writer's render naming one as a writer
+  # listing it.
+  def testing_section
+    ['## Testing',
+     '- Before a task, do not run the whole gate on the base: it ran when the base was merged. Cite that run ' \
+     '(the base commit, its result line and a link to it; `fabrikito:start-task` says where to find it), and run ' \
+     "the gate's quick checks there (every check but the test suite: format, lint, types, syntax). If the base " \
+     'has no passing whole gate on record, ask the EM.',
+     '- At each head, the author runs every check the base defines, with the test suite narrowed to the parts ' \
+     "the change touches by the repository's own option (its contribution guide names it): the parts whose " \
+     'files the change edits or that read a file it edits, with the parts they need, and whole where it cannot ' \
+     'be narrowed and for a change to the gate. The author also runs the new cases red on the old code, and ' \
+     'posts each result with the parts it ran and its counts. Reviewers and QA cite that run and run the suite ' \
+     'again only when the review finds a reason. Before merging, the engineering manager stacks the cleared ' \
+     'pull requests on the base and runs the whole gate once on the stack, bisecting on a failure. Report ' \
+     'the actual result of every check you run, and say which checks run ' \
+     'only in CI and could not be run locally.'].join("\n") + "\n"
   end
 
   # The project file is the team's own text in every seat's system prompt, so, like a kickoff, it may
   # not carry a [from ...] label that could read as another sender's. Checked after substitution and
   # on a normalised copy, as the kickoff is. Returns the text unsubstituted (render substitutes all).
   def check_project_text(text, id)
-    norm = subst(text, id).unicode_normalize(:nfkc).gsub(/\p{Cf}/, '')
-    die "prompts.project must not contain a [from ...] label: it would read as another sender's" if norm =~ /\[\s*from\b/i
+    die "prompts.project must not contain a [from ...] label: it would read as another sender's" if from_label?(subst(text, id))
     text
+  end
+
+  # Characters that look like the letters of `[from` and are not them (#515): every one-character entry of
+  # Unicode 18.0.0's confusables.txt for f, r, o, F, R, O, M and [, less the ASCII ones and those NFKD already
+  # turns into the letter or into another entry; for m, the file's one-character entries for `rn`, which is how
+  # it spells m (sec2 on #661); and the square brackets of other forms, from U+3010 on, which the file does not
+  # list for [.
+  LABEL_LOOKALIKES = {
+    'm' => "\u{560}\u{11700}\u{118E3}",
+    'f' => "\u{17F}\u{192}\u{284}\u{584}\u{1E9D}\u{A799}\u{AB35}\u{1017E}",
+    'F' => "\u{3DC}\u{7D3}\u{15B4}\u{A4DD}\u{A798}\u{10287}\u{102A5}\u{10525}\u{118A2}\u{118C2}\u{1CCDB}\u{1D213}",
+    'r' => "\u{433}\u{1D26}\u{2C85}\u{AB47}\u{AB48}\u{AB81}\u{16A19}",
+    'R' => "\u{1A6}\u{24C}\u{13A1}\u{13D2}\u{1587}\u{A4E3}\u{104B4}\u{16F35}\u{1CCE7}\u{1D216}",
+    'o' => "\u{3BF}\u{3C3}\u{3ED}\u{43E}\u{585}\u{5E1}\u{647}\u{665}\u{6BE}\u{6C1}\u{6D5}\u{6F5}\u{7CB}\u{840}\u{966}" \
+           "\u{9E6}\u{A66}\u{AE6}\u{B66}\u{BE6}\u{C02}\u{C66}\u{C82}\u{D02}\u{D20}\u{D66}\u{D82}\u{E50}\u{ED0}" \
+           "\u{101D}\u{1040}\u{10FF}\u{110B}\u{11BC}\u{17E0}\u{1A45}\u{1A80}\u{1A90}\u{1BEA}\u{1C82}\u{1D0F}\u{1D11}" \
+           "\u{2C9F}\u{AB3D}\u{1042C}\u{104EA}\u{1092C}\u{10D07}\u{11124}\u{11302}\u{114D0}\u{118C8}\u{118D7}",
+    'O' => "\u{39F}\u{41E}\u{555}\u{7C0}\u{B20}\u{CE6}\u{12D0}\u{1CBF}\u{2C9E}\u{2D54}\u{3007}\u{A4F3}\u{10292}" \
+           "\u{102AB}\u{1030F}\u{10404}\u{104C2}\u{10516}\u{10C17}\u{118B5}\u{118E0}\u{11DE0}\u{16AE9}\u{1CCE4}" \
+           "\u{1CCF0}\u{1E140}\u{1E2F0}\u{1FBF0}",
+    'M' => "\u{39C}\u{3FA}\u{41C}\u{13B7}\u{15F0}\u{16D6}\u{2C98}\u{A4DF}\u{102B0}\u{10311}\u{10C21}\u{1CCE2}",
+    '[' => "\u{2045}\u{2772}\u{27E6}\u{298B}\u{298D}\u{298F}\u{2997}\u{2E55}\u{2E57}\u{3010}\u{3014}\u{3016}" \
+           "\u{3018}\u{301A}"
+  }.freeze
+  LABEL_FROM = LABEL_LOOKALIKES.values.join.freeze
+  LABEL_TO = LABEL_LOOKALIKES.map { |to, from| to * from.length }.join.freeze
+  # Characters that render blank and are no space to Unicode: the Hangul fillers, the Khitan filler, the Braille
+  # blank and the null notehead. A reader takes one between `from` and the role for a space.
+  LABEL_BLANKS = "\u{115F}\u{1160}\u{3164}\u{FFA0}\u{16FE4}\u{2800}\u{1D159}"
+
+  # Whether text written by the owner (a kickoff, prompts.project) holds a [from ...] label, also in a spelling
+  # a reader would still take for one (#515): compatibility forms (NFKD: full-width, mathematical), look-alike
+  # letters and brackets (LABEL_LOOKALIKES, before NFKD too, as NFKD makes the long s an s), the blanks
+  # (LABEL_BLANKS) as spaces, then combining marks, format characters (zero-width, bidi, soft hyphen, tags) and
+  # controls other than whitespace removed. Text in other scripts and other brackets is left as it is: only `[`
+  # followed by `from` as a word counts, with any spaces between.
+  # Unassigned characters (\p{Cn}) are removed with the marks: to system ruby 2.6 (Unicode 12.1) every mark or
+  # format character of a later Unicode is one. Two copies are matched, as a control or such a character inside
+  # `from` hides it when kept, and one in place of the space after it joins `from` to the next word when removed:
+  # removed in one copy, a space in the other (sec2 on #661).
+  def from_label?(text)
+    t = text.tr(LABEL_FROM, LABEL_TO).unicode_normalize(:nfkd).tr(LABEL_FROM, LABEL_TO)
+    t = t.tr(LABEL_BLANKS, ' ').gsub(/[\p{M}\p{Cf}]/, '')
+    [t.gsub(/\p{Cn}|(?!\s)\p{Cc}/, ''), t.gsub(/[\p{Cn}\p{Cc}]/, ' ')].any? { |c| c.match?(/\[[\s\p{Z}]*from\b/i) }
   end
 
   # Lines a seat's rendered prompt has, counted as wc -l counts the output of `render`.
@@ -892,10 +973,10 @@ class TeamConfig
     text = subst(tpl.to_s, id)
     # A label inside the text would make part of it read as another sender's (`[from owner]`). The
     # check runs on the substituted text, so a label cannot arrive through a role's title or the
-    # owner's name, and on a normalised copy, so `[ From`, full-width brackets and zero-width
-    # characters are caught too. Its one false positive, a word like `[from-scratch]`, is harmless.
-    norm = text.unicode_normalize(:nfkc).gsub(/\p{Cf}/, '')
-    die "the kickoff for #{id} must not contain a [from ...] label: #{KICKOFF_LABEL} is added in front of it" if norm =~ /\[\s*from\b/i
+    # owner's name, and on a normalised copy (from_label?), so `[ From`, full-width brackets, look-alike
+    # letters and invisible characters are caught too. Its one false positive, a word like
+    # `[from-scratch]`, is harmless.
+    die "the kickoff for #{id} must not contain a [from ...] label: #{KICKOFF_LABEL} is added in front of it" if from_label?(text)
     "#{KICKOFF_LABEL} #{text}"
   end
 
@@ -1772,6 +1853,12 @@ class TeamConfig
   # folder are denied. A seat with auto memory off still has its file tools; this keeps them out
   # of the folder the owner's own sessions load at every start. A project seat's folder outside the
   # repository has a folder of its own as well (#409, see #memory_checkouts), denied to that seat.
+  #
+  # A link further along (projects/, projects/<name> or memory itself) leads the folder elsewhere, and Claude
+  # Code before 2.1.268 compared an Edit rule with that real location only (#498). So each memory folder is
+  # denied at its real path too, resolved as protected paths are, through the deepest folder that exists. A
+  # name cut to 200 characters and a * cannot be resolved, so only projects/ is, with the glob kept after it.
+  # Without a link the real path is one of the spellings above, and uniq keeps the rules as they were.
   def memory_paths(id)
     names = memory_checkouts(id)[0].map do |p|
       n = p.gsub(/[^A-Za-z0-9]/, '-')
@@ -1780,6 +1867,10 @@ class TeamConfig
     claude_config_locations.flat_map do |home, _|
       [spelled(home), real_path(home)].uniq.flat_map do |h|
         names.map { |n| "#{glob_escape(File.join(h, 'projects'))}/#{n}/memory/**" }
+      end + names.map do |n|
+        if n.end_with?('*') then "#{glob_escape(real_path(File.join(spelled(home), 'projects')))}/#{n}/memory/**"
+        else "#{glob_escape(real_path(File.join(spelled(home), 'projects', n, 'memory')))}/**"
+        end
       end
     end.uniq
   end
@@ -2064,17 +2155,19 @@ class TeamConfig
   def permissions_report
     added_by = ->(e) { e[2] == 'fabrikito' }
     out = []
-    # Other teams' state folders (#197): what was found and listed, and the links passed over.
+    # Other teams' state folders (#197): what was found and listed, and the links passed over. Each path is
+    # shown as log_field shows a field (#561): a folder found beside this team's state folder has whatever
+    # name it was given, and the reason for a skip can name the worktree folder.
     teams = other_teams.map do |t|
       obs = t['observers'].empty? ? '' : "; observers: #{t['observers'].join(', ')}"
-      "#{t['path']} (#{t['how']}#{obs})"
+      "#{log_field(t['path'])} (#{t['how']}#{obs})"
     end
     out << "other teams: #{teams.empty? ? 'none' : teams.join(', ')}"
-    other_teams_found[1].each { |p, why| out << "skipped   : #{p} (#{why})" }
+    other_teams_found[1].each { |p, why| out << "skipped   : #{log_field(p)} (#{log_field(why)})" }
     # Who holds the triage record folder (#343); each seat's added line below says what it may do there.
     held = triage_holders
     out << if held.empty? then 'triage    : no role holds the record folder (roles.<id>.triage), so none is made'
-           else "triage    : #{File.join(state_dir, TRIAGE_DIR)}/ held by #{held.join(', ')}#{roles.key?(LOG_READER) ? "; #{LOG_READER} may read it" : ''}"
+           else "triage    : #{log_field(File.join(state_dir, TRIAGE_DIR))}/ held by #{held.join(', ')}#{roles.key?(LOG_READER) ? "; #{LOG_READER} may read it" : ''}"
            end
     out << "permissions per seat (they add to the rules in ~/.claude/settings.json and the repo's .claude/ settings, which still apply):"
     roles.each_key do |id|
@@ -2102,7 +2195,7 @@ class TeamConfig
              else ", deny on #{kills.size - sigs.size} tmux kill-server and kill-session patterns, short forms included, and #{sigs.size} pkill and killall tmux patterns"
              end
       note = merged['allow'].any? { |r| note_rules(id).include?(r) } ? ', Edit allow on its own progress note and deny on the other seats\'' : ''
-      tmp = merged['allow'].any? { |r| tmpdir_rules(id).include?(r) } ? ", Edit allow on its own temp folder (#{tmpdir(id)})" : ''
+      tmp = merged['allow'].any? { |r| tmpdir_rules(id).include?(r) } ? ", Edit allow on its own temp folder (#{log_field(tmpdir(id))})" : ''
       # A project seat's own checkout (#409) is named in the spelling found first: as configured, or as git
       # wrote it, so escaped (#434).
       own = memory_checkouts(id)[0] - [spelled(repo_path), real_path(repo_path)]
@@ -2114,19 +2207,19 @@ class TeamConfig
                elsif id == LOG_READER then ', Read allow and Edit deny on the triage record folder'
                else ', Edit and Read deny on the triage record folder'
                end
-      watched = other_teams.select { |t| t['observers'].include?(id) }.map { |t| t['path'] }
+      watched = other_teams.select { |t| t['observers'].include?(id) }.map { |t| log_field(t['path']) }
       teams = if other_teams.empty? then ''
               else
                 ", Read and Edit deny on #{other_teams.size} other teams' state folders" +
                   (watched.empty? ? '' : " (observer of #{watched.join(', ')}: may read its log and notes)")
               end
-      ownst = own_state_rules.empty? ? '' : ", Read and Edit deny on the team file's own state folder (#{own_state_folders.join(', ')}), which is not the one in use"
+      ownst = own_state_rules.empty? ? '' : ", Read and Edit deny on the team file's own state folder (#{own_state_folders.map { |p| log_field(p) }.join(', ')}), which is not the one in use"
       out << "    added: Edit deny on #{added} protected paths#{asks.positive? ? ", ask on #{asks} push-to-#{base_branch} patterns" : ''}#{kill}#{note}#{tmp}#{memo}#{log}#{triage}#{teams}#{ownst}"
       out << '    note : allow rules have no effect in bypassPermissions' if mode.start_with?('bypassPermissions') && !(merged['allow'] - added_rules).empty?
       out << '    note : ask rules are refused in dontAsk mode, not asked' if mode == 'dontAsk' && !merged['ask'].empty?
     end
     out << "note: no base-branch push rules (repo.base '#{repo['base']}' is not <remote>/<branch>)" if base_branch.nil?
-    out << "the full generated file: ruby #{File.join(INSTALL, 'lib', 'team_config.rb')} #{@path} settings <role>"
+    out << "the full generated file: ruby #{log_field(File.join(INSTALL, 'lib', 'team_config.rb'))} #{log_field(@path)} settings <role>"
     out
   end
 
@@ -2284,7 +2377,7 @@ class TeamConfig
     # The variable wins over the key: say so when the key names another folder that holds a team's state,
     # since every command run with the variable then acts on the wrong records.
     if ENV.key?('TEAM_STATE_DIR') && @c.key?('state') && (own = state_conflict)
-      out << "warning: the state folder is #{here} (from #{state_source}), but the team file's own state folder (#{own}, from #{own_state_source}) " \
+      out << "warning: the state folder is #{log_field(here)} (from #{state_source}), but the team file's own state folder (#{log_field(own)}, from #{own_state_source}) " \
              "holds a team's state and is a different folder. Settings, prompts, notes and the message log go to the first, and the seats' rules are " \
              'computed from it. If that is not meant, unset TEAM_STATE_DIR.'
     end
@@ -2293,10 +2386,10 @@ class TeamConfig
     from = state_source
     # One folder as the disk says: folded spelling would skip the warning below for another folder.
     if File.symlink?(d) && same_on_disk?(d, here)
-      out << "note: #{d} is a link to the state folder (#{here}); #{from} wins, so the link is unused and can be removed."
+      out << "note: #{log_field(d)} is a link to the state folder (#{log_field(here)}); #{from} wins, so the link is unused and can be removed."
     elsif File.symlink?(d) || (File.directory?(d) && !empty_dir?(d))
-      what = File.symlink?(d) ? "a link to #{real_path(d)}" : 'a folder with content'
-      out << "warning: the state folder is #{here} (from #{from}), but the default #{d} also exists (#{what}) and is a different folder. " \
+      what = File.symlink?(d) ? "a link to #{log_field(real_path(d))}" : 'a folder with content'
+      out << "warning: the state folder is #{log_field(here)} (from #{from}), but the default #{log_field(d)} also exists (#{what}) and is a different folder. " \
              'Seats will start with the notes, message log and triage records of this one, not that one. Move, do not copy (docs/pinned-release.md).'
     end
     out
@@ -2328,7 +2421,7 @@ class TeamConfig
     roles.keys.flat_map do |id|
       note = note_real_path(id)
       merged_permissions(id)['deny'].select { |r| edit_deny_covers?(r, note) }.map do |r|
-        "warning: #{id}: the deny #{r} covers its own progress note (#{note}), so the Edit allow on the note has no effect and #{id} cannot write it. " \
+        "warning: #{id}: the deny #{log_field(r)} covers its own progress note (#{log_field(note)}), so the Edit allow on the note has no effect and #{id} cannot write it. " \
           "Set state: in the team file to a folder that rule does not cover, or narrow the rule."
       end
     end
@@ -2519,7 +2612,7 @@ class TeamConfig
     out = []
     out << "limits    : RAM #{fmt_size(host_ram[0])} (#{host_ram[1]}), reserve #{fmt_pc(reserve_percent)} (#{fmt_size(reserve_bytes)}): " \
            "#{fmt_size(teams_free)} for the teams on this host"
-    others = other_teams.map { |t| "#{t['path']} (#{t['how']})" }
+    others = other_teams.map { |t| "#{log_field(t['path'])} (#{t['how']})" }
     out << "            teams added up: #{teams_counted}: #{['this one', *others].join(', ')}"
     tv = size_bytes(limit('team', 'memory'), 'limits.team.memory', auto: true)
     how = if tv == :auto
@@ -2553,7 +2646,7 @@ class TeamConfig
     share = auto_team_share
     sum = own + (share * other_teams.size)
     if sum > teams_free
-      parts = ["this team #{fmt_size(own)}"] + other_teams.map { |t| "#{t['path']} #{fmt_size(share)}" }
+      parts = ["this team #{fmt_size(own)}"] + other_teams.map { |t| "#{log_field(t['path'])} #{fmt_size(share)}" }
       note = other_teams.empty? ? '' : " (its auto share: check cannot read another team's file)"
       out << "warning: memory: the team limits of the #{teams_counted} team#{teams_counted == 1 ? '' : 's'} on this host add up to " \
              "#{fmt_size(sum)}, more than RAM minus the reserve (#{fmt_size(teams_free)}): #{parts.join(', ')}#{other_teams.size > 1 ? ' each' : ''}#{note}"
@@ -2636,12 +2729,12 @@ class TeamConfig
 
       if guessed
         also = holder ? " that of the folder holding the .git file (#{log_field(holder)})," : ''
-        next "warning: #{id}: the checkout of its folder's repository cannot be told (#{workdir(id)}: #{why}). " \
-             "The auto-memory deny names its own folder's memory folder, as outside a git repository,#{also} and the repository's (#{repo_path})."
+        next "warning: #{id}: the checkout of its folder's repository cannot be told (#{log_field(workdir(id))}: #{why}). " \
+             "The auto-memory deny names its own folder's memory folder, as outside a git repository,#{also} and the repository's (#{log_field(repo_path)})."
       end
 
-      "warning: #{id}: the auto-memory deny does not cover the memory folder of its folder's repository (#{workdir(id)}: #{why}). " \
-        "Only the repository's own folder (#{repo_path}) is denied."
+      "warning: #{id}: the auto-memory deny does not cover the memory folder of its folder's repository (#{log_field(workdir(id))}: #{why}). " \
+        "Only the repository's own folder (#{log_field(repo_path)}) is denied."
     end.compact
   end
 
@@ -2650,7 +2743,7 @@ class TeamConfig
   # names the key that makes it a holder (#343). The EM is never told to set it: validate refuses
   # triage: true on the log reader, so its advice is to take the skill off instead.
   def triage_warnings
-    roles.keys.reject { |id| triage_holder?(id) }.select { |id| skills(id).any? { |n, _| n == 'fabrikito:security-triage' } }.map do |id|
+    no_triage_holder_warnings + roles.keys.reject { |id| triage_holder?(id) }.select { |id| skills(id).any? { |n, _| n == 'fabrikito:security-triage' } }.map do |id|
       fix = if id == LOG_READER
               'The EM keeps read-only access to the records and may not hold the folder ' \
                 "(roles.#{id}.triage: true is refused): take the skill off #{id}, and name a security seat."
@@ -2658,8 +2751,19 @@ class TeamConfig
               "If it is a security seat, set roles.#{id}.triage: true."
             end
       "warning: #{id} lists fabrikito:security-triage, but does not hold the triage record folder " \
-        "(#{File.join(state_dir, TRIAGE_DIR)}/), so it may not write records there. #{fix}"
+        "(#{log_field(File.join(state_dir, TRIAGE_DIR))}/), so it may not write records there. #{fix}"
     end
+  end
+
+  # With no triage holder (triage: false on sec and none named, or no sec role), @@TRIAGE@@ still names sec
+  # (#triage_named), so the rules send a finding to a seat that cannot write a triage record, and merge-train,
+  # which reads the holders from rule 5, would count that seat's clearance (sec on #615, #616).
+  def no_triage_holder_warnings
+    return [] unless triage_holders.empty?
+
+    ["warning: no role holds the triage record folder, so the shared rules still name `#{TRIAGE_WRITER}` as the seat a " \
+     'possible security finding goes to and that rates it, though no seat can write a triage record. ' \
+     'Name a security seat with roles.<id>.triage: true.']
   end
 
   # Under the default inbound rule a message between the two classes is held in either direction:
@@ -2865,7 +2969,7 @@ class TeamConfig
       if w['type'] == 'project' && !File.directory?(workdir(id))
         die "roles.#{id}.workdir.path is not a directory: #{workdir(id)}" unless missing_ok
 
-        warn "warning: roles.#{id}.workdir.path is not a directory: #{workdir(id)} (a volume that is not mounted?). " \
+        warn "warning: roles.#{id}.workdir.path is not a directory: #{log_field(workdir(id))} (a volume that is not mounted?). " \
              'This command goes on; up, migrate and check refuse until it is there.'
       end
       validate_utf8_real_path("roles.#{id}.workdir.path", workdir(id)) if w['type'] == 'project'

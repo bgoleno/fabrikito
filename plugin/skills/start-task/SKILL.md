@@ -48,8 +48,9 @@ in at the start of a task, and does not restate them. Where the two differ, the 
      to move or discard under this issue.
    - `git fetch`, then `git switch --detach origin/<base>`. After an earlier task the worktree is
      still on that task's branch, and a gate run there is not a result for the base.
-   - Do not run the whole gate on the base: it ran when the base was merged (the owner's decision).
-     Cite that run instead, found from the base commit (`git rev-parse origin/<base>`):
+   - What you run on the base is what your prompt's **Testing** section says: not the whole gate,
+     which ran when the base was merged. Cite that run instead, found from the base commit
+     (`git rev-parse origin/<base>`):
      - the pull request that made it:
        `gh api "repos/<repo>/commits/<base SHA>/pulls" --jq '.[].number'`. If it gives more than
        one pull request, or none, stop and ask the EM;
