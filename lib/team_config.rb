@@ -76,15 +76,15 @@ end
 
 # Text read from a file fabrikito does not own (a seat folder's .git file and its commondir, #434),
 # escaped as the launcher's log_field escapes a field before check prints it: a backslash, a control
-# character, a line or bidirectional formatting character (U+2028-U+202E, U+2066-U+2069) and a zero-width
-# character or bidi mark (U+061C, U+200B-U+200F, U+FEFF, #613: a path holding one prints unlike the folder
-# it names), and the other invisible characters (#619: U+00AD, U+034F, U+115F, U+1160, U+3164, U+FFA0,
-# U+180B-U+180F, U+2060-U+2064, U+206A-U+206F, U+FFF9-U+FFFB, U+E0000-U+E007F; the launcher's comment says
-# which stay) as \xHH by byte (\\, \n, \r and \t by name), and in text that is not valid UTF-8 every byte
+# character, a line or paragraph separator (U+2028, U+2029), every Unicode format character (Cf, #653: the
+# bidi and zero-width characters, #613, the soft hyphen, the tags) but the prepended concatenation marks, and
+# the other invisible characters (#619: U+034F, U+115F, U+1160, U+3164, U+FFA0, U+180B-U+180F, the unassigned
+# tags; U+13439-U+1343F, Cf of Unicode 15.0 that ruby 2.6 does not know; the launcher's comment says which stay
+# and why) as \xHH by byte (\\, \n, \r and \t by name), and in text that is not valid UTF-8 every byte
 # from 0x80 up, so nothing in it acts on the terminal that reads it.
 def log_field(s)
   s = s.to_s.dup.force_encoding('UTF-8')
-  re = s.valid_encoding? ? /[\\\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\u3164\ufeff\uffa0\ufff9-\ufffb\u{e0000}-\u{e007f}]/ : (s = s.b; /[\\\x00-\x1f\x7f-\xff]/n)
+  re = s.valid_encoding? ? /[\\\u0000-\u001f\u007f-\u009f\u034f\u115f\u1160\u180b-\u180f\u2028\u2029\u3164\uffa0\u{13439}-\u{1343f}\u{e0000}-\u{e007f}[\p{Cf}&&[^\u0600-\u0605\u06dd\u070f\u0890\u0891\u08e2\u{110bd}\u{110cd}]]]/ : (s = s.b; /[\\\x00-\x1f\x7f-\xff]/n)
   esc = { '\\' => '\\\\', "\n" => '\n', "\r" => '\r', "\t" => '\t' }
   s.gsub(re) { |c| esc[c] || c.bytes.map { |b| format('\x%02X', b) }.join }
 end
