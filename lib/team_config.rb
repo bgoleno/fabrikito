@@ -766,15 +766,39 @@ class TeamConfig
     out
   end
 
-  # common, then the project's addendum (prompts.project), then the role's own prompt and skills.
-  # Without prompts.project the text is exactly what it was before the key existed (#190).
+  # common, then the project's addendum (prompts.project), then the Testing section, then the role's own
+  # prompt and skills. Without prompts.project the text is common, the Testing section and the role's (#190).
   def render(id)
     common = prompts_common
     own = role_prompt(id)
     own = "#{own.chomp}\n\n#{skills_section(id)}" unless skills(id).empty?
     project = prompts_project
     middle = project ? "#{check_project_text(project, id).chomp}\n\n" : ''
-    subst(common + "\n" + middle + own, id)
+    subst(common + "\n" + middle + testing_section + "\n" + own, id)
+  end
+
+  # The pace a seat tests at, stated once for every seat (#640, step 1 of #639): the skills that run or cite
+  # the gate point here instead of each carrying it. It is generated, not a placeholder in roles/common.md,
+  # so a team whose prompts.common is its own file, or none, gets it too; and generic, so it names the
+  # repository's own option for narrowing its test suite, not this launcher's. Two long bullets, not one per
+  # rule: every line counts toward the prompt budget (#117), and the EM's prompt is near its cap. It names no
+  # skill a seat may not use (merge-train is the EM's): the e2e reads a writer's render naming one as a writer
+  # listing it.
+  def testing_section
+    ['## Testing',
+     '- Before a task, do not run the whole gate on the base: it ran when the base was merged. Cite that run ' \
+     '(the base commit, its result line and a link to it; `fabrikito:start-task` says where to find it), and run ' \
+     "the gate's quick checks there (every check but the test suite: format, lint, types, syntax). If the base " \
+     'has no passing whole gate on record, ask the EM.',
+     '- At each head, the author runs every check the base defines, with the test suite narrowed to the parts ' \
+     "the change touches by the repository's own option (its contribution guide names it): the parts whose " \
+     'files the change edits or that read a file it edits, with the parts they need, and whole where it cannot ' \
+     'be narrowed and for a change to the gate. The author also runs the new cases red on the old code, and ' \
+     'posts each result with the parts it ran and its counts. Reviewers and QA cite that run and run the suite ' \
+     'again only when the review finds a reason. Before merging, the engineering manager stacks the cleared ' \
+     'pull requests on the base and runs the whole gate once on the stack, bisecting on a failure. Report ' \
+     'the actual result of every check you run, and say which checks run ' \
+     'only in CI and could not be run locally.'].join("\n") + "\n"
   end
 
   # The project file is the team's own text in every seat's system prompt, so, like a kickoff, it may
