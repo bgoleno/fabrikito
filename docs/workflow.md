@@ -156,9 +156,9 @@ Four rules keep a head that a reviewer has judged from changing under the review
 of the gate per head. They are prompt and skill text: nothing in the launcher enforces them.
 
 - **No push to a judged head without notice.** Once a reviewer has posted READY or PASS at a pull
-  request's head, QA or `sec` says it is checking that head, or the engineering manager says it is
-  merging it, the author does not push to that branch without first telling the manager and those
-  reviewers why. A needed fix is a new head, announced as one, and an update with a base that has
+  request's head, QA or a triage holder (`sec` by default) says it is checking that head, or the
+  engineering manager says it is merging it, the author does not push to that branch without first
+  telling the manager and those reviewers why. A needed fix is a new head, announced as one, and an update with a base that has
   moved is pushed only when the manager or the merge procedure asks for it. The rule is in the shared
   prompt (`roles/common.md`, [#235](../../../issues/235)).
 - **A follow-up comment has two forms.** `fabrikito:merge-train` stops and asks when a required reviewer

@@ -1,0 +1,155 @@
+# Release notes: 0.5.0
+
+For someone who runs a team on 0.4.0. **0.5.0 is not released yet:** there is no tag `v0.5.0`, and
+this page grows as changes merge to `main`. It says what changed after the tag `v0.4.0` that a team
+notices, what to do when you upgrade, and what the release still does not do. The latest release is
+0.4.0 ([Release notes: 0.4.0](release-0.4.0.md), [Project facts](facts.md#status)).
+
+## When you upgrade
+
+Nothing is required so far for most teams. A team file without the new key `sessions.tmux_server`
+runs on the default tmux server, as 0.4.0 does.
+
+One case needs a step: a team on the default server, run from a shell outside tmux whose `TMUX_TMPDIR`
+names a folder with a colon in its name, or a file. 0.4.0 ran such a team on the server under `/tmp`;
+0.5.0 reads `TMUX_TMPDIR` as tmux does ([#605](../../../issues/605), below), so it looks for the seats
+under the folder with the colon, or refuses to run. Stop such a team with 0.4.0 (`./fabrikito down --yes`)
+before you upgrade. A folder with a colon can then stay: `up` starts the team there. A file must
+go: point `TMUX_TMPDIR` at a folder, or unset it, then run `up`. If the step is skipped, 0.5.0 does not
+see the running seats: with a folder with a colon, `status` shows no seat and `down --yes` stops nothing
+and exits 0; with a file, every command that reaches the server refuses, `down` included, and `check`
+stops at its `tmux` line naming the file. With `TMUX_TMPDIR` unset, 0.5.0 finds the seats 0.4.0 started
+under `/tmp`. A value with a colon that names nothing still means `/tmp`, as before, and a shell inside
+tmux reads no `TMUX_TMPDIR`: neither needs the step.
+
+To move a running team to a server of its own, stop it first: run `./fabrikito down --yes`, then set
+`sessions.tmux_server: own` and run `up`. Each command looks for the seats on the server the key names,
+so with the key changed under a running team the running seats are not found. `up` then stops at their
+worktrees and starts no seat; only a seat that works in a project folder would get a second session
+beside the running one. The same holds for a move back to `default`.
+
+## New
+
+**A tmux server of the team's own** ([#320](../../../issues/320))
+
+- `sessions.tmux_server: own` in the team file runs the seats on a tmux server of the team's own, with
+  its socket at `<state>/tmux/server` in the team's state folder. Every command finds it from the team
+  file alone. A `tmux kill-server` aimed at another server, such as one with `TMUX` unset in a plain
+  terminal, ends none of the team's seats. `default`, the value when the key is absent, keeps the
+  server a plain `tmux` reaches, as before. The key is documented in
+  [`teams/example.yaml`](../teams/example.yaml).
+- `check` and `up` refuse a socket path longer than tmux allows (103 bytes on macOS, 107 on Linux), and
+  a `tmux/` folder in the state folder that is a link, is not a folder, is not yours, is open to others,
+  or holds a link named `server`. The refusal names the two ways out: a shorter state folder, or the
+  default server. `up` makes the folder with mode 700.
+- `up` starts the server with an environment of its own: it leaves out the seat's `TEAM_*` variables
+  (but `TEAM_ROLE=live-test`), `TMUX`, `TMUX_PANE` and Claude Code's process variables, so a seat on it
+  does not inherit those of the shell that ran `up`. The server ends when its last seat does, and its
+  pid is in `<state>/tmux/server.pid`.
+- `status` prints the server's line: `tmux server: <socket>, running, pid <n>`, or `not running`.
+- `attach` from a pane of another tmux server refuses, since switching that client could move someone
+  else's, and prints the command to run from a plain terminal: `tmux -S '<socket>' attach -t '=<session>'`.
+- `down` ends each seat's session by name and never stops the whole server.
+- A team file outside `teams/` with this key runs only with a state folder of its own, named by
+  `TEAM_STATE_DIR` (`test/live-env.sh run` names one). `--default-socket` lets it run anyway, on the
+  server in its state folder, which for a copy of a real team's file is the real team's server: so the
+  flag is only for a team meant to run there.
+- Session names stay machine-wide in `SendMessage`, so `sessions.prefix` must stay unique on the host
+  with either value.
+
+## Changed
+
+**The tmux lines of `check`** ([#320](../../../issues/320))
+
+- `check` prints a `tmux` line for every team: `the default server for this shell, socket <path>`, or
+  `its own server, socket <path> (<n> bytes, at most <limit>)`.
+- `check` prints `ATTENTION` when another team file in `teams/` resolves to the same state folder as
+  this one: the two would share one team's records and, with `sessions.tmux_server: own`, one tmux
+  server. It names the other file; give one of them another `team:` or `state:`.
+
+**More of the main checkout's git files are denied to `Edit`** ([#599](../../../issues/599))
+
+- Every seat's settings also deny `Edit` on each submodule's hooks and config under the main
+  checkout's `.git/modules/`, at any depth, and on each linked worktree's `commondir` and `gitdir` under
+  `.git/worktrees/`, beside 0.4.0's denies on `.git/hooks/` and `.git/config`
+  ([#590](../../../issues/590)). Like those, it guards the `Edit` tool against accidents, not git
+  ([Safety](safety.md)).
+- When the main checkout's `.git` is a file (a clone made with `--separate-git-dir`, or a checkout that
+  is itself a worktree or a submodule), `check` prints a `note:` naming the git folder it leads to: the
+  denies name `<repo>/.git/` and do not cover that folder.
+
+**Knowledge pages** ([#596](../../../issues/596))
+
+- The iTerm Automation page (`/fabrikito:knowledge`) records the owner's run of its check line: iTerm
+  3.7.9 on macOS 27.3, run once from an iTerm tab with iTerm running, printed `1`, exit 0, and showed no
+  Automation prompt. 0.4.0's page said the line had not been run.
+
+**A renamed file counts by its old path too** ([#556](../../../issues/556))
+
+- `fabrikito:merge-train` and `fabrikito:review-pr` list a PR's files with each renamed file's old
+  path as well as its new one (`gh api repos/<repo>/pulls/<n>/files`), not with
+  `gh pr diff --name-only`, which gives only the new path. A rename therefore no longer moves a file
+  out of a rule: the owner's instruction for docs-only PRs does not cover a code file renamed into
+  `docs/`, `sec` is still required for a security-sensitive file renamed away, a test file renamed
+  out of the gate counts as a change to the gate, and a knowledge page renamed away still needs its
+  reviewers.
+
+**The rules name every triage holder, not only `sec`** ([#554](../../../issues/554))
+
+- A team with a second triage holder (`triage: true` on a second security seat) has every seat's rules
+  send a possible security finding to the EM and to a holder, any of them (the rules read "`sec` or
+  `sec2`"), and wait for a holder to rate it. Each holder signs its triage lines with its own role id, and
+  `fabrikito:merge-train` counts a clearance only from a holder. A team without the key, or with no
+  holder at all, still names `sec`. See the `triage` key in
+  [The team file](team-file.md).
+
+**The message log escapes zero-width characters and bidi marks** ([#613](../../../issues/613))
+
+- The message log, for `say` and for messages sent with `SendMessage` alike, writes a zero-width
+  character or bidi mark (U+061C, U+200B to U+200F, U+FEFF) as its UTF-8 bytes in `\xHH` form, as it
+  already did for control characters and bidi overrides. The team file checks escape them the same way
+  in the paths, keys and file text their messages quote (a seat folder's `.git` file among them). A
+  path holding one now shows the hidden character instead of reading like another folder. See [The message log](messaging.md#the-message-log).
+
+**The default server is found as tmux finds it** ([#605](../../../issues/605))
+
+- On the default server, fabrikito works out the socket from `TMUX_TMPDIR` the way tmux does. A
+  value with a colon is one folder, used whole when it is there; 0.4.0 took the server under `/tmp`
+  instead. A `TMUX_TMPDIR` that is there but is no folder (a file; on macOS also a file spelt with a
+  trailing slash) makes `check`, `up` and every command that reaches the server stop with a message
+  naming it, since tmux itself fails every call then; 0.4.0 took `/tmp`. An empty value, or one that
+  names nothing, still means `/tmp`. See `sessions` in `teams/example.yaml`.
+
+**For contributors**
+
+- The end-to-end test's plugin check requires a `tools` line in each agent's frontmatter, since an agent
+  without one gets every tool, and passes only tools that read (`Read`, `Grep`, `Glob`) unless the check
+  lists more for that agent's file. It also refuses a load-time shell form in an agent file, and anything
+  in `.claude-plugin/` but `plugin.json` ([#601](../../../issues/601)).
+- The end-to-end test's check of the knowledge pages reports more hidden text
+  ([#569](../../../issues/569)): a control character other than tab, a variation selector, a line or
+  paragraph separator, a Hangul filler or the Braille blank, and a line that starts a link-reference
+  definition. It also refuses a protocol-relative link (`//host`) and `/users/` or `/volumes/` paths in
+  any case, and finds code blocks inside block quotes and list items as CommonMark does.
+- The end-to-end test gives the same result on macOS with no locale, with `LC_ALL=C` and under a UTF-8
+  locale: its own checks read files as UTF-8 whatever the locale ([#366](../../../issues/366),
+  [On Linux](testing.md#on-linux)).
+- The tmux guard makes tmux's own check of its folder `tmux-<uid>`, which `-S` skips, and refuses as tmux
+  would ([#516](../../../issues/516), [The tmux guard](testing.md#the-tmux-guard)).
+- The refusal of a hard link at the message log and at the gate hook's log and count, and of a team's
+  `claude` copy that is a hard link to the shared `claude`, is checked with GNU `stat` first on `PATH`
+  too ([#565](../../../issues/565), [#604](../../../issues/604)).
+- `test/live-env.sh down` stops a team's own server at `<dir>/state/tmux/server`, by its socket, before
+  it removes the folder ([#320](../../../issues/320), [Live tests](testing.md#live-tests)).
+
+## Known limits
+
+The standing list is [Known limits](facts.md#known-limits). These are the ones this release adds so far:
+
+- **A server of its own does not stop every way to end it.** A `tmux kill-server` run from a pane of
+  the team's own server reaches that server, since tmux sets `TMUX` in its panes, and so do
+  `pkill tmux`, `killall tmux` and a kill of the server's pid. So the seats' deny rules on
+  `tmux kill-server` and on `pkill` and `killall` of tmux stay ([#305](../../../issues/305),
+  [Safety](safety.md)).
+- **On Linux, the own server has run with a stand-in `claude` only.** It was checked live on macOS; on
+  Linux the end-to-end test runs it with a stand-in.
