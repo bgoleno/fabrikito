@@ -74,9 +74,10 @@ nothing outside its scratch clone. Use it to see what a real run would do.
    - Find the repository's whole gate (every check it defines: its contribution guide, `CLAUDE.md`
      or `AGENTS.md`). If a check needs a setting the repository names (for example a test volume)
      and it is not set, stop. Never drop a check from the gate.
-3. **Gate the PRs as one stack, then merge them in order.** One whole run per stacked batch is the
-   owner's pace ruling (recorded on the repository's issue #453, and confirmed with the bisection
-   below for issue #431): the test suite runs once, on the top of the stack, and not on each merge.
+3. **Gate the PRs as one stack, then merge them in order.** What runs at the merge gate is what your
+   prompt's **Testing** section says. One whole run per stacked batch is the owner's pace ruling
+   (recorded on the repository's issue #453, and confirmed with the bisection below for issue #431):
+   the test suite runs once, on the top of the stack, and not on each merge.
    - Run steps 4 to 6 for each PR in the order given, one PR at a time, each stacked on the ones
      before it. At the first PR that fails one of them, the stack ends at the PR before it: that PR
      and every PR after it are not reached, and if it is the first PR, the train stops. Then run the
@@ -340,8 +341,8 @@ nothing outside its scratch clone. Use it to see what a real run would do.
      `git rev-parse HEAD^{tree}`. This PR's merge must give this tree (step 9).
    - **The whole run,** once, after this step for the last PR of the stack: run the test suite on the
      stack as it then stands, the top of the stack (every PR of the stack merged onto `B0`), from
-     the top's list of checks. Start it with `env -u E2E_AREAS` (or the repository's own variable
-     that narrows its suite), so that nothing left in your shell narrows it: a result line that
+     the top's list of checks. Start it with the repository's own option that narrows its suite unset
+     (its contribution guide names it), so that nothing left in your shell narrows it: a result line that
      names the parts it ran is a failure of the train, never a whole run. Keep the command and its
      result line, and the tree it ran on (the last PR's `T`). Classify a failure as above. A lower
      merge of the stack has no whole run of its own: its tree is never run in full. Only a

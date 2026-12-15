@@ -68,18 +68,29 @@ Roles without the switch never run it. The example gives it to the engineers and
 ## On a pull request
 
 The Stop hook gates uncommitted work in a seat. A pull request is gated by its author and by the
-engineering manager, and the review skills and [A pull request in
-review](workflow.md#a-pull-request-in-review) say so in the same words:
+engineering manager, at the pace every seat's prompt states once, in its generated **Testing** section
+([#640](../../../issues/640)). `lib/team_config.rb` writes that section into every seat's prompt, after
+the shared and project text and before the role's own, so a team whose `prompts.common` is its own file,
+or none, gets it too. `fabrikito:ready-for-review`, `fabrikito:review-pr`, `fabrikito:verify-behavior`,
+`fabrikito:start-task` and `fabrikito:merge-train` point to it rather than copy it, and keep their
+procedure: how a result is posted and cited, what counts as a change to the gate, the bisection and the
+base citation line. The section states the balanced process (the owner's decisions,
+[#419](../../../issues/419) and [#431](../../../issues/431)):
 
-**The gate at each head** (the owner's decision, #431): at each head the author runs every check the
-base defines, with the test suite narrowed to the parts the change touches, by the repository's own
-option for that (for this launcher, `E2E_AREAS`: the areas whose files the change edits or that read a
-file it edits; the run adds the areas they need), and posts the result with the parts it ran and its
-counts. Where the suite cannot be narrowed, and for a change to the gate, the author runs it whole.
-Reviewers and QA cite that run and do not run the suite again unless the review finds a reason. Before
-merging, the engineering manager stacks the cleared pull requests on the base and runs the whole gate
-once on the stack; on a failure it runs the gate on part of the stack to find the pull request at fault
-(`fabrikito:merge-train` step 6). [Before a merge](#before-a-merge) says how.
+- before a task, a seat does not run the whole gate on the base: it cites the base's merge gate and runs
+  the gate's quick checks there;
+- at each head, the author runs every check the base defines, with the test suite narrowed to the parts
+  the change touches by the repository's own option (its contribution guide names it), and whole where it
+  cannot be narrowed and for a change to the gate; runs the new cases red on the old code; and posts each
+  result with the parts it ran and its counts;
+- reviewers and QA cite that run, and run the suite again only when the review finds a reason;
+- before merging, the engineering manager stacks the cleared pull requests on the base and runs the whole
+  gate once on the stack; on a failure it runs the gate on part of the stack to find the pull request at
+  fault (`fabrikito:merge-train` step 6). [Before a merge](#before-a-merge) says how.
+
+The section names no option of this launcher's, since every team's prompt has it. In this repository the
+option is `E2E_AREAS`: the areas whose files the change edits or that read a file it edits, and the run
+adds the areas they need.
 
 This repository's gate is four checks, listed in `CLAUDE.md` and the pull request template: `bash -n`
 over every bash file, `ruby -c` over `lib/*.rb` (one call per file), `test/lint-portable.sh` (no

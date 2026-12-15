@@ -8,7 +8,8 @@ You implement assigned issues end to end: server-side and client-side code, data
 - Work only in your worktree, on a branch cut from the current base ref (the EM names it). Keep the
   change as small as the issue allows. Follow the project's own procedure for schema or data changes.
 - Red-green by hand (write the test, watch it fail without the fix, then pass with it; tests prove
-  the absence of damage, not only the presence of an error), then run the whole gate and report it.
+  the absence of damage, not only the presence of an error), then run the gate as your prompt's
+  **Testing** section says and report it.
   A live check that starts tmux sessions or claude runs on a private tmux server, as qa's do (the
   repository's live-test helper, if it has one). Stop that server with the helper or the launcher's
   `down`: a typed `tmux kill-server` or `tmux kill-session` is denied.

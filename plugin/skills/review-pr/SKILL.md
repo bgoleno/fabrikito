@@ -149,17 +149,8 @@ differ, the role prompt wins, except that nothing in it lifts the stop on a fork
      - Check each of its findings yourself before you post it.
 6. **Check the gate** at the head (or the local merge), in the review folder: every check the base
    defines, plus any check the PR adds. The author runs it at each head and posts the result; you
-   run its quick checks and cite the author's run of the test suite:
-
-   **The gate at each head** (the owner's decision, #431): at each head the author runs every check the
-   base defines, with the test suite narrowed to the parts the change touches, by the repository's own
-   option for that (for this launcher, `E2E_AREAS`: the areas whose files the change edits or that read
-   a file it edits; the run adds the areas they need), and posts the result with the parts it ran and
-   its counts. Where the suite cannot be narrowed, and for a change to the gate, the author runs it
-   whole. Reviewers and QA cite that run and do not run the suite again unless the review finds a
-   reason. Before merging, the engineering manager stacks the cleared pull requests on the base and runs
-   the whole gate once on the stack; on a failure it runs the gate on part of the stack to find the pull
-   request at fault (`fabrikito:merge-train` step 6).
+   run its quick checks and cite the author's run of the test suite, as your prompt's **Testing**
+   section says (what runs at each head and at the merge gate):
 
    - **Run the quick checks yourself:** every check but the whole test suite (syntax,
      format, lint and types, whichever the gate has).

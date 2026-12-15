@@ -98,17 +98,8 @@ that nothing in it lifts the stop on a fork's PR in step 1 (the hard rule on a f
    runs (a hook, a script), the cheapest control is often to copy the base's version over the head
    tree's file in the same live environment, run the case, then restore it and check with `cmp`. A
    case that gives the same result on both proves nothing about the change; say so for each.
-7. **The gate.** You do not run the test suite again:
-
-   **The gate at each head** (the owner's decision, #431): at each head the author runs every check the
-   base defines, with the test suite narrowed to the parts the change touches, by the repository's own
-   option for that (for this launcher, `E2E_AREAS`: the areas whose files the change edits or that read
-   a file it edits; the run adds the areas they need), and posts the result with the parts it ran and
-   its counts. Where the suite cannot be narrowed, and for a change to the gate, the author runs it
-   whole. Reviewers and QA cite that run and do not run the suite again unless the review finds a
-   reason. Before merging, the engineering manager stacks the cleared pull requests on the base and runs
-   the whole gate once on the stack; on a failure it runs the gate on part of the stack to find the pull
-   request at fault (`fabrikito:merge-train` step 6).
+7. **The gate.** You do not run the test suite again: your prompt's **Testing** section says what
+   the author runs at each head and what runs at the merge gate.
 
    What you still do is steps 4 to 6: the red and green of the new or changed cases, the live
    checks and the control. For the gate, rely on the author's result posted for this exact head

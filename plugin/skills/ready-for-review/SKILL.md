@@ -59,17 +59,9 @@ them. Where the two differ, the role prompt wins.
    commits. On a conflict, keep both sides' intent; if you cannot tell what one side meant, stop
    and ask its author or the EM.
 4. **Run the gate** at that head: every check the base defines, plus any your change adds, not a
-   subset of the checks. The test suite among them is narrowed as below:
-
-   **The gate at each head** (the owner's decision, #431): at each head the author runs every check the
-   base defines, with the test suite narrowed to the parts the change touches, by the repository's own
-   option for that (for this launcher, `E2E_AREAS`: the areas whose files the change edits or that read
-   a file it edits; the run adds the areas they need), and posts the result with the parts it ran and
-   its counts. Where the suite cannot be narrowed, and for a change to the gate, the author runs it
-   whole. Reviewers and QA cite that run and do not run the suite again unless the review finds a
-   reason. Before merging, the engineering manager stacks the cleared pull requests on the base and runs
-   the whole gate once on the stack; on a failure it runs the gate on part of the stack to find the pull
-   request at fault (`fabrikito:merge-train` step 6).
+   subset of the checks. The test suite among them runs as your prompt's **Testing** section says:
+   it says when the suite is narrowed to the parts the change touches and when it runs whole, and
+   what runs before a task and at the merge gate.
 
    - Decide whether your change is a change to the gate. `fabrikito:review-pr` step 6 and
      `fabrikito:verify-behavior` step 7 use the same definition, in the same words:
