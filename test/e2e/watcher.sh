@@ -155,6 +155,10 @@ time: 2099-01-01T00:00:00Z" $S -c $T/ww.yaml down --yes
 ww_wait ww_more $wd "$n"; rec=$(ww_last $wd)
 ww_more $wd "$n" && grep -qx 'class: expected' "$rec" && grep -qF 'by: down, run by role wx\ntime: 2099-01-01T00:00:00Z at ' "$rec" && [ "$(grep -c '^time: 2099' "$rec")" -eq 0 ] \
   && ok "a TEAM_ROLE with a line break is escaped onto one line of the mark, which keeps its own time" || { bad "down's mark with a line break in TEAM_ROLE"; cat "$rec" 2>/dev/null; }
+# status shows that role as the mark holds it, escaped once: its backslash is not escaped a second time (qa on #632).
+owr $T/ww $S -c $T/ww.yaml status
+echo "$out" | grep -qF 'stopped by down at ' && echo "$out" | grep -qF 'run by role wx\ntime: 2099-01-01T00:00:00Z at ' && ! echo "$out" | grep -qF 'wx\\n' \
+  && ok "status shows a role escaped in down's mark once, not twice" || { bad "status's last stop for an escaped role"; echo "$out" | tail -2; }
 # A down that fails part way (a kill-session failing, under set -e) leaves no mark behind: a later crash is
 # unexpected. A stand-in tmux fails kill-session and passes every other call on.
 mkdir -p $T/wwfail; printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = kill-session ] && exit 1; done\nexec %s "$@"\n' "$(command -v tmux)" > $T/wwfail/tmux; chmod +x $T/wwfail/tmux
@@ -190,8 +194,9 @@ wwrc=$rc; ww_wait ww_more $wd "$n"; rec=$(ww_last $wd)
   && ok "a down that gets a hangup after its last kill keeps its mark: the stop is recorded as down's" || { bad "a down hung up after its last kill (rc=$wwrc)"; cat "$rec" 2>/dev/null; }
 # esc in lib/server_watch.rb (the notice lines, the mark's who) escapes what fabrikito's log_field does (tl and
 # sec on #632), compared on one value: a backslash, a tab, a line break, ESC, a C1 control, U+061C, U+200B, U+200E,
-# U+200F, U+FEFF, U+202E and U+2066. Both must give the same text, all of it printable ASCII.
-wwv=$(printf 'a\\b\tc\nd\x1be\xc2\x85f\xd8\x9cg\xe2\x80\x8bh\xe2\x80\x8ei\xe2\x80\x8fj\xef\xbb\xbfk\xe2\x80\xael\xe2\x81\xa6m')
+# U+200F, U+FEFF, U+202E and U+2066, and from #650's class U+00AD, U+180E, U+2060, U+3164 and the tag U+E0041.
+# Both must give the same text, all of it printable ASCII.
+wwv=$(printf 'a\\b\tc\nd\x1be\xc2\x85f\xd8\x9cg\xe2\x80\x8bh\xe2\x80\x8ei\xe2\x80\x8fj\xef\xbb\xbfk\xe2\x80\xael\xe2\x81\xa6m\xc2\xadn\xe1\xa0\x8eo\xe2\x81\xa0p\xe3\x85\xa4q\xf3\xa0\x81\x81r')
 wwe=$(ruby -e 'require ARGV.shift; print ServerWatch.esc(ARGV[0])' "$WR" "$wwv" 2>&1)
 wwl=$(eval "$(sed -n '/^log_field() {/,/^}/p' "$SRC/fabrikito")"; log_field "$wwv")
 [ -n "$wwl" ] && [ "$wwe" = "$wwl" ] && ! printf '%s' "$wwe" | LC_ALL=C grep -q '[^ -~]' \

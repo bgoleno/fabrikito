@@ -111,18 +111,27 @@ module ServerWatch
 
   # A value shown on one line, escaped as fabrikito's log_field escapes it: a backslash, a control character
   # and the characters that reorder text or hide (the zero-width ones and the bidi marks, #613) are written as
-  # escapes (#561, #634). The class is log_field's, character for character; a case in test/e2e/watcher.sh
-  # compares the two on one value, so they cannot drift apart (tl and sec on #632).
+  # escapes (#561, #634). The class is log_field's, character for character (with #650's additions: the soft
+  # hyphen, fillers, invisible operators, variation selectors, tags); a case in test/e2e/watcher.sh compares the
+  # two on one value, so they cannot drift apart (tl and sec on #632).
   def esc(v)
     s = v.to_s.dup.force_encoding('UTF-8')
     re = if s.valid_encoding?
-           /[\\\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/
+           /[\\\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\u3164\ufeff\uffa0\ufff9-\ufffb\u{e0000}-\u{e007f}]/
          else
            s = s.b
            /[\\\x00-\x1f\x7f-\xff]/n
          end
     m = { '\\' => '\\\\', "\n" => '\\n', "\r" => '\\r', "\t" => '\\t' }
     s.gsub(re) { |c| m[c] || c.bytes.map { |b| format('\\x%02X', b) }.join }
+  end
+
+  # A value that was escaped (esc) when it was written, such as the who of down's mark: shown with its
+  # backslashes as they are, so `role a\nb` does not read `role a\\nb` (qa on #632), and only the runs between
+  # them escaped, as fabrikito's die shows a message (#634). An edited file still shows no control, as every
+  # character but the backslash goes through esc; a backslash is no terminal control.
+  def esc_once(v)
+    v.to_s.b.split('\\'.b, -1).map { |p| esc(p) }.join('\\')
   end
 
   # Written through a new file and a rename, owner-only, so a reader never sees half of it and a file
@@ -330,7 +339,7 @@ module ServerWatch
       m = mark(dir, since(srv))
       return [] unless m && m['state'] == 'down'
 
-      return ["last stop: the team's seats were stopped by down at #{esc(m['time'])} (run by #{esc(m['who'])}); its tmux server runs on"]
+      return ["last stop: the team's seats were stopped by down at #{esc(m['time'])} (run by #{esc_once(m['who'])}); its tmux server runs on"]
     end
     started = epoch_of(srv['start'])
     recs = Dir.glob(File.join(dir, 'stops', '*.txt')).sort.reverse
@@ -341,7 +350,7 @@ module ServerWatch
     if rec
       f = read_fields(rec)
       if f['class'] == 'expected'
-        ["last stop: the team's tmux server was stopped by down at #{esc(f['stopped'])} (#{esc(f['by'].to_s.sub(/\Adown, /, ''))}; record: #{esc(rec)})"]
+        ["last stop: the team's tmux server was stopped by down at #{esc(f['stopped'])} (#{esc_once(f['by'].to_s.sub(/\Adown, /, ''))}; record: #{esc(rec)})"]
       else
         ["NOTICE the team's tmux server stopped unexpectedly at #{esc(f['stopped'])}, without down (record: #{esc(rec)})"]
       end
