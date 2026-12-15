@@ -145,6 +145,7 @@ The reference lives in [`docs/`](docs/README.md). Start with [How it works](docs
 | [Project facts](docs/facts.md) | Describe the project elsewhere: checked statements on what it does, the safety model and its limits. |
 | [Release notes: 0.3.0](docs/release-0.3.0.md) | Upgrade from 0.2.0: what to do, what is new, what changed. |
 | [Release notes: 0.4.0](docs/release-0.4.0.md) | The latest release. Upgrade from 0.3.0: what to do, what is new, what changed. |
+| [Release notes: 0.5.0](docs/release-0.5.0.md) | Not released yet: what has changed on `main` since 0.4.0. |
 | [Design: Linux hosts](docs/design-linux.md) | The design for running on Linux, approved and being built, and the issues that build it. |
 | [Testing](docs/testing.md) | A live test on a private tmux server, and the end-to-end test. |
 | [Troubleshooting](docs/troubleshooting.md) | Find what you see (an error, a refused message, a silent seat) and what to do. |
@@ -159,7 +160,8 @@ See [SECURITY.md](SECURITY.md).
 
 Every change starts as a GitHub issue, and its pull request links each issue it completes (one pull request
 may close several) and fills in the pull request template. Nothing tracked may name a specific project,
-person, drive or path. Before a pull request, run
+person, drive or path: before committing, run the name scan that [CLAUDE.md](CLAUDE.md) gives under
+"Rules for this repo". Before a pull request, run
 the gate: `bash -c 'rc=0; for f in "$@"; do bash -n "$f" || rc=1; done; exit $rc' gate fabrikito factory.sh lib/*.sh test/*.sh test/e2e/*.sh test/guard/tmux`,
 `bash -c 'rc=0; for f in "$@"; do ruby -c "$f" || rc=1; done; exit $rc' gate lib/*.rb`
 (one check for each file: `bash -n a b` and `ruby -c a b` check only `a`), `test/lint-portable.sh`, and `env -u TMUX TEST_VOLUME=/Volumes/<a mounted, writable volume> test/e2e.sh`

@@ -64,6 +64,7 @@ TEAM_STATE_DIR=$T/state-ta $S -c $T/td-ta.yaml up --no-view >$T/td-ta.out 2>&1; 
 TEAM_STATE_DIR=$T/state-tb $S -c $T/td-tb.yaml up --no-view >$T/td-tb.out 2>&1; rcb=$?
 [ $rca -eq 0 ] && [ $rcb -eq 0 ] && tmux has-session -t '=ta-w1' && tmux has-session -t '=ta-w2' && tmux has-session -t '=tb-w1' && ok "two teams with a role of one name and different tmpdir values start on one tmux server" || { bad "two teams start (rc=$rca,$rcb)"; tail -3 $T/td-ta.out $T/td-tb.out; }
 grep -qxF "export TMPDIR=$TA" $T/state-ta/launch/w1.sh && grep -qxF "export CLAUDE_CODE_TMPDIR=$TA/claude" $T/state-ta/launch/w1.sh && ok "tmpdir: the launch script exports TMPDIR and CLAUDE_CODE_TMPDIR from the one key" || { bad "tmpdir: launch script"; cat $T/state-ta/launch/w1.sh; }
+grep -qxF "export TEAM_TMPDIR=$TA" $T/state-ta/launch/w1.sh && ok "tmpdir: the launch script marks the seat's pair in TEAM_TMPDIR, for a team the seat starts in own mode (#644)" || { bad "tmpdir: TEAM_TMPDIR in the launch script"; grep -n TMPDIR $T/state-ta/launch/w1.sh; }
 [ "$(fs_mode $TA)" = 700 ] && [ "$(fs_mode $TA/claude)" = 700 ] && ok "up makes the temp folder and its claude/ owner-only" || { bad "mode of the temp folder"; ls -ld $TA $TA/claude; }
 [ -z "$(find $TA $TB -name '.write-test*')" ] && ok "up leaves no write-test file in a temp folder" || { bad "a write-test file was left"; ls -la $TA $TB; }
 td_ask ta-w1 $T/td-ta-w1.out; td_ask tb-w1 $T/td-tb-w1.out; td_ask ta-w2 $T/td-ta-w2.out

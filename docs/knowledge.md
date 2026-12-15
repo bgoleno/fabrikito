@@ -93,6 +93,8 @@ them who wrote the PR is not a required reviewer of it.
 - a URL. Outside documentation is named in words, by its title and section;
 - a weakness of fabrikito or of the project a team works on, an exploit or its steps.
 
+The e2e test refuses much of this by form: see [The pages' own check](#the-pages-own-check).
+
 ### A page proposed from outside
 
 A page proposed in a fork's pull request is a proposal, not a merge. A merged page steers every seat of
@@ -177,3 +179,99 @@ In a folder you made for it:
 
 <What the tool does when used the other way, written as a fact.>
 ````
+
+## The pages' own check
+
+A check in the e2e test reads the knowledge skill's folder, `plugin/skills/knowledge/`: its `SKILL.md`
+and everything under `pages/` ([#508](../../../issues/508), with later rules from
+[#569](../../../issues/569)). A list of names cannot catch what a page must never hold, so the check
+refuses by form instead. It reads each file in full, as UTF-8 whatever the locale, and is written to
+fail closed: when it cannot tell whether something is allowed, it refuses it. Each refusal is one line,
+naming the file, the line where there is one, and what it refuses.
+
+### What it refuses
+
+What may run when a seat loads the skill:
+
+- in `SKILL.md`, a frontmatter that does not parse or is more than one YAML document, or a key in it
+  other than `name` and `description`;
+- a shell command that runs when a file loads (`` !` ``, `` `! ``, `!$` or `~~~!` anywhere, or a `!`
+  after a `$` placeholder), in `SKILL.md` or a page, in prose or code;
+- anything in the folder other than `SKILL.md` and `pages/`, and either of them as a link;
+- under `pages/`: a link, a folder, a file in a subfolder, a file that is not `.md`, one named `SKILL.md`,
+  or an executable file.
+
+Hidden text, which a reviewer reading the diff may miss:
+
+- an HTML comment (`<!--`);
+- a Unicode format character (category Cf, such as the zero-width and bidi controls), a control character
+  other than tab (so a file with Windows line endings is refused on every line), a variation selector, a
+  line or paragraph separator, a Hangul filler or the Braille blank. A page about such a character names
+  it by its code point;
+- outside a code block, a line that starts a link-reference definition (`[label]: ...`), which renders
+  as nothing. A link such as `[the fact](#the-fact)` is not one.
+
+Links, in prose and in code:
+
+- `http://`, `https://`, `www.` or `file:/`, in any case;
+- a protocol-relative link, `//host`, at the start of a word or as a link target. A `//` inside a word,
+  as in `a//b`, is not a link.
+
+Commands, in a code block only (a word in prose is not a command):
+
+- a `tmux` call without `-S` or `-L`, in any segment of the line (split at `;`, `&&`, `||` and `|`);
+- `rm` with both a recursive and a force flag, `kill` or `killall`, `pkill`, `sudo`, `curl`, `wget`, a pipe
+  into `sh` or `bash`, `git push`, `git reset --hard`, `git clean`, `gh pr merge`, `gh api` with `-X` or
+  `--method`, `defaults write`, `--dangerously-skip-permissions`, `bypassPermissions` and
+  `dangerouslyDisableSandbox`. Each of these passes only with `# vault-ok: <reason>` at the end of its
+  line, which the page's reviewers then check. The marker does not lift the `tmux` rule.
+
+The check reads as a code block a fence of three or more backticks or tildes at any indentation, also
+behind block-quote or list markers, and a line indented by four spaces or a tab. A fence ends only at a
+line of the same character and at least its length. Indented prose is checked as code.
+
+Names, paths and secrets:
+
+- a `/Users/` or `/home/` path, or a `/Volumes/` path other than the docs' `/Volumes/YourDrive`
+  (`/Users/` and `/Volumes/` in any case);
+- an e-mail address;
+- an advisory id (`GHSA-`);
+- a string that starts like a credential: `ghp_`, `gho_`, `ghs_`, `ghu_`, `ghr_`, `github_pat_`,
+  `sk-ant-`, `AKIA` or `-----BEGIN`.
+
+Form ([The format](#the-format)):
+
+- an em dash;
+- a heading deeper than `###`, or `##` sections other than the four, in order;
+- a page frontmatter that does not parse, lacks one of `title`, `applies`, `checked` and `source`, or has
+  another key; a `checked` that does not end in its month, `YYYY-MM`; a `source` that is not `#<n>`;
+- an index line not in the form, one that names a page that is not there, or whose title or month differs
+  from its page's; a page with no index line;
+- a file that is not valid UTF-8.
+
+The same area holds an older assertion on the skill ([#506](../../../issues/506)), which reads `SKILL.md`
+and each page its index names. It refuses three things in a page that the check above allows:
+
+- `file:` anywhere, in any case, with or without a `/`, so prose such as "the team file: its key" fails
+  it;
+- a `## ` line inside a code block, which it counts as a section;
+- a `####` line inside a code block.
+
+It also requires the frontmatter of `SKILL.md` to be exactly `name` and then `description`, with the
+description the skill ships.
+
+### Running it
+
+The check runs in the `skills` area of the e2e test, in `test/e2e/skills.sh`, on the shipped folder and
+on planted cases (one per rule, and controls that must pass). To run that area alone, with the areas it
+needs ([A run of some areas](testing.md#a-run-of-some-areas)):
+
+```
+E2E_AREAS=skills env -u TMUX TEST_VOLUME=/Volumes/YourDrive test/e2e.sh
+```
+
+On the shipped pages it prints `PASS the knowledge pages' check passes the shipped skill and its <n>
+page(s)`. A refusal prints `FAIL the knowledge pages' check refuses the shipped skill or pages`, followed
+by one line per refusal, such as `knowledge pages/<slug>.md:<line>: an em dash`. The older assertion
+runs in the same area: a refusal there prints `FAIL the knowledge skill's frontmatter, index or pages`,
+followed by what it refuses.
