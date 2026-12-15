@@ -184,17 +184,46 @@ one. Put it in a temporary folder and run it on a private server.
 With `sessions.tmux_server: own`, the real team with a file runs on the server in its state folder, and
 a copy of the file resolves to the same folder, so to the same server ([#320](../../../issues/320)).
 There a throwaway run needs a state folder of its own: `TEAM_STATE_DIR` naming a folder other than the
-one the team file names itself, compared by real path (`test/live-env.sh run` sets one), and other
-than the one any team file in this checkout's `teams/` names, a real team's
-([#633](../../../issues/633)). A real team the launcher cannot see that way (its file is in another
-checkout's `teams/`, or elsewhere) is still kept apart: in such a run a session counts as the
-throwaway team's only when it was started with this same team file (its `TEAM_CONFIG`, by real path),
-so the commands refuse a real team's seats on that server whatever shell or checkout runs them. In a
-seat's shell it does not count for any file other than that seat's own team file when `TEAM_STATE_DIR` names
-that seat's team folder, or when the seat does not say which folder is its team's, because a real
-team's seats carry the variable too. Otherwise the commands above refuse the same way, before any tmux
-call. `--default-socket` is still the override, and here it runs the file on the server in its state
-folder, where the real team with that file runs, so it is only for a team meant to run there.
+one the team file names itself (`test/live-env.sh run` sets one), and other than the one any team file
+under this checkout's `teams/` names, a real team's ([#633](../../../issues/633)). The folders are
+compared as the disk compares them, so another letter case names the same folder on a disk that folds
+case, and the team files are every `.yaml` or `.yml` file under `teams/`, its subfolders included
+([#646](../../../issues/646)).
+
+A real team the launcher cannot see that way (its file is in another checkout's `teams/`, or
+elsewhere) is kept apart by a record. Every `up` writes the path of its team file to `team-file` in
+the state folder, and a throwaway run takes the folder `TEAM_STATE_DIR` names for its own only when:
+
+- that record names its own team file (the same file on the disk, whatever the text of the path, so a
+  link to the file or another spelling of its path is the same file), or
+- the folder is not there yet, or is empty. A throwaway `up`, `say` or `flush` then writes the record
+  before anything else.
+
+A record that names another team file, a folder that holds anything and has no record, and a record
+that is not one `up` wrote (a link, a FIFO, a folder, a file with a second name, or other text) all
+refuse the run, from any checkout, before it writes anything into the folder or starts or reaches a
+session. A real team's `up` replaces whatever is at `team-file` with its own record, except a folder,
+which stops it.
+
+Past that, in such a run a session counts as the throwaway team's only when it was started with this
+same team file (its `TEAM_CONFIG`, by real path), so the commands refuse another team's seats on that
+server whatever shell or checkout runs them. `say` and `flush` make that check before they write
+anything, so a refused one leaves nothing in the other team's state folder or message log
+([The message log](messaging.md#the-message-log)). In a seat's shell the folder does not count for any
+file other than that seat's own team file when `TEAM_STATE_DIR` names that seat's team folder, or when
+the seat does not say which folder is its team's, because a real team's seats carry the variable too.
+Otherwise the commands above refuse the same way, before any tmux call.
+
+`--default-socket` is still the override, and here it runs the file on the server in its state
+folder, where the real team with that file runs, so it is only for a team meant to run there: with it,
+`up` writes its own record over the one that is there. A `say` or `flush` as a live test
+(`TEAM_ROLE=live-test`) is checked as a throwaway run with or without it
+([`say`](messaging.md#say)).
+
+Not covered: `status` and `migrate` do not apply the throwaway rule (above), and a team file under
+`teams/` whose name does not end in `.yaml` or `.yml` is not found by the lookup. Without
+`sessions.tmux_server: own` the record is written and not read: a throwaway run is kept apart there by
+its tmux server (above), not by its state folder.
 
 ### The state folder from the environment
 

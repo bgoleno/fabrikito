@@ -126,6 +126,25 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   writes another way is not stopped. They also share the shared `claude` executable the copies come
   from, and the default tmux server unless a team has one of its own (`sessions.tmux_server: own`).
 
+  The launcher itself keeps a test run out of another team's state folder
+  ([Throwaway teams](commands.md#throwaway-teams)). A team file outside `teams/` is a throwaway one, and
+  with `sessions.tmux_server: own` it runs only in a state folder of its own: `TEAM_STATE_DIR` naming a
+  folder that is not the one the team file names itself, not the one any team file under `teams/` names
+  (subfolders included, folders compared as the disk compares them), and whose record says it is this
+  team file's. The record is `team-file` in the state folder: every `up` writes the path of its team
+  file there, as a new file renamed into place, and a seat is denied writes to it, as to the message
+  log. A throwaway run reads it only as a regular file with one name, and compares the file it names
+  with its own team file as files, not as text. A record that names another file, no record in a folder
+  that holds anything, and a link, a FIFO, a folder or other text there all refuse the run before it
+  writes anything into the folder or starts or reaches a session; only a folder that is missing or
+  empty is free to take. A `say` or `flush` as a live test is held to the same rule with or without
+  `--default-socket`, and a refused throwaway `say` or `flush` writes nothing into the other team's
+  state folder or message log ([#646](../../../issues/646)). This too guards against a mistake, not an
+  attack: the record is a file the machine user can write, `--default-socket` from your own shell
+  overrides the rule, `status` and `migrate` do not apply it, and without
+  `sessions.tmux_server: own` the record is written and not read: a throwaway run is kept apart there
+  by its tmux server, not by its state folder.
+
   An observer may read the observed team's message log, which records that team's messages in full
   except those to or from `sec` (their body is not logged, [#227](../../../issues/227)), so it can still
   carry the private reports its seats send to the EM: an unfixed security point among them, before it is
