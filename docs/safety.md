@@ -92,7 +92,8 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   existing folder too) when some role holds it; nothing deletes a record. A team where no role holds
   it gets no record folder, and every seat but `em` is denied it. `check` prints who holds the folder
   on its `triage` line and each seat's access on its `added` line, and warns about a role that lists
-  the skill but does not hold the folder. Like the log's, these denies are an accident guard, not a
+  the skill but does not hold the folder, and about a team where no role holds it (the rules then
+  still send a finding to `sec`, #616). Like the log's, these denies are an accident guard, not a
   boundary. As with any settings change, a seat that is already running when `up` writes these rules
   keeps its old settings until it restarts;
 - denies on **other teams' state folders** (#197), when more than one team runs on the machine. For each
@@ -242,10 +243,14 @@ What the rules cannot do:
     started from inside a seat does not hand that seat's identity to its own seats. Left out: the
     seat's `TEAM_*` (but `TEAM_ROLE=live-test`), `TMUX`, `TMUX_PANE`, the variables Claude Code sets in
     its own process (its session id, messaging socket and token among them), `CLAUDE_EFFORT`,
-    `DISABLE_AUTOUPDATER`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY`, `CLAUDE_CODE_TMPDIR` (always) and a
-    `run-exclusive` holder's marker, which would let every seat skip the host lock. `TMPDIR` goes only
-    while it is a role's temp folder (`CLAUDE_CODE_TMPDIR` is that folder's `claude/`), so a `TMPDIR` of
-    the user's own stays; on macOS the seat's gives way to the per-user one a terminal gets, and on
+    `DISABLE_AUTOUPDATER`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY` and a `run-exclusive` holder's marker,
+    which would let every seat skip the host lock. `TMPDIR` and `CLAUDE_CODE_TMPDIR` each go only while
+    they are a role's temp folder: the seat's launcher marks its folder in `TEAM_TMPDIR`, so the seat's
+    `CLAUDE_CODE_TMPDIR` goes even after its `TMPDIR` was changed or unset; without the mark, while
+    `CLAUDE_CODE_TMPDIR` is `TMPDIR`'s `claude/`. So a `TMPDIR` or a `CLAUDE_CODE_TMPDIR` of the user's
+    own stays and reaches a seat with no `tmpdir`, as on the default server. A user who set such a pair
+    themselves loses it too, as it cannot be told from a seat's. On macOS the seat's `TMPDIR` gives way to
+    the per-user one a terminal gets, and on
     Linux the server then has no `TMPDIR`. Under Claude Code, names of the shape of its process
     variables (`CLAUDE_CODE_SESSION*` and `CLAUDE_CODE_` names ending in `_TOKEN`, `_SOCKET`, `_PORT` or
     `_ID`) go too, as do the variables its Bash tool sets (`GIT_EDITOR` only when it is `true`). The
@@ -293,7 +298,9 @@ What the rules cannot do:
   accidents. It is not a gate that only the owner can pass.
 - Seats act with the owner's GitHub rights, so they can change a ruleset or branch protection through
   the API. No rule here stops that (an ask that matched it would also stall seats reading the
-  settings); [#29](../../../issues/29) tracks the fix.
+  settings); [#29](../../../issues/29) tracks the fix. Running the seats under a separate GitHub
+  account gives them a collaborator's rights instead, as long as your own GitHub credentials are out of
+  their reach ([A machine account for the seats](machine-account.md#keep-your-credentials-out-of-the-seats-reach)).
 - Settings above these files apply as well: managed settings, and, depending on the account, installed
   mods, which can approve calls these rules would stop.
 - Paths in Read and Edit rules: `//path` is absolute, `~/path` is under the home folder, `./path` or a
