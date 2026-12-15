@@ -89,6 +89,17 @@ for qc in 200B:E2808B 200C:E2808C 200D:E2808D 200E:E2808E 200F:E2808F 061C:D89C 
   qe=$(printf '%s' "${qc#*:}" | sed 's/../\\x&/g')
   hlogged tt-w2 "see /d$(printf "$qe")e/f" w2 sent "see /d${qe}e/f" "a path holding U+${qc%%:*} is escaped as say escapes it (#613)"
 done
+# And the other invisible characters (#619): U+00AD, U+034F, the Hangul fillers, and the ranges U+180B-U+180F,
+# U+2060-U+2064, U+206A-U+206F, U+FFF9-U+FFFB and U+E0000-U+E007F by their ends. A variation selector (U+FE0F)
+# and an Arabic prepended mark (U+0600) stay as they are.
+for qc in 00AD:C2AD 034F:CD8F 115F:E1859F 1160:E185A0 3164:E385A4 FFA0:EFBEA0 180B:E1A08B 180F:E1A08F 2060:E281A0 2064:E281A4 206A:E281AA 206F:E281AF FFF9:EFBFB9 FFFB:EFBFBB E0000:F3A08080 E007F:F3A081BF; do
+  qe=$(printf '%s' "${qc#*:}" | sed 's/../\\x&/g')
+  hlogged tt-w2 "see /d$(printf "$qe")e/f" w2 sent "see /d${qe}e/f" "a path holding U+${qc%%:*} is escaped as say escapes it (#619)"
+done
+for qc in FE0F:EFB88F 0600:D880; do
+  qr=$(printf "$(printf '%s' "${qc#*:}" | sed 's/../\\x&/g')")
+  hlogged tt-w2 "see /d${qr}e/f" w2 sent "see /d${qr}e/f" "a path holding U+${qc%%:*} is kept as it is (#619)"
+done
 hlogged $'tt-w2\tx' 'odd to' 'tt-w2\tx' sent 'odd to' "a recipient with a tab is escaped"
 LC_ALL=C hlogged tt-w2 $'caf\xc3\xa9 under C \xe2\x9c\x93' w2 sent $'caf\xc3\xa9 under C \xe2\x9c\x93' "UTF-8 under LC_ALL=C is kept as it is"
 # A uds: address held by a process in a roster seat's pane (em's) is logged as that seat's role.

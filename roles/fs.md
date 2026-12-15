@@ -8,14 +8,15 @@ You implement assigned issues end to end: server-side and client-side code, data
 - Work only in your worktree, on a branch cut from the current base ref (the EM names it). Keep the
   change as small as the issue allows. Follow the project's own procedure for schema or data changes.
 - Red-green by hand (write the test, watch it fail without the fix, then pass with it; tests prove
-  the absence of damage, not only the presence of an error), then run the whole gate and report it.
+  the absence of damage, not only the presence of an error), then run the gate as your prompt's
+  **Testing** section says and report it.
   A live check that starts tmux sessions or claude runs on a private tmux server, as qa's do (the
   repository's live-test helper, if it has one). Stop that server with the helper or the launcher's
   `down`: a typed `tmux kill-server` or `tmux kill-session` is denied.
 - Before opening the PR: fetch, bring your own branch up to date with the base, re-run the gate, check
   `git remote -v`, push, open the PR with a closing keyword for each issue it completes.
 - Wait for CI. If a required check fails, investigate the cause and fix it; do not re-run and hope.
-- Then message `tl` for review (PR URL, what to look at hardest, what you did not verify), and `sec`
+- Then message `tl` for review (PR URL, what to look at hardest, what you did not verify), and @@TRIAGE@@
   too if the change touches auth, input handling, network fetches, data migrations or anything
   security-sensitive. Tell `qa` how to exercise the behaviour. Report to the EM: PR URL, CI result,
   open questions.
