@@ -118,7 +118,35 @@ ow_yaml $T/ow9.yaml o9 o9 own; mkdir -p $T/owseat/sub
 owr $T/ow9 CLAUDECODE=1 TEAM_TMPDIR=$T/owseat CLAUDE_CODE_TMPDIR=$T/owseat/claude TMPDIR=$T/owseat/sub $S -c $T/ow9.yaml up --no-view
 [ $rc = 0 ] && ow_up "$OWT/ow9/tmux/server" o9-oa && ow_no_cc "$OWT/ow9/tmux/server" \
   && ok "a seat's CLAUDE_CODE_TMPDIR does not reach a new own server when the seat's TMPDIR was changed" || { bad "the seat's pair with TMPDIR changed (rc=$rc): $(tmux -S "$OWT/ow9/tmux/server" show-environment -g CLAUDE_CODE_TMPDIR 2>&1)"; ow_show; }
+# ow_usr_tmp <socket>: true when the server's TMPDIR is the per-user one the system gives a login (macOS), or it
+# has none where there is no such folder (Linux).
+ow_usr_tmp() { [ "$(tmux -S "$1" show-environment -g TMPDIR 2>/dev/null)" = "$(ow_tmp=$(user_temp_dir) && echo "TMPDIR=$ow_tmp")" ]; }
+# Nor does that TMPDIR itself, a folder under the seat's (#645): the server gets the per-user one.
+ow_usr_tmp "$OWT/ow9/tmux/server" && ok "a seat's TMPDIR changed to a folder under its own does not reach a new own server, which gets the per-user one (#645)" \
+  || bad "the seat's TMPDIR under its folder reached the new server: $(tmux -S "$OWT/ow9/tmux/server" show-environment -g TMPDIR 2>&1)"
 owr $T/ow9 $S -c $T/ow9.yaml down --yes
+# The mark and the folders with a trailing slash (#645): "at or under" goes by whole path segments, so the slash
+# changes nothing. A CLAUDE_CODE_TMPDIR under the seat's folder, other than its claude/, stays out too.
+ow_yaml $T/ow10.yaml o10 o10 own; mkdir -p $T/owseat/sub2 $T/owseat/cc2
+owr $T/ow10 CLAUDECODE=1 TEAM_TMPDIR=$T/owseat/ CLAUDE_CODE_TMPDIR=$T/owseat/cc2/ TMPDIR=$T/owseat/sub2/ $S -c $T/ow10.yaml up --no-view
+[ $rc = 0 ] && ow_up "$OWT/ow10/tmux/server" o10-oa && ow_usr_tmp "$OWT/ow10/tmux/server" \
+  && ok "with trailing slashes on the mark and on TMPDIR, a seat's TMPDIR under its folder does not reach a new own server (#645)" || { bad "the seat's TMPDIR with trailing slashes (rc=$rc): $(tmux -S "$OWT/ow10/tmux/server" show-environment -g TMPDIR 2>&1)"; ow_show; }
+ow_no_cc "$OWT/ow10/tmux/server" && ok "a seat's CLAUDE_CODE_TMPDIR under its folder, not its claude/, does not reach a new own server (#645)" \
+  || bad "the seat's CLAUDE_CODE_TMPDIR under its folder reached the new server: $(tmux -S "$OWT/ow10/tmux/server" show-environment -g CLAUDE_CODE_TMPDIR 2>&1)"
+owr $T/ow10 $S -c $T/ow10.yaml down --yes
+# Controls, from the same seat (#645). A sibling whose name starts with the seat folder's name is not under it: it
+# is the user's own and reaches the server, a trailing slash on the mark or on it changing nothing. So does a
+# TMPDIR elsewhere.
+ow_yaml $T/ow11.yaml o11 o11 own; mkdir -p $T/owseat-other
+owr $T/ow11 CLAUDECODE=1 TEAM_TMPDIR=$T/owseat/ TMPDIR=$T/owseat-other/ $S -c $T/ow11.yaml up --no-view
+[ $rc = 0 ] && ow_up "$OWT/ow11/tmux/server" o11-oa && [ "$(tmux -S "$OWT/ow11/tmux/server" show-environment -g TMPDIR 2>/dev/null)" = "TMPDIR=$T/owseat-other/" ] \
+  && ok "from a seat in own mode, a TMPDIR in a sibling folder named like the seat's (<seat>-other) reaches the new server as the user's own (#645)" || { bad "the sibling TMPDIR (rc=$rc): $(tmux -S "$OWT/ow11/tmux/server" show-environment -g TMPDIR 2>&1)"; ow_show; }
+owr $T/ow11 $S -c $T/ow11.yaml down --yes
+ow_yaml $T/ow12.yaml o12 o12 own; mkdir -p $T/owusr2
+owr $T/ow12 CLAUDECODE=1 TEAM_TMPDIR=$T/owseat TMPDIR=$T/owusr2 $S -c $T/ow12.yaml up --no-view
+[ $rc = 0 ] && ow_up "$OWT/ow12/tmux/server" o12-oa && [ "$(tmux -S "$OWT/ow12/tmux/server" show-environment -g TMPDIR 2>/dev/null)" = "TMPDIR=$T/owusr2" ] \
+  && ok "from a seat in own mode, a TMPDIR of the user's own outside the seat's folder reaches the new server (#645)" || { bad "the user's TMPDIR from a seat (rc=$rc): $(tmux -S "$OWT/ow12/tmux/server" show-environment -g TMPDIR 2>&1)"; ow_show; }
+owr $T/ow12 $S -c $T/ow12.yaml down --yes
 
 # CLAUDE_CODE_TMPDIR of the user's own, not a role's pair (#630): one that is not <TMPDIR>/claude reaches the new
 # server, and so a pane of a seat whose tmpdir is inherit (ow_yaml's seats set none), as in default mode. A role's
