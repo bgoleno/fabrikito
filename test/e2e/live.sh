@@ -362,7 +362,15 @@ skbl=$(sk_bare $T/skbare.sh | sed 's/^[^:]*:\([0-9]*\):.*/\1/' | tr '\n' ' ')
 # a server without swa gives (checked against B). switch-client needs a client: one attaches to A's swa
 # from a pane of B (session swc), and switch-client must move it to swa2. B has no client, so a call that
 # reached B would fail with "no current client", whatever its target.
-SWA=$T/tmux/sw-a/s SWB=$T/tmux/sw-b/s
+# The send-keys probe (#658) types a command that writes a file of the run, and reads that file: the file
+# holds the word only when the shell of swa's pane ran the command. It does not look at the pane. A look for
+# the typed word on a line of the pane passed on the typed line alone, with a command that never ran, and
+# failed where the shell's prompt (the user, the host, the name of the folder the run started from) was long
+# enough to wrap the typed line inside the word. C-u comes first, to clear what the paste-buffer probe, which
+# runs before this one, left on the prompt: with that x in front, the shell ran no echo. The other probes read
+# nothing from the pane: paste-buffer and capture-pane give only their exit status, with a target (and, for
+# paste-buffer, a buffer) that is on A alone.
+SWA=$T/tmux/sw-a/s SWB=$T/tmux/sw-b/s SWKEYS=$T/sw-keys.out
 mkdir -p $T/tmux/sw-a $T/tmux/sw-b && chmod 700 $T/tmux/sw-a $T/tmux/sw-b
 tmux -S $SWA new-session -d -s swa -x 120 -y 30; tmux -S $SWA new-session -d -s swa2 -x 80 -y 20
 tmux -S $SWB new-session -d -s swb -x 120 -y 30
@@ -377,7 +385,10 @@ sw_probe() {
     show-environment) swt show-environment -t '=swa' >/dev/null ;;
     list-sessions) l=$(swt list-sessions -F '#{session_name}') && echo "$l" | grep -qx swa && ! echo "$l" | grep -qx swb ;;
     new-session) swt new-session -d -s swn -x 80 -y 20 && tmux -S $SWA has-session -t '=swn' && ! tmux -S $SWB has-session -t '=swn' 2>/dev/null ;;
-    send-keys) swt send-keys -t '=swa:' 'echo sw-319-keys' Enter && sleep 1 && tmux -S $SWA capture-pane -p -t '=swa:' | grep -q sw-319-keys ;;
+    send-keys) rm -f "$SWKEYS"; swt send-keys -t '=swa:' C-u "echo sw-319-keys > $SWKEYS" Enter || return 1
+      i=0; while [ "$(cat $SWKEYS 2>/dev/null)" != sw-319-keys ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
+      [ "$(cat $SWKEYS 2>/dev/null)" = sw-319-keys ] || { echo "send-keys probe: the command typed into swa did not write its word to its file (the file: $(ls $SWKEYS 2>/dev/null | wc -l | tr -d ' ') there, $(cat $SWKEYS 2>/dev/null | wc -c | tr -d ' ') bytes). The last lines of the pane:"
+        tmux -S $SWA capture-pane -p -t '=swa:' | grep . | tail -4; return 1; } ;;
     set-option) swt set-option -t '=swa:' set-titles-string sw-319 && [ "$(tmux -S $SWA show-options -v -t '=swa:' set-titles-string)" = sw-319 ] ;;
     show-options) swt show-options -w -v -t '=swa:' window-size >/dev/null ;;
     display-message) [ "$(swt display-message -p -t '=swa:' '#{session_name}')" = swa ] ;;
