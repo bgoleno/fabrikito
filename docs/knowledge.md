@@ -213,7 +213,10 @@ Hidden text, which a reviewer reading the diff may miss:
 
 Links, in prose and in code:
 
-- `http://`, `https://`, `www.` or `file:/`, in any case;
+- `http://`, `https://` or `www.`, in any case;
+- `file:` followed by anything but a space or the end of the line, in any case
+  ([#643](../../../issues/643)), so a `file:` URI is refused and prose such as "the team file: its key"
+  passes. A tab after `file:` is refused, since a URL parser drops it;
 - a protocol-relative link, `//host`, at the start of a word or as a link target. A `//` inside a word,
   as in `a//b`, is not a link.
 
@@ -226,9 +229,14 @@ Commands, in a code block only (a word in prose is not a command):
   `dangerouslyDisableSandbox`. Each of these passes only with `# vault-ok: <reason>` at the end of its
   line, which the page's reviewers then check. The marker does not lift the `tmux` rule.
 
-The check reads as a code block a fence of three or more backticks or tildes at any indentation, also
-behind block-quote or list markers, and a line indented by four spaces or a tab. A fence ends only at a
-line of the same character and at least its length. Indented prose is checked as code.
+The check reads as a code block a fence of three or more backticks or tildes at most three spaces in, also
+behind block-quote or list markers (counted from where the item's or quote's text starts), and a line
+indented by four columns. A tab moves to the next tab stop of four columns, as in CommonMark. A fence line
+four or more columns in opens no fence: it is a line of indented code, and the line after it is read by its
+own form ([#643](../../../issues/643)). A backtick fence whose info string holds a backtick is no fence
+either: both lines are prose. A fence ends only at a line of the same character and at least its length.
+The line that opens a fence is read as code too, so a command after the fence characters is refused.
+Indented prose is checked as code.
 
 Names, paths and secrets:
 
@@ -250,10 +258,10 @@ Form ([The format](#the-format)):
 - a file that is not valid UTF-8.
 
 The same area holds an older assertion on the skill ([#506](../../../issues/506)), which reads `SKILL.md`
-and each page its index names. It refuses three things in a page that the check above allows:
+and each page its index names. It reads `file:` by the same rule as the check above
+([#643](../../../issues/643)), so the two cannot disagree: prose such as "the team file: its key" passes
+both. It refuses two things in a page that the check above allows:
 
-- `file:` anywhere, in any case, with or without a `/`, so prose such as "the team file: its key" fails
-  it;
 - a `## ` line inside a code block, which it counts as a section;
 - a `####` line inside a code block.
 
