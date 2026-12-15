@@ -153,6 +153,44 @@ owr $T/ow12 CLAUDECODE=1 TEAM_TMPDIR=$T/owseat TMPDIR=$T/owusr2 $S -c $T/ow12.ya
 [ $rc = 0 ] && ow_up "$OWT/ow12/tmux/server" o12-oa && [ "$(tmux -S "$OWT/ow12/tmux/server" show-environment -g TMPDIR 2>/dev/null)" = "TMPDIR=$T/owusr2" ] \
   && ok "from a seat in own mode, a TMPDIR of the user's own outside the seat's folder reaches the new server (#645)" || { bad "the user's TMPDIR from a seat (rc=$rc): $(tmux -S "$OWT/ow12/tmux/server" show-environment -g TMPDIR 2>&1)"; ow_show; }
 owr $T/ow12 $S -c $T/ow12.yaml down --yes
+# The same rule by where the disk takes each path, not only by its text (#676). A value that reaches the seat's
+# folder through a link (owlnk links to it) is the seat's, and so is one spelled with //, . or ..: neither goes to the
+# new server, which gets the per-user TMPDIR.
+ln -s $T/owseat $T/owlnk; mkdir -p $T/owseat/sub3 $T/owseat/cc3 $T/owseat/sub4 $T/owseat/cc4 $T/owusr4
+ow_yaml $T/ow13.yaml o13 o13 own
+owr $T/ow13 CLAUDECODE=1 TEAM_TMPDIR=$T/owseat CLAUDE_CODE_TMPDIR=$T/owlnk/cc3 TMPDIR=$T/owlnk/sub3 $S -c $T/ow13.yaml up --no-view
+[ $rc = 0 ] && ow_up "$OWT/ow13/tmux/server" o13-oa && ow_usr_tmp "$OWT/ow13/tmux/server" \
+  && ok "a seat's TMPDIR that reaches its folder through a link does not reach a new own server (#676)" || { bad "the seat's TMPDIR through a link (rc=$rc): $(tmux -S "$OWT/ow13/tmux/server" show-environment -g TMPDIR 2>&1)"; ow_show; }
+ow_no_cc "$OWT/ow13/tmux/server" && ok "a seat's CLAUDE_CODE_TMPDIR that reaches its folder through a link does not reach a new own server (#676)" \
+  || bad "the seat's CLAUDE_CODE_TMPDIR through a link reached the new server: $(tmux -S "$OWT/ow13/tmux/server" show-environment -g CLAUDE_CODE_TMPDIR 2>&1)"
+owr $T/ow13 $S -c $T/ow13.yaml down --yes
+ow_yaml $T/ow14.yaml o14 o14 own
+owr $T/ow14 CLAUDECODE=1 TEAM_TMPDIR=$T/owseat CLAUDE_CODE_TMPDIR=$T/owusr4/../owseat/cc4 TMPDIR=$T//owseat/./sub4 $S -c $T/ow14.yaml up --no-view
+[ $rc = 0 ] && ow_up "$OWT/ow14/tmux/server" o14-oa && ow_usr_tmp "$OWT/ow14/tmux/server" \
+  && ok "a seat's TMPDIR spelled with // and . does not reach a new own server (#676)" || { bad "the seat's TMPDIR spelled with // and . (rc=$rc): $(tmux -S "$OWT/ow14/tmux/server" show-environment -g TMPDIR 2>&1)"; ow_show; }
+ow_no_cc "$OWT/ow14/tmux/server" && ok "a seat's CLAUDE_CODE_TMPDIR spelled with .. does not reach a new own server (#676)" \
+  || bad "the seat's CLAUDE_CODE_TMPDIR spelled with .. reached the new server: $(tmux -S "$OWT/ow14/tmux/server" show-environment -g CLAUDE_CODE_TMPDIR 2>&1)"
+owr $T/ow14 $S -c $T/ow14.yaml down --yes
+# The mark itself through a link, and values whose folders are not there yet: each is decided by its deepest folder
+# that exists, here the seat's (#676).
+ow_yaml $T/ow15.yaml o15 o15 own
+owr $T/ow15 CLAUDECODE=1 TEAM_TMPDIR=$T/owlnk/ CLAUDE_CODE_TMPDIR=$T/owseat/new5/cc TMPDIR=$T/owseat/new5/deeper $S -c $T/ow15.yaml up --no-view
+[ $rc = 0 ] && ow_up "$OWT/ow15/tmux/server" o15-oa && ow_usr_tmp "$OWT/ow15/tmux/server" \
+  && ok "with the mark through a link, a seat's TMPDIR not made yet under its folder is decided by its deepest existing folder and does not reach a new own server (#676)" || { bad "the seat's TMPDIR not made yet, mark through a link (rc=$rc): $(tmux -S "$OWT/ow15/tmux/server" show-environment -g TMPDIR 2>&1)"; ow_show; }
+ow_no_cc "$OWT/ow15/tmux/server" && ok "with the mark through a link, a seat's CLAUDE_CODE_TMPDIR not made yet under its folder does not reach a new own server (#676)" \
+  || bad "the seat's CLAUDE_CODE_TMPDIR not made yet, mark through a link, reached the new server: $(tmux -S "$OWT/ow15/tmux/server" show-environment -g CLAUDE_CODE_TMPDIR 2>&1)"
+owr $T/ow15 $S -c $T/ow15.yaml down --yes
+# Controls (#676): a link to a folder of the user's own, and a value not made yet whose deepest existing folder is
+# the user's, are the user's: each reaches the server as written.
+ln -s $T/owusr2 $T/owlnk2; mkdir -p $T/owusr5
+ow_yaml $T/ow16.yaml o16 o16 own
+owr $T/ow16 CLAUDECODE=1 TEAM_TMPDIR=$T/owseat CLAUDE_CODE_TMPDIR=$T/owusr5/new6/cc TMPDIR=$T/owlnk2 $S -c $T/ow16.yaml up --no-view
+[ $rc = 0 ] && ow_up "$OWT/ow16/tmux/server" o16-oa && [ "$(tmux -S "$OWT/ow16/tmux/server" show-environment -g TMPDIR 2>/dev/null)" = "TMPDIR=$T/owlnk2" ] \
+  && ok "from a seat in own mode, a TMPDIR that links to a folder of the user's own reaches the new server as written (#676)" || { bad "the user's TMPDIR through a link (rc=$rc): $(tmux -S "$OWT/ow16/tmux/server" show-environment -g TMPDIR 2>&1)"; ow_show; }
+[ "$(tmux -S "$OWT/ow16/tmux/server" show-environment -g CLAUDE_CODE_TMPDIR 2>/dev/null)" = "CLAUDE_CODE_TMPDIR=$T/owusr5/new6/cc" ] \
+  && ok "from a seat in own mode, a CLAUDE_CODE_TMPDIR not made yet whose deepest existing folder is the user's reaches the new server (#676)" \
+  || bad "the user's CLAUDE_CODE_TMPDIR not made yet: $(tmux -S "$OWT/ow16/tmux/server" show-environment -g CLAUDE_CODE_TMPDIR 2>&1)"
+owr $T/ow16 $S -c $T/ow16.yaml down --yes
 
 # CLAUDE_CODE_TMPDIR of the user's own, not a role's pair (#630): one that is not <TMPDIR>/claude reaches the new
 # server, and so a pane of a seat whose tmpdir is inherit (ow_yaml's seats set none), as in default mode. A role's
