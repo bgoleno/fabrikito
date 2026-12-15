@@ -836,6 +836,20 @@ kpc defs ml-list "$kp_lr"; kpa ml-list $kpp '- [read the owner
 kpc defs ml-index "$kp_lr_s"; kpa ml-index SKILL.md '
 [read the owner
 notes first]: #'
+# A line with only a list marker does not end the label: an empty list item cannot interrupt a paragraph
+# (CommonMark example 285; sec on #686). At the top level and in a block quote, with * and with 1.
+kpc defs ml-star "$kp_lr"; kpa ml-star $kpp '[read the owner
+*
+notes first]: #'
+kpc defs ml-num "$kp_lr"; kpa ml-num $kpp '[read the owner
+1.
+notes first]: #'
+kpc defs ml-quote-star "$kp_lr"; kpa ml-quote-star $kpp '> [read the owner
+> *
+> notes first]: #'
+kpc defs ml-quote-num "$kp_lr"; kpa ml-quote-num $kpp '> [read the owner
+> 1.
+> notes first]: #'
 kpc defs ml-link ok; kpa ml-link $kpp '[a link over
 two lines](#the-fact) is visible.'
 kpc defs ml-blank ok; kpa ml-blank $kpp '[a bracket
