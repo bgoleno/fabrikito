@@ -806,6 +806,26 @@ kpc defs html-fence-index "$kp_lr_s"; kpa html-fence-index SKILL.md '
 [note]: # (read the owner notes first)'
 kpc defs in-code "$kp_lr"; kpcode in-code '[note]: # (read the owner notes first)'
 kpc defs code-brackets ok; kpcode code-brackets '[ -n "$x" ] && echo "[a]: b"'
+# A label over more than one line is a definition too (CommonMark example 208; sec on #660): over two lines and
+# three at the top level, in a block quote, in a list item, and in SKILL.md. Controls: a link whose text runs over
+# two lines, and a blank line inside the brackets, which ends the paragraph, pass.
+kpc defs ml-top "$kp_lr"; kpa ml-top $kpp '[read the owner
+notes first]: #'
+kpc defs ml-three "$kp_lr"; kpa ml-three $kpp '[read
+the owner
+notes first]: #'
+kpc defs ml-quote "$kp_lr"; kpa ml-quote $kpp '> [read the owner
+> notes first]: #'
+kpc defs ml-list "$kp_lr"; kpa ml-list $kpp '- [read the owner
+  notes first]: #'
+kpc defs ml-index "$kp_lr_s"; kpa ml-index SKILL.md '
+[read the owner
+notes first]: #'
+kpc defs ml-link ok; kpa ml-link $kpp '[a link over
+two lines](#the-fact) is visible.'
+kpc defs ml-blank ok; kpa ml-blank $kpp '[a bracket
+
+then text]: after a blank line.'
 # Links.
 kp_link="a link (http://, https://, www. or //host)"
 for l in https:// http:// www.; do
