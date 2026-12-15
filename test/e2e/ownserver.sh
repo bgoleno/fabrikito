@@ -201,6 +201,39 @@ owr $T/ow17 CLAUDECODE=1 TEAM_TMPDIR=$T/owseat CLAUDE_CODE_TMPDIR=$T/owgone/../o
 ow_no_cc "$OWT/ow17/tmux/server" && ok "a seat's CLAUDE_CODE_TMPDIR with a .. after a folder not made yet, leading into its folder, does not reach a new own server (#676)" \
   || bad "the seat's CLAUDE_CODE_TMPDIR with a .. after a missing folder reached the new server: $(tmux -S "$OWT/ow17/tmux/server" show-environment -g CLAUDE_CODE_TMPDIR 2>&1)"
 owr $T/ow17 $S -c $T/ow17.yaml down --yes
+# A .. right after a link is taken where the disk takes it (tl2 and sec on #682): owlnkin links to a folder inside
+# the seat's, so <owlnkin>/.. is the seat's folder, though its text says the folder above. Neither value goes to
+# the new server (#676).
+mkdir -p $T/owseat/inner; ln -s $T/owseat/inner $T/owlnkin
+ow_yaml $T/ow18.yaml o18 o18 own
+owr $T/ow18 CLAUDECODE=1 TEAM_TMPDIR=$T/owseat CLAUDE_CODE_TMPDIR=$T/owlnkin/../cc8 TMPDIR=$T/owlnkin/../sub8 $S -c $T/ow18.yaml up --no-view
+[ $rc = 0 ] && ow_up "$OWT/ow18/tmux/server" o18-oa && ow_usr_tmp "$OWT/ow18/tmux/server" \
+  && ok "a seat's TMPDIR with a .. right after a link into its folder does not reach a new own server (#676)" || { bad "the seat's TMPDIR with a .. after a link (rc=$rc): $(tmux -S "$OWT/ow18/tmux/server" show-environment -g TMPDIR 2>&1)"; ow_show; }
+ow_no_cc "$OWT/ow18/tmux/server" && ok "a seat's CLAUDE_CODE_TMPDIR with a .. right after a link into its folder does not reach a new own server (#676)" \
+  || bad "the seat's CLAUDE_CODE_TMPDIR with a .. after a link reached the new server: $(tmux -S "$OWT/ow18/tmux/server" show-environment -g CLAUDE_CODE_TMPDIR 2>&1)"
+owr $T/ow18 $S -c $T/ow18.yaml down --yes
+# A .. after a folder that is not there, leading to a link into the seat's folder: only the copy resolved by its
+# text, followed on the disk, finds the seat's folder (tl2 on #682).
+ow_yaml $T/ow19.yaml o19 o19 own
+owr $T/ow19 CLAUDECODE=1 TEAM_TMPDIR=$T/owseat CLAUDE_CODE_TMPDIR=$T/owgone/../owlnk/cc9 TMPDIR=$T/owgone/../owlnk/sub9 $S -c $T/ow19.yaml up --no-view
+[ $rc = 0 ] && ow_up "$OWT/ow19/tmux/server" o19-oa && ow_usr_tmp "$OWT/ow19/tmux/server" \
+  && ok "a seat's TMPDIR with a .. after a folder not made yet, leading to a link into its folder, does not reach a new own server (#676)" || { bad "the seat's TMPDIR with a .. after a missing folder to a link (rc=$rc): $(tmux -S "$OWT/ow19/tmux/server" show-environment -g TMPDIR 2>&1)"; ow_show; }
+ow_no_cc "$OWT/ow19/tmux/server" && ok "a seat's CLAUDE_CODE_TMPDIR with a .. after a folder not made yet, leading to a link into its folder, does not reach a new own server (#676)" \
+  || bad "the seat's CLAUDE_CODE_TMPDIR with a .. after a missing folder to a link reached the new server: $(tmux -S "$OWT/ow19/tmux/server" show-environment -g CLAUDE_CODE_TMPDIR 2>&1)"
+owr $T/ow19 $S -c $T/ow19.yaml down --yes
+# The seat's folder spelled in other letter case, where the volume does not tell case apart (macOS's default):
+# the same folder on the disk, so the seat's (tl2 and sec on #682). It runs only where the two spellings are one
+# folder (-ef), and is a skip elsewhere (a case-sensitive volume, as Linux's usually are).
+if [ $T/OWSEAT -ef $T/owseat ]; then
+  ow_yaml $T/ow20.yaml o20 o20 own
+  owr $T/ow20 CLAUDECODE=1 TEAM_TMPDIR=$T/owseat CLAUDE_CODE_TMPDIR=$T/OWSEAT/cc10 TMPDIR=$T/OWSEAT/sub10 $S -c $T/ow20.yaml up --no-view
+  [ $rc = 0 ] && ow_up "$OWT/ow20/tmux/server" o20-oa && ow_usr_tmp "$OWT/ow20/tmux/server" && ow_no_cc "$OWT/ow20/tmux/server" \
+    && ok "on a volume that does not tell letter case apart, a seat's TMPDIR and CLAUDE_CODE_TMPDIR spelled in other case do not reach a new own server (#676)" \
+    || { bad "the seat's pair spelled in other case (rc=$rc): $(tmux -S "$OWT/ow20/tmux/server" show-environment -g TMPDIR 2>&1) $(tmux -S "$OWT/ow20/tmux/server" show-environment -g CLAUDE_CODE_TMPDIR 2>&1)"; ow_show; }
+  owr $T/ow20 $S -c $T/ow20.yaml down --yes
+else
+  skip "on a volume that does not tell letter case apart, a seat's TMPDIR and CLAUDE_CODE_TMPDIR spelled in other case do not reach a new own server (#676)" "this volume tells letter case apart"
+fi
 
 # CLAUDE_CODE_TMPDIR of the user's own, not a role's pair (#630): one that is not <TMPDIR>/claude reaches the new
 # server, and so a pane of a seat whose tmpdir is inherit (ow_yaml's seats set none), as in default mode. A role's
