@@ -314,8 +314,10 @@ TEAM_STATE_DIR=$T/ownlink/sa TEAM_ROLE=ob $S -c $OA say oa "through a link OWN-O
 # default server.
 own_sock="$(cd $T/tmux/tmux-$(id -u) && pwd -P)/default"; own_t="tmux -S $own_sock set-environment -t '=ow-oa'"
 own_fix() { own_fixed=${own_out##*hand it over: }; own_fixed=${own_fixed%%$'\n'*}; }
+# The state folder is stored as its path and again as hex digits (#505), so its handover is two commands.
+own_hex() { printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n'; }
 own_out=$(ob env TEAM_ROLE=ob $S -c $OB say oa "x" 2>&1); own_fix
-[ "$own_fixed" = "$own_t TEAM_STATE_REAL $own_real/sb" ] && env -u TMUX -u TMUX_TMPDIR bash -c "$own_fixed" \
+[ "$own_fixed" = "$own_t TEAM_STATE_REAL $own_real/sb; $own_t TEAM_STATE_HEX $(own_hex "$own_real/sb")" ] && env -u TMUX -u TMUX_TMPDIR bash -c "$own_fixed" \
   && ob env TEAM_ROLE=ob $S -c $OB say oa "after the handover OWN-OK-3" >/dev/null 2>&1 && sleep 1 && keytext $T/keys-oa.log | grep -q "OWN-OK-3" \
   && ok "the refusal prints the tmux command that hands a session over, with its server and the value that differs; run as printed from a shell that reaches another server, it gives the team the seat" || { bad "handing a session over to another team"; echo "$own_out" | tail -2 | cut -c1-600; }
 ob $S -c $OB down --yes >/dev/null 2>&1
@@ -355,13 +357,14 @@ echo "$own_last" | grep -qF "its repository is local/origin.git, this team's is 
 own_refused "down --yes for a team file with the first one's state folder and another repository stops nothing" $S -c $G down --yes
 own_refused "say for a team file with the first one's state folder and another repository delivers nothing" $S -c $G say oa "from the copied file OWN-MARK-G"
 tmux capture-pane -p -t '=ow-oa:' | grep -q "OWN-MARK-G" && bad "the copied file's say shows in the seat"
-# Both values differ (the copied file with a state folder of its own): the refusal prints one command per
-# value. Run as printed, they hand the seat over, and that team's say and down then reach it.
+# Both values differ (the copied file with a state folder of its own): the refusal prints the commands for
+# both (two for the state folder, its path and its hex copy, and one for the repository). Run as printed,
+# they hand the seat over, and that team's say and down then reach it.
 og() { TEAM_STATE_DIR=$T/own/sg "$@"; }
 own_out=$(og env TEAM_ROLE=ob $S -c $G say oa "x" 2>&1); own_fix
-[ "$own_fixed" = "$own_t TEAM_STATE_REAL $own_real/sg; $own_t TEAM_GITHUB local/other.git" ] && env -u TMUX -u TMUX_TMPDIR bash -c "$own_fixed" \
+[ "$own_fixed" = "$own_t TEAM_STATE_REAL $own_real/sg; $own_t TEAM_STATE_HEX $(own_hex "$own_real/sg"); $own_t TEAM_GITHUB local/other.git" ] && env -u TMUX -u TMUX_TMPDIR bash -c "$own_fixed" \
   && og env TEAM_ROLE=ob $S -c $G say oa "after both values OWN-OK-4" >/dev/null 2>&1 && sleep 1 && keytext $T/keys-oa.log | grep -q "OWN-OK-4" \
-  && ok "a refusal for two values that differ prints two commands, each with its server; run as printed, they give the team the seat" || { bad "handing a session over when both values differ"; echo "$own_out" | tail -2 | cut -c1-700; }
+  && ok "a refusal for two values that differ prints the commands for both, each with its server; run as printed, they give the team the seat" || { bad "handing a session over when both values differ"; echo "$own_out" | tail -2 | cut -c1-700; }
 og $S -c $G down --yes >/dev/null 2>&1
 ! tmux has-session -t '=ow-oa' 2>/dev/null && ok "down --yes from the team a session was handed to, with both values, stops it" || bad "down from the team the session was handed to left the seat"
 # own_sweep <which sections>: nothing of them may stay for what comes after. A seat one of the refused

@@ -49,7 +49,12 @@ the reference for each key, and the file to copy.
   not their own, naming the value that differs and the `tmux set-environment` command that hands the
   session over (a session started before these were stored has neither, and is taken for the seat
   until it next starts). One team file run with another state folder (`TEAM_STATE_DIR` on `up` and
-  not on `down`) is stopped the same way.
+  not on `down`) is stopped the same way. The state folder is stored as its path and again as hex
+  digits, and the hex copy is the one compared, because tmux 3.0 to 3.4 print a path that holds a `$`
+  before a letter, `_` or `{` with a backslash added ([#505](../../../issues/505)). A session
+  started before the hex copy was stored is compared by the path: on those tmux versions, with such a
+  state folder, the team's commands stop at it as at another team's, until it restarts or is handed
+  over with the command the refusal prints, which sets both.
 - `sessions.tmux_server` ([#320](../../../issues/320)): which tmux server the seats run on.
   - `default` (also when the key is absent): the server a plain `tmux` reaches from the shell that
     runs fabrikito, as before.

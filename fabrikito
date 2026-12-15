@@ -258,8 +258,16 @@ alive() { tmux_call has-session -t "=$(session "$1")" 2>/dev/null; }
 # file started the session. This guards against a mistake, not an attack: whoever can run tmux can
 # set the values. That is also the way out when a state folder was moved or a repository renamed
 # while seats ran (down is refused then too), and the answer gives the command.
+# The state folder and the team file are stored a second time as hex digits (TEAM_STATE_HEX and
+# TEAM_CONFIG_HEX: hex_of), and that copy is the one read when the session has it (#505): tmux 3.0 to
+# 3.4 print a command's output with a backslash before a $ that a letter, _ or { follows, so
+# show-environment gave such a path back changed, and every command took the team's own seat for
+# another team's. Hex digits come back as they went in, from any tmux. A session started before the
+# copy was stored is compared by the path, as before: on those versions of tmux, with such a path, it
+# is refused as before, and the handover, which sets the hex copy too, is the way out. A hex copy
+# that is no hex (one set by hand) makes the session another team's.
 foreign_session() {
-  local sess env line st="" gh="" file="" mine="" why="" fix="" t from
+  local sess env line st="" hx="" gh="" file="" fhx="" mine="" mhex why="" fix="" t from
   sess=$(session "$1")
   # -u: a tmux client outside a UTF-8 locale (LC_ALL=C, or no locale at all: cron, launchd, env -i)
   # prints an underscore for each non-ASCII character of a value. A state folder with such a
@@ -270,10 +278,16 @@ foreign_session() {
   while IFS= read -r line; do
     case $line in
       TEAM_STATE_REAL=*) st=${line#*=} ;;
+      TEAM_STATE_HEX=*) hx=${line#*=} ;;
       TEAM_GITHUB=*) gh=${line#*=} ;;
       TEAM_CONFIG=*) file=${line#*=} ;;
+      TEAM_CONFIG_HEX=*) fhx=${line#*=} ;;
     esac
   done <<<"$env"
+  # The hex copies, when the session has them (above). A state folder's that is no hex is no folder
+  # of this team's, so the session is refused; the team file is only printed, and stays as tmux gave it.
+  if [ -n "$hx" ]; then st=$(unhex "$hx" 2>/dev/null) || st="(not readable: its TEAM_STATE_HEX is not hex digits)"; fi
+  if [ -n "$fhx" ] && t=$(unhex "$fhx" 2>/dev/null); then file=$t; fi
   # The stored path is a real one, so only a state folder written another way needs resolving.
   # If the path cannot be resolved (ruby failed), the folder is compared as written: with an empty
   # value here the handover would set the stored value to nothing, which ends the check for the session.
@@ -293,7 +307,13 @@ foreign_session() {
   # its command pasted into a plain terminal), where a bare `tmux set-environment` would relabel a
   # session of the same name on another server, which with a copied team file is the real team's seat.
   t="tmux -S $(shell_q "$(tmux_socket)") set-environment -t '=$sess'"
-  [ -z "$mine" ] || fix="$t TEAM_STATE_REAL $(shell_q "$mine")"
+  # Both copies of the state folder: the hex one is the one compared from now on, and it is what gives the
+  # team a seat started before it was stored, on a tmux that prints the path changed.
+  if [ -n "$mine" ]; then
+    fix="$t TEAM_STATE_REAL $(shell_q "$mine")"
+    mhex=$(hex_of "$mine") || mhex=""
+    [ -z "$mhex" ] || fix="$fix; $t TEAM_STATE_HEX $mhex"
+  fi
   [ -z "$gh" ] || fix="${fix:+$fix; }$t TEAM_GITHUB $(shell_q "$GITHUB")"
   # The file that started the session is named when it is another one. With one team file and two
   # state folders it is this command's own, and the same path printed twice would say nothing.
@@ -333,7 +353,7 @@ leftover_sessions() {
 # session carries this team file, its state folder, its repository and a role (leftover_sessions); 1 otherwise.
 # down asks it again just before each kill, so a session whose values changed since the list is left.
 leftover_values() {
-  local env line st="" gh="" mine
+  local env line st="" hx="" fhx="" gh="" mine
   LO_ROLE="" LO_FILE=""
   # -u: see foreign_session (a value with a non-ASCII character comes back whole). =<name>: with the colon,
   # as for the kill in cmd_down: tmux reads a dot in a target as a pane separator, so a session named
@@ -342,11 +362,17 @@ leftover_values() {
   while IFS= read -r line; do
     case $line in
       TEAM_STATE_REAL=*) st=${line#*=} ;;
+      TEAM_STATE_HEX=*) hx=${line#*=} ;;
       TEAM_GITHUB=*) gh=${line#*=} ;;
       TEAM_ROLE=*) LO_ROLE=${line#*=} ;;
       TEAM_CONFIG=*) LO_FILE=${line#*=} ;;
+      TEAM_CONFIG_HEX=*) fhx=${line#*=} ;;
     esac
   done <<<"$env"
+  # The hex copies of the two paths, when the session has them (foreign_session says why: tmux 3.0 to 3.4
+  # print a $ in a path changed). A copy that is no hex is not this team's, and the session is left.
+  [ -z "$hx" ] || st=$(unhex "$hx" 2>/dev/null) || return 1
+  [ -z "$fhx" ] || LO_FILE=$(unhex "$fhx" 2>/dev/null) || return 1
   [ -n "$LO_ROLE" ] && [ -n "$st" ] && [ -n "$LO_FILE" ] && [ "$gh" = "$GITHUB" ] || return 1
   # The same team file too: teams may share one state folder and repository (TEAM_STATE_DIR set for
   # several, as the e2e run does), and to another team's file these seats are not leftovers. A seat
@@ -402,6 +428,18 @@ real_path() {
       if x != ".." then parts << x elsif parts.empty? then base = File.dirname(base) else parts.pop end
     end
     puts File.join(base, *parts)' -- "$1"
+}
+
+# hex_of <text>: its bytes as hex digits, two for each. unhex <digits>: the bytes back; 1, printing nothing,
+# for anything but pairs of those digits. The form in which up stores a path in a session for foreign_session
+# and leftover_values to read back (#505): tmux prints hex digits as they are, and a path not always.
+# The digits are listed one by one: a range such as a-f takes in other letters in some locales. od has -v
+# because without it a 16-byte row that repeats the row before it is printed as a *, and its bytes are lost.
+hex_of() { printf '%s' "$1" | od -An -v -tx1 | tr -dc '0123456789abcdef'; }
+unhex() {
+  case $1 in ''|*[!0123456789abcdef]*) return 1 ;; esac
+  [ $(( ${#1} % 2 )) -eq 0 ] || return 1
+  printf '%b' "$(printf '%s' "$1" | sed 's/../\\x&/g')"
 }
 
 # The socket of every tmux call this command makes (#319), worked out once, here, before any of them
@@ -1077,7 +1115,7 @@ cmd_check() {
 }
 
 cmd_up() {
-  local want_view=1 started=0 args="" roles r sess dir launch a args_q settings default_ok=0 state_ok=0 tdir ndir d gdirs hdirs t sreal
+  local want_view=1 started=0 args="" roles r sess dir launch a args_q settings default_ok=0 state_ok=0 tdir ndir d gdirs hdirs t sreal shex fhex
   for a in "$@"; do
     case $a in
       --no-view) want_view=0 ;;
@@ -1171,6 +1209,10 @@ cmd_up() {
   # now, so this is its whole real path (the path as written, should it not resolve: never nothing).
   sreal=$(real_path "$STATE") || sreal=""
   [ -n "$sreal" ] || sreal=$STATE
+  # The same folder, and the team file, as hex digits: the copy those two read back (hex_of says why).
+  # Empty should od fail: a session with an empty copy is compared by the path, as one started before #505.
+  shex=$(hex_of "$sreal") || shex=""
+  fhex=$(hex_of "$CONFIG") || fhex=""
   # Project settings that set where requests go, a credential or a command (#591): the main checkout once, before
   # any seat starts, then each seat below once its folder is there (a worktree is made just before). A warning only.
   cfg project_settings
@@ -1259,12 +1301,20 @@ cmd_up() {
     # inherit this team's state folder and write into it. TEAM_STATE_REAL and TEAM_GITHUB are
     # always set, and are no setting: nothing reads them from its own environment, only
     # foreign_session from the session's, to tell this team's session from another team's.
+    # TEAM_STATE_HEX and TEAM_CONFIG_HEX are the state folder and the team file again, as hex digits,
+    # which every tmux prints as they are (#505: foreign_session).
+    # TEAM_LAUNCH is the launch script's path, which the line typed below runs (#562, #505). The path holds the
+    # state folder's, which may hold a space, a tab, a quote, a backslash, a $ or a ;: typed into the pane's
+    # shell, it was split, expanded or run, and the seat did not start. So the path goes in the session's
+    # environment as data, and the typed line is a constant that holds no byte of it. Single quotes keep that
+    # line as it is in sh, bash, zsh and fish (fish takes no variable as a command name, so the line does not
+    # run "$TEAM_LAUNCH" itself); the bash it starts expands the variable once, quoted, and becomes the script.
     tmux_call_fresh new-session -d -s "$sess" -c "$dir" -x 220 -y 50 \
       -e "TEAM_ROLE=$r" -e "TEAM_CONFIG=$CONFIG" -e "TEAM_SCRIPT=$SELF" ${TEAM_STATE_DIR+-e "TEAM_STATE_DIR=$STATE"} \
-      -e "TEAM_STATE_REAL=$sreal" -e "TEAM_GITHUB=$GITHUB"
+      -e "TEAM_STATE_REAL=$sreal" -e "TEAM_STATE_HEX=$shex" -e "TEAM_CONFIG_HEX=$fhex" -e "TEAM_GITHUB=$GITHUB" -e "TEAM_LAUNCH=$launch"
     [ -z "$OWN_SOCK_DIR" ] || own_server_started
     apply_title "$r"
-    tmux_call send-keys -t "=$sess:" "$launch" Enter
+    tmux_call send-keys -t "=$sess:" "bash -c 'exec \"\$TEAM_LAUNCH\"'" Enter
     echo "start  $r: $(title "$r") -> tmux session $sess ($(log_field "$dir"))"
     started=$((started + 1))
     sleep 1
@@ -1634,7 +1684,10 @@ ensure_claude_copy() {
 seat_exe() {
   local tty pid exe
   tty=$(tmux_call display-message -p -t "=$(session "$1"):" '#{pane_tty}' 2>/dev/null) || { echo "?"; return; }
-  pid=$(ps -t "${tty#/dev/}" -o pid=,comm= | awk '$2 ~ /(^|\/)claude(\.exe)?$/ { print $1; exit }')
+  # The whole of comm, not awk's second field: on macOS comm is the executable's path, and the team's copy is
+  # under the state folder, whose path may hold a space or a tab (#505).
+  pid=$(ps -t "${tty#/dev/}" -o pid=,comm= |
+    awk '{ p = $1; sub(/^[ \t]*[0-9]+[ \t]+/, ""); if ($0 ~ /(^|\/)claude(\.exe)?$/) { print p; exit } }')
   [ -n "$pid" ] || { echo "-"; return; }
   exe=$(exe_of_pid "$pid") && [ -n "$exe" ] || { echo "?"; return; }
   echo "$exe"

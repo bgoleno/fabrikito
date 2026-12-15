@@ -400,7 +400,7 @@ mkdir -p $T/secstate
 # one whose state folder or repository is another is another team's, whatever its name. team-sec.yaml runs
 # with a state folder of its own, so for this section the two seats are handed to it, the way the owner
 # hands a session over after a state folder was moved (the refusal gives the command), and back at its end.
-say_hand() { local s d; d=$(cd "$1" && pwd -P); for s in tt-em tt-w1; do tmux set-environment -t "=$s" TEAM_STATE_REAL "$d"; done; }
+say_hand() { local s d; d=$(cd "$1" && pwd -P); for s in tt-em tt-w1; do tmux set-environment -t "=$s" TEAM_STATE_REAL "$d"; tmux set-environment -t "=$s" TEAM_STATE_HEX "$(printf '%s' "$d" | od -An -v -tx1 | tr -d ' \n')"; done; }
 say_hand $T/secstate
 SECLOG=$T/secstate/messages.log; : > $SECLOG
 SEC_MARK='[body not logged: sec]'
