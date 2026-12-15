@@ -435,6 +435,27 @@ got=$(TMUX=$DEFSOCK,1,0 TMUX_TMPDIR=/tmp TEAM_STATE_DIR=/somewhere $LE run "$le"
 # Its role gives way to the driver label live-test (#115).
 got=$(TEAM_CONFIG=$T/team.yaml TEAM_ROLE=em TEAM_SCRIPT=$S $LE run "$le" sh -c 'printf "%s|%s|%s" "${TEAM_CONFIG-unset}" "${TEAM_ROLE-unset}" "${TEAM_SCRIPT-unset}"' 2>&1)
 [ "$got" = "unset|live-test|unset" ] && ok "live-env run: TEAM_CONFIG and TEAM_SCRIPT of the calling seat are unset, and TEAM_ROLE is live-test" || bad "live-env run seat variables: $got"
+# A calling seat's whole identity stays behind (#329): every TEAM_* and CLAUDE* name but the ones run sets and
+# what claude needs to sign in (CLAUDE_CODE_OAUTH_*, CLAUDE_CONFIG_DIR, CLAUDE_CODE_USE_*), the seat's pane,
+# and what Claude Code sets in its own process and its Bash tool. seat329 is such a seat's environment, with a
+# marker in each name to clear (m329) and in each to keep (keep329); le_seen <file> lists the names in a
+# written env that kept a clear marker, and counts the kept ones (4). Checked in the command run runs, and in a
+# session on a server that a run started from that environment, which is what a throwaway team's seats inherit.
+seat329="TEAM_MARK329=m329 TEAM_GITHUB=m329 TEAM_STATE_REAL=m329 CLAUDECODE=m329 CLAUDE_PID=m329 CLAUDE_MARK329=m329 CLAUDE_CODE_SESSION_ID=m329 CLAUDE_CODE_MESSAGING_TOKEN=m329 CLAUDE_CODE_TMPDIR=m329 TMUX_PANE=m329 DISABLE_AUTOUPDATER=m329 FABRIKITO_RUN_EXCLUSIVE_HELD=m329 FACTORY_RUN_EXCLUSIVE_HELD=m329 AI_AGENT=m329 COREPACK_ENABLE_AUTO_PIN=m329 GIT_EDITOR=true CLAUDE_CODE_OAUTH_TOKEN=keep329 CLAUDE_CONFIG_DIR=keep329 CLAUDE_CODE_USE_BEDROCK=keep329 LE_KEEP329=keep329"
+le_seen() { printf '%s|%s' "$(grep -E '(=m329|^GIT_EDITOR=true)$' "$1" | cut -d= -f1 | sort | tr '\n' ' ')" "$(grep -cE '^(CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CONFIG_DIR|CLAUDE_CODE_USE_BEDROCK|LE_KEEP329)=keep329$' "$1")"; }
+env $seat329 $LE run "$le" env > $T/le329.env 2>&1
+got=$(le_seen $T/le329.env)
+[ "$got" = "|4" ] && grep -qxF TEAM_ROLE=live-test $T/le329.env && grep -qxF "TEAM_STATE_DIR=$lereal/state" $T/le329.env \
+  && ok "live-env run from a seat's environment: none of its TEAM_* or CLAUDE* names (a marker in each), its pane or its Claude Code process variables reach the command; the sign-in, config folder, provider and other names do, and run's own TEAM_* are set" \
+  || { bad "live-env run passes the calling seat's variables on (#329): $got"; }
+le329=$(env -u TMUX $LE new 2>&1)
+env $seat329 $LE run "$le329" tmux new-session -d -s le329 "env > $T/le329s.env" 2>/dev/null
+for _ in $(seq 25); do [ -s $T/le329s.env ] && break; sleep 0.2; done
+got=$(le_seen $T/le329s.env)
+[ -s $T/le329s.env ] && [ "$got" = "|4" ] && grep -qxF TEAM_ROLE=live-test $T/le329s.env \
+  && ok "live-env run from a seat's environment: a session on the server it starts, as a throwaway seat, inherits none of the seat's TEAM_* or CLAUDE* names either" \
+  || { bad "a session on a live-env server started from a seat's environment carries the seat's variables (#329): ${got:-nothing written}"; }
+$LE down "$le329" >/dev/null 2>&1 || bad "test cleanup: live-env down $le329"
 # A run-exclusive inside a live environment takes the environment's own lock (#348), never the host's: a
 # throwaway seat that reaches a gate there would otherwise take a ticket in the host's queue and wait behind
 # the real team's runs. The host's lock here is a stand-in, held by a run that waits for a mark, and the
