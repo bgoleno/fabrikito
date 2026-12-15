@@ -351,6 +351,24 @@ for c in "down --yes" "titles"; do
   [ $rc -ne 0 ] && echo "$out" | grep -qF "started with the team file $T/owinst/teams/r.yaml" && ow_up "$s8" o8-oa && ow_up "$s8" o8-ob \
     && ok "$c from a seat of a third team, TEAM_STATE_DIR naming a real team's state folder, is refused, and the seats stay up (#633)" || { bad "$c from a third team's seat into a real team's state folder (rc=$rc)"; ow_show; }
 done
+# The throwaway run's file comparison reads the hex copy of the team file when the session has one (#633 with
+# #651): on tmux 3.0 to 3.4 the plain TEAM_CONFIG comes back changed when its path holds a $, so the hex copy is
+# the one that says which file started the session. Here the two disagree, set by hand. ow_hex: hex_of's digits.
+ow_hex() { printf '%s' "$1" | od -An -v -tx1 | tr -dc '0123456789abcdef'; }
+ow8_back
+# The plain copy names the throwaway's own file, the hex copy the real team's: refused, naming the real team's file.
+tmux -S "$s8" set-environment -t '=o8-ob:' TEAM_CONFIG "$T/owq8.yaml"
+owr $T/owr8 TEAM_ROLE=live-test $T/owinst2/fabrikito -c $T/owq8.yaml say ob hi3-633
+[ $rc -ne 0 ] && echo "$out" | grep -qF "started with the team file $T/owinst/teams/r.yaml" && ! { grep -F hi3-633 $T/owr8/messages.log 2>/dev/null | grep -vqF NOT-DELIVERED; } \
+  && ok "a throwaway run compares the hex copy of the session's team file, not the plain one: the plain copy naming its own file does not make another team's seat its own (#633, #651)" || { bad "the throwaway comparison with the plain copy naming its own file (rc=$rc)"; ow_show; }
+tmux -S "$s8" set-environment -t '=o8-ob:' TEAM_CONFIG "$T/owinst/teams/r.yaml"
+# The other way round, as on a tmux that printed the plain copy changed: the hex copy names the throwaway's file, so
+# the session is its own, and the throwaway check does not refuse it.
+tmux -S "$s8" set-environment -t '=o8-ob:' TEAM_CONFIG_HEX "$(ow_hex "$T/owq8.yaml")"
+owr $T/owr8 TEAM_ROLE=live-test $T/owinst2/fabrikito -c $T/owq8.yaml say ob hi4-633
+! echo "$out" | grep -qF "started with" && ! echo "$out" | grep -qF "another team's" \
+  && ok "a throwaway run takes the session as its own when the hex copy names its file, whatever the plain copy says (#633, #651)" || { bad "the throwaway comparison with the hex copy naming its own file (rc=$rc)"; ow_show; }
+tmux -S "$s8" set-environment -t '=o8-ob:' TEAM_CONFIG_HEX "$(ow_hex "$T/owinst/teams/r.yaml")"
 owr3 $T/owinst/fabrikito -c $T/owinst/teams/r.yaml down --yes
 
 # No server is left behind by this area.
