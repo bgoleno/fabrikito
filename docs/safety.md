@@ -250,14 +250,17 @@ What the rules cannot do:
     of its own (a `mktemp -d` one) goes too, and the seat's `CLAUDE_CODE_TMPDIR` goes even after its
     `TMPDIR` was changed or unset. "Under" goes by whole path segments, a trailing slash changing
     nothing: `<folder>-other` is not under `<folder>`. It compares the paths as written and as the disk
-    takes them, so a value that reaches the folder through a link, or is spelled with `//`, `.` or
-    `..`, is the seat's too. A `..` right after a link goes up from where the link leads, as the disk
+    takes them, so a value whose folders all exist and that reaches the folder through a link, or is
+    spelled with `//`, `.` or `..`, is the seat's too. A `..` right after a link goes up from where the link leads, as the disk
     takes it. On the disk the folders are compared by identity (the same file, not the same name), so a
     spelling in other letter case is the seat's too on a volume that does not tell case apart (macOS's
     default). A value whose folder is not made yet goes by its deepest folder that exists, and one whose
     deepest folder cannot be entered is compared by the text only. A `..` after a folder that is
     not there is also resolved by the text, as a program that joins paths as text does: for the folder
-    `<parent>/<name>`, `<parent>/<missing>/../<name>/x` is the seat's. Each comparison can only make a
+    `<parent>/<name>`, `<parent>/<missing>/../<name>/x` is the seat's. A value with a part not made yet
+    is read two ways: by its deepest folder that exists, on the disk, and by its text. A program that
+    makes such a path one folder at a time (`mkdir -p`) can land elsewhere when a `..` climbs out of the
+    part not made yet past a link; such a value is the user's here. Each comparison can only make a
     value the seat's, never keep one. The mark is compared on the disk
     while it is a folder, and as written otherwise. Without
     the mark, they go while `CLAUDE_CODE_TMPDIR` is `TMPDIR`'s `claude/`, compared as written. So a
