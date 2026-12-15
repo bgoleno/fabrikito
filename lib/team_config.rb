@@ -587,19 +587,31 @@ class TeamConfig
   # with sessions.tmux_server: own, one tmux server, so check names them. A file that does not parse, or
   # whose state: is not a usable path, is passed over: its own check says what is wrong with it.
   def same_state_files(dir)
-    mine = real_path(own_state_dir)
     me = real_path(@path)
+    files_with_state(dir, own_state_dir).reject { |f| real_path(f) == me }
+  end
+
+  # The team files in <dir> (the launcher's teams/, where real teams are kept) whose own state folder is
+  # <folder>, this file included. In own mode a TEAM_STATE_DIR that is one of them names a real team's state
+  # folder, and with it that team's server, so it is no state folder of its own for a throwaway run (#633).
+  def files_with_state(dir, folder)
+    want = real_path(folder)
     Dir.glob(File.join(dir, '*.{yaml,yml}')).sort.select do |f|
-      next false if real_path(f) == me
+      other = file_own_state_dir(f)
+      other && real_path(other) == want
+    end
+  end
 
-      c = (YAML.safe_load(File.read(f)) rescue nil)
-      next false unless c.is_a?(Hash) && c['team'].is_a?(String) && !c['team'].empty?
+  # The state folder a team file names itself (its state:, else the default for its team:), read from the file
+  # alone. A file that does not parse, or whose state: is not a usable path, gives nil: its own check says what
+  # is wrong with it.
+  def file_own_state_dir(f)
+    c = (YAML.safe_load(File.read(f)) rescue nil)
+    return nil unless c.is_a?(Hash) && c['team'].is_a?(String) && !c['team'].empty?
 
-      s = c['state']
-      other = if s.nil? then File.join(INSTALL, '.state', c['team'])
-              elsif s.is_a?(String) && s.start_with?('/', '~/') && !s.split('/').include?('..') then (expand(s) rescue nil)
-              end
-      other && real_path(other) == mine
+    s = c['state']
+    if s.nil? then File.join(INSTALL, '.state', c['team'])
+    elsif s.is_a?(String) && s.start_with?('/', '~/') && !s.split('/').include?('..') then (expand(s) rescue nil)
     end
   end
 
@@ -3060,6 +3072,8 @@ when 'validate'
   cfg.validate(missing_ok: args.first == '--missing-project-ok')
 when 'ids' then puts cfg.roles.keys
 when 'same_state_files' then puts cfg.same_state_files(args.fetch(0) { die 'same_state_files needs a folder' })
+when 'files_with_state'
+  puts cfg.files_with_state(args.fetch(0) { die 'files_with_state needs a folder' }, args.fetch(1) { die 'files_with_state needs a state folder' })
 when 'get'
   key = args.fetch(0) { die 'get needs a key' }
   case key

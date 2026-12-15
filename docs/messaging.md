@@ -190,9 +190,14 @@ instead: it accepts `live-test` only when `TEAM_STATE_DIR` names a state folder 
 team file names itself, as the rule for throwaway teams does
 ([Throwaway teams](commands.md#throwaway-teams)), and refuses it otherwise, even with
 `--default-socket`. So `say` refuses `[from live-test]` to a real team on its own server, in the state
-folder its file names, from its own team file or a copy of it. The limit: a `TEAM_STATE_DIR` that names
-that state folder, used with another team file that gives the same sessions and repository, is not told
-apart.
+folder its file names, from its own team file or a copy of it. A `TEAM_STATE_DIR` naming the state
+folder of a team file in `teams/` does not count as one of its own either. And once a run counts as a
+throwaway one there, `say` and `flush` deliver only to a session that was started with their own team
+file ([#633](../../../issues/633)), so another team file with the same sessions and repository does not
+reach that team's seats, from this checkout or another. The limit, until
+[#646](../../../issues/646): `--default-socket` skips that session check. So a `say` or `flush` as
+`live-test` with `--default-socket`, run from a checkout whose `teams/` does not hold the real team's
+file, is not checked against the team file that started the session, and can reach that team's seats.
 
 ## The kickoff
 
