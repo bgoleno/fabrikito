@@ -34,8 +34,20 @@ require 'pathname'
 # from inside another chdir block, and no thread is started before this line.
 Dir.chdir(__dir__) { require './platform' }
 
+# A message can hold a value from the team file, the environment or a file fabrikito does not own (a path, a
+# key, a YAML error quoting a line), so it is shown as log_field shows a field (#561): a control, line or bidi
+# character would otherwise act on the terminal that reads it. Only the runs between backslashes go through
+# log_field, so a part a caller already escaped with it (\xHH, \\) is not escaped twice; a backslash is no
+# terminal control, and is left as it is, so the message does not read back exactly (sec on #634). Text that is not
+# valid UTF-8 is taken as bytes, and log_field escapes each byte from 0x80 up.
 def die(msg)
-  warn "team config error: #{msg}"
+  s = msg.to_s.dup.force_encoding(Encoding::UTF_8)
+  shown = if s.valid_encoding?
+            s.gsub(/[^\\]+/) { |run| log_field(run) }
+          else
+            s.b.gsub(/[^\\]+/n) { |run| log_field(run).b }
+          end
+  warn "team config error: #{shown}"
   exit 1
 end
 
@@ -1936,17 +1948,19 @@ class TeamConfig
   def permissions_report
     added_by = ->(e) { e[2] == 'fabrikito' }
     out = []
-    # Other teams' state folders (#197): what was found and listed, and the links passed over.
+    # Other teams' state folders (#197): what was found and listed, and the links passed over. Each path is
+    # shown as log_field shows a field (#561): a folder found beside this team's state folder has whatever
+    # name it was given, and the reason for a skip can name the worktree folder.
     teams = other_teams.map do |t|
       obs = t['observers'].empty? ? '' : "; observers: #{t['observers'].join(', ')}"
-      "#{t['path']} (#{t['how']}#{obs})"
+      "#{log_field(t['path'])} (#{t['how']}#{obs})"
     end
     out << "other teams: #{teams.empty? ? 'none' : teams.join(', ')}"
-    other_teams_found[1].each { |p, why| out << "skipped   : #{p} (#{why})" }
+    other_teams_found[1].each { |p, why| out << "skipped   : #{log_field(p)} (#{log_field(why)})" }
     # Who holds the triage record folder (#343); each seat's added line below says what it may do there.
     held = triage_holders
     out << if held.empty? then 'triage    : no role holds the record folder (roles.<id>.triage), so none is made'
-           else "triage    : #{File.join(state_dir, TRIAGE_DIR)}/ held by #{held.join(', ')}#{roles.key?(LOG_READER) ? "; #{LOG_READER} may read it" : ''}"
+           else "triage    : #{log_field(File.join(state_dir, TRIAGE_DIR))}/ held by #{held.join(', ')}#{roles.key?(LOG_READER) ? "; #{LOG_READER} may read it" : ''}"
            end
     out << "permissions per seat (they add to the rules in ~/.claude/settings.json and the repo's .claude/ settings, which still apply):"
     roles.each_key do |id|
@@ -1974,7 +1988,7 @@ class TeamConfig
              else ", deny on #{kills.size - sigs.size} tmux kill-server and kill-session patterns, short forms included, and #{sigs.size} pkill and killall tmux patterns"
              end
       note = merged['allow'].any? { |r| note_rules(id).include?(r) } ? ', Edit allow on its own progress note and deny on the other seats\'' : ''
-      tmp = merged['allow'].any? { |r| tmpdir_rules(id).include?(r) } ? ", Edit allow on its own temp folder (#{tmpdir(id)})" : ''
+      tmp = merged['allow'].any? { |r| tmpdir_rules(id).include?(r) } ? ", Edit allow on its own temp folder (#{log_field(tmpdir(id))})" : ''
       # A project seat's own checkout (#409) is named in the spelling found first: as configured, or as git
       # wrote it, so escaped (#434).
       own = memory_checkouts(id)[0] - [spelled(repo_path), real_path(repo_path)]
@@ -1986,19 +2000,19 @@ class TeamConfig
                elsif id == LOG_READER then ', Read allow and Edit deny on the triage record folder'
                else ', Edit and Read deny on the triage record folder'
                end
-      watched = other_teams.select { |t| t['observers'].include?(id) }.map { |t| t['path'] }
+      watched = other_teams.select { |t| t['observers'].include?(id) }.map { |t| log_field(t['path']) }
       teams = if other_teams.empty? then ''
               else
                 ", Read and Edit deny on #{other_teams.size} other teams' state folders" +
                   (watched.empty? ? '' : " (observer of #{watched.join(', ')}: may read its log and notes)")
               end
-      ownst = own_state_rules.empty? ? '' : ", Read and Edit deny on the team file's own state folder (#{own_state_folders.join(', ')}), which is not the one in use"
+      ownst = own_state_rules.empty? ? '' : ", Read and Edit deny on the team file's own state folder (#{own_state_folders.map { |p| log_field(p) }.join(', ')}), which is not the one in use"
       out << "    added: Edit deny on #{added} protected paths#{asks.positive? ? ", ask on #{asks} push-to-#{base_branch} patterns" : ''}#{kill}#{note}#{tmp}#{memo}#{log}#{triage}#{teams}#{ownst}"
       out << '    note : allow rules have no effect in bypassPermissions' if mode.start_with?('bypassPermissions') && !(merged['allow'] - added_rules).empty?
       out << '    note : ask rules are refused in dontAsk mode, not asked' if mode == 'dontAsk' && !merged['ask'].empty?
     end
     out << "note: no base-branch push rules (repo.base '#{repo['base']}' is not <remote>/<branch>)" if base_branch.nil?
-    out << "the full generated file: ruby #{File.join(INSTALL, 'lib', 'team_config.rb')} #{@path} settings <role>"
+    out << "the full generated file: ruby #{log_field(File.join(INSTALL, 'lib', 'team_config.rb'))} #{log_field(@path)} settings <role>"
     out
   end
 
@@ -2156,7 +2170,7 @@ class TeamConfig
     # The variable wins over the key: say so when the key names another folder that holds a team's state,
     # since every command run with the variable then acts on the wrong records.
     if ENV.key?('TEAM_STATE_DIR') && @c.key?('state') && (own = state_conflict)
-      out << "warning: the state folder is #{here} (from #{state_source}), but the team file's own state folder (#{own}, from #{own_state_source}) " \
+      out << "warning: the state folder is #{log_field(here)} (from #{state_source}), but the team file's own state folder (#{log_field(own)}, from #{own_state_source}) " \
              "holds a team's state and is a different folder. Settings, prompts, notes and the message log go to the first, and the seats' rules are " \
              'computed from it. If that is not meant, unset TEAM_STATE_DIR.'
     end
@@ -2165,10 +2179,10 @@ class TeamConfig
     from = state_source
     # One folder as the disk says: folded spelling would skip the warning below for another folder.
     if File.symlink?(d) && same_on_disk?(d, here)
-      out << "note: #{d} is a link to the state folder (#{here}); #{from} wins, so the link is unused and can be removed."
+      out << "note: #{log_field(d)} is a link to the state folder (#{log_field(here)}); #{from} wins, so the link is unused and can be removed."
     elsif File.symlink?(d) || (File.directory?(d) && !empty_dir?(d))
-      what = File.symlink?(d) ? "a link to #{real_path(d)}" : 'a folder with content'
-      out << "warning: the state folder is #{here} (from #{from}), but the default #{d} also exists (#{what}) and is a different folder. " \
+      what = File.symlink?(d) ? "a link to #{log_field(real_path(d))}" : 'a folder with content'
+      out << "warning: the state folder is #{log_field(here)} (from #{from}), but the default #{log_field(d)} also exists (#{what}) and is a different folder. " \
              'Seats will start with the notes, message log and triage records of this one, not that one. Move, do not copy (docs/pinned-release.md).'
     end
     out
@@ -2200,7 +2214,7 @@ class TeamConfig
     roles.keys.flat_map do |id|
       note = note_real_path(id)
       merged_permissions(id)['deny'].select { |r| edit_deny_covers?(r, note) }.map do |r|
-        "warning: #{id}: the deny #{r} covers its own progress note (#{note}), so the Edit allow on the note has no effect and #{id} cannot write it. " \
+        "warning: #{id}: the deny #{log_field(r)} covers its own progress note (#{log_field(note)}), so the Edit allow on the note has no effect and #{id} cannot write it. " \
           "Set state: in the team file to a folder that rule does not cover, or narrow the rule."
       end
     end
@@ -2391,7 +2405,7 @@ class TeamConfig
     out = []
     out << "limits    : RAM #{fmt_size(host_ram[0])} (#{host_ram[1]}), reserve #{fmt_pc(reserve_percent)} (#{fmt_size(reserve_bytes)}): " \
            "#{fmt_size(teams_free)} for the teams on this host"
-    others = other_teams.map { |t| "#{t['path']} (#{t['how']})" }
+    others = other_teams.map { |t| "#{log_field(t['path'])} (#{t['how']})" }
     out << "            teams added up: #{teams_counted}: #{['this one', *others].join(', ')}"
     tv = size_bytes(limit('team', 'memory'), 'limits.team.memory', auto: true)
     how = if tv == :auto
@@ -2425,7 +2439,7 @@ class TeamConfig
     share = auto_team_share
     sum = own + (share * other_teams.size)
     if sum > teams_free
-      parts = ["this team #{fmt_size(own)}"] + other_teams.map { |t| "#{t['path']} #{fmt_size(share)}" }
+      parts = ["this team #{fmt_size(own)}"] + other_teams.map { |t| "#{log_field(t['path'])} #{fmt_size(share)}" }
       note = other_teams.empty? ? '' : " (its auto share: check cannot read another team's file)"
       out << "warning: memory: the team limits of the #{teams_counted} team#{teams_counted == 1 ? '' : 's'} on this host add up to " \
              "#{fmt_size(sum)}, more than RAM minus the reserve (#{fmt_size(teams_free)}): #{parts.join(', ')}#{other_teams.size > 1 ? ' each' : ''}#{note}"
@@ -2508,12 +2522,12 @@ class TeamConfig
 
       if guessed
         also = holder ? " that of the folder holding the .git file (#{log_field(holder)})," : ''
-        next "warning: #{id}: the checkout of its folder's repository cannot be told (#{workdir(id)}: #{why}). " \
-             "The auto-memory deny names its own folder's memory folder, as outside a git repository,#{also} and the repository's (#{repo_path})."
+        next "warning: #{id}: the checkout of its folder's repository cannot be told (#{log_field(workdir(id))}: #{why}). " \
+             "The auto-memory deny names its own folder's memory folder, as outside a git repository,#{also} and the repository's (#{log_field(repo_path)})."
       end
 
-      "warning: #{id}: the auto-memory deny does not cover the memory folder of its folder's repository (#{workdir(id)}: #{why}). " \
-        "Only the repository's own folder (#{repo_path}) is denied."
+      "warning: #{id}: the auto-memory deny does not cover the memory folder of its folder's repository (#{log_field(workdir(id))}: #{why}). " \
+        "Only the repository's own folder (#{log_field(repo_path)}) is denied."
     end.compact
   end
 
@@ -2522,7 +2536,7 @@ class TeamConfig
   # names the key that makes it a holder (#343). The EM is never told to set it: validate refuses
   # triage: true on the log reader, so its advice is to take the skill off instead.
   def triage_warnings
-    roles.keys.reject { |id| triage_holder?(id) }.select { |id| skills(id).any? { |n, _| n == 'fabrikito:security-triage' } }.map do |id|
+    no_triage_holder_warnings + roles.keys.reject { |id| triage_holder?(id) }.select { |id| skills(id).any? { |n, _| n == 'fabrikito:security-triage' } }.map do |id|
       fix = if id == LOG_READER
               'The EM keeps read-only access to the records and may not hold the folder ' \
                 "(roles.#{id}.triage: true is refused): take the skill off #{id}, and name a security seat."
@@ -2530,8 +2544,19 @@ class TeamConfig
               "If it is a security seat, set roles.#{id}.triage: true."
             end
       "warning: #{id} lists fabrikito:security-triage, but does not hold the triage record folder " \
-        "(#{File.join(state_dir, TRIAGE_DIR)}/), so it may not write records there. #{fix}"
+        "(#{log_field(File.join(state_dir, TRIAGE_DIR))}/), so it may not write records there. #{fix}"
     end
+  end
+
+  # With no triage holder (triage: false on sec and none named, or no sec role), @@TRIAGE@@ still names sec
+  # (#triage_named), so the rules send a finding to a seat that cannot write a triage record, and merge-train,
+  # which reads the holders from rule 5, would count that seat's clearance (sec on #615, #616).
+  def no_triage_holder_warnings
+    return [] unless triage_holders.empty?
+
+    ["warning: no role holds the triage record folder, so the shared rules still name `#{TRIAGE_WRITER}` as the seat a " \
+     'possible security finding goes to and that rates it, though no seat can write a triage record. ' \
+     'Name a security seat with roles.<id>.triage: true.']
   end
 
   # Under the default inbound rule a message between the two classes is held in either direction:
@@ -2737,7 +2762,7 @@ class TeamConfig
       if w['type'] == 'project' && !File.directory?(workdir(id))
         die "roles.#{id}.workdir.path is not a directory: #{workdir(id)}" unless missing_ok
 
-        warn "warning: roles.#{id}.workdir.path is not a directory: #{workdir(id)} (a volume that is not mounted?). " \
+        warn "warning: roles.#{id}.workdir.path is not a directory: #{log_field(workdir(id))} (a volume that is not mounted?). " \
              'This command goes on; up, migrate and check refuse until it is there.'
       end
       validate_utf8_real_path("roles.#{id}.workdir.path", workdir(id)) if w['type'] == 'project'
