@@ -245,10 +245,14 @@ What the rules cannot do:
     its own process (its session id, messaging socket and token among them), `CLAUDE_EFFORT`,
     `DISABLE_AUTOUPDATER`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY` and a `run-exclusive` holder's marker,
     which would let every seat skip the host lock. `TMPDIR` and `CLAUDE_CODE_TMPDIR` each go only while
-    they are a role's temp folder: the seat's launcher marks its folder in `TEAM_TMPDIR`, so the seat's
-    `CLAUDE_CODE_TMPDIR` goes even after its `TMPDIR` was changed or unset; without the mark, while
-    `CLAUDE_CODE_TMPDIR` is `TMPDIR`'s `claude/`. So a `TMPDIR` or a `CLAUDE_CODE_TMPDIR` of the user's
-    own stays and reaches a seat with no `tmpdir`, as on the default server. A user who set such a pair
+    they are a role's temp folder: the seat's launcher marks its folder in `TEAM_TMPDIR`, and each of
+    the two goes while it is that folder or a folder under it, so a seat's `TMPDIR` changed to a folder
+    of its own (a `mktemp -d` one) goes too, and the seat's `CLAUDE_CODE_TMPDIR` goes even after its
+    `TMPDIR` was changed or unset. "Under" goes by whole path segments, a trailing slash changing
+    nothing: `<folder>-other` is not under `<folder>`. It compares the paths as written, not where a
+    link leads. Without the mark, they go while `CLAUDE_CODE_TMPDIR` is `TMPDIR`'s `claude/`. So a
+    `TMPDIR` or a `CLAUDE_CODE_TMPDIR` of the user's own, outside the seat's folder, stays and reaches a
+    seat with no `tmpdir`, as on the default server. A user who set such a pair
     themselves loses it too, as it cannot be told from a seat's. On macOS the seat's `TMPDIR` gives way to
     the per-user one a terminal gets, and on
     Linux the server then has no `TMPDIR`. Under Claude Code, names of the shape of its process

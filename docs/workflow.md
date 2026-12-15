@@ -170,13 +170,12 @@ of the gate per head. They are prompt and skill text: nothing in the launcher en
   [`fabrikito:verify-behavior`](../plugin/skills/verify-behavior/SKILL.md), each under "A follow-up about
   a head you already" judged or checked. A comment in neither form still stops the merge.
 - **One run of the gate per head, by the author** (the owner's decisions, [#394](../../../issues/394)
-  and [#431](../../../issues/431)). The three review skills, [Gate](gate.md#on-a-pull-request) and this
-  page say it in the same words: **The gate at each head** (the owner's decision, #431): at each head
-  the author runs every check the base defines, with the test suite narrowed to the parts the change
-  touches, by the repository's own option for that (for this launcher, `E2E_AREAS`: the areas whose
-  files the change edits or that read a file it edits; the run adds the areas they need), and posts the
-  result with the parts it ran and its counts. Where the suite cannot be narrowed, and for a change to
-  the gate, the author runs it whole. Reviewers and QA cite that run and do not run the suite again
+  and [#431](../../../issues/431)). Every seat's prompt states the pace once, in its generated **Testing**
+  section ([#640](../../../issues/640)), which the review skills point to and
+  [Gate](gate.md#on-a-pull-request) describes: at each head the author runs every check the base
+  defines, with the test suite narrowed to the parts the change touches, and whole where it cannot be
+  narrowed and for a change to the gate, runs the new cases red on the old code, and posts each result
+  with the parts it ran and its counts. Reviewers and QA cite that run and do not run the suite again
   unless the review finds a reason. Before merging, the engineering manager stacks the cleared pull
   requests on the base and runs the whole gate once on the stack; on a failure it runs the gate on part
   of the stack to find the pull request at fault (`fabrikito:merge-train` step 6). In this repository

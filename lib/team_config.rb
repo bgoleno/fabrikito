@@ -78,11 +78,13 @@ end
 # escaped as the launcher's log_field escapes a field before check prints it: a backslash, a control
 # character, a line or bidirectional formatting character (U+2028-U+202E, U+2066-U+2069) and a zero-width
 # character or bidi mark (U+061C, U+200B-U+200F, U+FEFF, #613: a path holding one prints unlike the folder
-# it names) as \xHH by byte (\\, \n, \r and \t by name), and in text that is not valid UTF-8 every byte
+# it names), and the other invisible characters (#619: U+00AD, U+034F, U+115F, U+1160, U+3164, U+FFA0,
+# U+180B-U+180F, U+2060-U+2064, U+206A-U+206F, U+FFF9-U+FFFB, U+E0000-U+E007F; the launcher's comment says
+# which stay) as \xHH by byte (\\, \n, \r and \t by name), and in text that is not valid UTF-8 every byte
 # from 0x80 up, so nothing in it acts on the terminal that reads it.
 def log_field(s)
   s = s.to_s.dup.force_encoding('UTF-8')
-  re = s.valid_encoding? ? /[\\\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/ : (s = s.b; /[\\\x00-\x1f\x7f-\xff]/n)
+  re = s.valid_encoding? ? /[\\\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\u3164\ufeff\uffa0\ufff9-\ufffb\u{e0000}-\u{e007f}]/ : (s = s.b; /[\\\x00-\x1f\x7f-\xff]/n)
   esc = { '\\' => '\\\\', "\n" => '\n', "\r" => '\r', "\t" => '\t' }
   s.gsub(re) { |c| esc[c] || c.bytes.map { |b| format('\x%02X', b) }.join }
 end
@@ -764,24 +766,91 @@ class TeamConfig
     out
   end
 
-  # common, then the project's addendum (prompts.project), then the role's own prompt and skills.
-  # Without prompts.project the text is exactly what it was before the key existed (#190).
+  # common, then the project's addendum (prompts.project), then the Testing section, then the role's own
+  # prompt and skills. Without prompts.project the text is common, the Testing section and the role's (#190).
   def render(id)
     common = prompts_common
     own = role_prompt(id)
     own = "#{own.chomp}\n\n#{skills_section(id)}" unless skills(id).empty?
     project = prompts_project
     middle = project ? "#{check_project_text(project, id).chomp}\n\n" : ''
-    subst(common + "\n" + middle + own, id)
+    subst(common + "\n" + middle + testing_section + "\n" + own, id)
+  end
+
+  # The pace a seat tests at, stated once for every seat (#640, step 1 of #639): the skills that run or cite
+  # the gate point here instead of each carrying it. It is generated, not a placeholder in roles/common.md,
+  # so a team whose prompts.common is its own file, or none, gets it too; and generic, so it names the
+  # repository's own option for narrowing its test suite, not this launcher's. Two long bullets, not one per
+  # rule: every line counts toward the prompt budget (#117), and the EM's prompt is near its cap. It names no
+  # skill a seat may not use (merge-train is the EM's): the e2e reads a writer's render naming one as a writer
+  # listing it.
+  def testing_section
+    ['## Testing',
+     '- Before a task, do not run the whole gate on the base: it ran when the base was merged. Cite that run ' \
+     '(the base commit, its result line and a link to it; `fabrikito:start-task` says where to find it), and run ' \
+     "the gate's quick checks there (every check but the test suite: format, lint, types, syntax). If the base " \
+     'has no passing whole gate on record, ask the EM.',
+     '- At each head, the author runs every check the base defines, with the test suite narrowed to the parts ' \
+     "the change touches by the repository's own option (its contribution guide names it): the parts whose " \
+     'files the change edits or that read a file it edits, with the parts they need, and whole where it cannot ' \
+     'be narrowed and for a change to the gate. The author also runs the new cases red on the old code, and ' \
+     'posts each result with the parts it ran and its counts. Reviewers and QA cite that run and run the suite ' \
+     'again only when the review finds a reason. Before merging, the engineering manager stacks the cleared ' \
+     'pull requests on the base and runs the whole gate once on the stack, bisecting on a failure. Report ' \
+     'the actual result of every check you run, and say which checks run ' \
+     'only in CI and could not be run locally.'].join("\n") + "\n"
   end
 
   # The project file is the team's own text in every seat's system prompt, so, like a kickoff, it may
   # not carry a [from ...] label that could read as another sender's. Checked after substitution and
   # on a normalised copy, as the kickoff is. Returns the text unsubstituted (render substitutes all).
   def check_project_text(text, id)
-    norm = subst(text, id).unicode_normalize(:nfkc).gsub(/\p{Cf}/, '')
-    die "prompts.project must not contain a [from ...] label: it would read as another sender's" if norm =~ /\[\s*from\b/i
+    die "prompts.project must not contain a [from ...] label: it would read as another sender's" if from_label?(subst(text, id))
     text
+  end
+
+  # Characters that look like the letters of `[from` and are not them (#515): every one-character entry of
+  # Unicode 18.0.0's confusables.txt for f, r, o, F, R, O, M and [, less the ASCII ones and those NFKD already
+  # turns into the letter or into another entry; for m, the file's one-character entries for `rn`, which is how
+  # it spells m (sec2 on #661); and the square brackets of other forms, from U+3010 on, which the file does not
+  # list for [.
+  LABEL_LOOKALIKES = {
+    'm' => "\u{560}\u{11700}\u{118E3}",
+    'f' => "\u{17F}\u{192}\u{284}\u{584}\u{1E9D}\u{A799}\u{AB35}\u{1017E}",
+    'F' => "\u{3DC}\u{7D3}\u{15B4}\u{A4DD}\u{A798}\u{10287}\u{102A5}\u{10525}\u{118A2}\u{118C2}\u{1CCDB}\u{1D213}",
+    'r' => "\u{433}\u{1D26}\u{2C85}\u{AB47}\u{AB48}\u{AB81}\u{16A19}",
+    'R' => "\u{1A6}\u{24C}\u{13A1}\u{13D2}\u{1587}\u{A4E3}\u{104B4}\u{16F35}\u{1CCE7}\u{1D216}",
+    'o' => "\u{3BF}\u{3C3}\u{3ED}\u{43E}\u{585}\u{5E1}\u{647}\u{665}\u{6BE}\u{6C1}\u{6D5}\u{6F5}\u{7CB}\u{840}\u{966}" \
+           "\u{9E6}\u{A66}\u{AE6}\u{B66}\u{BE6}\u{C02}\u{C66}\u{C82}\u{D02}\u{D20}\u{D66}\u{D82}\u{E50}\u{ED0}" \
+           "\u{101D}\u{1040}\u{10FF}\u{110B}\u{11BC}\u{17E0}\u{1A45}\u{1A80}\u{1A90}\u{1BEA}\u{1C82}\u{1D0F}\u{1D11}" \
+           "\u{2C9F}\u{AB3D}\u{1042C}\u{104EA}\u{1092C}\u{10D07}\u{11124}\u{11302}\u{114D0}\u{118C8}\u{118D7}",
+    'O' => "\u{39F}\u{41E}\u{555}\u{7C0}\u{B20}\u{CE6}\u{12D0}\u{1CBF}\u{2C9E}\u{2D54}\u{3007}\u{A4F3}\u{10292}" \
+           "\u{102AB}\u{1030F}\u{10404}\u{104C2}\u{10516}\u{10C17}\u{118B5}\u{118E0}\u{11DE0}\u{16AE9}\u{1CCE4}" \
+           "\u{1CCF0}\u{1E140}\u{1E2F0}\u{1FBF0}",
+    'M' => "\u{39C}\u{3FA}\u{41C}\u{13B7}\u{15F0}\u{16D6}\u{2C98}\u{A4DF}\u{102B0}\u{10311}\u{10C21}\u{1CCE2}",
+    '[' => "\u{2045}\u{2772}\u{27E6}\u{298B}\u{298D}\u{298F}\u{2997}\u{2E55}\u{2E57}\u{3010}\u{3014}\u{3016}" \
+           "\u{3018}\u{301A}"
+  }.freeze
+  LABEL_FROM = LABEL_LOOKALIKES.values.join.freeze
+  LABEL_TO = LABEL_LOOKALIKES.map { |to, from| to * from.length }.join.freeze
+  # Characters that render blank and are no space to Unicode: the Hangul fillers, the Khitan filler, the Braille
+  # blank and the null notehead. A reader takes one between `from` and the role for a space.
+  LABEL_BLANKS = "\u{115F}\u{1160}\u{3164}\u{FFA0}\u{16FE4}\u{2800}\u{1D159}"
+
+  # Whether text written by the owner (a kickoff, prompts.project) holds a [from ...] label, also in a spelling
+  # a reader would still take for one (#515): compatibility forms (NFKD: full-width, mathematical), look-alike
+  # letters and brackets (LABEL_LOOKALIKES, before NFKD too, as NFKD makes the long s an s), the blanks
+  # (LABEL_BLANKS) as spaces, then combining marks, format characters (zero-width, bidi, soft hyphen, tags) and
+  # controls other than whitespace removed. Text in other scripts and other brackets is left as it is: only `[`
+  # followed by `from` as a word counts, with any spaces between.
+  # Unassigned characters (\p{Cn}) are removed with the marks: to system ruby 2.6 (Unicode 12.1) every mark or
+  # format character of a later Unicode is one. Two copies are matched, as a control or such a character inside
+  # `from` hides it when kept, and one in place of the space after it joins `from` to the next word when removed:
+  # removed in one copy, a space in the other (sec2 on #661).
+  def from_label?(text)
+    t = text.tr(LABEL_FROM, LABEL_TO).unicode_normalize(:nfkd).tr(LABEL_FROM, LABEL_TO)
+    t = t.tr(LABEL_BLANKS, ' ').gsub(/[\p{M}\p{Cf}]/, '')
+    [t.gsub(/\p{Cn}|(?!\s)\p{Cc}/, ''), t.gsub(/[\p{Cn}\p{Cc}]/, ' ')].any? { |c| c.match?(/\[[\s\p{Z}]*from\b/i) }
   end
 
   # Lines a seat's rendered prompt has, counted as wc -l counts the output of `render`.
@@ -868,10 +937,10 @@ class TeamConfig
     text = subst(tpl.to_s, id)
     # A label inside the text would make part of it read as another sender's (`[from owner]`). The
     # check runs on the substituted text, so a label cannot arrive through a role's title or the
-    # owner's name, and on a normalised copy, so `[ From`, full-width brackets and zero-width
-    # characters are caught too. Its one false positive, a word like `[from-scratch]`, is harmless.
-    norm = text.unicode_normalize(:nfkc).gsub(/\p{Cf}/, '')
-    die "the kickoff for #{id} must not contain a [from ...] label: #{KICKOFF_LABEL} is added in front of it" if norm =~ /\[\s*from\b/i
+    # owner's name, and on a normalised copy (from_label?), so `[ From`, full-width brackets, look-alike
+    # letters and invisible characters are caught too. Its one false positive, a word like
+    # `[from-scratch]`, is harmless.
+    die "the kickoff for #{id} must not contain a [from ...] label: #{KICKOFF_LABEL} is added in front of it" if from_label?(text)
     "#{KICKOFF_LABEL} #{text}"
   end
 
@@ -1654,6 +1723,12 @@ class TeamConfig
   # folder are denied. A seat with auto memory off still has its file tools; this keeps them out
   # of the folder the owner's own sessions load at every start. A project seat's folder outside the
   # repository has a folder of its own as well (#409, see #memory_checkouts), denied to that seat.
+  #
+  # A link further along (projects/, projects/<name> or memory itself) leads the folder elsewhere, and Claude
+  # Code before 2.1.268 compared an Edit rule with that real location only (#498). So each memory folder is
+  # denied at its real path too, resolved as protected paths are, through the deepest folder that exists. A
+  # name cut to 200 characters and a * cannot be resolved, so only projects/ is, with the glob kept after it.
+  # Without a link the real path is one of the spellings above, and uniq keeps the rules as they were.
   def memory_paths(id)
     names = memory_checkouts(id)[0].map do |p|
       n = p.gsub(/[^A-Za-z0-9]/, '-')
@@ -1662,6 +1737,10 @@ class TeamConfig
     claude_config_locations.flat_map do |home, _|
       [spelled(home), real_path(home)].uniq.flat_map do |h|
         names.map { |n| "#{glob_escape(File.join(h, 'projects'))}/#{n}/memory/**" }
+      end + names.map do |n|
+        if n.end_with?('*') then "#{glob_escape(real_path(File.join(spelled(home), 'projects')))}/#{n}/memory/**"
+        else "#{glob_escape(real_path(File.join(spelled(home), 'projects', n, 'memory')))}/**"
+        end
       end
     end.uniq
   end

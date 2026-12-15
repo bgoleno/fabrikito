@@ -45,6 +45,17 @@ for qc in 200B:E2808B 200C:E2808C 200D:E2808D 200E:E2808E 200F:E2808F 061C:D89C 
   qe=$(printf '%s' "${qc#*:}" | sed 's/../\\x&/g')
   logged w2 NOT-DELIVERED "see /d$(printf "$qe")e/f" "see /d${qe}e/f" "a message with a path holding U+${qc%%:*} (#613)"
 done
+# And the other invisible characters (#619): U+00AD, U+034F, the Hangul fillers, and the ranges U+180B-U+180F,
+# U+2060-U+2064, U+206A-U+206F, U+FFF9-U+FFFB and U+E0000-U+E007F by their ends. A variation selector (U+FE0F)
+# and an Arabic prepended mark (U+0600) stay as they are.
+for qc in 00AD:C2AD 034F:CD8F 115F:E1859F 1160:E185A0 3164:E385A4 FFA0:EFBEA0 180B:E1A08B 180F:E1A08F 2060:E281A0 2064:E281A4 206A:E281AA 206F:E281AF FFF9:EFBFB9 FFFB:EFBFBB E0000:F3A08080 E007F:F3A081BF; do
+  qe=$(printf '%s' "${qc#*:}" | sed 's/../\\x&/g')
+  logged w2 NOT-DELIVERED "see /d$(printf "$qe")e/f" "see /d${qe}e/f" "a message with a path holding U+${qc%%:*} (#619)"
+done
+for qc in FE0F:EFB88F 0600:D880; do
+  qr=$(printf "$(printf '%s' "${qc#*:}" | sed 's/../\\x&/g')")
+  logged w2 NOT-DELIVERED "see /d${qr}e/f" "see /d${qr}e/f" "a message holding U+${qc%%:*} keeps it as it is (#619)"
+done
 logged w2 NOT-DELIVERED $'not utf-8: \x9b, \xff' 'not utf-8: \x9B, \xFF' "a message that is not valid UTF-8"
 # say delivers a message body with control bytes as plain text. What the seat receives for one say is two
 # pastes (the label, then the body) and the Enter: four ESC, all of them the paste marks, and one CR, the
@@ -389,7 +400,7 @@ mkdir -p $T/secstate
 # one whose state folder or repository is another is another team's, whatever its name. team-sec.yaml runs
 # with a state folder of its own, so for this section the two seats are handed to it, the way the owner
 # hands a session over after a state folder was moved (the refusal gives the command), and back at its end.
-say_hand() { local s d; d=$(cd "$1" && pwd -P); for s in tt-em tt-w1; do tmux set-environment -t "=$s" TEAM_STATE_REAL "$d"; done; }
+say_hand() { local s d; d=$(cd "$1" && pwd -P); for s in tt-em tt-w1; do tmux set-environment -t "=$s" TEAM_STATE_REAL "$d"; tmux set-environment -t "=$s" TEAM_STATE_HEX "$(printf '%s' "$d" | od -An -v -tx1 | tr -d ' \n')"; done; }
 say_hand $T/secstate
 SECLOG=$T/secstate/messages.log; : > $SECLOG
 SEC_MARK='[body not logged: sec]'

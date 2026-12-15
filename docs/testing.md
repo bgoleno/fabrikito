@@ -13,9 +13,9 @@ d=$(test/live-env.sh new)                                  a private folder: tmu
 test/live-env.sh run "$d" ./fabrikito -c /path/to/throwaway.yaml up
 test/live-env.sh run "$d" tmux ls                          any command, with TMUX_TMPDIR=$d/tmux and
                                                            TEAM_STATE_DIR=$d/state (absolute), TEAM_VIEW=0,
-                                                           TEAM_ROLE=live-test (the driver label), and TMUX
-                                                           and a seat's TEAM_CONFIG and TEAM_SCRIPT unset,
-                                                           and a run lock of its own
+                                                           TEAM_ROLE=live-test (the driver label), a calling
+                                                           seat's own variables unset (below), and a run
+                                                           lock of its own
 test/live-env.sh down "$d"                                 stop its tmux server, remove the folder
 ```
 
@@ -50,6 +50,28 @@ throwaway seat runs, then never takes a ticket in, or holds, the host's real loc
 ([One heavy run at a time](gate.md#one-heavy-run-at-a-time)), where it would wait behind the real team's
 runs. Sessions on the environment's tmux server, a throwaway team's seats among them, have the variables
 too. `down` removes the lock with the folder.
+
+`run` gives the command the same environment whichever shell calls it, a seat's or a terminal's
+([#329](../../../issues/329)). The private tmux server takes its environment from the run that starts it, and
+every session on it, a throwaway team's seats among them, inherits that. So before it sets its own names,
+`run` clears what makes a shell a seat's:
+
+- every `TEAM_*` variable (it then sets `TEAM_STATE_DIR`, `TEAM_VIEW` and `TEAM_ROLE` as above);
+- every variable whose name starts with `CLAUDE`, Claude Code's own process variables and any other
+  `CLAUDE_*` setting among them, except the three below;
+- `TMUX`, `TMUX_PANE`, `DISABLE_AUTOUPDATER` and a run-exclusive holder's marker
+  (`FABRIKITO_RUN_EXCLUSIVE_HELD`, `FACTORY_RUN_EXCLUSIVE_HELD`);
+- when it is called from Claude Code, what Claude Code's Bash tool sets beside its own names: `AI_AGENT`,
+  `COREPACK_ENABLE_AUTO_PIN`, `NoDefaultCurrentDirectoryInExePath`, and `GIT_EDITOR` when it is `true`.
+
+What a live test needs from its caller is passed on as the caller has it: `PATH` (where `claude` and the
+other tools are, with the guard put first), `HOME` (Claude Code's settings and sign-in under `~/.claude`),
+`TMPDIR`, the locale, `ANTHROPIC_*` and every other variable not named above. Three `CLAUDE` names are passed
+on too, as what a throwaway `claude` needs to sign in and reach its service: `CLAUDE_CODE_OAUTH_*` (the
+sign-in), `CLAUDE_CONFIG_DIR` (the folder that holds it, which `up` hands to a seat only when its own
+environment has it) and `CLAUDE_CODE_USE_*` (the provider). The comment at the top of `test/live-env.sh`
+gives the reason for each. A test that needs another variable passes it after `run`, for example
+`test/live-env.sh run "$d" env NAME=value ./fabrikito ...`.
 
 A `tmux kill-server` or `tmux kill-session` that a seat types is denied by a permission rule, with or
 without `-S`, `-L` and `-t` ([Safety](safety.md)). `test/live-env.sh down` is how a test server is stopped,
