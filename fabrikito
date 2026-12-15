@@ -983,17 +983,42 @@ at_or_under() {
 
 # Whether path $1 is folder $2 or under it, as written (at_or_under) or as the disk takes them (#676), so a value
 # that names the folder another way counts too: through a link, or with //, . or .. in it. $1 goes by its deepest
-# folder that exists (deepest_real_dir), so a part not made yet is decided by the folder above it; a relative $1 is
-# taken from the current folder. $2 goes by its real path only while it is a folder: the deepest existing folder of
-# one that is not there could be a folder far above it, and everything under that would count. A path that cannot be
-# resolved (a folder it cannot enter) is compared as written only.
+# folder that exists (deepest_real_dir), so a part not made yet is decided by the folder above it; a relative $1 or
+# $2 is taken from the current folder. $1 counts too when a copy with ., .. and // resolved by its text alone
+# (text_path) is at or under $2 so resolved, or its deepest folder that exists is: the disk cannot resolve a ..
+# after a folder that is not there, but a program that joins the path as text (Node path.join) lands under the
+# folder (tl2 and sec on #682). Each comparison only adds folders that count. $2 goes by its real path only while
+# it is a folder: the deepest existing folder of one that is not there could be a folder far above it, and
+# everything under that would count. A path that cannot be resolved (a folder it cannot enter) is compared by its
+# text only.
 at_or_under_disk() {
-  local v=$1 f
+  local v=$1 m=$2 n f r
   at_or_under "$1" "$2" && return 0
-  [ -d "$2" ] && f=$(CDPATH='' cd -- "$2" 2>/dev/null && pwd -P) && [ -n "$f" ] || return 1
   case $v in /*) ;; *) v=$PWD/$v ;; esac
-  v=$(deepest_real_dir "$v" 2>/dev/null) && [ -n "$v" ] || return 1
-  inside "$v" "$f"
+  case $m in /*) ;; *) m=$PWD/$m ;; esac
+  n=$(text_path "$v")
+  at_or_under "$n" "$(text_path "$m")" && return 0
+  [ -d "$m" ] && f=$(CDPATH='' cd -- "$m" 2>/dev/null && pwd -P) && [ -n "$f" ] || return 1
+  for r in "$v" "$n"; do
+    r=$(deepest_real_dir "$r" 2>/dev/null) && [ -n "$r" ] && inside "$r" "$f" && return 0
+  done
+  return 1
+}
+
+# Path $1 with //, . and name/.. resolved by its text alone, no link read, as a program that joins paths as text
+# does: /a//b/./c/../d is /a/b/d. A .. at the top of an absolute path stays there (/.. is /); at the start of a
+# relative one it is kept.
+text_path() {
+  local rest=$1/ out="" s
+  while [ -n "$rest" ]; do
+    s=${rest%%/*}; rest=${rest#*/}
+    case $s in
+      "" | .) ;;
+      ..) if [ -n "$out" ] && [ "${out##*/}" != .. ]; then out=${out%/*}; elif [ "${1#/}" = "$1" ]; then out=$out/..; fi ;;
+      *) out=$out/$s ;;
+    esac
+  done
+  case $1 in /*) printf "%s\n" "${out:-/}" ;; *) out=${out#/}; printf "%s\n" "${out:-.}" ;; esac
 }
 
 # The real path of the deepest folder of $1 that exists.

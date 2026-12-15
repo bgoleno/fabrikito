@@ -252,8 +252,10 @@ What the rules cannot do:
     nothing: `<folder>-other` is not under `<folder>`. It compares the paths as written and as the disk
     takes them, so a value that reaches the folder through a link, or is spelled with `//`, `.` or
     `..`, is the seat's too. A value whose folder is not made yet goes by its deepest folder that
-    exists. The mark goes by its real path while it is a folder, and as written otherwise. Without the
-    mark, they go while `CLAUDE_CODE_TMPDIR` is `TMPDIR`'s `claude/`, compared as written. So a
+    exists. A `..` after a folder that is not there is also resolved by the text, as a program that
+    joins paths as text does: for the folder `<parent>/<name>`, `<parent>/<missing>/../<name>/x` is
+    the seat's. The mark goes by its real path while it is a folder, and as written otherwise. Without
+    the mark, they go while `CLAUDE_CODE_TMPDIR` is `TMPDIR`'s `claude/`, compared as written. So a
     `TMPDIR` or a `CLAUDE_CODE_TMPDIR` of the user's own, outside the seat's folder, stays and reaches a
     seat with no `tmpdir`, as on the default server. A user who set such a pair
     themselves loses it too, as it cannot be told from a seat's. On macOS the seat's `TMPDIR` gives way to
