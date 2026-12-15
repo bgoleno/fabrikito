@@ -14,8 +14,9 @@ options of its own:
 
 - it skips binary files without a word, whether found by `-r` or named on the command line, and binary
   input on a pipe too;
-- under `-r` it skips the files that a `.gitignore` in the searched folder names, and searches hidden
-  files, leaving out `.git`. A git-ignored file named on the command line is searched;
+- under `-r` it skips the files that a `.gitignore` anywhere in the searched tree names, and searches
+  hidden files, leaving out `.git` and the other version-control folders (`.svn`, `.hg`, `.bzr`, `.jj`,
+  `.sl`). A git-ignored file named on the command line is searched;
 - it prints paths found by `-r` without the leading `./`;
 - it reads options as ugrep does, so an option the system's `grep` refuses can mean something else
   (`-t` takes a file type), and errors read differently.
@@ -29,7 +30,8 @@ system's `grep`.
 script; other options were not compared.
 
 None of this reaches a script, `bash -c` or `zsh -c`: they do not load the snapshot, so `grep` and `find`
-there are the system's.
+there are the system's. `git grep` is git's own search, not the function, so the function does not
+change it either.
 
 Not checked: a session whose shell is bash, and Linux.
 
