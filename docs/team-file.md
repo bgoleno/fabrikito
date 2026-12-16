@@ -42,7 +42,9 @@ the reference for each key, and the file to copy.
   a state folder shared with other teams' folders in one parent treats them as other teams.
 - `sessions`: tmux name prefix, an optional claude `wrapper`, `args`, and an optional default `model`,
   `effort` and `permission_mode`. Unset means the flag is omitted and the seat inherits
-  `~/.claude/settings.json`. `sessions.claude.plugin` (default `true`) loads the fabrikito plugin into
+  `~/.claude/settings.json`. `check` and `up` refuse a prompt in `args` (`-p`, `--print`, `--prefill`,
+  `--cloud`, a word that is no flag's value, or an item over two lines): it would reach every seat as its first turn with no label, as if the owner had
+  typed it. They also refuse a line break in a `model` value, which reaches claude the same way. `sessions.claude.plugin` (default `true`) loads the fabrikito plugin into
   every seat: see [The fabrikito plugin](plugin.md). Two teams on one tmux server need two prefixes:
   `up` stores its state folder and `repo.github` in each session it starts, and `up`, `down`, `say`,
   `flush`, `attach`, `view` and `titles` stop at a session whose stored state folder or repository is
@@ -107,7 +109,8 @@ the reference for each key, and the file to copy.
   folders that are off limits, a running instance never to touch, the gate and the merge procedure.
   Every seat's prompt is the common prompt, then this file, then the role's prompt and skills, so a
   team can keep the shipped prompts and add only this. It takes the same placeholders, may not
-  contain a `[from ...]` label, and seats may not edit it. `check` shows it, with the longest rendered
+  contain a `[from ...]` label (nor may a kickoff), read by the rule `say` uses
+  ([Messaging](messaging.md), #663), and seats may not edit it. `check` shows it, with the longest rendered
   prompt, and warns when a seat's prompt goes over 199 lines. Without it, prompts are unchanged.
 - `roles`: ordered; each has `title`, `workdir` (`project` folder or `worktree`), a prompt, and
   optional `model`, `effort`, `session`, `kickoff`, `summary`, `skills`, `tmpdir`

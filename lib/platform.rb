@@ -334,6 +334,40 @@ module Platform
     m && m[1].to_i * 1024
   end
 
+  # When this host last booted, in seconds since the epoch (#324); nil when it cannot be read.
+  # macOS: sysctl kern.boottime ("{ sec = <n>, usec = <n> } ..."). Linux: btime in /proc/stat.
+  def boot_time(on = os)
+    if on == :macos
+      out = begin
+        IO.popen(['/usr/sbin/sysctl', '-n', 'kern.boottime'], err: File::NULL, &:read)
+      rescue SystemCallError
+        nil
+      end
+      m = out.to_s.match(/\bsec = ([1-9][0-9]*)/)
+    else
+      text = begin
+        File.read('/proc/stat')
+      rescue SystemCallError
+        nil
+      end
+      m = text.to_s.match(/^btime ([1-9][0-9]*)$/)
+    end
+    m && m[1].to_i
+  end
+
+  # A process's start time as ps prints it with lstart, in the C locale: an absolute time to the second,
+  # the same on macOS and on Linux's procps ("Sat Dec 13 05:31:02 2026"), so a reused pid shows another one
+  # (#324). nil when the process is not there or ps fails.
+  def proc_start(pid)
+    out = begin
+      IO.popen({ 'LC_ALL' => 'C' }, ['ps', '-o', 'lstart=', '-p', pid.to_s], err: File::NULL, &:read)
+    rescue SystemCallError
+      nil
+    end
+    s = out.to_s.strip.squeeze(' ')
+    s.empty? ? nil : s
+  end
+
   # The command that removes a folder's whole ACL, for a message. On macOS it clears the files in it too,
   # the lock file's included, since a file's own ACL can let others remove it.
   def acl_clear(on = os)

@@ -1,0 +1,411 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# The watcher of a team's tmux server (#324; the design is on #310). While a team is up, one watcher per
+# state folder checks, once a second, whether the server's pid is still there, and records the stop in the
+# state folder when it is not: when it saw it, and whether down stopped it. It is started by up and runs
+# on its own: a daemon (its own session, a child of no process of the team's, its folder /, its standard
+# files /dev/null), so stopping the server, closing the terminal that ran up and a TERM to up's process group
+# all leave it running. It makes no tmux call: a stuck server cannot hold it, and it watches a server the
+# same way whether the team runs on a server of its own or on the default one.
+#
+# Its folder, <state>/watch (mode 700), holds:
+#   watcher.lock    held (flock) by the running watcher for as long as it runs, with its pid in it. One
+#                   watcher per folder: a second one that cannot take the lock ends at once. Whether one
+#                   runs is read from the lock, so a reused pid is never taken for it.
+#   server          what it watches: the server's pid and start time, the socket, the mode, the team file.
+#   down.pending    down's mark, written before down stops the last of the team's seats; renamed to down
+#   down            once they are stopped, removed if one is left. With it the stop is down's.
+#   stops/<time>.txt  the record of each stop, owner-only.
+#
+# What the record can say. tmux leaves its socket file whether the server ends in an orderly way (its last
+# session closed, a kill-server, a TERM) or is killed outright or crashes (seen in tmux 3.8a, #324), so a
+# stop without down's mark is one class: unexpected. The pid's start time is read again once a minute, so a
+# pid reused by another process within the minute is found then.
+#
+#   ruby lib/server_watch.rb start <folder> <socket> <server pid> <own|default> <team file>
+#        starts a watcher in the background unless one runs; returns at once
+#   ruby lib/server_watch.rb running <folder>   the running watcher's pid (exit 0), or exit 1 when none runs
+#   ruby lib/server_watch.rb notice <folder> <running|stopped>
+#        what status and up say about the team's last stop, given whether a server runs for the team now
+#   ruby lib/server_watch.rb mark <folder> pending|done|clear [<who>]   down's mark
+# Written for Ruby 2.6 (macOS's system Ruby), and runs under 3.2.
+
+require 'time'
+require_relative 'platform'
+
+module ServerWatch
+  INTERVAL = 1        # seconds between two checks
+  START_EVERY = 60    # checks between two reads of the pid's start time
+  LSTART = '%a %b %d %H:%M:%S %Y'
+  PENDING_FOR = 10   # seconds a pending mark counts for after it was written, once its down is gone
+
+  module_function
+
+  def path(dir, name)
+    File.join(dir, name)
+  end
+
+  # The folder, made owner-only. Refused when it is a link or not the user's: the record and the mark must
+  # not be written through someone else's folder.
+  def folder!(dir)
+    [dir, path(dir, 'stops')].each do |d|
+      begin
+        Dir.mkdir(d, 0o700)
+      rescue Errno::EEXIST
+        nil # made already, or by a second up at the same moment
+      end
+      st = File.lstat(d)
+      abort "server_watch: #{d} is not a folder of yours" if st.symlink? || !st.directory? || !st.owned?
+      File.chmod(0o700, d) if (st.mode & 0o077) != 0
+    end
+  end
+
+  # A file of the folder, opened as the project opens state files (#194, as lib/run_exclusive.rb does its lock):
+  # never through a link (NOFOLLOW), never waiting on a FIFO (NONBLOCK), and only when it is a regular file.
+  # nil when it is not there or is anything else (sec on #632).
+  def open_regular(file, flags)
+    f = File.open(file, flags | File::NOFOLLOW | File::NONBLOCK, 0o600)
+    return f if f.stat.file?
+
+    f.close
+    nil
+  rescue SystemCallError
+    nil
+  end
+
+  # The pid in the lock while a watcher holds it, else nil; :unknown in the moment between a watcher taking
+  # the lock and writing its pid. The probe takes a shared lock, so two probes never stand in each other's way,
+  # and a watcher that starts while one probes retries its own lock (run) rather than giving up (tl on #632).
+  def running(dir)
+    f = open_regular(path(dir, 'watcher.lock'), File::RDONLY)
+    return nil unless f
+
+    begin
+      return nil if f.flock(File::LOCK_SH | File::LOCK_NB)
+
+      pid = f.read.to_s.strip
+      pid =~ /\A[1-9][0-9]*\z/ ? pid.to_i : :unknown
+    ensure
+      f.close
+    end
+  end
+
+  # key: value lines; a key given twice keeps its first value, so a line added after it cannot replace it (sec
+  # on #632).
+  def read_fields(file)
+    f = open_regular(file, File::RDONLY)
+    return {} unless f
+
+    begin
+      f.read(65_536).to_s.each_line.each_with_object({}) do |l, h|
+        k, v = l.chomp.split(': ', 2)
+        h[k] = v if v && !h.key?(k)
+      end
+    ensure
+      f.close
+    end
+  rescue SystemCallError, IOError
+    {}
+  end
+
+  # A value shown on one line, escaped as fabrikito's log_field escapes it: a backslash, a control character
+  # and the characters that reorder text or hide (the zero-width ones and the bidi marks, #613) are written as
+  # escapes (#561, #634). The class is log_field's, character for character (with #650's additions: the soft
+  # hyphen, fillers, invisible operators, variation selectors, tags); a case in test/e2e/watcher.sh compares the
+  # two on one value, so they cannot drift apart (tl and sec on #632).
+  def esc(v)
+    s = v.to_s.dup.force_encoding('UTF-8')
+    re = if s.valid_encoding?
+           /[\\\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\u3164\ufeff\uffa0\ufff9-\ufffb\u{e0000}-\u{e007f}]/
+         else
+           s = s.b
+           /[\\\x00-\x1f\x7f-\xff]/n
+         end
+    m = { '\\' => '\\\\', "\n" => '\\n', "\r" => '\\r', "\t" => '\\t' }
+    s.gsub(re) { |c| m[c] || c.bytes.map { |b| format('\\x%02X', b) }.join }
+  end
+
+  # A value that was escaped (esc) when it was written, such as the who of down's mark: shown with its
+  # backslashes as they are, so `role a\nb` does not read `role a\\nb` (qa on #632), and only the runs between
+  # them escaped, as fabrikito's die shows a message (#634). An edited file still shows no control, as every
+  # character but the backslash goes through esc; a backslash is no terminal control.
+  def esc_once(v)
+    v.to_s.b.split('\\'.b, -1).map { |p| esc(p) }.join('\\')
+  end
+
+  # Written through a new file and a rename, owner-only, so a reader never sees half of it and a file
+  # planted at the name is replaced, not written through.
+  def write_file(file, text)
+    tmp = "#{file}.#{Process.pid}"
+    File.open(tmp, File::WRONLY | File::CREAT | File::EXCL, 0o600) { |f| f.write(text) }
+    File.rename(tmp, file)
+  ensure
+    File.unlink(tmp) if tmp && File.exist?(tmp)
+  end
+
+  def utc(t)
+    t.utc.strftime('%Y-%m-%dT%H:%M:%SZ')
+  end
+
+  def epoch_of(lstart)
+    Time.strptime(lstart.to_s, LSTART).to_i
+  rescue ArgumentError
+    nil
+  end
+
+  def duration(secs)
+    secs = 0 if secs.negative?
+    d, r = secs.divmod(86_400)
+    h, r = r.divmod(3600)
+    m, s = r.divmod(60)
+    (d.positive? ? "#{d}d " : '') + format('%dh %dm %ds', h, m, s)
+  end
+
+  # Whether the server is gone, and why when the cause is not plain: kill(pid, 0) fails with ESRCH when the
+  # pid is not there, and with EPERM when it is another user's process, which the server, the user's, cannot
+  # be: a reused pid (tl on #324). A pid of the user's whose start time changed is reused too.
+  # A start time that cannot be read after kill(0) has just found the pid (ps could not run: a fork refused
+  # under load) is no evidence either way, so it is not taken for a stop (sec2 on #632): the watcher reads it
+  # again at the next start-time check, START_EVERY ticks later, and so on for as long as it stays unreadable,
+  # with no limit. Meanwhile kill(0) runs every tick, so a server that ends is still recorded ('its pid is
+  # gone'). If the start time never becomes readable, the one stop it cannot see is a pid that another process
+  # of the user's took over: that is recorded at the first start-time check that reads it, with that time.
+  def gone(pid, start, tick)
+    Process.kill(0, pid)
+    return nil unless (tick % START_EVERY).zero?
+
+    now = Platform.proc_start(pid)
+    return nil if now.nil?
+
+    now == start ? nil : "its pid #{pid} was taken by another process (started #{now}); found at a start-time check, which comes once a minute"
+  rescue Errno::ESRCH
+    'its pid is gone'
+  rescue Errno::EPERM
+    "its pid #{pid} belongs to another user's process: the server ended and the pid was reused"
+  end
+
+  # down's mark, if one was left while this watcher watched: written at or after `since`, the later of the
+  # server's start and the watcher's own start (the server file's `watched`). A mark from an earlier down, or
+  # from a down stopped part way, never counts for a later watcher (tl and sec on #632); start also removes
+  # such marks.
+  # A pending mark (down before its kills are done) counts only while the down that wrote it still runs, or
+  # for a stop seen within PENDING_FOR seconds of it: a down killed outright, which no trap of its own can
+  # catch, leaves one behind, and a later crash must not read as down's (qa on #632).
+  # down.pending is read first: done renames it to down, so a rename between the two reads still finds down
+  # (tl on #632).
+  def mark(dir, since, seen = nil)
+    %w[down.pending down].each do |n|
+      f = read_fields(path(dir, n))
+      t = f['time'] && (Time.iso8601(f['time']).to_i rescue nil)
+      next unless t && since && t >= since
+      next if n == 'down.pending' && !writer_alive?(f['pid'], f['pid start']) && !(seen && seen.to_i - t <= PENDING_FOR)
+
+      return f.merge('state' => n)
+    end
+    nil
+  end
+
+  # Whether the down that wrote a pending mark still runs: its pid is there and started when the writer did, so
+  # a pid reused after a down killed outright is not taken for it (tl and sec on #632). A mark with no start
+  # (ps failed when it was written) goes by the pid alone.
+  def writer_alive?(pid, start)
+    return false unless pid.to_s =~ /\A[1-9][0-9]*\z/
+
+    Process.kill(0, pid.to_i)
+    # A start time ps cannot read is not the writer's: unlike the server checks (gone, alive?), this one fails
+    # closed, so a mark left by a down killed outright, whose pid another process took, counts only within
+    # PENDING_FOR while ps cannot run, and a later crash is not taken for down's (sec and sec2 on #632).
+    start.to_s.empty? || Platform.proc_start(pid.to_i) == start
+  rescue SystemCallError
+    false
+  end
+
+  # The moment from which a mark counts for the watcher of this server file.
+  def since(srv)
+    started = epoch_of(srv['start'])
+    watched = srv['watched'] && (Time.iso8601(srv['watched']).to_i rescue nil)
+    [started, watched].compact.max
+  end
+
+  # Whether the server this file names still runs: its pid is there, is the user's, and started when the server
+  # did. Used by notice, so a server that runs on is never said to be gone (tl on #632).
+  def alive?(srv)
+    pid = srv['pid'].to_i
+    return false unless pid.positive?
+
+    Process.kill(0, pid)
+    # A start time ps cannot read is no evidence that the server is gone, as in gone (sec2 on #632).
+    now = Platform.proc_start(pid)
+    now.nil? || now == srv['start']
+  rescue SystemCallError
+    false
+  end
+
+  def record(dir, srv, why, seen)
+    started = epoch_of(srv['start'])
+    m = mark(dir, since(srv), seen)
+    exact = why == 'its pid is gone'
+    lines = ["stopped: #{utc(seen)}"]
+    lines << if exact
+               "check interval: #{INTERVAL} s (the server stopped at most this long before the time above)"
+             else
+               "check interval: #{INTERVAL} s, and the pid's start time every #{START_EVERY} s (the server stopped at most #{START_EVERY} s before the time above)"
+             end
+    if m
+      lines << 'class: expected'
+      lines << "by: down, run by #{m['who'] || '?'} at #{m['time']}"
+    else
+      lines << 'class: unexpected'
+      lines << 'by: not down: the server ended without down\'s mark. An orderly end (its last session closed, a kill-server, a TERM) and a kill or a crash cannot be told apart, as tmux leaves its socket file in each.'
+    end
+    lines << "seen: #{why}" unless exact
+    lines << "socket: #{srv['socket']}"
+    lines << "server pid: #{srv['pid']}"
+    lines << "server started: #{srv['start']}#{started ? " (#{utc(Time.at(started))})" : ''}"
+    lines << "ran for: #{started ? duration(seen.to_i - started) : '?'}"
+    lines << "team file: #{srv['team']}"
+    lines << "mode: #{srv['mode']}"
+    write_file(path(dir, File.join('stops', "#{seen.utc.strftime('%Y%m%dT%H%M%SZ')}.txt")), lines.join("\n") + "\n")
+  end
+
+  # The watcher's own loop, after start has made it a daemon. Only the lock's file stays open. A probe of the
+  # lock (running) holds it shared for a moment, so the lock is tried for up to two seconds before this watcher
+  # takes another one's for taken and ends.
+  def run(dir)
+    lock = open_regular(path(dir, 'watcher.lock'), File::RDWR | File::CREAT)
+    exit 0 unless lock
+    got = false
+    20.times do
+      break if (got = lock.flock(File::LOCK_EX | File::LOCK_NB))
+
+      sleep 0.1
+    end
+    exit 0 unless got
+    lock.truncate(0)
+    lock.write("#{Process.pid}\n")
+    lock.flush
+    Signal.trap('HUP', 'IGNORE')
+    srv = read_fields(path(dir, 'server'))
+    pid = srv['pid'].to_i
+    from = since(srv)
+    tick = 0
+    loop do
+      sleep INTERVAL
+      tick += 1
+      exit 0 unless File.directory?(dir)
+      why = gone(pid, srv['start'], tick)
+      if why
+        record(dir, srv, why, Time.now)
+        exit 0
+      end
+      # On the default server the team's seats are not the server's only sessions: once down has stopped
+      # them the server may run on, and this watcher ends with nothing to record.
+      exit 0 if srv['mode'] == 'default' && (m = mark(dir, from)) && m['state'] == 'down'
+    end
+  rescue SystemCallError, IOError
+    exit 0
+  end
+
+  def start(dir, socket, pid, mode, team)
+    abort 'server_watch: the server pid must be a number' unless pid =~ /\A[1-9][0-9]*\z/
+    abort "server_watch: the mode must be own or default, not #{mode}" unless %w[own default].include?(mode)
+    lstart = Platform.proc_start(pid)
+    abort "server_watch: no process has the pid #{pid}" unless lstart
+    folder!(dir)
+    return if running(dir)
+
+    me = File.expand_path(__FILE__)
+    fields = { 'pid' => pid, 'start' => lstart, 'watched' => utc(Time.now), 'socket' => socket, 'mode' => mode, 'team' => team }
+    # Two ups at once may both get here: the second watcher finds the lock taken and ends. The server file
+    # is the same for both, as they watch one server. Marks of an earlier down go: they were not written while
+    # this watcher watched (tl and sec on #632).
+    write_file(path(dir, 'server'), fields.map { |k, v| "#{k}: #{v}\n" }.join)
+    set_mark(dir, 'clear', '')
+    # The daemon: a new session, its folder /, its standard files /dev/null. Then it runs itself again with
+    # every other file closed, so no file of up's (a lock, a pipe) stays open in it for days.
+    Process.daemon
+    exec(RbConfig.ruby, me, 'run', dir, close_others: true)
+  end
+
+  # What status and up say about the last stop. Every value read from a file is escaped (esc), as fabrikito's
+  # lines that show the state folder are (#634).
+  def notice(dir, now)
+    srv = read_fields(path(dir, 'server'))
+    return [] if srv.empty? || now == 'running'
+    return [] if running(dir)
+
+    if alive?(srv)
+      m = mark(dir, since(srv))
+      return [] unless m && m['state'] == 'down'
+
+      return ["last stop: the team's seats were stopped by down at #{esc(m['time'])} (run by #{esc_once(m['who'])}); its tmux server runs on"]
+    end
+    started = epoch_of(srv['start'])
+    recs = Dir.glob(File.join(dir, 'stops', '*.txt')).sort.reverse
+    rec = recs.find do |r|
+      f = read_fields(r)
+      f['server pid'] == srv['pid'].to_s && f['server started'].to_s.start_with?(srv['start'].to_s)
+    end
+    if rec
+      f = read_fields(rec)
+      if f['class'] == 'expected'
+        ["last stop: the team's tmux server was stopped by down at #{esc(f['stopped'])} (#{esc_once(f['by'].to_s.sub(/\Adown, /, ''))}; record: #{esc(rec)})"]
+      else
+        ["NOTICE the team's tmux server stopped unexpectedly at #{esc(f['stopped'])}, without down (record: #{esc(rec)})"]
+      end
+    else
+      boot = Platform.boot_time
+      if boot && started && boot > started
+        ["NOTICE the team's tmux server is gone and no stop was recorded: the machine restarted at #{utc(Time.at(boot))}, after the server started at #{utc(Time.at(started))}"]
+      else
+        ["NOTICE the team's tmux server is gone and no stop was recorded: the watcher was not running when it stopped (server pid #{esc(srv['pid'])}, started #{esc(srv['start'])})"]
+      end
+    end
+  end
+
+  def set_mark(dir, what, who)
+    case what
+    when 'pending'
+      # who comes from TEAM_ROLE: escaped onto one line, so it cannot add a line of its own (sec on #632).
+      # pid start: the writer's start time, read by writer_alive?.
+      wstart = Platform.proc_start(Process.ppid)
+      write_file(path(dir, 'down.pending'),
+                 "time: #{utc(Time.now)}\nwho: #{esc(who)}\npid: #{Process.ppid}\n#{wstart ? "pid start: #{wstart}\n" : ''}")
+    when 'done'
+      File.rename(path(dir, 'down.pending'), path(dir, 'down')) if File.exist?(path(dir, 'down.pending'))
+    when 'clear'
+      %w[down down.pending].each do |n|
+        File.unlink(path(dir, n)) if File.exist?(path(dir, n)) || File.symlink?(path(dir, n))
+      end
+    else
+      abort "server_watch: mark takes pending, done or clear, not #{what}"
+    end
+  end
+end
+
+if $PROGRAM_NAME == __FILE__
+  require 'rbconfig'
+  cmd, dir, *rest = ARGV
+  abort 'usage: server_watch.rb start|running|notice|mark <folder> ...' if dir.to_s.empty?
+  case cmd
+  when 'start'
+    abort 'usage: server_watch.rb start <folder> <socket> <server pid> <own|default> <team file>' unless rest.size == 4
+    ServerWatch.start(dir, *rest)
+  when 'run'
+    ServerWatch.run(dir)
+  when 'running'
+    pid = ServerWatch.running(dir)
+    exit 1 unless pid
+    exit 2 if pid == :unknown # running, its pid not written yet: nothing is printed, so nothing acts on it
+
+    puts pid
+  when 'notice'
+    puts ServerWatch.notice(dir, rest[0].to_s)
+  when 'mark'
+    exit 0 unless File.directory?(dir)
+    ServerWatch.set_mark(dir, rest[0].to_s, rest[1].to_s)
+  else
+    abort "server_watch: unknown command #{cmd}"
+  end
+end

@@ -429,8 +429,70 @@ ow_yaml $T/owinst/teams/a.yaml o6 o6a own; ow_yaml $T/owinst/teams/b.yaml o6 o6b
 owr $T/ow6 $T/owinst/fabrikito -c $T/owinst/teams/a.yaml check
 [ $rc = 0 ] && echo "$out" | grep -F "b.yaml" | grep -qF "same state folder" && ! echo "$out" | grep -qF "c.yaml" && ok "check names another team file in teams/ with the same team:, and the state folder they share" || { bad "check with two team files of one team: (rc=$rc)"; ow_show; }
 
+# A TEAM_STATE_DIR that names a real team's state folder is no state folder of its own (#633): a real team (a file
+# in teams/) runs on its own server, and another team file outside teams/ with the same prefix and repository,
+# run from the owner's shell with TEAM_STATE_DIR naming that team's folder, would reach its seats on that server.
+# Its own state folder is another one, and no seat's variables are set, so only the files in teams/ tell it apart.
+ow_yaml $T/owinst/teams/r.yaml o8 o8 own; printf 'state: %s/owr8\n' $T >> $T/owinst/teams/r.yaml
+ow_yaml $T/owq8.yaml o9 o8 own
+s8=$OWT/owr8/tmux/server
+owr3 $T/owinst/fabrikito -c $T/owinst/teams/r.yaml up --no-view
+ow_one "$s8" && ow_up "$s8" o8-ob || { bad "the real team in teams/ did not start on its own server (#633)"; ow_show; }
+owr $T/owr8 TEAM_ROLE=live-test $T/owinst/fabrikito -c $T/owq8.yaml say ob hi-633
+[ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "$T/owinst/teams/r.yaml" && ow_up "$s8" o8-ob && ! grep -qF hi-633 $T/owr8/messages.log 2>/dev/null \
+  && ok "say as live-test with another team file and TEAM_STATE_DIR naming a real team's state folder is refused, naming that team's file, before any tmux call (#633)" || { bad "say as live-test into a real team's state folder (rc=$rc)"; ow_show; }
+owr $T/owr8 $T/owinst/fabrikito -c $T/owq8.yaml down --yes
+sleep 0.5
+[ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "$T/owinst/teams/r.yaml" && ow_up "$s8" o8-oa && ow_up "$s8" o8-ob \
+  && ok "down with another team file and TEAM_STATE_DIR naming a real team's state folder is refused, naming that team's file, and its seats stay up (#633)" || { bad "down into a real team's state folder (rc=$rc)"; ow_show; }
+# The same run from another checkout of fabrikito, whose teams/ is empty (#633): it cannot know the real team's
+# file, so the throwaway run's session check answers. The sessions there were started with another team file
+# (TEAM_CONFIG), so they are not the throwaway team's, from the owner's shell or from a seat of a third team.
+mkdir -p $T/owinst2/teams; cp $SRC/fabrikito $T/owinst2/fabrikito; for p in lib roles plugin; do ln -s $SRC/$p $T/owinst2/$p; done
+# ow8_back: starts the real team again if a case before stopped it (on main, before #633), so each case stands alone.
+ow8_back() { ow_up "$s8" o8-oa && ow_up "$s8" o8-ob && return; owr3 $T/owinst/fabrikito -c $T/owinst/teams/r.yaml up --no-view; }
+ow8_back
+# The refusal here comes from the session check, after say has opened the log of the state folder TEAM_STATE_DIR
+# names, and say records every attempt, a refused one as NOT-DELIVERED ("the text was typed either way"). So the
+# check is that no line with the message records it as delivered, not that there is no line at all.
+owr $T/owr8 TEAM_ROLE=live-test $T/owinst2/fabrikito -c $T/owq8.yaml say ob hi2-633
+[ $rc -ne 0 ] && echo "$out" | grep -qF "started with the team file $T/owinst/teams/r.yaml" && ow_up "$s8" o8-ob \
+  && ! { grep -F hi2-633 $T/owr8/messages.log 2>/dev/null | grep -vqF NOT-DELIVERED; } \
+  && ok "say as live-test from another checkout, TEAM_STATE_DIR naming a real team's state folder, is refused: the seat was started with another team file (#633)" || { bad "say as live-test from another checkout into a real team's state folder (rc=$rc)"; ow_show; }
+ow8_back
+owr $T/owr8 $T/owinst2/fabrikito -c $T/owq8.yaml down --yes
+sleep 0.5
+[ $rc -ne 0 ] && echo "$out" | grep -qF "started with the team file $T/owinst/teams/r.yaml" && ow_up "$s8" o8-oa && ow_up "$s8" o8-ob \
+  && ok "down from another checkout, TEAM_STATE_DIR naming a real team's state folder, is refused before any kill, and the seats stay up (#633)" || { bad "down from another checkout into a real team's state folder (rc=$rc)"; ow_show; }
+for c in "down --yes" "titles"; do
+  ow8_back
+  owr $T/owr8 TEAM_ROLE=tx TEAM_CONFIG=$T/owt.yaml TEAM_STATE_REAL=$OWT/owtst $T/owinst2/fabrikito -c $T/owq8.yaml $c
+  sleep 0.5
+  [ $rc -ne 0 ] && echo "$out" | grep -qF "started with the team file $T/owinst/teams/r.yaml" && ow_up "$s8" o8-oa && ow_up "$s8" o8-ob \
+    && ok "$c from a seat of a third team, TEAM_STATE_DIR naming a real team's state folder, is refused, and the seats stay up (#633)" || { bad "$c from a third team's seat into a real team's state folder (rc=$rc)"; ow_show; }
+done
+# The throwaway run's file comparison reads the hex copy of the team file when the session has one (#633 with
+# #651): on tmux 3.0 to 3.4 the plain TEAM_CONFIG comes back changed when its path holds a $, so the hex copy is
+# the one that says which file started the session. Here the two disagree, set by hand. ow_hex: hex_of's digits.
+ow_hex() { printf '%s' "$1" | od -An -v -tx1 | tr -dc '0123456789abcdef'; }
+ow8_back
+# The plain copy names the throwaway's own file, the hex copy the real team's: refused, naming the real team's file.
+tmux -S "$s8" set-environment -t '=o8-ob:' TEAM_CONFIG "$T/owq8.yaml"
+owr $T/owr8 TEAM_ROLE=live-test $T/owinst2/fabrikito -c $T/owq8.yaml say ob hi3-633
+[ $rc -ne 0 ] && echo "$out" | grep -qF "started with the team file $T/owinst/teams/r.yaml" && ! { grep -F hi3-633 $T/owr8/messages.log 2>/dev/null | grep -vqF NOT-DELIVERED; } \
+  && ok "a throwaway run compares the hex copy of the session's team file, not the plain one: the plain copy naming its own file does not make another team's seat its own (#633, #651)" || { bad "the throwaway comparison with the plain copy naming its own file (rc=$rc)"; ow_show; }
+tmux -S "$s8" set-environment -t '=o8-ob:' TEAM_CONFIG "$T/owinst/teams/r.yaml"
+# The other way round, as on a tmux that printed the plain copy changed: the hex copy names the throwaway's file, so
+# the session is its own, and the throwaway check does not refuse it.
+tmux -S "$s8" set-environment -t '=o8-ob:' TEAM_CONFIG_HEX "$(ow_hex "$T/owq8.yaml")"
+owr $T/owr8 TEAM_ROLE=live-test $T/owinst2/fabrikito -c $T/owq8.yaml say ob hi4-633
+! echo "$out" | grep -qF "started with" && ! echo "$out" | grep -qF "another team's" \
+  && ok "a throwaway run takes the session as its own when the hex copy names its file, whatever the plain copy says (#633, #651)" || { bad "the throwaway comparison with the hex copy naming its own file (rc=$rc)"; ow_show; }
+tmux -S "$s8" set-environment -t '=o8-ob:' TEAM_CONFIG_HEX "$(ow_hex "$T/owinst/teams/r.yaml")"
+owr3 $T/owinst/fabrikito -c $T/owinst/teams/r.yaml down --yes
+
 # No server is left behind by this area.
-for s in "$s1" "$s2" "$s3" "$s4"; do
+for s in "$s1" "$s2" "$s3" "$s4" "$s8"; do
   if [ -S "$s" ] && tmux -S "$s" has-session 2>/dev/null; then bad "a server is left at $s"; tmux -S "$s" kill-server 2>/dev/null; fi
 done
 e2e_end=ownserver # the last line: test/e2e.sh checks that the file ran to here

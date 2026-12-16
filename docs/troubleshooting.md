@@ -32,8 +32,11 @@ run on the default server, pass `--default-socket`. See [Throwaway teams](comman
 
 With `sessions.tmux_server: own` the message says instead that the team "would run on the server in its
 state folder", and why the state folder is not one of its own (`TEAM_STATE_DIR` is not set, names the
-folder the team file names itself, or this shell is a seat of that team). The fix is the same: run it
-with `test/live-env.sh`, which gives it a state folder of its own. `--default-socket` runs the file on
+folder the team file names itself or the one a team file in `teams/` names, or this shell is a seat of
+that team). A run that passes that rule but finds a seat started with another team file stops with
+"session ... was started with the team file ..., not with this throwaway team's file": the state folder
+is a real team's that this checkout's `teams/` does not hold ([#633](../../../issues/633)). The fix is
+the same: run it with `test/live-env.sh`, which gives it a state folder of its own. `--default-socket` runs the file on
 the server in its state folder, where the real team with that file runs, so pass it only for a team
 meant to run there.
 
@@ -114,6 +117,13 @@ You ran `attach` from inside tmux, on another server than the seat's: your own t
 `sessions.tmux_server: own`, or a live test's server. Switching a client there could move someone
 else's view, so `attach` stops and prints the command to use instead. Run it from a plain terminal,
 not inside tmux: `tmux -S '<socket>' attach -t '=<session>'`.
+
+### `status` or `up` says "NOTICE the team's tmux server stopped unexpectedly"
+
+The team's tmux server ended without `down`, and every seat ended with it. The notice gives the time the
+watcher saw the stop and the path of its record. Read the record to see how long the server ran. `up` starts
+the team again, and the notice then goes away. If the notice says no stop was recorded, either the machine
+restarted or the watcher was not running. See [The watcher of the tmux server](how-it-works.md#the-watcher-of-the-tmux-server).
 
 ### A seat is silent and does not answer
 

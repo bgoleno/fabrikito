@@ -25,14 +25,14 @@
 require 'yaml'
 require 'json'
 require 'pathname'
-# platform.rb is required by a path relative to this file's folder, made the working folder for that
+# platform.rb and from_label.rb are required by a path relative to this file's folder, made the working folder for that
 # require only (#465). On macOS, Ruby 2.6's File.expand_path drops U+200C (and the other characters #442
 # names) from an absolute path, and require_relative, require and load all expand the path they get: an
 # install folder whose name holds one failed to load here. A relative path is expanded against the working
 # folder as getcwd returns it, which keeps every character. Dir.chdir changes the process's folder for the
 # block (it warns when nested and is not thread-safe): this file is run only as a script, never required
 # from inside another chdir block, and no thread is started before this line.
-Dir.chdir(__dir__) { require './platform' }
+Dir.chdir(__dir__) { require './platform'; require './from_label' }
 
 # A message can hold a value from the team file, the environment or a file fabrikito does not own (a path, a
 # key, a YAML error quoting a line), so it is shown as log_field shows a field (#561): a control, line or bidi
@@ -242,6 +242,42 @@ RESERVED_FLAGS = {
   '--dangerously-skip-permissions' => [:with_mode, 'use permission_mode: bypassPermissions'],
   '--allow-dangerously-skip-permissions' => [:with_mode, 'use permission_mode']
 }.freeze
+
+# How claude reads the flags that take a value, from `claude --help` of Claude Code 2.1.316 (#154): its
+# parser (commander) gives a :required flag the next argument whatever it is, an :optional one the next
+# argument unless it starts with '-', and a :variadic one (declared `<x...>`) the next argument whatever it
+# is, as a :required one, then every next argument up to one that starts with '-' (sec on #655). So a
+# :required or :variadic flag cannot be the last item. `--flag=value` is one argument. Every flag not listed takes no value. A short flag is listed under
+# its own letter. validate_args_prompt uses it so a flag's value is not taken for a prompt.
+ARG_VALUES = {
+  required: %w[--agent --agents --append-system-prompt --append-system-prompt-file --autocompact --debug-file
+               --effort --environment --fallback-model --input-format --json-schema --max-budget-usd --model -n
+               --name --output-format --permission-mode --permission-prompt-tool --permission-prompts --plugin-dir
+               --plugin-url --remote-control-session-name-prefix --session-id --setting-sources --settings
+               --system-prompt --system-prompt-file --system-prompt-snapshot],
+  optional: %w[--cloud -d --debug --from-pr --prompt-suggestions --remote-control -r --resume --teleport -w
+               --worktree],
+  variadic: %w[--add-dir --allowedTools --allowed-tools --betas --disallowedTools --disallowed-tools --file
+               --mcp-config --tools]
+}.flat_map { |kind, flags| flags.map { |f| [f, kind] } }.to_h.freeze
+# Long flags that give claude a first turn of text, refused in every spelling (#154): --print prints the answer
+# to a prompt; the hidden --prefill and --prefill-b64 of 2.1.316 fill the input box, sent at the next Enter;
+# --cloud and its hidden alias --remote make their value the task of a cloud session (sec2 on #655).
+ARG_PROMPT_FLAGS = {
+  '--print' => 'runs claude in print mode with a prompt',
+  '--prefill' => "fills the seat's input box with text, sent at its next Enter",
+  '--prefill-b64' => "fills the seat's input box with text, sent at its next Enter",
+  '--cloud' => 'starts a cloud session whose task is its value',
+  '--remote' => 'starts a cloud session whose task is its value'
+}.freeze
+# The long flags the same --help lists with no value: a bare word after one of these is no value of it,
+# so the refusal names no --flag=value spelling for it.
+ARG_NO_VALUE = %w[--allow-dangerously-skip-permissions --ax-screen-reader --bg --background --bare --brief --chrome
+                  --continue --dangerously-skip-permissions --desktop --disable-slash-commands
+                  --exclude-dynamic-system-prompt-sections --fork-session --forward-subagent-text --help --ide
+                  --include-hook-events --include-partial-messages --no-chrome --no-session-persistence --print
+                  --replay-user-messages --restricted --safe-mode --strict-mcp-config --tmux --verbose
+                  --version].freeze
 
 # Folders fabrikito owns under the state folder: settings, launch and prompts are rewritten for every
 # start; bin holds the copies of claude the seats run, made by up when missing (#50); setup holds the
@@ -551,19 +587,31 @@ class TeamConfig
   # with sessions.tmux_server: own, one tmux server, so check names them. A file that does not parse, or
   # whose state: is not a usable path, is passed over: its own check says what is wrong with it.
   def same_state_files(dir)
-    mine = real_path(own_state_dir)
     me = real_path(@path)
+    files_with_state(dir, own_state_dir).reject { |f| real_path(f) == me }
+  end
+
+  # The team files in <dir> (the launcher's teams/, where real teams are kept) whose own state folder is
+  # <folder>, this file included. In own mode a TEAM_STATE_DIR that is one of them names a real team's state
+  # folder, and with it that team's server, so it is no state folder of its own for a throwaway run (#633).
+  def files_with_state(dir, folder)
+    want = real_path(folder)
     Dir.glob(File.join(dir, '*.{yaml,yml}')).sort.select do |f|
-      next false if real_path(f) == me
+      other = file_own_state_dir(f)
+      other && real_path(other) == want
+    end
+  end
 
-      c = (YAML.safe_load(File.read(f)) rescue nil)
-      next false unless c.is_a?(Hash) && c['team'].is_a?(String) && !c['team'].empty?
+  # The state folder a team file names itself (its state:, else the default for its team:), read from the file
+  # alone. A file that does not parse, or whose state: is not a usable path, gives nil: its own check says what
+  # is wrong with it.
+  def file_own_state_dir(f)
+    c = (YAML.safe_load(File.read(f)) rescue nil)
+    return nil unless c.is_a?(Hash) && c['team'].is_a?(String) && !c['team'].empty?
 
-      s = c['state']
-      other = if s.nil? then File.join(INSTALL, '.state', c['team'])
-              elsif s.is_a?(String) && s.start_with?('/', '~/') && !s.split('/').include?('..') then (expand(s) rescue nil)
-              end
-      other && real_path(other) == mine
+    s = c['state']
+    if s.nil? then File.join(INSTALL, '.state', c['team'])
+    elsif s.is_a?(String) && s.start_with?('/', '~/') && !s.split('/').include?('..') then (expand(s) rescue nil)
     end
   end
 
@@ -809,50 +857,13 @@ class TeamConfig
     text
   end
 
-  # Characters that look like the letters of `[from` and are not them (#515): every one-character entry of
-  # Unicode 18.0.0's confusables.txt for f, r, o, F, R, O, M and [, less the ASCII ones and those NFKD already
-  # turns into the letter or into another entry; for m, the file's one-character entries for `rn`, which is how
-  # it spells m (sec2 on #661); and the square brackets of other forms, from U+3010 on, which the file does not
-  # list for [.
-  LABEL_LOOKALIKES = {
-    'm' => "\u{560}\u{11700}\u{118E3}",
-    'f' => "\u{17F}\u{192}\u{284}\u{584}\u{1E9D}\u{A799}\u{AB35}\u{1017E}",
-    'F' => "\u{3DC}\u{7D3}\u{15B4}\u{A4DD}\u{A798}\u{10287}\u{102A5}\u{10525}\u{118A2}\u{118C2}\u{1CCDB}\u{1D213}",
-    'r' => "\u{433}\u{1D26}\u{2C85}\u{AB47}\u{AB48}\u{AB81}\u{16A19}",
-    'R' => "\u{1A6}\u{24C}\u{13A1}\u{13D2}\u{1587}\u{A4E3}\u{104B4}\u{16F35}\u{1CCE7}\u{1D216}",
-    'o' => "\u{3BF}\u{3C3}\u{3ED}\u{43E}\u{585}\u{5E1}\u{647}\u{665}\u{6BE}\u{6C1}\u{6D5}\u{6F5}\u{7CB}\u{840}\u{966}" \
-           "\u{9E6}\u{A66}\u{AE6}\u{B66}\u{BE6}\u{C02}\u{C66}\u{C82}\u{D02}\u{D20}\u{D66}\u{D82}\u{E50}\u{ED0}" \
-           "\u{101D}\u{1040}\u{10FF}\u{110B}\u{11BC}\u{17E0}\u{1A45}\u{1A80}\u{1A90}\u{1BEA}\u{1C82}\u{1D0F}\u{1D11}" \
-           "\u{2C9F}\u{AB3D}\u{1042C}\u{104EA}\u{1092C}\u{10D07}\u{11124}\u{11302}\u{114D0}\u{118C8}\u{118D7}",
-    'O' => "\u{39F}\u{41E}\u{555}\u{7C0}\u{B20}\u{CE6}\u{12D0}\u{1CBF}\u{2C9E}\u{2D54}\u{3007}\u{A4F3}\u{10292}" \
-           "\u{102AB}\u{1030F}\u{10404}\u{104C2}\u{10516}\u{10C17}\u{118B5}\u{118E0}\u{11DE0}\u{16AE9}\u{1CCE4}" \
-           "\u{1CCF0}\u{1E140}\u{1E2F0}\u{1FBF0}",
-    'M' => "\u{39C}\u{3FA}\u{41C}\u{13B7}\u{15F0}\u{16D6}\u{2C98}\u{A4DF}\u{102B0}\u{10311}\u{10C21}\u{1CCE2}",
-    '[' => "\u{2045}\u{2772}\u{27E6}\u{298B}\u{298D}\u{298F}\u{2997}\u{2E55}\u{2E57}\u{3010}\u{3014}\u{3016}" \
-           "\u{3018}\u{301A}"
-  }.freeze
-  LABEL_FROM = LABEL_LOOKALIKES.values.join.freeze
-  LABEL_TO = LABEL_LOOKALIKES.map { |to, from| to * from.length }.join.freeze
-  # Characters that render blank and are no space to Unicode: the Hangul fillers, the Khitan filler, the Braille
-  # blank and the null notehead. A reader takes one between `from` and the role for a space.
-  LABEL_BLANKS = "\u{115F}\u{1160}\u{3164}\u{FFA0}\u{16FE4}\u{2800}\u{1D159}"
-
-  # Whether text written by the owner (a kickoff, prompts.project) holds a [from ...] label, also in a spelling
-  # a reader would still take for one (#515): compatibility forms (NFKD: full-width, mathematical), look-alike
-  # letters and brackets (LABEL_LOOKALIKES, before NFKD too, as NFKD makes the long s an s), the blanks
-  # (LABEL_BLANKS) as spaces, then combining marks, format characters (zero-width, bidi, soft hyphen, tags) and
-  # controls other than whitespace removed. Text in other scripts and other brackets is left as it is: only `[`
-  # followed by `from` as a word counts, with any spaces between.
-  # Unassigned characters (\p{Cn}) are removed with the marks: to system ruby 2.6 (Unicode 12.1) every mark or
-  # format character of a later Unicode is one. Two copies are matched, as a control or such a character inside
-  # `from` hides it when kept, and one in place of the space after it joins `from` to the next word when removed:
-  # removed in one copy, a space in the other (sec2 on #661).
+  # Whether text written by the owner (a kickoff, prompts.project) holds a [from ...] label anywhere, also in a
+  # spelling a reader would still take for one (#515). The reading is lib/from_label.rb's, which say's check
+  # of a message line shares (#663).
   def from_label?(text)
-    t = text.tr(LABEL_FROM, LABEL_TO).unicode_normalize(:nfkd).tr(LABEL_FROM, LABEL_TO)
-    t = t.tr(LABEL_BLANKS, ' ').gsub(/[\p{M}\p{Cf}]/, '')
-    [t.gsub(/\p{Cn}|(?!\s)\p{Cc}/, ''), t.gsub(/[\p{Cn}\p{Cc}]/, ' ')].any? { |c| c.match?(/\[[\s\p{Z}]*from\b/i) }
+    FromLabel.anywhere?(text)
   end
-
+  
   # Lines a seat's rendered prompt has, counted as wc -l counts the output of `render`.
   def render_lines(id)
     t = render(id)
@@ -974,6 +985,100 @@ class TeamConfig
     a = claude['args'] || []
     die "'sessions.claude.args' must be a list" unless a.is_a?(Array)
     a.map(&:to_s)
+  end
+
+  # A prompt in args would reach every seat as its first turn, with no label, as if the owner had typed it;
+  # a seat's first turn is its kickoff (#154). The launcher puts these args before fabrikito's own flags and
+  # the kickoff, so a bare word anywhere here, not as a flag's value (ARG_VALUES), is a prompt for claude.
+  # Refused: -p, and the flags of ARG_PROMPT_FLAGS (--print, --prefill, --cloud and others, alone or as
+  # --flag=...; -p also among short flags such as -cp), a bare word, and
+  # anything after `--`. A flag not in ARG_VALUES takes no value, so a bare word after one is refused too,
+  # with the --flag=value spelling named. A flag that needs a value and is last would take fabrikito's next
+  # flag as its value, so it is refused as well.
+  # The launcher reads the args one per line (cmd_up, `cfg claude_args`), so an item holding a line break
+  # would reach claude as several arguments, each unchecked: a two-line value's later line a prompt, or a
+  # reserved flag past RESERVED_FLAGS (sec2 on #655). Refused before both checks, and so is every other control
+  # character (C0, DEL, C1: a carriage return, a tab, an escape), which no flag or value needs (sec on #655).
+  # The launcher reads every item of claude_args, not only the args, so each seat's items are checked too: a
+  # model value (sessions.claude.model or roles.<id>.model) is one of them (sec2 on #655). The args come first, so
+  # an args item is named by its own key.
+  def validate_args_lines
+    args.each { |a| refuse_control(a, 'sessions.claude.args: the item') }
+    roles.each_key do |id|
+      claude_args(id).each do |a|
+        next unless a =~ /\p{Cc}/
+
+        key = if a == model(id) then role(id)['model'] ? "roles.#{id}.model" : 'sessions.claude.model'
+              else "the claude arguments of roles.#{id}"
+              end
+        refuse_control(a, "#{key}: the value")
+      end
+    end
+  end
+
+  def refuse_control(item, what)
+    return unless item =~ /\p{Cc}/
+
+    if item =~ /[\n\r]/
+      die "#{what} '#{log_field(item)}' holds a line break: the launcher passes each line as an argument " \
+          'of its own, so its later lines would reach claude unchecked (a prompt, or a reserved flag). Write it on one line.'
+    end
+    die "#{what} '#{log_field(item)}' holds a control character (shown escaped): no flag or value needs one. Remove it."
+  end
+
+  def validate_args_prompt
+    a = args
+    i = 0
+    why = 'it would reach every seat as its first turn, with no label, as if the owner had typed it; a seat\'s first turn is its kickoff'
+    while i < a.length
+      arg = a[i]
+      i += 1
+      if arg == '--'
+        rest = a[i..-1]
+        die "sessions.claude.args: '#{log_field(rest.first)}' after '--' is a prompt: #{why}" unless rest.empty?
+        die "sessions.claude.args: '--' ends claude's flags, so whatever follows it is a prompt: #{why}"
+      end
+      unless arg.start_with?('-') && arg != '-'
+        prev = i > 1 ? a[i - 2] : nil
+        unknown = prev&.start_with?('--') && !prev.include?('=') && !ARG_VALUES.key?(prev) && !ARG_NO_VALUE.include?(prev)
+        hint = unknown ? " (if it is the value of #{log_field(prev)}, write '#{log_field("#{prev}=#{arg}")}')" : ''
+        die "sessions.claude.args: '#{log_field(arg)}' is a prompt, not a flag#{hint}: #{why}"
+      end
+      if arg.start_with?('--')
+        flag = arg.split('=', 2).first
+        die "sessions.claude.args: #{log_field(arg)} #{ARG_PROMPT_FLAGS[flag]}: #{why}" if ARG_PROMPT_FLAGS.key?(flag)
+        next if arg.include?('=')
+
+        i = take_value(a, i, flag)
+        next
+      end
+      # Short flags: -x, or several together (-cv). A letter that takes a value takes the rest of the
+      # argument, or the next argument.
+      arg[1..-1].each_char.with_index do |c, k|
+        die "sessions.claude.args: #{log_field(arg)} runs claude in print mode with a prompt: #{why}" if c == 'p'
+        next unless ARG_VALUES.key?("-#{c}")
+
+        i = take_value(a, i, "-#{c}") if k == arg.length - 2
+        break
+      end
+    end
+  end
+
+  # The index after flag's value, for a flag whose value is the next argument (ARG_VALUES).
+  def take_value(a, i, flag)
+    case ARG_VALUES[flag]
+    when :required, :variadic
+      die "sessions.claude.args: #{log_field(flag)} takes a value, and it is the last item, so it would take fabrikito's next flag instead" if i >= a.length
+      # A :variadic flag's first value is taken as a :required one is, whatever it starts with; only the later
+      # values stop at an item that starts with '-' (sec on #655).
+      i += 1
+      i += 1 while ARG_VALUES[flag] == :variadic && i < a.length && !a[i].start_with?('-')
+      i
+    when :optional
+      i < a.length && !a[i].start_with?('-') ? i + 1 : i
+    else
+      i
+    end
   end
 
   # The mode as `check` shows it. A legacy file sets it with a flag in args instead.
@@ -2883,6 +2988,7 @@ class TeamConfig
     prompts_project
     roles.each_key { |id| render(id) } # unknown @@placeholders and a project label fail here, not at launch
     any_mode = claude.key?('permission_mode') || roles.values.any? { |r| r.key?('permission_mode') }
+    validate_args_lines
     args.each do |a|
       flag = a.split('=', 2).first
       when_reserved, why = RESERVED_FLAGS[flag]
@@ -2890,6 +2996,7 @@ class TeamConfig
 
       die "sessions.claude.args: #{flag} is reserved: #{why}"
     end
+    validate_args_prompt
     # Bad rules and useless duplicates fail here, and so does a rule naming a path that is not valid UTF-8.
     roles.each_key { |id| validate_utf8_rules(id) }
     true
@@ -2928,6 +3035,8 @@ when 'validate'
   cfg.validate(missing_ok: args.first == '--missing-project-ok')
 when 'ids' then puts cfg.roles.keys
 when 'same_state_files' then puts cfg.same_state_files(args.fetch(0) { die 'same_state_files needs a folder' })
+when 'files_with_state'
+  puts cfg.files_with_state(args.fetch(0) { die 'files_with_state needs a folder' }, args.fetch(1) { die 'files_with_state needs a state folder' })
 when 'get'
   key = args.fetch(0) { die 'get needs a key' }
   case key

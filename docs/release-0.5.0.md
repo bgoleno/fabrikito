@@ -8,7 +8,9 @@ notices, what to do when you upgrade, and what the release still does not do. Th
 ## When you upgrade
 
 Nothing is required so far for most teams. A team file without the new key `sessions.tmux_server`
-runs on the default tmux server, as 0.4.0 does.
+runs on the default tmux server, as 0.4.0 does. Run `./fabrikito check` once: 0.5.0 refuses a
+`sessions.claude.args` that holds a prompt, or an item with a line break ([#154](../../../issues/154),
+below), which 0.4.0 passed on to every seat.
 
 One case needs a step: a team on the default server, run from a shell outside tmux whose `TMUX_TMPDIR`
 names a folder with a colon in its name, or a file. 0.4.0 ran such a team on the server under `/tmp`;
@@ -49,19 +51,23 @@ beside the running one. The same holds for a move back to `default`.
 - `up` starts the server with an environment of its own: it leaves out the seat's `TEAM_*` variables
   (but `TEAM_ROLE=live-test`), `TMUX`, `TMUX_PANE` and Claude Code's process variables, so a seat on it
   does not inherit those of the shell that ran `up`. A `TMPDIR` or `CLAUDE_CODE_TMPDIR` of the user's
-  own stays and reaches a seat with no `tmpdir`, as on the default server; a seat's own pair goes. A
-  seat's launcher marks its temp folder in `TEAM_TMPDIR`, so its `CLAUDE_CODE_TMPDIR` goes even after
-  its `TMPDIR` changed. A seat started before the upgrade has no mark until it is restarted: until then
-  its `CLAUDE_CODE_TMPDIR` goes only while it is its `TMPDIR`'s `claude/` ([#630](../../../issues/630)).
+  own stays and reaches a seat with no `tmpdir`, as on the default server; a seat's own temp folders
+  go. A seat's launcher marks its temp folder in `TEAM_TMPDIR`, and each of the two goes while it is
+  that folder or under it, also after the seat changed it ([#630](../../../issues/630),
+  [#645](../../../issues/645)). A seat started before the upgrade has no mark until it is restarted:
+  until then the two go only while `CLAUDE_CODE_TMPDIR` is its `TMPDIR`'s `claude/`.
   The server ends when its last seat does, and its pid is in `<state>/tmux/server.pid`.
 - `status` prints the server's line: `tmux server: <socket>, running, pid <n>`, or `not running`.
 - `attach` from a pane of another tmux server refuses, since switching that client could move someone
   else's, and prints the command to run from a plain terminal: `tmux -S '<socket>' attach -t '=<session>'`.
 - `down` ends each seat's session by name and never stops the whole server.
 - A team file outside `teams/` with this key runs only with a state folder of its own, named by
-  `TEAM_STATE_DIR` (`test/live-env.sh run` names one). `--default-socket` lets it run anyway, on the
-  server in its state folder, which for a copy of a real team's file is the real team's server: so the
-  flag is only for a team meant to run there.
+  `TEAM_STATE_DIR` (`test/live-env.sh run` names one). A `TEAM_STATE_DIR` that names the state folder
+  of a team file in `teams/` is not one: the refusal names that file ([#633](../../../issues/633)). In
+  such a throwaway run, every command that checks sessions takes a session started from another team
+  file, or with none stored, for another team's, and refuses to act on it. `--default-socket` lets the
+  file run anyway, on the server in its state folder, which for a copy of a real team's file is the real
+  team's server: so the flag is only for a team meant to run there.
 - Session names stay machine-wide in `SendMessage`, so `sessions.prefix` must stay unique on the host
   with either value.
 - The reference pages describe the key where it applies ([#624](../../../issues/624)): the
@@ -90,6 +96,50 @@ beside the running one. The same holds for a move back to `default`.
 
 ## Changed
 
+**`check` and `up` refuse a prompt in `sessions.claude.args`** ([#154](../../../issues/154))
+
+- A prompt in the args would reach every seat as its first turn, unlabelled, as if you had typed it.
+  `check` and `up` now refuse a team file whose args hold one, naming the key and the value: `-p` or
+  `--print`, a flag that fills the input box or makes a cloud session's task, a bare word that is no
+  flag's value, anything after `--`, or a flag that needs a value as the last item. A bare word after a
+  long flag that `claude --help` (Claude Code 2.1.316) does not list is refused too, with the hint to
+  write `--flag=value`.
+- An item of the args, or a `model` value, that holds a line break or another control character is
+  refused: the launcher reads the args one per line, so such an item reached `claude` as several.
+
+**A seat whose state folder path holds a space or shell syntax starts** ([#562](../../../issues/562), [#505](../../../issues/505))
+
+- `up` typed the launch script's path into each seat's shell, which split it at a space, expanded
+  `$HOME` and ran what followed a `;`. The path now goes in the session's environment, and the line `up`
+  types is a constant. `status` shows such a seat's executable whole.
+- `up` stores the state folder and the team file a second time as hex digits, since tmux 3.0 to 3.4
+  print a stored `$` before a letter, `_` or `{` with a backslash added. `down`, `say`, `status` and
+  `up` compare that copy, so they know such a seat as the team's own on every tmux. A session started
+  before the upgrade has no hex copy: on tmux 3.0 to 3.4 with such a `$` in the path, the team's
+  commands still refuse it as another team's, and the command the refusal prints sets the copy.
+
+**The memory deny names the memory folder's real location** ([#498](../../../issues/498))
+
+- When `projects/`, a project's folder or its `memory` folder under the Claude Code config folder is
+  a link, each seat's settings also deny `Edit` on the folder it leads to. Claude Code before 2.1.268
+  compares an `Edit` rule with that real location only. Without a link, the generated settings are
+  unchanged.
+
+**The `[from ...]` label check sees through look-alikes** ([#515](../../../issues/515))
+
+- The check that keeps a `[from ...]` label out of the kickoff and `prompts.project` now also catches a
+  label written with look-alike letters from other scripts, other square brackets, combining marks,
+  control characters or blank-looking characters. Other scripts and other bracket shapes used plainly
+  still pass.
+
+**Every prompt has a Testing section** ([#640](../../../issues/640))
+
+- Every seat's prompt has a generated `## Testing` section, after the shared and project text, which
+  states the pace once: before a task, cite the base's merge gate and run the quick checks; at each
+  head, the author runs the checks with the suite narrowed to what the change touches, and the EM runs
+  the whole gate once on the stacked pull requests. The gate skills point to it, and no skill names
+  `E2E_AREAS`. A team whose shared prompt is its own file gets it too ([Gate](gate.md)).
+
 **The tmux lines of `check`** ([#320](../../../issues/320))
 
 - `check` prints a `tmux` line for every team: `the default server for this shell, socket <path>`, or
@@ -116,6 +166,8 @@ beside the running one. The same holds for a move back to `default`.
   Automation prompt. 0.4.0's page said the line had not been run.
 - A new page: a grep pattern that starts with a dash is read as options, and BSD and GNU grep then
   differ ([#665](../../../issues/665)).
+- A new page: in Claude Code's Bash tool, `grep` can be a shell function that skips binary and
+  git-ignored files ([#668](../../../issues/668)).
 - [Knowledge pages](knowledge.md#the-pages-own-check) says what the pages' own check refuses and how
   to run it ([#603](../../../issues/603)).
 
@@ -151,6 +203,9 @@ beside the running one. The same holds for a move back to `default`.
   already did for control characters and bidi overrides. The team file checks escape them the same way
   in the paths, keys and file text their messages quote (a seat folder's `.git` file among them). A
   path holding one now shows the hidden character instead of reading like another folder. See [The message log](messaging.md#the-message-log).
+- The same escape covers the remaining invisible characters: the soft hyphen, U+034F, the Hangul
+  fillers, U+180B to U+180F, U+2060 to U+2064, U+206A to U+206F, U+FFF9 to U+FFFB and the tag
+  characters U+E0000 to U+E007F ([#619](../../../issues/619)).
 
 **`check`, `status` and `up` show paths escaped** ([#561](../../../issues/561))
 
@@ -180,7 +235,14 @@ beside the running one. The same holds for a move back to `default`.
   ([#569](../../../issues/569)): a control character other than tab, a variation selector, a line or
   paragraph separator, a Hangul filler or the Braille blank, and a line that starts a link-reference
   definition. It also refuses a protocol-relative link (`//host`) and `/users/` or `/volumes/` paths in
-  any case, and finds code blocks inside block quotes and list items as CommonMark does.
+  any case, and finds code blocks inside block quotes and list items as CommonMark does. It opens a
+  fence only where CommonMark does (at most three columns in, a tab to the next stop of four), and it
+  and the older assertion in the same area read `file:` by one rule ([#643](../../../issues/643),
+  [What it refuses](knowledge.md#what-it-refuses)).
+- `test/live-env.sh run` clears what makes a shell a seat's (every `TEAM_*` and `CLAUDE*` variable,
+  `TMUX`, `TMUX_PANE` and the run-exclusive marker among them) and passes on the sign-in (`CLAUDE_CODE_OAUTH_*`),
+  `CLAUDE_CONFIG_DIR` and the provider (`CLAUDE_CODE_USE_*`), so a live test run from a seat gets what
+  one run from a terminal gets ([#329](../../../issues/329), [Live tests](testing.md#live-tests)).
 - The end-to-end test gives the same result on macOS with no locale, with `LC_ALL=C` and under a UTF-8
   locale: its own checks read files as UTF-8 whatever the locale ([#366](../../../issues/366),
   [On Linux](testing.md#on-linux)).

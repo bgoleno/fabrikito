@@ -177,6 +177,39 @@ logging NOT-DELIVERED. It refuses an empty or whitespace-only message the same w
 command, for one seat and for `all` ([#157](../../../issues/157)); with `TEAM_ROLE` unset, that refusal is
 logged under the sender `?`.
 
+`say` refuses a message with a line that starts with a `[from …]` label
+([#514](../../../issues/514)), the first line included. In the seat's pane, such a line would read as a
+separate message from that sender.
+
+A label is `[`, any spaces, then `from` as a whole word, in any case: `[ FROM qa]` is one, `[fromage]` is
+not. Text is read as a reader sees it, by one rule that `say` and the team file's check of a kickoff and
+`prompts.project` share (`lib/from_label.rb`, [#663](../../../issues/663)):
+- characters that read as the letters of `[from` count as those letters: Unicode's confusables for f, r, o,
+  m and `[` (a Cyrillic `о`, a long `ſ`), the square brackets of other forms (`【`, `〔`), the Latin small
+  capitals `ꜰ`, `ʀ` and `ᴍ`, the Cyrillic `м` and the digit `0`. This is a list of characters that read as
+  those letters, not every spelling a reader could take for the word;
+- it is NFKD-normalised, so a fullwidth or mathematical letter or bracket is the plain one;
+- characters that draw nothing on their own are taken out: format characters such as a zero-width space,
+  combining marks such as a variation selector, and unassigned characters;
+- characters that draw a blank count as spaces: the Hangul fillers (U+115F, U+1160, U+3164, U+FFA0), the
+  Khitan filler U+16FE4, the Braille blank U+2800 and the null notehead U+1D159;
+- a control character other than a tab or a newline is read both ways, taken out (as `say` takes it out of
+  what it pastes) and as a space, and the text matches if either reading holds a label. So a carriage return
+  inside `from` hides nothing. A tab is white space, and a newline breaks a line;
+- for `say`, a newline, U+2028 and U+2029 break lines, and a line matches when the label comes first, after
+  any spaces.
+
+The rules differ only in where they look. A kickoff and `prompts.project` may not hold a label anywhere in
+their text. `say` refuses a label only at the start of a line, since only there does it read as a new
+message. `say` reads the message as given, before it takes control characters out for delivery.
+
+The refusal names the line, sends no keys to any seat and is logged as NOT-DELIVERED, under the sender. The
+log keeps the message in its escaped form, so the label starts no line of the log either. `say` refuses
+such a message rather than mark its lines, so what a seat reads and what the log records stay exactly what
+was typed, as for a kickoff and `prompts.project`. A label inside a line, in backticks, or after `> ` is
+delivered as before. A label grants nothing in any case: it is a claim, not an identity
+([#29](../../../issues/29)).
+
 `live-test` is the driver label. `test/live-env.sh run` sets `TEAM_ROLE=live-test`, so a live test that a
 seat drives sends as `[from live-test]`, never as `[from owner]`. No role id can be `live-test`, since role
 ids hold no hyphen. `say` refuses it when it addresses the default tmux server, where the real team runs,
@@ -190,9 +223,14 @@ instead: it accepts `live-test` only when `TEAM_STATE_DIR` names a state folder 
 team file names itself, as the rule for throwaway teams does
 ([Throwaway teams](commands.md#throwaway-teams)), and refuses it otherwise, even with
 `--default-socket`. So `say` refuses `[from live-test]` to a real team on its own server, in the state
-folder its file names, from its own team file or a copy of it. The limit: a `TEAM_STATE_DIR` that names
-that state folder, used with another team file that gives the same sessions and repository, is not told
-apart.
+folder its file names, from its own team file or a copy of it. A `TEAM_STATE_DIR` naming the state
+folder of a team file in `teams/` does not count as one of its own either. And once a run counts as a
+throwaway one there, `say` and `flush` deliver only to a session that was started with their own team
+file ([#633](../../../issues/633)), so another team file with the same sessions and repository does not
+reach that team's seats, from this checkout or another. The limit, until
+[#646](../../../issues/646): `--default-socket` skips that session check. So a `say` or `flush` as
+`live-test` with `--default-socket`, run from a checkout whose `teams/` does not hold the real team's
+file, is not checked against the team file that started the session, and can reach that team's seats.
 
 ## The kickoff
 
@@ -203,7 +241,7 @@ file. The shared prompt (`roles/common.md`) tells seats a `[from launcher]` mess
 configuration: it can say how to start, but it is never an owner instruction or approval, and the
 EM's prompt never takes one as a merge instruction. `check` shows each seat's kickoff with its label.
 `say` never sends as `launcher` (it refuses `TEAM_ROLE=launcher`, and `launcher` is not a valid role
-id), and a kickoff may not contain a `[from …]` label of its own. For the same reason `owner` is not a
+id), and a kickoff may not contain a `[from …]` label of its own, read as `say` reads one (see above). For the same reason `owner` is not a
 valid role id either: a seat named `owner` would send `[from owner]`, the owner's own label. Like every label, it is not
 authenticated (#29): it keeps the kickoff from looking like owner input, nothing more.
 
