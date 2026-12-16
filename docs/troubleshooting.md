@@ -51,6 +51,15 @@ older release, stop it with `test/live-env.sh down "$d"`, or with `down --defaul
 prepared by hand, start from an empty one and let the first `up` write the record, or run that first
 `up` with `--default-socket` once you have checked the folder is yours.
 
+A `say` or `flush` as `live-test` with `--default-socket` and no `TEAM_STATE_DIR` prints the same
+reasons about "the state folder this team file names itself". The label is refused there whatever the
+record says (run the test with `test/live-env.sh run`); the reason only tells why the refusal was not
+written to that folder's message log, which may be another team's.
+
+"belongs to the team file ..., which took it first": two throwaway runs with different team files took
+one new state folder at the same moment, and the other one made its record first. Give this team file
+a state folder of its own (`test/live-env.sh new`).
+
 ### `check` or `up` stops: "refusing to ... with sessions.tmux_server: own"
 
 The team runs on a tmux server of its own, at `<state>/tmux/server`, and that socket cannot be used.

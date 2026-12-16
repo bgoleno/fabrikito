@@ -676,6 +676,36 @@ class TeamConfig
     end
   end
 
+  # Takes a state folder that was nobody's for this team file (#646): what a throwaway run does with the first
+  # thing it writes into a folder its check found free. The record is made under its own name with O_EXCL, so
+  # it is never replaced: of two runs that both found the folder free, one makes the record, and the other
+  # finds it there and stops unless it names its own team file. A rename, as write_state_record does it, would
+  # let the last of the two win after both had written into the folder. O_EXCL does not follow a link at the
+  # name either. For the moment between the making and the writing the record is empty, which every reader
+  # takes for a record that cannot be read (it fails closed); a second run of the same team file waits that
+  # moment out here.
+  def claim_state_record
+    rec = state_record_path
+    begin
+      File.open(rec, File::WRONLY | File::CREAT | File::EXCL | File::NOFOLLOW, 0o600) { |f| f.write("#{@path}\n") }
+      return
+    rescue Errno::EEXIST
+      nil
+    rescue SystemCallError => e
+      die "the record of the team file that started this state folder could not be written to #{rec} (#{e.message})"
+    end
+    verdict = nil
+    20.times do
+      verdict = state_record_verdict
+      break unless verdict.first == 'unreadable'
+      sleep 0.05
+    end
+    return if verdict.first == 'own'
+
+    whose = verdict.first == 'other' ? "belongs to the team file #{verdict[1]}, which took it first (its record: #{rec})" : "has a record that is not this team file's (#{rec}: #{verdict[1] || 'it changed while it was read'})"
+    die "the state folder #{state_dir} #{whose}. Nothing else was written there. Use another state folder for this team file."
+  end
+
   # What the record says of this team file, for a throwaway run (#646):
   #   free        no record, and the state folder is empty or not there: nobody's yet
   #   own         the record names this team file
@@ -3223,6 +3253,7 @@ when 'files_with_state'
   puts cfg.files_with_state(args.fetch(0) { die 'files_with_state needs a folder' }, args.fetch(1) { die 'files_with_state needs a state folder' })
 when 'state_record' then puts cfg.state_record_verdict
 when 'write_state_record' then cfg.write_state_record
+when 'claim_state_record' then cfg.claim_state_record
 when 'get'
   key = args.fetch(0) { die 'get needs a key' }
   case key

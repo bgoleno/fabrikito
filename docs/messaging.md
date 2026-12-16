@@ -265,8 +265,14 @@ One refused attempt is recorded nowhere ([#646](../../../issues/646)): a `say` o
 throwaway run with `sessions.tmux_server: own` ([Throwaway teams](commands.md#throwaway-teams)), or as
 `live-test` there, that is refused because the state folder or a session it addresses is another
 team's. The log it would write to is that team's, so it writes nothing into that state folder (no log
-line, no lock, no temporary file) and prints the reason to the terminal only. A refused attempt in a
-team's own state folder, between its seats or by a throwaway run in its own folder, is logged as above.
+line, no lock, no temporary file) and prints the reason to the terminal only. The state folder a team
+file names itself can be another team's too: a copy of a real team's file names that team's folder, and
+`--default-socket` takes a `live-test` call from the copy past the throwaway rule. The label is refused
+there in any case, and that refusal is logged only where the folder's record (`team-file`) names the
+caller's own team file, or the folder is new or empty (the call then makes the record first). Where the
+record names another team file, is missing from a folder that holds files, or cannot be read, nothing
+is written. A refused attempt in a team's own state folder, between its seats or by a throwaway run in
+its own folder, is logged as above.
 
 The log is not meant to be written through a link ([#194](../../../issues/194)). When `messages.log` is a symlink, a
 FIFO or a hard link (a file with a second name), `say` delivers nothing and writes no line: it prints

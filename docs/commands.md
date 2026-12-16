@@ -196,8 +196,9 @@ the state folder, and a throwaway run takes the folder `TEAM_STATE_DIR` names fo
 
 - that record names its own team file (the same file on the disk, whatever the text of the path, so a
   link to the file or another spelling of its path is the same file), or
-- the folder is not there yet, or is empty. A throwaway `up`, `say` or `flush` then writes the record
-  before anything else.
+- the folder is not there yet, or is empty. A throwaway `up`, `say` or `flush` then makes the record
+  before anything else, and never replaces one: when two runs with different team files find one empty
+  folder at the same moment, the second stops at the first one's record.
 
 A record that names another team file, a folder that holds anything and has no record, and a record
 that is not one `up` wrote (a link, a FIFO, a folder, a file with a second name, or other text) all
@@ -218,7 +219,9 @@ Otherwise the commands above refuse the same way, before any tmux call.
 folder, where the real team with that file runs, so it is only for a team meant to run there: with it,
 `up` writes its own record over the one that is there. A `say` or `flush` as a live test
 (`TEAM_ROLE=live-test`) is checked as a throwaway run with or without it
-([`say`](messaging.md#say)).
+([`say`](messaging.md#say)), and where it is refused in the state folder its team file names itself,
+it writes there only when the record says the folder is that file's
+([The message log](messaging.md#the-message-log)).
 
 Not covered: `status` and `migrate` do not apply the throwaway rule (above), and a team file under
 `teams/` whose name does not end in `.yaml` or `.yml` is not found by the lookup. Without

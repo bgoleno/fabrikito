@@ -133,13 +133,16 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   (subfolders included, folders compared as the disk compares them), and whose record says it is this
   team file's. The record is `team-file` in the state folder: every `up` writes the path of its team
   file there, as a new file renamed into place, and a seat is denied writes to it, as to the message
-  log. A throwaway run reads it only as a regular file with one name, and compares the file it names
+  log. A throwaway run that takes a folder that was empty makes the record under its own name instead
+  and never replaces one, so two such runs at once cannot both take the folder. A throwaway run reads it only as a regular file with one name, and compares the file it names
   with its own team file as files, not as text. A record that names another file, no record in a folder
   that holds anything, and a link, a FIFO, a folder or other text there all refuse the run before it
   writes anything into the folder or starts or reaches a session; only a folder that is missing or
   empty is free to take. A `say` or `flush` as a live test is held to the same rule with or without
   `--default-socket`, and a refused throwaway `say` or `flush` writes nothing into the other team's
-  state folder or message log ([#646](../../../issues/646)). This too guards against a mistake, not an
+  state folder or message log. Nor does a refused live-test one in the folder its team file names
+  itself, unless the record says that folder is this file's or the folder is new
+  ([#646](../../../issues/646)). This too guards against a mistake, not an
   attack: the record is a file the machine user can write, `--default-socket` from your own shell
   overrides the rule, `status` and `migrate` do not apply it, and without
   `sessions.tmux_server: own` the record is written and not read: a throwaway run is kept apart there

@@ -253,6 +253,12 @@ owr3 TEAM_STATE_DIR=$T/ow3st $S -c $T/ow3.yaml say oa hi-320
 # passes the throwaway rule, so the label's own rule is what answers).
 owr3 TEAM_ROLE=live-test $S -c $T/ow3.yaml say --default-socket oa hi-320
 [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "TEAM_ROLE 'live-test'" && echo "$out" | grep -qF "TEAM_STATE_DIR" && ok "say as live-test is refused on a team's own server when TEAM_STATE_DIR did not name another state folder" || { bad "say as live-test without TEAM_STATE_DIR in own mode"; ow_show; }
+# That refusal is logged in the folder the file names itself, which was not there: the folder's record is made
+# with it, so the folder is this file's from its first file on and the next refusal is logged there too (#646).
+owr3 TEAM_ROLE=live-test $S -c $T/ow3.yaml say --default-socket oa hi15-646
+ow_recf $T/ow3st $T/ow3.yaml && [ $rc -ne 0 ] && [ "$(grep -c "live-test	oa	NOT-DELIVERED	hi" $T/ow3st/messages.log 2>/dev/null)" = 2 ] \
+  && ok "a refused say as live-test that makes the state folder its team file names itself makes the folder's record too, and a second refusal is logged there (#646)" \
+  || { bad "the record of a state folder that a refused live-test say made (rc=$rc)"; ls -la $T/ow3st 2>&1 | head -6; cat $T/ow3st/messages.log 2>&1 | tail -3; ow_show; }
 # A copy of a team file, used from a seat of the team (tl on #593): the seat carries TEAM_STATE_DIR, the team's
 # state folder, which is not the copy's own, so the folder alone would let the copy reach the team's server.
 # A shell that is a seat (TEAM_CONFIG another file) of the team whose state folder that is (TEAM_STATE_REAL) is
@@ -270,6 +276,12 @@ owr $T/owop $S -c $T/ow1.yaml status
 [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "open to others" && ok "status is refused, with the reason, when the socket folder is open to others" || { bad "status with an unsafe socket folder"; ow_show; }
 owr3 $S -c $T/ow3.yaml up --no-view --default-socket
 ow_one "$s3" && ow_up "$s3" o3-oa && ok "--default-socket lets up go ahead for such a file, on the team's own server" || { bad "up --default-socket in own mode"; ow_show; }
+# The refused live-test label is still recorded in the team file's own state folder, as any refused attempt in a
+# team's own message log, where the folder's record names that file (#646): up has just written it.
+owr3 TEAM_ROLE=live-test $S -c $T/ow3.yaml say --default-socket oa hi13-646
+[ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "TEAM_ROLE 'live-test'" && grep -F hi13-646 $T/ow3st/messages.log 2>/dev/null | cut -f2-4 | grep -qx "live-test	oa	NOT-DELIVERED" \
+  && ok "say --default-socket as live-test, refused in the team file's own state folder whose record names that file, is recorded in that folder's message log as before (#646)" \
+  || { bad "the record of a refused live-test say in the team file's own state folder (rc=$rc)"; tail -2 $T/ow3st/messages.log 2>&1; ow_show; }
 owr3 $S -c $T/ow3.yaml down --yes --default-socket
 sleep 0.5
 ! tmux -S "$s3" has-session 2>/dev/null && ok "down --yes --default-socket stops that team, and no server is left" || bad "o3's server is still up"
@@ -308,6 +320,18 @@ mkdir -p $T/owinst/teams; cp $SRC/fabrikito $T/owinst/fabrikito; for p in lib ro
 ow_yaml $T/owinst/teams/a.yaml o6 o6a own; ow_yaml $T/owinst/teams/b.yaml o6 o6b own; ow_yaml $T/owinst/teams/c.yaml o7 o7 own
 owr $T/ow6 $T/owinst/fabrikito -c $T/owinst/teams/a.yaml check
 [ $rc = 0 ] && echo "$out" | grep -F "b.yaml" | grep -qF "same state folder" && ! echo "$out" | grep -qF "c.yaml" && ok "check names another team file in teams/ with the same team:, and the state folder they share" || { bad "check with two team files of one team: (rc=$rc)"; ow_show; }
+# A subfolder of teams/ that cannot be listed (#646: the lookup enters subfolders): the list of team files is
+# not whole, so check says that the comparison was not made, and does not leave its lines out without a word.
+owlk="check says that the team files in teams/ could not be compared with this one when a subfolder there cannot be listed (#646)"
+mkdir $T/owinst/teams/locked; chmod 000 $T/owinst/teams/locked
+if ls $T/owinst/teams/locked >/dev/null 2>&1; then
+  skip "$owlk" "this user lists a folder with no permission bits"
+else
+  owr $T/ow6 $T/owinst/fabrikito -c $T/owinst/teams/a.yaml check
+  [ $rc = 0 ] && echo "$out" | grep -F "ATTENTION" | grep -F "same state folder" | grep -qF "could not be checked" && echo "$out" | grep -qF "ROLE " \
+    && ok "$owlk" || { bad "$owlk (rc=$rc)"; echo "$out" | grep -i -E "ATTENTION|listed" | head -4; ow_show; }
+fi
+chmod 700 $T/owinst/teams/locked; rmdir "$T/owinst/teams/locked"
 
 # A TEAM_STATE_DIR that names a real team's state folder is no state folder of its own (#633): a real team (a file
 # in teams/) runs on its own server, and another team file outside teams/ with the same prefix and repository,
@@ -407,6 +431,27 @@ for c in "say --default-socket ob hi7-646" "flush --default-socket ob"; do
     && ok "${c%% *} --default-socket as live-test from another checkout, TEAM_STATE_DIR naming a state folder that a real team's file started, is refused by the folder's record: the seat's pane, the folder and its message log stay as they were (#646)" \
     || { bad "${c%% *} --default-socket as live-test into a state folder whose record names a real team's file (rc=$rc)"; ow_show; ow_diff; }
 done
+# The same where the folder is the one the copy names itself (#646): a copy of the real team's file, with its
+# state:, and no TEAM_STATE_DIR. --default-socket lifts the throwaway rule, and the label is refused. That
+# refusal is recorded in the folder's message log only where the folder is this file's by its record (or
+# nobody's yet): here the record names the real team's file, so the log is that team's and nothing is written.
+cp $T/owinst/teams/r.yaml $T/owq8c.yaml
+for c in "say --default-socket ob hi12-646" "flush --default-socket ob"; do
+  ow8_back; ow_before $T/owr8; owp0=$(ow8_pane); owk0=$(ow8_keys)
+  owr3 TEAM_ROLE=live-test $T/owinst2/fabrikito -c $T/owq8c.yaml $c
+  sleep 0.5
+  [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "TEAM_ROLE 'live-test'" && echo "$out" | grep -qF "belongs to the team file $T/owinst/teams/r.yaml" \
+    && [ "$(ow8_pane)" = "$owp0" ] && [ "$(ow8_keys)" = "$owk0" ] && ow_same $T/owr8 \
+    && ok "${c%% *} --default-socket as live-test from a copy of a real team's file, which names that team's state folder itself, is refused with nothing recorded: the seat's pane, the folder and its message log stay as they were (#646)" \
+    || { bad "${c%% *} --default-socket as live-test from a copy that names a real team's state folder itself (rc=$rc)"; ow_show; ow_diff; }
+done
+# With no record there (a team that a release before the record started), the folder may be another team's too.
+rm -f "$T/owr8/team-file"; ow_before $T/owr8
+owr3 TEAM_ROLE=live-test $T/owinst2/fabrikito -c $T/owq8c.yaml say --default-socket ob hi14-646
+[ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "TEAM_ROLE 'live-test'" && echo "$out" | grep -qF "no record" && ow_same $T/owr8 \
+  && ok "say --default-socket as live-test from a copy that names itself a state folder with files and no record is refused with nothing recorded there (#646)" \
+  || { bad "say --default-socket as live-test from a copy that names itself a state folder with no record (rc=$rc)"; ow_show; ow_diff; }
+ow_rec $T/owr8 $T/owinst/teams/r.yaml
 # The cases from here to the hex copies are the session check's (#633). The record is set by hand to name the
 # throwaway's file, as if that file had started the folder: the record then lets the run through, and only the
 # team file the sessions were started with, the real team's, stands in its way.
@@ -571,6 +616,26 @@ owr $T/owq10st $T/owinst/fabrikito -c $T/owq9.yaml say ob hi11-646
 [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "belongs to the team file" && ow_same $T/owq10st \
   && ok "a throwaway say is refused, with nothing written, in a state folder that another throwaway team's say took first (#646)" \
   || { bad "a throwaway say into a state folder another throwaway team's say took first (rc=$rc)"; ow_show; ow_diff; }
+# Taking a folder that was nobody's makes its record and never replaces one (#646): of two throwaway runs that
+# both found one empty folder free, only the first takes it. The second finds the first one's record where its
+# own would go and stops, with the record as it was. The step is run alone here, as say, flush and up run it.
+owcl() { out=$(env TEAM_STATE_DIR=$1 ruby $SRC/lib/team_config.rb "$2" claim_state_record 2>&1 </dev/null); rc=$?; }
+mkdir $T/owq11st
+owcl $T/owq11st $T/owq8.yaml; owcl1=$rc
+ow_recf $T/owq11st $T/owq8.yaml; owcl2=$?
+ow_before $T/owq11st
+owcl $T/owq11st $T/owq9.yaml
+[ $owcl1 = 0 ] && [ $owcl2 = 0 ] && [ $rc -ne 0 ] && echo "$out" | grep -qF "$T/owq8.yaml" && ow_same $T/owq11st \
+  && ok "a throwaway run that takes a free state folder makes its record, and a second team file that found the same folder free is stopped by that record, which stays as it was (#646)" \
+  || { bad "two throwaway team files taking one free state folder (first rc=$owcl1 record=$owcl2, second rc=$rc)"; echo "$out" | head -3; ls -la $T/owq11st 2>&1 | head -6; ow_diff; }
+owcl $T/owq11st $T/owq8.yaml
+[ $rc = 0 ] && ow_same $T/owq11st && ok "taking a state folder whose record already names the run's team file passes and leaves the record as it was (#646)" \
+  || { bad "taking a state folder whose record names the run's own team file (rc=$rc)"; echo "$out" | head -3; ow_diff; }
+mkdir $T/owq12st; ln -s $T/owq12.target $T/owq12st/team-file
+owcl $T/owq12st $T/owq8.yaml
+[ $rc -ne 0 ] && [ -L $T/owq12st/team-file ] && [ ! -e $T/owq12.target ] \
+  && ok "taking a free state folder does not write through a link put where its record goes: the run stops (#646)" \
+  || { bad "taking a state folder with a link where the record goes (rc=$rc)"; echo "$out" | head -3; ls -la $T/owq12st $T/owq12.target 2>&1 | head -6; }
 
 # The lookup of a real team's file in teams/ (#646) finds one in a subfolder, one whose name ends in capitals,
 # and one in a checkout whose path holds a glob character. The state folders these files name are not there (their
