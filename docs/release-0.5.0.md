@@ -239,6 +239,9 @@ beside the running one. The same holds for a move back to `default`.
 - [What the state folder holds](how-it-works.md#what-the-state-folder-holds) and
   [Moving a team to another host](how-it-works.md#moving-a-team-to-another-host) say what moves and what
   does not. Seats' conversations do not move: a seat resumes from its progress note.
+- `fabrikito pause --yes` stops a team for a move: it refuses while a seat's work is not pushed or its note
+  has no `Status:` line, or a run of the team's holds the run lock (unless `--force`), then runs `down`
+  and writes a resume record per worktree seat ([Commands](commands.md#the-commands)).
 
 **For contributors**
 

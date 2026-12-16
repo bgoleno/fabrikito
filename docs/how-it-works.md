@@ -268,7 +268,7 @@ carried to another host.
 
 | Kind | Files | On another host |
 |---|---|---|
-| Written by the seats and the team | `notes/` (the progress notes), `messages.log` and `say-refusals.log`, `triage/` (the security-triage records), and any plans or records the team keeps in the folder | Moves as it is. A seat finds its note there, as after a restart. |
+| Written by the seats and the team | `notes/` (the progress notes), `messages.log` and `say-refusals.log`, `triage/` (the security-triage records), `resume/` (the records `pause` writes, one per worktree seat), and any plans or records the team keeps in the folder | Moves as it is. A seat finds its note there, as after a restart. |
 | Made again by `up` | `launch/`, `prompts/` and `settings/` (rewritten at every start), `setup/` (the mark that a worktree's `repo.copy` and `repo.bootstrap` ran, which names that worktree's real path), `gate/` (the stop gate's count for each session) and `team-file` (the record of the team file that started the folder, [#646](../../../issues/646)) | Need not move. `up` writes them again. A worktree `up` makes is always set up; the mark counts only for a worktree that is already there, and a mark naming a path on the old host matches none here. A `team-file` record naming the team file's path on the old host is no obstacle in the folder that team file names itself (its `state:`, or the default): `check` and `status` do not read it, and `up` records the file's path on this host. In that folder only a `say` or `flush` labelled `live-test` reads it, and that one is refused there anyway. A run that `TEAM_STATE_DIR` points at the folder reads such a record as another team file's, and is refused there until `up` has run once with the team file. |
 | About the old seats, left as they are | `say/box-<role>` and `say/paste-<role>` (`say`'s records of a seat's input box that held text, and of a paste not yet submitted) | Leave them out of the copy, or remove them by those names before the first `up`. `up` does not touch them: only a delivered `say` or a `flush` to that seat removes them. A record carried with the folder describes the old host's seat, so `status` can show a NOTICE of a full input box, with a hint to flush it, for the new seat that never held that text. The rest of `say/` is its locks, which need not move. |
 | This host's only | `bin/claude-<version>-<os>-<machine>/` (the team's copy of claude), `watch/` (the watcher's records: the tmux server's pid, down's mark), `tmux/` (the socket of the team's own server, and `server.pid`), and the run lock's files when `FABRIKITO_RUN_LOCK` names one in this folder (`<lock>`, `<lock>.holder`, `<lock>.queue/`) | Need not move. A copy of claude from a host of another platform is ignored: each copy names the platform it is for, and `up` makes this host's own. A copy from another host of the same platform is at this host's own path, so `up` checks it as any copy there: it uses it if it is the shared file byte for byte, and otherwise stops with no seat started on it, until it is removed ([Updating Claude Code](updating-claude-code.md)). Leave `bin/` out of the copy. The watcher's and the run lock's records hold this host's id beside each pid, and a record from another host names no process here: `status` and `up` give no notice of another host's server, and a waiting run names no holder from another host. A socket or `server.pid` left in `tmux/` names no server here, as after a crash. |
@@ -283,7 +283,7 @@ silicon that runs fabrikito under Rosetta says `x86_64` and keeps a second copy 
 
 A team can stop on one host and start again on another, a Mac or a Linux host, with the same team file.
 You carry the state folder yourself (a shared volume, `rsync`, a copy); fabrikito does not pack it.
-Stop the team on the old host (`down`) before you start it on the new one: on a shared volume a run lock
+Stop the team on the old host with `pause` ([Commands](commands.md#the-commands)) before you start it on the new one: on a shared volume a run lock
 held by a process on the old host can still be seen from the new one, and two hosts must never run one
 team at once.
 
@@ -299,8 +299,11 @@ team at once.
   `say/box-*` and `say/paste-*` (they describe the old seats' input boxes). The other host-only files
   need not move, and `up` ignores them where they are.
 
-Commands that check and stop a team for a move, and resume it on the new host, are planned on
-[#704](../../../issues/704).
+`pause` checks that every seat's note is there and its work is pushed, and that no run of the team's holds
+the run lock, then runs `down` and writes a resume record for each worktree seat in `resume/`: its
+branch, head, base and remote. A record left for a role the team file no longer has is harmless and can
+stay. Resuming from those records on the new host (`up` putting each worktree on its branch) is planned
+on [#704](../../../issues/704).
 
 ## The plugin skills
 

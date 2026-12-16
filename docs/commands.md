@@ -88,6 +88,7 @@ cp teams/example.yaml teams/team.yaml     then edit it: repo, project, storage, 
 ./fabrikito migrate [role...]            remove clean worktrees that are not on the storage volume
                                           (never one a running process works in)
 ./fabrikito down --yes [role...]         kill seats (worktrees are kept)
+./fabrikito pause --yes [--force]        check the team, then stop it so it can resume on another host
 ./fabrikito run-exclusive -- <command>   run a heavy command (a gate, an e2e run) one at a time on this
                                           host, waiting for the run before it (needs no team file)
 ./fabrikito -c path/to/other.yaml up     use a different team file
@@ -99,6 +100,34 @@ Options:
 - `view --print` prints the AppleScript that would build the view, for every role in the team file,
   running or not, and opens nothing.
 - `down` without `--yes` lists the seats it would kill and kills nothing.
+- `pause` stops the whole team so that it can resume on another host ([#704](../../../issues/704);
+  [Moving a team to another host](how-it-works.md#moving-a-team-to-another-host)). It takes no roles.
+  - First it checks every seat while the seats run, and refuses, naming each failure, when:
+    - a seat's progress note (`notes/<role>.md`) is missing, or its first line does not start with `Status: `;
+    - a worktree seat's worktree has uncommitted or untracked files;
+    - its branch has commits that are not on its remote branch: the branch's upstream when it has one,
+      else `<remote>/<branch>`, where `<remote>` is the remote of `repo.base`. A seat that pushes with
+      `git push origin <branch>:<branch>` sets no upstream, and that push updates `origin/<branch>`.
+      `pause` does not fetch: it reads the remote branch as this clone last saw it;
+    - its branch has no such remote branch, or `repo.base` is not a remote-tracking branch (a tag or a
+      commit), so there is no remote to compare it with;
+    - the worktree is detached at a commit not contained in `repo.base`;
+    - a run of this team's holds a slot of the run lock (one whose process descends from the team's tmux
+      server). A run of another team's is named in a note, since this `down` does not stop it. On the
+      default tmux server, which other teams' seats may share, their runs descend from it too and are
+      refused: wait for them, or pass `--force`.
+  - A refusal stops nothing. Without `--yes` it is a dry run, as `down`'s is: it checks and says what it
+    would do. `--force` skips the refusals.
+  - Then it runs `down --yes`, and checks each seat again on the head `down` left, since a seat works
+    until it is stopped. This pass also refuses a worktree that a running process still works in (one a
+    seat started, which outlived it). Each worktree seat that passes gets a resume record,
+    `<state>/resume/<role>`: its `role`, `branch` (empty for one detached in the base), `head`, `base`,
+    `remote`, `forced` (what `--force` skipped for it, or `none`), `host` (the host's id, as other records
+    hold it) and `paused` (UTC). A `project` seat gets none. A seat that fails this pass gets no record,
+    and `pause` exits 1 naming it, with the team down: fix it and run `pause` again, which writes the
+    missing records.
+  - The handoff is not `pause`'s step. Ask every seat to run `fabrikito:handoff` (it commits and pushes
+    its work and rewrites its note) before `pause`: `pause` checks the result and types into no seat.
 - `down` stops the seats the team file names now. A seat started from an older version of the file
   (a role since removed or renamed, or a prefix or session name since changed) has a session name the
   file no longer gives. `down` and `status` find such a seat by the values `up` stores in each session:
@@ -139,12 +168,12 @@ Options:
     pid in `<state>/tmux/server.pid`.
   - `down` kills the team's sessions by name on its socket and never the server, which ends by itself
     after its last session.
-- `--default-socket` (on `up`, `down`, `say`, `flush`, `attach`, `view` and `titles`) lets a team file
+- `--default-socket` (on `up`, `down`, `pause`, `say`, `flush`, `attach`, `view` and `titles`) lets a team file
   outside `teams/` run where the team with that file runs: on the default tmux server, or, with
   `sessions.tmux_server: own`, on the server in its state folder, which for a copy of a real team's file
   is the real team's server. So it is only for a team meant to run there: see
   [Throwaway teams](#throwaway-teams). On `say`, `flush` and `attach` it must be the first argument.
-- `--state-from-env` (on `up`, `down` and `migrate`) says that the state folder in `TEAM_STATE_DIR` is
+- `--state-from-env` (on `up`, `down`, `pause` and `migrate`) says that the state folder in `TEAM_STATE_DIR` is
   meant for a team file that has a state folder of its own: see
   [The state folder from the environment](#the-state-folder-from-the-environment).
 - `-c` (or `--config`) comes before the command.
