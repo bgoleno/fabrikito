@@ -28,6 +28,12 @@ beside its 0.4.0 session (for example with `up <role>` naming only such seats). 
 under `/tmp`. A value with a colon that names nothing still means `/tmp`, as before, and a shell inside
 tmux reads no `TMUX_TMPDIR`: neither needs the step.
 
+If you ran `main` before the tag: a throwaway team (a team file outside `teams/`) with
+`sessions.tmux_server: own` that was started before [#646](../../../issues/646) merged has no record
+of its team file in its state folder (below), so its next command is refused: the folder "is not empty and has no record of the team file that
+started it". Stop it with `test/live-env.sh down` or with `down --default-socket` under the same
+`TEAM_STATE_DIR`, then start again in a new folder ([Troubleshooting](troubleshooting.md#up-stops-refusing-to-start-seats-for--on-the-default-tmux-server)).
+
 To move a running team to a server of its own, stop it first: run `./fabrikito down --yes`, then set
 `sessions.tmux_server: own` and run `up`. Each command looks for the seats on the server the key names,
 so with the key changed under a running team the running seats are not found. `up` then stops at their
@@ -72,6 +78,12 @@ beside the running one. The same holds for a move back to `default`.
   file, or with none stored, for another team's, and refuses to act on it. `--default-socket` lets the
   file run anyway, on the server in its state folder, which for a copy of a real team's file is the real
   team's server: so the flag is only for a team meant to run there.
+- Every `up` records in the state folder which team file started it (`team-file`). A throwaway run takes
+  the folder `TEAM_STATE_DIR` names only when that record names its own team file, or the folder is new
+  or empty, and refuses a folder another team file started, from any checkout, before it writes there.
+  A refused `say` or `flush` leaves nothing in the other team's state folder or message log, a live test
+  with `--default-socket` is checked the same way, and the lookup of real teams' files enters subfolders
+  of `teams/` ([#646](../../../issues/646), [Throwaway teams](commands.md#throwaway-teams)).
 - Session names stay machine-wide in `SendMessage`, so `sessions.prefix` must stay unique on the host
   with either value.
 - The reference pages describe the key where it applies ([#624](../../../issues/624)): the
@@ -208,7 +220,9 @@ beside the running one. The same holds for a move back to `default`.
   matches. `fabrikito:review-pr`, `fabrikito:verify-behavior` and `fabrikito:security-triage` now give
   the command that posts it, with the line as a fixed string, say what text makes a comment no marker,
   and say to read it back before a verdict links it. A marker in the wrong form is never edited or
-  deleted: the seat posts a correct one and sends both links to the EM and a triage holder.
+  deleted: the seat posts a correct one and sends both links to the EM and a triage holder. `sec`
+  posts a correct one of its own itself, and posts its clearance, which names ids and a head, from a
+  file (`--body-file`) ([#700](../../../issues/700)).
   `fabrikito:merge-train` stops on a comment that a clearance or a `held point:` line names but that was
   never exactly a marker line, and its report says so.
 
