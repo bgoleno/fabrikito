@@ -38,6 +38,8 @@ pz_all() { pz_up pa && pz_up pb && pz_up pe; }
 pzr env TEAM_ROLE=pa "TEAM_CONFIG=$T/pz.yaml" $S pause --yes
 [ $rc -ne 0 ] && echo "$out" | grep -qF "pause needs its team file named here" && pz_all && [ ! -e $PZS/resume ] \
   && ok "pause from a seat's shell without -c is refused, as down is, and stops no seat" || { bad "pause --yes without -c from a seat's shell"; pz_show; }
+# Where that failed, what it did is undone, so that the cases after it test what they name.
+[ ! -e $PZS/resume ] || rm -rf "$PZS/resume"
 pz_all || pzr $S -c $T/pz.yaml up --no-view
 # pause --yes run in a seat's session: the down it runs would stop it before its second pass, so it is refused.
 rm -f $T/pzin.rc $T/pzin.out
@@ -46,6 +48,8 @@ n=0; while [ ! -s $T/pzin.rc ] && [ $n -lt 60 ]; do sleep 0.5; n=$((n + 1)); don
 out=$(cat $T/pzin.out 2>&1); rc=$(cat $T/pzin.rc 2>/dev/null) || rc=none
 [ "$rc" != none ] && [ "$rc" != 0 ] && echo "$out" | grep -qF "outside the team" && pz_all && [ ! -e $PZS/resume ] \
   && ok "pause --yes run in a seat's session is refused before it stops any seat" || { bad "pause --yes in a seat's session"; pz_show; }
+# Where that failed, what it did is undone, so that the cases after it test what they name.
+[ ! -e $PZS/resume ] || rm -rf "$PZS/resume"
 pz_all || pzr $S -c $T/pz.yaml up --no-view
 
 # Each refusal: named, and nothing is stopped or written.
