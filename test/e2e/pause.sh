@@ -32,6 +32,21 @@ PZBASE=$(git -C $T/repo rev-parse origin/main)
 pzr $S -c $T/pz.yaml pause
 [ $rc = 0 ] && echo "$out" | grep -qF "rerun with --yes" && ! echo "$out" | grep -q REFUSE && pz_up pa && pz_up pb && [ ! -e $PZS/resume ] \
   && ok "pause without --yes is a dry run: it checks, stops no seat and writes no resume record" || { bad "pause dry run on a clean team"; pz_show; }
+pz_all() { pz_up pa && pz_up pb && pz_up pe; }
+
+# A seat's shell (TEAM_ROLE and TEAM_CONFIG set) names the team file with -c, as for up, down and migrate.
+pzr env TEAM_ROLE=pa "TEAM_CONFIG=$T/pz.yaml" $S pause --yes
+[ $rc -ne 0 ] && echo "$out" | grep -qF "pause needs its team file named here" && pz_all && [ ! -e $PZS/resume ] \
+  && ok "pause from a seat's shell without -c is refused, as down is, and stops no seat" || { bad "pause --yes without -c from a seat's shell"; pz_show; }
+pz_all || pzr $S -c $T/pz.yaml up --no-view
+# pause --yes run in a seat's session: the down it runs would stop it before its second pass, so it is refused.
+rm -f $T/pzin.rc $T/pzin.out
+tmux -S "$PZSOCK" new-window -d -t "=pz-pa:" "env -u TMUX -u TMUX_TMPDIR TEAM_STATE_DIR=$PZS FABRIKITO_RUN_LOCK=$T/pzlock/lock TEAM_VIEW=0 $S -c $T/pz.yaml pause --yes >$T/pzin.out 2>&1; echo \$? >$T/pzin.rc"
+n=0; while [ ! -s $T/pzin.rc ] && [ $n -lt 60 ]; do sleep 0.5; n=$((n + 1)); done
+out=$(cat $T/pzin.out 2>&1); rc=$(cat $T/pzin.rc 2>/dev/null) || rc=none
+[ "$rc" != none ] && [ "$rc" != 0 ] && echo "$out" | grep -qF "outside the team" && pz_all && [ ! -e $PZS/resume ] \
+  && ok "pause --yes run in a seat's session is refused before it stops any seat" || { bad "pause --yes in a seat's session"; pz_show; }
+pz_all || pzr $S -c $T/pz.yaml up --no-view
 
 # Each refusal: named, and nothing is stopped or written.
 echo x > "$PZA/pz-untracked"
@@ -45,6 +60,11 @@ pzr $S -c $T/pz.yaml pause --yes
   && ok "pause refuses a branch with commits not on its remote branch (origin/<branch>, as this clone last saw it), with no upstream set" || { bad "pause with an unpushed commit"; pz_show; }
 git -C "$PZA" push -q origin pz-one:pz-one 2>/dev/null
 PZH=$(git -C "$PZA" rev-parse HEAD)
+git -C "$PZA" branch -q --set-upstream-to=origin/main pz-one
+pzr $S -c $T/pz.yaml pause
+[ $rc = 0 ] && echo "$out" | grep -qF "ok     pa: branch 'pz-one'" && ! echo "$out" | grep -q REFUSE \
+  && ok "pause compares a branch with origin/<branch>, even when its upstream is another branch (the base)" || { bad "pause with the base as the branch's upstream"; pz_show; }
+git -C "$PZA" branch -q --unset-upstream pz-one
 git -C "$PZB" switch -q --no-track -c pz-two
 pzr $S -c $T/pz.yaml pause --yes
 [ $rc -ne 0 ] && echo "$out" | grep -F "REFUSE pb: " | grep -qF "origin/pz-two" && ! echo "$out" | grep -q "REFUSE pa: " && pz_up pb && [ ! -e $PZS/resume ] \
@@ -83,6 +103,10 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do pzr ruby $SRC/lib/run_exclusive.rb --holders; 
 pzr $S -c $T/pz.yaml pause
 [ $rc = 0 ] && echo "$out" | grep -F "note   run lock: " | grep -qF "sleep 120" && ! echo "$out" | grep -q REFUSE \
   && ok "pause lists a run that is not this team's holding the run lock as a note, and does not refuse for it" || { bad "pause with another run holding the lock"; pz_show; }
+pzp=$(sed -n 's/.*"pid": *\([0-9][0-9]*\).*/\1/p' $T/pzlock/lock.holder)
+pzr env "FABRIKITO_RUN_EXCLUSIVE_HELD=$T/pzlock/lock:$pzp" ruby $SRC/lib/run_exclusive.rb --holders
+[ $rc = 0 ] && echo "$out" | grep -qF "sleep 120" \
+  && ok "run-exclusive --holders inside a run that holds the same lock lists its holders and runs no command" || { bad "--holders inside a run of the same lock (pid $pzp)"; pz_show; }
 kill $pzo 2>/dev/null; wait $pzo 2>/dev/null
 # --holders decides by the lock, not by the record: a record whose run ended, with a live pid in it, names no holder.
 printf '{"pid":%s,"who":"pz stale","cwd":"/","since":"x","cmd":"pz stale"}\n' $$ > $T/pzlock/lock.holder
@@ -106,6 +130,35 @@ pzra=$(cat $PZS/resume/pa 2>/dev/null); pzrb=$(cat $PZS/resume/pb 2>/dev/null)
   || { bad "pause's resume records"; pz_show; echo "$pzra"; echo "$pzrb"; ls $PZS/resume; }
 [ "$(fs_mode $PZS/resume)" = 700 ] && [ "$(fs_mode $PZS/resume/pa)" = 600 ] && ok "the resume folder and its records are the owner's only" || { bad "resume folder modes $(fs_mode $PZS/resume) $(fs_mode $PZS/resume/pa)"; }
 
+# --force never writes a record without a head: a seat whose HEAD git cannot read gets none, and loses its old one.
+pzg=$(git -C "$PZA" rev-parse --absolute-git-dir)
+cp "$pzg/HEAD" $T/pz-head
+printf 'ref: refs/heads/pz-nope\n' > "$pzg/HEAD"
+pzr $S -c $T/pz.yaml pause --yes --force
+[ $rc -ne 0 ] && echo "$out" | grep -qF "no resume record for pa" && [ ! -e $PZS/resume/pa ] && [ -f $PZS/resume/pb ] \
+  && ok "pause --force writes no resume record for a seat whose HEAD git cannot read, and removes its old one" || { bad "pause --force with an unreadable HEAD"; pz_show; cat $PZS/resume/pa 2>&1 | head -3; }
+cp $T/pz-head "$pzg/HEAD"
+# A resume/<role> that is a folder: no record is written into it, and that seat is refused.
+rm -f $PZS/resume/pb; mkdir $PZS/resume/pb
+pzr $S -c $T/pz.yaml pause --yes
+[ $rc -ne 0 ] && echo "$out" | grep -F "REFUSE pb: " | grep -qF "not a regular file" && [ -d $PZS/resume/pb ] && [ -z "$(ls -A $PZS/resume/pb)" ] && [ -f $PZS/resume/pa ] \
+  && ok "pause writes no record into a resume/<role> that is a folder, and refuses that seat" || { bad "pause with a folder for a resume record"; pz_show; ls -A $PZS/resume/pb 2>&1; }
+rmdir $PZS/resume/pb
+# pause run with a seat's worktree for its working folder: pass 2 finds pause itself there, and says so.
+pzr bash -c 'cd "$1" && exec "$2" -c "$3" pause --yes' pz "$PZA" "$S" "$T/pz.yaml"
+[ $rc -ne 0 ] && echo "$out" | grep -F "REFUSE pa: " | grep -qF "run pause from another folder" && [ ! -e $PZS/resume/pa ] && [ -f $PZS/resume/pb ] \
+  && ok "pause run from a seat's worktree refuses that seat after down, naming its own shell: run it from another folder" || { bad "pause run from a seat's worktree"; pz_show; }
+
+# Pass 2 waits for a seat's processes to end before it reads its worktree: a commit made as the seat stops is seen.
+pzr $S -c $T/pz.yaml up --no-view
+bash -c 'cd "$1" || exit; n=0; while tmux -S "$2" has-session 2>/dev/null && [ $n -lt 600 ]; do sleep 0.2; n=$((n + 1)); done; sleep 2; git commit -q --allow-empty -m "pz late"' pz "$PZA" "$PZSOCK" &
+pzl=$!
+pzr $S -c $T/pz.yaml pause --yes
+wait $pzl
+[ "$(git -C "$PZA" log -1 --format=%s)" = "pz late" ] && [ $rc -ne 0 ] && echo "$out" | grep -F "REFUSE pa: " | grep -qF "origin/pz-one" && [ ! -e $PZS/resume/pa ] && [ -f $PZS/resume/pb ] \
+  && ok "pause's pass after down waits for a seat's processes, then reads its worktree: a commit made as it stops is refused" || { bad "pause with a commit made as a seat stops"; pz_show; git -C "$PZA" log -1 --format=%s; }
+[ "$(git -C "$PZA" log -1 --format=%s)" != "pz late" ] || git -C "$PZA" reset -q --soft HEAD~1
+
 # The pass after down: a process still at work in a seat's worktree gets that seat no record, and pause exits 1.
 pzr $S -c $T/pz.yaml up --no-view
 bash -c 'cd "$1" && exec sleep 120' pz "$PZA" &
@@ -117,4 +170,9 @@ pzr $S -c $T/pz.yaml pause --yes
   && ok "after down, pause refuses a seat whose worktree a process still works in (no record for it, exit 1), and writes the others'" || { bad "pause with a process left in a worktree"; pz_show; ls $PZS/resume 2>&1; }
 kill $pzw 2>/dev/null; wait $pzw 2>/dev/null
 for r in pa pb; do git -C $T/repo worktree remove --force "$VOL/$ROOT/team-$r" 2>/dev/null; done
+# A worktree seat with no worktree now: an earlier pause's record for it goes, since up makes its worktree from the base.
+mkdir -p $PZS/resume; printf 'role: pa\nbranch: pz-old\n' > $PZS/resume/pa
+pzr $S -c $T/pz.yaml pause --yes
+[ $rc = 0 ] && echo "$out" | grep -qF "skip   pa: no worktree" && [ ! -e $PZS/resume/pa ] \
+  && ok "pause removes an old resume record of a worktree seat that has no worktree now" || { bad "pause with an old record and no worktree"; pz_show; }
 e2e_end=pause
