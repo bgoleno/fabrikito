@@ -116,10 +116,15 @@ When a team's tmux server stops, every seat stops with it. A watcher records whe
 whether `down` did it ([#324](../../../issues/324)).
 
 - **What it is.** One small process per state folder (`lib/server_watch.rb`). `up` starts it at the end,
-  when at least one seat runs and no watcher does; two `up` runs at once leave one. Once a second it checks
-  that the server's pid is still there, and once a minute that the pid still belongs to the process that
-  started as the server. A start time `ps` cannot read is not taken for a stop: it is read again a minute
-  later. It makes no tmux call, so a stuck server cannot hold it.
+  when at least one seat runs and no watcher does; two `up` runs at once leave one. An `up` right after
+  `down` can find the last run's watcher still running for a second or so, before it sees what ends it. `up`
+  waits up to 5 seconds for that one to end, then starts its own. If it has not ended by then, `up` warns that
+  no watcher runs, and why ([#648](../../../issues/648)). Once a second the watcher checks that the server's
+  pid is still there, and once a minute that the pid still belongs to the process that started as the server.
+  That start time is read and written in UTC, so a reader with another `TZ` reads it the same; a start time
+  written before #648, a local time with no zone, is read in the reader's own time zone, as it was then. A
+  start time `ps` cannot read is not taken for a stop: it is read again a minute later. It makes no tmux call,
+  so a stuck server cannot hold it.
 - **On its own.** It runs as a daemon: in a session of its own, a child of no process of the team's, with
   `/` as its folder and only its lock file open. Stopping the server, closing the terminal that ran `up`,
   and a TERM to `up`'s process group all leave it running.
@@ -148,8 +153,13 @@ whether `down` did it ([#324](../../../issues/324)).
   `NOTICE the team's tmux server stopped unexpectedly at <time>, without down (record: <path>)` until the
   team is started again. When the server is gone and there is no record, they say which of two causes
   applies: the machine restarted after the server started, or the watcher was not running. After a
-  `down`, `status` prints the last stop on one line, without a notice. On the default server, which runs on
-  after `down`, that line says so. Paths are printed escaped, as on every line that names the state folder.
+  `down`, `status` prints the last stop on one line, without a notice, and `up` prints nothing of it. On the
+  default server, which runs on after `down`, that line says so. If the default server ends later, the line
+  says that it has since ended. There is no record of that end, since the watcher ended at `down` ([#648](../../../issues/648)).
+  An `up` after that `down` that started no watcher (it warns so) makes that line go: the seats it started
+  ran unwatched, so a later end of the server is not taken for the `down`'s, and the notice says that the
+  watcher was not running.
+  Paths are printed escaped, as on every line that names the state folder.
 - **What it does not do.** It records and nothing else: it starts and stops nothing, and tells nobody at
   the moment of the stop. It does not say which process stopped the server.
 

@@ -224,13 +224,13 @@ team file names itself, as the rule for throwaway teams does
 ([Throwaway teams](commands.md#throwaway-teams)), and refuses it otherwise, even with
 `--default-socket`. So `say` refuses `[from live-test]` to a real team on its own server, in the state
 folder its file names, from its own team file or a copy of it. A `TEAM_STATE_DIR` naming the state
-folder of a team file in `teams/` does not count as one of its own either. And once a run counts as a
-throwaway one there, `say` and `flush` deliver only to a session that was started with their own team
-file ([#633](../../../issues/633)), so another team file with the same sessions and repository does not
-reach that team's seats, from this checkout or another. The limit, until
-[#646](../../../issues/646): `--default-socket` skips that session check. So a `say` or `flush` as
-`live-test` with `--default-socket`, run from a checkout whose `teams/` does not hold the real team's
-file, is not checked against the team file that started the session, and can reach that team's seats.
+folder of a team file in `teams/` does not count as one of its own either, nor one whose record
+(`team-file`) names another team file or cannot be read
+([Throwaway teams](commands.md#throwaway-teams)). And a `say` or `flush` accepted as `live-test` there
+is checked as a throwaway run is, with or without `--default-socket` and whatever its team file
+([#646](../../../issues/646)): it delivers only to a session that was started with its own team file
+([#633](../../../issues/633)), so another team file with the same sessions and repository does not
+reach that team's seats, from this checkout or another.
 
 ## The kickoff
 
@@ -277,6 +277,19 @@ stderr, or into a pipe whose reader has gone), and the failure ends `say`; writt
 kept all the same. If the line itself cannot be appended, `say` still prints its reason, then says the
 record could not be written and whether the message was delivered (so that a delivered message is not
 sent again), and exits with status 1.
+
+One refused attempt is recorded nowhere ([#646](../../../issues/646)): a `say` or `flush` from a
+throwaway run with `sessions.tmux_server: own` ([Throwaway teams](commands.md#throwaway-teams)), or as
+`live-test` there, that is refused because the state folder or a session it addresses is another
+team's. The log it would write to is that team's, so it writes nothing into that state folder (no log
+line, no lock, no temporary file) and prints the reason to the terminal only. The state folder a team
+file names itself can be another team's too: a copy of a real team's file names that team's folder, and
+`--default-socket` takes a `live-test` call from the copy past the throwaway rule. The label is refused
+there in any case, and that refusal is logged only where the folder's record (`team-file`) names the
+caller's own team file, or the folder is new or empty (the call then makes the record first). Where the
+record names another team file, is missing from a folder that holds files, or cannot be read, nothing
+is written. A refused attempt in a team's own state folder, between its seats or by a throwaway run in
+its own folder, is logged as above.
 
 The log is not meant to be written through a link ([#194](../../../issues/194)). When `messages.log` is a symlink, a
 FIFO or a hard link (a file with a second name), `say` delivers nothing and writes no line: it prints

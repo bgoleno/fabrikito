@@ -312,7 +312,7 @@ TEAM_STATE_DIR=$T/ownlink/sa TEAM_ROLE=ob $S -c $OA say oa "through a link OWN-O
 # over. It names the tmux server, so it is run here as printed from a shell that would reach another one
 # (no TMUX_TMPDIR), and only when it is exactly the expected command: a wrong one never reaches the
 # default server.
-own_sock="$(cd $T/tmux/tmux-$(id -u) && pwd -P)/default"; own_t="tmux -S $own_sock set-environment -t '=ow-oa'"
+own_sock="$(cd $T/tmux/tmux-$(id -u) && pwd -P)/default"; own_t="tmux -S $own_sock set-environment -t '=ow-oa:'"
 own_fix() { own_fixed=${own_out##*hand it over: }; own_fixed=${own_fixed%%$'\n'*}; }
 # The state folder is stored as its path and again as hex digits (#505), so its handover is two commands.
 own_hex() { printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n'; }

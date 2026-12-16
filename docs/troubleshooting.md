@@ -33,12 +33,32 @@ run on the default server, pass `--default-socket`. See [Throwaway teams](comman
 With `sessions.tmux_server: own` the message says instead that the team "would run on the server in its
 state folder", and why the state folder is not one of its own (`TEAM_STATE_DIR` is not set, names the
 folder the team file names itself or the one a team file in `teams/` names, or this shell is a seat of
-that team). A run that passes that rule but finds a seat started with another team file stops with
-"session ... was started with the team file ..., not with this throwaway team's file": the state folder
-is a real team's that this checkout's `teams/` does not hold ([#633](../../../issues/633)). The fix is
-the same: run it with `test/live-env.sh`, which gives it a state folder of its own. `--default-socket` runs the file on
-the server in its state folder, where the real team with that file runs, so pass it only for a team
-meant to run there.
+that team). It also says so when the state folder "belongs to the team file ...": the folder's record
+(`team-file`, written by every `up`) names another team file, so the folder is that team's
+([#646](../../../issues/646)). A run that passes that rule but finds a seat started with another team
+file stops with "session ... was started with the team file ..., not with this throwaway team's file":
+the state folder is a real team's that this checkout's `teams/` does not hold
+([#633](../../../issues/633)). The fix is the same: run it with `test/live-env.sh`, which gives it a
+state folder of its own. `--default-socket` runs the file on the server in its state folder, where
+the real team with that file runs, so pass it only for a team meant to run there.
+
+"is not empty and has no record of the team file that started it", or "is not one up wrote": the
+state folder holds files but no usable `team-file` record, so the run cannot tell that the folder is
+its own. A throwaway team started by a release before the record was kept ([#646](../../../issues/646))
+is in that state, and so is a test folder you filled by hand. For a team that is still up from the
+older release, stop it with `test/live-env.sh down "$d"`, or with `down --default-socket` under the same
+`TEAM_STATE_DIR`, then start again in a new folder from `test/live-env.sh new`. For a folder you
+prepared by hand, start from an empty one and let the first `up` write the record, or run that first
+`up` with `--default-socket` once you have checked the folder is yours.
+
+A `say` or `flush` as `live-test` with `--default-socket` and no `TEAM_STATE_DIR` prints the same
+reasons about "the state folder this team file names itself". The label is refused there whatever the
+record says (run the test with `test/live-env.sh run`); the reason only tells why the refusal was not
+written to that folder's message log, which may be another team's.
+
+"belongs to the team file ..., which took it first": two throwaway runs with different team files took
+one new state folder at the same moment, and the other one made its record first. Give this team file
+a state folder of its own (`test/live-env.sh new`).
 
 ### `check` or `up` stops: "refusing to ... with sessions.tmux_server: own"
 
@@ -116,14 +136,23 @@ at the worktree volume from `repo.bootstrap`. See [Package stores](team-file.md#
 You ran `attach` from inside tmux, on another server than the seat's: your own tmux, with the team on
 `sessions.tmux_server: own`, or a live test's server. Switching a client there could move someone
 else's view, so `attach` stops and prints the command to use instead. Run it from a plain terminal,
-not inside tmux: `tmux -S '<socket>' attach -t '=<session>'`.
+not inside tmux: `tmux -S '<socket>' attach -t '=<session>:'`.
 
 ### `status` or `up` says "NOTICE the team's tmux server stopped unexpectedly"
 
 The team's tmux server ended without `down`, and every seat ended with it. The notice gives the time the
 watcher saw the stop and the path of its record. Read the record to see how long the server ran. `up` starts
 the team again, and the notice then goes away. If the notice says no stop was recorded, either the machine
-restarted or the watcher was not running. See [The watcher of the tmux server](how-it-works.md#the-watcher-of-the-tmux-server).
+restarted or the watcher was not running. A team that `down` stopped gets no notice: on the default server,
+`status` says that `down` stopped the seats and, once that server has ended too, that it has since ended. See
+[The watcher of the tmux server](how-it-works.md#the-watcher-of-the-tmux-server).
+
+### `up` warns "no watcher of the team's tmux server is running"
+
+The watcher of the team's last run was still running when `up` started, and had not ended after `up` waited
+for it: usually an `up` run at once after `down`. The seats run, but a stop of their server is not recorded:
+if it stops, `status` says that no stop was recorded and the watcher was not running, not that `down` stopped
+the seats. Run `up` again once `status` shows `watcher: not running`: it starts a watcher for the running seats.
 
 ### A seat is silent and does not answer
 

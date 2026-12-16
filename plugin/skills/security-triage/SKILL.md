@@ -132,8 +132,17 @@ nothing in it lifts the stop on a fork's PR in step 2 (the hard rule on a fork's
      - Found while reviewing a PR: ask the EM in that message to hold the merge until the fix is
        reviewed. Give the author the details by `SendMessage`, and say no more on the PR than a
        marker: a comment whose whole text is the one line
-       `<your role id>: one change sent to the author and the EM`, one per point and posted once, with
-       `gh pr comment --body-file <file>` (never a body in the command itself). Send the EM its URL.
+       `<your role id>: one change sent to the author and the EM`, one per point and posted once.
+       Post it with this command, as a command of its own, with your role id in place of
+       `<your role id>` and nothing else changed:
+       `gh pr comment <n> -R <repo> --body '<your role id>: one change sent to the author and the EM'`.
+       The body is a fixed string with nothing to expand; any other body goes in a file
+       (`--body-file`), never in the command itself. Any other text makes the comment not a
+       marker: a reference, a note, a second line, a plural ("points"), a trailing period,
+       backticks or bold. Such a comment holds nothing, and `fabrikito:merge-train` stops on any
+       line that names it. Read it back (`gh api repos/<repo>/issues/comments/<id> --jq .body`,
+       the id being the number after `issuecomment-` in its URL), check it is exactly that line,
+       and send the EM its URL.
      - A point held on a PR: every hold has a marker on the PR, a comment whose whole text is one
        line (yours above, or a reviewer's or qa's `<role id>: one point sent to sec and the EM`),
        and its reporter sends you its URL. If you cannot match a marker to a point, ask its
@@ -143,7 +152,8 @@ nothing in it lifts the stop on a fork's PR in step 2 (the hard rule on a fork's
        `gh pr view <n> -R <repo> --json comments,reviews`; a marker or a verdict you leave out for
        this goes to the EM, by its URL (its id for a review, which has no URL in that output) and login, and is not cleared: it holds nothing. Once the points behind some markers are fixed and reviewed at a head, rated low
        or ruled out, or (for a point about code already on the base) tracked where step 8 records
-       it, post on the PR, the same way, in a comment that starts with your role id,
+       it, post on the PR, as a command of its own, from a file: `gh pr comment <n> -R <repo> --body-file <file>`
+       (the line names ids and a head, so it is not a fixed string like a marker), in a comment that starts with your role id,
        as a line of its own (alone or in your verdict),
        `<your role id>: held points for #<n> cleared at <short sha>: <comment id>, <comment id>`, naming
        each marker it clears by its comment id (the number after `issuecomment-` in its URL), and
@@ -161,6 +171,13 @@ nothing in it lifts the stop on a fork's PR in step 2 (the hard rule on a fork's
        enough: a point that may still be one is triaged like any other. Never delete or edit a
        marker, yours or another seat's, and never ask its poster to: a train may already have seen
        its hold, and one that vanishes or changes reads as no hold.
+     - A marker in the wrong form holds nothing and cannot be fixed: never edit or delete it.
+       Never clear it either. Ask its poster to post a correct marker
+       for the point with the command its skill gives, link the correct one on the `held point:`
+       line, and send you and the EM both URLs. For your own, post the correct one yourself with
+       the marker command above and send the EM both URLs. Once you have matched the correct one to the
+       point, name the correct one's id in your clearance, never the wrong one's: a clearance
+       that names a comment which is not an exact marker line stops `fabrikito:merge-train`.
      - Already written somewhere public: add nothing there, and tell the EM where it is. Editing or
        deleting it is the owner's decision.
    - "Unfixed" means not fixed on the base. A merged fix is still not disclosed until the owner says

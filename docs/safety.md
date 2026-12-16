@@ -126,6 +126,28 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   writes another way is not stopped. They also share the shared `claude` executable the copies come
   from, and the default tmux server unless a team has one of its own (`sessions.tmux_server: own`).
 
+  The launcher itself keeps a test run out of another team's state folder
+  ([Throwaway teams](commands.md#throwaway-teams)). A team file outside `teams/` is a throwaway one, and
+  with `sessions.tmux_server: own` it runs only in a state folder of its own: `TEAM_STATE_DIR` naming a
+  folder that is not the one the team file names itself, not the one any team file under `teams/` names
+  (subfolders included, folders compared as the disk compares them), and whose record says it is this
+  team file's. The record is `team-file` in the state folder: every `up` writes the path of its team
+  file there, as a new file renamed into place, and a seat is denied writes to it, as to the message
+  log. A throwaway run that takes a folder that was empty makes the record under its own name instead
+  and never replaces one, so two such runs at once cannot both take the folder. A throwaway run reads it only as a regular file with one name, and compares the file it names
+  with its own team file as files, not as text. A record that names another file, no record in a folder
+  that holds anything, and a link, a FIFO, a folder or other text there all refuse the run before it
+  writes anything into the folder or starts or reaches a session; only a folder that is missing or
+  empty is free to take. A `say` or `flush` as a live test is held to the same rule with or without
+  `--default-socket`, and a refused throwaway `say` or `flush` writes nothing into the other team's
+  state folder or message log. Nor does a refused live-test one in the folder its team file names
+  itself, unless the record says that folder is this file's or the folder is new
+  ([#646](../../../issues/646)). This too guards against a mistake, not an
+  attack: the record is a file the machine user can write, `--default-socket` from your own shell
+  overrides the rule, `status` and `migrate` do not apply it, and without
+  `sessions.tmux_server: own` the record is written and not read: a throwaway run is kept apart there
+  by its tmux server, not by its state folder.
+
   An observer may read the observed team's message log, which records that team's messages in full
   except those to or from `sec` (their body is not logged, [#227](../../../issues/227)), so it can still
   carry the private reports its seats send to the EM: an unfixed security point among them, before it is
@@ -250,18 +272,18 @@ What the rules cannot do:
     of its own (a `mktemp -d` one) goes too, and the seat's `CLAUDE_CODE_TMPDIR` goes even after its
     `TMPDIR` was changed or unset. "Under" goes by whole path segments, a trailing slash changing
     nothing: `<folder>-other` is not under `<folder>`. It compares the paths as written and as the disk
-    takes them, so a value whose folders all exist and that reaches the folder through a link, or is
-    spelled with `//`, `.` or `..`, is the seat's too. A `..` right after a link goes up from where the link leads, as the disk
-    takes it. On the disk the folders are compared by identity (the same file, not the same name), so a
-    spelling in other letter case is the seat's too on a volume that does not tell case apart (macOS's
-    default). A value whose folder is not made yet goes by its deepest folder that exists, and one whose
-    deepest folder cannot be entered is compared by the text only. A `..` after a folder that is
-    not there is also resolved by the text, as a program that joins paths as text does: for the folder
-    `<parent>/<name>`, `<parent>/<missing>/../<name>/x` is the seat's. A value with a part not made yet
-    is read two ways: by its deepest folder that exists, on the disk, and by its text. A program that
-    makes such a path one folder at a time (`mkdir -p`) can land elsewhere when a `..` climbs out of the
-    part not made yet past a link; such a value is the user's here. Each comparison can only make a
-    value the seat's, never keep one. The mark is compared on the disk
+    takes them, so a value that reaches the folder through a link, or is spelled with `//`, `.` or `..`,
+    is the seat's too. A `..` right after a link goes up from where the link leads, as the disk takes it.
+    On the disk the folders are compared by identity (the same file, not the same name), so a spelling
+    in other letter case is the seat's too on a volume that does not tell case apart (macOS's default).
+    A value with a part not made yet is read three ways, and is the seat's when any of them lands in the
+    seat's folder: by its deepest folder that exists; as a program that makes it one folder at a time
+    (`mkdir -p`) does, so a `..` out of a part not made yet climbs to where that part would be made, past
+    a link, and a later link is followed from there ([#687](../../../issues/687)); and by its text, as a
+    program that joins paths as text does: for the folder `<parent>/<name>`,
+    `<parent>/<missing>/../<name>/x` is the seat's. A folder that cannot be entered is taken by the
+    folder above it, as the disk has it. Each comparison can only make a value the seat's, never keep
+    one. The mark is compared on the disk
     while it is a folder, and as written otherwise. Without
     the mark, they go while `CLAUDE_CODE_TMPDIR` is `TMPDIR`'s `claude/`, compared as written. So a
     `TMPDIR` or a `CLAUDE_CODE_TMPDIR` of the user's own, outside the seat's folder, stays and reaches a

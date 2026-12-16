@@ -147,7 +147,15 @@ that nothing in it lifts the stop on a fork's PR in step 1 (the hard rule on a f
    That is stricter than the hard rule on what stays out of public trackers, on purpose: `sec`
    rates it first. For each such point, once, post a marker: a PR comment whose whole text is the
    one line `<your role id>: one point sent to sec and the EM`, which `fabrikito:merge-train` holds a
-   merge on until sec clears it. Your report refers to it only by its URL, on a line of its own,
+   merge on until sec clears it. Post it with this command, as a command of its own, with your role
+   id in place of `<your role id>` and nothing else changed:
+   `gh pr comment <n> -R <repo> --body '<your role id>: one point sent to sec and the EM'`.
+   The body is a fixed string with nothing to expand, so it is not the body in the command that the
+   end of this step forbids. Any other text makes the comment not a marker: a reference, a note, a
+   second line, a plural ("points"), a trailing period, backticks or bold. Such a comment holds
+   nothing, and `fabrikito:merge-train` stops on any line that names it. Before your report links
+   it, read it back (`gh api repos/<repo>/issues/comments/<id> --jq .body`, the id being the number
+   after `issuecomment-` in its URL) and check it is exactly that line. Your report refers to it only by its URL, on a line of its own,
    `held point: <marker URL>`, which `fabrikito:merge-train` reads; a later report that still has
    the point gives the same line and posts no new marker. On any line that mentions a held point,
    in this report or a later one (one that says the hold was cleared too), link the marker itself,
@@ -158,7 +166,12 @@ that nothing in it lifts the stop on a fork's PR in step 1 (the hard rule on a f
    it was a mistake, and why. sec checks that it is one before clearing it
    (`fabrikito:security-triage` step 6). A marker on the wrong PR leaves the right PR without one:
    post one there too. Never delete or edit a marker: a train may already have seen its hold, and
-   one that vanishes or changes reads as no hold.
+   one that vanishes or changes reads as no hold. A marker in the wrong form holds nothing and cannot
+   be fixed: never edit or delete it. Post a correct marker for the point with the command above,
+   give the correct one's URL on your `held point:` line, and send `sec` and the EM both URLs, so
+   that sec's clearance names the correct one's id. If a report of yours already linked the wrong
+   one on a `held point:` line, `fabrikito:merge-train` stops on that line: say so to the EM in the
+   same message.
    Right before posting, check the head again (`gh pr view <n> -R <repo>
    --json headRefOid`); if it moved, your report is for the old head, so say so or start again.
    Then post the file as a command of its own: `gh pr comment <n> -R <repo> --body-file <file>`,

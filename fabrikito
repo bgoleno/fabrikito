@@ -167,7 +167,11 @@ team_shell=""
 SEAT_CONFIG=${TEAM_CONFIG:-}
 # Set by refuse_default_tmux when this command is a throwaway run in own mode (state_of_its_own passed): its
 # session check (foreign_session) then takes only the sessions its own team file started for its own (#633).
+# It is set as well for a say or flush accepted as a live test in own mode (live_test_own, #646).
 THROWAWAY_OWN=""
+# Set by state_of_its_own when the state folder TEAM_STATE_DIR names is nobody's yet (not there, or empty): a
+# throwaway say or flush that is about to write there records its team file first, as up does (#646).
+OWN_STATE_FREE=""
 case ${1:-} in
   up | down | migrate)
     if [ -z "$config_named" ] && [ -n "$team_shell" ]; then
@@ -239,7 +243,9 @@ check_role() {
     *) die "unknown role '$1' (roles: $ROLES)" ;;
   esac
 }
-alive() { tmux_call has-session -t "=$(session "$1")" 2>/dev/null; }
+# Every session target is written =<name>: (#461): without the colon tmux reads a dot in the name as the
+# separator before a pane, and misses a seat whose session name holds one.
+alive() { tmux_call has-session -t "=$(session "$1"):" 2>/dev/null; }
 
 # Why the session of role $1 is not this team's to act on; nothing when it is, or when no such
 # session runs. Two team files with the same sessions.prefix give the same session names on one tmux
@@ -281,7 +287,7 @@ foreign_session() {
   # character in its path (a home folder with an accent) would then never equal this command's own:
   # every command would take the team's own seats for another team's, and the handover, which sets
   # the value that is already there, would change nothing. With -u the value comes back whole.
-  env=$(tmux_call -u show-environment -t "=$sess" 2>/dev/null) || return 0
+  env=$(tmux_call -u show-environment -t "=$sess:" 2>/dev/null) || return 0
   while IFS= read -r line; do
     case $line in
       TEAM_STATE_REAL=*) st=${line#*=} ;;
@@ -329,7 +335,8 @@ foreign_session() {
   # the refusal may be read in one shell and its command typed in another (a refusal in a live test,
   # its command pasted into a plain terminal), where a bare `tmux set-environment` would relabel a
   # session of the same name on another server, which with a copied team file is the real team's seat.
-  t="tmux -S $(shell_q "$(tmux_socket)") set-environment -t '=$sess'"
+  # '=<name>:' with the colon, as every target here (#461): '=<name>' misses a session whose name holds a dot.
+  t="tmux -S $(shell_q "$(tmux_socket)") set-environment -t '=$sess:'"
   # Both copies of the state folder: the hex one is the one compared from now on, and it is what gives the
   # team a seat started before it was stored, on a tmux that prints the path changed.
   if [ -n "$mine" ]; then
@@ -349,9 +356,13 @@ foreign_session() {
 
 # The seats this team started under an older team file (#412): sessions on the server that up started
 # for this team, under a name the team file gives no seat now (a role removed or renamed, or the prefix
-# or a session name changed). One per line: session, role and the team file that started it, by tabs.
+# or a session name changed). One per line, by tabs: the session's id, its role, the team file that started
+# it as hex digits (hex_of: a path may hold a tab or a line break, which fabrikito takes, #461), and its name,
+# last, so the name comes back whole. A session is read and stopped by its id, never by its name (#461): the
+# names come from the server, not the team file, and tmux reads a ':' in a target as the end of the session's
+# part and a leading $ as a session id, so a name could reach another session, or none.
 # A session is this team's only when all four of the values up stores match: TEAM_CONFIG is this team
-# file, TEAM_STATE_REAL this team's state folder, TEAM_GITHUB its repository, and TEAM_ROLE is set. A
+# file, TEAM_STATE_REAL this team's state folder, TEAM_GITHUB its repository, and TEAM_ROLE is a role id. A
 # session matching in part (another repository with the same state folder, no role, another team file
 # with the same state folder and repository) is not, nor is another team's. Like
 # foreign_session this guards against a mistake, not an attack: whoever can run tmux can set the
@@ -359,29 +370,35 @@ foreign_session() {
 # has-session asks first whether the server answers at all, so a status that cannot reach tmux still
 # makes no call but has-session (cmd_status).
 leftover_sessions() {
-  local names own="" r sess
+  local list own="" r line id sess
   tmux_call has-session 2>/dev/null || return 0
-  names=$(tmux_call -u list-sessions -F '#{session_name}' 2>/dev/null) || return 0
-  [ -n "$names" ] || return 0
+  list=$(tmux_call -u list-sessions -F '#{session_id} #{session_name}' 2>/dev/null) || return 0
+  [ -n "$list" ] || return 0
   for r in $ROLES; do own="$own$(session "$r")"$'\n'; done
-  while IFS= read -r sess; do
-    [ -n "$sess" ] || continue
+  while IFS= read -r line; do
+    id=${line%% *}; sess=${line#* }
+    session_id_ok "$id" && [ -n "$sess" ] || continue
     case $'\n'$own in *$'\n'"$sess"$'\n'*) continue ;; esac
-    leftover_values "$sess" || continue
-    printf '%s\t%s\t%s\n' "$sess" "$LO_ROLE" "$LO_FILE"
-  done <<<"$names"
+    leftover_values "$id" || continue
+    printf '%s\t%s\t%s\t%s\n' "$id" "$LO_ROLE" "$(hex_of "$LO_FILE")" "$sess"
+  done <<<"$list"
 }
 
-# leftover_values <session>: 0, with LO_ROLE and LO_FILE set from the session's environment, when the
-# session carries this team file, its state folder, its repository and a role (leftover_sessions); 1 otherwise.
-# down asks it again just before each kill, so a session whose values changed since the list is left.
+# session_id_ok <id>: whether it is a tmux session id, a $ and digits, and nothing a target reads otherwise.
+session_id_ok() { case $1 in '$'|'$'*[!0123456789]*) return 1 ;; '$'*) return 0 ;; *) return 1 ;; esac; }
+
+# leftover_values <session id>: 0, with LO_ROLE and LO_FILE set from the session's environment, when the
+# session carries this team file, its state folder, its repository and a role id (leftover_sessions); 1
+# otherwise. down asks it again just before each kill, so a session whose values changed since the list is
+# left. A TEAM_ROLE that is no role id (a tab or a line break in it, #461) is no seat of this team's: role ids
+# are a lower-case letter and lower-case letters or digits (ID_RE in lib/team_config.rb).
 leftover_values() {
   local env line st="" hx="" fhx="" gh="" mine
   LO_ROLE="" LO_FILE=""
-  # -u: see foreign_session (a value with a non-ASCII character comes back whole). =<name>: with the colon,
-  # as for the kill in cmd_down: tmux reads a dot in a target as a pane separator, so a session named
-  # a.b is missed as =a.b (#461 has the other targets).
-  env=$(tmux_call -u show-environment -t "=$1:" 2>/dev/null) || return 1
+  session_id_ok "$1" || return 1
+  # -u: see foreign_session (a value with a non-ASCII character comes back whole). By the session's id
+  # (leftover_sessions says why), which tmux reads as that session only.
+  env=$(tmux_call -u show-environment -t "$1" 2>/dev/null) || return 1
   while IFS= read -r line; do
     case $line in
       TEAM_STATE_REAL=*) st=${line#*=} ;;
@@ -397,6 +414,8 @@ leftover_values() {
   [ -z "$hx" ] || st=$(unhex "$hx" 2>/dev/null) || return 1
   [ -z "$fhx" ] || LO_FILE=$(unhex "$fhx" 2>/dev/null) || return 1
   [ -n "$LO_ROLE" ] && [ -n "$st" ] && [ -n "$LO_FILE" ] && [ "$gh" = "$GITHUB" ] || return 1
+  # The letters are listed one by one: a range such as a-z takes in other letters in some locales (hex_of).
+  case $LO_ROLE in [!abcdefghijklmnopqrstuvwxyz]*|*[!abcdefghijklmnopqrstuvwxyz0123456789]*) return 1 ;; esac
   # The same team file too: teams may share one state folder and repository (TEAM_STATE_DIR set for
   # several, as the e2e run does), and to another team's file these seats are not leftovers. A seat
   # started from a file since moved or renamed is not found; status and down name the file they read.
@@ -559,12 +578,19 @@ watch_rb() { ruby "$HERE/lib/server_watch.rb" "$@"; }
 # watch_ensure: at the end of up, a watcher for the server the team's seats run on, when at least one of them
 # runs and no watcher does. Started with every standard file /dev/null, so nothing waits on it.
 watch_ensure() {
-  local r pid any=0
+  local r pid any=0 rc=0 wp
   for r in $ROLES; do alive "$r" && { any=1; break; }; done
   [ "$any" = 1 ] || return 0
   pid=$(tmux_call display-message -p '#{pid}' 2>/dev/null) && [ -n "$pid" ] || return 0
-  watch_rb start "$WATCH_DIR" "$TMUX_SOCK" "$pid" "${TMUX_SERVER:-default}" "$CONFIG" </dev/null >/dev/null 2>&1 \
-    || echo "warning: could not start the watcher of the team's tmux server (lib/server_watch.rb); a stop of the server will not be recorded" >&2
+  watch_rb start "$WATCH_DIR" "$TMUX_SOCK" "$pid" "${TMUX_SERVER:-default}" "$CONFIG" </dev/null >/dev/null 2>&1 || rc=$?
+  case $rc in
+    0) ;;
+    # Exit 3: the watcher of the team's last run was ending (an up right after down, #648) and had not ended
+    # after start's wait, so none was started for these seats.
+    3) wp=$(watch_rb running "$WATCH_DIR" 2>/dev/null) || wp="?"
+       echo "warning: no watcher of the team's tmux server is running: the watcher of its last run (pid $wp) had not ended when this up started one, so none was; a stop of the server will not be recorded until $SELF up is run again" >&2 ;;
+    *) echo "warning: could not start the watcher of the team's tmux server (lib/server_watch.rb); a stop of the server will not be recorded" >&2 ;;
+  esac
 }
 # watch_notice: what status and up say about the team's last stop: nothing while the team's server runs, else
 # the record of its last stop, or why there is none (the machine restarted, or the watcher was not running).
@@ -666,13 +692,26 @@ tmux_call_fresh() (
 # whose state folder is this one (TEAM_STATE_REAL, which up gives every seat; a seat without it counts as one of
 # this folder) has no state folder of its own here. A seat using its own team file goes on, as a throwaway seat
 # under test/live-env.sh does. OWN_STATE_WHY says which it was, for the refusal.
+# The folders are compared as the disk compares them (#646), not by the text of their real paths: on a disk that
+# folds letter case a TEAM_STATE_DIR spelled in another case is the folder the team file names itself, or a real
+# team's. Anything but the answer "other" (ruby failed) counts as the same folder: the rule fails closed.
+# Last, the record (#646). The checks above know real teams only by the team files in this checkout's teams/, so
+# a real team run from another checkout, or whose file is elsewhere, passes them. up records in every state
+# folder the team file that started it (<state>/team-file), and a throwaway run takes a state folder for its own
+# only when that record names its own team file (the same file, whatever the text of the path), or when the
+# folder is nobody's yet: not there, or empty (OWN_STATE_FREE). A record that names another file, a folder
+# that holds anything without a record (a team started by a release before the record, or files put there by
+# hand), and a record that is not one up wrote (a link, a FIFO, a folder, a file with a second name, other text)
+# are all another team's as far as this run can tell, so it is refused before it writes anything there or
+# reaches a session. lib/team_config.rb reads the record (state_record_verdict says how).
 state_of_its_own() {
-  local st real_f
+  local st real_f rec
+  OWN_STATE_FREE=""
   OWN_STATE_WHY="TEAM_STATE_DIR is not set"
   [ "$(cfg get state.source)" = "TEAM_STATE_DIR in the environment" ] || return 1
   st=$(real_path "$STATE")
   OWN_STATE_WHY="TEAM_STATE_DIR names the folder the team file names itself"
-  [ "$st" != "$(real_path "$(cfg get state.own_dir)")" ] || return 1
+  [ "$(cfg get state.is_own)" = other ] || return 1
   # Nor a folder that a team file in teams/ resolves to itself (#633): a real team's, and in own mode its server.
   # Another team file with the same prefix and repository, outside every seat, would reach that team's seats.
   # A list that cannot be made (a path there that is not valid UTF-8) counts as a match: the rule fails closed.
@@ -688,6 +727,85 @@ state_of_its_own() {
     OWN_STATE_WHY="this shell is a seat of the team whose state folder TEAM_STATE_DIR names (its team file is $SEAT_CONFIG), so a copy used here would reach that team's server"
     return 1
   fi
+  state_record_ok "the state folder TEAM_STATE_DIR names"
+}
+# Whether the state folder's record (#646) lets this team file take the folder for its own: it names this file,
+# or the folder is nobody's yet (OWN_STATE_FREE). Otherwise OWN_STATE_WHY says what the record is.
+# Usage: state_record_ok <what the folder is called in the reason>.
+state_record_ok() {
+  local rec
+  rec=$(cfg state_record) || rec="unreadable"$'\n'"it could not be checked"
+  case ${rec%%$'\n'*} in
+    own) ;;
+    free) OWN_STATE_FREE=1 ;;
+    other)
+      OWN_STATE_WHY="$1 belongs to the team file $(log_field "${rec#*$'\n'}"), which started it (its record: $STATE/team-file), not to this one"
+      return 1 ;;
+    none)
+      OWN_STATE_WHY="$1 is not empty and has no record of the team file that started it ($STATE/team-file), so it may be another team's: one started by a release before the record was kept, or a folder with files put there by hand"
+      return 1 ;;
+    *)
+      OWN_STATE_WHY="the record of the team file that started $1 ($STATE/team-file) is not one up wrote ($(log_field "${rec#*$'\n'}")), so the folder may be another team's"
+      return 1 ;;
+  esac
+}
+# A say or flush as a live test (TEAM_ROLE=live-test) in own mode is a throwaway run, whatever its team file and
+# with or without --default-socket (#646): the label is accepted only in a state folder of its own
+# (state_of_its_own), and then the command acts only on the sessions its own team file started (THROWAWAY_OWN:
+# foreign_session). It is decided here, in the command's own shell, before anything is written: sender_refusal
+# runs in $(...), where it can set nothing for the command, so on its own it let a live test with
+# --default-socket, from another checkout, past the session check. Where the label is refused and the state
+# folder is not the team file's own (TEAM_STATE_DIR names another team's, or one whose record is not this
+# file's), the command stops here and writes nothing: that folder's message log is another team's. Where the
+# state folder is the one the team file names itself, the refusal goes on to sender_refusal and is logged there
+# as any refused attempt in a team's own log, but only where the folder's record says it is this file's, or
+# nobody's yet (state_record_ok). A copy of a real team's file names that team's folder itself (the same state:,
+# or none and the same checkout), and --default-socket takes it past the throwaway rule: the record there names
+# the real team's file, so the log is that team's, and the command stops here with nothing written. So does one
+# in a folder with files and no record, or with a record that cannot be read: it may be another team's.
+# Usage: live_test_own <what was not done: delivered|flushed>.
+live_test_own() {
+  [ "${TEAM_ROLE:-}" = live-test ] && [ "$TMUX_SERVER" = own ] || return 0
+  [ -z "$THROWAWAY_OWN" ] || return 0
+  if state_of_its_own; then THROWAWAY_OWN=1; return 0; fi
+  if [ "$(cfg get state.is_own)" = own ]; then
+    # Where the folder is nobody's yet, OWN_STATE_FREE stays set: the log line of the refusal is then the
+    # folder's first file, and the record goes in before it (throwaway_claim), so the next refused attempt
+    # finds a folder that is this file's and not one with files and no record.
+    if state_record_ok "the state folder this team file names itself ($STATE)"; then return 0; fi
+    echo "not $1: TEAM_ROLE 'live-test' is for live tests in a state folder of their own (test/live-env.sh run sets TEAM_STATE_DIR), and $OWN_STATE_WHY, so this refused attempt is not recorded in its message log. Nothing was sent, and nothing was written there." >&2
+    exit 1
+  fi
+  echo "not $1: TEAM_ROLE 'live-test' is for live tests in a state folder of their own (test/live-env.sh run sets TEAM_STATE_DIR), and with sessions.tmux_server: own this command would use the server and the message log in a state folder that is not its own: $OWN_STATE_WHY. Nothing was sent, and nothing was written there." >&2
+  exit 1
+}
+# A throwaway run in own mode (THROWAWAY_OWN) stops before it writes anything when a session it would address
+# is another team's (#646): say and flush record every attempt in the state folder's message log, refused ones
+# included, and that log is then the other team's. So the session check that say and flush make before they
+# type (foreign_session) is made here first, before the state folder, the log, a lock or a temp file is
+# touched, and the refusal goes to the terminal only: it is recorded nowhere. A refused attempt in a team's own
+# state folder (between its seats, or a throwaway run's own) is logged as before.
+# Usage: throwaway_foreign <what was not done: delivered|flushed> <role...>.
+throwaway_foreign() {
+  local what=$1 r why
+  [ -n "$THROWAWAY_OWN" ] || return 0
+  shift
+  for r in "$@"; do
+    alive "$r" || continue
+    why=$(foreign_session "$r")
+    [ -z "$why" ] || { echo "not $what: $why" >&2; exit 1; }
+  done
+}
+# The record of a throwaway say or flush in a state folder that was nobody's (#646): made right after the
+# folder, before the log line or anything else goes into it, so the folder is this team file's from its first
+# file on, and another throwaway team file is refused there. The record is made, never replaced (lib/team_config.rb:
+# claim_state_record): where another throwaway run found the same folder free and made its record first, this
+# one stops here, before it writes anything else.
+throwaway_claim() {
+  # OWN_STATE_FREE is set only where the record was read and the folder taken for this file's: by a throwaway
+  # run (THROWAWAY_OWN), or by a live test's refused say or flush in the folder its file names itself.
+  [ -n "$OWN_STATE_FREE" ] || return 0
+  cfg claim_state_record || exit 1
 }
 refuse_default_tmux() {
   local cmd=$1 what=$2 rc=0 how
@@ -1081,8 +1199,10 @@ at_or_under() {
 # /System/Volumes/Data/Users). Each comparison (as written, by the text, on the disk) can only add a value that
 # counts, never keep one the others count, so a pass added here cannot let the seat's value through. $2 is
 # compared on the disk only while it is a folder: the deepest existing folder of one that is not there could be a
-# folder far above it, and everything under that would count. A path that cannot be resolved (a folder it cannot
-# enter) is compared by its text only.
+# folder far above it, and everything under that would count. $1 and its text-resolved copy are also read as
+# mkdir -p reads them (mkdir_p_dir, #687): one folder at a time, so a .. out of a part not made yet climbs to where
+# that part would be made, past a link, and a later link is followed from there. A folder that cannot be entered is
+# taken by the folder above it, where the disk has it, not by the text alone (#687).
 at_or_under_disk() {
   local v=$1 m=$2 n r
   at_or_under "$1" "$2" && return 0
@@ -1092,14 +1212,44 @@ at_or_under_disk() {
   at_or_under "$n" "$(text_path "$m")" && return 0
   [ -d "$m" ] || return 1
   for r in "$v" "$n"; do
-    r=$(deepest_real_dir "$r" 2>/dev/null) && [ -n "$r" ] || continue
-    while :; do
-      [ "$r" -ef "$m" ] && return 0
-      [ "$r" != / ] || break
-      r=$(dirname "$r")
+    for d in "$(deepest_real_dir "$r" 2>/dev/null)" "$(mkdir_p_dir "$r")"; do
+      [ -n "$d" ] || continue
+      while :; do
+        [ "$d" -ef "$m" ] && return 0
+        [ "$d" != / ] || break
+        d=$(dirname "$d")
+      done
     done
   done
   return 1
+}
+
+# The folder that exists, as the disk has it, under which mkdir -p of the absolute path $1 makes the rest: the path
+# read one name at a time, as mkdir -p makes it (#687). A name that is there is followed on the disk (cd -P, a link
+# included); one that is not is a folder mkdir -p would make, so a .. right after it climbs back out of it to the
+# real folder it would be made in, not to the folder its text names. A folder that cannot be entered ends the
+# walk at the folder above it as the disk has it: for a link, the folder that holds the link's target (readlink,
+# one level; that folder taken by cd -P).
+mkdir_p_dir() {
+  local rest=${1#/}/ p=/ s new=0 q t
+  while [ -n "$rest" ]; do
+    s=${rest%%/*}; rest=${rest#*/}
+    case $s in
+      "" | .) ;;
+      ..) if [ "$new" -gt 0 ]; then new=$((new - 1)); else p=$(dirname "$p"); fi ;;
+      *)
+        if [ "$new" -gt 0 ] || [ ! -d "$p/$s" ]; then new=$((new + 1))
+        elif q=$(CDPATH='' cd -P -- "$p/$s" 2>/dev/null && pwd -P); then p=$q
+        else
+          if [ -L "$p/$s" ] && t=$(readlink "$p/$s"); then
+            case $t in /*) ;; *) t=$p/$t ;; esac
+            q=$(CDPATH='' cd -P -- "$(dirname "$t")" 2>/dev/null && pwd -P) && p=$q
+          fi
+          break
+        fi ;;
+    esac
+  done
+  printf "%s\n" "$p"
 }
 
 # Path $1 with //, . and name/.. resolved by its text alone, no link read, as a program that joins paths as text
@@ -1232,10 +1382,18 @@ cmd_check() {
   fi
   # Another team file in teams/ with this file's own state folder (the same team: and no state:, or one state:
   # for both): one state folder is one team's records and, in own mode, one tmux server (#320).
-  local same_f
-  while IFS= read -r same_f; do
-    [ -z "$same_f" ] || echo "ATTENTION $(log_field "$same_f") resolves to the same state folder as this team file ($(log_field "$(cfg get state.own_dir)")): the two would share one team's records and, with sessions.tmux_server: own, one tmux server. Give one of them another team: or state:."
-  done < <(cfg same_state_files "$HERE/teams")
+  # The list is read before the loop, so a list that could not be made is seen: a subfolder of teams/ that cannot
+  # be listed stops the lookup (#646), and check then says that the comparison was not made.
+  local same_f same
+  if same=$(cfg same_state_files "$HERE/teams"); then
+    while IFS= read -r same_f; do
+      [ -z "$same_f" ] || echo "ATTENTION $(log_field "$same_f") resolves to the same state folder as this team file ($(log_field "$(cfg get state.own_dir)")): the two would share one team's records and, with sessions.tmux_server: own, one tmux server. Give one of them another team: or state:."
+    done <<EOF
+$same
+EOF
+  else
+    echo "ATTENTION whether another team file in $(log_field "$HERE/teams")/ resolves to the same state folder as this team file could not be checked: the team files there could not all be listed (the reason is above). Two team files with one state folder would share one team's records and, with sessions.tmux_server: own, one tmux server."
+  fi
   host_block "${CLAUDE_VERSION:-}"
   # Memory limits (#422): read, validated and added up here; nothing enforces them yet (memory C).
   cfg limits_report
@@ -1343,6 +1501,13 @@ cmd_up() {
   # a link). The umask itself is left alone here: the tmux server up starts, and every seat in it, would
   # inherit it.
   mkdir -p "$STATE" && chmod go-rwx "$STATE" || die "could not take group and other permission off $STATE"
+  # Which team file started this state folder (#646): what a throwaway run reads before it takes the folder
+  # for its own (state_of_its_own). Written by every up, before anything else goes into the folder and before a
+  # session starts, as a new file renamed into place (lib/team_config.rb: write_state_record), so a link or a
+  # FIFO at the name is replaced, never written through. up --default-socket writes it too: that is the
+  # explicit override of the throwaway rule, and the folder is then this file's. A throwaway up into a folder
+  # that was nobody's makes the record instead, and stops if another run made one first (throwaway_claim).
+  if [ -n "$THROWAWAY_OWN" ] && [ -n "$OWN_STATE_FREE" ]; then throwaway_claim; else cfg write_state_record || exit 1; fi
   for a in $gdirs; do mkdir -p -m 700 "$STATE/$a" && chmod go-rwx "$STATE/$a" || die "could not take group and other permission off $STATE/$a"; done
   if [ -f "$LOG" ] && ! log_unsafe; then chmod go-rwx "$LOG" || die "could not take group and other permission off $LOG"; fi
   # Progress notes (#5): seats write them, so up only makes the folder and never touches a note.
@@ -1589,7 +1754,7 @@ view_script() {
 # AppleScript string view_script writes it into (a backslash and a double quote get a backslash).
 attach_cmd() {
   local s=$VIEW_SOCK q="'\\''" c
-  c="tmux -S '${s//\'/$q}' attach -t '=$(session "$1")'"
+  c="tmux -S '${s//\'/$q}' attach -t '=$(session "$1"):'"
   c=${c//\\/\\\\}
   printf '%s' "${c//\"/\\\"}"
 }
@@ -1709,10 +1874,10 @@ cmd_status() {
     d=$(foreign_session "$r"); [ -z "$d" ] || echo "NOTICE $r: $d"
   done
   # This team's seats that the team file no longer names (#412): down --yes stops them.
-  local lo_s lo_r lo_f
-  while IFS=$'\t' read -r lo_s lo_r lo_f; do
+  local lo_id lo_r lo_fx lo_s
+  while IFS=$'\t' read -r lo_id lo_r lo_fx lo_s; do
     [ -n "$lo_s" ] || continue
-    echo "LEFTOVER $(log_field "$lo_s"): role $(log_field "$lo_r"), started with the team file $(log_field "$lo_f"); this team file names no seat with that session (a role removed or renamed, or a changed prefix or session name): down --yes stops it"
+    echo "LEFTOVER $(log_field "$lo_s"): role $(log_field "$lo_r"), started with the team file $(log_field "$(unhex "$lo_fx")"); this team file names no seat with that session (a role removed or renamed, or a changed prefix or session name): down --yes stops it"
   done < <(leftover_sessions)
   status_box_notices
   # The watcher of the team's server (#324), read from its lock: no tmux call. Then how the server last
@@ -2451,7 +2616,7 @@ say_label_line() {
 # does not take for the seat is one that up started for another team (foreign_session): say
 # delivers nothing to it, and a say run inside it gets no label of this team's from it either.
 caller_seat() {
-  local pid=$$ ppid tty comm ttys="" srvs="" panes line srv sess name n=0 r why
+  local pid=$$ ppid tty comm ttys="" srvs="" panes line srv sess sid name n=0 r why
   local adv="set TEAM_ROLE to your role id"
   while [ "$pid" -gt 1 ] && [ $n -lt 100 ]; do
     # comm last: a command's name may hold spaces, and read gives the last field the rest.
@@ -2476,9 +2641,11 @@ caller_seat() {
     return 1
   fi
   [ -n "$ttys$srvs" ] || return 0
-  # Each line is "<server pid> <pane tty> <session name>". #{pid} is the pid of the server this
-  # list comes from, the one say addresses, so no other tmux command is needed to learn it.
-  panes=$(tmux_call list-panes -a -F '#{pid} #{pane_tty} #{session_name}' 2>/dev/null) ||
+  # Each line is "<server pid> <pane tty> <session id> <session name>". #{pid} is the pid of the server this
+  # list comes from, the one say addresses, so no other tmux command is needed to learn it. The id is what
+  # a session is read by below (#461): its name comes from the server, and tmux reads a ':' or a leading $ in
+  # a name target its own way (leftover_sessions).
+  panes=$(tmux_call list-panes -a -F '#{pid} #{pane_tty} #{session_id} #{session_name}' 2>/dev/null) ||
     { echo "tmux could not list its panes, so say cannot tell whether this runs inside a seat; $adv"; return 1; }
   srv=${panes%%$'\n'*}; srv=${srv%% *}
   if [ -n "$srvs" ]; then
@@ -2496,7 +2663,7 @@ caller_seat() {
   for r in $ROLES; do
     sess=$(session "$r")
     while IFS= read -r line; do
-      line=${line#* }; tty=${line%% *}; name=${line#* }
+      line=${line#* }; tty=${line%% *}; line=${line#* }; name=${line#* }
       [ -n "$tty" ] && [ "$name" = "$sess" ] || continue
       case $ttys in *" ${tty#/dev/} "*)
         why=$(foreign_session "$r")
@@ -2506,10 +2673,10 @@ caller_seat() {
     done <<<"$panes"
   done
   while IFS= read -r line; do
-    line=${line#* }; tty=${line%% *}; name=${line#* }
+    line=${line#* }; tty=${line%% *}; line=${line#* }; sid=${line%% *}; name=${line#* }
     [ -n "$tty" ] || continue
     case $ttys in *" ${tty#/dev/} "*) ;; *) continue ;; esac
-    r=$(tmux_call show-environment -t "=$name" 2>/dev/null) ||
+    r="" && session_id_ok "$sid" && r=$(tmux_call show-environment -t "$sid" 2>/dev/null) ||
       { echo "tmux could not read the environment of session '$(log_field "$name")', so say cannot tell whether this runs inside a seat; $adv"; return 1; }
     case $'\n'$r in *$'\nTEAM_ROLE='*)
       echo "this runs inside session '$(log_field "$name")', a seat of another team (its session sets TEAM_ROLE); $adv"; return 1 ;;
@@ -2538,8 +2705,11 @@ sender_refusal() {
     live-test)
       # In own mode (#320) the real team is on the server in its state folder, so the label is accepted only
       # where TEAM_STATE_DIR named the state folder, as the throwaway-team rule does (refuse_default_tmux).
+      # say and flush have decided it already, in their own shell (live_test_own, #646): THROWAWAY_OWN says it
+      # passed, and a refusal reaches this line only where the state folder is the one the team file names itself
+      # and its record says it is this file's, or nobody's yet.
       if [ "$TMUX_SERVER" = own ]; then
-        state_of_its_own || echo "TEAM_ROLE 'live-test' is for live tests in a state folder of their own (test/live-env.sh run sets TEAM_STATE_DIR), and this say, with sessions.tmux_server: own and no TEAM_STATE_DIR naming another state folder than the team file's own, addresses the team's own server ($TMUX_SOCK), where the real team runs"
+        [ -n "$THROWAWAY_OWN" ] || state_of_its_own || echo "TEAM_ROLE 'live-test' is for live tests in a state folder of their own (test/live-env.sh run sets TEAM_STATE_DIR), and this say, with sessions.tmux_server: own and no TEAM_STATE_DIR naming another state folder than the team file's own, addresses the team's own server ($TMUX_SOCK), where the real team runs"
         return
       fi
       r=0; on_default_tmux || r=$?
@@ -2559,6 +2729,10 @@ cmd_say() {
   local to=${1:-} from=${TEAM_ROLE:-} why="" label r rc=0 lrc=0 held out="" body text
   [ -n "$to" ] && [ $# -ge 2 ] || die "usage: say <role|all> <message...>"
   [ "$to" = all ] || check_role "$to"
+  # A live test in own mode, and any throwaway run: nothing is written where the state folder or a session
+  # that would be addressed is another team's (#646).
+  live_test_own delivered
+  if [ "$to" = all ]; then throwaway_foreign delivered $ROLES; else throwaway_foreign delivered "$to"; fi
   shift
   # What is delivered is the message as plain text (say_plain); what is logged is the message as given.
   # A message that is not valid UTF-8 is refused before anything is pasted (say_plain says why).
@@ -2607,6 +2781,7 @@ cmd_say() {
   # which the first say's append creates. say starts no seat and no tmux server, so nothing inherits this.
   umask 077
   mkdir -p "$STATE"
+  throwaway_claim
   # The log is appended to with >>, which follows a link (#194, sec on #174): a seat could put one at
   # messages.log after up, and every say's line would then be written wherever it points (and a FIFO
   # there would hang say). So say refuses before it delivers anything (fail closed), writes no line,
@@ -2702,6 +2877,9 @@ cmd_flush() {
   local to=${1:-} from=${TEAM_ROLE:-} why="" rec sender when label body st st2 vis rtext v rt lab ph out="" status=NOT-FLUSHED sess
   [ -n "$to" ] && [ $# -eq 1 ] || die "usage: flush <role>"
   check_role "$to"
+  # As say: nothing is written where the state folder or the session is another team's (#646).
+  live_test_own flushed
+  throwaway_foreign flushed "$to"
   # The sender of the log line, as say decides it.
   if [ -z "$from" ]; then
     if from=$(caller_seat); then from=${from:-owner}; else why=$from; from='?'; fi
@@ -2711,6 +2889,7 @@ cmd_flush() {
   # As in say: the state folder and the log, if this is what creates them, are for the owner only.
   umask 077
   mkdir -p "$STATE"
+  throwaway_claim
   sess=$(session "$to")
   if [ -z "$why" ]; then
     if ! alive "$to"; then why="$to is down ($sess)"
@@ -2792,10 +2971,10 @@ cmd_attach() {
     tsock=$(real_path "${TMUX%%,*}") || tsock=${TMUX%%,*}
     if [ "$tsock" != "$TMUX_SOCK" ]; then
       s=$TMUX_SOCK
-      die "refusing to attach from a pane of another tmux server (${TMUX%%,*}): $r runs on the server at $TMUX_SOCK, and switching a client there could move someone else's. From a plain terminal (not inside tmux), run: tmux -S '${s//\'/$q}' attach -t '=$(session "$r")'"
+      die "refusing to attach from a pane of another tmux server (${TMUX%%,*}): $r runs on the server at $TMUX_SOCK, and switching a client there could move someone else's. From a plain terminal (not inside tmux), run: tmux -S '${s//\'/$q}' attach -t '=$(session "$r"):'"
     fi
   fi
-  if [ -n "${TMUX:-}" ]; then tmux_call switch-client -t "=$(session "$r")"; else tmux_call attach -t "=$(session "$r")"; fi
+  if [ -n "${TMUX:-}" ]; then tmux_call switch-client -t "=$(session "$r"):"; else tmux_call attach -t "=$(session "$r"):"; fi
 }
 
 # up starts no seat in an existing worktree where a process is already at work (the test migrate has
@@ -2965,7 +3144,7 @@ cmd_down() {
   refuse_state_mismatch down "$state_ok"
   # Only a down of the whole team reaches the seats an older team file started (#412): one that names
   # roles stops those seats alone.
-  local named=$roles lo lo_s lo_r lo_f
+  local named=$roles lo lo_id lo_r lo_fx lo_s
   roles=${roles:-$ROLES}
   for r in $roles; do check_role "$r"; done
   # Nothing is stopped, or listed as this team's to stop, while a session down would reach is
@@ -3006,25 +3185,26 @@ cmd_down() {
   for r in $roles; do
     alive "$r" || continue
     if [ $yes -eq 1 ]; then
-      tmux_call kill-session -t "=$(session "$r")"
+      tmux_call kill-session -t "=$(session "$r"):"
       echo "killed $r ($(session "$r"))"
     else
       echo "would kill $r ($(session "$r")); rerun with --yes"
     fi
   done
-  # Each by its exact name, and only if its values still say it is this team's: they are read again
-  # just before the kill, so a session that changed since the list was made is left alone.
-  while IFS=$'\t' read -r lo_s lo_r lo_f; do
+  # Each by its session id (leftover_sessions says why), and only if its values still say it is this team's:
+  # they are read again by that id just before the kill, so a session that changed since the list was made
+  # is left alone. The team file is compared as hex digits, the form the list carries it in (#461).
+  while IFS=$'\t' read -r lo_id lo_r lo_fx lo_s; do
     [ -n "$lo_s" ] || continue
     if [ $yes -eq 1 ]; then
-      if leftover_values "$lo_s" && [ "$LO_ROLE" = "$lo_r" ]; then
-        tmux_call kill-session -t "=$lo_s:"
+      if leftover_values "$lo_id" && [ "$LO_ROLE" = "$lo_r" ] && [ "$(hex_of "$LO_FILE")" = "$lo_fx" ]; then
+        tmux_call kill-session -t "$lo_id"
         echo "killed $(log_field "$lo_s") (role $(log_field "$lo_r"), a seat this team file no longer names)"
       else
         echo "left $(log_field "$lo_s") alone: its values changed after down read them, so it is no longer known to be this team's"
       fi
     else
-      echo "would kill $(log_field "$lo_s") (role $(log_field "$lo_r"), started with the team file $(log_field "$lo_f"), a seat this team file no longer names); rerun with --yes"
+      echo "would kill $(log_field "$lo_s") (role $(log_field "$lo_r"), started with the team file $(log_field "$(unhex "$lo_fx")"), a seat this team file no longer names); rerun with --yes"
     fi
   done <<<"$lo"
   if [ $marked = 1 ]; then
