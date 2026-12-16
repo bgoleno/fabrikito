@@ -167,7 +167,11 @@ team_shell=""
 SEAT_CONFIG=${TEAM_CONFIG:-}
 # Set by refuse_default_tmux when this command is a throwaway run in own mode (state_of_its_own passed): its
 # session check (foreign_session) then takes only the sessions its own team file started for its own (#633).
+# It is set as well for a say or flush accepted as a live test in own mode (live_test_own, #646).
 THROWAWAY_OWN=""
+# Set by state_of_its_own when the state folder TEAM_STATE_DIR names is nobody's yet (not there, or empty): a
+# throwaway say or flush that is about to write there records its team file first, as up does (#646).
+OWN_STATE_FREE=""
 case ${1:-} in
   up | down | migrate)
     if [ -z "$config_named" ] && [ -n "$team_shell" ]; then
@@ -673,13 +677,26 @@ tmux_call_fresh() (
 # whose state folder is this one (TEAM_STATE_REAL, which up gives every seat; a seat without it counts as one of
 # this folder) has no state folder of its own here. A seat using its own team file goes on, as a throwaway seat
 # under test/live-env.sh does. OWN_STATE_WHY says which it was, for the refusal.
+# The folders are compared as the disk compares them (#646), not by the text of their real paths: on a disk that
+# folds letter case a TEAM_STATE_DIR spelled in another case is the folder the team file names itself, or a real
+# team's. Anything but the answer "other" (ruby failed) counts as the same folder: the rule fails closed.
+# Last, the record (#646). The checks above know real teams only by the team files in this checkout's teams/, so
+# a real team run from another checkout, or whose file is elsewhere, passes them. up records in every state
+# folder the team file that started it (<state>/team-file), and a throwaway run takes a state folder for its own
+# only when that record names its own team file (the same file, whatever the text of the path), or when the
+# folder is nobody's yet: not there, or empty (OWN_STATE_FREE). A record that names another file, a folder
+# that holds anything without a record (a team started by a release before the record, or files put there by
+# hand), and a record that is not one up wrote (a link, a FIFO, a folder, a file with a second name, other text)
+# are all another team's as far as this run can tell, so it is refused before it writes anything there or
+# reaches a session. lib/team_config.rb reads the record (state_record_verdict says how).
 state_of_its_own() {
-  local st real_f
+  local st real_f rec
+  OWN_STATE_FREE=""
   OWN_STATE_WHY="TEAM_STATE_DIR is not set"
   [ "$(cfg get state.source)" = "TEAM_STATE_DIR in the environment" ] || return 1
   st=$(real_path "$STATE")
   OWN_STATE_WHY="TEAM_STATE_DIR names the folder the team file names itself"
-  [ "$st" != "$(real_path "$(cfg get state.own_dir)")" ] || return 1
+  [ "$(cfg get state.is_own)" = other ] || return 1
   # Nor a folder that a team file in teams/ resolves to itself (#633): a real team's, and in own mode its server.
   # Another team file with the same prefix and repository, outside every seat, would reach that team's seats.
   # A list that cannot be made (a path there that is not valid UTF-8) counts as a match: the rule fails closed.
@@ -695,6 +712,85 @@ state_of_its_own() {
     OWN_STATE_WHY="this shell is a seat of the team whose state folder TEAM_STATE_DIR names (its team file is $SEAT_CONFIG), so a copy used here would reach that team's server"
     return 1
   fi
+  state_record_ok "the state folder TEAM_STATE_DIR names"
+}
+# Whether the state folder's record (#646) lets this team file take the folder for its own: it names this file,
+# or the folder is nobody's yet (OWN_STATE_FREE). Otherwise OWN_STATE_WHY says what the record is.
+# Usage: state_record_ok <what the folder is called in the reason>.
+state_record_ok() {
+  local rec
+  rec=$(cfg state_record) || rec="unreadable"$'\n'"it could not be checked"
+  case ${rec%%$'\n'*} in
+    own) ;;
+    free) OWN_STATE_FREE=1 ;;
+    other)
+      OWN_STATE_WHY="$1 belongs to the team file $(log_field "${rec#*$'\n'}"), which started it (its record: $STATE/team-file), not to this one"
+      return 1 ;;
+    none)
+      OWN_STATE_WHY="$1 is not empty and has no record of the team file that started it ($STATE/team-file), so it may be another team's: one started by a release before the record was kept, or a folder with files put there by hand"
+      return 1 ;;
+    *)
+      OWN_STATE_WHY="the record of the team file that started $1 ($STATE/team-file) is not one up wrote ($(log_field "${rec#*$'\n'}")), so the folder may be another team's"
+      return 1 ;;
+  esac
+}
+# A say or flush as a live test (TEAM_ROLE=live-test) in own mode is a throwaway run, whatever its team file and
+# with or without --default-socket (#646): the label is accepted only in a state folder of its own
+# (state_of_its_own), and then the command acts only on the sessions its own team file started (THROWAWAY_OWN:
+# foreign_session). It is decided here, in the command's own shell, before anything is written: sender_refusal
+# runs in $(...), where it can set nothing for the command, so on its own it let a live test with
+# --default-socket, from another checkout, past the session check. Where the label is refused and the state
+# folder is not the team file's own (TEAM_STATE_DIR names another team's, or one whose record is not this
+# file's), the command stops here and writes nothing: that folder's message log is another team's. Where the
+# state folder is the one the team file names itself, the refusal goes on to sender_refusal and is logged there
+# as any refused attempt in a team's own log, but only where the folder's record says it is this file's, or
+# nobody's yet (state_record_ok). A copy of a real team's file names that team's folder itself (the same state:,
+# or none and the same checkout), and --default-socket takes it past the throwaway rule: the record there names
+# the real team's file, so the log is that team's, and the command stops here with nothing written. So does one
+# in a folder with files and no record, or with a record that cannot be read: it may be another team's.
+# Usage: live_test_own <what was not done: delivered|flushed>.
+live_test_own() {
+  [ "${TEAM_ROLE:-}" = live-test ] && [ "$TMUX_SERVER" = own ] || return 0
+  [ -z "$THROWAWAY_OWN" ] || return 0
+  if state_of_its_own; then THROWAWAY_OWN=1; return 0; fi
+  if [ "$(cfg get state.is_own)" = own ]; then
+    # Where the folder is nobody's yet, OWN_STATE_FREE stays set: the log line of the refusal is then the
+    # folder's first file, and the record goes in before it (throwaway_claim), so the next refused attempt
+    # finds a folder that is this file's and not one with files and no record.
+    if state_record_ok "the state folder this team file names itself ($STATE)"; then return 0; fi
+    echo "not $1: TEAM_ROLE 'live-test' is for live tests in a state folder of their own (test/live-env.sh run sets TEAM_STATE_DIR), and $OWN_STATE_WHY, so this refused attempt is not recorded in its message log. Nothing was sent, and nothing was written there." >&2
+    exit 1
+  fi
+  echo "not $1: TEAM_ROLE 'live-test' is for live tests in a state folder of their own (test/live-env.sh run sets TEAM_STATE_DIR), and with sessions.tmux_server: own this command would use the server and the message log in a state folder that is not its own: $OWN_STATE_WHY. Nothing was sent, and nothing was written there." >&2
+  exit 1
+}
+# A throwaway run in own mode (THROWAWAY_OWN) stops before it writes anything when a session it would address
+# is another team's (#646): say and flush record every attempt in the state folder's message log, refused ones
+# included, and that log is then the other team's. So the session check that say and flush make before they
+# type (foreign_session) is made here first, before the state folder, the log, a lock or a temp file is
+# touched, and the refusal goes to the terminal only: it is recorded nowhere. A refused attempt in a team's own
+# state folder (between its seats, or a throwaway run's own) is logged as before.
+# Usage: throwaway_foreign <what was not done: delivered|flushed> <role...>.
+throwaway_foreign() {
+  local what=$1 r why
+  [ -n "$THROWAWAY_OWN" ] || return 0
+  shift
+  for r in "$@"; do
+    alive "$r" || continue
+    why=$(foreign_session "$r")
+    [ -z "$why" ] || { echo "not $what: $why" >&2; exit 1; }
+  done
+}
+# The record of a throwaway say or flush in a state folder that was nobody's (#646): made right after the
+# folder, before the log line or anything else goes into it, so the folder is this team file's from its first
+# file on, and another throwaway team file is refused there. The record is made, never replaced (lib/team_config.rb:
+# claim_state_record): where another throwaway run found the same folder free and made its record first, this
+# one stops here, before it writes anything else.
+throwaway_claim() {
+  # OWN_STATE_FREE is set only where the record was read and the folder taken for this file's: by a throwaway
+  # run (THROWAWAY_OWN), or by a live test's refused say or flush in the folder its file names itself.
+  [ -n "$OWN_STATE_FREE" ] || return 0
+  cfg claim_state_record || exit 1
 }
 refuse_default_tmux() {
   local cmd=$1 what=$2 rc=0 how
@@ -1240,10 +1336,18 @@ cmd_check() {
   fi
   # Another team file in teams/ with this file's own state folder (the same team: and no state:, or one state:
   # for both): one state folder is one team's records and, in own mode, one tmux server (#320).
-  local same_f
-  while IFS= read -r same_f; do
-    [ -z "$same_f" ] || echo "ATTENTION $(log_field "$same_f") resolves to the same state folder as this team file ($(log_field "$(cfg get state.own_dir)")): the two would share one team's records and, with sessions.tmux_server: own, one tmux server. Give one of them another team: or state:."
-  done < <(cfg same_state_files "$HERE/teams")
+  # The list is read before the loop, so a list that could not be made is seen: a subfolder of teams/ that cannot
+  # be listed stops the lookup (#646), and check then says that the comparison was not made.
+  local same_f same
+  if same=$(cfg same_state_files "$HERE/teams"); then
+    while IFS= read -r same_f; do
+      [ -z "$same_f" ] || echo "ATTENTION $(log_field "$same_f") resolves to the same state folder as this team file ($(log_field "$(cfg get state.own_dir)")): the two would share one team's records and, with sessions.tmux_server: own, one tmux server. Give one of them another team: or state:."
+    done <<EOF
+$same
+EOF
+  else
+    echo "ATTENTION whether another team file in $(log_field "$HERE/teams")/ resolves to the same state folder as this team file could not be checked: the team files there could not all be listed (the reason is above). Two team files with one state folder would share one team's records and, with sessions.tmux_server: own, one tmux server."
+  fi
   host_block "${CLAUDE_VERSION:-}"
   # Memory limits (#422): read, validated and added up here; nothing enforces them yet (memory C).
   cfg limits_report
@@ -1351,6 +1455,13 @@ cmd_up() {
   # a link). The umask itself is left alone here: the tmux server up starts, and every seat in it, would
   # inherit it.
   mkdir -p "$STATE" && chmod go-rwx "$STATE" || die "could not take group and other permission off $STATE"
+  # Which team file started this state folder (#646): what a throwaway run reads before it takes the folder
+  # for its own (state_of_its_own). Written by every up, before anything else goes into the folder and before a
+  # session starts, as a new file renamed into place (lib/team_config.rb: write_state_record), so a link or a
+  # FIFO at the name is replaced, never written through. up --default-socket writes it too: that is the
+  # explicit override of the throwaway rule, and the folder is then this file's. A throwaway up into a folder
+  # that was nobody's makes the record instead, and stops if another run made one first (throwaway_claim).
+  if [ -n "$THROWAWAY_OWN" ] && [ -n "$OWN_STATE_FREE" ]; then throwaway_claim; else cfg write_state_record || exit 1; fi
   for a in $gdirs; do mkdir -p -m 700 "$STATE/$a" && chmod go-rwx "$STATE/$a" || die "could not take group and other permission off $STATE/$a"; done
   if [ -f "$LOG" ] && ! log_unsafe; then chmod go-rwx "$LOG" || die "could not take group and other permission off $LOG"; fi
   # Progress notes (#5): seats write them, so up only makes the folder and never touches a note.
@@ -2546,8 +2657,11 @@ sender_refusal() {
     live-test)
       # In own mode (#320) the real team is on the server in its state folder, so the label is accepted only
       # where TEAM_STATE_DIR named the state folder, as the throwaway-team rule does (refuse_default_tmux).
+      # say and flush have decided it already, in their own shell (live_test_own, #646): THROWAWAY_OWN says it
+      # passed, and a refusal reaches this line only where the state folder is the one the team file names itself
+      # and its record says it is this file's, or nobody's yet.
       if [ "$TMUX_SERVER" = own ]; then
-        state_of_its_own || echo "TEAM_ROLE 'live-test' is for live tests in a state folder of their own (test/live-env.sh run sets TEAM_STATE_DIR), and this say, with sessions.tmux_server: own and no TEAM_STATE_DIR naming another state folder than the team file's own, addresses the team's own server ($TMUX_SOCK), where the real team runs"
+        [ -n "$THROWAWAY_OWN" ] || state_of_its_own || echo "TEAM_ROLE 'live-test' is for live tests in a state folder of their own (test/live-env.sh run sets TEAM_STATE_DIR), and this say, with sessions.tmux_server: own and no TEAM_STATE_DIR naming another state folder than the team file's own, addresses the team's own server ($TMUX_SOCK), where the real team runs"
         return
       fi
       r=0; on_default_tmux || r=$?
@@ -2567,6 +2681,10 @@ cmd_say() {
   local to=${1:-} from=${TEAM_ROLE:-} why="" label r rc=0 lrc=0 held out="" body text
   [ -n "$to" ] && [ $# -ge 2 ] || die "usage: say <role|all> <message...>"
   [ "$to" = all ] || check_role "$to"
+  # A live test in own mode, and any throwaway run: nothing is written where the state folder or a session
+  # that would be addressed is another team's (#646).
+  live_test_own delivered
+  if [ "$to" = all ]; then throwaway_foreign delivered $ROLES; else throwaway_foreign delivered "$to"; fi
   shift
   # What is delivered is the message as plain text (say_plain); what is logged is the message as given.
   # A message that is not valid UTF-8 is refused before anything is pasted (say_plain says why).
@@ -2615,6 +2733,7 @@ cmd_say() {
   # which the first say's append creates. say starts no seat and no tmux server, so nothing inherits this.
   umask 077
   mkdir -p "$STATE"
+  throwaway_claim
   # The log is appended to with >>, which follows a link (#194, sec on #174): a seat could put one at
   # messages.log after up, and every say's line would then be written wherever it points (and a FIFO
   # there would hang say). So say refuses before it delivers anything (fail closed), writes no line,
@@ -2710,6 +2829,9 @@ cmd_flush() {
   local to=${1:-} from=${TEAM_ROLE:-} why="" rec sender when label body st st2 vis rtext v rt lab ph out="" status=NOT-FLUSHED sess
   [ -n "$to" ] && [ $# -eq 1 ] || die "usage: flush <role>"
   check_role "$to"
+  # As say: nothing is written where the state folder or the session is another team's (#646).
+  live_test_own flushed
+  throwaway_foreign flushed "$to"
   # The sender of the log line, as say decides it.
   if [ -z "$from" ]; then
     if from=$(caller_seat); then from=${from:-owner}; else why=$from; from='?'; fi
@@ -2719,6 +2841,7 @@ cmd_flush() {
   # As in say: the state folder and the log, if this is what creates them, are for the owner only.
   umask 077
   mkdir -p "$STATE"
+  throwaway_claim
   sess=$(session "$to")
   if [ -z "$why" ]; then
     if ! alive "$to"; then why="$to is down ($sess)"

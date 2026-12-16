@@ -585,21 +585,195 @@ class TeamConfig
   # The other team files in <dir> (the launcher's teams/) whose own state folder is this file's (#320): the same
   # team: with no state:, or a state: naming the same folder. One state folder is one team's records and,
   # with sessions.tmux_server: own, one tmux server, so check names them. A file that does not parse, or
-  # whose state: is not a usable path, is passed over: its own check says what is wrong with it.
+  # whose state: is not a usable path, is passed over: its own check says what is wrong with it. This file is
+  # left out as a file, not by the text of its path (#646): named in other letter case, or through a link, it is
+  # still this one.
   def same_state_files(dir)
-    me = real_path(@path)
-    files_with_state(dir, own_state_dir).reject { |f| real_path(f) == me }
+    files_with_state(dir, own_state_dir).reject { |f| File.identical?(f, @path) }
   end
 
   # The team files in <dir> (the launcher's teams/, where real teams are kept) whose own state folder is
   # <folder>, this file included. In own mode a TEAM_STATE_DIR that is one of them names a real team's state
   # folder, and with it that team's server, so it is no state folder of its own for a throwaway run (#633).
+  # The two folders are compared as the disk compares them (same_on_disk?, #646), so one spelled in other letter
+  # case is the same folder where the disk says so.
   def files_with_state(dir, folder)
-    want = real_path(folder)
-    Dir.glob(File.join(dir, '*.{yaml,yml}')).sort.select do |f|
+    team_files_under(dir).select do |f|
       other = file_own_state_dir(f)
-      other && real_path(other) == want
+      other && same_on_disk?(other, folder)
     end
+  end
+
+  # Every team file under <dir>, its subfolders included (#646): fabrikito takes a file anywhere under teams/ for
+  # a real team's (config_in_teams), so the lookup reads them all. A file is one whose name ends in .yaml or
+  # .yml, in any letter case. The folder is listed, not matched with a glob: a [ or a * in the path of the
+  # checkout is a character of its name. Only real folders are entered (lstat), so a link cannot lead the walk
+  # in a circle or out of teams/. No <dir> is no team file; a folder that cannot be listed stops the command
+  # (SystemCallError), which every caller takes as a match: the rule fails closed.
+  def team_files_under(dir)
+    found = []
+    walk = lambda do |d|
+      Dir.children(d, encoding: Encoding::UTF_8).sort.each do |n|
+        f = File.join(d, n)
+        st = begin
+          File.lstat(f)
+        rescue Errno::ENOENT
+          next
+        end
+        if st.directory? then walk.call(f)
+        elsif n.b =~ /\.ya?ml\z/in && File.file?(f) then found << f
+        end
+      end
+    end
+    begin
+      walk.call(dir)
+    rescue Errno::ENOENT, Errno::ENOTDIR => e
+      # No teams/ at all is no team file. A folder that went away under the walk is a list that is not whole.
+      die "the team files under #{dir} could not be listed (#{e.message})" if File.directory?(dir)
+      found = []
+    rescue SystemCallError => e
+      die "the team files under #{dir} could not be listed (#{e.message})"
+    end
+    found
+  end
+
+  # The record of the team file that started a state folder (#646): <state>/team-file, one line, the file's
+  # path. up writes it. A throwaway run reads it before it writes anything into the folder TEAM_STATE_DIR names
+  # or reaches a session there (state_record_verdict).
+  STATE_RECORD = 'team-file'.freeze
+  # Longer than any path: a record that is longer is not one up wrote.
+  STATE_RECORD_MAX = 8192
+
+  def state_record_path
+    File.join(state_dir, STATE_RECORD)
+  end
+
+  # Writes the record as up writes its other state files: a new file beside it (made with O_EXCL and
+  # O_NOFOLLOW, so nothing that is there under the name is written to or through), then a rename, which replaces
+  # a link, a FIFO or an older record at the name and writes through none of them. A folder there is not
+  # replaced: the command stops.
+  def write_state_record
+    rec = state_record_path
+    st = begin
+      File.lstat(rec)
+    rescue SystemCallError
+      nil
+    end
+    die "#{rec} is a folder, and the record of the team file that started this state folder goes there. Move it away, then run the command again." if st && st.directory?
+    tmp = "#{rec}.#{Process.pid}"
+    made = false
+    begin
+      File.open(tmp, File::WRONLY | File::CREAT | File::EXCL | File::NOFOLLOW, 0o600) do |f|
+        made = true
+        f.write("#{@path}\n")
+      end
+      File.rename(tmp, rec)
+      made = false
+    rescue SystemCallError => e
+      die "the record of the team file that started this state folder could not be written to #{rec} (#{e.message})"
+    ensure
+      (File.unlink(tmp) rescue nil) if made
+    end
+  end
+
+  # Takes a state folder that was nobody's for this team file (#646): what a throwaway run does with the first
+  # thing it writes into a folder its check found free. The record is made under its own name with O_EXCL, so
+  # it is never replaced: of two runs that both found the folder free, one makes the record, and the other
+  # finds it there and stops unless it names its own team file. A rename, as write_state_record does it, would
+  # let the last of the two win after both had written into the folder. O_EXCL does not follow a link at the
+  # name either. For the moment between the making and the writing the record is empty, which every reader
+  # takes for a record that cannot be read (it fails closed); a second run of the same team file waits that
+  # moment out here.
+  def claim_state_record
+    rec = state_record_path
+    begin
+      File.open(rec, File::WRONLY | File::CREAT | File::EXCL | File::NOFOLLOW, 0o600) { |f| f.write("#{@path}\n") }
+      return
+    rescue Errno::EEXIST
+      nil
+    rescue SystemCallError => e
+      die "the record of the team file that started this state folder could not be written to #{rec} (#{e.message})"
+    end
+    verdict = nil
+    20.times do
+      verdict = state_record_verdict
+      break unless verdict.first == 'unreadable'
+      sleep 0.05
+    end
+    return if verdict.first == 'own'
+
+    whose = verdict.first == 'other' ? "belongs to the team file #{verdict[1]}, which took it first (its record: #{rec})" : "has a record that is not this team file's (#{rec}: #{verdict[1] || 'it changed while it was read'})"
+    die "the state folder #{state_dir} #{whose}. Nothing else was written there. Use another state folder for this team file."
+  end
+
+  # What the record says of this team file, for a throwaway run (#646):
+  #   free        no record, and the state folder is empty or not there: nobody's yet
+  #   own         the record names this team file
+  #   other       it names another file; the second line is the path it holds
+  #   none        no record in a state folder that is not empty
+  #   unreadable  a record that is not one up wrote; the second line says why
+  # The record names this team file when the two paths lead to one file (device and inode), whatever their
+  # text: another spelling, or a link to the file, is the same team file. A recorded file that is gone is
+  # another one. The record is read only as a regular file with one name: lstat first, so a link is never
+  # followed; then opened with O_NOFOLLOW and O_NONBLOCK, so one swapped in after the lstat is not followed
+  # either and a FIFO cannot hold the read; and what was opened must be the file lstat saw.
+  def state_record_verdict
+    rec = state_record_path
+    st = begin
+      File.lstat(rec)
+    rescue Errno::ENOENT, Errno::ENOTDIR
+      nil
+    rescue SystemCallError => e
+      return ['unreadable', e.message]
+    end
+    return state_folder_verdict if st.nil?
+    return ['unreadable', 'it is not a regular file with one name'] unless st.file? && st.nlink == 1
+
+    text = nil
+    begin
+      File.open(rec, File::RDONLY | File::NONBLOCK | File::NOFOLLOW) do |f|
+        fs = f.stat
+        return ['unreadable', 'it is not a regular file with one name'] unless fs.file? && fs.nlink == 1 && fs.dev == st.dev && fs.ino == st.ino
+
+        text = f.read(STATE_RECORD_MAX + 1) || ''.b
+      end
+    rescue SystemCallError => e
+      return ['unreadable', e.message]
+    end
+    return ['unreadable', "it is longer than #{STATE_RECORD_MAX} bytes"] if text.bytesize > STATE_RECORD_MAX
+    return ['unreadable', 'it does not hold the absolute path of a team file'] unless text.start_with?('/') && text.end_with?("\n") && text.count("\n") == 1 && !text.include?("\0")
+
+    file = text[0...-1]
+    same = begin
+      a = File.stat(file)
+      b = File.stat(@path)
+      a.dev == b.dev && a.ino == b.ino
+    rescue SystemCallError
+      false
+    end
+    same ? ['own'] : ['other', file]
+  end
+
+  # With no record: free when the state folder is not there or holds nothing, none when it holds anything. A
+  # folder that cannot be listed counts as one that holds something.
+  def state_folder_verdict
+    dir = state_dir
+    begin
+      File.lstat(dir)
+    rescue Errno::ENOENT, Errno::ENOTDIR
+      return ['free']
+    rescue SystemCallError => e
+      return ['unreadable', "the state folder could not be read (#{e.message})"]
+    end
+    [Dir.children(dir).empty? ? 'free' : 'none']
+  rescue SystemCallError => e
+    ['unreadable', "the state folder could not be listed (#{e.message})"]
+  end
+
+  # Whether the state folder in use (TEAM_STATE_DIR, when set) is the one the team file names itself, as the
+  # disk says (#646): a TEAM_STATE_DIR in other letter case names the same folder on a disk that folds case.
+  def state_is_own?
+    same_on_disk?(state_dir, own_state_dir)
   end
 
   # The state folder a team file names itself (its state:, else the default for its team:), read from the file
@@ -1710,6 +1884,8 @@ class TeamConfig
       # what fabrikito regenerates for each start (settings, launchers, prompts) and the message log
       *(GENERATED_DIRS + HOOK_DIRS).map { |d| File.join(state_dir, d, '**') },
       File.join(state_dir, 'messages.log'),
+      # the record of the team file that started the state folder (#646): what lets a throwaway run in, or not
+      state_record_path,
       # the team file and the prompts it loads into every seat
       @path,
       *([prompts_common_path, prompts_project_path] + roles.values.map { |r| r['prompt'] && expand(r['prompt']) }).compact,
@@ -2877,7 +3053,8 @@ class TeamConfig
                  else 'the state folder'
                  end
     validate_utf8_real_path(state_what, state_dir)
-    { TRIAGE_DIR => 'the triage record folder', 'say' => 'the say record folder', 'messages.log' => 'the message log' }.each do |f, what|
+    { TRIAGE_DIR => 'the triage record folder', 'say' => 'the say record folder', 'messages.log' => 'the message log',
+      STATE_RECORD => 'the record of the team file' }.each do |f, what|
       validate_utf8_real_path(what, File.join(state_dir, f))
     end
     validate_state_key
@@ -3037,6 +3214,9 @@ when 'ids' then puts cfg.roles.keys
 when 'same_state_files' then puts cfg.same_state_files(args.fetch(0) { die 'same_state_files needs a folder' })
 when 'files_with_state'
   puts cfg.files_with_state(args.fetch(0) { die 'files_with_state needs a folder' }, args.fetch(1) { die 'files_with_state needs a state folder' })
+when 'state_record' then puts cfg.state_record_verdict
+when 'write_state_record' then cfg.write_state_record
+when 'claim_state_record' then cfg.claim_state_record
 when 'get'
   key = args.fetch(0) { die 'get needs a key' }
   case key
@@ -3060,6 +3240,7 @@ when 'get'
   when 'state.dir' then puts cfg.state_dir
   when 'state.source' then puts cfg.state_source
   when 'state.own_dir' then puts cfg.own_state_dir
+  when 'state.is_own' then puts(cfg.state_is_own? ? 'own' : 'other')
   when 'state.own_source' then puts cfg.own_state_source
   when 'state.conflict' then puts cfg.state_conflict.to_s
   when 'claude.config_dir' then puts cfg.claude_config_paths.first
