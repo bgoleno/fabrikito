@@ -487,7 +487,7 @@ wd411_refused a1 a2 "$VOL/$ROOT/team-a1" && ok "check refuses a workdir.name equ
 mkdir -p "$VOL/$ROOT/team-a1" && ln -s "$VOL/$ROOT" $T/root411
 wd411 'a1: { title: A, workdir: { type: worktree }, prompt_text: "p" }' "p2: { title: P, workdir: { type: project, path: $T/root411/team-a1 }, prompt_text: \"p\" }"
 wd411_refused a1 p2 "team-a1" && ok "check refuses a project path that is a worktree seat's folder, reached through a link: compared as real paths (#411)" || { bad "a project path equal to a worktree seat's folder (rc=$rc)"; echo "$out" | tail -2; }
-rm $T/root411; rmdir "$VOL/$ROOT/team-a1"
+rm "$T/root411"; rmdir "$VOL/$ROOT/team-a1"
 wd411 "p2: { title: P, workdir: { type: project, path: $T/proj }, prompt_text: \"p\" }"
 [ $rc -eq 0 ] && echo "$out" | grep -F "note:" | grep -F "roles.em and roles.p2" | grep -qF "$T/proj" && ok "check passes two project roles on one folder with a note naming both (#411)" || { bad "two project roles on one folder (rc=$rc)"; echo "$out" | tail -3; }
 # up sets up an existing, unmarked worktree again only when its tree is clean at a commit of the base: the
@@ -583,7 +583,7 @@ echo "  w25: { title: R, workdir: { type: worktree }, prompt_text: \"p\" }" >> $
 mkdir -p $T/repo/sub411 && ln -s $T/repo/sub411 "$VOL/$ROOT/team-w25"; nx=$(rr_up w25); rc=$?
 rr_refused w25 "$VOL/$ROOT/team-w25" "$nx" &&
   ok "up refuses a link at a seat's worktree path to a folder inside the main checkout: not a worktree of its own (#411)" || { bad "a link into the main checkout at the worktree path (rc=$rc)"; echo "$nx" | tail -4; }
-TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml down --yes w25 >/dev/null 2>&1; rm -f "$VOL/$ROOT/team-w25"; rmdir $T/repo/sub411
+TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml down --yes w25 >/dev/null 2>&1; rm -f "$VOL/$ROOT/team-w25"; rmdir "$T/repo/sub411"
 # The base is the remote branch: a local branch named like it (refs/heads/origin/main) does not stand in
 # for it. git takes refs/heads/ before refs/remotes/ for a short name and only warns that it is ambiguous,
 # so such a branch would pass a commit the base does not have as one of the base, and a new worktree would
