@@ -203,8 +203,10 @@ the state folder, and a throwaway run takes the folder `TEAM_STATE_DIR` names fo
 A record that names another team file, a folder that holds anything and has no record, and a record
 that is not one `up` wrote (a link, a FIFO, a folder, a file with a second name, or other text) all
 refuse the run, from any checkout, before it writes anything into the folder or starts or reaches a
-session. A real team's `up` replaces whatever is at `team-file` with its own record, except a folder,
-which stops it.
+session. A real team's `up` in the folder its team file names itself replaces whatever is at
+`team-file` with its own record, except a folder, which stops it. In a folder `TEAM_STATE_DIR` names
+instead, `up` reads the record first, for every team file
+([The state folder from the environment](#the-state-folder-from-the-environment)).
 
 Past that, in such a run a session counts as the throwaway team's only when it was started with this
 same team file (its `TEAM_CONFIG`, by real path), so the commands refuse another team's seats on that
@@ -225,8 +227,8 @@ it writes there only when the record says the folder is that file's
 
 Not covered: `status` and `migrate` do not apply the throwaway rule (above), and a team file under
 `teams/` whose name does not end in `.yaml` or `.yml` is not found by the lookup. Without
-`sessions.tmux_server: own` the record is written and not read: a throwaway run is kept apart there by
-its tmux server (above), not by its state folder.
+`sessions.tmux_server: own` the throwaway rule does not read the record: a throwaway run is kept apart
+there by its tmux server (above), not by its state folder, and only `up`'s check below reads it.
 
 ### The state folder from the environment
 
@@ -242,6 +244,20 @@ other folder, and every seat's rules computed from it. So:
   team file you meant.
   A throwaway team file passes without the flag, because its own folder holds no team's state. Your
   own shell carries neither and is not refused.
+- `up`, from any shell and for any team file, refuses a folder `TEAM_STATE_DIR` names that is not the
+  one the team file names itself when the folder's record (`team-file`,
+  [Throwaway teams](#throwaway-teams)) names another team file, when the folder holds anything and has
+  no record, or when the record is not one `up` wrote (a link, a FIFO, a folder, a file with a second
+  name, or other text). Otherwise it would write this team's settings, prompts, notes and message log
+  into another team's state folder, replace that team's record with its own, and start its seats
+  there. It refuses before it writes anything or makes any tmux call, and the message names the folder,
+  the team file its record names, and how to go on: unset the variable, name the team file you meant
+  with `-c`, or pass `--state-from-env` when the folder is meant. A folder that is missing or empty, or
+  whose record names this team file (as the same file on the disk), is taken as before. A team file
+  that has moved or been renamed since it started the folder is another file to the record, so `up`
+  refuses that folder too until you pass `--state-from-env` once, which writes the new path as the
+  record ([#694](../../../issues/694)). A throwaway team file with `sessions.tmux_server: own` is held
+  to the throwaway rule instead, which refuses the same folders and takes no flag.
 - Not covered by that: a real team that was never started has no state folder yet. The second line
   there is `up`'s check for a process at work in an existing worktree (above).
 - `up` prints the state folder and where its name came from before it writes anything, and adds a line

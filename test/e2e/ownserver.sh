@@ -714,7 +714,7 @@ ow694_stop() {
   [ "$1" != $T/owr8 ] || ow_rec $T/owr8 $T/owinst/teams/r.yaml
 }
 for k in other none; do
-  [ $k = other ] || rm -f $T/owr8/team-file
+  [ $k = other ] || rm -f "$T/owr8/team-file"
   case $k in
     other) kd="whose record names another team file"; kw="belongs to the team file $T/owinst/teams/r.yaml" ;;
     none) kd="that is not empty and has no record of the team file that started it"; kw="has no record of the team file" ;;
