@@ -731,7 +731,7 @@ class TeamConfig
   # another spelling of the folder counts.
   def same_workdirs
     ids = roles.keys
-    folded = ids.to_h { |id| [id, Platform.fold(real_path(workdir(id)))] }
+    folded = ids.to_h { |id| [id, Platform.fold(real_path(through_links(workdir(id))))] }
     ids.each_with_index.flat_map { |id, i| ids.first(i).select { |o| folded[o] == folded[id] }.map { |o| [o, id] } }
   end
 
@@ -739,11 +739,47 @@ class TeamConfig
   # anything in it. Two roles on one folder, when either is a worktree seat, would start two seats in one tree,
   # run the setup again where a seat has just started, and make the other seat's work "your own worktree".
   def validate_workdir_same
+    validate_worktree_links
     same_workdirs.each do |o, id|
       next if workdir_type(o) == 'project' && workdir_type(id) == 'project'
 
       fix = [o, id].any? { |r| workdir_type(r) == 'project' } ? 'give the project role a folder that is not a worktree seat\'s' : 'give each worktree role a workdir.name of its own (a name must be unique in the file)'
       die "roles.#{o} and roles.#{id} resolve to one working folder (#{log_field(workdir(o))}): a worktree is its seat's own. Change one: #{fix}."
+    end
+  end
+
+  # path, with a link that leads nowhere yet replaced by where it leads (#710): real_path resolves the longest
+  # prefix that is there, so it stops before such a link, and two roles whose folders are links to one folder
+  # up has not made yet compared as two. Each link on the way is read as mkdir -p and git worktree add would
+  # follow it; after 40 the path is taken as it is (a loop of links leads nowhere at all).
+  def through_links(path)
+    40.times do
+      base = path
+      rest = []
+      until File.symlink?(base) || File.exist?(base) || base == '/'
+        rest.unshift(File.basename(base))
+        base = File.dirname(base)
+      end
+      return path unless File.symlink?(base) && !File.exist?(base)
+
+      t = File.readlink(base)
+      path = File.join(File.expand_path(t, File.dirname(base)), *rest)
+    end
+    path
+  rescue SystemCallError
+    path
+  end
+
+  # A worktree role's folder that is a link (#710) is refused, whatever it leads to, even nowhere yet: up
+  # makes a worktree there as a folder, and a link would put the seat in the main checkout, another seat's
+  # worktree or one no role names. up refuses one put there after check too (ensure_worktree).
+  def validate_worktree_links
+    roles.each_key do |id|
+      next unless workdir_type(id) == 'worktree' && File.symlink?(workdir(id))
+
+      to = (File.readlink(workdir(id)) rescue '?')
+      die "roles.#{id}: #{log_field(workdir(id))} is not a worktree of #{log_field(repo_path)} of its own (it is a link to #{log_field(to)}), " \
+          'so no seat starts there. Move it aside and run up again: up then makes the worktree.'
     end
   end
 
@@ -3013,7 +3049,9 @@ class TeamConfig
     end
     validate_state_work
     validate_tmpdir_overlap
-    validate_workdir_same
+    # Not for the commands that stop, list or message a running team (missing_ok): a team already running in
+    # such folders can still be stopped and reached, and check and up refuse it (tl on #699).
+    validate_workdir_same unless missing_ok
     validate_limits
     validate_review
     prompts_common

@@ -119,10 +119,13 @@ the reference for each key, and the file to copy.
   by default. It must be unique in the file: `check` refuses two roles that resolve to one working
   folder when either is a worktree seat (a copied role block that kept its `name:`, a `name:` equal to
   another role's default folder, or a `project` path that is a worktree seat's folder), naming both,
-  with the folders compared as real paths ([#411](../../../issues/411)). Two `project` roles on one
-  folder pass, with a note. And `up` starts a worktree seat only in a worktree of `repo.path` of its
-  own: an existing folder at its path that is not one (a clone of its own, a folder inside another
-  repository or inside the main checkout) is refused, named, with how to move it aside.
+  with the folders compared as real paths, a link that leads to a folder not made yet included
+  ([#411](../../../issues/411), [#710](../../../issues/710)). Two `project` roles on one folder pass,
+  with a note. The commands that stop, list or message a running team do not refuse it. `check` and `up`
+  also refuse a link at a worktree seat's path, whatever it leads to. And `up` starts a worktree seat
+  only in a worktree of `repo.path` of its own: an existing folder at its path that is not one (a clone
+  of its own, a folder inside another repository or inside the main checkout, or the main checkout
+  itself) is refused, named, with how to move it aside.
 - `triage` (per role): `true` or `false`, whether the role holds the security-triage record folder,
   `<state>/triage/`: it may read and write the records there, and `up` makes the folder when any role
   holds it. Without the key only the role with id `sec` holds it. Set `triage: true` on a second
