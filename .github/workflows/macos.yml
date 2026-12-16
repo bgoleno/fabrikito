@@ -1,0 +1,177 @@
+# The whole gate on macOS, on a GitHub-hosted runner (#702).
+#
+# Not a required check: the repository's ruleset for main requires the Linux job's check, gate
+# (linux.yml), and nothing from this file. The job here is named e2e-macos, never gate, so its check
+# cannot be taken for that one.
+#
+# Safe for a fork's PR, as linux.yml is: the event is pull_request (never pull_request_target), the
+# token can only read the repository's contents, and the job uses no secret. No step expands text from
+# the event (a title, a branch name) into a command. One value of the event is read, the time GitHub
+# gives for it: it reaches its step as an environment variable, and is used only if it reads as a time.
+name: macos
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer head of a pull request takes the place of the run for its older head. GitHub runs few macOS
+# jobs at once for an account (its limits page says 5 on the Free, Pro and Team plans), and only the
+# result at the head counts. The group is named by the pull request's number, not by its branch.
+concurrency:
+  group: macos-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  e2e-macos:
+    # Pinned, not macos-latest, so the tested macOS is known and a runner image upgrade does not change
+    # it unannounced. This label is an arm64 image.
+    runs-on: macos-26
+    # A backstop only, as in linux.yml: the e2e step stops the e2e itself at E2E_MINUTES and says so.
+    timeout-minutes: 260
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Queue wait
+        # How long the job waited for a runner: from the time of the pull request's event (a push to its
+        # branch, or its opening) to now. Only a first attempt measures that; a run started again by hand
+        # is later for another reason, and the line says which attempt it is.
+        env:
+          EVENT_AT: ${{ github.event.pull_request.updated_at }}
+        run: |
+          now=$(date -u +%s)
+          case $EVENT_AT in
+            [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;;
+            *) echo "the event gives no time to compare with"; exit 0 ;;
+          esac
+          at=$(date -j -u -f '%Y-%m-%dT%H:%M:%SZ' "$EVENT_AT" +%s)
+          msg="This job started $(( (now - at) / 60 )) min $(( (now - at) % 60 )) s after the pull request's event at $EVENT_AT (attempt $GITHUB_RUN_ATTEMPT)."
+          echo "::notice title=macOS queue wait::$msg"
+          echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check out
+        # Pinned to the commit of v7.0.1, as in linux.yml.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Install tmux
+        # The image has git, a C compiler, bash 3.2 and macOS's own ruby. tmux is what it lacks.
+        #
+        # /usr/bin and /bin then go first on PATH for the steps below, so the run uses what a Mac has
+        # before anything is added to it: the system ruby (2.6, which lib/*.rb must run on), its git and
+        # its cc, not the newer ones the image puts ahead of them. tmux stays where Homebrew put it.
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+          HOMEBREW_NO_ANALYTICS: 1
+        run: |
+          brew install tmux
+          # The spike (#702): which timeout(1) the image has is not known yet.
+          command -v timeout || brew install coreutils
+          echo /bin >> "$GITHUB_PATH"
+          echo /usr/bin >> "$GITHUB_PATH"
+
+      - name: Show the tools
+        run: |
+          sw_vers
+          uname -a
+          bash --version | head -1
+          command -v ruby
+          ruby --version
+          tmux -V
+          git --version
+          cc --version | head -1
+          command -v timeout gtimeout || true
+          sysctl -n hw.ncpu hw.memsize
+          # A seat's pane runs a login shell, which builds PATH again: what it finds may differ.
+          echo "SHELL=$SHELL"
+          "$SHELL" -lc 'echo "in a login shell: PATH=$PATH"; command -v ruby tmux git cc; ruby --version' || true
+
+      - name: Make a disk image the test volume
+        # TEST_VOLUME must be a mounted volume the run can write to, and a hosted runner has none but its
+        # boot disk. A blank APFS disk image, once attached, is one, at /Volumes/fab-e2e, mounted as an
+        # external drive is by default (local, nodev, nosuid, noowners). Sparse, so it takes only the
+        # space the run uses.
+        run: |
+          hdiutil create -size 2g -type SPARSE -fs APFS -volname fab-e2e "$RUNNER_TEMP/fab-e2e"
+          hdiutil attach "$RUNNER_TEMP/fab-e2e.sparseimage"
+          mount | grep ' on /Volumes/fab-e2e '
+          touch /Volumes/fab-e2e/.written
+          rm /Volumes/fab-e2e/.written
+
+      - name: Syntax gate (bash -n)
+        run: bash -c 'rc=0; for f in "$@"; do bash -n "$f" || rc=1; done; exit $rc' gate fabrikito factory.sh lib/*.sh test/*.sh test/e2e/*.sh test/guard/tmux
+
+      - name: Syntax gate (ruby -c)
+        run: bash -c 'rc=0; for f in "$@"; do ruby -c "$f" || rc=1; done; exit $rc' gate lib/*.rb
+
+      - name: Portability lint
+        run: test/lint-portable.sh
+
+      - name: e2e
+        # As in linux.yml, which says why each part is there: on the host's run lock, TMPDIR outside the
+        # home folder (RUNNER_TEMP is under it here too), after a failed lint too, and under timeout(1)
+        # so a run that reaches the limit is told apart from a failing case.
+        #
+        # The time limit is the spike's (#702): no whole run on this runner has been measured yet.
+        #
+        # What the job shows with the PR's checks: the RESULT line and the minutes it took, the time each
+        # area started at, and the first FAIL lines if there are any. The whole log is in the step.
+        if: ${{ !cancelled() }}
+        env:
+          E2E_MINUTES: 240
+        run: |
+          export TMPDIR=/tmp/fab-e2e-tmp
+          mkdir -p "$TMPDIR"
+          log=$RUNNER_TEMP/e2e.log
+          to=$(command -v timeout || command -v gtimeout)
+          set +e
+          "$to" --kill-after=2m "${E2E_MINUTES}m" env -u TMUX TEST_VOLUME=/Volumes/fab-e2e test/e2e.sh 2>&1 | tee "$log"
+          rc=${PIPESTATUS[0]}
+          set -e
+          mins=$(( SECONDS / 60 ))
+          # || true, here and below: the step runs under bash -eo pipefail, and a grep that finds no line
+          # would end the step, unreported.
+          result=$(grep '^RESULT ' "$log" | tail -n 1 || true)
+          fails=$(grep -c '^FAIL' "$log" || true)
+          areas=$(grep '^=== area ' "$log" | sed -e 's/^=== area //' -e 's/ (at /@/' -e 's/)$//' | tr '\n' ' ' || true)
+          if [ -n "$result" ]; then
+            msg="$result, in $mins of the $E2E_MINUTES minutes allowed."
+            echo "::notice title=e2e on macOS::$msg"
+            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+          else
+            area=$(grep '^=== area ' "$log" | tail -n 1 || true)
+            area=${area#=== }
+            case $rc in
+              124|137) why="reached its ${E2E_MINUTES}-minute time limit" ;;
+              *) why="ended (exit $rc)" ;;
+            esac
+            msg="The e2e $why before its RESULT line, in ${area:-no area yet}, with $fails FAIL lines printed until then. Stopping is not a failing case; any FAIL line above is."
+            echo "::error title=e2e stopped before its RESULT line::$msg"
+            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "::notice title=e2e on macOS, each area's start::$areas"
+          if [ "$fails" != 0 ]; then
+            # One annotation, its lines joined as the runner reads them (%0A), each cut to 300 characters.
+            first=$(grep '^FAIL' "$log" | head -n 10 | tr -d '\r' | cut -c1-300 | sed -e 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }' || true)
+            echo "::error title=e2e on macOS, $fails FAIL lines (the first 10)::$first"
+          fi
+          exit "$rc"
+
+  # Temporary, for the spike (#702): how many macOS jobs GitHub runs at once for this account. Six jobs
+  # that only wait, next to the one above. Removed once measured.
+  probe:
+    runs-on: macos-26
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        n: [1, 2, 3, 4, 5, 6]
+    steps:
+      - name: Wait
+        run: |
+          echo "::notice title=probe ${{ matrix.n }}::started at $(date -u +%H:%M:%S)"
+          sleep 240
+          echo "::notice title=probe ${{ matrix.n }}::ended at $(date -u +%H:%M:%S)"
