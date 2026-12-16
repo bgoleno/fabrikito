@@ -23,16 +23,20 @@ which names Homebrew's coreutils installs on macOS 27.
 
 ## How to see it
 
-Anywhere: it only reads, and the two timed commands end by themselves.
+Anywhere: it only reads, and the two timed commands end by themselves. The runner's lines come from
+steps that ran under bash; after the install, one `command -v` call that named both printed the two
+paths. The macOS 27.3 lines are the same in `sh`, bash and zsh.
 
 ```sh
 sw_vers -productVersion
-command -v timeout gtimeout; echo "rc=$?"
+command -v timeout; echo "rc=$?"
 # macOS 26.7.3 on the hosted runner, as the image comes: nothing, and a failing status
-# the same job after it installed Homebrew's coreutils:
-#   /opt/homebrew/bin/timeout
-#   /opt/homebrew/bin/gtimeout
-# macOS 27.3: /usr/bin/timeout, rc=1 (there is no gtimeout)
+# the same job after it installed Homebrew's coreutils: /opt/homebrew/bin/timeout
+# macOS 27.3: /usr/bin/timeout, rc=0
+command -v gtimeout; echo "rc=$?"
+# the runner, as the image comes: not read
+# the same job after the install: /opt/homebrew/bin/gtimeout
+# macOS 27.3: nothing, rc=1
 timeout --version 2>&1 | head -1
 # macOS 27.3: timeout: unrecognized option `--version'
 timeout 1 sleep 5; echo "rc=$?"
@@ -52,7 +56,7 @@ macOS 27's.
 ## Instead
 
 A job that installs Homebrew's coreutils has GNU's `timeout`, as `timeout` and as `gtimeout`. A
-script that asks `command -v` for `timeout` and then for `gtimeout` finds one on each of the
-systems above. `perl` sets a time limit with no install: `alarm` before `exec` ends the command by
-SIGALRM at the limit, and the shell reports 142. That line was run on macOS 27.3, not on the
-runner image.
+script that asks `command -v` for `timeout` and then for `gtimeout` finds one on the runner after
+that install and on macOS 27.3. `perl` sets a time limit with no install: `alarm` before `exec`
+ends the command by SIGALRM at the limit, and the shell reports 142. That line was run on
+macOS 27.3, not on the runner image.

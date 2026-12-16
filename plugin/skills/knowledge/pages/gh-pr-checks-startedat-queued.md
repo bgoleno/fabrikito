@@ -8,8 +8,9 @@ source: "#716"
 ## The fact
 
 For a check that comes from a GitHub Actions job, `gh pr checks --json startedAt` prints a time
-whatever the check's state. While the job waits for a runner (`state` is `QUEUED`), `startedAt` is
-the time the job was created. When the job starts, the value changes to the time it started.
+in each state it was read in: queued, in progress and finished. While the job waits for a runner
+(`state` is `QUEUED`), `startedAt` is the time the job was created. When the job starts, the value
+changes to the time it started.
 
 Seen on six jobs of one workflow run, created in the same second: all six had the same `startedAt`
 while queued. Four of them then showed a time 3 to 5 seconds later. The two that had to wait for a
@@ -25,19 +26,19 @@ commit status), and what the REST API gives as `started_at` while the job is sti
 
 ## How to see it
 
-The two calls read from GitHub and change nothing there. The first is made twice on a pull request:
-while one of its jobs waits for a runner, and once that job runs.
+There is no command to run here: each reading is a `gh` call that reads from GitHub, so it needs the
+network. Two readings were `gh pr checks <number> --json name,state,startedAt,completedAt` on one
+pull request, the first while one of its jobs waited for a runner and the second once that job ran.
+The third was the REST API's object for that job, `repos/<owner>/<repo>/actions/jobs/<job id>`, read
+with `gh api` after the job ended. None of them changes anything on GitHub.
 
-```sh
-gh pr checks <number> --json name,state,startedAt,completedAt --jq '.[] | [.name, .state, .startedAt, .completedAt] | @tsv'
-# 3 seconds after the jobs were created, the same four values for a job that then waited:
-#   probe (4)   QUEUED        2026-12-16T08:07:27Z   0001-01-01T00:00:00Z
-# about 5 minutes later:
-#   probe (4)   IN_PROGRESS   2026-12-16T08:11:36Z   0001-01-01T00:00:00Z
-gh api repos/<owner>/<repo>/actions/jobs/<job id> --jq '[.name, .created_at, .started_at] | @tsv'
-# after the job ended:
-#   probe (4)   2026-12-16T08:07:27Z   2026-12-16T08:11:36Z
-```
+What they gave for that job, named `probe (4)`:
+
+- 3 seconds after the jobs were created: `state` `QUEUED`, `startedAt` `2026-12-16T08:07:27Z`,
+  `completedAt` `0001-01-01T00:00:00Z`;
+- about 5 minutes later: `state` `IN_PROGRESS`, `startedAt` `2026-12-16T08:11:36Z`, `completedAt`
+  `0001-01-01T00:00:00Z`;
+- the job object: `created_at` `2026-12-16T08:07:27Z`, `started_at` `2026-12-16T08:11:36Z`.
 
 ## What it costs
 
