@@ -1050,8 +1050,10 @@ at_or_under() {
 # /System/Volumes/Data/Users). Each comparison (as written, by the text, on the disk) can only add a value that
 # counts, never keep one the others count, so a pass added here cannot let the seat's value through. $2 is
 # compared on the disk only while it is a folder: the deepest existing folder of one that is not there could be a
-# folder far above it, and everything under that would count. A path that cannot be resolved (a folder it cannot
-# enter) is compared by its text only.
+# folder far above it, and everything under that would count. $1 and its text-resolved copy are also read as
+# mkdir -p reads them (mkdir_p_dir, #687): one folder at a time, so a .. out of a part not made yet climbs to where
+# that part would be made, past a link, and a later link is followed from there. A folder that cannot be entered is
+# taken by the folder above it, where the disk has it, not by the text alone (#687).
 at_or_under_disk() {
   local v=$1 m=$2 n r
   at_or_under "$1" "$2" && return 0
@@ -1061,14 +1063,44 @@ at_or_under_disk() {
   at_or_under "$n" "$(text_path "$m")" && return 0
   [ -d "$m" ] || return 1
   for r in "$v" "$n"; do
-    r=$(deepest_real_dir "$r" 2>/dev/null) && [ -n "$r" ] || continue
-    while :; do
-      [ "$r" -ef "$m" ] && return 0
-      [ "$r" != / ] || break
-      r=$(dirname "$r")
+    for d in "$(deepest_real_dir "$r" 2>/dev/null)" "$(mkdir_p_dir "$r")"; do
+      [ -n "$d" ] || continue
+      while :; do
+        [ "$d" -ef "$m" ] && return 0
+        [ "$d" != / ] || break
+        d=$(dirname "$d")
+      done
     done
   done
   return 1
+}
+
+# The folder that exists, as the disk has it, under which mkdir -p of the absolute path $1 makes the rest: the path
+# read one name at a time, as mkdir -p makes it (#687). A name that is there is followed on the disk (cd -P, a link
+# included); one that is not is a folder mkdir -p would make, so a .. right after it climbs back out of it to the
+# real folder it would be made in, not to the folder its text names. A folder that cannot be entered ends the
+# walk at the folder above it as the disk has it: for a link, the folder that holds the link's target (readlink,
+# one level; that folder taken by cd -P).
+mkdir_p_dir() {
+  local rest=${1#/}/ p=/ s new=0 q t
+  while [ -n "$rest" ]; do
+    s=${rest%%/*}; rest=${rest#*/}
+    case $s in
+      "" | .) ;;
+      ..) if [ "$new" -gt 0 ]; then new=$((new - 1)); else p=$(dirname "$p"); fi ;;
+      *)
+        if [ "$new" -gt 0 ] || [ ! -d "$p/$s" ]; then new=$((new + 1))
+        elif q=$(CDPATH='' cd -P -- "$p/$s" 2>/dev/null && pwd -P); then p=$q
+        else
+          if [ -L "$p/$s" ] && t=$(readlink "$p/$s"); then
+            case $t in /*) ;; *) t=$p/$t ;; esac
+            q=$(CDPATH='' cd -P -- "$(dirname "$t")" 2>/dev/null && pwd -P) && p=$q
+          fi
+          break
+        fi ;;
+    esac
+  done
+  printf "%s\n" "$p"
 }
 
 # Path $1 with //, . and name/.. resolved by its text alone, no link read, as a program that joins paths as text
