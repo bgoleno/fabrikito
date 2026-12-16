@@ -697,6 +697,52 @@ owr3 $T/owinst/fabrikito -c $T/owinst/teams/r.yaml up --no-view
 ow8_stop
 ow_rec $T/owr8 $T/owinst/teams/r.yaml
 
+# A team file in another checkout's teams/ is a real team's there, so the throwaway rule does not look at it, and
+# TEAM_STATE_DIR can still name a state folder that is not its own (#694): the folder of a real team that is down,
+# whose record names that team's file, or one with files and no record. up refuses both, unless --state-from-env
+# says the folder is meant, before any tmux call and with nothing written there: it would have written its files
+# into the other team's folder, replaced its record and started seats under its session names.
+mkdir -p $T/owinst3/teams; cp $SRC/fabrikito $T/owinst3/fabrikito; for p in lib roles plugin; do ln -s $SRC/$p $T/owinst3/$p; done
+ow_yaml $T/owinst3/teams/t694.yaml o694 o8 own; printf 'state: %s/ow694own\n' $T >> $T/owinst3/teams/t694.yaml
+ow694() { owr "$1" $T/owinst3/fabrikito -c $T/owinst3/teams/t694.yaml "${@:2}"; }
+# ow694_stop <state folder>: stops what this file's up started there (on main, before #694, it started seats in the
+# real team's folder), waits for the watcher, and gives the real team's folder its record back.
+ow694_stop() {
+  local s="$OWT/${1#$T/}/tmux/server"
+  if ow_up "$s" o8-oa || ow_up "$s" o8-ob; then ow694 "$1" down --yes --state-from-env; fi
+  ow_wgone "$1"
+  [ "$1" != $T/owr8 ] || ow_rec $T/owr8 $T/owinst/teams/r.yaml
+}
+for k in other none; do
+  [ $k = other ] || rm -f $T/owr8/team-file
+  case $k in
+    other) kd="whose record names another team file"; kw="belongs to the team file $T/owinst/teams/r.yaml" ;;
+    none) kd="that is not empty and has no record of the team file that started it"; kw="has no record of the team file" ;;
+  esac
+  ow_before $T/owr8
+  ow694 $T/owr8 up --no-view
+  [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "$kw" && echo "$out" | grep -qF "$T/owr8" && echo "$out" | grep -qF -- "--state-from-env" \
+    && ! ow_up "$s8" o8-oa && ! ow_up "$s8" o8-ob && ow_same $T/owr8 \
+    && ok "up of a team file in teams/ is refused, before any tmux call and with nothing written, when TEAM_STATE_DIR names a state folder $kd: the refusal names the folder and says --state-from-env (#694)" \
+    || { bad "up of a team file in teams/ into a state folder $kd (rc=$rc)"; ow_show; ow_diff; }
+  ow694_stop $T/owr8
+done
+# --state-from-env says the folder is meant: up goes on, as before, and the folder's record then names this file.
+ow694 $T/owr8 up --no-view --state-from-env
+[ $rc = 0 ] && ow_up "$s8" o8-oa && ow_up "$s8" o8-ob && ow_recf $T/owr8 $T/owinst3/teams/t694.yaml \
+  && ok "up --state-from-env of a team file in teams/ into a state folder whose record names another team file goes on, and records its own file there (#694)" \
+  || { bad "up --state-from-env into a state folder whose record names another team file (rc=$rc)"; ow_show; }
+ow694_stop $T/owr8
+# An empty state folder, and the team file's own one (here with a file and no record), are taken as before.
+mkdir $T/ow694e $T/ow694own; : > $T/ow694own/keep
+for d in ow694e ow694own; do
+  ow694 $T/$d up --no-view
+  [ $rc = 0 ] && ow_up "$OWT/$d/tmux/server" o8-oa && ow_up "$OWT/$d/tmux/server" o8-ob && ow_recf $T/$d $T/owinst3/teams/t694.yaml \
+    && ok "up of a team file in teams/ with TEAM_STATE_DIR naming $([ $d = ow694e ] && echo "an empty state folder" || echo "its own state folder, which holds a file and no record") starts its seats and records its file there, as before (#694)" \
+    || { bad "up with TEAM_STATE_DIR naming $d (rc=$rc)"; ow_show; }
+  ow694_stop $T/$d
+done
+
 # A throwaway team in a state folder of its own still runs, from a checkout whose teams/ holds other teams' files
 # (#646; the lookup there must not take an unrelated folder for a real team's), and its up records its team file.
 sq=$OWT/owq8st/tmux/server
