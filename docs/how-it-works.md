@@ -301,7 +301,8 @@ team at once.
 
 `pause` checks that every seat's note is there and its work is pushed, and that no run of the team's holds
 the run lock, then runs `down` and writes a resume record for each worktree seat in `resume/`: its
-branch, head, base and remote. A record left for a role the team file no longer has is harmless and can
+branch, head, base and remote. Run it from your own terminal, outside the team's seats: the `down` it runs
+would stop a seat that runs it. A record left for a role the team file no longer has is harmless and can
 stay. Resuming from those records on the new host (`up` putting each worktree on its branch) is planned
 on [#704](../../../issues/704).
 

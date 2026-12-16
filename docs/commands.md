@@ -102,30 +102,37 @@ Options:
 - `down` without `--yes` lists the seats it would kill and kills nothing.
 - `pause` stops the whole team so that it can resume on another host ([#704](../../../issues/704);
   [Moving a team to another host](how-it-works.md#moving-a-team-to-another-host)). It takes no roles.
+  - Run it from your own terminal, outside the team, and from a folder that is no seat's worktree. The
+    `down` it runs would stop a seat's session that it runs in, so `pause --yes` refuses there (a dry run
+    works). From a seat's shell, as for `up` and `down`, it needs the team file named with `-c`.
   - First it checks every seat while the seats run, and refuses, naming each failure, when:
     - a seat's progress note (`notes/<role>.md`) is missing, or its first line does not start with `Status: `;
     - a worktree seat's worktree has uncommitted or untracked files;
-    - its branch has commits that are not on its remote branch: the branch's upstream when it has one,
-      else `<remote>/<branch>`, where `<remote>` is the remote of `repo.base`. A seat that pushes with
-      `git push origin <branch>:<branch>` sets no upstream, and that push updates `origin/<branch>`.
-      `pause` does not fetch: it reads the remote branch as this clone last saw it;
+    - its branch has commits that are not on its remote branch, `<remote>/<branch>`, where `<remote>` is
+      the remote of `repo.base`. That is what `git push origin <branch>:<branch>` updates. The branch's
+      upstream is not used: a branch cut without `--no-track` has the base for it. `pause` does not
+      fetch: it reads the remote branch as this clone last saw it;
     - its branch has no such remote branch, or `repo.base` is not a remote-tracking branch (a tag or a
       commit), so there is no remote to compare it with;
     - the worktree is detached at a commit not contained in `repo.base`;
     - a run of this team's holds a slot of the run lock (one whose process descends from the team's tmux
       server). A run of another team's is named in a note, since this `down` does not stop it. On the
       default tmux server, which other teams' seats may share, their runs descend from it too and are
-      refused: wait for them, or pass `--force`.
+      refused: wait for them, or pass `--force`. The lock checked is the one the environment of the shell
+      that runs `pause` names (`FABRIKITO_RUN_LOCK`, or the default): a team whose seats set that variable
+      is checked only if that shell sets it too.
   - A refusal stops nothing. Without `--yes` it is a dry run, as `down`'s is: it checks and says what it
-    would do. `--force` skips the refusals.
+    would do. `--force` skips the refusals, but never writes a record for a seat whose `HEAD` git cannot
+    read, or where `<state>/resume/<role>` is not a regular file.
   - Then it runs `down --yes`, and checks each seat again on the head `down` left, since a seat works
-    until it is stopped. This pass also refuses a worktree that a running process still works in (one a
-    seat started, which outlived it). Each worktree seat that passes gets a resume record,
+    until it is stopped. This pass first waits a few seconds for the processes still working in a seat's
+    worktree to end, and refuses one that does not (one a seat started, which outlived it), then reads the
+    worktree. Each worktree seat that passes gets a resume record,
     `<state>/resume/<role>`: its `role`, `branch` (empty for one detached in the base), `head`, `base`,
     `remote`, `forced` (what `--force` skipped for it, or `none`), `host` (the host's id, as other records
     hold it) and `paused` (UTC). A `project` seat gets none. A seat that fails this pass gets no record,
     and `pause` exits 1 naming it, with the team down: fix it and run `pause` again, which writes the
-    missing records.
+    missing records. A worktree seat with no worktree gets none, and an earlier record of its is removed.
   - The handoff is not `pause`'s step. Ask every seat to run `fabrikito:handoff` (it commits and pushes
     its work and rewrites its note) before `pause`: `pause` checks the result and types into no seat.
 - `down` stops the seats the team file names now. A seat started from an older version of the file
