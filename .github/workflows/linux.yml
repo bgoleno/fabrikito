@@ -102,7 +102,9 @@ jobs:
           rc=${PIPESTATUS[0]}
           set -e
           if ! grep -q '^RESULT ' "$log"; then
-            area=$(grep '^=== area ' "$log" | tail -n 1)
+            # || true: the step runs under bash -eo pipefail, and a run that ends before its first area
+            # (exit 64 or 2 at entry) has no such line, so grep's 1 would end the step here, unreported.
+            area=$(grep '^=== area ' "$log" | tail -n 1 || true)
             area=${area#=== }
             fails=$(grep -c '^FAIL' "$log" || true)
             case $rc in
