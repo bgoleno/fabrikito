@@ -152,7 +152,8 @@ nothing in it lifts the stop on a fork's PR in step 2 (the hard rule on a fork's
        `gh pr view <n> -R <repo> --json comments,reviews`; a marker or a verdict you leave out for
        this goes to the EM, by its URL (its id for a review, which has no URL in that output) and login, and is not cleared: it holds nothing. Once the points behind some markers are fixed and reviewed at a head, rated low
        or ruled out, or (for a point about code already on the base) tracked where step 8 records
-       it, post on the PR, the same way, in a comment that starts with your role id,
+       it, post on the PR, as a command of its own, from a file: `gh pr comment <n> -R <repo> --body-file <file>`
+       (the line names ids and a head, so it is not a fixed string like a marker), in a comment that starts with your role id,
        as a line of its own (alone or in your verdict),
        `<your role id>: held points for #<n> cleared at <short sha>: <comment id>, <comment id>`, naming
        each marker it clears by its comment id (the number after `issuecomment-` in its URL), and
@@ -171,9 +172,10 @@ nothing in it lifts the stop on a fork's PR in step 2 (the hard rule on a fork's
        marker, yours or another seat's, and never ask its poster to: a train may already have seen
        its hold, and one that vanishes or changes reads as no hold.
      - A marker in the wrong form holds nothing and cannot be fixed: never edit or delete it.
-       Never clear it either. Ask its poster (or, for your own, post it yourself) to post a correct marker
+       Never clear it either. Ask its poster to post a correct marker
        for the point with the command its skill gives, link the correct one on the `held point:`
-       line, and send you and the EM both URLs. Once you have matched the correct one to the
+       line, and send you and the EM both URLs. For your own, post the correct one yourself with
+       the marker command above and send the EM both URLs. Once you have matched the correct one to the
        point, name the correct one's id in your clearance, never the wrong one's: a clearance
        that names a comment which is not an exact marker line stops `fabrikito:merge-train`.
      - Already written somewhere public: add nothing there, and tell the EM where it is. Editing or
