@@ -120,8 +120,8 @@ mkdir -p "$HOME" "$TMPDIR"
 env -u TMUX TEST_VOLUME=/mnt/fab-e2e test/e2e.sh
 ```
 
-In a container with about 8 GB of memory, one case, `limits: the defaults in check`, fails whatever the
-locale ([#490](../../../issues/490)).
+On a host or in a container with less than about 4.7 GB of memory, four config cases fail whatever the
+locale ([#667](../../../issues/667)).
 
 The run takes the host's run lock as it does on macOS ([One heavy run at a time](gate.md#one-heavy-run-at-a-time)).
 

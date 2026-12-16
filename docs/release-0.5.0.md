@@ -54,7 +54,11 @@ beside the running one. The same holds for a move back to `default`.
   own stays and reaches a seat with no `tmpdir`, as on the default server; a seat's own temp folders
   go. A seat's launcher marks its temp folder in `TEAM_TMPDIR`, and each of the two goes while it is
   that folder or under it, also after the seat changed it ([#630](../../../issues/630),
-  [#645](../../../issues/645)). A seat started before the upgrade has no mark until it is restarted:
+  [#645](../../../issues/645)). The paths are compared as written and as the disk takes them, so a value
+  that reaches the folder through a link, in other letter case on a volume that does not tell case
+  apart, or spelled with `//`, `.` or `..`, goes too ([#676](../../../issues/676)). A value with a part
+  not made yet also goes when a program that makes it one folder at a time (`mkdir -p`) would land in
+  the seat's folder ([#687](../../../issues/687), [Safety](safety.md)). A seat started before the upgrade has no mark until it is restarted:
   until then the two go only while `CLAUDE_CODE_TMPDIR` is its `TMPDIR`'s `claude/`.
   The server ends when its last seat does, and its pid is in `<state>/tmux/server.pid`.
 - `status` prints the server's line: `tmux server: <socket>, running, pid <n>`, or `not running`.
@@ -87,6 +91,25 @@ beside the running one. The same holds for a move back to `default`.
   value, and a file it cannot read as JSON is named too. It is a warning only: review the file before
   answering the seat's trust dialog. The full list is in [Safety](safety.md); a file it does not name
   still needs that review.
+
+**A record of when the team's tmux server stopped** ([#324](../../../issues/324), [#648](../../../issues/648))
+
+- `up` starts a watcher, one small process per state folder, that outlives the terminal that ran `up`.
+  When the team's tmux server ends, it writes a record to `<state>/watch/stops/<time>.txt`, owner-only:
+  when it saw the stop, the server's pid and how long it ran, and the class. `expected` means `down`
+  stopped the last of the team's seats, and the record names who ran it; `unexpected` means the server
+  ended without `down`, whether its last session closed, it was killed or it crashed, which cannot be
+  told apart. The class rests on a mark `down` writes, so it is evidence, not proof.
+- `status` ends with `watcher: running, pid <n>` or `watcher: not running`. After an unexpected stop,
+  `status` and `up` print `NOTICE the team's tmux server stopped unexpectedly at <time>, without down
+  (record: <path>)` until the team runs again. With no record, they say whether the machine restarted or
+  the watcher was not running. On the default server, which runs on after `down`, the watcher ends at
+  `down`, and `status` says that `down` stopped the seats and, later, that the server has since ended.
+- An `up` run right after `down` waits up to 5 seconds for the last run's watcher to end. If it has not,
+  `up` warns `no watcher of the team's tmux server is running`, and a stop of that server is not recorded
+  until `up` runs again ([Troubleshooting](troubleshooting.md#up-warns-no-watcher-of-the-teams-tmux-server-is-running)).
+- The watcher makes no tmux call, and it records only: it starts and stops nothing and tells nobody at the
+  moment of the stop. See [The watcher of the tmux server](how-it-works.md#the-watcher-of-the-tmux-server).
 
 **A machine account for the seats** ([#503](../../../issues/503))
 
@@ -131,6 +154,14 @@ beside the running one. The same holds for a move back to `default`.
   label written with look-alike letters from other scripts, other square brackets, combining marks,
   control characters or blank-looking characters. Other scripts and other bracket shapes used plainly
   still pass.
+- `say` refuses a message with a line that starts with a `[from ...]` label, the first line included,
+  since in the seat's pane such a line reads as a separate message from that sender
+  ([#514](../../../issues/514)). The refusal sends nothing and is logged as `NOT-DELIVERED`. A label
+  inside a line, in backticks or after `> ` still goes out.
+- `say` and the team file's check read a label by one shared rule, so a line one of them takes for a
+  label the other does too; they differ only in where they look ([#663](../../../issues/663)). The rule
+  also counts the Latin small capitals `ꜰ`, `ʀ` and `ᴍ`, the Cyrillic `м` and the digit `0` as the
+  letters they look like. See [Messaging](messaging.md).
 
 **Every prompt has a Testing section** ([#640](../../../issues/640))
 
@@ -171,6 +202,16 @@ beside the running one. The same holds for a move back to `default`.
 - [Knowledge pages](knowledge.md#the-pages-own-check) says what the pages' own check refuses and how
   to run it ([#603](../../../issues/603)).
 
+**A held-point marker is posted with an exact command** ([#697](../../../issues/697))
+
+- A held-point marker counts only when the comment is exactly the one line `fabrikito:merge-train`
+  matches. `fabrikito:review-pr`, `fabrikito:verify-behavior` and `fabrikito:security-triage` now give
+  the command that posts it, with the line as a fixed string, say what text makes a comment no marker,
+  and say to read it back before a verdict links it. A marker in the wrong form is never edited or
+  deleted: the seat posts a correct one and sends both links to the EM and a triage holder.
+  `fabrikito:merge-train` stops on a comment that a clearance or a `held point:` line names but that was
+  never exactly a marker line, and its report says so.
+
 **A renamed file counts by its old path too** ([#556](../../../issues/556))
 
 - `fabrikito:merge-train` and `fabrikito:review-pr` list a PR's files with each renamed file's old
@@ -206,6 +247,11 @@ beside the running one. The same holds for a move back to `default`.
 - The same escape covers the remaining invisible characters: the soft hyphen, U+034F, the Hangul
   fillers, U+180B to U+180F, U+2060 to U+2064, U+206A to U+206F, U+FFF9 to U+FFFB and the tag
   characters U+E0000 to U+E007F ([#619](../../../issues/619)).
+- It now escapes every character of Unicode's format category (Cf) by category, so format characters no
+  list named, such as the Egyptian hieroglyph and musical format controls, are escaped too. Unicode's
+  prepended concatenation marks (U+0600 to U+0605 and a few others) stay raw, since each draws a visible
+  sign, and so do the variation selectors ([#653](../../../issues/653)). The watcher's lines escape the
+  same way.
 
 **`check`, `status` and `up` show paths escaped** ([#561](../../../issues/561))
 
@@ -238,14 +284,19 @@ beside the running one. The same holds for a move back to `default`.
   any case, and finds code blocks inside block quotes and list items as CommonMark does. It opens a
   fence only where CommonMark does (at most three columns in, a tab to the next stop of four), and it
   and the older assertion in the same area read `file:` by one rule ([#643](../../../issues/643),
-  [What it refuses](knowledge.md#what-it-refuses)).
+  [What it refuses](knowledge.md#what-it-refuses)). It refuses a line shaped as a link-reference
+  definition on every line, code blocks included, and one whose label runs over lines, failing closed
+  ([#660](../../../issues/660)).
 - `test/live-env.sh run` clears what makes a shell a seat's (every `TEAM_*` and `CLAUDE*` variable,
   `TMUX`, `TMUX_PANE` and the run-exclusive marker among them) and passes on the sign-in (`CLAUDE_CODE_OAUTH_*`),
   `CLAUDE_CONFIG_DIR` and the provider (`CLAUDE_CODE_USE_*`), so a live test run from a seat gets what
   one run from a terminal gets ([#329](../../../issues/329), [Live tests](testing.md#live-tests)).
-- The end-to-end test gives the same result on macOS with no locale, with `LC_ALL=C` and under a UTF-8
-  locale: its own checks read files as UTF-8 whatever the locale ([#366](../../../issues/366),
-  [On Linux](testing.md#on-linux)).
+- The end-to-end test gives the same result on macOS and on Linux with no locale, with `LC_ALL=C` and
+  under a UTF-8 locale: its own checks read files as UTF-8 whatever the locale
+  ([#366](../../../issues/366), [#611](../../../issues/611), [On Linux](testing.md#on-linux)).
+- The Linux CI job gives the end-to-end test a time limit of its own, and a run that stops before its
+  `RESULT` line shows an error naming the limit or the exit status, the area and the count of `FAIL` lines
+  ([#689](../../../issues/689), [On Linux](testing.md#on-linux)).
 - The tmux guard makes tmux's own check of its folder `tmux-<uid>`, which `-S` skips, and refuses as tmux
   would ([#516](../../../issues/516), [The tmux guard](testing.md#the-tmux-guard)).
 - The refusal of a hard link at the message log and at the gate hook's log and count, and of a team's
