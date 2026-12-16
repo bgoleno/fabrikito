@@ -338,6 +338,33 @@ for sk in review-pr verify-behavior security-triage; do
     && ok "skill $sk says to link any other comment only on a line without the held-point words" \
     || bad "skill $sk does not keep other links off a held-point line"
 done
+echo "--- each skill posts its held-point marker with an exact command, the line merge-train matches (#697)"
+# A marker counts only when a comment's whole text is exactly the line merge-train step 5 gives. Each skill that
+# tells a seat to post one gives the command, with that line as a fixed string, says that any other text makes it
+# no marker, and says how to recover from one in the wrong form. The line in each command, and every marker line
+# the skill shows, is compared with the one merge-train matches, so a reworded copy cannot drift.
+mk_pt=$(sk_part "$mt5" 'whose whole text is one exact line, `<role id>:' '`')
+mk_ch=$(sk_part "$mt5" 'own point, `<holder id>:' '`')
+mk_bad=""; [ -n "$mk_pt" ] && [ -n "$mk_ch" ] || mk_bad=" merge-train(no marker line found)"
+for sk in review-pr:pt verify-behavior:pt security-triage:ch; do
+  s=${sk%%:*}; want=$mk_pt; [ "${sk#*:}" = ch ] && want=$mk_ch; f=$(skflat $s)
+  got=$(printf '%s' "$f" | grep -o -e "gh pr comment <n> -R <repo> --body '<your role id>:[^']*'" | sed -e "s/^[^']*'<your role id>://" -e "s/'\$//" | sort -u)
+  [ -n "$got" ] && [ "$got" = "$want" ] || mk_bad="$mk_bad $s(command:${got:-none})"
+  shown=$(printf '%s' "$f" | grep -o -e '`<your role id>: one [^`]*`' | sed -e 's/^`<your role id>://' -e 's/`$//' | sort -u)
+  [ -n "$shown" ] && printf '%s\n' "$shown" | while IFS= read -r l; do [ "$l" = "$mk_pt" ] || [ "$l" = "$mk_ch" ] || echo "x"; done | grep -q x && mk_bad="$mk_bad $s(shown line not merge-train's)"
+  sk_has "$f" 'Any other text makes the comment not a marker: a reference, a note, a second line, a plural ("points"), a trailing period, backticks or bold.' || mk_bad="$mk_bad $s(no other-text rule)"
+  sk_has "$f" 'A marker in the wrong form holds nothing and cannot be fixed: never edit or delete it.' || mk_bad="$mk_bad $s(no recovery)"
+done
+for s in review-pr verify-behavior; do
+  sk_has "$(skflat $s)" 'Post a correct marker for the point with the command above, give the correct one'"'"'s URL on your `held point:` line, and send `sec` and the EM both URLs, so that sec'"'"'s clearance names the correct one'"'"'s id.' || mk_bad="$mk_bad $s(recovery steps)"
+done
+sk_has "$st" 'name the correct one'"'"'s id in your clearance, never the wrong one'"'"'s' || mk_bad="$mk_bad security-triage(clearance names the correct id)"
+[ -z "$mk_bad" ] \
+  && ok "review-pr, verify-behavior and security-triage post a marker with a command whose fixed line is the one merge-train matches, say other text makes no marker, and say how to recover from a wrong one" \
+  || bad "a skill's marker command or recovery:$mk_bad"
+sk_has "$mt5" 'report it by its id, with the comment that names it, and say that its text is not an exact marker line' \
+  && ok "merge-train step 5 reports a comment that a clearance or held point: line names and that is not an exact marker line, by its id (#697)" \
+  || bad "merge-train step 5 does not say which named comment is not an exact marker line"
 # review.knowledge (#507): the roles a team names review a PR that changes the knowledge pages, in the three skills
 # that decide who reviews. review-pr lets such a seat review only such a PR; assign names them; merge-train requires
 # them for such a PR and drops nobody it already requires.

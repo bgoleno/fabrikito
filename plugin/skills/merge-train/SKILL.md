@@ -274,7 +274,11 @@ nothing outside its scratch clone. Use it to see what a real run would do.
        `held point:` in any case, after any list mark or bold). Each must still be a comment on
        this PR (in `gh pr view <n> --json comments` now) whose whole text is exactly a marker line.
        If one is missing (deleted) or its text is no longer exactly that line (edited), stop, and
-       name the comment that refers to it and the id. A `held point:` line whose link is not to a
+       name the comment that refers to it and the id. One that was never exactly a marker line (a
+       reference or a note after the line, a plural, a typo) stops the train the same way: report
+       it by its id, with the comment that names it, and say that its text is not an exact marker
+       line, so the EM can tell its poster to post a correct one (`fabrikito:review-pr` step 7).
+       A `held point:` line whose link is not to a
        comment on this PR stops the train too. Never read a missing or edited marker as no hold.
      - **A link on an older held-point line:** a link to a comment on this PR
        (`.../pull/<n>#issuecomment-<id>`) on another line of a verdict or QA report that says it is
