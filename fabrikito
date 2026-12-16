@@ -331,7 +331,8 @@ foreign_session() {
   # the refusal may be read in one shell and its command typed in another (a refusal in a live test,
   # its command pasted into a plain terminal), where a bare `tmux set-environment` would relabel a
   # session of the same name on another server, which with a copied team file is the real team's seat.
-  t="tmux -S $(shell_q "$(tmux_socket)") set-environment -t '=$sess'"
+  # '=<name>:' with the colon, as every target here (#461): '=<name>' misses a session whose name holds a dot.
+  t="tmux -S $(shell_q "$(tmux_socket)") set-environment -t '=$sess:'"
   # Both copies of the state folder: the hex one is the one compared from now on, and it is what gives the
   # team a seat started before it was stored, on a tmux that prints the path changed.
   if [ -n "$mine" ]; then
