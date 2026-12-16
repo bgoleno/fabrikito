@@ -112,7 +112,7 @@ beside the running one. The same holds for a move back to `default`.
   stopped the last of the team's seats, and the record names who ran it; `unexpected` means the server
   ended without `down`, whether its last session closed, it was killed or it crashed, which cannot be
   told apart. The class rests on a mark `down` writes, so it is evidence, not proof.
-- `status` ends with `watcher: running, pid <n>` or `watcher: not running`. After an unexpected stop,
+- `status` shows `watcher: running, pid <n>` or `watcher: not running`. After an unexpected stop,
   `status` and `up` print `NOTICE the team's tmux server stopped unexpectedly at <time>, without down
   (record: <path>)` until the team runs again. With no record, they say whether the machine restarted or
   the watcher was not running. On the default server, which runs on after `down`, the watcher ends at
@@ -264,7 +264,7 @@ beside the running one. The same holds for a move back to `default`.
 - It now escapes every character of Unicode's format category (Cf) by category, so format characters no
   list named, such as the Egyptian hieroglyph and musical format controls, are escaped too. Unicode's
   prepended concatenation marks (U+0600 to U+0605 and a few others) stay raw, since each draws a visible
-  sign, and so do the variation selectors ([#653](../../../issues/653)). The watcher's lines escape the
+  sign, and so do the variation selectors (U+FE00 to U+FE0F, U+E0100 to U+E01EF) ([#653](../../../issues/653)). The watcher's lines escape the
   same way.
 
 **`check`, `status` and `up` show paths escaped** ([#561](../../../issues/561))
