@@ -33,12 +33,32 @@ run on the default server, pass `--default-socket`. See [Throwaway teams](comman
 With `sessions.tmux_server: own` the message says instead that the team "would run on the server in its
 state folder", and why the state folder is not one of its own (`TEAM_STATE_DIR` is not set, names the
 folder the team file names itself or the one a team file in `teams/` names, or this shell is a seat of
-that team). A run that passes that rule but finds a seat started with another team file stops with
-"session ... was started with the team file ..., not with this throwaway team's file": the state folder
-is a real team's that this checkout's `teams/` does not hold ([#633](../../../issues/633)). The fix is
-the same: run it with `test/live-env.sh`, which gives it a state folder of its own. `--default-socket` runs the file on
-the server in its state folder, where the real team with that file runs, so pass it only for a team
-meant to run there.
+that team). It also says so when the state folder "belongs to the team file ...": the folder's record
+(`team-file`, written by every `up`) names another team file, so the folder is that team's
+([#646](../../../issues/646)). A run that passes that rule but finds a seat started with another team
+file stops with "session ... was started with the team file ..., not with this throwaway team's file":
+the state folder is a real team's that this checkout's `teams/` does not hold
+([#633](../../../issues/633)). The fix is the same: run it with `test/live-env.sh`, which gives it a
+state folder of its own. `--default-socket` runs the file on the server in its state folder, where
+the real team with that file runs, so pass it only for a team meant to run there.
+
+"is not empty and has no record of the team file that started it", or "is not one up wrote": the
+state folder holds files but no usable `team-file` record, so the run cannot tell that the folder is
+its own. A throwaway team started by a release before the record was kept ([#646](../../../issues/646))
+is in that state, and so is a test folder you filled by hand. For a team that is still up from the
+older release, stop it with `test/live-env.sh down "$d"`, or with `down --default-socket` under the same
+`TEAM_STATE_DIR`, then start again in a new folder from `test/live-env.sh new`. For a folder you
+prepared by hand, start from an empty one and let the first `up` write the record, or run that first
+`up` with `--default-socket` once you have checked the folder is yours.
+
+A `say` or `flush` as `live-test` with `--default-socket` and no `TEAM_STATE_DIR` prints the same
+reasons about "the state folder this team file names itself". The label is refused there whatever the
+record says (run the test with `test/live-env.sh run`); the reason only tells why the refusal was not
+written to that folder's message log, which may be another team's.
+
+"belongs to the team file ..., which took it first": two throwaway runs with different team files took
+one new state folder at the same moment, and the other one made its record first. Give this team file
+a state folder of its own (`test/live-env.sh new`).
 
 ### `check` or `up` stops: "refusing to ... with sessions.tmux_server: own"
 

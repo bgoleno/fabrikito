@@ -373,6 +373,13 @@ owr3 TEAM_STATE_DIR=$T/ow3st $S -c $T/ow3.yaml say oa hi-320
 # passes the throwaway rule, so the label's own rule is what answers).
 owr3 TEAM_ROLE=live-test $S -c $T/ow3.yaml say --default-socket oa hi-320
 [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "TEAM_ROLE 'live-test'" && echo "$out" | grep -qF "TEAM_STATE_DIR" && ok "say as live-test is refused on a team's own server when TEAM_STATE_DIR did not name another state folder" || { bad "say as live-test without TEAM_STATE_DIR in own mode"; ow_show; }
+# That refusal is logged in the folder the file names itself, which was not there: the folder's record is made
+# with it, so the folder is this file's from its first file on and the next refusal is logged there too (#646).
+owr3 TEAM_ROLE=live-test $S -c $T/ow3.yaml say --default-socket oa hi15-646
+[ -f $T/ow3st/team-file ] && [ ! -L $T/ow3st/team-file ] && [ "$(fs_mode $T/ow3st/team-file)" = 600 ] && [ "$(cat $T/ow3st/team-file)" -ef $T/ow3.yaml ] \
+  && [ $rc -ne 0 ] && [ "$(grep -c "live-test	oa	NOT-DELIVERED	hi" $T/ow3st/messages.log 2>/dev/null)" = 2 ] \
+  && ok "a refused say as live-test that makes the state folder its team file names itself makes the folder's record too, and a second refusal is logged there (#646)" \
+  || { bad "the record of a state folder that a refused live-test say made (rc=$rc)"; ls -la $T/ow3st 2>&1 | head -6; cat $T/ow3st/messages.log 2>&1 | tail -3; ow_show; }
 # A copy of a team file, used from a seat of the team (tl on #593): the seat carries TEAM_STATE_DIR, the team's
 # state folder, which is not the copy's own, so the folder alone would let the copy reach the team's server.
 # A shell that is a seat (TEAM_CONFIG another file) of the team whose state folder that is (TEAM_STATE_REAL) is
@@ -390,6 +397,12 @@ owr $T/owop $S -c $T/ow1.yaml status
 [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "open to others" && ok "status is refused, with the reason, when the socket folder is open to others" || { bad "status with an unsafe socket folder"; ow_show; }
 owr3 $S -c $T/ow3.yaml up --no-view --default-socket
 ow_one "$s3" && ow_up "$s3" o3-oa && ok "--default-socket lets up go ahead for such a file, on the team's own server" || { bad "up --default-socket in own mode"; ow_show; }
+# The refused live-test label is still recorded in the team file's own state folder, as any refused attempt in a
+# team's own message log, where the folder's record names that file (#646): up has just written it.
+owr3 TEAM_ROLE=live-test $S -c $T/ow3.yaml say --default-socket oa hi13-646
+[ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "TEAM_ROLE 'live-test'" && grep -F hi13-646 $T/ow3st/messages.log 2>/dev/null | cut -f2-4 | grep -qx "live-test	oa	NOT-DELIVERED" \
+  && ok "say --default-socket as live-test, refused in the team file's own state folder whose record names that file, is recorded in that folder's message log as before (#646)" \
+  || { bad "the record of a refused live-test say in the team file's own state folder (rc=$rc)"; tail -2 $T/ow3st/messages.log 2>&1; ow_show; }
 owr3 $S -c $T/ow3.yaml down --yes --default-socket
 sleep 0.5
 ! tmux -S "$s3" has-session 2>/dev/null && ok "down --yes --default-socket stops that team, and no server is left" || bad "o3's server is still up"
@@ -428,6 +441,18 @@ mkdir -p $T/owinst/teams; cp $SRC/fabrikito $T/owinst/fabrikito; for p in lib ro
 ow_yaml $T/owinst/teams/a.yaml o6 o6a own; ow_yaml $T/owinst/teams/b.yaml o6 o6b own; ow_yaml $T/owinst/teams/c.yaml o7 o7 own
 owr $T/ow6 $T/owinst/fabrikito -c $T/owinst/teams/a.yaml check
 [ $rc = 0 ] && echo "$out" | grep -F "b.yaml" | grep -qF "same state folder" && ! echo "$out" | grep -qF "c.yaml" && ok "check names another team file in teams/ with the same team:, and the state folder they share" || { bad "check with two team files of one team: (rc=$rc)"; ow_show; }
+# A subfolder of teams/ that cannot be listed (#646: the lookup enters subfolders): the list of team files is
+# not whole, so check says that the comparison was not made, and does not leave its lines out without a word.
+owlk="check says that the team files in teams/ could not be compared with this one when a subfolder there cannot be listed (#646)"
+mkdir $T/owinst/teams/locked; chmod 000 $T/owinst/teams/locked
+if ls $T/owinst/teams/locked >/dev/null 2>&1; then
+  skip "$owlk" "this user lists a folder with no permission bits"
+else
+  owr $T/ow6 $T/owinst/fabrikito -c $T/owinst/teams/a.yaml check
+  [ $rc = 0 ] && echo "$out" | grep -F "ATTENTION" | grep -F "same state folder" | grep -qF "could not be checked" && echo "$out" | grep -qF "ROLE " \
+    && ok "$owlk" || { bad "$owlk (rc=$rc)"; echo "$out" | grep -i -E "ATTENTION|listed" | head -4; ow_show; }
+fi
+chmod 700 $T/owinst/teams/locked; rmdir "$T/owinst/teams/locked"
 
 # A TEAM_STATE_DIR that names a real team's state folder is no state folder of its own (#633): a real team (a file
 # in teams/) runs on its own server, and another team file outside teams/ with the same prefix and repository,
@@ -438,6 +463,52 @@ ow_yaml $T/owq8.yaml o9 o8 own
 s8=$OWT/owr8/tmux/server
 owr3 $T/owinst/fabrikito -c $T/owinst/teams/r.yaml up --no-view
 ow_one "$s8" && ow_up "$s8" o8-ob || { bad "the real team in teams/ did not start on its own server (#633)"; ow_show; }
+# up records in the state folder which team file started it (#646): a file of its own there, for the user alone.
+# The record is compared as a file (-ef), not as text: the launcher may spell the path another way.
+ow_recf() { [ -f "$1/team-file" ] && [ ! -L "$1/team-file" ] && [ "$(fs_mode "$1/team-file")" = 600 ] && [ "$(cat "$1/team-file")" -ef "$2" ]; }
+ow_recf $T/owr8 $T/owinst/teams/r.yaml && ok "up records the team file that started the state folder, in a file there that only the user can read (#646)" \
+  || { bad "up's record of the team file in the state folder"; ls -la $T/owr8 2>&1 | head -12; }
+# A refused throwaway run leaves the other team's state folder as it was, byte for byte (#646).
+# ow_snap <folder>: what the folder holds: every entry but a socket, with its kind (a link with its target), mode,
+# size and time of last change, then a checksum of each regular file. A folder's time changes when an entry in it
+# is made, renamed or removed, so a file that came and went shows too. Only a regular file is opened, so a FIFO
+# there cannot hang it.
+ow_snap() {
+  [ -e "$1" ] || [ -L "$1" ] || { echo "not there"; return 0; }
+  find "$1" ! -type s | LC_ALL=C sort | perl -MTime::HiRes -ne 'chomp; my @s = lstat($_) or next;
+    my $k = -l _ ? "link to " . readlink($_) : -f _ ? "file " . $s[7] : -d _ ? "dir" : "other";
+    my @h = Time::HiRes::lstat($_); printf "%s\t%s\t%o\t%.6f\n", $_, $k, $s[2] & 07777, $h[9] // $s[9]'
+  find "$1" -type f -exec cksum {} + | LC_ALL=C sort
+}
+# ow_before <folder>: keeps its snapshot, once two taken 0.3 s apart agree (a write still under way, such as a
+# seat that starts, is not the refused run's), and a copy of its message log. ow_same <folder>: neither changed
+# since. ow_diff: what did, for a failed case.
+ow_s0=""; ow_s1=""; ow_sd=""
+ow_before() {
+  local a b n=0
+  ow_sd=$1
+  a=$(ow_snap "$1")
+  while [ $n -lt 30 ]; do sleep 0.3; b=$(ow_snap "$1"); [ "$a" = "$b" ] && break; a=$b; n=$((n+1)); done
+  ow_s0=$a; ow_s1=""; rm -f "$T/ow.mlog"; [ ! -f "$1/messages.log" ] || cp "$1/messages.log" $T/ow.mlog
+}
+ow_same() {
+  ow_s1=$(ow_snap "$1"); [ "$ow_s0" = "$ow_s1" ] || return 1
+  if [ -f $T/ow.mlog ]; then cmp -s "$1/messages.log" $T/ow.mlog; else [ ! -e "$1/messages.log" ]; fi
+}
+ow_diff() { [ -n "$ow_s1" ] || ow_s1=$(ow_snap "$ow_sd"); echo "the state folder, before and after:"; diff <(echo "$ow_s0") <(echo "$ow_s1") | head -8; }
+# ow_rec <state folder> <text>: the record of the team file that started the folder, written by hand.
+ow_rec() { rmdir "$1/team-file" 2>/dev/null; rm -f "$1/team-file"; printf '%s\n' "$2" > "$1/team-file"; chmod 600 "$1/team-file"; }
+# ow_wgone <state folder>: waits until the watcher of a team that stopped has recorded the stop and ended (#324),
+# so the folder is at rest. Exit 1 of its probe is no watcher; 2 is one that has not written its pid yet.
+ow_wgone() {
+  local n=0 r
+  while [ $n -lt 50 ]; do
+    r=0; ruby $SRC/lib/server_watch.rb running "$1/watch" >/dev/null 2>&1 || r=$?
+    [ $r = 1 ] && return 0
+    sleep 0.2; n=$((n+1))
+  done
+  return 1
+}
 owr $T/owr8 TEAM_ROLE=live-test $T/owinst/fabrikito -c $T/owq8.yaml say ob hi-633
 [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "$T/owinst/teams/r.yaml" && ow_up "$s8" o8-ob && ! grep -qF hi-633 $T/owr8/messages.log 2>/dev/null \
   && ok "say as live-test with another team file and TEAM_STATE_DIR naming a real team's state folder is refused, naming that team's file, before any tmux call (#633)" || { bad "say as live-test into a real team's state folder (rc=$rc)"; ow_show; }
@@ -452,13 +523,89 @@ mkdir -p $T/owinst2/teams; cp $SRC/fabrikito $T/owinst2/fabrikito; for p in lib 
 # ow8_back: starts the real team again if a case before stopped it (on main, before #633), so each case stands alone.
 ow8_back() { ow_up "$s8" o8-oa && ow_up "$s8" o8-ob && return; owr3 $T/owinst/fabrikito -c $T/owinst/teams/r.yaml up --no-view; }
 ow8_back
-# The refusal here comes from the session check, after say has opened the log of the state folder TEAM_STATE_DIR
-# names, and say records every attempt, a refused one as NOT-DELIVERED ("the text was typed either way"). So the
-# check is that no line with the message records it as delivered, not that there is no line at all.
+# A line in the real team's message log, so "the log is as it was" compares a file that is there. Written by
+# hand: a say with no TEAM_ROLE is refused where the run itself is in a pane of a tmux server, and as live-test
+# it is refused in the team file's own state folder.
+printf 'a line of the real team (real-646)\n' >> $T/owr8/messages.log; chmod 600 $T/owr8/messages.log
+# From that checkout the record answers first (#646): the state folder says which team file started it, so the
+# run is refused before any tmux call and before it writes anything there, whatever the command. The real team's
+# seats stay up, and its state folder and message log are byte for byte what they were.
+for c in "say ob hi6-646" "flush ob" "down --yes" "titles" "up --no-view"; do
+  ow8_back; ow_before $T/owr8
+  owr $T/owr8 $T/owinst2/fabrikito -c $T/owq8.yaml $c
+  sleep 0.5
+  [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "belongs to the team file $T/owinst/teams/r.yaml" && ow_up "$s8" o8-oa && ow_up "$s8" o8-ob && ow_same $T/owr8 \
+    && ok "${c%% *} from another checkout, TEAM_STATE_DIR naming a state folder that a real team's file started, is refused by the folder's record before any tmux call, and the folder and its message log stay as they were (#646)" \
+    || { bad "${c%% *} from another checkout into a state folder whose record names a real team's file (rc=$rc)"; ow_show; ow_diff; }
+done
+# A say or flush as a live test is checked the same way with --default-socket (#646): the option lifts the
+# refusal of a team file outside teams/, never the check that the state folder is the run's own. The seat's pane
+# and the bytes it read (the stand-in's log of them) are as they were too.
+ow8_pane() { tmux -S "$s8" capture-pane -p -t '=o8-ob:' 2>&1; }
+ow8_keys() { cksum $T/keys-ob.log 2>&1; }
+for c in "say --default-socket ob hi7-646" "flush --default-socket ob"; do
+  ow8_back; ow_before $T/owr8; owp0=$(ow8_pane); owk0=$(ow8_keys)
+  owr $T/owr8 TEAM_ROLE=live-test $T/owinst2/fabrikito -c $T/owq8.yaml $c
+  sleep 0.5
+  [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "TEAM_ROLE 'live-test'" && echo "$out" | grep -qF "belongs to the team file $T/owinst/teams/r.yaml" \
+    && [ "$(ow8_pane)" = "$owp0" ] && [ "$(ow8_keys)" = "$owk0" ] && ow_same $T/owr8 \
+    && ok "${c%% *} --default-socket as live-test from another checkout, TEAM_STATE_DIR naming a state folder that a real team's file started, is refused by the folder's record: the seat's pane, the folder and its message log stay as they were (#646)" \
+    || { bad "${c%% *} --default-socket as live-test into a state folder whose record names a real team's file (rc=$rc)"; ow_show; ow_diff; }
+done
+# The same where the folder is the one the copy names itself (#646): a copy of the real team's file, with its
+# state:, and no TEAM_STATE_DIR. --default-socket lifts the throwaway rule, and the label is refused. That
+# refusal is recorded in the folder's message log only where the folder is this file's by its record (or
+# nobody's yet): here the record names the real team's file, so the log is that team's and nothing is written.
+cp $T/owinst/teams/r.yaml $T/owq8c.yaml
+for c in "say --default-socket ob hi12-646" "flush --default-socket ob"; do
+  ow8_back; ow_before $T/owr8; owp0=$(ow8_pane); owk0=$(ow8_keys)
+  owr3 TEAM_ROLE=live-test $T/owinst2/fabrikito -c $T/owq8c.yaml $c
+  sleep 0.5
+  [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "TEAM_ROLE 'live-test'" && echo "$out" | grep -qF "belongs to the team file $T/owinst/teams/r.yaml" \
+    && [ "$(ow8_pane)" = "$owp0" ] && [ "$(ow8_keys)" = "$owk0" ] && ow_same $T/owr8 \
+    && ok "${c%% *} --default-socket as live-test from a copy of a real team's file, which names that team's state folder itself, is refused with nothing recorded: the seat's pane, the folder and its message log stay as they were (#646)" \
+    || { bad "${c%% *} --default-socket as live-test from a copy that names a real team's state folder itself (rc=$rc)"; ow_show; ow_diff; }
+done
+# With no record there (a team that a release before the record started), the folder may be another team's too.
+rm -f "$T/owr8/team-file"; ow_before $T/owr8
+owr3 TEAM_ROLE=live-test $T/owinst2/fabrikito -c $T/owq8c.yaml say --default-socket ob hi14-646
+[ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "TEAM_ROLE 'live-test'" && echo "$out" | grep -qF "no record" && ow_same $T/owr8 \
+  && ok "say --default-socket as live-test from a copy that names itself a state folder with files and no record is refused with nothing recorded there (#646)" \
+  || { bad "say --default-socket as live-test from a copy that names itself a state folder with no record (rc=$rc)"; ow_show; ow_diff; }
+ow_rec $T/owr8 $T/owinst/teams/r.yaml
+# The cases from here to the hex copies are the session check's (#633). The record is set by hand to name the
+# throwaway's file, as if that file had started the folder: the record then lets the run through, and only the
+# team file the sessions were started with, the real team's, stands in its way.
+ow_rec $T/owr8 $T/owq8.yaml
+# A throwaway run makes the session check before say or flush writes anything (#646): a state folder whose
+# sessions another team file started is that team's, so the refused attempt is not recorded in its message log,
+# as a refusal between seats of one team is. It is on the caller's stderr only.
+ow8_back; ow_before $T/owr8
 owr $T/owr8 TEAM_ROLE=live-test $T/owinst2/fabrikito -c $T/owq8.yaml say ob hi2-633
 [ $rc -ne 0 ] && echo "$out" | grep -qF "started with the team file $T/owinst/teams/r.yaml" && ow_up "$s8" o8-ob \
   && ! { grep -F hi2-633 $T/owr8/messages.log 2>/dev/null | grep -vqF NOT-DELIVERED; } \
   && ok "say as live-test from another checkout, TEAM_STATE_DIR naming a real team's state folder, is refused: the seat was started with another team file (#633)" || { bad "say as live-test from another checkout into a real team's state folder (rc=$rc)"; ow_show; }
+ow_same $T/owr8 && ok "a throwaway say that the session check refuses writes nothing into the other team's state folder or message log (#646)" \
+  || { bad "the other team's state folder after a throwaway say that the session check refused"; ow_diff; }
+for c in "say ob hi5-646" "flush ob"; do
+  ow8_back; ow_before $T/owr8
+  owr $T/owr8 $T/owinst2/fabrikito -c $T/owq8.yaml $c
+  sleep 0.5
+  [ $rc -ne 0 ] && echo "$out" | grep -qF "started with the team file $T/owinst/teams/r.yaml" && ow_up "$s8" o8-ob && ow_same $T/owr8 \
+    && ok "${c%% *} from the owner's shell in another checkout, refused by the session check, writes nothing into the other team's state folder or message log (#646)" \
+    || { bad "${c%% *} from the owner's shell in another checkout, refused by the session check (rc=$rc)"; ow_show; ow_diff; }
+done
+# With --default-socket as a live test the session check is made too (#646): the message is not typed into a
+# seat that another team file started, and nothing is written.
+for c in "say --default-socket ob hi12-646" "flush --default-socket ob"; do
+  ow8_back; ow_before $T/owr8; owp0=$(ow8_pane); owk0=$(ow8_keys)
+  owr $T/owr8 TEAM_ROLE=live-test $T/owinst2/fabrikito -c $T/owq8.yaml $c
+  sleep 0.5
+  [ $rc -ne 0 ] && echo "$out" | grep -qF "started with the team file $T/owinst/teams/r.yaml" && ow_up "$s8" o8-ob \
+    && [ "$(ow8_pane)" = "$owp0" ] && [ "$(ow8_keys)" = "$owk0" ] && ow_same $T/owr8 \
+    && ok "${c%% *} --default-socket as live-test from another checkout is refused by the session check: the seat was started with another team file, and its pane, the state folder and the message log stay as they were (#646)" \
+    || { bad "${c%% *} --default-socket as live-test from another checkout, the session check (rc=$rc)"; ow_show; ow_diff; }
+done
 ow8_back
 owr $T/owr8 $T/owinst2/fabrikito -c $T/owq8.yaml down --yes
 sleep 0.5
@@ -489,10 +636,170 @@ owr $T/owr8 TEAM_ROLE=live-test $T/owinst2/fabrikito -c $T/owq8.yaml say ob hi4-
 ! echo "$out" | grep -qF "started with" && ! echo "$out" | grep -qF "another team's" \
   && ok "a throwaway run takes the session as its own when the hex copy names its file, whatever the plain copy says (#633, #651)" || { bad "the throwaway comparison with the hex copy naming its own file (rc=$rc)"; ow_show; }
 tmux -S "$s8" set-environment -t '=o8-ob:' TEAM_CONFIG_HEX "$(ow_hex "$T/owinst/teams/r.yaml")"
+ow_rec $T/owr8 $T/owinst/teams/r.yaml
 owr3 $T/owinst/fabrikito -c $T/owinst/teams/r.yaml down --yes
+ow_wgone $T/owr8
+
+# The real team is down now, so no session of its own answers for its state folder: the record there does (#646).
+# up from the other checkout, TEAM_STATE_DIR naming that folder, would write its files into it and start seats
+# under the real team's session names, which that team's next up would take for its own.
+# ow8_stop: stops whatever runs at the real team's socket (on main, before #646, the throwaway's up started seats
+# there), with the file that started it, and waits for the watcher, so the next case finds the folder at rest.
+ow8_stop() {
+  if ow_up "$s8" o8-oa || ow_up "$s8" o8-ob; then
+    owr $T/owr8 $T/owinst2/fabrikito -c $T/owq8.yaml down --yes --default-socket
+    owr3 $T/owinst/fabrikito -c $T/owinst/teams/r.yaml down --yes
+  fi
+  ow_wgone $T/owr8
+}
+ow_before $T/owr8
+owr $T/owr8 $T/owinst2/fabrikito -c $T/owq8.yaml up --no-view
+[ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "belongs to the team file $T/owinst/teams/r.yaml" && ! ow_up "$s8" o8-oa && ! ow_up "$s8" o8-ob && ow_same $T/owr8 \
+  && ok "up from another checkout, TEAM_STATE_DIR naming the state folder of a real team that is down, is refused by the folder's record before any tmux call: no seat starts under that team's session names, and the folder and its message log stay as they were (#646)" \
+  || { bad "up from another checkout into the state folder of a real team that is down (rc=$rc)"; ow_show; ow_diff; }
+ow8_stop
+# No record in a state folder that is not empty, or one that cannot be read, is refused the same way: the record
+# is read only as a regular file with one name, so a link is not followed (this one leads to a file that names
+# the throwaway's own team file) and a FIFO does not hang the run (the alarm ends a run that would wait on it).
+printf '%s\n' "$T/owq8.yaml" > $T/owq8rec
+for k in none link hardlink fifo folder text gone; do
+  rmdir "$T/owr8/team-file" 2>/dev/null; rm -f "$T/owr8/team-file"
+  case $k in
+    none) kd="has no record of the team file that started it" ;;
+    link) ln -s $T/owq8rec $T/owr8/team-file; kd="has a link for its record" ;;
+    hardlink) ln $T/owq8rec $T/owr8/team-file; kd="has a file with a second name for its record" ;;
+    fifo) mkfifo $T/owr8/team-file; kd="has a FIFO for its record" ;;
+    folder) mkdir $T/owr8/team-file; kd="has a folder for its record" ;;
+    text) printf 'owq8.yaml\n' > $T/owr8/team-file; kd="has a record that is no absolute path" ;;
+    gone) printf '%s\n' "$T/ow-gone.yaml" > $T/owr8/team-file; kd="has a record that names a file that is not there" ;;
+  esac
+  ow_before $T/owr8; owt0=$(date +%s)
+  owr $T/owr8 perl -e 'alarm 20; exec @ARGV' $T/owinst2/fabrikito -c $T/owq8.yaml up --no-view
+  owt1=$(date +%s)
+  [ $rc -ne 0 ] && [ "$calls" = 0 ] && [ $((owt1 - owt0)) -lt 15 ] && echo "$out" | grep -qF "team-file" && ! ow_up "$s8" o8-oa && ! ow_up "$s8" o8-ob && ow_same $T/owr8 \
+    && ok "up of a throwaway team is refused, before any tmux call and with nothing written, when the state folder TEAM_STATE_DIR names is not empty and $kd (#646)" \
+    || { bad "up of a throwaway team into a state folder that is not empty and $kd (rc=$rc, $((owt1 - owt0)) s)"; ow_show; ow_diff; }
+  ow8_stop
+done
+# A real team's up is not checked against the record (its file is in teams/): it writes its own, as a new file
+# renamed into place, so a link there is replaced and never written through.
+rmdir "$T/owr8/team-file" 2>/dev/null; rm -f "$T/owr8/team-file"; ln -s $T/owq8rec $T/owr8/team-file
+owr3 $T/owinst/fabrikito -c $T/owinst/teams/r.yaml up --no-view
+[ $rc = 0 ] && ow_up "$s8" o8-ob && ow_recf $T/owr8 $T/owinst/teams/r.yaml && [ "$(cat $T/owq8rec)" = "$T/owq8.yaml" ] \
+  && ok "up replaces a link where its record of the team file goes with a file of its own, and does not write through the link (#646)" \
+  || { bad "up's record of the team file over a link (rc=$rc)"; ls -la $T/owr8 2>&1 | head -12; cat $T/owq8rec; ow_show; }
+ow8_stop
+# A folder there is not replaced: up stops, before it starts a seat.
+rm -f "$T/owr8/team-file"; mkdir $T/owr8/team-file
+owr3 $T/owinst/fabrikito -c $T/owinst/teams/r.yaml up --no-view
+[ $rc -ne 0 ] && echo "$out" | grep -qF "team-file" && ! ow_up "$s8" o8-oa && ! ow_up "$s8" o8-ob && [ -d $T/owr8/team-file ] \
+  && ok "up stops, before it starts a seat, at a folder where its record of the team file goes (#646)" || { bad "up with a folder where its record of the team file goes (rc=$rc)"; ow_show; }
+ow8_stop
+ow_rec $T/owr8 $T/owinst/teams/r.yaml
+
+# A throwaway team in a state folder of its own still runs, from a checkout whose teams/ holds other teams' files
+# (#646; the lookup there must not take an unrelated folder for a real team's), and its up records its team file.
+sq=$OWT/owq8st/tmux/server
+owr $T/owq8st $T/owinst/fabrikito -c $T/owq8.yaml up --no-view
+[ $rc = 0 ] && ow_one "$sq" && ow_up "$sq" o8-oa && ow_up "$sq" o8-ob && ow_recf $T/owq8st $T/owq8.yaml \
+  && ok "up of a throwaway team in a state folder of its own passes from a checkout whose teams/ holds other teams' files, and records its team file there (#646)" \
+  || { bad "up of a throwaway team in a state folder of its own, from a checkout with files in teams/ (rc=$rc)"; ls -la $T/owq8st 2>&1 | head -12; ow_show; }
+# The record is compared with the run's team file as files, not as text: one that names the file through a link
+# is still the run's own.
+ln -s $T/owq8.yaml $T/owq8ln.yaml; ow_rec $T/owq8st $T/owq8ln.yaml
+owr $T/owq8st TEAM_ROLE=live-test $T/owinst/fabrikito -c $T/owq8.yaml say ob hi8-646
+[ $rc = 0 ] && grep -F hi8-646 $T/owq8st/messages.log 2>/dev/null | grep -v -F NOT-DELIVERED | grep -qF delivered \
+  && ok "a throwaway say passes when the state folder's record names its team file through a link: the files are compared, not the text of their paths (#646)" \
+  || { bad "a throwaway say with a record that names its team file through a link (rc=$rc)"; ow_show; }
+ow_rec $T/owq8st $T/owq8.yaml
+owr $T/owq8st $T/owinst/fabrikito -c $T/owq8.yaml down --yes
+ow_wgone $T/owq8st
+# Another throwaway team's file, with the same session prefix, is refused there, whatever the command, and the
+# folder stays as it was: say and flush record nothing in a message log that is another team's.
+ow_yaml $T/owq9.yaml o9b o8 own
+for c in "up --no-view" "say ob hi9-646" "flush ob"; do
+  ow_before $T/owq8st
+  owr $T/owq8st $T/owinst/fabrikito -c $T/owq9.yaml $c
+  [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "belongs to the team file $T/owq8.yaml" && ! ow_up "$sq" o8-oa && ! ow_up "$sq" o8-ob && ow_same $T/owq8st \
+    && ok "${c%% *} of a throwaway team, TEAM_STATE_DIR naming the state folder another throwaway team's file started, is refused by the folder's record, and the folder and its message log stay as they were (#646)" \
+    || { bad "${c%% *} of a throwaway team into another throwaway team's state folder (rc=$rc)"; ow_show; ow_diff; }
+  if ow_up "$sq" o8-oa || ow_up "$sq" o8-ob; then owr $T/owq8st $T/owinst/fabrikito -c $T/owq9.yaml down --yes --default-socket; fi
+  ow_wgone $T/owq8st
+done
+# say in a state folder that is empty takes it for its team file: the record is written with the first thing the
+# run writes there, and the run's own refused attempt (the seat is down) is in its own message log, as before.
+owr $T/owq10st TEAM_ROLE=live-test $T/owinst/fabrikito -c $T/owq8.yaml say ob hi10-646
+[ $rc -ne 0 ] && ow_recf $T/owq10st $T/owq8.yaml && grep -F hi10-646 $T/owq10st/messages.log 2>/dev/null | grep -qF NOT-DELIVERED \
+  && ok "a throwaway say into an empty state folder records its team file there, and its own refused attempt in its own message log (#646)" \
+  || { bad "a throwaway say into an empty state folder (rc=$rc)"; ls -la $T/owq10st 2>&1 | head -8; ow_show; }
+ow_before $T/owq10st
+owr $T/owq10st $T/owinst/fabrikito -c $T/owq9.yaml say ob hi11-646
+[ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "belongs to the team file" && ow_same $T/owq10st \
+  && ok "a throwaway say is refused, with nothing written, in a state folder that another throwaway team's say took first (#646)" \
+  || { bad "a throwaway say into a state folder another throwaway team's say took first (rc=$rc)"; ow_show; ow_diff; }
+# Taking a folder that was nobody's makes its record and never replaces one (#646): of two throwaway runs that
+# both found one empty folder free, only the first takes it. The second finds the first one's record where its
+# own would go and stops, with the record as it was. The step is run alone here, as say, flush and up run it.
+owcl() { out=$(env TEAM_STATE_DIR=$1 ruby $SRC/lib/team_config.rb "$2" claim_state_record 2>&1 </dev/null); rc=$?; }
+mkdir $T/owq11st
+owcl $T/owq11st $T/owq8.yaml; owcl1=$rc
+ow_recf $T/owq11st $T/owq8.yaml; owcl2=$?
+ow_before $T/owq11st
+owcl $T/owq11st $T/owq9.yaml
+[ $owcl1 = 0 ] && [ $owcl2 = 0 ] && [ $rc -ne 0 ] && echo "$out" | grep -qF "$T/owq8.yaml" && ow_same $T/owq11st \
+  && ok "a throwaway run that takes a free state folder makes its record, and a second team file that found the same folder free is stopped by that record, which stays as it was (#646)" \
+  || { bad "two throwaway team files taking one free state folder (first rc=$owcl1 record=$owcl2, second rc=$rc)"; echo "$out" | head -3; ls -la $T/owq11st 2>&1 | head -6; ow_diff; }
+owcl $T/owq11st $T/owq8.yaml
+[ $rc = 0 ] && ow_same $T/owq11st && ok "taking a state folder whose record already names the run's team file passes and leaves the record as it was (#646)" \
+  || { bad "taking a state folder whose record names the run's own team file (rc=$rc)"; echo "$out" | head -3; ow_diff; }
+mkdir $T/owq12st; ln -s $T/owq12.target $T/owq12st/team-file
+owcl $T/owq12st $T/owq8.yaml
+[ $rc -ne 0 ] && [ -L $T/owq12st/team-file ] && [ ! -e $T/owq12.target ] \
+  && ok "taking a free state folder does not write through a link put where its record goes: the run stops (#646)" \
+  || { bad "taking a state folder with a link where the record goes (rc=$rc)"; echo "$out" | head -3; ls -la $T/owq12st $T/owq12.target 2>&1 | head -6; }
+
+# The lookup of a real team's file in teams/ (#646) finds one in a subfolder, one whose name ends in capitals,
+# and one in a checkout whose path holds a glob character. The state folders these files name are not there (their
+# teams never started), so the record cannot answer: only the lookup refuses, and say makes nothing.
+# ow_look <checkout> <real team's file> <the state folder it names> <where the file is>.
+ow_look() {
+  owr "$3" "$1/fabrikito" -c $T/owq8.yaml say ob hi-look-646
+  [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "$2" && [ ! -e "$3" ] \
+    && ok "a throwaway say with TEAM_STATE_DIR naming the state folder of a real team's file $4 is refused, naming that file, and makes nothing (#646)" \
+    || { bad "the lookup of a real team's file $4 (rc=$rc, $(ls -d "$3" 2>&1))"; ow_show; }
+}
+mkdir -p $T/owinst/teams/sub
+ow_yaml $T/owinst/teams/sub/s.yaml o10 o10 own; printf 'state: %s/owsub\n' $T >> $T/owinst/teams/sub/s.yaml
+ow_yaml $T/owinst/teams/u.YML o11 o11 own; printf 'state: %s/owyml\n' $T >> $T/owinst/teams/u.YML
+owg4="$T/owin[4]"
+mkdir -p "$owg4/teams"; cp $SRC/fabrikito "$owg4/fabrikito"; for p in lib roles plugin; do ln -s $SRC/$p "$owg4/$p"; done
+ow_yaml "$owg4/teams/g.yaml" o12 o12 own; printf 'state: %s/owglob\n' $T >> "$owg4/teams/g.yaml"
+ow_look $T/owinst $T/owinst/teams/sub/s.yaml $T/owsub "in a subfolder of teams/"
+ow_look $T/owinst $T/owinst/teams/u.YML $T/owyml "whose name ends in .YML"
+ow_look "$owg4" "$owg4/teams/g.yaml" $T/owglob "in a checkout whose path holds a glob character"
+# Folders are compared as folders, not by the text of their names: on a disk that takes OWR8 for owr8, a
+# TEAM_STATE_DIR in other letters names the same state folder.
+owc1="a throwaway say with TEAM_STATE_DIR naming a real team's state folder in other letter case is refused by the lookup, naming that team's file, with nothing written (#646)"
+owc2="a say with TEAM_STATE_DIR naming the team file's own state folder in other letter case is refused as one without a state folder of its own (#646)"
+owc3="check with its team file named in other letter case does not name that file as another one with the same state folder (#646)"
+if [ $T/OWR8 -ef $T/owr8 ]; then
+  ow_before $T/owr8
+  owr $T/OWR8 $T/owinst/fabrikito -c $T/owq8.yaml say ob hi-case-646
+  [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "the state folder of the team file $T/owinst/teams/r.yaml" && ow_same $T/owr8 \
+    && ok "$owc1" || { bad "$owc1 (rc=$rc)"; ow_show; ow_diff; }
+  ow_before $T/ow3st
+  owr3 TEAM_STATE_DIR=$T/OW3ST $S -c $T/ow3.yaml say oa hi-case3-646
+  [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "the folder the team file names itself" && echo "$out" | grep -qF -- "--default-socket" && ow_same $T/ow3st \
+    && ok "$owc2" || { bad "$owc2 (rc=$rc)"; ow_show; ow_diff; }
+  owr $T/ow6 $T/owinst/fabrikito -c $T/owinst/teams/A.yaml check
+  [ $rc = 0 ] && echo "$out" | grep -F "b.yaml" | grep -qF "same state folder" && ! echo "$out" | grep -i -F "/a.yaml resolves" | grep -qF "same state folder" \
+    && ok "$owc3" || { bad "$owc3 (rc=$rc)"; echo "$out" | grep -F "same state folder"; ow_show; }
+else
+  for c in "$owc1" "$owc2" "$owc3"; do skip "$c" "this disk tells $T/OWR8 from $T/owr8"; done
+fi
 
 # No server is left behind by this area.
-for s in "$s1" "$s2" "$s3" "$s4" "$s8"; do
+for s in "$s1" "$s2" "$s3" "$s4" "$s8" "$sq"; do
   if [ -S "$s" ] && tmux -S "$s" has-session 2>/dev/null; then bad "a server is left at $s"; tmux -S "$s" kill-server 2>/dev/null; fi
 done
 e2e_end=ownserver # the last line: test/e2e.sh checks that the file ran to here
