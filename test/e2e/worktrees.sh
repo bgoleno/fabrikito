@@ -71,11 +71,13 @@ chmod +x $T/oldgit/git
 og=$(PATH=$T/oldgit:$PATH $S -c $T/team.yaml migrate w1 2>&1); rc=$?
 [ $rc -ne 0 ] && echo "$og" | grep -qF "needs git 2.36 or later" && ! echo "$og" | grep -qF "removed 0" &&
   ok "migrate stops when git cannot list the worktrees with -z, instead of reporting nothing to do" || { bad "migrate with a git that cannot list with -z (rc=$rc)"; echo "$og"; }
-# Each changed copy of team.yaml below runs up in a state folder of its own (set on the call): $T/state's
-# record names team.yaml, and up refuses a TEAM_STATE_DIR whose record names another team file (#694).
+# Each changed copy of team.yaml below is the same team (prefix tt, its seats running) in its state folder,
+# $T/state, whose record names team.yaml: up refuses that without --state-from-env (#694). up writes its record
+# before the worktree checks that stop these, so wt_rec gives the folder team.yaml's record back after each.
+wt_rec() { rm -f "$T/state/team-file"; printf '%s\n' "$T/team.yaml" > "$T/state/team-file"; chmod 600 "$T/state/team-file"; }
 cp $T/team.yaml $T/team9.yaml && echo '  w9: { title: Worker Nine, workdir: { type: worktree }, prompt_text: "w9 prompt" }' >> $T/team9.yaml
 git -C $T/repo worktree add -q --detach $T/legacy9/team-w9 origin/main
-og=$(PATH=$T/oldgit:$PATH TEAM_STATE_DIR=$T/state-wt9 $S -c $T/team9.yaml up --no-view w9 2>&1); rc=$?
+og=$(PATH=$T/oldgit:$PATH $S -c $T/team9.yaml up --no-view --state-from-env w9 2>&1); rc=$?; wt_rec
 [ $rc -ne 0 ] && echo "$og" | grep -qF "needs git 2.36 or later" && [ ! -e $VOL/$ROOT/team-w9 ] && ! tmux has-session -t '=tt-w9' 2>/dev/null &&
   ok "up stops when git cannot list the worktrees with -z, so the legacy-worktree refusal is never skipped (no worktree made, no seat started)" || { bad "up with a git that cannot list with -z (rc=$rc)"; echo "$og"; }
 tmux kill-session -t '=tt-w9' 2>/dev/null; git -C $T/repo worktree remove --force "$VOL/$ROOT/team-w9" 2>/dev/null; git -C $T/repo worktree remove --force "$T/legacy9/team-w9" 2>/dev/null
@@ -94,7 +96,7 @@ $S -c $T/team.yaml down --yes w2 >/dev/null
 mkdir -p $T/wt-unmounted
 sed "s#volume: $VOL#volume: $T/wt-unmounted#" $T/team.yaml > $T/team2.yaml
 echo '  w3: { title: Worker Three, workdir: { type: worktree }, prompt_text: "w3 prompt" }' >> $T/team2.yaml
-rm_out=$(TEAM_STATE_DIR=$T/state-wt2 $S -c $T/team2.yaml up --no-view w3 2>&1); rc=$?; echo "$rm_out" | grep -E "error|skip" | cut -c1-150 | head -2
+rm_out=$($S -c $T/team2.yaml up --no-view --state-from-env w3 2>&1); rc=$?; wt_rec; echo "$rm_out" | grep -E "error|skip" | cut -c1-150 | head -2
 [ $rc -ne 0 ] && echo "$rm_out" | grep -qF "storage volume $T/wt-unmounted is not mounted; refusing to put worktrees on another disk" && ok "unmounted volume refused with a clear error" || { bad "unmounted volume refused (rc=$rc)"; echo "<<<$rm_out>>>"; }
 [ -z "$(ls -A $T/wt-unmounted)" ] && ! tmux has-session -t '=tt-w3' 2>/dev/null && ok "nothing created at the missing volume, and no seat started" || { bad "nothing created at the missing volume"; ls -la $T/wt-unmounted; }
 # A volume named by a link to a mounted volume (tl on #417): folders made through it would land on the
@@ -105,7 +107,7 @@ rm_out=$(TEAM_STATE_DIR=$T/state-wt2 $S -c $T/team2.yaml up --no-view w3 2>&1); 
 ln -s "$VOL" $T/vol-link
 sed "s#volume: $VOL, root: $ROOT#volume: $T/vol-link, root: $ROOT-link#" $T/team.yaml > $T/team-vl.yaml
 echo '  w3: { title: Worker Three, workdir: { type: worktree }, prompt_text: "w3 prompt" }' >> $T/team-vl.yaml
-rm_out=$(TEAM_STATE_DIR=$T/state-wtvl $S -c $T/team-vl.yaml up --no-view w3 2>&1); rc=$?
+rm_out=$($S -c $T/team-vl.yaml up --no-view --state-from-env w3 2>&1); rc=$?; wt_rec
 [ $rc -ne 0 ] && echo "$rm_out" | grep -qF "storage volume $T/vol-link is not mounted; refusing to put worktrees on another disk" && ok "a volume that is a link to a mounted volume is refused" || { bad "a volume that is a link to a mounted volume (rc=$rc)"; echo "<<<$rm_out>>>"; }
 [ ! -e "$VOL/$ROOT-link" ] && ! tmux has-session -t '=tt-w3' 2>/dev/null && ok "nothing made through a volume that is a link, and no seat started" || { bad "a folder was made through a volume that is a link"; ls -la "$VOL/$ROOT-link"; }
 $S -c $T/team-vl.yaml check 2>&1 | grep -qF "[volume $T/vol-link: not mounted]" && ok "check says a volume that is a link to a mounted volume is not mounted" || bad "check on a volume that is a link"
@@ -113,7 +115,7 @@ if [ "$FAB_OS" = macos ]; then
   # macOS's own form of the same mistake, a /Volumes/<name> that is not there.
   sed "s#volume: $VOL#volume: /Volumes/NotMounted#" $T/team.yaml > $T/team-nv.yaml # portable-ok: macOS only, its own mount folder
   echo '  w3: { title: Worker Three, workdir: { type: worktree }, prompt_text: "w3 prompt" }' >> $T/team-nv.yaml
-  rm_out=$(TEAM_STATE_DIR=$T/state-wtnv $S -c $T/team-nv.yaml up --no-view w3 2>&1)
+  rm_out=$($S -c $T/team-nv.yaml up --no-view --state-from-env w3 2>&1); wt_rec
   echo "$rm_out" | grep -q "is not mounted; refusing" && ok "unmounted /Volumes volume refused with a clear error" || { bad "unmounted /Volumes volume refused"; echo "<<<$rm_out>>>"; }
   [ ! -e /Volumes/NotMounted ] && ok "nothing created at the missing /Volumes volume" || bad "nothing created at the missing /Volumes volume" # portable-ok: macOS only, its own mount folder
 else
