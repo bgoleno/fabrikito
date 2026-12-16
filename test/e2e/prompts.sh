@@ -9,9 +9,12 @@ for r in $(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml ids); do
   [ "${n:-0}" -gt 0 ] && [ "$n" -lt 200 ] && ok "example seat $r renders a prompt under 200 lines ($n)" || bad "example seat $r renders a prompt of ${n:-?} lines (limit 199)"
 done
 # em's prompt is the longest and the one most often added to: #117 brought it to 180 lines or fewer,
-# so the next change to it has room. Make room by moving procedure out, not by raising this.
+# so the next change to it had room. The generated Testing section (#640) took it to exactly 180, and the
+# owner raised its cap to 190 (#677): room for the next few rules, and still 9 lines under the 199 every
+# seat has (check's warning), so em's cap fails before the all-seat limit does. Make room by moving
+# procedure out, not by raising this again.
 n=$(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml render em 2>/dev/null | wc -l | tr -d ' ')
-[ "${n:-0}" -gt 0 ] && [ "$n" -le 180 ] && ok "example seat em renders at most 180 lines ($n)" || bad "example seat em renders ${n:-?} lines (limit 180, #117)"
+[ "${n:-0}" -gt 0 ] && [ "$n" -le 190 ] && ok "example seat em renders at most 190 lines ($n)" || bad "example seat em renders ${n:-?} lines (limit 190, #117, #677)"
 # A push chained with other commands can be matched as one text, when Claude Code cannot split it
 # (an expansion or heredoc in a later part): `git push origin <feature>; gh pr create --base main
 # --body "$(cat <<EOF ...)"` then hits the base-branch ask through the later `main` (#91, #103).
@@ -414,8 +417,8 @@ for r in $(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml ids); do
   ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml render "$r" 2>&1 | grep -qF 'plugin/skills/knowledge/' && kn_missing="$kn_missing $r(unset)"
 done
 n=$(ruby $SRC/lib/team_config.rb $T/kn/teams/k.yaml render em 2>/dev/null | wc -l | tr -d ' ')
-[ "${n:-0}" -gt 0 ] && [ "$n" -le 180 ] || kn_missing="$kn_missing em($n lines)"
-[ -z "$kn_missing" ] && ok "with review.knowledge set, every seat's prompt marks the knowledge page reviewers' rows, em within 180 lines; without it, none does (#507)" \
+[ "${n:-0}" -gt 0 ] && [ "$n" -le 190 ] || kn_missing="$kn_missing em($n lines, limit 190, #677)"
+[ -z "$kn_missing" ] && ok "with review.knowledge set, every seat's prompt marks the knowledge page reviewers' rows, em within 190 lines (#677); without it, none does (#507)" \
   || bad "the knowledge page reviewers in the prompts (#507):$kn_missing"
 echo "--- a seat proposes a general lesson to the EM as a knowledge page, and never writes one (#509)"
 # roles/common.md, so every seat's rendered prompt: the lesson goes to the EM with what a page needs, the
