@@ -27,6 +27,7 @@
 # Written for Ruby 2.6 (macOS's system Ruby), and runs under 3.2.
 
 require 'etc'
+require 'digest'
 
 module Platform
   UNAME = { 'Darwin' => :macos, 'Linux' => :linux }.freeze
@@ -355,6 +356,41 @@ module Platform
     m && m[1].to_i
   end
 
+  # This host's id, written beside a pid in a record a team keeps (#704): a state folder can be carried to
+  # another host, and a pid recorded there means nothing here. The machine's own id, stable across restarts
+  # and changes of name or network: macOS's IOPlatformUUID, Linux's machine-id (systemd's, or D-Bus's where
+  # there is none). Not the host name, which macOS changes with the network, nor the boot (a restart is the
+  # same host). It is written as a digest, 16 hex digits of SHA-256 over a prefix of fabrikito's own and the
+  # id, so no record holds the machine's id itself. nil when no id can be read: a record is then not told
+  # from another host's (foreign_host?).
+  def host_id(on = os)
+    raw = if on == :macos
+            out = begin
+              IO.popen(['/usr/sbin/ioreg', '-rd1', '-c', 'IOPlatformExpertDevice'], err: File::NULL, &:read)
+            rescue SystemCallError
+              nil
+            end
+            m = out.to_s.match(/"IOPlatformUUID" = "([0-9A-Fa-f-]{36})"/)
+            m && m[1].upcase
+          else
+            %w[/etc/machine-id /var/lib/dbus/machine-id].map do |f|
+              begin
+                File.read(f, 64).to_s.strip
+              rescue SystemCallError
+                ''
+              end
+            end.find { |v| v =~ /\A[0-9a-f]{32}\z/ }
+          end
+    raw && Digest::SHA256.hexdigest("fabrikito host id\0#{raw}")[0, 16]
+  end
+
+  # Whether a record's host: value names another host than this one: both known and different. A record
+  # with none (written before #704) or a host whose id cannot be read counts as this host's, as before.
+  def foreign_host?(recorded, here = host_id)
+    v = recorded.to_s
+    !v.empty? && !here.nil? && v != here
+  end
+
   # A process's start time as ps prints it with lstart, in the C locale: an absolute time to the second,
   # the same on macOS and on Linux's procps ("Sat Dec 13 05:31:02 2026"), so a reused pid shows another one
   # (#324). nil when the process is not there or ps fails. In the caller's time zone, or in tz when given (a TZ
@@ -382,7 +418,7 @@ if $PROGRAM_NAME == __FILE__
   usage = lambda do
     warn 'usage: ruby lib/platform.rb os | mounted <path> | mount-points | mount-entry <path> | ram | parse-mountinfo <file> | parse-meminfo <file> | ' \
          'parse-mount-entry <file> <path> [os] | lock-dir <home> [os] | removable-root <path> [os] | fold <path> | ' \
-         'parse-acl <file> <os> <owner>[,<user>...] [folder|parent|file] | acl-group <file> <os>'
+         'parse-acl <file> <os> <owner>[,<user>...] [folder|parent|file] | acl-group <file> <os> | host-id'
     exit 64
   end
   on = lambda do |name|
@@ -409,6 +445,9 @@ if $PROGRAM_NAME == __FILE__
         end
     exit 1 unless e
     $stdout.write(e[0], ' ', e[1].join(','), "\n")
+  # host-id: this host's id as records hold it (#704), exit 1 when none can be read.
+  when 'host-id'
+    (h = Platform.host_id) ? puts(h) : exit(1)
   when 'ram'
     r = Platform.ram
     r ? puts("#{r[0]} #{r[1]}") : exit(1)

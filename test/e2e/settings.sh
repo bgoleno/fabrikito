@@ -567,7 +567,7 @@ echo "$chk" | grep -qE "^em .* off +- " && echo "$chk" | grep -qE "^w1 .* off +o
 # Seats run the team's own copy of claude, made by up, never the shared install (#50).
 # Its folder names the version and the platform, the os and the machine (#704): a copy carried from a host of
 # another platform has a folder of its own, never the path of this host's copy.
-CK=claude-9.9.9-$FAB_OS-$(uname -m)
+CK=claude-9.9.9-$FAB_OS-$FAB_ARCH
 CP=$T/state/bin/$CK/claude
 [ -x $CP ] && grep -qx "em $CP" $T/bin.log && grep -qx "w1 $CP" $T/bin.log && ok "seats run the team's copy of claude ($CP), made by up" || { bad "seats' claude copy"; cat $T/bin.log; ls -la $T/state/bin 2>&1; }
 ! grep -qF -e "$T/bin/claude" -e "$RT/bin/claude" $T/state/launch/em.sh $T/state/launch/w1.sh && grep -qF "$CP" $T/state/launch/em.sh && ok "the launch script names the copy, never the shared install" || { bad "launch script claude path"; grep claude_bin $T/state/launch/em.sh; }

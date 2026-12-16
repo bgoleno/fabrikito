@@ -1775,7 +1775,12 @@ resolve_claude() {
     CLAUDE_ERR="could not read the version of $CLAUDE_SRC; retry up"
     return 1
   fi
-  CLAUDE_COPY="$STATE/bin/claude-$CLAUDE_VERSION/claude"
+  # The copy's folder names the platform as well as the version (#704): a state folder carried from a host
+  # of another platform (a Mac's to a Linux host, or arm64's to x86_64's) holds that host's copy of the same
+  # version, which is not this host's shared file byte for byte, and at a shared path up would refuse it
+  # (copy_same_or_die) until it was removed by hand. A copy made before #704, bin/claude-<version>, is no
+  # longer this host's path either: up makes a new one, and check lists the old one until it is removed.
+  CLAUDE_COPY="$STATE/bin/claude-$CLAUDE_VERSION-$FAB_OS-$FAB_ARCH/claude"
 }
 
 # A file already at the copy's path is the copy only if it is the shared file byte for byte (#208).

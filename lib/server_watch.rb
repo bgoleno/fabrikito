@@ -17,6 +17,10 @@
 #   down.pending    down's mark, written before down stops the last of the team's seats; renamed to down
 #   down            once they are stopped, removed if one is left. With it the stop is down's.
 #   stops/<time>.txt  the record of each stop, owner-only.
+# The server file and down's pending mark hold a pid, and with it this host's id (host:, Platform.host_id; #704):
+# a state folder can be carried to another host, where that pid means nothing. One from another host is stale:
+# notice says nothing of its server, and its mark does not count (foreign?). The lock is a flock, which no
+# other host's process holds here, so a watcher.lock carried with the folder is free on arrival.
 #
 # What the record can say. tmux leaves its socket file whether the server ends in an orderly way (its last
 # session closed, a kill-server, a TERM) or is killed outright or crashes (seen in tmux 3.8a, #324), so a
@@ -46,6 +50,17 @@ module ServerWatch
 
   def path(dir, name)
     File.join(dir, name)
+  end
+
+  # This host's id, read once per process: the watcher's loop reads marks every second (run).
+  def here
+    @here = Platform.host_id unless defined?(@here)
+    @here
+  end
+
+  # Whether a record's fields (the server file, a mark) were written on another host (#704).
+  def foreign?(fields)
+    Platform.foreign_host?(fields['host'], here)
   end
 
   # The folder, made owner-only. Refused when it is a link or not the user's: the record and the mark must
@@ -215,6 +230,7 @@ module ServerWatch
       f = read_fields(path(dir, n))
       t = f['time'] && (Time.iso8601(f['time']).to_i rescue nil)
       next unless t && since && t >= since
+      next if foreign?(f)
       next if n == 'down.pending' && !writer_alive?(f['pid'], f['pid start']) && !(seen && seen.to_i - t <= PENDING_FOR)
 
       return f.merge('state' => n)
@@ -395,6 +411,7 @@ module ServerWatch
 
     me = File.expand_path(__FILE__)
     fields = { 'pid' => pid, 'start' => lstart, 'watched' => utc(Time.now), 'socket' => socket, 'mode' => mode, 'team' => team }
+    fields['host'] = here if here
     # Two ups at once may both get here: the second watcher finds the lock taken and ends. The server file
     # is the same for both, as they watch one server. Marks of an earlier down go: they were not written while
     # this watcher watched (tl and sec on #632).
@@ -413,7 +430,8 @@ module ServerWatch
   # lines that show the state folder are (#634).
   def notice(dir, now)
     srv = read_fields(path(dir, 'server'))
-    return [] if srv.empty? || now == 'running'
+    # A server file from another host names a server there: nothing here says whether or how it stopped.
+    return [] if srv.empty? || now == 'running' || foreign?(srv)
     return [] if running(dir)
 
     if alive?(srv)
@@ -457,7 +475,7 @@ module ServerWatch
       # pid start: the writer's start time, read by writer_alive?.
       wstart = start_of(Process.ppid)
       write_file(path(dir, 'down.pending'),
-                 "time: #{utc(Time.now)}\nwho: #{esc(who)}\npid: #{Process.ppid}\n#{wstart ? "pid start: #{wstart}\n" : ''}")
+                 "time: #{utc(Time.now)}\nwho: #{esc(who)}\npid: #{Process.ppid}\n#{wstart ? "pid start: #{wstart}\n" : ''}#{here ? "host: #{here}\n" : ''}")
     when 'done'
       File.rename(path(dir, 'down.pending'), path(dir, 'down')) if File.exist?(path(dir, 'down.pending'))
     when 'clear'
