@@ -17,8 +17,10 @@ permissions:
   contents: read
 
 # A newer head of a pull request takes the place of the run for its older head. GitHub runs few macOS
-# jobs at once for an account (its limits page says 5 on the Free, Pro and Team plans), and only the
-# result at the head counts. The group is named by the pull request's number, not by its branch.
+# jobs at once for an account: its limits page says 5 on the Free, Pro and Team plans, and 5 is what
+# seven jobs started together showed here (#702: the sixth and seventh started as the first ones ended).
+# A run takes about two hours, and only the result at the head counts. The group is named by the pull
+# request's number, not by its branch.
 concurrency:
   group: macos-${{ github.event.pull_request.number }}
   cancel-in-progress: true
@@ -28,8 +30,9 @@ jobs:
     # Pinned, not macos-latest, so the tested macOS is known and a runner image upgrade does not change
     # it unannounced. This label is an arm64 image.
     runs-on: macos-26
-    # A backstop only, as in linux.yml: the e2e step stops the e2e itself at E2E_MINUTES and says so.
-    timeout-minutes: 260
+    # A backstop only, as in linux.yml: the e2e step stops the e2e itself at E2E_MINUTES and says so, and
+    # this limit is that plus 10 minutes for the steps before it (about 1) and the e2e's own cleanup.
+    timeout-minutes: 190
     defaults:
       run:
         shell: bash
@@ -57,20 +60,20 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install tmux
-        # The image has git, a C compiler, bash 3.2 and macOS's own ruby. tmux is what it lacks.
+      - name: Install tmux and timeout
+        # The image has git, a C compiler, bash 3.2 and macOS's own ruby. It lacks tmux, which the e2e
+        # needs, and a timeout(1), which the e2e step below needs: coreutils brings GNU's.
         #
         # /usr/bin and /bin then go first on PATH for the steps below, so the run uses what a Mac has
         # before anything is added to it: the system ruby (2.6, which lib/*.rb must run on), its git and
-        # its cc, not the newer ones the image puts ahead of them. tmux stays where Homebrew put it.
+        # its cc, not the newer ones the image puts ahead of them. tmux and timeout stay where Homebrew
+        # put them.
         env:
           HOMEBREW_NO_AUTO_UPDATE: 1
           HOMEBREW_NO_INSTALL_CLEANUP: 1
           HOMEBREW_NO_ANALYTICS: 1
         run: |
-          brew install tmux
-          # The spike (#702): which timeout(1) the image has is not known yet.
-          command -v timeout || brew install coreutils
+          brew install tmux coreutils
           echo /bin >> "$GITHUB_PATH"
           echo /usr/bin >> "$GITHUB_PATH"
 
@@ -84,7 +87,7 @@ jobs:
           tmux -V
           git --version
           cc --version | head -1
-          command -v timeout gtimeout || true
+          command -v timeout
           sysctl -n hw.ncpu hw.memsize
           # A seat's pane runs a login shell, which builds PATH again: what it finds may differ.
           echo "SHELL=$SHELL"
@@ -116,20 +119,23 @@ jobs:
         # home folder (RUNNER_TEMP is under it here too), after a failed lint too, and under timeout(1)
         # so a run that reaches the limit is told apart from a failing case.
         #
-        # The time limit is the spike's (#702): no whole run on this runner has been measured yet.
+        # The time limit. The first whole run here took 115 minutes for the e2e and 117 for the job, with
+        # no failing case (#702, at 7b9f777, on a runner with 3 cores and 7 GB). 180 minutes for the e2e is
+        # that run 1.4 times over (161), the factor linux.yml allows for a slow runner, with about 20
+        # minutes left for the suite to grow. It rests on few runs: a run that reaches it with no failing
+        # case is a reason to measure again, not to read the change as broken.
         #
         # What the job shows with the PR's checks: the RESULT line and the minutes it took, the time each
         # area started at, and the first FAIL lines if there are any. The whole log is in the step.
         if: ${{ !cancelled() }}
         env:
-          E2E_MINUTES: 240
+          E2E_MINUTES: 180
         run: |
           export TMPDIR=/tmp/fab-e2e-tmp
           mkdir -p "$TMPDIR"
           log=$RUNNER_TEMP/e2e.log
-          to=$(command -v timeout || command -v gtimeout)
           set +e
-          "$to" --kill-after=2m "${E2E_MINUTES}m" env -u TMUX TEST_VOLUME=/Volumes/fab-e2e test/e2e.sh 2>&1 | tee "$log"
+          timeout --kill-after=2m "${E2E_MINUTES}m" env -u TMUX TEST_VOLUME=/Volumes/fab-e2e test/e2e.sh 2>&1 | tee "$log"
           rc=${PIPESTATUS[0]}
           set -e
           mins=$(( SECONDS / 60 ))
@@ -160,18 +166,3 @@ jobs:
             echo "::error title=e2e on macOS, $fails FAIL lines (the first 10)::$first"
           fi
           exit "$rc"
-
-  # Temporary, for the spike (#702): how many macOS jobs GitHub runs at once for this account. Six jobs
-  # that only wait, next to the one above. Removed once measured.
-  probe:
-    runs-on: macos-26
-    timeout-minutes: 15
-    strategy:
-      matrix:
-        n: [1, 2, 3, 4, 5, 6]
-    steps:
-      - name: Wait
-        run: |
-          echo "::notice title=probe ${{ matrix.n }}::started at $(date -u +%H:%M:%S)"
-          sleep 240
-          echo "::notice title=probe ${{ matrix.n }}::ended at $(date -u +%H:%M:%S)"

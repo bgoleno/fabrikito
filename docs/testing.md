@@ -143,6 +143,27 @@ why) and its command are in [`.github/workflows/linux.yml`](../.github/workflows
 no locale of its own. When a local Linux run fails where the job passes, compare its environment with the
 job's first.
 
+### On a hosted macOS runner
+
+A second GitHub Actions job (`.github/workflows/macos.yml`, [#702](../../../issues/702)) runs the syntax
+checks, `test/lint-portable.sh` and the whole end-to-end test on a GitHub-hosted macOS runner (`macos-26`,
+arm64), on every pull request. Its check, `e2e-macos`, is not required before a merge to `main`.
+
+Such a runner has no volume but its boot disk, so the job makes the test volume: a blank APFS disk image,
+attached at `/Volumes/fab-e2e`. With Homebrew it installs tmux, and GNU `timeout` for the time limit. It
+puts `/usr/bin` and `/bin` first on `PATH`, so the launcher runs on the system ruby. The limit and its
+error are the Linux job's ([On Linux](#on-linux)), with this job's own measurement in a comment beside it.
+The job also shows three notices among the check's annotations: the result line with the minutes the run
+took, the second each area started at, and how long the job waited for a runner.
+
+A whole run there takes about two hours. GitHub runs 5 macOS jobs at once for an account on its Free, Pro
+and Team plans, so a sixth waits until one ends. A newer head of a pull request cancels the run for its
+older head.
+
+The run is not started from a tmux pane, so the one case that needs a tmux server among the run's
+ancestors is a counted skip there: the result line has one `pass` fewer and one `skip` more than a run of
+the same tree that a seat starts.
+
 ### One run at a time
 
 The run takes the host's run lock itself ([#309](../../../issues/309)): after its first checks it starts
