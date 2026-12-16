@@ -130,6 +130,14 @@ and the whole end-to-end test on `ubuntu-24.04`, on every pull request and every
 hand (`gh workflow run linux.yml --ref <branch>`). Its check, `gate`, is required before a merge to
 `main`.
 
+The job gives the end-to-end test a time limit, about twice a typical run, with the measurements it rests
+on in a comment beside it ([#689](../../../issues/689)). A run that reaches the limit fails the check, but
+it is not a failing case. The job then shows an error, `e2e stopped before its RESULT line`, among the
+check's annotations and in its summary. The error names the limit, the area the run was in, and how many
+`FAIL` lines it had printed until then. The same error, with the exit status in place of the limit, shows
+a run that ended some other way before its `RESULT` line. A check that failed with a `RESULT` line and no
+such error failed on its cases: look for its `FAIL` lines.
+
 That job is the reference setup for a Linux run: its mounts, its `TMPDIR` (with a comment that says
 why) and its command are in [`.github/workflows/linux.yml`](../.github/workflows/linux.yml). It sets
 no locale of its own. When a local Linux run fails where the job passes, compare its environment with the

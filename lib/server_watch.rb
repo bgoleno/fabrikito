@@ -113,13 +113,14 @@ module ServerWatch
 
   # A value shown on one line, escaped as fabrikito's log_field escapes it: a backslash, a control character
   # and the characters that reorder text or hide (the zero-width ones and the bidi marks, #613) are written as
-  # escapes (#561, #634). The class is log_field's, character for character (with #650's additions: the soft
-  # hyphen, fillers, invisible operators, variation selectors, tags); a case in test/e2e/watcher.sh compares the
-  # two on one value, so they cannot drift apart (tl and sec on #632).
+  # escapes (#561, #634). The class is log_field's, character for character (the Unicode format category but
+  # the prepended concatenation marks, #653, and the other invisible characters of #619); a case in
+  # test/e2e/watcher.sh compares the two on one value (tl and sec on #632), and one in test/e2e/say.sh every copy
+  # of the class on every code point (#653), so they cannot drift apart.
   def esc(v)
     s = v.to_s.dup.force_encoding('UTF-8')
     re = if s.valid_encoding?
-           /[\\\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\u3164\ufeff\uffa0\ufff9-\ufffb\u{e0000}-\u{e007f}]/
+           /[\\\u0000-\u001f\u007f-\u009f\u034f\u115f\u1160\u180b-\u180f\u2028\u2029\u3164\uffa0\u{13439}-\u{1343f}\u{e0000}-\u{e007f}[\p{Cf}&&[^\u0600-\u0605\u06dd\u070f\u0890\u0891\u08e2\u{110bd}\u{110cd}]]]/
          else
            s = s.b
            /[\\\x00-\x1f\x7f-\xff]/n

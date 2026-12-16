@@ -257,14 +257,16 @@ Each `say` (`say all` included) appends exactly one line of five tab-separated f
 sender and the message are escaped so the record stays on one line and holds no terminal control
 codes: a backslash is written `\\`, a newline `\n`, a carriage return `\r`, a tab `\t`. Every other C0
 control (below U+0020), DEL, C1 control (U+0080 to U+009F), line or paragraph separator (U+2028,
-U+2029: some viewers break a line there), bidi embedding, override or isolate
-(U+202A to U+202E, U+2066 to U+2069), zero-width character or bidi mark (U+061C, U+200B to
-U+200F, U+FEFF: a path holding one reads unlike the folder it names), and other invisible character
-(U+00AD, U+034F, the Hangul fillers U+115F, U+1160, U+3164 and U+FFA0, U+180B to U+180F, U+2060 to
-U+2064, U+206A to U+206F, U+FFF9 to U+FFFB, and the tags U+E0000 to U+E007F) is written as its UTF-8 bytes, each as `\xHH` (two upper-case hex
-digits): U+009B is `\xC2\x9B`. Other text, such as `é` or `✓`, is written as it is, and so are the
-variation selectors (U+FE00 to U+FE0F, U+E0100 to U+E01EF) and the Arabic marks U+0600 to U+0605,
-which show or change the character beside them. A message that is
+U+2029: some viewers break a line there), and every character of Unicode's format category, Cf
+([#653](../../../issues/653): bidi embeddings, overrides, isolates and marks, zero-width characters, as
+a path holding one reads unlike the folder it names, the soft hyphen, the tags and the other format
+controls) is written as its UTF-8 bytes, each as `\xHH` (two upper-case hex digits): U+009B is
+`\xC2\x9B`. So are the other characters that draw nothing: U+034F, the Hangul fillers U+115F, U+1160,
+U+3164 and U+FFA0, U+180B to U+180F, and the unassigned tags in U+E0000 to U+E007F. Other text, such as
+`é` or `✓`, is written as it is. So are the variation selectors (U+FE00 to U+FE0F, U+E0100 to U+E01EF),
+which change the character beside them, and the format characters that draw a visible sign over the
+digits after them (Unicode's prepended concatenation marks: U+0600 to U+0605, U+06DD, U+070F, U+0890,
+U+0891, U+08E2, U+110BD, U+110CD). A message that is
 not valid UTF-8 has every byte from 0x80 up written as `\xHH`. If the escaping itself fails, the field
 reads `<log_field failed>`. The escaping is reversible: `printf '%b' "<field>"` in bash gives back
 the original text.
