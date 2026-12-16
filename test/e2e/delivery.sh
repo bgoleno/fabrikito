@@ -1,5 +1,5 @@
 # Sourced by test/e2e.sh, in its shell and in the order of AREAS there (#70); not run alone.
-# say delivers only to a seat showing its input box. Its own team (tp) on the same tmux server and state.
+# say delivers only to a seat showing its input box. Its own team (tp) on the same tmux server, in a state folder of its own.
 # Its label goes in as a paste of its own, and the message only once the box holds just that label
 # (#150): a missing or other label, a failed paste, and a placeholder without its label are refused
 # with no Enter; owner and live-test labels go in the same way.
@@ -99,6 +99,10 @@ cat > $T/fake-po-output.txt <<'M'
  ❯ 1. Yes
  Esc to cancel · Tab to amend
 M
+# A state folder of its own for this area (#694): $T/state's record names the run's first team file, and up
+# refuses a TEAM_STATE_DIR whose record names another one. Put back at the end of the area, so no later
+# area sees it.
+TPS=$T/state-tp; TEAM_STATE_DIR=$TPS
 TEAM_VIEW=0 $S -c $T/tp.yaml up --no-view >/dev/null 2>&1; sleep 2
 # refused <role> <expected reason> <what>: say fails with that reason, the log says NOT-DELIVERED,
 # and no Enter reached the seat during the call.
@@ -106,14 +110,14 @@ refused() {
   local out rc n
   touch $T/keys-$1.log; n=$(wc -c < $T/keys-$1.log)
   out=$(TEAM_ROLE=em $S -c $T/tp.yaml say "$1" "routine message to $1" 2>&1); rc=$?; sleep 1
-  if [ $rc -ne 0 ] && echo "$out" | grep -qF -- "$2" && tail -1 $T/state/messages.log | grep -q "	$1	NOT-DELIVERED	" &&
+  if [ $rc -ne 0 ] && echo "$out" | grep -qF -- "$2" && tail -1 $TPS/messages.log | grep -q "	$1	NOT-DELIVERED	" &&
     ! tail -c +$((n + 1)) $T/keys-$1.log | LC_ALL=C grep -q $'\r'; then ok "say refuses $3"; else bad "say refuses $3 (rc=$rc)"; echo "$out"; fi
 }
 # delivered <role> <what>: the message was submitted (the stand-in's transcript echoes a submitted
 # message after "❯ " with a plain space; its input box uses a no-break space).
 delivered() {
   TEAM_ROLE=em $S -c $T/tp.yaml say "$1" "hello $1 ($2)" >/dev/null 2>&1; sleep 1
-  tmux capture-pane -p -t "=tp-$1:" | grep -qF "❯ [from em] hello $1 ($2)" && ok "say delivers $2" || { bad "say delivers $2"; tail -1 $T/state/messages.log; }
+  tmux capture-pane -p -t "=tp-$1:" | grep -qF "❯ [from em] hello $1 ($2)" && ok "say delivers $2" || { bad "say delivers $2"; tail -1 $TPS/messages.log; }
 }
 refused pp "screen not recognised as ready" "a seat at a permission prompt"
 [ ! -s $T/keys-pp.log ] && ok "the seat at the prompt received no keys at all" || bad "keys reached the seat at the prompt"
@@ -140,8 +144,8 @@ tmux capture-pane -p -t '=tp-pn:' | grep -qF '    + src/beta.txt' && ok "stand-i
 tmux send-keys -t '=tp-pn:' C-u; sleep 1
 TEAM_ROLE=em $S -c $T/tp.yaml say pn "see @src" >/dev/null 2>&1; sleep 1
 mn=$(tmux capture-pane -p -t '=tp-pn:')
-echo "$mn" | grep -qF "❯ [from em] see @src" && ! echo "$mn" | grep -qF "see @src/" && tail -1 $T/state/messages.log | grep -q "	pn	delivered	see @src$" &&
-  ok "say delivers a message ending in an @ word whole (the mention list above the box is not read as footer)" || { bad "say to a seat with the mention list"; echo "$mn" | tail -8; tail -1 $T/state/messages.log; }
+echo "$mn" | grep -qF "❯ [from em] see @src" && ! echo "$mn" | grep -qF "see @src/" && tail -1 $TPS/messages.log | grep -q "	pn	delivered	see @src$" &&
+  ok "say delivers a message ending in an @ word whole (the mention list above the box is not read as footer)" || { bad "say to a seat with the mention list"; echo "$mn" | tail -8; tail -1 $TPS/messages.log; }
 refused pz "input box" "a seat whose box holds text with a highlighted @-mention row (Enter would complete it)"
 # The notice alone is no reason to refuse: with the whole box under it, say delivers. Only when it
 # pushes the end of the box off the pane does say refuse, and then it says why and what clears it.
@@ -157,7 +161,7 @@ tmux copy-mode -t '=tp-pq:'; refused pq "copy mode" "a seat whose pane is in cop
 mkdir -p $T/shim && printf '#!/bin/sh\nv=$1; [ "$v" = -S ] && v=$3\n[ "$v" = capture-pane ] && exit 1\nexec %s "$@"\n' "$(command -v tmux)" > $T/shim/tmux && chmod +x $T/shim/tmux
 before=$(wc -c < $T/keys-pq.log)
 cf=$(PATH=$T/shim:$PATH TEAM_ROLE=em $S -c $T/tp.yaml say pq "capture fails" 2>&1); rc=$?; sleep 1
-[ $rc -ne 0 ] && echo "$cf" | grep -q "could not read" && [ "$(wc -c < $T/keys-pq.log)" = "$before" ] && tail -1 $T/state/messages.log | grep -q "	pq	NOT-DELIVERED	capture fails" && ok "a failed screen capture refuses delivery, logs NOT-DELIVERED, sends no keys" || { bad "failed capture (rc=$rc)"; echo "$cf"; tail -1 $T/state/messages.log; }
+[ $rc -ne 0 ] && echo "$cf" | grep -q "could not read" && [ "$(wc -c < $T/keys-pq.log)" = "$before" ] && tail -1 $TPS/messages.log | grep -q "	pq	NOT-DELIVERED	capture fails" && ok "a failed screen capture refuses delivery, logs NOT-DELIVERED, sends no keys" || { bad "failed capture (rc=$rc)"; echo "$cf"; tail -1 $TPS/messages.log; }
 # A message taller than the input box (#47). Claude Code 2.1.316 scrolls a full box and shows only
 # the end of the text; below 801 characters and 4 lines it is not collapsed to a placeholder. ta..te
 # model that box in a 110x16 pane, which shows 3 rows: the smallest pane say does not resize (#84),
@@ -273,10 +277,10 @@ for f in 0 1; do
   p=$(pastes ta "$k"); box=$(tmux capture-pane -p -t '=tp-ta:' | grep $'^\xe2\x9d\xaf\xc2\xa0' | sed 's/ *$//')
   if [ $f = 0 ]; then
     [ $rc -ne 0 ] && echo "$fo" | grep -qF "could not paste into the input box of ta" && [ -z "$p" ] && [ "$(wc -c < $T/keys-ta.log)" = "$k" ] &&
-      tail -1 $T/state/messages.log | grep -q "	ta	NOT-DELIVERED	" && ok "a failed paste of the label: not delivered, nothing reached the seat" || { bad "failed label paste (rc=$rc)"; echo "$fo"; echo "$p"; }
+      tail -1 $TPS/messages.log | grep -q "	ta	NOT-DELIVERED	" && ok "a failed paste of the label: not delivered, nothing reached the seat" || { bad "failed label paste (rc=$rc)"; echo "$fo"; echo "$p"; }
   else
     [ $rc -ne 0 ] && echo "$fo" | grep -qF "text left in input box" && [ "$p" = '"[from em] "' ] && [ "$box" = "$(printf '❯\302\240[from em]')" ] &&
-      tail -1 $T/state/messages.log | grep -q "	ta	NOT-DELIVERED	" && ok "a failed paste of the message after its label: not delivered, the label left in the box, no Enter, and say says so" || { bad "failed message paste (rc=$rc)"; echo "$fo"; echo "$p"; echo "$box"; }
+      tail -1 $TPS/messages.log | grep -q "	ta	NOT-DELIVERED	" && ok "a failed paste of the message after its label: not delivered, the label left in the box, no Enter, and say says so" || { bad "failed message paste (rc=$rc)"; echo "$fo"; echo "$p"; echo "$box"; }
   fi
   tmux send-keys -t '=tp-ta:' C-u; sleep 0.5
 done
@@ -389,13 +393,13 @@ tmux send-keys -t '=tp-sa:' C-u; sleep 0.5
 # The lock path must be a plain file (sec on #132): opening a FIFO there to append would block with
 # no limit, and a symlink could point anywhere. say refuses at once, naming the file; nothing is typed.
 for kind in fifo symlink; do
-  mkdir -p $T/state/say; rm -f "$T/state/say/sc.lock"; [ $kind = fifo ] && mkfifo $T/state/say/sc.lock || ln -s $T/elsewhere $T/state/say/sc.lock
+  mkdir -p $TPS/say; rm -f "$TPS/say/sc.lock"; [ $kind = fifo ] && mkfifo $TPS/say/sc.lock || ln -s $T/elsewhere $TPS/say/sc.lock
   : > $T/keys-sc.log; t0=$(date +%s)
   lo=$(perl -e 'alarm 20; exec @ARGV' env TEAM_ROLE=em $S -c $T/tp.yaml say sc "lock is a $kind" 2>&1); lrc=$?; t1=$(date +%s)
   [ $lrc = 1 ] && [ $((t1 - t0)) -lt 15 ] && echo "$lo" | grep -qF "is not a regular file" && [ ! -s $T/keys-sc.log ] \
     && ok "a $kind at a seat's lock path: say refuses at once, naming it, and types nothing" || { bad "lock path is a $kind (rc=$lrc, $((t1 - t0))s)"; echo "$lo"; }
 done
-rm -f "$T/state/say/sc.lock"
+rm -f "$TPS/say/sc.lock"
 # The window that was grown is the one put back, even when another window of the seat's session has
 # become current meanwhile (tl on #132: the restore went to whatever window was current).
 wa=$(tmux display-message -p -t '=tp-sa:' '#{window_id}')
@@ -424,4 +428,5 @@ for i in $(seq 1 100); do case "$(tmux display-message -p -t '=tp-se:' '#{window
 tmux kill-session -t '=tp-se'; kill -TERM $ep; wait $ep; erc=$?
 [ $erc = 143 ] && ok "a say stopped with TERM after its seat's session ended exits 143 (the trap runs to its end)" || { bad "TERM after the session ended (rc=$erc)"; cat $T/se.out; }
 $S -c $T/tp.yaml down --yes >/dev/null 2>&1
+TEAM_STATE_DIR=$T/state
 e2e_end=delivery # the last line: test/e2e.sh checks that the file ran to here

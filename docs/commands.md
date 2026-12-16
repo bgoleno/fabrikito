@@ -219,7 +219,9 @@ Otherwise the commands above refuse the same way, before any tmux call.
 
 `--default-socket` is still the override, and here it runs the file on the server in its state
 folder, where the real team with that file runs, so it is only for a team meant to run there: with it,
-`up` writes its own record over the one that is there. A `say` or `flush` as a live test
+`up` writes its own record over the one that is there. It does not take `up` past the record in a folder
+`TEAM_STATE_DIR` names that is not the team file's own: that takes `--state-from-env`
+([The state folder from the environment](#the-state-folder-from-the-environment)). A `say` or `flush` as a live test
 (`TEAM_ROLE=live-test`) is checked as a throwaway run with or without it
 ([`say`](messaging.md#say)), and where it is refused in the state folder its team file names itself,
 it writes there only when the record says the folder is that file's

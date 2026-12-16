@@ -2,7 +2,7 @@
 # say and a box that holds text (#212): the refusal is logged with its class and no text, a repeat of a
 # refused text is refused as a repeat, one notice per seat shows in status, the records go when the box
 # is seen empty (the resend after the remedy is not blocked), and `flush` submits a fragment say itself
-# left, and nothing else. Its own team (tx), on the same tmux server and state.
+# left, and nothing else. Its own team (tx), on the same tmux server, in a state folder of its own.
 echo "--- say: a box that holds text (#212)"
 roles=""
 for r in em n1 n2 n3 bl f1 f2 f3 f4 f5 fsh sec ctl; do roles="$roles  $r: { title: Seat $r, workdir: { type: project, path: $T/proj }, prompt_text: \"$r prompt\" }
@@ -21,15 +21,19 @@ $roles
 Y
 for r in n1 n2 n3; do echo prefill > $T/fake-$r-mode.txt; done
 echo below > $T/fake-bl-mode.txt
+# A state folder of its own for this area (#694): $T/state's record names the run's first team file, and up
+# refuses a TEAM_STATE_DIR whose record names another one. Put back at the end of the area, so no later
+# area sees it.
+TXS=$T/state-tx; TEAM_STATE_DIR=$TXS
 TEAM_VIEW=0 $S -c $T/tx.yaml up --no-view >/dev/null 2>&1; sleep 2
-RL=$T/state/say-refusals.log; : > $RL
+RL=$TXS/say-refusals.log; : > $RL
 # txsay <to> <message>: a say from em; sets out and rc.
 txsay() { out=$(TEAM_ROLE=em $S -c $T/tx.yaml say "$1" "$2" 2>&1); rc=$?; sleep 0.5; }
 touch $T/keys-n1.log; kn=$(wc -c < $T/keys-n1.log)
 txsay n1 "BOXSENT first text"
 [ $rc -ne 0 ] && echo "$out" | grep -qF "input box" && ! echo "$out" | grep -qF "exact text" \
   && [ "$(tail -1 $RL | cut -f2-4)" = "em	n1	box-text" ] && ! grep -qF BOXSENT $RL \
-  && tail -1 $T/state/messages.log | grep -q "	n1	NOT-DELIVERED	BOXSENT first text$" \
+  && tail -1 $TXS/messages.log | grep -q "	n1	NOT-DELIVERED	BOXSENT first text$" \
   && ok "a refusal for a box that holds text is logged with its class, sender and receiver, and no text, besides the NOT-DELIVERED line" || { bad "the box-text refusal is logged with a reason (rc=$rc)"; echo "$out"; cat $RL; }
 echo "$out" | grep -qF "flush n1" && ! echo "$out" | grep -qF "and clear it" \
   && ok "the refusal names the remedy, flush, and no longer tells a seat to clear another's box" || { bad "the refusal's remedy"; echo "$out"; }
@@ -55,38 +59,38 @@ txsay n2 "BOXSENT n2 once"
 [ "$(wc -c < $T/keys-n1.log)" = "$kn" ] && ok "no key reached the seat whose box held text, through all the refusals" || bad "keys reached n1"
 # Other refusals are not counted: a seat with a list below its box (not recognised as ready).
 txsay bl "BOXSENT bl"; txsay bl "BOXSENT bl"
-[ $rc -ne 0 ] && echo "$out" | grep -qF "not recognised" && ! echo "$out" | grep -qF "exact text" && [ ! -e $T/state/say/box-bl ] && ! cut -f3 $RL | grep -qx bl \
+[ $rc -ne 0 ] && echo "$out" | grep -qF "not recognised" && ! echo "$out" | grep -qF "exact text" && [ ! -e $TXS/say/box-bl ] && ! cut -f3 $RL | grep -qx bl \
   && ok "a refusal that is not a box with text (a screen not recognised) is neither counted nor treated as a repeat" || { bad "other refusals stay as they were"; echo "$out"; cat $RL; }
 # The records are private: the hash is in a 600 file in a 700 folder, and in no log.
-[ "$(fs_mode $T/state/say)" = 700 ] && [ "$(fs_mode $T/state/say/box-n1)" = 600 ] && ! grep -qiE '^hash=|hash=[0-9a-f]{16}' $T/state/messages.log $RL \
-  && ok "the refusal records are mode 600 in a mode 700 folder, and the hash is in no log" || { bad "the refusal records are private"; ls -l $T/state/say | head; }
+[ "$(fs_mode $TXS/say)" = 700 ] && [ "$(fs_mode $TXS/say/box-n1)" = 600 ] && ! grep -qiE '^hash=|hash=[0-9a-f]{16}' $TXS/messages.log $RL \
+  && ok "the refusal records are mode 600 in a mode 700 folder, and the hash is in no log" || { bad "the refusal records are private"; ls -l $TXS/say | head; }
 # A link put at a record's name is replaced, never written through.
-echo keep > $T/linktarget; rm -f "$T/state/say/box-n3"; ln -s $T/linktarget $T/state/say/box-n3
+echo keep > $T/linktarget; rm -f "$TXS/say/box-n3"; ln -s $T/linktarget $TXS/say/box-n3
 txsay n3 "BOXSENT n3"
-[ "$(cat $T/linktarget)" = keep ] && [ ! -L $T/state/say/box-n3 ] && ok "a link at a refusal record's name is replaced by the record, not written through" || { bad "a link at the record's name"; cat $T/linktarget; }
+[ "$(cat $T/linktarget)" = keep ] && [ ! -L $TXS/say/box-n3 ] && ok "a link at a refusal record's name is replaced by the record, not written through" || { bad "a link at the record's name"; cat $T/linktarget; }
 # The records go when the box is seen empty: the resend after the remedy is not blocked (tl on #212).
 # n2 holds a draft; the owner clears it; the very same text goes at once.
 txsay n2 "BOXSENT n2 twice"; txsay n2 "BOXSENT n2 twice"
 echo "$out" | grep -qF "exact text" && ok "the same text to n2 twice is refused as a repeat" || { bad "n2's repeat"; echo "$out"; }
 tmux send-keys -t '=tx-n2:' C-u; sleep 0.5
 txsay n2 "BOXSENT n2 twice"
-[ $rc -eq 0 ] && tmux capture-pane -p -t '=tx-n2:' | grep -qF "❯ [from em] BOXSENT n2 twice" && [ ! -e $T/state/say/box-n2 ] \
-  && ok "after the box is cleared, the same text goes at once, and its refusal record is gone" || { bad "the resend after the remedy"; echo "$out"; ls $T/state/say; }
-[ ! -e $T/state/say/paste-n2 ] && ok "a delivered message leaves no paste record" || bad "a paste record after a delivery"
+[ $rc -eq 0 ] && tmux capture-pane -p -t '=tx-n2:' | grep -qF "❯ [from em] BOXSENT n2 twice" && [ ! -e $TXS/say/box-n2 ] \
+  && ok "after the box is cleared, the same text goes at once, and its refusal record is gone" || { bad "the resend after the remedy"; echo "$out"; ls $TXS/say; }
+[ ! -e $TXS/say/paste-n2 ] && ok "a delivered message leaves no paste record" || bad "a paste record after a delivery"
 # flush: a fragment say itself left. The record is what say writes before a paste (white box here: the
 # stand-in cannot be made to lose half a paste); the box text is typed in, since flush goes by its text.
 frag() { # frag <role> <box text> <record label> <record body>
   tmux send-keys -t "=tx-$1:" C-u; sleep 0.3
   [ -z "$2" ] || tmux send-keys -t "=tx-$1:" -l "$2"; sleep 0.4
-  mkdir -p -m 700 $T/state/say; printf '%s\n%s\n%s\n%s' qa "$(date +%s)" "$3" "$4" > $T/state/say/paste-$1
+  mkdir -p -m 700 $TXS/say; printf '%s\n%s\n%s\n%s' qa "$(date +%s)" "$3" "$4" > $TXS/say/paste-$1
 }
 flushed() { touch $T/keys-$1.log; kk=$(wc -c < $T/keys-$1.log); fo=$(TEAM_ROLE=em $S -c $T/tx.yaml flush "$1" 2>&1); frc=$?; sleep 0.7; }
 frag f1 "[from qa]" "[from qa] " "qa verdict PR 305: ready"
 flushed f1
 [ $frc -eq 0 ] && echo "$fo" | grep -qF "a fragment of a message from qa" && echo "$fo" | grep -qF "ask qa to resend" \
-  && tmux capture-pane -p -t '=tx-f1:' | grep -qF "❯ [from qa]" && [ ! -e $T/state/say/paste-f1 ] && tail -1 $T/state/messages.log | grep -q "	em	f1	FLUSHED	\[flush\]$" \
+  && tmux capture-pane -p -t '=tx-f1:' | grep -qF "❯ [from qa]" && [ ! -e $TXS/say/paste-f1 ] && tail -1 $TXS/messages.log | grep -q "	em	f1	FLUSHED	\[flush\]$" \
   && [ "$(tail -c +$((kk + 1)) $T/keys-f1.log | od -An -c | tr -d ' \n')" = '\r' ] \
-  && ok "flush submits a label left alone, with one Enter, says it was a fragment from qa, drops the record, logs [flush]" || { bad "flush of a label alone (rc=$frc)"; echo "$fo"; tail -2 $T/state/messages.log; }
+  && ok "flush submits a label left alone, with one Enter, says it was a fragment from qa, drops the record, logs [flush]" || { bad "flush of a label alone (rc=$frc)"; echo "$fo"; tail -2 $TXS/messages.log; }
 frag f2 "[from qa] qa verdict PR" "[from qa] " "qa verdict PR 305: ready, see the comment for the head and the gate"
 flushed f2
 [ $frc -eq 0 ] && echo "$fo" | grep -qF "a fragment of a message from qa" && tmux capture-pane -p -t '=tx-f2:' | grep -qF "❯ [from qa] qa verdict PR" \
@@ -98,14 +102,14 @@ echo "$fo" | grep -qE "from qa \(at $tre\)" && ok "flush says when the message i
 frag f4 "my own words, typed by someone" "[from qa] " "qa verdict PR 305: ready"
 flushed f4
 [ $frc -ne 0 ] && echo "$fo" | grep -qF "not touched" && tmux capture-pane -p -t '=tx-f4:' | grep -qF "my own words, typed by someone" \
-  && [ "$(wc -c < $T/keys-f4.log)" = "$kk" ] && tail -1 $T/state/messages.log | grep -q "	f4	NOT-FLUSHED	\[flush\]$" \
+  && [ "$(wc -c < $T/keys-f4.log)" = "$kk" ] && tail -1 $TXS/messages.log | grep -q "	f4	NOT-FLUSHED	\[flush\]$" \
   && ok "flush refuses text someone typed: the box is unchanged, no key reached the seat, and the line says NOT-FLUSHED" || { bad "flush of typed text (rc=$frc)"; echo "$fo"; }
-rm -f "$T/state/say/paste-f5"; tmux send-keys -t '=tx-f5:' -l "[from qa] qa verdict PR"; sleep 0.4
+rm -f "$TXS/say/paste-f5"; tmux send-keys -t '=tx-f5:' -l "[from qa] qa verdict PR"; sleep 0.4
 flushed f5
 [ $frc -ne 0 ] && echo "$fo" | grep -qF "no record" && tmux capture-pane -p -t '=tx-f5:' | grep -qF "[from qa] qa verdict PR" && [ "$(wc -c < $T/keys-f5.log)" = "$kk" ] \
   && ok "flush refuses a box say has no record of leaving text in, and touches nothing" || { bad "flush without a record (rc=$frc)"; echo "$fo"; }
 tmux kill-session -t '=tx-fsh' 2>/dev/null; tmux new-session -d -s tx-fsh 'sleep 600'
-printf '%s\n%s\n%s\n%s' qa "$(date +%s)" "[from qa] " "x" > $T/state/say/paste-fsh
+printf '%s\n%s\n%s\n%s' qa "$(date +%s)" "[from qa] " "x" > $TXS/say/paste-fsh
 fo=$(TEAM_ROLE=em $S -c $T/tx.yaml flush fsh 2>&1); frc=$?
 [ $frc -ne 0 ] && echo "$fo" | grep -qF "no claude process" && ok "flush refuses a seat whose pane is at a shell, as say does" || { bad "flush at a shell (rc=$frc)"; echo "$fo"; }
 tmux kill-session -t '=tx-fsh' 2>/dev/null
@@ -126,19 +130,19 @@ txsayas em n1 "ALTERNATE text A"; txsayas em n1 "ALTERNATE text B"; txsayas em n
 [ $rc -ne 0 ] && echo "$out" | grep -qF "exact text" && [ "$(tail -1 $RL | cut -f4)" = "box-text-repeat" ] \
   && ok "a resend is refused as a repeat when one sender alternates two texts" || { bad "alternating texts (rc=$rc)"; echo "$out"; tail -3 $RL; }
 # A link to a folder at a record's name: nothing is moved into the folder, and the refusal goes out as before.
-mkdir -p $T/linkdir; rm -rf "$T/state/say/box-n3"; ln -s $T/linkdir $T/state/say/box-n3
+mkdir -p $T/linkdir; rm -rf "$TXS/say/box-n3"; ln -s $T/linkdir $TXS/say/box-n3
 txsayas em n3 "FOLDERLINK text"
-[ $rc -ne 0 ] && echo "$out" | grep -qF "input box" && [ -z "$(ls -A $T/linkdir)" ] && [ -z "$(find $T/state/say -name '.put.*')" ] \
-  && ok "a link to a folder at a record's name receives nothing, leaves no temporary file, and the refusal goes out as before" || { bad "a link to a folder at a record's name (rc=$rc)"; echo "$out"; ls -A $T/linkdir; ls -a $T/state/say; }
-rm -f "$T/state/say/box-n3"
+[ $rc -ne 0 ] && echo "$out" | grep -qF "input box" && [ -z "$(ls -A $T/linkdir)" ] && [ -z "$(find $TXS/say -name '.put.*')" ] \
+  && ok "a link to a folder at a record's name receives nothing, leaves no temporary file, and the refusal goes out as before" || { bad "a link to a folder at a record's name (rc=$rc)"; echo "$out"; ls -A $T/linkdir; ls -a $TXS/say; }
+rm -f "$TXS/say/box-n3"
 # A message to or from sec leaves no body and no hash in say's state (sec on #292): the box holds text, the
 # say is refused, and neither the record nor the box state holds the sentinel or a hash of it.
 echo prefill > $T/fake-sec-mode.txt
 tmux kill-session -t '=tx-sec:' 2>/dev/null; TEAM_VIEW=0 $S -c $T/tx.yaml up --no-view >/dev/null 2>&1; sleep 2
 txsay sec "SECSENTINEL-292 body"; txsay sec "SECSENTINEL-292 body"
 [ $rc -ne 0 ] && ! echo "$out" | grep -qF "exact text" && [ "$(tail -1 $RL | cut -f4)" = "box-text" ] \
-  && ! grep -rqF SECSENTINEL $T/state/say $RL && ! grep -q '^hash=.' $T/state/say/box-sec 2>/dev/null \
-  && ok "a say to sec that is refused for the box leaves no body and no hash in say's state, and is not refused as a repeat" || { bad "a refused say to sec leaves nothing (rc=$rc)"; echo "$out"; ls $T/state/say; cat $T/state/say/box-sec 2>/dev/null; }
+  && ! grep -rqF SECSENTINEL $TXS/say $RL && ! grep -q '^hash=.' $TXS/say/box-sec 2>/dev/null \
+  && ok "a say to sec that is refused for the box leaves no body and no hash in say's state, and is not refused as a repeat" || { bad "a refused say to sec leaves nothing (rc=$rc)"; echo "$out"; ls $TXS/say; cat $TXS/say/box-sec 2>/dev/null; }
 # Every role that holds the triage folder (#492), not sec alone: a refused say to sec2 leaves no body and no
 # hash in say's state, while the same to ctl (no triage folder) leaves a hash and is refused as a repeat. Then,
 # with both boxes empty and the label's paste failing (the record stays), sec2's paste record keeps the
@@ -146,20 +150,20 @@ txsay sec "SECSENTINEL-292 body"; txsay sec "SECSENTINEL-292 body"
 echo prefill > $T/fake-sec2-mode.txt; echo prefill > $T/fake-ctl-mode.txt
 for r in sec2 ctl; do tmux kill-session -t "=tx-$r:" 2>/dev/null; done; TEAM_VIEW=0 $S -c $T/tx.yaml up --no-view >/dev/null 2>&1; sleep 2
 txsay sec2 "SEC2SENTINEL-492 body"; txsay sec2 "SEC2SENTINEL-492 body"
-[ $rc -ne 0 ] && ! echo "$out" | grep -qF "exact text" && [ "$(tail -1 $RL | cut -f3-4)" = "sec2	box-text" ] && [ -f $T/state/say/box-sec2 ] \
-  && ! grep -rqF SEC2SENTINEL $T/state/say $RL && ! grep -q '^seen ' $T/state/say/box-sec2 \
-  && ok "a say to a second triage role that is refused for the box leaves no body and no hash in say's state, and is not refused as a repeat (#492)" || { bad "a refused say to a second triage role leaves nothing (#492, rc=$rc)"; echo "$out"; cat $T/state/say/box-sec2 2>/dev/null; }
+[ $rc -ne 0 ] && ! echo "$out" | grep -qF "exact text" && [ "$(tail -1 $RL | cut -f3-4)" = "sec2	box-text" ] && [ -f $TXS/say/box-sec2 ] \
+  && ! grep -rqF SEC2SENTINEL $TXS/say $RL && ! grep -q '^seen ' $TXS/say/box-sec2 \
+  && ok "a say to a second triage role that is refused for the box leaves no body and no hash in say's state, and is not refused as a repeat (#492)" || { bad "a refused say to a second triage role leaves nothing (#492, rc=$rc)"; echo "$out"; cat $TXS/say/box-sec2 2>/dev/null; }
 txsay ctl "CTLTEXT-492 body"; txsay ctl "CTLTEXT-492 body"
-[ $rc -ne 0 ] && echo "$out" | grep -qF "exact text" && grep -q '^seen ' $T/state/say/box-ctl \
-  && ok "the control: a say to a role that holds no triage folder, refused for the box, keeps its hash and is refused as a repeat (#492)" || { bad "the control's refused say (#492, rc=$rc)"; echo "$out"; cat $T/state/say/box-ctl 2>/dev/null; }
+[ $rc -ne 0 ] && echo "$out" | grep -qF "exact text" && grep -q '^seen ' $TXS/say/box-ctl \
+  && ok "the control: a say to a role that holds no triage folder, refused for the box, keeps its hash and is refused as a repeat (#492)" || { bad "the control's refused say (#492, rc=$rc)"; echo "$out"; cat $TXS/say/box-ctl 2>/dev/null; }
 mkdir -p $T/pfshim && printf '#!/bin/sh\nv=$1; [ "$v" = -S ] && v=$3\n[ "$v" = paste-buffer ] && exit 1\nexec %s "$@"\n' "$(command -v tmux)" > $T/pfshim/tmux && chmod +x $T/pfshim/tmux
 for r in sec2 ctl; do tmux send-keys -t "=tx-$r:" C-u; done; sleep 0.5
 pfsay() { out=$(PATH=$T/pfshim:$PATH TEAM_ROLE=em $S -c $T/tx.yaml say "$1" "$2" 2>&1); rc=$?; sleep 0.5; }
 pfsay sec2 "SEC2SENTINEL-492 paste"; r2=$rc; o2=$out; pfsay ctl "CTLTEXT-492 paste"
-[ $r2 -ne 0 ] && echo "$o2" | grep -qF "could not paste" && [ "$(sed -n 3p $T/state/say/paste-sec2)" = "[from em] " ] && [ -z "$(sed -n '4,$p' $T/state/say/paste-sec2)" ] \
-  && ! grep -rqF SEC2SENTINEL $T/state/say && [ $rc -ne 0 ] && [ "$(sed -n '4,$p' $T/state/say/paste-ctl)" = "CTLTEXT-492 paste" ] \
-  && ok "the paste record of a say to a second triage role keeps the label only, and the control's keeps its body (#492)" || { bad "paste records of a second triage role and the control (#492)"; echo "$o2"; echo "$out"; cat $T/state/say/paste-sec2 $T/state/say/paste-ctl 2>/dev/null; }
-rm -f "$T/state/say/paste-sec2" "$T/state/say/paste-ctl"
+[ $r2 -ne 0 ] && echo "$o2" | grep -qF "could not paste" && [ "$(sed -n 3p $TXS/say/paste-sec2)" = "[from em] " ] && [ -z "$(sed -n '4,$p' $TXS/say/paste-sec2)" ] \
+  && ! grep -rqF SEC2SENTINEL $TXS/say && [ $rc -ne 0 ] && [ "$(sed -n '4,$p' $TXS/say/paste-ctl)" = "CTLTEXT-492 paste" ] \
+  && ok "the paste record of a say to a second triage role keeps the label only, and the control's keeps its body (#492)" || { bad "paste records of a second triage role and the control (#492)"; echo "$o2"; echo "$out"; cat $TXS/say/paste-sec2 $TXS/say/paste-ctl 2>/dev/null; }
+rm -f "$TXS/say/paste-sec2" "$TXS/say/paste-ctl"
 # The refusals' log is never appended to through a second name (a hard link), as the message log (#216).
 mv $RL $RL.keep; printf 'other name\n' > $T/rl-sent; cp $T/rl-sent $T/rl-sent.want; ln $T/rl-sent $RL
 txsay n1 "HARDLINK text"
@@ -169,9 +173,9 @@ rm -f "$RL"; mv "$RL.keep" "$RL"
 # A link count say cannot read while the message log is there is taken as a second name (sec on #387):
 # a stat that fails, first on PATH. say writes no line, and says why.
 mkdir -p $T/nostat2; printf '#!/bin/sh\nexit 1\n' > $T/nostat2/stat; chmod +x $T/nostat2/stat
-n0=$(wc -l < $T/state/messages.log)
+n0=$(wc -l < $TXS/messages.log)
 out=$(PATH=$T/nostat2:$PATH TEAM_ROLE=em $S -c $T/tx.yaml say n1 "NOSTAT text" 2>&1); rc=$?; sleep 0.5
-[ $rc -ne 0 ] && [ "$(wc -l < $T/state/messages.log)" = "$n0" ] && ! grep -qF "NOSTAT text" $T/state/messages.log && echo "$out" | grep -qF "a symlink, a FIFO or a hard link" \
+[ $rc -ne 0 ] && [ "$(wc -l < $TXS/messages.log)" = "$n0" ] && ! grep -qF "NOSTAT text" $TXS/messages.log && echo "$out" | grep -qF "a symlink, a FIFO or a hard link" \
   && ok "say with a link count it cannot read for messages.log writes no line there and says why" || { bad "say with an unreadable link count (rc=$rc)"; echo "$out"; }
 # A GNU stat first on PATH on macOS (#550) reads the link counts as the system's stat does: say takes the
 # logs as they are, so its refusal for the box goes out and is logged, as with the system's stat.
@@ -183,11 +187,11 @@ out=$(PATH=$T/gnustat2:$PATH TEAM_ROLE=em $S -c $T/tx.yaml say n1 "GNUSTAT text"
 # is the real one, so a hard link at messages.log is refused as with the system's stat, and the file behind
 # the other name comes out byte for byte as it went in.
 printf 'other name\n' > $T/ml-sent; cp $T/ml-sent $T/ml-sent.want
-mv $T/state/messages.log $T/state/messages.log.keep && ln $T/ml-sent $T/state/messages.log
-[ $T/state/messages.log -ef $T/ml-sent ]; linked=$? # the link was made: the case means nothing otherwise
+mv $TXS/messages.log $TXS/messages.log.keep && ln $T/ml-sent $TXS/messages.log
+[ $TXS/messages.log -ef $T/ml-sent ]; linked=$? # the link was made: the case means nothing otherwise
 out=$(PATH=$T/gnustat2:$PATH TEAM_ROLE=em $S -c $T/tx.yaml say n1 "GNUSTAT hardlink text" 2>&1); rc=$?; sleep 0.5
-rm "$T/state/messages.log" && mv "$T/state/messages.log.keep" "$T/state/messages.log"
-[ $linked = 0 ] && [ $rc -ne 0 ] && echo "$out" | grep -F "$T/state/messages.log" | grep -qF "a symlink, a FIFO or a hard link" && cmp -s $T/ml-sent $T/ml-sent.want && ! grep -qF "GNUSTAT hardlink text" $T/state/messages.log \
+rm "$TXS/messages.log" && mv "$TXS/messages.log.keep" "$TXS/messages.log"
+[ $linked = 0 ] && [ $rc -ne 0 ] && echo "$out" | grep -F "$TXS/messages.log" | grep -qF "a symlink, a FIFO or a hard link" && cmp -s $T/ml-sent $T/ml-sent.want && ! grep -qF "GNUSTAT hardlink text" $TXS/messages.log \
   && ok "say with a GNU stat first on PATH refuses a hard link at messages.log and leaves the other name's file as it was" || { bad "say through a hard-linked messages.log with a GNU stat first on PATH (rc=$rc)"; echo "$out"; cat $T/ml-sent; }
 # With no shasum, the repeat refusal still works: the layer hashes with sha256sum on Linux (#377).
 if [ "$FAB_OS" = linux ]; then
@@ -201,4 +205,5 @@ else
   skip "with no shasum, a repeat of a refused text is still refused as a repeat" "Linux only: macOS has shasum, which the layer uses there" # portable-ok: a stand-in and a case for the layer's fallback when shasum is missing
 fi
 $S -c $T/tx.yaml down --yes >/dev/null 2>&1
+TEAM_STATE_DIR=$T/state
 e2e_end=boxtext # the last line: test/e2e.sh checks that the file ran to here

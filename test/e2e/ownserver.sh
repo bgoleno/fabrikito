@@ -713,10 +713,16 @@ ow694_stop() {
   ow_wgone "$1"
   [ "$1" != $T/owr8 ] || ow_rec $T/owr8 $T/owinst/teams/r.yaml
 }
-for k in other none; do
-  [ $k = other ] || rm -f "$T/owr8/team-file"
+# A record naming a file that is no longer there (the team file moved or renamed, or a folder from another host)
+# reads as another team file's under TEAM_STATE_DIR, so it is refused too (sec on #694: fails closed).
+for k in other moved none; do
+  case $k in
+    moved) ow_rec $T/owr8 $T/owgone/teams/r.yaml ;;
+    none) rm -f "$T/owr8/team-file" ;;
+  esac
   case $k in
     other) kd="whose record names another team file"; kw="belongs to the team file $T/owinst/teams/r.yaml" ;;
+    moved) kd="whose record names a team file that is no longer there (moved or renamed)"; kw="belongs to the team file $T/owgone/teams/r.yaml" ;;
     none) kd="that is not empty and has no record of the team file that started it"; kw="has no record of the team file" ;;
   esac
   ow_before $T/owr8
@@ -733,6 +739,17 @@ ow694 $T/owr8 up --no-view --state-from-env
   && ok "up --state-from-env of a team file in teams/ into a state folder whose record names another team file goes on, and records its own file there (#694)" \
   || { bad "up --state-from-env into a state folder whose record names another team file (rc=$rc)"; ow_show; }
 ow694_stop $T/owr8
+# --default-socket takes a throwaway team file past the throwaway rule, not past this one (tl on #694): with it,
+# a file outside teams/ is not a throwaway run, and TEAM_STATE_DIR naming another team's folder is refused the same way.
+ow_yaml $T/t694d.yaml o694d o8 own
+ow_before $T/owr8
+owr $T/owr8 $S -c $T/t694d.yaml up --no-view --default-socket
+[ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "belongs to the team file $T/owinst/teams/r.yaml" && echo "$out" | grep -qF -- "--state-from-env" \
+  && ! ow_up "$s8" o8-oa && ! ow_up "$s8" o8-ob && ow_same $T/owr8 \
+  && ok "up --default-socket of a team file outside teams/ is refused, before any tmux call and with nothing written, when TEAM_STATE_DIR names a state folder whose record names another team file (#694)" \
+  || { bad "up --default-socket into a state folder whose record names another team file (rc=$rc)"; ow_show; ow_diff; }
+if ow_up "$s8" o8-oa || ow_up "$s8" o8-ob; then owr $T/owr8 $S -c $T/t694d.yaml down --yes --default-socket --state-from-env; fi
+ow_wgone $T/owr8; ow_rec $T/owr8 $T/owinst/teams/r.yaml
 # An empty state folder, and the team file's own one (here with a file and no record), are taken as before.
 mkdir $T/ow694e $T/ow694own; : > $T/ow694own/keep
 for d in ow694e ow694own; do
