@@ -731,7 +731,7 @@ class TeamConfig
   # another spelling of the folder counts.
   def same_workdirs
     ids = roles.keys
-    folded = ids.to_h { |id| [id, Platform.fold(real_path(through_links(workdir(id))))] }
+    folded = ids.to_h { |id| [id, Platform.fold(real_path(workdir(id)))] }
     ids.each_with_index.flat_map { |id, i| ids.first(i).select { |o| folded[o] == folded[id] }.map { |o| [o, id] } }
   end
 
@@ -746,28 +746,6 @@ class TeamConfig
       fix = [o, id].any? { |r| workdir_type(r) == 'project' } ? 'give the project role a folder that is not a worktree seat\'s' : 'give each worktree role a workdir.name of its own (a name must be unique in the file)'
       die "roles.#{o} and roles.#{id} resolve to one working folder (#{log_field(workdir(o))}): a worktree is its seat's own. Change one: #{fix}."
     end
-  end
-
-  # path, with a link that leads nowhere yet replaced by where it leads (#710): real_path resolves the longest
-  # prefix that is there, so it stops before such a link, and two roles whose folders are links to one folder
-  # up has not made yet compared as two. Each link on the way is read as mkdir -p and git worktree add would
-  # follow it; after 40 the path is taken as it is (a loop of links leads nowhere at all).
-  def through_links(path)
-    40.times do
-      base = path
-      rest = []
-      until File.symlink?(base) || File.exist?(base) || base == '/'
-        rest.unshift(File.basename(base))
-        base = File.dirname(base)
-      end
-      return path unless File.symlink?(base) && !File.exist?(base)
-
-      t = File.readlink(base)
-      path = File.join(File.expand_path(t, File.dirname(base)), *rest)
-    end
-    path
-  rescue SystemCallError
-    path
   end
 
   # A worktree role's folder that is a link (#710) is refused, whatever it leads to, even nowhere yet: up

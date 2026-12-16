@@ -488,10 +488,12 @@ mkdir -p "$VOL/$ROOT/team-a1" && ln -s "$VOL/$ROOT" $T/root411
 wd411 'a1: { title: A, workdir: { type: worktree }, prompt_text: "p" }' "p2: { title: P, workdir: { type: project, path: $T/root411/team-a1 }, prompt_text: \"p\" }"
 wd411_refused a1 p2 "team-a1" && ok "check refuses a project path that is a worktree seat's folder, reached through a link: compared as real paths (#411)" || { bad "a project path equal to a worktree seat's folder (rc=$rc)"; echo "$out" | tail -2; }
 rm "$T/root411"; rmdir "$VOL/$ROOT/team-a1"
-# The same through a link that leads to a worktree folder not made yet (#710): read as where it leads.
+# The same through a link to a worktree folder not made yet (#710): a project path must be a folder that is
+# there, so check refuses it as one that is not, before any two roles are compared (a guard: main refused it
+# so already).
 ln -s "$VOL/$ROOT/team-a1" $T/lnk710
 wd411 'a1: { title: A, workdir: { type: worktree }, prompt_text: "p" }' "p2: { title: P, workdir: { type: project, path: $T/lnk710 }, prompt_text: \"p\" }"
-wd411_refused a1 p2 "team-a1" && ok "check refuses a project path that is a link to a worktree seat's folder not made yet (#710)" || { bad "a project path linked to a worktree folder not made yet (rc=$rc)"; echo "$out" | tail -2; }
+[ $rc -ne 0 ] && echo "$out" | grep -qF "roles.p2.workdir.path is not a directory: $T/lnk710" && ok "check refuses a project path that is a link to a worktree seat's folder not made yet (#710)" || { bad "a project path linked to a worktree folder not made yet (rc=$rc)"; echo "$out" | tail -2; }
 rm $T/lnk710
 # The commands that stop, list or message a running team (--missing-project-ok) do not refuse it (tl on
 # #699): a team already running so can still be stopped and reached.
