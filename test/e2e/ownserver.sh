@@ -256,7 +256,8 @@ owr3 TEAM_ROLE=live-test $S -c $T/ow3.yaml say --default-socket oa hi-320
 # That refusal is logged in the folder the file names itself, which was not there: the folder's record is made
 # with it, so the folder is this file's from its first file on and the next refusal is logged there too (#646).
 owr3 TEAM_ROLE=live-test $S -c $T/ow3.yaml say --default-socket oa hi15-646
-ow_recf $T/ow3st $T/ow3.yaml && [ $rc -ne 0 ] && [ "$(grep -c "live-test	oa	NOT-DELIVERED	hi" $T/ow3st/messages.log 2>/dev/null)" = 2 ] \
+[ -f $T/ow3st/team-file ] && [ ! -L $T/ow3st/team-file ] && [ "$(fs_mode $T/ow3st/team-file)" = 600 ] && [ "$(cat $T/ow3st/team-file)" -ef $T/ow3.yaml ] \
+  && [ $rc -ne 0 ] && [ "$(grep -c "live-test	oa	NOT-DELIVERED	hi" $T/ow3st/messages.log 2>/dev/null)" = 2 ] \
   && ok "a refused say as live-test that makes the state folder its team file names itself makes the folder's record too, and a second refusal is logged there (#646)" \
   || { bad "the record of a state folder that a refused live-test say made (rc=$rc)"; ls -la $T/ow3st 2>&1 | head -6; cat $T/ow3st/messages.log 2>&1 | tail -3; ow_show; }
 # A copy of a team file, used from a seat of the team (tl on #593): the seat carries TEAM_STATE_DIR, the team's
