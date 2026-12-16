@@ -1407,7 +1407,7 @@ EOF
 # phase that failed is cleaned up too (tl on #712).
 pr_clean() { local f t; for f in $pr/seen-*; do [ -f "$f" ] || continue; t=$(sed -n 's/^top=//p' "$f")
   case $t in "$e2e_tmp"/team-e2e.????) if [ -d "$t" ]; then rm -rf "$t"; fi ;; esac; done; }
-pr_reset() { pr_clean; rm -f "$pr"/marks "$pr"/seen-* "$pr"/A.out "$pr"/B.out "$pr"/go "$pr"/stop "$sl_file"; }
+pr_reset() { pr_clean; rm -f "$pr"/marks "$pr"/seen-* "$pr"/A.out "$pr"/B.out "$pr"/go "$pr"/stop "$pr"/killed "$sl_file"; }
 # pr_val <run's name> <key>: a value its fixture recorded.
 pr_val() { sed -n "s/^$2=//p" "$pr/seen-$1"; }
 pr_show() { echo "  marks: $(tr '\n' ' ' < $pr/marks 2>/dev/null)"; for f in $pr/seen-*; do [ -f "$f" ] && sed "s#^#  ${f##*/}: #" "$f"; done; tail -2 $pr/A.out $pr/B.out 2>/dev/null; }
@@ -1415,18 +1415,23 @@ pr_cmd="env TEST_VOLUME=$pr/vol $BASH $pr/src/test/e2e.sh"
 # pr_kill <pid>: a stub run that outlived every bound. Its pid is run-exclusive's (test/e2e.sh execs into it),
 # which started the stub test/e2e.sh as its child: both are killed, the child first, by pid, so nothing of
 # the run is left to write marks into the next phase (tl on #712).
-pr_kill() { pkill -KILL -P "$1" 2>/dev/null; kill -KILL "$1" 2>/dev/null; }
+pr_kill() { echo "$1" >> $pr/killed; pkill -KILL -P "$1" 2>/dev/null; kill -KILL "$1" 2>/dev/null; }
+# pr_live <pid>: whether that job of this shell still runs, from bash's job table (sec on #712). kill -0
+# cannot tell: once bash has reaped a run that ended, its pid can belong to another process of the user's.
+# The table is written to a file by the builtin itself, in this shell: no subshell has to see the jobs.
+pr_live() { jobs -pr > $pr/jobs; grep -qx "$1" $pr/jobs; }
 # pr_until <condition>: waits for the condition, or for run A to end (the condition can then never come).
 # The bound (3000 turns of 0.2 s) guards only against a hang; it returns 1 then, as when A ended first.
-pr_until() { local i=0; until eval "$1"; do kill -0 $pA 2>/dev/null || { eval "$1"; return; }
+pr_until() { local i=0; until eval "$1"; do pr_live $pA || { eval "$1"; return; }
   i=$((i + 1)); [ $i -ge 3000 ] && return 1; sleep 0.2; done; }
 # pr_both: waits for both runs to end and sets parc and pbrc. While one has ended and the other has not, it
 # writes $pr/stop, so the other's fixture stops waiting for an event that cannot come. Its bound, 4500
-# turns of 0.2 s, is past the fixtures' own, so it guards only against a hang (rx_wait's 60 s would be a
-# limit on time, tl on #712): it then kills both runs, and their status is that of the kill.
-pr_both() { local i=0 a b; while a=; b=; kill -0 $pA 2>/dev/null && a=1; kill -0 $pB 2>/dev/null && b=1; [ -n "$a$b" ]; do
+# turns of 0.2 s (pr_bound), is past the fixtures' own, so it guards only against a hang (rx_wait's 60 s
+# would be a limit on time, tl on #712): it then kills the runs the job table listed in that turn, and
+# only those, and their status is that of the kill.
+pr_both() { local i=0 a b; while a=; b=; pr_live $pA && a=1; pr_live $pB && b=1; [ -n "$a$b" ]; do
   [ "$a$b" = 1 ] && : > $pr/stop
-  i=$((i + 1)); [ $i -ge 4500 ] && { pr_kill $pA; pr_kill $pB; break; }; sleep 0.2; done
+  i=$((i + 1)); [ $i -ge ${pr_bound:-4500} ] && { [ -n "$a" ] && pr_kill $pA; [ -n "$b" ] && pr_kill $pB; break; }; sleep 0.2; done
   wait $pA; parc=$?; wait $pB; pbrc=$?; }
 # pr_waits: each run's wait as its fixture recorded it, for a failure's message.
 pr_waits() { echo "waits: ${pr_1:-?}=$(pr_val "$pr_1" wait 2>/dev/null) ${pr_2:-?}=$(pr_val "$pr_2" wait 2>/dev/null)"; }
@@ -1471,6 +1476,16 @@ pr_m=$(sed 's/ .*//' $pr/marks | tr '\n' ' ')
   && [ "$(pr_val "$pr_1" wait)" = met ] && [ "$(pr_val "$pr_2" wait)" = met ] \
   && ok "two runs of test/e2e.sh with no run-exclusive.slots run one after the other: the second waits for the lock" || { bad "two runs of test/e2e.sh, one slot (waiting=$pr_w a=$parc b=$pbrc marks: $pr_m $(pr_waits))"; pr_show; }
 pr_clean
+# At its bound, pr_both kills only a run that was still running in that turn (sec on #712): the pid of a run
+# that ended may belong to another process by then. A job that ends at once beside one that outlives a
+# short bound: only the second's pid reaches pr_kill, and it dies of the KILL (137).
+rm -f "$pr"/killed "$pr"/stop
+true & pA=$!; sleep 60 & pB=$!
+pr_bound=10; pr_both; pr_bound=
+pr_k=$(tr '\n' ' ' < $pr/killed 2>/dev/null)
+[ "$pr_k" = "$pB " ] && [ $parc = 0 ] && [ $pbrc = 137 ] \
+  && ok "at its hang bound the two-run wait kills only the run still running, never the pid of one that ended" || bad "the two-run wait at its bound (killed: ${pr_k:-none}, a=$pA rc $parc, b=$pB rc $pbrc)"
+rm -f "$pr"/killed "$pr"/stop "$pr"/jobs
 # No folder a case makes outside the scratch folder may be named by the pid alone (#701, tl on #712): the stub
 # runs above have empty areas, so only this sees a pid-named path come back into an area. A line that puts a
 # pid into a name ends with "# pid-name-ok: <reason>".
