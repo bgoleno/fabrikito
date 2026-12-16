@@ -833,6 +833,12 @@ ensure_worktree() {
   dir=$(workdir "$id")
   if [ -d "$dir" ]; then
     git -C "$dir" rev-parse --git-dir >/dev/null 2>&1 || die "$dir exists but is not a git worktree"
+    # git also answers in a plain folder inside another repository, or in a clone of its own, and the seat
+    # would take its gate and start context from that tree (#411). The seat starts only in a worktree of
+    # repo.path of its own.
+    if why=$(not_own_worktree "$dir"); then
+      die "$id: $(log_field "$dir") is not a worktree of $(log_field "$REPO") of its own ($why), so no seat starts there. Move it aside (mv $(shell_q "$dir") $(shell_q "$dir.aside")) and run up again: up then makes the worktree."
+    fi
     if setup_wanted && ! setup_done "$id" "$dir"; then
       if why=$(setup_refusal "$id" "$dir"); then
         # The seat still starts: an engineer's worktree with work in progress is this case by design, and
@@ -916,8 +922,9 @@ write_whole() {
 # Why up must not redo the setup in the existing, unmarked worktree $2 of role $1 (status 0, the reason
 # printed), or status 1 when it may. The copy and the bootstrap act on what the tree holds, with the
 # variables of the shell that runs up and outside every rule a seat has, so they run again only where
-# the tree is the team repository's own content: a worktree of repo.path (not just any git folder: a
-# clone of its own has an origin and a base of its own), whose origin is the repository repo.github
+# the tree is the team repository's own content: a worktree of repo.path of its own, which ensure_worktree
+# has checked before this (not_own_worktree, #411; a clone of its own has an origin and a base of its own),
+# whose origin is the repository repo.github
 # names (as for a new worktree), with HEAD at a commit the base contains and no changed or new files.
 # The third test migrate has, no branch checked out, is not one of these: a branch at a commit of the
 # base holds nothing the base does not.
@@ -926,15 +933,8 @@ write_whole() {
 # While HEAD is still the commit that setup began at, its record stands in for the clean tree. up drops
 # the record when it starts a seat in the worktree, since from then on the files may be anyone's.
 setup_refusal() {
-  local id=$1 dir=$2 real_dir top common repo_common c url head st
+  local id=$1 dir=$2 real_dir url head st
   real_dir=$(cd "$dir" && pwd -P)
-  top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) && top=$(cd "$top" 2>/dev/null && pwd -P) || top=""
-  common=$(cd "$dir" && c=$(git rev-parse --git-common-dir 2>/dev/null) && cd "$c" 2>/dev/null && pwd -P) || common=""
-  repo_common=$(cd "$REPO" && c=$(git rev-parse --git-common-dir 2>/dev/null) && cd "$c" 2>/dev/null && pwd -P) || repo_common=""
-  if [ "$top" != "$real_dir" ] || [ -z "$common" ] || [ "$common" != "$repo_common" ]; then
-    echo "it is not a worktree of $REPO"
-    return 0
-  fi
   url=$(git -C "$REPO" remote get-url origin 2>/dev/null) || url=""
   case $url in
     *"$GITHUB"*) ;;
@@ -951,6 +951,25 @@ setup_refusal() {
     return 0
   fi
   return 1
+}
+
+# Why folder $1 is not a worktree of repo.path of its own (status 0, the reason printed), or status 1 when it
+# is (#411): its top folder must be the folder itself (not a folder inside another tree, the main checkout
+# included), and its common git folder the repository's (not a clone of its own, nor another repository).
+# Real paths, so a link to the folder counts as the folder.
+not_own_worktree() {
+  local dir=$1 real_dir top common repo_common c
+  real_dir=$(cd "$dir" && pwd -P)
+  top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) && top=$(cd "$top" 2>/dev/null && pwd -P) || top=""
+  common=$(cd "$dir" && c=$(git rev-parse --git-common-dir 2>/dev/null) && cd "$c" 2>/dev/null && pwd -P) || common=""
+  repo_common=$(cd "$REPO" && c=$(git rev-parse --git-common-dir 2>/dev/null) && cd "$c" 2>/dev/null && pwd -P) || repo_common=""
+  if [ -z "$common" ] || [ "$common" != "$repo_common" ]; then
+    echo "its git folder is $(log_field "${common:-unknown}"), not the repository's"
+  elif [ "$top" != "$real_dir" ]; then
+    echo "it is inside $(log_field "${top:-another tree}")"
+  else
+    return 1
+  fi
 }
 
 bootstrap_worktree() {

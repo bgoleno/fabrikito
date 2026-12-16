@@ -283,7 +283,8 @@ permissions:
 # off the volume is refused by `check` and `up`. Without the key, the seat inherits its temp settings
 # from whatever started it, and `check` shows (inherit). See docs/team-file.md, "Temp files".
 #   workdir.type: project   an existing folder: path: ...
-#   workdir.type: worktree  a git worktree under storage (optional: name: folder-name)
+#   workdir.type: worktree  a git worktree under storage (optional: name: folder-name, unique in the file;
+#                           default team-<role id>; check refuses two roles on one working folder)
 roles:
   em:
     title: Engineering Manager
