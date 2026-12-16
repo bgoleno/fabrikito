@@ -39,6 +39,8 @@ module ServerWatch
   START_EVERY = 60    # checks between two reads of the pid's start time
   LSTART = '%a %b %d %H:%M:%S %Y'
   PENDING_FOR = 10   # seconds a pending mark counts for after it was written, once its down is gone
+  UTC_MARK = ' UTC'  # ends a start time read in UTC (start_of)
+  ENDING_WAIT = 5    # seconds start waits for a watcher that is ending (ending?) before it gives up
 
   module_function
 
@@ -148,8 +150,21 @@ module ServerWatch
     t.utc.strftime('%Y-%m-%dT%H:%M:%SZ')
   end
 
+  # A process's start time as the watcher writes it (#648): read from ps in UTC and marked so, so the same pid
+  # gives the same text whatever TZ the writer and the reader have (the server file, down's mark). `like` is a
+  # start time read from a file: one in the older form, a local time with no zone (written before #648), is
+  # compared with the local time, as it was then; that holds when the reader's TZ is the writer's, as before.
+  def start_of(pid, like = nil)
+    return Platform.proc_start(pid) if like && !like.to_s.end_with?(UTC_MARK)
+
+    s = Platform.proc_start(pid, 'UTC0')
+    s && "#{s}#{UTC_MARK}"
+  end
+
+  # The epoch of a start time in either form: UTC when it says so, else the reader's local time.
   def epoch_of(lstart)
-    Time.strptime(lstart.to_s, LSTART).to_i
+    s = lstart.to_s
+    s.end_with?(UTC_MARK) ? Time.strptime(s, "#{LSTART} %Z").to_i : Time.strptime(s, LSTART).to_i
   rescue ArgumentError
     nil
   end
@@ -175,7 +190,7 @@ module ServerWatch
     Process.kill(0, pid)
     return nil unless (tick % START_EVERY).zero?
 
-    now = Platform.proc_start(pid)
+    now = start_of(pid, start)
     return nil if now.nil?
 
     now == start ? nil : "its pid #{pid} was taken by another process (started #{now}); found at a start-time check, which comes once a minute"
@@ -216,7 +231,7 @@ module ServerWatch
     # A start time ps cannot read is not the writer's: unlike the server checks (gone, alive?), this one fails
     # closed, so a mark left by a down killed outright, whose pid another process took, counts only within
     # PENDING_FOR while ps cannot run, and a later crash is not taken for down's (sec and sec2 on #632).
-    start.to_s.empty? || Platform.proc_start(pid.to_i) == start
+    start.to_s.empty? || start_of(pid.to_i, start) == start
   rescue SystemCallError
     false
   end
@@ -236,7 +251,7 @@ module ServerWatch
 
     Process.kill(0, pid)
     # A start time ps cannot read is no evidence that the server is gone, as in gone (sec2 on #632).
-    now = Platform.proc_start(pid)
+    now = start_of(pid, srv['start'])
     now.nil? || now == srv['start']
   rescue SystemCallError
     false
@@ -307,13 +322,39 @@ module ServerWatch
     exit 0
   end
 
+  # Whether the running watcher is about to end, so start must wait for it rather than take it for the new
+  # seats' (#648): it watches another server (own mode: down stopped that one, and up started this one), or,
+  # on the default server, down's mark that ends it (run) is there.
+  def ending?(dir, pid)
+    old = read_fields(path(dir, 'server'))
+    return true if old['pid'].to_s != pid.to_s
+
+    m = old['mode'] == 'default' && mark(dir, since(old))
+    m ? m['state'] == 'down' : false
+  end
+
   def start(dir, socket, pid, mode, team)
     abort 'server_watch: the server pid must be a number' unless pid =~ /\A[1-9][0-9]*\z/
     abort "server_watch: the mode must be own or default, not #{mode}" unless %w[own default].include?(mode)
-    lstart = Platform.proc_start(pid)
+    lstart = start_of(pid)
     abort "server_watch: no process has the pid #{pid}" unless lstart
     folder!(dir)
-    return if running(dir)
+    if running(dir)
+      return unless ending?(dir, pid)
+
+      # An up right after down (#648): the watcher of the team's last run has not yet seen what ends it. It
+      # does within a check or two, so it is waited for; one still running after ENDING_WAIT seconds is left
+      # alone, and exit 3 tells the caller that no watcher runs for its seats, and why.
+      (ENDING_WAIT * 10).times do
+        break unless running(dir)
+
+        sleep 0.1
+      end
+      if (old = running(dir))
+        warn "server_watch: the watcher of the team's last run (pid #{old}) had not ended #{ENDING_WAIT} s later; none started"
+        exit 3
+      end
+    end
 
     me = File.expand_path(__FILE__)
     fields = { 'pid' => pid, 'start' => lstart, 'watched' => utc(Time.now), 'socket' => socket, 'mode' => mode, 'team' => team }
@@ -354,6 +395,10 @@ module ServerWatch
       else
         ["NOTICE the team's tmux server stopped unexpectedly at #{esc(f['stopped'])}, without down (record: #{esc(rec)})"]
       end
+    elsif (m = mark(dir, since(srv))) && m['state'] == 'down'
+      # On the default server the watcher ends at down's mark, before the server does, so no record is
+      # written: the mark says that down stopped the team, as a record does in own mode (#648).
+      ["last stop: the team's seats were stopped by down at #{esc(m['time'])} (run by #{esc_once(m['who'])}); its tmux server has since ended"]
     else
       boot = Platform.boot_time
       if boot && started && boot > started
@@ -369,7 +414,7 @@ module ServerWatch
     when 'pending'
       # who comes from TEAM_ROLE: escaped onto one line, so it cannot add a line of its own (sec on #632).
       # pid start: the writer's start time, read by writer_alive?.
-      wstart = Platform.proc_start(Process.ppid)
+      wstart = start_of(Process.ppid)
       write_file(path(dir, 'down.pending'),
                  "time: #{utc(Time.now)}\nwho: #{esc(who)}\npid: #{Process.ppid}\n#{wstart ? "pid start: #{wstart}\n" : ''}")
     when 'done'

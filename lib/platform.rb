@@ -357,10 +357,13 @@ module Platform
 
   # A process's start time as ps prints it with lstart, in the C locale: an absolute time to the second,
   # the same on macOS and on Linux's procps ("Sat Dec 13 05:31:02 2026"), so a reused pid shows another one
-  # (#324). nil when the process is not there or ps fails.
-  def proc_start(pid)
+  # (#324). nil when the process is not there or ps fails. In the caller's time zone, or in tz when given (a TZ
+  # value, such as UTC0): ps prints the time in its TZ, so one pid gives another text under another (#648).
+  def proc_start(pid, tz = nil)
+    env = { 'LC_ALL' => 'C' }
+    env['TZ'] = tz if tz
     out = begin
-      IO.popen({ 'LC_ALL' => 'C' }, ['ps', '-o', 'lstart=', '-p', pid.to_s], err: File::NULL, &:read)
+      IO.popen(env, ['ps', '-o', 'lstart=', '-p', pid.to_s], err: File::NULL, &:read)
     rescue SystemCallError
       nil
     end
