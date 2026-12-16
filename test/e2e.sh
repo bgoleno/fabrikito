@@ -198,11 +198,15 @@ export GIT_CONFIG_GLOBAL=$e2e_top_real/gitconfig GIT_CONFIG_NOSYSTEM=1
 # $T/tmux is the folder TMUX_TMPDIR names below. A run that could not make it would export a name for
 # nothing, the state in which tmux takes /tmp (#307), so it stops here, before its first tmux call.
 mkdir -p "$T/bin" "$T/tmux" "$T/local" || { echo "cannot make $T/bin, $T/tmux and $T/local" >&2; rm -rf "$T_TOP"; exit 2; }
-# The run's name: its scratch folder's, which mktemp made unique. The run's folder on the test volume is named
-# after it, and so is every other folder an area makes outside $T (#701). Not after the pid: two runs in
-# separate pid namespaces (containers) that share one volume can have the same pid, and would share the folder.
+# The run's name: its scratch folder's, which mktemp made unique under TMPDIR. The history check below looks
+# for it. The run's folder on the test volume, and every other folder or file an area makes outside $T, is named
+# e2e_vname: that name and the pid (#701). Neither alone is enough on a volume that runs share: two runs in
+# separate pid namespaces (containers) can have the same pid, and seats each have their own TMPDIR, so two
+# runs can draw the same 4 characters, which a case-insensitive volume also matches in another case (sec on
+# #712). On one host the pid tells them apart; across hosts or containers both would have to match.
 e2e_name=${T_TOP##*/}
-ROOT="Projects/_teamtest-$e2e_name"; VOL=${TEST_VOLUME:-}
+e2e_vname=$e2e_name-$$ # pid-name-ok: with the scratch folder's name, as said above
+ROOT="Projects/_teamtest-$e2e_vname"; VOL=${TEST_VOLUME:-}
 # Start from a clean environment. Run from a seat, this shell inherits what the seat's launcher
 # and claude set there (DISABLE_AUTOUPDATER, TEAM_*, CLAUDE* including CLAUDE_CONFIG_DIR, TMUX*), and the test's tmux server
 # and everything it starts would inherit it in turn: the leak check on DISABLE_AUTOUPDATER below

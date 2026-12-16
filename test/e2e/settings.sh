@@ -1142,8 +1142,8 @@ reject "state: a file" "state: $T/ksfile is a file, not a folder" "" "state: $T/
 [ "$FAB_OS" = macos ] && nv=/Volumes/NoSuchVolume-e2e || nv=/mnt/NoSuchVolume-e2e # portable-ok: each platform's own removable root
 reject "state: a volume that is not mounted" "state: $nv/st is on $nv, which is not mounted" "" "state: $nv/st"
 if vr=$(ruby $SRC/lib/platform.rb removable-root "$VOL"); then
-  accept "state: on the test volume ($vr), a mounted removable volume" "" "state: $VOL/e2e-ks-$e2e_name"
-  rmdir "$VOL/e2e-ks-$e2e_name" 2>/dev/null
+  accept "state: on the test volume ($vr), a mounted removable volume" "" "state: $VOL/e2e-ks-$e2e_vname"
+  rmdir "$VOL/e2e-ks-$e2e_vname" 2>/dev/null
 else
   skip "accepts state: on the test volume, a mounted removable volume" "the test volume $VOL is not under a removable root"
 fi
@@ -1213,7 +1213,7 @@ reject "state: a seat's working directory itself" "state: $T/proj is, holds or s
 reject "state: inside a seat's working directory" "state: $T/proj/st is, holds or sits inside seat em's working directory" "" "state: $T/proj/st"
 reject "state: inside the worktree folder" "state: $VOL/$ROOT/st is, holds or sits inside this team's worktree folder" "" "state: $VOL/$ROOT/st"
 reject "state: inside the fabrikito checkout" "state: $SRC/lib/st is, holds or sits inside this fabrikito checkout" "" "state: $SRC/lib/st"
-accept "state: a folder under <checkout>/.state/" "" "state: $SRC/.state/e2e-ks-$e2e_name"
+accept "state: a folder under <checkout>/.state/" "" "state: $SRC/.state/e2e-ks-$e2e_vname"
 mk "" "state: $T/far/ksx/sub
 other_teams: [{ state: $T/far/ksx }]"; ko=$($S -c $T/v.yaml check 2>&1); rc=$?
 [ $rc != 0 ] && echo "$ko" | grep -qF "state: $T/far/ksx/sub is, holds or sits inside the state folder of another team (other_teams: $T/far/ksx)" && ok "rejects state: inside another team's listed state folder" || { bad "rejects state: inside a listed state (rc=$rc)"; echo "$ko" | tail -2; }
@@ -1244,7 +1244,7 @@ rejenv "TEAM_STATE_DIR: inside the worktree folder" "TEAM_STATE_DIR: $VOL/$ROOT/
 rejenv "TEAM_STATE_DIR: inside the fabrikito checkout" "TEAM_STATE_DIR: $SRC/lib/st is, holds or sits inside this fabrikito checkout" "$SRC/lib/st"
 rejenv "TEAM_STATE_DIR: inside a team's state folder" "TEAM_STATE_DIR: $T/ks2/other/mine sits inside a team's state folder ($RT/ks2/other)" "$T/ks2/other/mine"
 rejenv "TEAM_STATE_DIR: a folder holding a team's state folder" "TEAM_STATE_DIR: $T/ks2 holds another team's state folder ($T/ks2/other)" "$T/ks2"
-mk ""; TEAM_STATE_DIR=$SRC/.state/e2e-ks-$e2e_name $S -c $T/v.yaml check >/dev/null 2>&1 && TEAM_STATE_DIR=$T/envst $S -c $T/v.yaml check >/dev/null 2>&1 \
+mk ""; TEAM_STATE_DIR=$SRC/.state/e2e-ks-$e2e_vname $S -c $T/v.yaml check >/dev/null 2>&1 && TEAM_STATE_DIR=$T/envst $S -c $T/v.yaml check >/dev/null 2>&1 \
   && ok "accepts TEAM_STATE_DIR: a folder under <checkout>/.state/, and a folder outside every checkout" || bad "accepts TEAM_STATE_DIR in a well-formed place"
 # The key is still checked when the variable wins, and the other commands refuse a bad variable as check does.
 mk "" "state: rel/st"; out=$(TEAM_STATE_DIR=$T/envst $S -c $T/v.yaml check 2>&1); rc=$?
