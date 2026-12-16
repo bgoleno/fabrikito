@@ -841,6 +841,13 @@ for id in watch fabrikito; do
   [ $rc != 0 ] && echo "$out" | grep -qF "role id '$id' is reserved" && ok "rejects a role named $id" || { bad "role named $id (rc=$rc)"; echo "$out" | tail -2; }
 done
 reject "a role session of <prefix>-watch" "roles.em.session: tv-watch is reserved" "" "" ", session: tv-watch"
+# Session names that no tmux target reaches by name (#461): a ':' ends the session's part of a target, and a
+# leading $ is read as a session id. Refused by the validation every command runs: check, and status here.
+reject "a role session with a ':' (#461)" "roles.em.session: 'tv:x' holds a ':'" "" "" ", session: 'tv:x'"
+reject "a role session that starts with a '\$' (#461)" "roles.em.session: '\$1' starts with '\$'" "" "" ", session: '\$1'"
+mk "" "" ", session: 'tv:x'"; out=$($S -c $T/v.yaml status 2>&1); rc=$?
+[ $rc != 0 ] && echo "$out" | grep -qF "roles.em.session: 'tv:x' holds a ':'" && ok "status refuses a role session with a ':' too (#461)" || { bad "status with a role session holding a ':' (rc=$rc)"; echo "$out" | tail -2; }
+accept "a role session with a '.' (#461)" "" "" ", session: tv.x"
 # review.knowledge (#507): the roles that review a PR changing a file under plugin/skills/knowledge/. Leaving the
 # key out is valid; each refusal names the key.
 reject "review that is not a mapping (#507)" "review must be a mapping, such as review: { knowledge: [tl, sec] }" "" "review: [em]"
