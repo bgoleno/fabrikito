@@ -32,7 +32,7 @@ jobs:
     runs-on: macos-26
     # A backstop only, as in linux.yml: the e2e step stops the e2e itself at E2E_MINUTES and says so, and
     # this limit is that plus 10 minutes for the steps before it (about 1) and the e2e's own cleanup.
-    timeout-minutes: 190
+    timeout-minutes: 210
     defaults:
       run:
         shell: bash
@@ -119,17 +119,18 @@ jobs:
         # home folder (RUNNER_TEMP is under it here too), after a failed lint too, and under timeout(1)
         # so a run that reaches the limit is told apart from a failing case.
         #
-        # The time limit. The first whole run here took 115 minutes for the e2e and 117 for the job, with
-        # no failing case (#702, at 7b9f777, on a runner with 3 cores and 7 GB). 180 minutes for the e2e is
-        # that run 1.4 times over (161), the factor linux.yml allows for a slow runner, with about 20
-        # minutes left for the suite to grow. It rests on few runs: a run that reaches it with no failing
-        # case is a reason to measure again, not to read the change as broken.
+        # The time limit. The first two whole runs here took 115 and 129 minutes for the e2e, with no
+        # failing case (#702, at 7b9f777 and ba82c98, on runners with 3 cores and 7 GB; the second ran 53
+        # more cases). 200 minutes for the e2e is the slower run 1.4 times over (181), the factor linux.yml
+        # allows for a slow runner, with about 20 minutes left for the suite to grow. It rests on few
+        # runs: a run that reaches it with no failing case is a reason to measure again, not to read the
+        # change as broken.
         #
         # What the job shows with the PR's checks: the RESULT line and the minutes it took, the time each
         # area started at, and the first FAIL lines if there are any. The whole log is in the step.
         if: ${{ !cancelled() }}
         env:
-          E2E_MINUTES: 180
+          E2E_MINUTES: 200
         run: |
           export TMPDIR=/tmp/fab-e2e-tmp
           mkdir -p "$TMPDIR"
