@@ -228,6 +228,36 @@ What to watch with 2 or more:
   the one failure to rerun. Any other failure that appears only with two runs at once is a real
   finding: report it with the number in force and the load at the time.
 
+What two runs at once keep apart ([#701](../../../issues/701)). Each item is the run's own, so two runs on one
+host, from one checkout or two, on one test volume, cannot damage each other's:
+
+- **The scratch folder.** `mktemp -d` under `TMPDIR` makes it, with a name no other run has. Its name is the
+  run's name below.
+- **The test volume.** The run's folder there is `Projects/_teamtest-<run's name>`, and so is every other
+  folder a case makes outside the scratch folder (`_teamtest-state-<name>`, `e2e-ks-<name>`). They are not
+  named by the pid: two runs in separate pid namespaces (containers) that share one volume can have the
+  same pid.
+- **The tree under test.** No case writes into it. A case that needs a `.state` beside an install makes a
+  copy of the install in the scratch folder. The run fails if it made a `.state` in the tree. If the tree
+  already had one, it only notes a change there, since a team may run from that checkout.
+- **tmux.** `TMUX_TMPDIR` is in the scratch folder, the tmux guard's roots are the scratch folder, and the
+  run stops servers only by a socket under it.
+- **Processes.** Watchers are found under the scratch folder and stopped by pid. No case stops a process
+  by a pattern that another run's could match.
+- **Git and gh.** Git reads a config file in the scratch folder and no system config. No case calls `gh`.
+- **The stand-in claude and other built programs.** They are built in the scratch folder.
+- **The run lock.** The run holds one place of the host's lock. Its cases use a lock in the scratch folder.
+- **Ports.** No case listens on or connects to one.
+- **The user's home.** The home check counts only history lines that name this run, and fails only on a
+  new entry of the home. Another run makes none, so a second run never makes it fail.
+- **The Claude config folder.** No case writes there: the run clears `CLAUDE*`, and the stand-in claude
+  writes nothing.
+
+The exclusive area runs two stub runs of `test/e2e.sh` at once on 2 places and checks that each has its own
+scratch folder, test volume folder, tmux folder, guard roots, git config, history file and lock. It also
+checks that the run that ends first removes its folders and leaves the other's. A control with one place
+shows the second run waiting.
+
 ### Its temp folder
 
 The run works in a scratch folder under `TMPDIR`, and removes it at the end. `TMPDIR` can be directly on a
@@ -242,7 +272,8 @@ on a server of their own (`sessions.tmux_server: own`, [#320](../../../issues/32
 `<state>/tmux/server` under the scratch folder, at most 36 characters past `TMPDIR`, so the same limit covers
 them; a team of yours with that key has its own limit, which `check` shows. A longer `TMPDIR` is refused
 at once, with the limit for your user id, and makes nothing. Folders outside `TMPDIR` are `TEST_VOLUME`'s
-throwaway folder, and `test/live-env.sh`'s own under `/tmp`; the run removes both.
+throwaway folder, named after the scratch folder, and `test/live-env.sh`'s own under `/tmp`; the run
+removes both.
 
 ### The paths it takes, and its repositories
 

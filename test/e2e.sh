@@ -198,7 +198,11 @@ export GIT_CONFIG_GLOBAL=$e2e_top_real/gitconfig GIT_CONFIG_NOSYSTEM=1
 # $T/tmux is the folder TMUX_TMPDIR names below. A run that could not make it would export a name for
 # nothing, the state in which tmux takes /tmp (#307), so it stops here, before its first tmux call.
 mkdir -p "$T/bin" "$T/tmux" "$T/local" || { echo "cannot make $T/bin, $T/tmux and $T/local" >&2; rm -rf "$T_TOP"; exit 2; }
-ROOT="Projects/_teamtest-$$"; VOL=${TEST_VOLUME:-}
+# The run's name: its scratch folder's, which mktemp made unique. The run's folder on the test volume is named
+# after it, and so is every other folder an area makes outside $T (#701). Not after the pid: two runs in
+# separate pid namespaces (containers) that share one volume can have the same pid, and would share the folder.
+e2e_name=${T_TOP##*/}
+ROOT="Projects/_teamtest-$e2e_name"; VOL=${TEST_VOLUME:-}
 # Start from a clean environment. Run from a seat, this shell inherits what the seat's launcher
 # and claude set there (DISABLE_AUTOUPDATER, TEAM_*, CLAUDE* including CLAUDE_CONFIG_DIR, TMUX*), and the test's tmux server
 # and everything it starts would inherit it in turn: the leak check on DISABLE_AUTOUPDATER below
@@ -232,9 +236,11 @@ e2e_hist_hint='If your shell profile sets HISTFILE (for bash: .bash_profile, .ba
 # stopped. Seats and terminals write the same files all the while, so a line naming the run is what tells
 # the run's writes from theirs.
 e2e_hist=".bash_history .zsh_history .sh_history .history"
-e2e_name=${T_TOP##*/}
 e2e_home_hist() { local f; for f in $e2e_hist; do if [ -f "$HOME/$f" ]; then printf '%s %s %s\n' "$f" "$(grep -c -a -F -- "$e2e_name" "$HOME/$f")" "$(cksum < "$HOME/$f")"; else printf '%s absent\n' "$f"; fi; done; }
 e2e_home0=$(e2e_home_hist); e2e_names0=$(ls -A "$HOME" 2>/dev/null | LC_ALL=C sort); : > "$T/home/start"
+# The tree under test, as the run found it (#701): whether it had a .state. Two runs from one checkout share that
+# tree, and a seat's checkout may be the tree, so no case writes into it; compared at the end (--- the tree under test).
+if [ -e "$SRC/.state" ] || [ -L "$SRC/.state" ]; then e2e_src_state0=yes; else e2e_src_state0=no; fi
 # No run may drive iTerm (#93). A stand-in osascript first on PATH records every call and does
 # nothing, and the run fails at the end if it was called: `up` opens a real iTerm window unless told
 # not to, every run left its windows on the user's screen, and enough of them used up every pty on
@@ -529,6 +535,15 @@ e2e_hnew=$(ls -A "$HOME" 2>/dev/null | LC_ALL=C sort | LC_ALL=C comm -13 <(print
 [ -z "$e2e_hnew" ] && ok "the run made no new entry in the user's home (Library, .claude and .claude.json* aside)" || bad "new entries in the user's home after the run: $(echo $e2e_hnew)"
 e2e_hchg=$(cd "$HOME" && find . -mindepth 1 -maxdepth 1 -newer "$T/home/start" 2>/dev/null | sed 's|^\./||' | LC_ALL=C sort | tr '\n' ' ')
 [ -z "$e2e_hchg" ] || echo "note: entries of the user's home changed during the run, by it or another process: $e2e_hchg"
+# The tree under test after the run (#701). A .state the run made fails it. One that was there may belong to a
+# team that runs from this checkout, so a change in it is only reported, as for the home above.
+echo "--- the tree under test"
+if [ $e2e_src_state0 = no ]; then
+  { [ ! -e "$SRC/.state" ] && [ ! -L "$SRC/.state" ]; } && ok "the run made no .state in the tree it tests" || bad "the run made $SRC/.state in the tree it tests: $(ls -A "$SRC/.state" 2>&1 | head -3 | tr '\n' ' ')"
+else
+  skip "the run made no .state in the tree it tests" "the tree had a .state before the run"
+  [ -z "$(find "$SRC/.state" -maxdepth 0 -newer "$T/home/start" 2>/dev/null)" ] || echo "note: an entry of $SRC/.state was made or removed during the run, by it or another process"
+fi
 rmdir "$VOL/$ROOT" 2>/dev/null; [ ! -e "$VOL/$ROOT" ] && ok "test folder removed from the volume" || bad "test folder removed from the volume ($(ls -A "$VOL/$ROOT" 2>&1 | head -3))"
 rm -rf "$T_TOP"; [ ! -e "$T_TOP" ] && ok "the scratch folder under TMPDIR is removed, and the link in it" || bad "the scratch folder is still there: $T_TOP"
 # No two assertions may print the same name (#163). This is not an assertion itself, so the count stays
