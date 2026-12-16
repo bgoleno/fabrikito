@@ -130,8 +130,9 @@ restarted or the watcher was not running. A team that `down` stopped gets no not
 ### `up` warns "no watcher of the team's tmux server is running"
 
 The watcher of the team's last run was still running when `up` started, and had not ended after `up` waited
-for it: usually an `up` run at once after `down`. The seats run, but a stop of their server is not recorded.
-Run `up` again once `status` shows `watcher: not running`: it starts a watcher for the running seats.
+for it: usually an `up` run at once after `down`. The seats run, but a stop of their server is not recorded:
+if it stops, `status` says that no stop was recorded and the watcher was not running, not that `down` stopped
+the seats. Run `up` again once `status` shows `watcher: not running`: it starts a watcher for the running seats.
 
 ### A seat is silent and does not answer
 

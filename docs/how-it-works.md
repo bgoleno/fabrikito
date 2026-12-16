@@ -156,6 +156,9 @@ whether `down` did it ([#324](../../../issues/324)).
   `down`, `status` prints the last stop on one line, without a notice, and `up` prints nothing of it. On the
   default server, which runs on after `down`, that line says so. If the default server ends later, the line
   says that it has since ended. There is no record of that end, since the watcher ended at `down` ([#648](../../../issues/648)).
+  An `up` after that `down` that started no watcher (it warns so) makes that line go: the seats it started
+  ran unwatched, so a later end of the server is not taken for the `down`'s, and the notice says that the
+  watcher was not running.
   Paths are printed escaped, as on every line that names the state folder.
 - **What it does not do.** It records and nothing else: it starts and stops nothing, and tells nobody at
   the moment of the stop. It does not say which process stopped the server.

@@ -237,6 +237,35 @@ module ServerWatch
     false
   end
 
+  # The record that a run's seats may have started with no watcher of their own (sec on #696): start writes it
+  # before anything else and removes it once a watcher watches the server, so an exit 3 (#648), or any other
+  # failure of start, leaves it. down's mark stays then, for the last run's watcher, which ends at it.
+  def unwatched!(dir)
+    write_file(path(dir, 'unwatched'), "time: #{utc(Time.now)}\n")
+  end
+
+  def watched!(dir)
+    f = path(dir, 'unwatched')
+    File.unlink(f) if File.exist?(f) || File.symlink?(f)
+  end
+
+  # down's mark, when it says the last stop of the team's seats: a mark in state down (mark) that is later than
+  # the record that seats started unwatched. A mark from before that record is a down before those seats, so a
+  # later end of the server is not down's (sec on #696). A record whose time cannot be read counts as now: the
+  # mark is then not taken, and notice says that no stop was recorded, the side that hides no crash.
+  def last_down(dir, srv)
+    m = mark(dir, since(srv))
+    return nil unless m && m['state'] == 'down'
+
+    f = path(dir, 'unwatched')
+    return m unless File.exist?(f) || File.symlink?(f)
+
+    u = read_fields(f)['time']
+    u = (Time.iso8601(u).to_i rescue nil) if u
+    t = (Time.iso8601(m['time']).to_i rescue nil)
+    u && t && t > u ? m : nil
+  end
+
   # The moment from which a mark counts for the watcher of this server file.
   def since(srv)
     started = epoch_of(srv['start'])
@@ -337,21 +366,28 @@ module ServerWatch
   def start(dir, socket, pid, mode, team)
     abort 'server_watch: the server pid must be a number' unless pid =~ /\A[1-9][0-9]*\z/
     abort "server_watch: the mode must be own or default, not #{mode}" unless %w[own default].include?(mode)
+    folder!(dir)
+    unwatched!(dir)
     lstart = start_of(pid)
     abort "server_watch: no process has the pid #{pid}" unless lstart
-    folder!(dir)
     if running(dir)
-      return unless ending?(dir, pid)
+      # A watcher of this server that is not ending watches the new seats too.
+      return watched!(dir) unless ending?(dir, pid)
 
       # An up right after down (#648): the watcher of the team's last run has not yet seen what ends it. It
       # does within a check or two, so it is waited for; one still running after ENDING_WAIT seconds is left
       # alone, and exit 3 tells the caller that no watcher runs for its seats, and why.
+      # ending? is asked again on each poll: another up started at the same time may have started the new
+      # watcher in the moment between the old one's end and this poll, and that one watches these seats too
+      # (tl on #696).
       (ENDING_WAIT * 10).times do
-        break unless running(dir)
+        break unless running(dir) && ending?(dir, pid)
 
         sleep 0.1
       end
       if (old = running(dir))
+        return watched!(dir) unless ending?(dir, pid)
+
         warn "server_watch: the watcher of the team's last run (pid #{old}) had not ended #{ENDING_WAIT} s later; none started"
         exit 3
       end
@@ -364,6 +400,9 @@ module ServerWatch
     # this watcher watched (tl and sec on #632).
     write_file(path(dir, 'server'), fields.map { |k, v| "#{k}: #{v}\n" }.join)
     set_mark(dir, 'clear', '')
+    # With down's marks gone, no mark can be taken for the last stop; a daemon that then fails to start is
+    # the watcher that was not running, as notice says.
+    watched!(dir)
     # The daemon: a new session, its folder /, its standard files /dev/null. Then it runs itself again with
     # every other file closed, so no file of up's (a lock, a pipe) stays open in it for days.
     Process.daemon
@@ -378,8 +417,8 @@ module ServerWatch
     return [] if running(dir)
 
     if alive?(srv)
-      m = mark(dir, since(srv))
-      return [] unless m && m['state'] == 'down'
+      m = last_down(dir, srv)
+      return [] unless m
 
       return ["last stop: the team's seats were stopped by down at #{esc(m['time'])} (run by #{esc_once(m['who'])}); its tmux server runs on"]
     end
@@ -396,9 +435,10 @@ module ServerWatch
       else
         ["NOTICE the team's tmux server stopped unexpectedly at #{esc(f['stopped'])}, without down (record: #{esc(rec)})"]
       end
-    elsif (m = mark(dir, since(srv))) && m['state'] == 'down'
+    elsif (m = last_down(dir, srv))
       # On the default server the watcher ends at down's mark, before the server does, so no record is
-      # written: the mark says that down stopped the team, as a record does in own mode (#648).
+      # written: the mark says that down stopped the team, as a record does in own mode (#648), unless seats
+      # started unwatched after it (last_down).
       ["last stop: the team's seats were stopped by down at #{esc(m['time'])} (run by #{esc_once(m['who'])}); its tmux server has since ended"]
     else
       boot = Platform.boot_time

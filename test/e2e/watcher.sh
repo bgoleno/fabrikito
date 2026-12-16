@@ -183,6 +183,13 @@ if [ -n "$ww1" ] && [ -n "$wwsp" ]; then
   wdr $S -c $T/wd.yaml status
   echo "$wdr2" | grep -qF "no watcher of the team's tmux server is running: the watcher of its last run (pid $ww1) had not ended" && echo "$out" | grep -qF "watcher: not running" \
     && ok "an up whose start finds down's watcher still running after its wait says that no watcher runs, and why" || { bad "up while down's watcher is held: up said"; echo "$wdr2" | grep -i watcher; echo "$out" | grep -i watcher; }
+  # The seats of that up run unwatched, and down's mark stays for the held watcher, which ended at it. A later
+  # end of the server is no down's (sec on #696): status says that no stop was recorded, not that down stopped
+  # the seats.
+  tmux -S "$wds" kill-server 2>/dev/null; sleep 0.5
+  wdr $S -c $T/wd.yaml status
+  ! echo "$out" | grep -qF "stopped by down" && echo "$out" | grep -qF "NOTICE the team's tmux server is gone and no stop was recorded: the watcher was not running when it stopped" \
+    && ok "after an up that started no watcher, a later end of the server is not taken for the down before that up" || { bad "status after the server of an unwatched up ended"; echo "$out" | grep -E "last stop|NOTICE"; }
 else
   bad "no watcher or default server to overlap (watcher '$ww1', server '$wwsp')"
 fi
@@ -280,6 +287,20 @@ wwtz=$(TZ=America/Adak ruby -e 'require ARGV.shift; pid, st, old, dir = ARGV[0].
      ServerWatch.alive?("pid" => pid.to_s, "start" => old), ServerWatch.since("pid" => pid.to_s, "start" => old) <= Time.now.to_i]' "$WR" "$wwy" "$wwys" "$wwyo" $T/wwtz 2>&1)
 [ -n "$wwys" ] && [ "$wwtz" = '[true, nil, true, true, true, true]' ] \
   && ok "a start time and a pending mark written under one TZ are read right under another, and an older local-time start under the reader's TZ still is" || bad "start times across time zones (written '$wwys', old form '$wwyo'): $wwtz"
+# down's mark against the record that a run's seats started unwatched (sec on #696), for a default server
+# that is gone with no record: the mark gives the last stop with no such record and when it is later than
+# the record (a down of those seats), not when it is earlier (a down before them), nor when the record's
+# time cannot be read.
+mkdir -p -m 700 $T/wwu/stops
+sleep 0 & wwud=$!; wait $wwud
+wwun() { # wwun <down mark time> [<unwatched record line>]: n (notice) or d (down) for that folder
+  printf 'pid: %s\nstart: Mon Jan 01 00:00:00 2024 UTC\nwatched: 2024-01-01T00:00:00Z\nsocket: x\nmode: default\nteam: x\n' $wwud > $T/wwu/server
+  printf 'time: %s\nwho: role wx\n' "$1" > $T/wwu/down
+  if [ $# -gt 1 ]; then printf '%s\n' "$2" > $T/wwu/unwatched; else rm -f $T/wwu/unwatched; fi
+  case $(ruby "$WR" notice $T/wwu stopped) in *"stopped by down"*) printf d ;; *"no stop was recorded"*) printf n ;; *) printf '?' ;; esac
+}
+wwu="$(wwun 2026-01-02T00:00:00Z)$(wwun 2026-01-02T00:00:00Z 'time: 2026-01-01T00:00:00Z')$(wwun 2026-01-02T00:00:00Z 'time: 2026-01-03T00:00:00Z')$(wwun 2026-01-02T00:00:00Z 'time: 2026-01-02T00:00:00Z')$(wwun 2026-01-02T00:00:00Z 'time: x')"
+[ "$wwu" = ddnnn ] && ok "down's mark gives the last stop unless seats started unwatched after it (or at once, or at a time that cannot be read)" || bad "down's mark against the unwatched record: $wwu, not ddnnn"
 # A named down of every seat that leaves a leftover session of the team (in own mode, the server runs on)
 # writes no mark: here ob becomes a leftover once the team file names oa alone.
 owr $T/ww $S -c $T/ww.yaml up --no-view
