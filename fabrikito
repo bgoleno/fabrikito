@@ -840,6 +840,26 @@ refuse_state_mismatch() {
   die "refusing to $cmd for $CONFIG with the state folder $STATE: that comes from TEAM_STATE_DIR in this shell (a seat's or a live test's: TEAM_ROLE or TEAM_CONFIG is set), while the team file's own state folder is $own ($(cfg get state.own_source)), another folder, which holds a team's state. $cmd would act for that team with the wrong settings, notes and message log. If the variable is not meant, unset TEAM_STATE_DIR, or name the team file you meant with -c. If it is, pass $cmd --state-from-env."
 }
 
+# A state folder TEAM_STATE_DIR names that is not the team file's own may be another team's (#694): its record
+# (#646) names another team file, or it holds files and no record. The throwaway rule reads the record only for a
+# team file outside teams/ in own mode (state_of_its_own), so a team file in another checkout's teams/, or a
+# throwaway one on a private default server, could take over the folder of a team that is down: up would write
+# its files there, replace the record and start seats under its own session names. So up reads the record here
+# too, before anything is written, and refuses what state_record_ok refuses: a record that names another file
+# (a team file that has since moved or been renamed reads as another, and fails closed), files with no record,
+# or a record it cannot read. --state-from-env is the owner saying the folder is meant.
+# Usage: refuse_state_other_team <1 when --state-from-env was given>.
+refuse_state_other_team() {
+  local free=$OWN_STATE_FREE
+  [ "$1" != 1 ] || return 0
+  # A throwaway run in own mode has read the record already (state_of_its_own).
+  [ -z "$THROWAWAY_OWN" ] || return 0
+  [ "$(cfg get state.source)" = "TEAM_STATE_DIR in the environment" ] || return 0
+  [ "$(cfg get state.is_own)" = other ] || return 0
+  if state_record_ok "the state folder TEAM_STATE_DIR names ($STATE)"; then OWN_STATE_FREE=$free; return 0; fi
+  die "refusing to start seats for $CONFIG: $OWN_STATE_WHY. That folder is not the one the team file names itself ($(log_field "$(cfg get state.own_dir)")), so up would write this team's files there, replace its record and start seats in another team's state folder. If TEAM_STATE_DIR is not meant, unset it, or name the team file you meant with -c. If the folder is meant (one whose team file has since moved or been renamed reads as another's), pass up --state-from-env."
+}
+
 # The mount point of the volume folder $1 is on. df follows links, so this is where the path really leads.
 mount_of() { df -P "$1" | awk 'NR==2 { $1=$2=$3=$4=$5=""; sub(/^ +/, ""); print }'; }
 
@@ -1390,6 +1410,7 @@ cmd_up() {
   # Before anything else, tmux included: the refusal must not depend on what a tmux call would do.
   [ "$default_ok" = 1 ] || refuse_default_tmux up "start seats"
   refuse_state_mismatch up "$state_ok"
+  refuse_state_other_team "$state_ok"
   # The team's own socket (#320): too long a path, or a folder that is no safe folder, stops up here.
   own_sock_refuse "start seats"
   # How the team's server last stopped, when it did without down (#324): said before any seat starts again.
