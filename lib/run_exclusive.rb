@@ -244,8 +244,8 @@ def held_by_parent?(value, lk, slots = false)
   holder_alive?(rec) && rec["pid"] == m[2].to_i
 end
 
-# --slots runs nothing, so it never nests: it goes on to the folder's checks below.
-if !show_slots && [[ENV["FABRIKITO_RUN_EXCLUSIVE_HELD"], lock, true], [ENV["FACTORY_RUN_EXCLUSIVE_HELD"], lock, true], [ENV["FACTORY_RUN_EXCLUSIVE_HELD"], legacy, false]]
+# --slots and --holders run nothing, so they never nest: they go on to the folder's checks below (sec on #717).
+if !show_slots && !show_holders && [[ENV["FABRIKITO_RUN_EXCLUSIVE_HELD"], lock, true], [ENV["FACTORY_RUN_EXCLUSIVE_HELD"], lock, true], [ENV["FACTORY_RUN_EXCLUSIVE_HELD"], legacy, false]]
    .any? { |value, lk, s| lk && held_by_parent?(value, lk, s) }
   begin
     exec([args[0], args[0]], *args[1..-1])
@@ -394,23 +394,30 @@ end
 # there is tried, not only the slots in force: a run that took slot 5 under a higher number keeps it after the
 # number is lowered. The number is still read through slots_in_force, so a file it refuses is refused here
 # too. On the default lock the old-name lock (#273) is tried as well, since an older checkout's run holds only
-# that one. Exits 1 with the error on stderr when it cannot tell.
+# that one: whether or not the new folder is there, and with its own folder checked as the run checks it (sec on
+# #717). Each file is opened for writing, as the run opens it: where flock is emulated with POSIX locks (Linux on
+# NFS), an exclusive lock needs that (tl on #717). Exits 1 with the error on stderr when it cannot tell.
 if show_holders
+  files = []
   dir = File.dirname(lock)
-  exit 0 unless (File.lstat(dir) rescue nil)
-  lock_dir!(dir)
-  begin
-    slots_in_force(slots_file)
-  rescue SlotsError => e
-    die(e.message)
+  if (File.lstat(dir) rescue nil)
+    lock_dir!(dir)
+    begin
+      slots_in_force(slots_file)
+    rescue SlotsError => e
+      die(e.message)
+    end
+    names = begin
+      Dir.children(dir).map { |n| File.join(dir, n) }.select { |p| slot_file_of?(p, lock) }.sort
+    rescue SystemCallError => e
+      die("cannot list #{dir}: #{e.message}")
+    end
+    files = [lock] + names
   end
-  names = begin
-    Dir.children(dir).map { |n| File.join(dir, n) }.select { |p| slot_file_of?(p, lock) }.sort
-  rescue SystemCallError => e
-    die("cannot list #{dir}: #{e.message}")
+  if legacy && (File.lstat(File.dirname(legacy)) rescue nil)
+    lock_dir!(File.dirname(legacy))
+    files << legacy
   end
-  files = [lock] + names
-  files << legacy if legacy
   files.each do |s|
     begin
       st = File.lstat(s)
@@ -421,7 +428,7 @@ if show_holders
     end
     die("#{s} is a symlink, a hard link or not a regular file, so whether a run holds it cannot be told") if st.symlink? || !st.file? || st.nlink > 1
     free = begin
-      File.open(s, File::RDONLY | File::NOFOLLOW | File::NONBLOCK) do |f|
+      File.open(s, File::RDWR | File::NOFOLLOW | File::NONBLOCK) do |f|
         got = f.flock(File::LOCK_EX | File::LOCK_NB)
         f.flock(File::LOCK_UN) if got
         got

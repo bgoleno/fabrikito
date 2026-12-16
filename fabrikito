@@ -176,7 +176,7 @@ THROWAWAY_OWN=""
 # throwaway say or flush that is about to write there records its team file first, as up does (#646).
 OWN_STATE_FREE=""
 case ${1:-} in
-  up | down | migrate)
+  up | down | migrate | pause)
     if [ -z "$config_named" ] && [ -n "$team_shell" ]; then
       die "$1 needs its team file named here: pass -c <team file>. This shell carries a team's variables ($([ -n "${TEAM_ROLE:-}" ] && printf 'TEAM_ROLE ')$([ -n "${TEAM_CONFIG:-}" ] && printf 'TEAM_CONFIG ')set: a seat's shell, or a live test's), and without -c the team file would be $CONFIG, so $1 would act on that whole team from here, on whichever tmux server this shell reaches. If that team is meant: $SELF -c $CONFIG $1. For a live test, name the throwaway file: d=\$($HERE/test/live-env.sh new); $HERE/test/live-env.sh run \"\$d\" $SELF -c <throwaway.yaml> $1"
     fi
@@ -3261,40 +3261,26 @@ pause_note_why() {
   IFS= read -r first < "$f" || [ -n "$first" ] || true
   case $first in "Status: "*) ;; *) printf "the first line of %s is not a 'Status: ' line" "$(log_field "$f")" ;; esac
 }
-# pause_seat <role> <pass>: checks one seat. Sets PZ_WHY (its refusals, one per line), and for a worktree seat
-# whose worktree is there PZ_DIR, PZ_BRANCH and PZ_HEAD. pass 2 adds the process check.
-pause_seat() {
-  local r=$1 pass=$2 dir s b up shown w tries=0
-  PZ_WHY=""; PZ_DIR=""; PZ_BRANCH=""; PZ_HEAD=""
-  w=$(pause_note_why "$r")
-  [ -z "$w" ] || PZ_WHY=$w
-  [ "$(wtype "$r")" = worktree ] || return 0
-  dir=$(workdir "$r")
-  [ -d "$dir" ] || return 0
-  PZ_DIR=$dir
-  s=$(log_field "$dir")
-  PZ_HEAD=$(git -C "$dir" rev-parse --verify -q 'HEAD^{commit}' 2>/dev/null) || PZ_HEAD=""
-  if [ -z "$PZ_HEAD" ]; then PZ_WHY="$PZ_WHY${PZ_WHY:+$'\n'}git cannot read the HEAD of $s"; return 0; fi
-  wt_dirty "$dir" && PZ_WHY="$PZ_WHY${PZ_WHY:+$'\n'}$s has uncommitted or untracked files: commit and push them, or remove them"
-  b=$(git -C "$dir" branch --show-current 2>/dev/null) || b=""
-  PZ_BRANCH=$b
-  if [ -z "$b" ]; then
-    wt_in_base "$dir" || PZ_WHY="$PZ_WHY${PZ_WHY:+$'\n'}$s is detached at a commit not contained in $BASE: put it on a branch and push it"
-  elif [ -z "$PZ_REMOTE" ]; then
-    PZ_WHY="$PZ_WHY${PZ_WHY:+$'\n'}branch '$(log_field "$b")' cannot be checked: the base $BASE is not a remote-tracking branch (a tag, a commit or a local branch), so there is no remote to compare it with"
-  else
-    up=$(git -C "$dir" rev-parse --symbolic-full-name '@{u}' 2>/dev/null) || up=""
-    [ -n "$up" ] || up="refs/remotes/$PZ_REMOTE/$b"
-    shown=$(log_field "${up#refs/remotes/}")
-    if ! git -C "$dir" rev-parse --verify -q "$up^{commit}" >/dev/null 2>&1; then
-      PZ_WHY="$PZ_WHY${PZ_WHY:+$'\n'}branch '$(log_field "$b")' has no $shown, as this clone last saw it (pause does not fetch): push it (git push $PZ_REMOTE $(log_field "$b"):$(log_field "$b"))"
-    elif ! git -C "$dir" merge-base --is-ancestor HEAD "$up"; then
-      PZ_WHY="$PZ_WHY${PZ_WHY:+$'\n'}branch '$(log_field "$b")' has commits that are not on $shown, as this clone last saw it (pause does not fetch): push them"
-    fi
+# pause_rec_why <role>: why no resume record can be written at <state>/resume/<role> (it is a link, or not a
+# regular file: mv would put the record inside a folder, or follow the link), or nothing.
+pause_rec_why() {
+  local f="$STATE/resume/$1"
+  if [ -L "$f" ] || { [ -e "$f" ] && [ ! -f "$f" ]; }; then
+    printf '%s is not a regular file (a link, or a folder), so no resume record is written there: remove it, then run pause again' "$(log_field "$f")"
   fi
-  [ "$pass" = 2 ] || return 0
-  # A seat's processes take a moment to go after down (refuse_busy_worktrees says why): looked at a few times,
-  # a second apart.
+}
+# pause_rm_record <role>: removes the seat's earlier resume record, a regular file only, in a resume folder that is
+# no link. Status 1 when there was none to remove.
+pause_rm_record() {
+  local f="$STATE/resume/$1"
+  [ ! -L "$STATE/resume" ] && [ -f "$f" ] && [ ! -L "$f" ] || return 1
+  rm -f "$f"
+}
+# pause_users <role> <dir>: pass 2's process check, appended to PZ_WHY. A seat's processes take a moment to go
+# after down (refuse_busy_worktrees says why): looked at a few times, a second apart.
+pause_users() {
+  local r=$1 dir=$2 s p own="" w tries=0 u
+  s=$(log_field "$dir")
   while :; do
     wt_users "$dir"
     [ "$WT_CU" = 0 ] && [ -n "$WT_USERS" ] || break
@@ -3302,15 +3288,82 @@ pause_seat() {
     [ "$tries" -lt 5 ] || break
     sleep 1
   done
-  case $WT_CU in
-    0) ;;
-    *) PZ_WHY="$PZ_WHY${PZ_WHY:+$'\n'}cannot tell whether a running process works in $s ($(cwd_why "$WT_CU"))"; return 0 ;;
-  esac
-  [ -z "$WT_USERS" ] || PZ_WHY="$PZ_WHY${PZ_WHY:+$'\n'}$s is the working folder of a running process (pid $WT_USERS) after down: stop it, then run pause again"
+  if [ "$WT_CU" != 0 ]; then
+    PZ_WHY="$PZ_WHY${PZ_WHY:+$'\n'}cannot tell whether a running process works in $s ($(cwd_why "$WT_CU"))"
+    return 0
+  fi
+  if [ -n "$WT_USERS" ]; then
+    # This pause, or a shell it runs in, has the worktree for its working folder: waiting cannot end that.
+    for p in $WT_USERS; do if pid_under $$ "$p"; then own=1; fi; done
+    if [ -n "$own" ]; then
+      PZ_WHY="$PZ_WHY${PZ_WHY:+$'\n'}$s is the working folder of a running process (pid $WT_USERS) after down, this pause's own shell or one it runs in: run pause from another folder"
+    else
+      PZ_WHY="$PZ_WHY${PZ_WHY:+$'\n'}$s is the working folder of a running process (pid $WT_USERS) after down: stop it, then run pause again"
+    fi
+  fi
   wt_unread
   for u in $WT_NOSRV $WT_OTHER; do echo "note   $r: the working folder of process $u ($(log_field "$(pid_name "$u" || echo '?')")), one of this user's, could not be read; pause does not count it"; done
   w=$(wt_unread_why)
   [ -z "$w" ] || PZ_WHY="$PZ_WHY${PZ_WHY:+$'\n'}cannot tell whether a running process works in $s: $w"
+}
+# pause_seat <role> <pass>: checks one seat. Sets PZ_WHY (its refusals, one per line), PZ_HARD (1 when one of them
+# is one --force does not skip: no head to record, or no place for the record), and for a worktree seat whose
+# worktree is there PZ_DIR, PZ_BRANCH and PZ_HEAD. pass 2 adds the process check, and runs it first: a commit or
+# a file a seat makes while it stops is then in what the checks after it read (tl on #717).
+pause_seat() {
+  local r=$1 pass=$2 dir="" s b up shown w
+  PZ_WHY=""; PZ_HARD=""; PZ_DIR=""; PZ_BRANCH=""; PZ_HEAD=""
+  if [ "$(wtype "$r")" = worktree ]; then
+    dir=$(workdir "$r")
+    [ -d "$dir" ] || dir=""
+    w=$(pause_rec_why "$r")
+    [ -z "$w" ] || { PZ_WHY=$w; PZ_HARD=1; }
+  fi
+  [ "$pass" != 2 ] || [ -z "$dir" ] || pause_users "$r" "$dir"
+  w=$(pause_note_why "$r")
+  [ -z "$w" ] || PZ_WHY="$PZ_WHY${PZ_WHY:+$'\n'}$w"
+  [ -n "$dir" ] || return 0
+  PZ_DIR=$dir
+  s=$(log_field "$dir")
+  PZ_HEAD=$(git -C "$dir" rev-parse --verify -q 'HEAD^{commit}' 2>/dev/null) || PZ_HEAD=""
+  if [ -z "$PZ_HEAD" ]; then PZ_WHY="$PZ_WHY${PZ_WHY:+$'\n'}git cannot read the HEAD of $s"; PZ_HARD=1; return 0; fi
+  if wt_dirty "$dir"; then PZ_WHY="$PZ_WHY${PZ_WHY:+$'\n'}$s has uncommitted or untracked files: commit and push them, or remove them"; fi
+  b=$(git -C "$dir" branch --show-current 2>/dev/null) || b=""
+  PZ_BRANCH=$b
+  if [ -z "$b" ]; then
+    wt_in_base "$dir" || PZ_WHY="$PZ_WHY${PZ_WHY:+$'\n'}$s is detached at a commit not contained in $BASE: put it on a branch and push it"
+  elif [ -z "$PZ_REMOTE" ]; then
+    PZ_WHY="$PZ_WHY${PZ_WHY:+$'\n'}branch '$(log_field "$b")' cannot be checked: the base $BASE is not a remote-tracking branch (a tag, a commit or a local branch), so there is no remote to compare it with"
+  else
+    # <remote>/<branch>, never the branch's upstream: a branch cut without --no-track has the base for its
+    # upstream, and one may track a local branch. The record's remote: and branch: then name what was checked,
+    # which resuming on the new host relies on (tl on #717).
+    up="refs/remotes/$PZ_REMOTE/$b"
+    shown=$(log_field "${up#refs/remotes/}")
+    if ! git -C "$dir" rev-parse --verify -q "$up^{commit}" >/dev/null 2>&1; then
+      PZ_WHY="$PZ_WHY${PZ_WHY:+$'\n'}branch '$(log_field "$b")' has no $shown, as this clone last saw it (pause does not fetch): push it (git push $PZ_REMOTE $(log_field "$b"):$(log_field "$b"))"
+    elif ! git -C "$dir" merge-base --is-ancestor HEAD "$up"; then
+      PZ_WHY="$PZ_WHY${PZ_WHY:+$'\n'}branch '$(log_field "$b")' has commits that are not on $shown, as this clone last saw it (pause does not fetch): push them"
+    fi
+  fi
+}
+# pause_in_team: 0 when this command runs in a pane of a session the down it runs would stop (a seat of this
+# team's, or a leftover one), 2 when that cannot be told for a pane (its parent chain could not be read), else 1.
+# By the panes, not the server: on the default server the owner's own terminal may descend from it too.
+pause_in_team() {
+  local r s p pu rc=1 list=""
+  for r in $ROLES; do if alive "$r"; then list="$list$(session "$r")"$'\n'; fi; done
+  while IFS=$'\t' read -r s _; do [ -z "$s" ] || list="$list$s"$'\n'; done < <(leftover_sessions)
+  while IFS= read -r s; do
+    [ -n "$s" ] || continue
+    while IFS= read -r p; do
+      [ -n "$p" ] || continue
+      pu=0; pid_under $$ "$p" || pu=$?
+      [ "$pu" != 0 ] || return 0
+      [ "$pu" != 2 ] || rc=2
+    done < <(tmux_call list-panes -s -t "=$s:" -F '#{pane_pid}' 2>/dev/null)
+  done <<<"$list"
+  return $rc
 }
 # pause_lock: sets PZ_LOCK to the runs of this team's that hold a slot of the run lock, one line each, and
 # prints the others as notes. Exit 1 when the holders cannot be read (the message is on stderr). A holder
@@ -3358,6 +3411,13 @@ cmd_pause() {
   done
   [ "$default_ok" = 1 ] || refuse_default_tmux pause "stop seats"
   refuse_state_mismatch pause "$state_ok"
+  # The down that pause --yes runs would stop a seat's session that pause runs in, before the second pass and
+  # the records (tl on #717). A dry run stops nothing, so it may run there.
+  if [ "$yes" = 1 ]; then
+    a=0; pause_in_team || a=$?
+    [ "$a" != 0 ] || die "pause --yes runs in a session of this team's, which the down it runs would stop before it checks the seats again and writes their records. Run it from a terminal outside the team (the owner's own). A dry run, without --yes, works from here."
+    [ "$a" != 2 ] || die "pause --yes may run in a session of this team's (the parent chain of this process could not be read), which the down it runs would stop before it checks the seats again and writes their records. Run it from a terminal outside the team (the owner's own)."
+  fi
   PZ_REMOTE=$(base_remote)
   # Pass 1, with the seats running. PZ_SKIP keeps "<role>\t<refusal>" for each refusal --force skips.
   PZ_SKIP=""
@@ -3389,13 +3449,18 @@ cmd_pause() {
   # Pass 2, on the heads down left.
   for r in $ROLES; do
     pause_seat "$r" 2
-    if [ -n "$PZ_WHY" ] && [ "$force" = 0 ]; then
+    # --force skips a refusal, but never writes a record with no head, or where none can be written.
+    if [ -n "$PZ_HARD" ] || { [ -n "$PZ_WHY" ] && [ "$force" = 0 ]; }; then
       while IFS= read -r line; do echo "REFUSE $r: $line"; done <<<"$PZ_WHY"
-      [ -z "$PZ_DIR" ] || { [ ! -f "$STATE/resume/$r" ] || rm -f "$STATE/resume/$r"; echo "no resume record for $r"; }
+      if [ "$(wtype "$r")" = worktree ]; then pause_rm_record "$r" || true; echo "no resume record for $r"; fi
       fails=$((fails + 1))
       continue
     fi
-    [ -n "$PZ_DIR" ] || continue
+    if [ -z "$PZ_DIR" ]; then
+      # A worktree seat with no worktree: up makes it from the base, so an earlier pause's record must not stay.
+      if [ "$(wtype "$r")" = worktree ] && pause_rm_record "$r"; then echo "removed $r's earlier resume record: it has no worktree now"; fi
+      continue
+    fi
     # --force: what each pass refused for this seat, and the team's own refusals (the run lock), on one line.
     forced=""
     if [ "$force" = 1 ]; then
