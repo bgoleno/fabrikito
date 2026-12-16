@@ -366,7 +366,7 @@ e9d=$(e9s down --yes 2>&1); rc=$?
 # refused, as it was, and the refusal's command, which sets the hex copy too, hands it to the team. It is run
 # only when it is exactly the expected command, as printed, from a shell that would reach another server.
 tmux set-environment -u -t '=tc-x:' TEAM_STATE_HEX 2>/dev/null; tmux set-environment -u -t '=tc-x:' TEAM_CONFIG_HEX 2>/dev/null
-e9k="tmux -S $(cd $T/tmux/tmux-$(id -u) && pwd -P)/default set-environment -t '=tc-x'"
+e9k="tmux -S $(cd $T/tmux/tmux-$(id -u) && pwd -P)/default set-environment -t '=tc-x:'"
 e9d=$(e9t down --yes 2>&1); rc=$?; e9u=${e9d##*hand it over: }; e9u=${e9u%%$'\n'*}
 [ $rc != 0 ] && tmux has-session -t '=tc-x' 2>/dev/null && [ "$e9u" = "$e9k TEAM_STATE_REAL $(printf '%q' "$e9r"); $e9k TEAM_STATE_HEX $(e9h "$e9r")" ] \
   && env -u TMUX -u TMUX_TMPDIR bash -c "$e9u" && e9d=$(e9t down --yes 2>&1) && ! tmux has-session -t '=tc-x' 2>/dev/null \

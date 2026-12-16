@@ -10,7 +10,9 @@ notices, what to do when you upgrade, and what the release still does not do. Th
 Nothing is required so far for most teams. A team file without the new key `sessions.tmux_server`
 runs on the default tmux server, as 0.4.0 does. Run `./fabrikito check` once: 0.5.0 refuses a
 `sessions.claude.args` that holds a prompt, or an item with a line break ([#154](../../../issues/154),
-below), which 0.4.0 passed on to every seat.
+below), which 0.4.0 passed on to every seat. It also refuses a role's `session:` that holds a `.` or
+a `:`, or starts with `$` ([#461](../../../issues/461)). If yours does, change the name. A seat 0.4.0 started
+under the old name keeps running: `status` lists it as a LEFTOVER of the team, and `down --yes` stops it.
 
 One case needs a step: a team on the default server, run from a shell outside tmux whose `TMUX_TMPDIR`
 names a folder with a colon in its name, or a file. 0.4.0 ran such a team on the server under `/tmp`;
@@ -59,7 +61,7 @@ beside the running one. The same holds for a move back to `default`.
   The server ends when its last seat does, and its pid is in `<state>/tmux/server.pid`.
 - `status` prints the server's line: `tmux server: <socket>, running, pid <n>`, or `not running`.
 - `attach` from a pane of another tmux server refuses, since switching that client could move someone
-  else's, and prints the command to run from a plain terminal: `tmux -S '<socket>' attach -t '=<session>'`.
+  else's, and prints the command to run from a plain terminal: `tmux -S '<socket>' attach -t '=<session>:'`.
 - `down` ends each seat's session by name and never stops the whole server.
 - A team file outside `teams/` with this key runs only with a state folder of its own, named by
   `TEAM_STATE_DIR` (`test/live-env.sh run` names one). A `TEAM_STATE_DIR` that names the state folder
