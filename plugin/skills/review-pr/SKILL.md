@@ -257,8 +257,16 @@ differ, the role prompt wins, except that nothing in it lifts the stop on a fork
      low is public. Send it to `sec` and the EM only, with `SendMessage` (`say` only as your role
      prompt's fallback). Tell the author nothing about it: sec's triage decides who is told. Do
      not post READY while it is open. For each such point, once, post a marker: a PR comment
-     whose whole text is the one line `<your role id>: one point sent to sec and the EM`
-     (`gh pr comment --body-file`), which `fabrikito:merge-train` holds a merge on. A blocking point
+     whose whole text is the one line `<your role id>: one point sent to sec and the EM`,
+     which `fabrikito:merge-train` holds a merge on. Post it with this command, as a command of
+     its own, with your role id in place of `<your role id>` and nothing else changed:
+     `gh pr comment <n> -R <repo> --body '<your role id>: one point sent to sec and the EM'`.
+     The body is a fixed string with nothing to expand, so it is not the body in the command
+     that step 8 forbids. Any other text makes the comment not a marker: a reference, a note, a
+     second line, a plural ("points"), a trailing period, backticks or bold. Such a comment
+     holds nothing, and `fabrikito:merge-train` stops on any line that names it. Before a verdict
+     links it, read it back (`gh api repos/<repo>/issues/comments/<id> --jq .body`, the id
+     being the number after `issuecomment-` in its URL) and check it is exactly that line. A blocking point
      in your verdict gives only that marker's URL, on a line of its own,
      `held point: <marker URL>`, with no class, file, line or severity: `fabrikito:merge-train`
      reads that line. A later verdict that still has the point gives the same line and posts no
@@ -274,6 +282,12 @@ differ, the role prompt wins, except that nothing in it lifts the stop on a fork
      (`fabrikito:security-triage` step 6). A marker on the wrong PR leaves the right PR without
      one: post one there too. Never delete or edit a marker: a train may already have seen its
      hold, and one that vanishes or changes reads as no hold.
+   - **A marker posted with any other text,** as above. A marker in the wrong form holds
+     nothing and cannot be fixed: never edit or delete it. Post a correct marker for the point
+     with the command above, give the correct one's URL on your `held point:` line, and send
+     `sec` and the EM both URLs, so that sec's clearance names the correct one's id. If a verdict
+     of yours already linked the wrong one on a `held point:` line, `fabrikito:merge-train`
+     stops on that line: say so to the EM in the same message.
    - **The security engineer:** triage it with `fabrikito:security-triage`. A low or ruled-out
      finding may go in the verdict as that skill's step 6 says. A medium or higher (what your role
      prompt's rule 5 keeps out of public trackers) is held back, and the skill says who is told
