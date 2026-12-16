@@ -301,6 +301,34 @@ wwun() { # wwun <down mark time> [<unwatched record line>]: n (notice) or d (dow
 }
 wwu="$(wwun 2026-01-02T00:00:00Z)$(wwun 2026-01-02T00:00:00Z 'time: 2026-01-01T00:00:00Z')$(wwun 2026-01-02T00:00:00Z 'time: 2026-01-03T00:00:00Z')$(wwun 2026-01-02T00:00:00Z 'time: 2026-01-02T00:00:00Z')$(wwun 2026-01-02T00:00:00Z 'time: x')"
 [ "$wwu" = ddnnn ] && ok "down's mark gives the last stop unless seats started unwatched after it (or at once, or at a time that cannot be read)" || bad "down's mark against the unwatched record: $wwu, not ddnnn"
+# A watch folder carried from another host (#704): its server file and down's mark name pids of that host, so
+# they say nothing of a server or a down here. The host is the record's host: line, this host's id from
+# lib/platform.rb (exit 1: this host has none that can be read, and then no record can be told from another
+# host's). A record of this host's, or one with no host: line (written before #704), is read as before.
+wwhid=$(ruby "$SRC/lib/platform.rb" host-id 2>/dev/null); wwhrc=$?
+if [ $wwhrc = 1 ]; then
+  skip "a watch folder from another host: its server file and down's mark are not this host's (#704)" "this host has no id that can be read"
+else
+  mkdir -p -m 700 $T/wwh/stops
+  wwhn() { # wwhn <host line or nothing>: what notice says of a gone server whose file has that host line
+    printf 'pid: %s\nstart: Mon Jan 01 00:00:00 2024 UTC\nwatched: 2024-01-01T00:00:00Z\nsocket: x\nmode: own\nteam: x\n%s' $wwud "$1" > $T/wwh/server
+    case $(ruby "$WR" notice $T/wwh stopped) in *NOTICE*) printf N ;; '') printf - ;; *) printf '?' ;; esac
+  }
+  wwhm() { # wwhm <host line or nothing>: whether a pending mark of a live pid, with that host line, counts
+    printf 'time: %s\nwho: role wx\npid: %s\n%s' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" $$ "$1" > $T/wwh/down.pending
+    ruby -e 'require ARGV[0]; print ServerWatch.mark(ARGV[1], 0).nil? ? "-" : "M"' "$WR" $T/wwh
+  }
+  wwh="$(wwhn 'host: 0000other0000
+')$(wwhm 'host: 0000other0000
+')"
+  [ "$wwh" = -- ] && ok "a watch folder from another host: status gives no notice of its server, and down's mark of a pid there does not count here (#704)" \
+    || bad "a watch folder from another host: notice and mark give $wwh, not -- (a server of that host taken for one here)"
+  wwh="$(wwhn "host: $wwhid
+")$(wwhn '')$(wwhm "host: $wwhid
+")$(wwhm '')"
+  [ "$wwh" = NNMM ] && ok "a watch folder of this host's, or one from before host ids, still gives the notice and counts down's mark (#704)" \
+    || bad "a watch folder of this host's: notice and mark give $wwh, not NNMM"
+fi
 # A named down of every seat that leaves a leftover session of the team (in own mode, the server runs on)
 # writes no mark: here ob becomes a leftover once the team file names oa alone.
 owr $T/ww $S -c $T/ww.yaml up --no-view
