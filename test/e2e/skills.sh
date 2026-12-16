@@ -365,6 +365,18 @@ sk_has "$st" 'name the correct one'"'"'s id in your clearance, never the wrong o
 sk_has "$mt5" 'report it by its id, with the comment that names it, and say that its text is not an exact marker line' \
   && ok "merge-train step 5 reports a comment that a clearance or held point: line names and that is not an exact marker line, by its id (#697)" \
   || bad "merge-train step 5 does not say which named comment is not an exact marker line"
+echo "--- security-triage: sec's own wrong-form marker is reported to the EM, and a clearance is posted from a file (#700)"
+# The recovery step asks a poster to send sec and the EM both URLs; for sec's own marker that would have sec
+# telling itself, so it says to tell the EM. The clearance line names ids and a head, so it is not a fixed
+# string like a marker: it is posted with --body-file, never "the same way" as the marker's literal command.
+tr_bad=""
+sk_has "$st" 'For your own, post the correct one yourself with the marker command above and send the EM both URLs.' || tr_bad="$tr_bad own-marker(no tell-the-EM sentence)"
+sk_has "$st" '(or, for your own, post it yourself)' && tr_bad="$tr_bad own-marker(still sends both URLs to itself)"
+sk_has "$st" 'post on the PR, as a command of its own, from a file: `gh pr comment <n> -R <repo> --body-file <file>`' || tr_bad="$tr_bad clearance(no --body-file command)"
+sk_has "$st" 'post on the PR, the same way,' && tr_bad="$tr_bad clearance(still posted the same way)"
+[ -z "$tr_bad" ] \
+  && ok "security-triage has sec send the EM both URLs for its own wrong-form marker, and posts a clearance with gh pr comment --body-file" \
+  || bad "security-triage own-marker recovery or clearance command:$tr_bad"
 # review.knowledge (#507): the roles a team names review a PR that changes the knowledge pages, in the three skills
 # that decide who reviews. review-pr lets such a seat review only such a PR; assign names them; merge-train requires
 # them for such a PR and drops nobody it already requires.
