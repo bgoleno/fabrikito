@@ -208,4 +208,7 @@ place. Remove it by its path anyway, so nothing relies on that.) Git-ignored fil
 `git worktree remove`, which deletes them with the checkout, the copied project prompts included.
 
 Updating Claude Code is unchanged: see [Updating Claude Code](updating-claude-code.md). The
-copies of claude live in the shared state folder, so every release uses them.
+copies of claude live in the shared state folder. From 0.5.0 on, a copy's folder names the platform
+as well as the version (`bin/claude-<version>-<os>-<machine>/`, [#704](../../../issues/704)), so a
+release before 0.5.0 and one from 0.5.0 on each make a copy of their own; releases on the same side of
+that line share theirs.

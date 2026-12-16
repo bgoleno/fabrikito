@@ -263,24 +263,29 @@ and deny every other seat's. See [Progress notes](workflow.md#progress-notes).
 ## What the state folder holds
 
 A team's state folder (`.state/<team>/`, or the team file's `state:` folder, or `TEAM_STATE_DIR`) holds
-three kinds of file ([#704](../../../issues/704)). The kind says what happens to it when the folder is
+four kinds of file ([#704](../../../issues/704)). The kind says what happens to it when the folder is
 carried to another host.
 
 | Kind | Files | On another host |
 |---|---|---|
 | Written by the seats and the team | `notes/` (the progress notes), `messages.log` and `say-refusals.log`, `triage/` (the security-triage records), and any plans or records the team keeps in the folder | Moves as it is. A seat finds its note there, as after a restart. |
-| Made again by `up` | `launch/`, `prompts/` and `settings/` (rewritten at every start), `setup/` (the mark that a worktree's `repo.copy` and `repo.bootstrap` ran, which names that worktree's real path), `say/` (`say`'s locks and its records of a full input box), `gate/` (the stop gate's count for each session) and `team-file` (the record of the team file that started the folder, [#646](../../../issues/646)) | Need not move. `up` writes them again; a mark of a worktree at another path does not count, so a new worktree is set up again. A `team-file` record naming the team file's path on the old host is no obstacle in the folder that team file names itself (its `state:`, or the default): `check` and `status` do not read it, and `up` records the file's path on this host. A run that `TEAM_STATE_DIR` points at the folder reads such a record as another team file's, and is refused there until `up` has run once with the team file. |
-| This host's only | `bin/claude-<version>-<os>-<machine>/` (the team's copy of claude), `watch/` (the watcher's records: the tmux server's pid, down's mark), `tmux/` (the socket of the team's own server), and the run lock's files when `FABRIKITO_RUN_LOCK` names one in this folder (`<lock>`, `<lock>.holder`, `<lock>.queue/`) | Ignored on arrival, so they need not move. Each copy of claude names the platform it is for, and `up` makes this host's own. The watcher's and the run lock's records hold this host's id beside each pid, and a record from another host names no process here: `status` and `up` give no notice of another host's server, and a waiting run names no holder from another host. The locks are `flock`s, which no process of another host holds here. A socket left in `tmux/` names no server here, as after a crash. |
+| Made again by `up` | `launch/`, `prompts/` and `settings/` (rewritten at every start), `setup/` (the mark that a worktree's `repo.copy` and `repo.bootstrap` ran, which names that worktree's real path), `gate/` (the stop gate's count for each session) and `team-file` (the record of the team file that started the folder, [#646](../../../issues/646)) | Need not move. `up` writes them again. A worktree `up` makes is always set up; the mark counts only for a worktree that is already there, and a mark naming a path on the old host matches none here. A `team-file` record naming the team file's path on the old host is no obstacle in the folder that team file names itself (its `state:`, or the default): `check` and `status` do not read it, and `up` records the file's path on this host. In that folder only a `say` or `flush` labelled `live-test` reads it, and that one is refused there anyway. A run that `TEAM_STATE_DIR` points at the folder reads such a record as another team file's, and is refused there until `up` has run once with the team file. |
+| About the old seats, left as they are | `say/box-<role>` and `say/paste-<role>` (`say`'s records of a seat's input box that held text, and of a paste not yet submitted) | Leave them out of the copy, or remove them by those names before the first `up`. `up` does not touch them: only a delivered `say` or a `flush` to that seat removes them. A record carried with the folder describes the old host's seat, so `status` can show a NOTICE of a full input box, with a hint to flush it, for the new seat that never held that text. The rest of `say/` is its locks, which need not move. |
+| This host's only | `bin/claude-<version>-<os>-<machine>/` (the team's copy of claude), `watch/` (the watcher's records: the tmux server's pid, down's mark), `tmux/` (the socket of the team's own server, and `server.pid`), and the run lock's files when `FABRIKITO_RUN_LOCK` names one in this folder (`<lock>`, `<lock>.holder`, `<lock>.queue/`) | Need not move. A copy of claude from a host of another platform is ignored: each copy names the platform it is for, and `up` makes this host's own. A copy from another host of the same platform is at this host's own path, so `up` checks it as any copy there: it uses it if it is the shared file byte for byte, and otherwise stops with no seat started on it, until it is removed ([Updating Claude Code](updating-claude-code.md)). Leave `bin/` out of the copy. The watcher's and the run lock's records hold this host's id beside each pid, and a record from another host names no process here: `status` and `up` give no notice of another host's server, and a waiting run names no holder from another host. A socket or `server.pid` left in `tmux/` names no server here, as after a crash. |
 
 The default run lock lives in the host's own lock folder, not in the state folder, and never moves. A
 host's id is a digest of the machine's own id (macOS's hardware UUID, Linux's `/etc/machine-id`), never
 the id itself. A host whose id cannot be read writes records with none, and reads every record as its
-own, as before 0.5.0.
+own, as before 0.5.0. The machine in a copy's folder name is what `uname -m` says, so a Mac with Apple
+silicon that runs fabrikito under Rosetta says `x86_64` and keeps a second copy beside its `arm64` one.
 
 ## Moving a team to another host
 
 A team can stop on one host and start again on another, a Mac or a Linux host, with the same team file.
 You carry the state folder yourself (a shared volume, `rsync`, a copy); fabrikito does not pack it.
+Stop the team on the old host (`down`) before you start it on the new one: on a shared volume a run lock
+held by a process on the old host can still be seen from the new one, and two hosts must never run one
+team at once.
 
 - **What moves:** the files the seats and the team write (the table above). Push every task branch
   before the move: the worktrees do not move, and each seat's work is on its branch.
@@ -289,8 +294,10 @@ You carry the state folder yourself (a shared volume, `rsync`, a copy); fabrikit
   folder (the project transcripts), not in the state folder, and it does not move: a seat on the new
   host starts a new conversation and resumes from its progress note, as after `/clear`. Have every seat
   rewrite its note before the team stops (the `fabrikito:handoff` skill does that).
-- **What need not move:** the host-only files above. A copy of the whole folder is safe: `up` ignores
-  them there. Leaving out `bin/` saves its space (about 310 MB a copy, [Updating Claude Code](updating-claude-code.md)).
+- **What to leave out:** `bin/` (each copy is about 310 MB, [Updating Claude Code](updating-claude-code.md),
+  and a copy from a host of the same platform can stop a seat from starting, as the table says), and
+  `say/box-*` and `say/paste-*` (they describe the old seats' input boxes). The other host-only files
+  need not move, and `up` ignores them where they are.
 
 Commands that check and stop a team for a move, and resume it on the new host, are planned on
 [#704](../../../issues/704).
