@@ -302,7 +302,7 @@ ow_one "$s4" && ow_up "$s4" o4-oa && ok "up with a space and a quote in the stat
 owr "$owq" $S -c $T/ow4.yaml view --print
 # The pane's command as the view writes it into AppleScript, read back, then run with a stand-in tmux that
 # records the socket it is given.
-owv=$(printf '%s\n' "$out" | grep -o 'tmux -S .* attach -t .=o4-oa.' | head -1 | ruby -e 'print STDIN.read.chomp.gsub(/\\(.)/, "\\1")')
+owv=$(printf '%s\n' "$out" | grep -o 'tmux -S .* attach -t .=o4-oa:.' | head -1 | ruby -e 'print STDIN.read.chomp.gsub(/\\(.)/, "\\1")')
 mkdir -p $T/owvt; printf '#!/bin/sh\nprintf "%%s" "$2" > %s/owv.sock\n' $T > $T/owvt/tmux; chmod +x $T/owvt/tmux; rm -f "$T/owv.sock"
 [ -n "$owv" ] && PATH=$T/owvt:$PATH sh -c "$owv" && [ "$(cat $T/owv.sock 2>/dev/null)" = "$s4" ] && ok "the view's command for a seat names its server's socket, a space and a quote in it, as the shell reads it" || bad "the view's command with a space and a quote: '$owv', socket given '$(cat $T/owv.sock 2>&1)'"
 owr "$owq" $S -c $T/ow4.yaml down --yes; sleep 0.5
