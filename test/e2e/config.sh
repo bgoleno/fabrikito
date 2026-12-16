@@ -494,7 +494,7 @@ rm "$T/root411"; rmdir "$VOL/$ROOT/team-a1"
 ln -s "$VOL/$ROOT/team-a1" $T/lnk710
 wd411 'a1: { title: A, workdir: { type: worktree }, prompt_text: "p" }' "p2: { title: P, workdir: { type: project, path: $T/lnk710 }, prompt_text: \"p\" }"
 [ $rc -ne 0 ] && echo "$out" | grep -qF "roles.p2.workdir.path is not a directory: $T/lnk710" && ok "check refuses a project path that is a link to a worktree seat's folder not made yet (#710)" || { bad "a project path linked to a worktree folder not made yet (rc=$rc)"; echo "$out" | tail -2; }
-rm $T/lnk710
+rm "$T/lnk710"
 # The commands that stop, list or message a running team (--missing-project-ok) do not refuse it (tl on
 # #699): a team already running so can still be stopped and reached.
 wd411 'a1: { title: A, workdir: { type: worktree, name: shared }, prompt_text: "p" }' 'a2: { title: B, workdir: { type: worktree, name: shared }, prompt_text: "p" }'
@@ -511,7 +511,9 @@ wd411 "p2: { title: P, workdir: { type: project, path: $T/proj }, prompt_text: \
 rr_wt() { git -C $T/repo worktree add -q --detach "$VOL/$ROOT/team-$1" origin/main; } # an existing worktree, not made by up
 rr_up() { TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml up --no-view $1 2>&1; }
 rr_end() { TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml down --yes $1 >/dev/null 2>&1; git -C $T/repo worktree remove --force "$VOL/$ROOT/team-$1" 2>/dev/null; }
-rr_ran() { grep -q "^$1 " $T/boot.log || [ -e "$VOL/$ROOT/team-$1/.env.local" ]; } # the bootstrap or the copy ran for role $1
+# The bootstrap or the copy ran for role $1. Through a link the copy is not looked for: the link's target holds
+# its own .env.local when it is the main checkout ($T/repo), and a case that links elsewhere checks its target.
+rr_ran() { grep -q "^$1 " $T/boot.log || { [ ! -L "$VOL/$ROOT/team-$1" ] && [ -e "$VOL/$ROOT/team-$1/.env.local" ]; }; }
 rr_said() { echo "$2" | grep -F "$VOL/$ROOT/team-$1 " | grep -F "did not run there" | grep -F "by hand: cd $VOL/$ROOT/team-$1 && env " | grep -qF " -u CLAUDECODE -u TMUX -u TMUX_PANE TEAM_ROLE=$1 TEAM_REPO=$T/repo bash -c $T/bin/boot </dev/null"; }
 rr_commit() { git -C "$VOL/$ROOT/team-$1" -c user.name=e2e -c user.email=e2e@example.invalid commit -q --allow-empty -m "a commit the base does not have"; }
 REPO_EXTRA="bootstrap: \"$T/bin/boot\", copy: [.env.local]" mk "wrapper: $T/bin/wrap"
@@ -610,7 +612,7 @@ git -C $T/repo worktree add -q --detach $T/wt710 origin/main && ln -s $T/wt710 "
 ck=$($S -c $T/v.yaml check 2>&1); ckrc=$?; nx=$(rr_up w27); rc=$?
 [ $ckrc -ne 0 ] && echo "$ck" | grep -F "roles.w27" | grep -F "$VOL/$ROOT/team-w27" | grep -qF "it is a link to $T/wt710" && rr_refused w27 "$VOL/$ROOT/team-w27" "$nx" && [ ! -e $T/wt710/.env.local ] &&
   ok "check and up refuse a link at a seat's worktree path to a worktree of the repository that no role names (#710)" || { bad "a link to an unnamed worktree at the worktree path (check rc=$ckrc, up rc=$rc)"; echo "$ck" | tail -2; echo "$nx" | tail -3; }
-TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml down --yes w27 >/dev/null 2>&1; rm -f "$VOL/$ROOT/team-w27"; git -C $T/repo worktree remove --force $T/wt710
+TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml down --yes w27 >/dev/null 2>&1; rm -f "$VOL/$ROOT/team-w27"; git -C $T/repo worktree remove --force "$T/wt710"
 # The main checkout itself at a seat's worktree path, as a folder: here repo.path is a clone made at w28's
 # worktree path. Its top folder is itself and its git folder the repository's, but it is no worktree.
 echo "  w28: { title: R, workdir: { type: worktree }, prompt_text: \"p\" }" >> $T/v.yaml
