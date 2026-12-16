@@ -239,7 +239,9 @@ check_role() {
     *) die "unknown role '$1' (roles: $ROLES)" ;;
   esac
 }
-alive() { tmux_call has-session -t "=$(session "$1")" 2>/dev/null; }
+# Every session target is written =<name>: (#461): without the colon tmux reads a dot in the name as the
+# separator before a pane, and misses a seat whose session name holds one.
+alive() { tmux_call has-session -t "=$(session "$1"):" 2>/dev/null; }
 
 # Why the session of role $1 is not this team's to act on; nothing when it is, or when no such
 # session runs. Two team files with the same sessions.prefix give the same session names on one tmux
@@ -281,7 +283,7 @@ foreign_session() {
   # character in its path (a home folder with an accent) would then never equal this command's own:
   # every command would take the team's own seats for another team's, and the handover, which sets
   # the value that is already there, would change nothing. With -u the value comes back whole.
-  env=$(tmux_call -u show-environment -t "=$sess" 2>/dev/null) || return 0
+  env=$(tmux_call -u show-environment -t "=$sess:" 2>/dev/null) || return 0
   while IFS= read -r line; do
     case $line in
       TEAM_STATE_REAL=*) st=${line#*=} ;;
@@ -349,9 +351,13 @@ foreign_session() {
 
 # The seats this team started under an older team file (#412): sessions on the server that up started
 # for this team, under a name the team file gives no seat now (a role removed or renamed, or the prefix
-# or a session name changed). One per line: session, role and the team file that started it, by tabs.
+# or a session name changed). One per line, by tabs: the session's id, its role, the team file that started
+# it as hex digits (hex_of: a path may hold a tab or a line break, which fabrikito takes, #461), and its name,
+# last, so the name comes back whole. A session is read and stopped by its id, never by its name (#461): the
+# names come from the server, not the team file, and tmux reads a ':' in a target as the end of the session's
+# part and a leading $ as a session id, so a name could reach another session, or none.
 # A session is this team's only when all four of the values up stores match: TEAM_CONFIG is this team
-# file, TEAM_STATE_REAL this team's state folder, TEAM_GITHUB its repository, and TEAM_ROLE is set. A
+# file, TEAM_STATE_REAL this team's state folder, TEAM_GITHUB its repository, and TEAM_ROLE is a role id. A
 # session matching in part (another repository with the same state folder, no role, another team file
 # with the same state folder and repository) is not, nor is another team's. Like
 # foreign_session this guards against a mistake, not an attack: whoever can run tmux can set the
@@ -359,29 +365,35 @@ foreign_session() {
 # has-session asks first whether the server answers at all, so a status that cannot reach tmux still
 # makes no call but has-session (cmd_status).
 leftover_sessions() {
-  local names own="" r sess
+  local list own="" r line id sess
   tmux_call has-session 2>/dev/null || return 0
-  names=$(tmux_call -u list-sessions -F '#{session_name}' 2>/dev/null) || return 0
-  [ -n "$names" ] || return 0
+  list=$(tmux_call -u list-sessions -F '#{session_id} #{session_name}' 2>/dev/null) || return 0
+  [ -n "$list" ] || return 0
   for r in $ROLES; do own="$own$(session "$r")"$'\n'; done
-  while IFS= read -r sess; do
-    [ -n "$sess" ] || continue
+  while IFS= read -r line; do
+    id=${line%% *}; sess=${line#* }
+    session_id_ok "$id" && [ -n "$sess" ] || continue
     case $'\n'$own in *$'\n'"$sess"$'\n'*) continue ;; esac
-    leftover_values "$sess" || continue
-    printf '%s\t%s\t%s\n' "$sess" "$LO_ROLE" "$LO_FILE"
-  done <<<"$names"
+    leftover_values "$id" || continue
+    printf '%s\t%s\t%s\t%s\n' "$id" "$LO_ROLE" "$(hex_of "$LO_FILE")" "$sess"
+  done <<<"$list"
 }
 
-# leftover_values <session>: 0, with LO_ROLE and LO_FILE set from the session's environment, when the
-# session carries this team file, its state folder, its repository and a role (leftover_sessions); 1 otherwise.
-# down asks it again just before each kill, so a session whose values changed since the list is left.
+# session_id_ok <id>: whether it is a tmux session id, a $ and digits, and nothing a target reads otherwise.
+session_id_ok() { case $1 in '$'|'$'*[!0123456789]*) return 1 ;; '$'*) return 0 ;; *) return 1 ;; esac; }
+
+# leftover_values <session id>: 0, with LO_ROLE and LO_FILE set from the session's environment, when the
+# session carries this team file, its state folder, its repository and a role id (leftover_sessions); 1
+# otherwise. down asks it again just before each kill, so a session whose values changed since the list is
+# left. A TEAM_ROLE that is no role id (a tab or a line break in it, #461) is no seat of this team's: role ids
+# are a lower-case letter and lower-case letters or digits (ID_RE in lib/team_config.rb).
 leftover_values() {
   local env line st="" hx="" fhx="" gh="" mine
   LO_ROLE="" LO_FILE=""
-  # -u: see foreign_session (a value with a non-ASCII character comes back whole). =<name>: with the colon,
-  # as for the kill in cmd_down: tmux reads a dot in a target as a pane separator, so a session named
-  # a.b is missed as =a.b (#461 has the other targets).
-  env=$(tmux_call -u show-environment -t "=$1:" 2>/dev/null) || return 1
+  session_id_ok "$1" || return 1
+  # -u: see foreign_session (a value with a non-ASCII character comes back whole). By the session's id
+  # (leftover_sessions says why), which tmux reads as that session only.
+  env=$(tmux_call -u show-environment -t "$1" 2>/dev/null) || return 1
   while IFS= read -r line; do
     case $line in
       TEAM_STATE_REAL=*) st=${line#*=} ;;
@@ -397,6 +409,8 @@ leftover_values() {
   [ -z "$hx" ] || st=$(unhex "$hx" 2>/dev/null) || return 1
   [ -z "$fhx" ] || LO_FILE=$(unhex "$fhx" 2>/dev/null) || return 1
   [ -n "$LO_ROLE" ] && [ -n "$st" ] && [ -n "$LO_FILE" ] && [ "$gh" = "$GITHUB" ] || return 1
+  # The letters are listed one by one: a range such as a-z takes in other letters in some locales (hex_of).
+  case $LO_ROLE in [!abcdefghijklmnopqrstuvwxyz]*|*[!abcdefghijklmnopqrstuvwxyz0123456789]*) return 1 ;; esac
   # The same team file too: teams may share one state folder and repository (TEAM_STATE_DIR set for
   # several, as the e2e run does), and to another team's file these seats are not leftovers. A seat
   # started from a file since moved or renamed is not found; status and down name the file they read.
@@ -1558,7 +1572,7 @@ view_script() {
 # AppleScript string view_script writes it into (a backslash and a double quote get a backslash).
 attach_cmd() {
   local s=$VIEW_SOCK q="'\\''" c
-  c="tmux -S '${s//\'/$q}' attach -t '=$(session "$1")'"
+  c="tmux -S '${s//\'/$q}' attach -t '=$(session "$1"):'"
   c=${c//\\/\\\\}
   printf '%s' "${c//\"/\\\"}"
 }
@@ -1678,10 +1692,10 @@ cmd_status() {
     d=$(foreign_session "$r"); [ -z "$d" ] || echo "NOTICE $r: $d"
   done
   # This team's seats that the team file no longer names (#412): down --yes stops them.
-  local lo_s lo_r lo_f
-  while IFS=$'\t' read -r lo_s lo_r lo_f; do
+  local lo_id lo_r lo_fx lo_s
+  while IFS=$'\t' read -r lo_id lo_r lo_fx lo_s; do
     [ -n "$lo_s" ] || continue
-    echo "LEFTOVER $(log_field "$lo_s"): role $(log_field "$lo_r"), started with the team file $(log_field "$lo_f"); this team file names no seat with that session (a role removed or renamed, or a changed prefix or session name): down --yes stops it"
+    echo "LEFTOVER $(log_field "$lo_s"): role $(log_field "$lo_r"), started with the team file $(log_field "$(unhex "$lo_fx")"); this team file names no seat with that session (a role removed or renamed, or a changed prefix or session name): down --yes stops it"
   done < <(leftover_sessions)
   status_box_notices
   # The watcher of the team's server (#324), read from its lock: no tmux call. Then how the server last
@@ -2420,7 +2434,7 @@ say_label_line() {
 # does not take for the seat is one that up started for another team (foreign_session): say
 # delivers nothing to it, and a say run inside it gets no label of this team's from it either.
 caller_seat() {
-  local pid=$$ ppid tty comm ttys="" srvs="" panes line srv sess name n=0 r why
+  local pid=$$ ppid tty comm ttys="" srvs="" panes line srv sess sid name n=0 r why
   local adv="set TEAM_ROLE to your role id"
   while [ "$pid" -gt 1 ] && [ $n -lt 100 ]; do
     # comm last: a command's name may hold spaces, and read gives the last field the rest.
@@ -2445,9 +2459,11 @@ caller_seat() {
     return 1
   fi
   [ -n "$ttys$srvs" ] || return 0
-  # Each line is "<server pid> <pane tty> <session name>". #{pid} is the pid of the server this
-  # list comes from, the one say addresses, so no other tmux command is needed to learn it.
-  panes=$(tmux_call list-panes -a -F '#{pid} #{pane_tty} #{session_name}' 2>/dev/null) ||
+  # Each line is "<server pid> <pane tty> <session id> <session name>". #{pid} is the pid of the server this
+  # list comes from, the one say addresses, so no other tmux command is needed to learn it. The id is what
+  # a session is read by below (#461): its name comes from the server, and tmux reads a ':' or a leading $ in
+  # a name target its own way (leftover_sessions).
+  panes=$(tmux_call list-panes -a -F '#{pid} #{pane_tty} #{session_id} #{session_name}' 2>/dev/null) ||
     { echo "tmux could not list its panes, so say cannot tell whether this runs inside a seat; $adv"; return 1; }
   srv=${panes%%$'\n'*}; srv=${srv%% *}
   if [ -n "$srvs" ]; then
@@ -2465,7 +2481,7 @@ caller_seat() {
   for r in $ROLES; do
     sess=$(session "$r")
     while IFS= read -r line; do
-      line=${line#* }; tty=${line%% *}; name=${line#* }
+      line=${line#* }; tty=${line%% *}; line=${line#* }; name=${line#* }
       [ -n "$tty" ] && [ "$name" = "$sess" ] || continue
       case $ttys in *" ${tty#/dev/} "*)
         why=$(foreign_session "$r")
@@ -2475,10 +2491,10 @@ caller_seat() {
     done <<<"$panes"
   done
   while IFS= read -r line; do
-    line=${line#* }; tty=${line%% *}; name=${line#* }
+    line=${line#* }; tty=${line%% *}; line=${line#* }; sid=${line%% *}; name=${line#* }
     [ -n "$tty" ] || continue
     case $ttys in *" ${tty#/dev/} "*) ;; *) continue ;; esac
-    r=$(tmux_call show-environment -t "=$name" 2>/dev/null) ||
+    r="" && session_id_ok "$sid" && r=$(tmux_call show-environment -t "$sid" 2>/dev/null) ||
       { echo "tmux could not read the environment of session '$(log_field "$name")', so say cannot tell whether this runs inside a seat; $adv"; return 1; }
     case $'\n'$r in *$'\nTEAM_ROLE='*)
       echo "this runs inside session '$(log_field "$name")', a seat of another team (its session sets TEAM_ROLE); $adv"; return 1 ;;
@@ -2761,10 +2777,10 @@ cmd_attach() {
     tsock=$(real_path "${TMUX%%,*}") || tsock=${TMUX%%,*}
     if [ "$tsock" != "$TMUX_SOCK" ]; then
       s=$TMUX_SOCK
-      die "refusing to attach from a pane of another tmux server (${TMUX%%,*}): $r runs on the server at $TMUX_SOCK, and switching a client there could move someone else's. From a plain terminal (not inside tmux), run: tmux -S '${s//\'/$q}' attach -t '=$(session "$r")'"
+      die "refusing to attach from a pane of another tmux server (${TMUX%%,*}): $r runs on the server at $TMUX_SOCK, and switching a client there could move someone else's. From a plain terminal (not inside tmux), run: tmux -S '${s//\'/$q}' attach -t '=$(session "$r"):'"
     fi
   fi
-  if [ -n "${TMUX:-}" ]; then tmux_call switch-client -t "=$(session "$r")"; else tmux_call attach -t "=$(session "$r")"; fi
+  if [ -n "${TMUX:-}" ]; then tmux_call switch-client -t "=$(session "$r"):"; else tmux_call attach -t "=$(session "$r"):"; fi
 }
 
 # up starts no seat in an existing worktree where a process is already at work (the test migrate has
@@ -2934,7 +2950,7 @@ cmd_down() {
   refuse_state_mismatch down "$state_ok"
   # Only a down of the whole team reaches the seats an older team file started (#412): one that names
   # roles stops those seats alone.
-  local named=$roles lo lo_s lo_r lo_f
+  local named=$roles lo lo_id lo_r lo_fx lo_s
   roles=${roles:-$ROLES}
   for r in $roles; do check_role "$r"; done
   # Nothing is stopped, or listed as this team's to stop, while a session down would reach is
@@ -2975,25 +2991,26 @@ cmd_down() {
   for r in $roles; do
     alive "$r" || continue
     if [ $yes -eq 1 ]; then
-      tmux_call kill-session -t "=$(session "$r")"
+      tmux_call kill-session -t "=$(session "$r"):"
       echo "killed $r ($(session "$r"))"
     else
       echo "would kill $r ($(session "$r")); rerun with --yes"
     fi
   done
-  # Each by its exact name, and only if its values still say it is this team's: they are read again
-  # just before the kill, so a session that changed since the list was made is left alone.
-  while IFS=$'\t' read -r lo_s lo_r lo_f; do
+  # Each by its session id (leftover_sessions says why), and only if its values still say it is this team's:
+  # they are read again by that id just before the kill, so a session that changed since the list was made
+  # is left alone. The team file is compared as hex digits, the form the list carries it in (#461).
+  while IFS=$'\t' read -r lo_id lo_r lo_fx lo_s; do
     [ -n "$lo_s" ] || continue
     if [ $yes -eq 1 ]; then
-      if leftover_values "$lo_s" && [ "$LO_ROLE" = "$lo_r" ]; then
-        tmux_call kill-session -t "=$lo_s:"
+      if leftover_values "$lo_id" && [ "$LO_ROLE" = "$lo_r" ] && [ "$(hex_of "$LO_FILE")" = "$lo_fx" ]; then
+        tmux_call kill-session -t "$lo_id"
         echo "killed $(log_field "$lo_s") (role $(log_field "$lo_r"), a seat this team file no longer names)"
       else
         echo "left $(log_field "$lo_s") alone: its values changed after down read them, so it is no longer known to be this team's"
       fi
     else
-      echo "would kill $(log_field "$lo_s") (role $(log_field "$lo_r"), started with the team file $(log_field "$lo_f"), a seat this team file no longer names); rerun with --yes"
+      echo "would kill $(log_field "$lo_s") (role $(log_field "$lo_r"), started with the team file $(log_field "$(unhex "$lo_fx")"), a seat this team file no longer names); rerun with --yes"
     fi
   done <<<"$lo"
   if [ $marked = 1 ]; then

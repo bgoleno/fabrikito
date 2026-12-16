@@ -126,7 +126,7 @@ Options:
 - `attach` with no role attaches to the first role in the team file. Run from a pane of the seat's own
   tmux server, it switches your tmux client to the seat instead of attaching. Run from a pane of
   another tmux server (your own tmux, with the team on `sessions.tmux_server: own`), it stops and
-  prints the command to run from a plain terminal, `tmux -S '<socket>' attach -t '=<session>'`,
+  prints the command to run from a plain terminal, `tmux -S '<socket>' attach -t '=<session>:'`,
   because switching a client of the seat's server could move someone else's view.
 - With `sessions.tmux_server: own` ([The team file](team-file.md#its-parts)):
   - `check` prints the team's socket and its length against tmux's limit (`tmux      : its own server,

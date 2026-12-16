@@ -274,7 +274,7 @@ done
 # attach from a pane of another tmux server (the user's own tmux): it switches no client of the team's server,
 # and stops with the command to run from a plain terminal.
 owr $T/ow2 "TMUX=$T/tmux/tmux-$(id -u)/default,1,0" $S -c $T/ow2.yaml attach oa
-[ $rc -ne 0 ] && ! grep -q 'switch-client' $T/ow.log && echo "$out" | grep -qF "tmux -S '$s2' attach -t '=o2-oa'" && echo "$out" | grep -qF "plain terminal" \
+[ $rc -ne 0 ] && ! grep -q 'switch-client' $T/ow.log && echo "$out" | grep -qF "tmux -S '$s2' attach -t '=o2-oa:'" && echo "$out" | grep -qF "plain terminal" \
   && ok "attach from a pane of another tmux server switches no client, and gives the command to run from a plain terminal" || { bad "attach from another server's pane"; ow_show; }
 # The SendMessage log hook: its settings name the team's socket, and a uds: address of o2-ob's pane process
 # resolves to ob through it, with TMUX unset and TMUX_TMPDIR naming no folder.

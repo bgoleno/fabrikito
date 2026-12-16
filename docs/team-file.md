@@ -115,6 +115,10 @@ the reference for each key, and the file to copy.
 - `roles`: ordered; each has `title`, `workdir` (`project` folder or `worktree`), a prompt, and
   optional `model`, `effort`, `session`, `kickoff`, `summary`, `skills`, `tmpdir`
   (see [Temp files](#temp-files)) and `triage`.
+- `session` (per role): the seat's tmux session name, in place of `<prefix>-<role id>`. It may hold a `.`,
+  but not a `:` and must not start with `$`: in a tmux target a `:` ends the session's part and a leading `$`
+  makes a session id, so no command could reach the session by its name. Every command refuses such a
+  name, naming the key ([#461](../../../issues/461)).
 - `triage` (per role): `true` or `false`, whether the role holds the security-triage record folder,
   `<state>/triage/`: it may read and write the records there, and `up` makes the folder when any role
   holds it. Without the key only the role with id `sec` holds it. Set `triage: true` on a second

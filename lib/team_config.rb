@@ -2974,6 +2974,12 @@ class TeamConfig
         die "roles.#{id}.permission_mode must be one of #{PERMISSION_MODES.join(', ')}"
       end
       s = session(id)
+      # The full name, as fabrikito targets it (#461): written =<name>:, a target reaches a name with a dot, but
+      # not one with a ':', where tmux ends the session's part of a target, nor one that starts with a $, which
+      # tmux reads as a session id. The prefix cannot hold either (PREFIX_RE), so only a session: value can.
+      key = role(id).key?('session') ? "roles.#{id}.session" : "the session name of #{id}"
+      die "#{key}: '#{log_field(s)}' holds a ':', which tmux reads in a target as the end of the session's name, so no command could reach that session by its name. Use another name." if s.include?(':')
+      die "#{key}: '#{log_field(s)}' starts with '$', which tmux reads in a target as a session id, so a command could reach another session or none. Use another name." if s.start_with?('$')
       die "roles.#{id}.session: #{s} is reserved: #{RESERVED_IDS['watch']}" if s == "#{prefix}-watch"
       die "session name '#{s}' is used by both '#{seen[s]}' and '#{id}'" if seen[s]
       seen[s] = id
