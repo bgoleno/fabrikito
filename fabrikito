@@ -610,12 +610,13 @@ tmux_call_fresh() (
     ut=${TMPDIR:-}; tt=${TEAM_TMPDIR:-}; ct=${CLAUDE_CODE_TMPDIR:-}
     # The seat's pair: by the mark its launcher sets (TEAM_TMPDIR, the role's folder), whatever TMPDIR is now
     # (sec on #644): each of the two goes while it is at or under that folder (#645), so a TMPDIR the seat changed
-    # to a folder of its own (a mktemp -d) goes too. at_or_under compares whole path segments: <seat>-other is
-    # the user's own. Without the mark, while CLAUDE_CODE_TMPDIR is TMPDIR's claude/, as before.
-    if [ -n "$ct" ] && { { [ -n "$tt" ] && at_or_under "$ct" "$tt"; } || { [ -n "$ut" ] && [ "${ct%/}" = "${ut%/}/claude" ]; }; }; then
+    # to a folder of its own (a mktemp -d) goes too. at_or_under_disk compares whole path segments, as written and
+    # as the disk takes them (#676: a link, //, . or .., a folder not made yet by the one above it): <seat>-other is
+    # the user's own. Without the mark, while CLAUDE_CODE_TMPDIR is TMPDIR's claude/, as before, by the text.
+    if [ -n "$ct" ] && { { [ -n "$tt" ] && at_or_under_disk "$ct" "$tt"; } || { [ -n "$ut" ] && [ "${ct%/}" = "${ut%/}/claude" ]; }; }; then
       unset CLAUDE_CODE_TMPDIR
     fi
-    if [ -n "$ut" ] && { { [ -n "$tt" ] && at_or_under "$ut" "$tt"; } || { [ -n "$ct" ] && [ "${ct%/}" = "${ut%/}/claude" ]; }; }; then
+    if [ -n "$ut" ] && { { [ -n "$tt" ] && at_or_under_disk "$ut" "$tt"; } || { [ -n "$ct" ] && [ "${ct%/}" = "${ut%/}/claude" ]; }; }; then
       unset TMPDIR
       ut=$(user_temp_dir) && export TMPDIR=$ut
     fi
@@ -1028,18 +1029,70 @@ inside() { case "$1/" in "$2"/*) return 0 ;; *) return 1 ;; esac; }
 # Whether path $1 is folder $2 or under it, by whole path segments: trailing slashes on either side change nothing,
 # and /a/b-other is not under /a/b (#645). By the text only: a link or a .. in either is not resolved, so a
 # path that reaches the folder another way (through a link) does not count, and /a/b/../c counts as under /a/b
-# (for tmux_call_fresh the side that leaves the value out).
+# (for tmux_call_fresh the side that leaves the value out). at_or_under_disk adds where the disk takes them (#676).
 at_or_under() {
   local f=$2
   while [ "$f" != "${f%/}" ]; do f=${f%/}; done
   inside "$1" "$f"
 }
 
-# The real path of the deepest folder of $1 that exists.
+# Whether path $1 is folder $2 or under it, as written (at_or_under) or as the disk takes them (#676), so a value
+# that names the folder another way counts too: through a link, with //, . or .. in it, or in other letter case on
+# a volume that does not tell case apart. $1 goes by its deepest folder that exists, as the disk resolves it
+# (deepest_real_dir, cd -P: a .. right after a link goes up from where the link leads), so a part not made yet is
+# decided by the folder above it; a relative $1 or $2 is taken from the current folder. $1 counts too when a copy
+# with ., .. and // resolved by its text alone (text_path) is at or under $2 so resolved, or its deepest folder that
+# exists is: the disk cannot resolve a .. after a folder that is not there, but a program that joins the path as
+# text (Node path.join) lands under the folder (tl2 and sec on #682). On the disk the two are compared by identity,
+# not by name: that folder, or one above it up to /, is the same folder as $2 ([ -ef ]: device and inode), as
+# bash 3.2's pwd -P keeps a name in the case it was typed in. File identity covers, with no rule for each, other
+# letter case, a name in another Unicode normal form (NFC or NFD) and a macOS firmlink (/Users and
+# /System/Volumes/Data/Users). Each comparison (as written, by the text, on the disk) can only add a value that
+# counts, never keep one the others count, so a pass added here cannot let the seat's value through. $2 is
+# compared on the disk only while it is a folder: the deepest existing folder of one that is not there could be a
+# folder far above it, and everything under that would count. A path that cannot be resolved (a folder it cannot
+# enter) is compared by its text only.
+at_or_under_disk() {
+  local v=$1 m=$2 n r
+  at_or_under "$1" "$2" && return 0
+  case $v in /*) ;; *) v=$PWD/$v ;; esac
+  case $m in /*) ;; *) m=$PWD/$m ;; esac
+  n=$(text_path "$v")
+  at_or_under "$n" "$(text_path "$m")" && return 0
+  [ -d "$m" ] || return 1
+  for r in "$v" "$n"; do
+    r=$(deepest_real_dir "$r" 2>/dev/null) && [ -n "$r" ] || continue
+    while :; do
+      [ "$r" -ef "$m" ] && return 0
+      [ "$r" != / ] || break
+      r=$(dirname "$r")
+    done
+  done
+  return 1
+}
+
+# Path $1 with //, . and name/.. resolved by its text alone, no link read, as a program that joins paths as text
+# does: /a//b/./c/../d is /a/b/d. A .. at the top of an absolute path stays there (/.. is /); at the start of a
+# relative one it is kept.
+text_path() {
+  local rest=$1/ out="" s
+  while [ -n "$rest" ]; do
+    s=${rest%%/*}; rest=${rest#*/}
+    case $s in
+      "" | .) ;;
+      ..) if [ -n "$out" ] && [ "${out##*/}" != .. ]; then out=${out%/*}; elif [ "${1#/}" = "$1" ]; then out=$out/..; fi ;;
+      *) out=$out/$s ;;
+    esac
+  done
+  case $1 in /*) printf "%s\n" "${out:-/}" ;; *) out=${out#/}; printf "%s\n" "${out:-.}" ;; esac
+}
+
+# The real path of the deepest folder of $1 that exists. cd -P, so a .. right after a link goes up from where the
+# link leads, as the disk takes it, not from the link's own folder (tl2 and sec on #682).
 deepest_real_dir() {
   local d=$1
   while [ ! -d "$d" ]; do d=$(dirname "$d"); done
-  (cd "$d" && pwd -P)
+  (CDPATH='' cd -P -- "$d" && pwd -P)
 }
 
 boot_interrupted() {
