@@ -296,7 +296,7 @@ sleep 0 & wwud=$!; wait $wwud
 wwun() { # wwun <down mark time> [<unwatched record line>]: n (notice) or d (down) for that folder
   printf 'pid: %s\nstart: Mon Jan 01 00:00:00 2024 UTC\nwatched: 2024-01-01T00:00:00Z\nsocket: x\nmode: default\nteam: x\n' $wwud > $T/wwu/server
   printf 'time: %s\nwho: role wx\n' "$1" > $T/wwu/down
-  if [ $# -gt 1 ]; then printf '%s\n' "$2" > $T/wwu/unwatched; else rm -f $T/wwu/unwatched; fi
+  if [ $# -gt 1 ]; then printf '%s\n' "$2" > "$T/wwu/unwatched"; else rm -f "$T/wwu/unwatched"; fi
   case $(ruby "$WR" notice $T/wwu stopped) in *"stopped by down"*) printf d ;; *"no stop was recorded"*) printf n ;; *) printf '?' ;; esac
 }
 wwu="$(wwun 2026-01-02T00:00:00Z)$(wwun 2026-01-02T00:00:00Z 'time: 2026-01-01T00:00:00Z')$(wwun 2026-01-02T00:00:00Z 'time: 2026-01-03T00:00:00Z')$(wwun 2026-01-02T00:00:00Z 'time: 2026-01-02T00:00:00Z')$(wwun 2026-01-02T00:00:00Z 'time: x')"
