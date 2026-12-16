@@ -576,7 +576,7 @@ git init -q "$VOL/$ROOT/o411" && mkdir -p "$VOL/$ROOT/o411/team-w24"
 nx=$(TEAM_STATE_DIR=$T/state-o411 $S -c $T/v-o411.yaml up --no-view w24 2>&1); rc=$?
 rr_refused w24 "$VOL/$ROOT/o411/team-w24" "$nx" && [ -d "$VOL/$ROOT/o411/team-w24" ] &&
   ok "up refuses a plain folder inside another repository at a seat's worktree path, naming it, and leaves it as it is (#411)" || { bad "plain folder inside another repository at the worktree path (rc=$rc)"; echo "$nx" | tail -4; }
-TEAM_STATE_DIR=$T/state-o411 $S -c $T/v-o411.yaml down --yes w24 >/dev/null 2>&1
+TEAM_STATE_DIR=$T/state-o411 $S -c $T/v-o411.yaml down --yes w24 >/dev/null 2>&1; rm -rf "$VOL/$ROOT/o411"
 # A link at the worktree's path to a folder inside the team's own main checkout: its git folder is the
 # repository's, but the folder is not a worktree of its own (the main checkout is), so it is refused too.
 echo "  w25: { title: R, workdir: { type: worktree }, prompt_text: \"p\" }" >> $T/v.yaml
