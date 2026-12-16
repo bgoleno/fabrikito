@@ -123,7 +123,16 @@ not inside tmux: `tmux -S '<socket>' attach -t '=<session>'`.
 The team's tmux server ended without `down`, and every seat ended with it. The notice gives the time the
 watcher saw the stop and the path of its record. Read the record to see how long the server ran. `up` starts
 the team again, and the notice then goes away. If the notice says no stop was recorded, either the machine
-restarted or the watcher was not running. See [The watcher of the tmux server](how-it-works.md#the-watcher-of-the-tmux-server).
+restarted or the watcher was not running. A team that `down` stopped gets no notice: on the default server,
+`status` says that `down` stopped the seats and, once that server has ended too, that it has since ended. See
+[The watcher of the tmux server](how-it-works.md#the-watcher-of-the-tmux-server).
+
+### `up` warns "no watcher of the team's tmux server is running"
+
+The watcher of the team's last run was still running when `up` started, and had not ended after `up` waited
+for it: usually an `up` run at once after `down`. The seats run, but a stop of their server is not recorded:
+if it stops, `status` says that no stop was recorded and the watcher was not running, not that `down` stopped
+the seats. Run `up` again once `status` shows `watcher: not running`: it starts a watcher for the running seats.
 
 ### A seat is silent and does not answer
 
