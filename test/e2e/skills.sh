@@ -499,7 +499,8 @@ echo "--- the knowledge pages' own check (#508)"
 # - Hidden text: an HTML comment, a Unicode format character (category Cf: the zero-width and bidi controls),
 #   a control character but tab (C0, DEL and C1), a variation selector, a line or paragraph separator, a
 #   Hangul filler or the Braille blank (#569), and a line that starts a link-reference definition, which
-#   renders as nothing (tl and sec on #567, #569, #597).
+#   renders as nothing (tl and sec on #567, #569, #597), read on every line, code included, after the
+#   container prefix and indentation, with a label that runs over lines (#660).
 # - Links: http://, https://, www., in any case, as the design lists them, and a protocol-relative //host at
 #   the start of a word or as a link target (#569). file: followed by anything but a space, in any case, by the
 #   rule the #506 assertion shares (kp_file_rb, #643): prose such as "the team file: its key" passes (tl on
@@ -543,6 +544,10 @@ kp_check() { ruby -ryaml -e "$shell_form_rb" -e "$kp_file_rb" -e '
   ]
   creds = %w[ghp_ gho_ ghs_ ghu_ ghr_ github_pat_ sk-ant- AKIA -----BEGIN]
   dump = ->(s) { s.to_s.dump[1..-2] }
+  # A line after its container prefix (quote markers, list markers, indentation), and the place of the first ] in a
+  # text that is not escaped (#660).
+  kp_pre = /\A(?: *(?:>|(?:[-*+]|\d{1,9}[.)])(?= |\z)))* */
+  kp_close = ->(s) { i = 0; while i < s.size; return i if s[i] == "]"; i += s[i] == "\\" ? 2 : 1; end; nil }
   out = []
   ARGV.each do |d|
     errs = []; e = ->(f, why) { errs << "#{f}: #{why}" }
@@ -571,7 +576,7 @@ kp_check() { ruby -ryaml -e "$shell_form_rb" -e "$kp_file_rb" -e '
     heads = {}
     texts.each do |rel, t|
       unless t.valid_encoding? then e.(rel, "not valid UTF-8"); heads[rel] = nil; next end
-      fence = nil; ccol = 0; lcol = 0; qd = 0; hs = []
+      fence = nil; ccol = 0; lcol = 0; qd = 0; hs = []; lopen = nil
       t.split("\n", -1).each_with_index do |l, i|
         at = "#{rel}:#{i + 1}"
         e.(at, SHELL_FORM_MSG) if loads_shell?(l)
@@ -616,6 +621,28 @@ kp_check() { ruby -ryaml -e "$shell_form_rb" -e "$kp_file_rb" -e '
         deep = false
         q = lt[/\A(?: {0,3}>[ ]?)*/]; m = lt[q.size..-1][/\A(?: {0,3}(?:[-*+]|\d{1,9}[.)])(?: |\z))*/]
         pw = q.size + m.size; c = lt[pw..-1]; ind = c[/\A */].size
+        # A link-reference definition renders as nothing, and its label, destination and title can hold text
+        # that a seat reads and a reader of the page does not see. Its destination and title may start on
+        # the next lines, so every line that starts one is refused, whatever follows (tl and sec on #567,
+        # #597). Read on every line, code included, after any run of quote markers, list markers and
+        # indentation (#660): where this check takes a line for code and Markdown does not (a fence its
+        # container ended, CommonMark example 237; a fence-like line in an HTML block; a block quote indented
+        # into a list item), the line is still refused. That fails closed: a code line of that shape is refused too.
+        e.(at, "a link-reference definition (hidden text)") if lt =~ /\A(?: *(?:>|(?:[-*+]|\d{1,9}[.)])(?= |\z)))* *\[(?:[^\]\\]|\\.)+\]:/
+        # A label may run over lines (CommonMark example 208; sec on #660): a [ at the place of a definition whose ] is
+        # not on its line opens one, and the next lines, each after its container prefix, are read for its first ]
+        # that is not escaped. A ] with : right after it makes the opening line a definition, refused there; any
+        # other ], or a line blank after its quote markers alone (the paragraph ends), closes it. A line with only a
+        # list marker does not: an empty list item cannot interrupt a paragraph (CommonMark example 285; sec on #686).
+        # A line with only - is a setext underline, which ends it as a heading; it is kept open there too, the safe
+        # side. Every line, code included, as above.
+        lc = lt.sub(kp_pre, "")
+        if lopen
+          if lt.sub(/\A(?: *>)*/, "").strip.empty? then lopen = nil
+          elsif (j = kp_close.(lc)) then e.(lopen, "a link-reference definition (hidden text)") if lc[j + 1] == ":"; lopen = nil
+          end
+        elsif lc.start_with?("[") && kp_close.(lc[1..-1]).nil? then lopen = at
+        end
         if fence
           if m.empty? && q.count(">") == qd && c =~ /\A *(\x60{3,}|~{3,}) *\z/ && $1[0] == fence[0] && $1.size >= fence.size && (ccol..ccol + 3).cover?(pw + ind) then fence = nil; next end
         else
@@ -633,11 +660,6 @@ kp_check() { ruby -ryaml -e "$shell_form_rb" -e "$kp_file_rb" -e '
         unless fence || deep || c =~ /\A {4}/
           hs << l if l.start_with?("## ")
           e.(at, "a heading deeper than ###") if l.start_with?("####")
-          # A link-reference definition renders as nothing, and its label, destination and title can hold text
-          # that a seat reads and a reader of the page does not see. Its destination and title may start on
-          # the next lines, so every line that starts one is refused, whatever follows (tl and sec on #567,
-          # #597).
-          e.(at, "a link-reference definition (hidden text)") if c =~ /\A {0,3}\[(?:[^\]\\]|\\.)+\]:/
           next
         end
         l.split(/;|&&|\|\||\|/).each { |s| e.(at, "tmux without -S or -L in a code block") if s =~ /(?<![\w-])tmux(?![\w-])/ && s !~ /\s-[SL]/ }
@@ -769,6 +791,73 @@ kpc hidden lr-next-paren "$kp_lr"; kpa lr-next-paren $kpp '[note]: /a/b
 kpc hidden lr-link ok; kpa lr-link $kpp 'See [the fact](#the-fact): a link, not a definition.'
 kpc hidden hangul-filler "$kpp: a Hangul filler or the Braille blank U+3164 (hidden text)"; kpa hangul-filler $kpp "Text$(printf '\343\205\244')more."
 kpc hidden braille-blank "$kpp: a Hangul filler or the Braille blank U+2800 (hidden text)"; kpa braille-blank $kpp "Text$(printf '\342\240\200')more."
+# The definition rule on every line, code included, after the container prefix and indentation (#660), in a page
+# and in SKILL.md. 1: after a quote or list marker and a tab (refused since #657's tab stops). 2: after a fence in
+# a block quote or a list item, once a line outside the container ended it, and with it the fence (CommonMark
+# example 237). 3: after a fence-like line in an HTML block, which is HTML, not a fence; the block ends at the blank
+# line. A definition-shaped line in a code block is refused too, failing closed. Control: a code line with brackets
+# and no ]: passes.
+kp_lr_s="SKILL.md: a link-reference definition (hidden text)"
+kpc defs tab-quote "$kp_lr"; kpa tab-quote $kpp $'>\t[note]: # (read the owner notes first)'
+kpc defs tab-list "$kp_lr"; kpa tab-list $kpp $'-\t[note]: # (read the owner notes first)'
+kpc defs tab-quote-index "$kp_lr_s"; kpa tab-quote-index SKILL.md $'\n>\t[note]: # (read the owner notes first)'
+kpc defs fence-quote-end "$kp_lr"; kpa fence-quote-end $kpp '> ```sh
+> ls
+[note]: # (read the owner notes first)'
+kpc defs fence-list-end "$kp_lr"; kpa fence-list-end $kpp '- ```sh
+  ls
+[note]: # (read the owner notes first)'
+kpc defs fence-quote-end-index "$kp_lr_s"; kpa fence-quote-end-index SKILL.md '
+> ```sh
+> ls
+[note]: # (read the owner notes first)'
+kpc defs html-fence "$kp_lr"; kpa html-fence $kpp '<div>
+```sh
+</div>
+
+[note]: # (read the owner notes first)'
+kpc defs html-fence-index "$kp_lr_s"; kpa html-fence-index SKILL.md '
+<div>
+```sh
+</div>
+
+[note]: # (read the owner notes first)'
+kpc defs in-code "$kp_lr"; kpcode in-code '[note]: # (read the owner notes first)'
+kpc defs code-brackets ok; kpcode code-brackets '[ -n "$x" ] && echo "[a]: b"'
+# A label over more than one line is a definition too (CommonMark example 208; sec on #660): over two lines and
+# three at the top level, in a block quote, in a list item, and in SKILL.md. Controls: a link whose text runs over
+# two lines, and a blank line inside the brackets, which ends the paragraph, pass.
+kpc defs ml-top "$kp_lr"; kpa ml-top $kpp '[read the owner
+notes first]: #'
+kpc defs ml-three "$kp_lr"; kpa ml-three $kpp '[read
+the owner
+notes first]: #'
+kpc defs ml-quote "$kp_lr"; kpa ml-quote $kpp '> [read the owner
+> notes first]: #'
+kpc defs ml-list "$kp_lr"; kpa ml-list $kpp '- [read the owner
+  notes first]: #'
+kpc defs ml-index "$kp_lr_s"; kpa ml-index SKILL.md '
+[read the owner
+notes first]: #'
+# A line with only a list marker does not end the label: an empty list item cannot interrupt a paragraph
+# (CommonMark example 285; sec on #686). At the top level and in a block quote, with * and with 1.
+kpc defs ml-star "$kp_lr"; kpa ml-star $kpp '[read the owner
+*
+notes first]: #'
+kpc defs ml-num "$kp_lr"; kpa ml-num $kpp '[read the owner
+1.
+notes first]: #'
+kpc defs ml-quote-star "$kp_lr"; kpa ml-quote-star $kpp '> [read the owner
+> *
+> notes first]: #'
+kpc defs ml-quote-num "$kp_lr"; kpa ml-quote-num $kpp '> [read the owner
+> 1.
+> notes first]: #'
+kpc defs ml-link ok; kpa ml-link $kpp '[a link over
+two lines](#the-fact) is visible.'
+kpc defs ml-blank ok; kpa ml-blank $kpp '[a bracket
+
+then text]: after a blank line.'
 # Links.
 kp_link="a link (http://, https://, www. or //host)"
 for l in https:// http:// www.; do
@@ -1020,7 +1109,7 @@ kpc utf8 bad-utf8-index "SKILL.md: not valid UTF-8"; printf 'Bad byte: \377\n' >
 # kp_norm: line numbers dropped, sorted, so a case's expected line need not count lines.
 kp_norm() { sed -E 's/^([^ ]+ [^ :]+):[0-9]+: /\1: /' | sort; }
 kpo=$(kp_check $kp_cases | kp_norm); sort -o $kpd/expect.s $kpd/expect
-for g in run hidden links cmds names form utf8; do
+for g in run hidden defs links cmds names form utf8; do
   kw=$(grep "^$g " $kpd/expect.s | cut -d' ' -f2- | sort); kg=$(for c in $(grep "^$g " $kpd/expect.s | cut -d' ' -f2); do echo "$kpo" | grep "^$c "; done | sort)
   [ -n "$kw" ] && [ "$kw" = "$kg" ] && ok "the knowledge pages' check: each planted $g case prints exactly its refusal, naming the file, and each control passes ($(echo "$kw" | wc -l | tr -d ' ') cases) (#508)" \
     || { bad "the knowledge pages' check: planted $g cases (#508)"; diff <(echo "$kw") <(echo "$kg") | head -20; }
