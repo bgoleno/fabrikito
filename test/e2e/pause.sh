@@ -42,7 +42,7 @@ pzr env TEAM_ROLE=pa "TEAM_CONFIG=$T/pz.yaml" $S pause --yes
 [ ! -e $PZS/resume ] || rm -rf "$PZS/resume"
 pz_all || pzr $S -c $T/pz.yaml up --no-view
 # pause --yes run in a seat's session: the down it runs would stop it before its second pass, so it is refused.
-rm -f $T/pzin.rc $T/pzin.out
+rm -f "$T/pzin.rc" "$T/pzin.out"
 tmux -S "$PZSOCK" new-window -d -t "=pz-pa:" "env -u TMUX -u TMUX_TMPDIR TEAM_STATE_DIR=$PZS FABRIKITO_RUN_LOCK=$T/pzlock/lock TEAM_VIEW=0 $S -c $T/pz.yaml pause --yes >$T/pzin.out 2>&1; echo \$? >$T/pzin.rc"
 n=0; while [ ! -s $T/pzin.rc ] && [ $n -lt 60 ]; do sleep 0.5; n=$((n + 1)); done
 out=$(cat $T/pzin.out 2>&1); rc=$(cat $T/pzin.rc 2>/dev/null) || rc=none
@@ -142,12 +142,12 @@ pzr $S -c $T/pz.yaml pause --yes --force
 [ $rc -ne 0 ] && echo "$out" | grep -qF "no resume record for pa" && [ ! -e $PZS/resume/pa ] && [ -f $PZS/resume/pb ] \
   && ok "pause --force writes no resume record for a seat whose HEAD git cannot read, and removes its old one" || { bad "pause --force with an unreadable HEAD"; pz_show; cat $PZS/resume/pa 2>&1 | head -3; }
 cp $T/pz-head "$pzg/HEAD"
-# A resume/<role> that is a folder: no record is written into it, and that seat is refused.
-rm -f $PZS/resume/pb; mkdir $PZS/resume/pb
-pzr $S -c $T/pz.yaml pause --yes
+# A resume/<role> that is a folder: no record is written into it, even with --force, and that seat is refused.
+rm -f "$PZS/resume/pb"; mkdir $PZS/resume/pb
+pzr $S -c $T/pz.yaml pause --yes --force
 [ $rc -ne 0 ] && echo "$out" | grep -F "REFUSE pb: " | grep -qF "not a regular file" && [ -d $PZS/resume/pb ] && [ -z "$(ls -A $PZS/resume/pb)" ] && [ -f $PZS/resume/pa ] \
-  && ok "pause writes no record into a resume/<role> that is a folder, and refuses that seat" || { bad "pause with a folder for a resume record"; pz_show; ls -A $PZS/resume/pb 2>&1; }
-rmdir $PZS/resume/pb
+  && ok "pause --force writes no record into a resume/<role> that is a folder, refuses that seat and writes the others'" || { bad "pause with a folder for a resume record"; pz_show; ls -A $PZS/resume/pb 2>&1; }
+rmdir "$PZS/resume/pb"
 # pause run with a seat's worktree for its working folder: pass 2 finds pause itself there, and says so.
 pzr bash -c 'cd "$1" && exec "$2" -c "$3" pause --yes' pz "$PZA" "$S" "$T/pz.yaml"
 [ $rc -ne 0 ] && echo "$out" | grep -F "REFUSE pa: " | grep -qF "run pause from another folder" && [ ! -e $PZS/resume/pa ] && [ -f $PZS/resume/pb ] \
