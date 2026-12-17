@@ -167,16 +167,17 @@ wait $pzl
   && ok "pause --force writes no resume record for a seat whose HEAD git cannot read, and removes its old one" || { bad "pause --force with an unreadable HEAD"; pz_show; cat $PZS/resume/pa 2>&1 | head -3; }
 cp $T/pz-head "$pzg/HEAD"
 pzr $S -c $T/pz.yaml up --no-view
-# The folder is made when pa's record appears: pass 2 writes it just before it checks pb, so a check of pb's
-# entry made before pass 2's wait for this process would miss the folder.
+# The folder is made half a second after pa's record appears: pass 2 writes that record just before it checks
+# pb, so a check of pb's entry made before pass 2's wait for this process (a second between looks) misses it.
 rm -f "$PZS/resume/pa"
-bash -c 'cd "$1" || exit; n=0; while tmux -S "$2" has-session 2>/dev/null && [ $n -lt 600 ]; do sleep 0.2; n=$((n + 1)); done; n=0; while [ ! -f "$4" ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n + 1)); done; rm -f "$3"; mkdir "$3"' pz "$PZB" "$PZSOCK" "$PZS/resume/pb" "$PZS/resume/pa" &
+bash -c 'cd "$1" || exit; n=0; while tmux -S "$2" has-session 2>/dev/null && [ $n -lt 600 ]; do sleep 0.2; n=$((n + 1)); done; n=0; while [ ! -f "$4" ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n + 1)); done; sleep 0.5; rm -f "$3"; mkdir "$3"' pz "$PZB" "$PZSOCK" "$PZS/resume/pb" "$PZS/resume/pa" &
 pzl=$!
 pzr $S -c $T/pz.yaml pause --yes --force
 wait $pzl
 [ $rc -ne 0 ] && echo "$out" | grep -F "REFUSE pb: " | grep -qF "not a regular file" && [ -d $PZS/resume/pb ] && [ -z "$(ls -A $PZS/resume/pb)" ] && [ -f $PZS/resume/pa ] \
   && ok "pause --force writes no record into a resume/<role> that is a folder, refuses that seat and writes the others'" || { bad "pause with a folder for a resume record"; pz_show; ls -A $PZS/resume/pb 2>&1; }
-rmdir "$PZS/resume/pb"
+# A pause that wrote into the folder left a file there: move it aside, so the cases after this one start clean.
+rmdir "$PZS/resume/pb" 2>/dev/null || mv "$PZS/resume/pb" "$T/pz-pb-left"
 # pause run with a seat's worktree for its working folder: pass 2 finds pause itself there, and says so.
 pzr bash -c 'cd "$1" && exec "$2" -c "$3" pause --yes' pz "$PZA" "$S" "$T/pz.yaml"
 [ $rc -ne 0 ] && echo "$out" | grep -F "REFUSE pa: " | grep -qF "run pause from another folder" && [ ! -e $PZS/resume/pa ] && [ -f $PZS/resume/pb ] \
