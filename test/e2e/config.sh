@@ -474,6 +474,34 @@ done
 for sk in fabrikito:merge-train fabrikito:review-pr fabrikito:verify-behavior fabrikito:security-triage fabrikito:assign; do
   $exc render dw 2>&1 | grep -qF "\`$sk\`" && bad "the example writer seat lists $sk, which a writer must not use" || ok "the example writer seat does not list $sk"
 done
+# Two roles that resolve to one working folder (#411): a worktree is its seat's own, so check refuses when
+# either is a worktree seat, naming both roles, with the folders compared as real paths. Two project roles
+# on one folder get a note, not a refusal. wd411 <role lines...>: a team file with those roles after em.
+wd411() { mk; for l in "$@"; do echo "  $l" >> $T/v.yaml; done; out=$($S -c $T/v.yaml check 2>&1); rc=$?; }
+wd411_refused() { [ $rc -ne 0 ] && echo "$out" | grep -F "roles.$1 and roles.$2 resolve to one working folder" | grep -qF "$3"; }
+wd411 'a1: { title: A, workdir: { type: worktree, name: shared }, prompt_text: "p" }' 'a2: { title: B, workdir: { type: worktree, name: shared }, prompt_text: "p" }'
+wd411_refused a1 a2 "$VOL/$ROOT/shared" && ok "check refuses two worktree roles with one workdir.name, naming both (#411)" || { bad "two worktree roles with one name (rc=$rc)"; echo "$out" | tail -2; }
+wd411 'a1: { title: A, workdir: { type: worktree }, prompt_text: "p" }' 'a2: { title: B, workdir: { type: worktree, name: team-a1 }, prompt_text: "p" }'
+wd411_refused a1 a2 "$VOL/$ROOT/team-a1" && ok "check refuses a workdir.name equal to another worktree role's default folder (team-<id>) (#411)" || { bad "a name equal to another role's default folder (rc=$rc)"; echo "$out" | tail -2; }
+# A project path equal to a worktree seat's folder, given through a link to the storage root: real paths.
+mkdir -p "$VOL/$ROOT/team-a1" && ln -s "$VOL/$ROOT" $T/root411
+wd411 'a1: { title: A, workdir: { type: worktree }, prompt_text: "p" }' "p2: { title: P, workdir: { type: project, path: $T/root411/team-a1 }, prompt_text: \"p\" }"
+wd411_refused a1 p2 "team-a1" && ok "check refuses a project path that is a worktree seat's folder, reached through a link: compared as real paths (#411)" || { bad "a project path equal to a worktree seat's folder (rc=$rc)"; echo "$out" | tail -2; }
+rm "$T/root411"; rmdir "$VOL/$ROOT/team-a1"
+# The same through a link to a worktree folder not made yet (#710): a project path must be a folder that is
+# there, so check refuses it as one that is not, before any two roles are compared (a guard: main refused it
+# so already).
+ln -s "$VOL/$ROOT/team-a1" $T/lnk710
+wd411 'a1: { title: A, workdir: { type: worktree }, prompt_text: "p" }' "p2: { title: P, workdir: { type: project, path: $T/lnk710 }, prompt_text: \"p\" }"
+[ $rc -ne 0 ] && echo "$out" | grep -qF "roles.p2.workdir.path is not a directory: $T/lnk710" && ok "check refuses a project path that is a link to a worktree seat's folder not made yet (#710)" || { bad "a project path linked to a worktree folder not made yet (rc=$rc)"; echo "$out" | tail -2; }
+rm "$T/lnk710"
+# The commands that stop, list or message a running team (--missing-project-ok) do not refuse it (tl on
+# #699): a team already running so can still be stopped and reached.
+wd411 'a1: { title: A, workdir: { type: worktree, name: shared }, prompt_text: "p" }' 'a2: { title: B, workdir: { type: worktree, name: shared }, prompt_text: "p" }'
+ruby $SRC/lib/team_config.rb $T/v.yaml validate --missing-project-ok >/dev/null 2>&1 && ! ruby $SRC/lib/team_config.rb $T/v.yaml validate >/dev/null 2>&1 &&
+  ok "two roles on one working folder are refused by check and up, not by the commands that stop or reach a running team (tl on #699)" || bad "validate --missing-project-ok refuses two roles on one working folder"
+wd411 "p2: { title: P, workdir: { type: project, path: $T/proj }, prompt_text: \"p\" }"
+[ $rc -eq 0 ] && echo "$out" | grep -F "note:" | grep -F "roles.em and roles.p2" | grep -qF "$T/proj" && ok "check passes two project roles on one folder with a note naming both (#411)" || { bad "two project roles on one folder (rc=$rc)"; echo "$out" | tail -3; }
 # up sets up an existing, unmarked worktree again only when its tree is clean at a commit of the base: the
 # copy and the bootstrap act on what the tree holds, and run with the variables of the shell that runs up.
 # A tree at any other commit, or with changed or new files, is left as it is: no copy, no bootstrap, one
@@ -483,7 +511,9 @@ done
 rr_wt() { git -C $T/repo worktree add -q --detach "$VOL/$ROOT/team-$1" origin/main; } # an existing worktree, not made by up
 rr_up() { TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml up --no-view $1 2>&1; }
 rr_end() { TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml down --yes $1 >/dev/null 2>&1; git -C $T/repo worktree remove --force "$VOL/$ROOT/team-$1" 2>/dev/null; }
-rr_ran() { grep -q "^$1 " $T/boot.log || [ -e "$VOL/$ROOT/team-$1/.env.local" ]; } # the bootstrap or the copy ran for role $1
+# The bootstrap or the copy ran for role $1. Through a link the copy is not looked for: the link's target holds
+# its own .env.local when it is the main checkout ($T/repo), and a case that links elsewhere checks its target.
+rr_ran() { grep -q "^$1 " $T/boot.log || { [ ! -L "$VOL/$ROOT/team-$1" ] && [ -e "$VOL/$ROOT/team-$1/.env.local" ]; }; }
 rr_said() { echo "$2" | grep -F "$VOL/$ROOT/team-$1 " | grep -F "did not run there" | grep -F "by hand: cd $VOL/$ROOT/team-$1 && env " | grep -qF " -u CLAUDECODE -u TMUX -u TMUX_PANE TEAM_ROLE=$1 TEAM_REPO=$T/repo bash -c $T/bin/boot </dev/null"; }
 rr_commit() { git -C "$VOL/$ROOT/team-$1" -c user.name=e2e -c user.email=e2e@example.invalid commit -q --allow-empty -m "a commit the base does not have"; }
 REPO_EXTRA="bootstrap: \"$T/bin/boot\", copy: [.env.local]" mk "wrapper: $T/bin/wrap"
@@ -543,12 +573,68 @@ nx=$(rr_up w19); rc=$?
 [ $rc -eq 0 ] && ! grep -q "^w19 " $T/boot.log && rr_said w19 "$nx" && echo "$nx" | grep -qF "changed or new files" && tmux has-session -t '=tv-w19' 2>/dev/null &&
   ok "after a setup that failed midway, a worktree in which a seat has been started since is not set up again over the files it holds" || { bad "unfinished setup, then a seat started in the worktree (rc=$rc)"; echo "$nx" | tail -4; grep "^w19 " $T/boot.log; }
 rr_end w19
-# The base is the team repository's: a folder at the worktree's path that is a git folder of its own (a
-# separate clone, whose origin/main is whatever its own origin has) is not set up either.
+# A seat starts only in a folder that is its own worktree of the team repository (#411): its gate and start
+# context come from that tree. A folder at the worktree's path that is a git folder of its own (a separate
+# clone, whose origin/main is whatever its own origin has) is refused, named, with how to move it aside, and
+# nothing is set up or started there. rr_refused <role> <folder> <output>: that refusal, no seat, no setup.
+rr_refused() { [ $rc -ne 0 ] && ! rr_ran $1 && ! tmux has-session -t "=tv-$1" 2>/dev/null && echo "$3" | grep -F "$2" | grep -F "is not a worktree of $T/repo of its own" | grep -qF "Move it aside"; }
 git clone -q $T/local/origin.git "$VOL/$ROOT/team-w18"; nx=$(rr_up w18); rc=$?
-! rr_ran w18 && rr_said w18 "$nx" && echo "$nx" | grep -qF "is not a worktree of $T/repo" &&
-  ok "an unmarked folder that is a clone of its own, not a worktree of the team's repository, is not set up" || { bad "unmarked separate clone at the worktree path (rc=$rc)"; echo "$nx" | tail -4; grep "^w18 " $T/boot.log; }
+rr_refused w18 "$VOL/$ROOT/team-w18" "$nx" &&
+  ok "up refuses a folder at a seat's worktree path that is a clone of its own, not a worktree of the team's repository, naming it, and starts no seat there (#411)" || { bad "separate clone at the worktree path (rc=$rc)"; echo "$nx" | tail -4; grep "^w18 " $T/boot.log; }
 TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml down --yes w18 >/dev/null 2>&1; rm -rf "$VOL/$ROOT/team-w18"
+# A plain folder inside another repository at the worktree's path: git finds that repository from the folder,
+# so it passed as a worktree before. Here the storage root ($ROOT/o411) is itself another repository.
+echo "  w24: { title: R, workdir: { type: worktree }, prompt_text: \"p\" }" >> $T/v.yaml
+sed "s#root: $ROOT }#root: $ROOT/o411 }#" $T/v.yaml > $T/v-o411.yaml
+git init -q "$VOL/$ROOT/o411" && mkdir -p "$VOL/$ROOT/o411/team-w24"
+nx=$(TEAM_STATE_DIR=$T/state-o411 $S -c $T/v-o411.yaml up --no-view w24 2>&1); rc=$?
+rr_refused w24 "$VOL/$ROOT/o411/team-w24" "$nx" && [ -d "$VOL/$ROOT/o411/team-w24" ] && [ ! -e "$VOL/$ROOT/o411/team-w24/.env.local" ] &&
+  ok "up refuses a plain folder inside another repository at a seat's worktree path, naming it, and leaves it as it is (#411)" || { bad "plain folder inside another repository at the worktree path (rc=$rc)"; echo "$nx" | tail -4; }
+TEAM_STATE_DIR=$T/state-o411 $S -c $T/v-o411.yaml down --yes w24 >/dev/null 2>&1; rm -rf "$VOL/$ROOT/o411"
+# A link at the worktree's path to a folder inside the team's own main checkout: its git folder is the
+# repository's, but the folder is not a worktree of its own (the main checkout is), so it is refused too.
+echo "  w25: { title: R, workdir: { type: worktree }, prompt_text: \"p\" }" >> $T/v.yaml
+mkdir -p $T/repo/sub411 && ln -s $T/repo/sub411 "$VOL/$ROOT/team-w25"; nx=$(rr_up w25); rc=$?
+rr_refused w25 "$VOL/$ROOT/team-w25" "$nx" &&
+  ok "up refuses a link at a seat's worktree path to a folder inside the main checkout: not a worktree of its own (#411)" || { bad "a link into the main checkout at the worktree path (rc=$rc)"; echo "$nx" | tail -4; }
+TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml down --yes w25 >/dev/null 2>&1; rm -f "$VOL/$ROOT/team-w25"; rmdir "$T/repo/sub411"
+# A link at a seat's worktree path is refused by check and by up whatever it leads to (#710): the main
+# checkout itself (tl on #699), or a worktree of the repository that no role names. Each is named, with the
+# seat, and nothing is set up or started.
+echo "  w26: { title: R, workdir: { type: worktree }, prompt_text: \"p\" }" >> $T/v.yaml
+ln -s $T/repo "$VOL/$ROOT/team-w26"
+ck=$($S -c $T/v.yaml check 2>&1); ckrc=$?; nx=$(rr_up w26); rc=$?
+[ $ckrc -ne 0 ] && echo "$ck" | grep -F "roles.w26" | grep -F "$VOL/$ROOT/team-w26" | grep -qF "it is a link to $T/repo" && rr_refused w26 "$VOL/$ROOT/team-w26" "$nx" &&
+  ok "check and up refuse a link at a seat's worktree path to the main checkout itself, naming the seat and the path (#710)" || { bad "a link to the main checkout at the worktree path (check rc=$ckrc, up rc=$rc)"; echo "$ck" | tail -2; echo "$nx" | tail -3; }
+TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml down --yes w26 >/dev/null 2>&1; rm -f "$VOL/$ROOT/team-w26"
+echo "  w27: { title: R, workdir: { type: worktree }, prompt_text: \"p\" }" >> $T/v.yaml
+git -C $T/repo worktree add -q --detach $T/wt710 origin/main && ln -s $T/wt710 "$VOL/$ROOT/team-w27"
+ck=$($S -c $T/v.yaml check 2>&1); ckrc=$?; nx=$(rr_up w27); rc=$?
+[ $ckrc -ne 0 ] && echo "$ck" | grep -F "roles.w27" | grep -F "$VOL/$ROOT/team-w27" | grep -qF "it is a link to $T/wt710" && rr_refused w27 "$VOL/$ROOT/team-w27" "$nx" && [ ! -e $T/wt710/.env.local ] &&
+  ok "check and up refuse a link at a seat's worktree path to a worktree of the repository that no role names (#710)" || { bad "a link to an unnamed worktree at the worktree path (check rc=$ckrc, up rc=$rc)"; echo "$ck" | tail -2; echo "$nx" | tail -3; }
+TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml down --yes w27 >/dev/null 2>&1; rm -f "$VOL/$ROOT/team-w27"; git -C $T/repo worktree remove --force "$T/wt710"
+# The main checkout itself at a seat's worktree path, as a folder: here repo.path is a clone made at w28's
+# worktree path. Its top folder is itself and its git folder the repository's, but it is no worktree.
+echo "  w28: { title: R, workdir: { type: worktree }, prompt_text: \"p\" }" >> $T/v.yaml
+git clone -q $T/local/origin.git "$VOL/$ROOT/team-w28"
+sed "s#path: $T/repo,#path: $VOL/$ROOT/team-w28,#" $T/v.yaml > $T/v-w28.yaml
+nx=$(TEAM_STATE_DIR=$T/state-w28 $S -c $T/v-w28.yaml up --no-view w28 2>&1); rc=$?
+[ $rc -ne 0 ] && ! rr_ran w28 && ! tmux has-session -t '=tv-w28' 2>/dev/null && echo "$nx" | grep -F "$VOL/$ROOT/team-w28 is not a worktree of $VOL/$ROOT/team-w28 of its own" | grep -qF "it is the main checkout" &&
+  ok "up refuses the main checkout itself at a seat's worktree path: not a worktree of its own (tl on #699)" || { bad "the main checkout at the worktree path (rc=$rc)"; echo "$nx" | tail -3; }
+TEAM_STATE_DIR=$T/state-w28 $S -c $T/v-w28.yaml down --yes w28 >/dev/null 2>&1; rm -rf "$VOL/$ROOT/team-w28"
+# repo.path typed in another letter case than the disk's (tl on #699): bash 3.2's pwd -P keeps the typed
+# case and git prints the disk's, so the folders are compared by identity, and the seat's own worktree is its
+# own. Only where the disk folds case.
+echo "  w29: { title: R, workdir: { type: worktree }, prompt_text: \"p\" }" >> $T/v.yaml
+if [ $T/REPO -ef $T/repo ]; then
+  rr_wt w29; sed "s#path: $T/repo,#path: $T/REPO,#" $T/v.yaml > $T/v-w29.yaml
+  nx=$(TEAM_STATE_DIR=$T/state-rr $S -c $T/v-w29.yaml up --no-view w29 2>&1); rc=$?
+  [ $rc -eq 0 ] && tmux has-session -t '=tv-w29' 2>/dev/null && ! echo "$nx" | grep -qF "is not a worktree of" &&
+    ok "up starts a seat in its own worktree when repo.path is typed in another letter case than the disk's (tl on #699)" || { bad "repo.path in another case (rc=$rc)"; echo "$nx" | tail -3; }
+  rr_end w29
+else
+  skip "up starts a seat in its own worktree when repo.path is typed in another letter case than the disk's (tl on #699)" "this disk tells letter case apart"
+fi
 # The base is the remote branch: a local branch named like it (refs/heads/origin/main) does not stand in
 # for it. git takes refs/heads/ before refs/remotes/ for a short name and only warns that it is ambiguous,
 # so such a branch would pass a commit the base does not have as one of the base, and a new worktree would

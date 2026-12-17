@@ -899,6 +899,42 @@ class TeamConfig
     end
   end
 
+  # Pairs of roles whose working folders are one folder (#411): a copied role block that kept its name:, a
+  # name: equal to another role's default folder (team-<id>), or a project path that is a worktree seat's
+  # folder. Real paths, folded as path_overlap? folds them (erring toward the same folder), so a link or
+  # another spelling of the folder counts.
+  def same_workdirs
+    ids = roles.keys
+    folded = ids.to_h { |id| [id, Platform.fold(real_path(workdir(id)))] }
+    ids.each_with_index.flat_map { |id, i| ids.first(i).select { |o| folded[o] == folded[id] }.map { |o| [o, id] } }
+  end
+
+  # A worktree is its seat's own (#411): up makes and sets it up for that seat, and the seat may change
+  # anything in it. Two roles on one folder, when either is a worktree seat, would start two seats in one tree,
+  # run the setup again where a seat has just started, and make the other seat's work "your own worktree".
+  def validate_workdir_same
+    validate_worktree_links
+    same_workdirs.each do |o, id|
+      next if workdir_type(o) == 'project' && workdir_type(id) == 'project'
+
+      fix = [o, id].any? { |r| workdir_type(r) == 'project' } ? 'give the project role a folder that is not a worktree seat\'s' : 'give each worktree role a workdir.name of its own (a name must be unique in the file)'
+      die "roles.#{o} and roles.#{id} resolve to one working folder (#{log_field(workdir(o))}): a worktree is its seat's own. Change one: #{fix}."
+    end
+  end
+
+  # A worktree role's folder that is a link (#710) is refused, whatever it leads to, even nowhere yet: up
+  # makes a worktree there as a folder, and a link would put the seat in the main checkout, another seat's
+  # worktree or one no role names. up refuses one put there after check too (ensure_worktree).
+  def validate_worktree_links
+    roles.each_key do |id|
+      next unless workdir_type(id) == 'worktree' && File.symlink?(workdir(id))
+
+      to = (File.readlink(workdir(id)) rescue '?')
+      die "roles.#{id}: #{log_field(workdir(id))} is not a worktree of #{log_field(repo_path)} of its own (it is a link to #{log_field(to)}), " \
+          'so no seat starts there. Move it aside and run up again: up then makes the worktree.'
+    end
+  end
+
   def read_prompt_file(rel)
     f = expand(rel)
     die "prompt file not found: #{f}" unless File.file?(f)
@@ -2830,7 +2866,16 @@ class TeamConfig
   def warnings
     held_message_warnings + merge_warnings + triage_warnings + state_warnings + note_deny_warnings + memory_warnings + limit_warnings +
       git_dir_warnings +
-      project_settings_warnings
+      project_settings_warnings + workdir_warnings
+  end
+
+  # Two project roles on one folder (#411): allowed, as a project folder is not made or set up by up, but
+  # their seats share every file there, so check names them.
+  def workdir_warnings
+    same_workdirs.select { |o, id| workdir_type(o) == 'project' && workdir_type(id) == 'project' }.map do |o, id|
+      "note: roles.#{o} and roles.#{id} work in one folder (#{log_field(workdir(o))}): their seats share every file in it, " \
+        'uncommitted work included.'
+    end
   end
 
   # The Edit denies on the main checkout's git hooks and config name <repo.path>/.git/... (#590, #599).
@@ -3169,6 +3214,9 @@ class TeamConfig
     end
     validate_state_work
     validate_tmpdir_overlap
+    # Not for the commands that stop, list or message a running team (missing_ok): a team already running in
+    # such folders can still be stopped and reached, and check and up refuse it (tl on #699).
+    validate_workdir_same unless missing_ok
     validate_limits
     validate_review
     prompts_common
