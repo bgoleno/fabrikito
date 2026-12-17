@@ -3404,10 +3404,11 @@ pause_seat() {
 }
 # pause_in_team: 0 when this command runs in a pane of a session the down it runs would stop (a seat of this
 # team's, or a leftover one), 2 when that cannot be told for a pane (its parent chain could not be read), else 1.
-# By the panes, not the server: on the default server the owner's own terminal may descend from it too.
+# By the panes, not the server: on the default server the owner's own terminal may descend from it too. A seat's
+# session is reached by its name (=<name>:), a leftover one by its session id, as down does (leftover_sessions).
 pause_in_team() {
   local r s p pu rc=1 list=""
-  for r in $ROLES; do if alive "$r"; then list="$list$(session "$r")"$'\n'; fi; done
+  for r in $ROLES; do if alive "$r"; then list="$list=$(session "$r"):"$'\n'; fi; done
   while IFS=$'\t' read -r s _; do [ -z "$s" ] || list="$list$s"$'\n'; done < <(leftover_sessions)
   while IFS= read -r s; do
     [ -n "$s" ] || continue
@@ -3416,7 +3417,7 @@ pause_in_team() {
       pu=0; pid_under $$ "$p" || pu=$?
       [ "$pu" != 0 ] || return 0
       [ "$pu" != 2 ] || rc=2
-    done < <(tmux_call list-panes -s -t "=$s:" -F '#{pane_pid}' 2>/dev/null)
+    done < <(tmux_call list-panes -s -t "$s" -F '#{pane_pid}' 2>/dev/null)
   done <<<"$list"
   return $rc
 }
