@@ -58,6 +58,20 @@ out=$(cat $T/pzin.out 2>&1); rc=$(cat $T/pzin.rc 2>/dev/null) || rc=none
 # Where that failed, what it did is undone, so that the cases after it test what they name.
 [ ! -e $PZS/resume ] || rm -rf "$PZS/resume"
 pz_all || pzr $S -c $T/pz.yaml up --no-view
+# The same in a leftover session (a seat started under a role the team file names no more), which the down
+# stops too. pause reaches it by its session id, as down does (leftover_sessions).
+pz_yaml $T/pz.yaml; printf '  px: { title: PX, workdir: { type: project, path: %s/pzproj }, prompt_text: "px" }\n' $T >> $T/pz.yaml
+pzr $S -c $T/pz.yaml up --no-view px
+pz_yaml $T/pz.yaml
+rm -f "$T/pzin.rc" "$T/pzin.out"
+tmux -S "$PZSOCK" new-window -d -t "=pz-px:" "env -u TMUX -u TMUX_TMPDIR TEAM_STATE_DIR=$PZS FABRIKITO_RUN_LOCK=$T/pzlock/lock TEAM_VIEW=0 $S -c $T/pz.yaml pause --yes >$T/pzin.out 2>&1; echo \$? >$T/pzin.rc"
+n=0; while [ ! -s $T/pzin.rc ] && [ $n -lt 60 ]; do sleep 0.5; n=$((n + 1)); done
+out=$(cat $T/pzin.out 2>&1); rc=$(cat $T/pzin.rc 2>/dev/null) || rc=none
+[ "$rc" != none ] && [ "$rc" != 0 ] && echo "$out" | grep -qF "outside the team" && pz_all && pz_up px && [ ! -e $PZS/resume ] \
+  && ok "pause --yes run in a leftover session of the team is refused before it stops any seat" || { bad "pause --yes in a leftover session"; pz_show; }
+[ ! -e $PZS/resume ] || rm -rf "$PZS/resume"
+! pz_up px || tmux -S "$PZSOCK" kill-session -t "=pz-px:"
+pz_all || pzr $S -c $T/pz.yaml up --no-view
 
 # Each refusal: named, and nothing is stopped or written.
 echo x > "$PZA/pz-untracked"
