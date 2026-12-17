@@ -13,6 +13,12 @@ runs on the default tmux server, as 0.4.0 does. Run `./fabrikito check` once: 0.
 below), which 0.4.0 passed on to every seat. It also refuses a role's `session:` that holds a `.` or
 a `:`, or starts with `$` ([#461](../../../issues/461)). If yours does, change the name. A seat 0.4.0 started
 under the old name keeps running: `status` lists it as a LEFTOVER of the team, and `down --yes` stops it.
+`check` also refuses two roles that resolve to one working folder when either is a worktree seat (for
+example a copied role block that kept its `workdir.name`), and a link at a worktree seat's path
+([#411](../../../issues/411), [#710](../../../issues/710), below): give each role a folder of its own.
+And `up` refuses an existing git tree at a worktree seat's path that is not a worktree of `repo.path` of
+its own, where 0.4.0 started the seat in it. Move it aside, with the command the message gives, and run
+`up` again: `up` then makes the worktree.
 
 One case needs a step: a team on the default server, run from a shell outside tmux whose `TMUX_TMPDIR`
 names a folder with a colon in its name, or a file. 0.4.0 ran such a team on the server under `/tmp`;
@@ -215,6 +221,35 @@ beside the running one. The same holds for a move back to `default`.
   git-ignored files ([#668](../../../issues/668)).
 - [Knowledge pages](knowledge.md#the-pages-own-check) says what the pages' own check refuses and how
   to run it ([#603](../../../issues/603)).
+- Two new pages: GitHub's hosted `macos-26` runner image has no `timeout` command, and
+  `gh pr checks --json startedAt` gives a queued check the time it was created, which changes when its
+  job starts ([#716](../../../issues/716)).
+
+**A worktree seat starts only in a worktree of its own** ([#411](../../../issues/411), [#710](../../../issues/710))
+
+- `up` takes an existing folder at a worktree seat's path only when it is a worktree of `repo.path` of its
+  own. A clone of its own, a folder inside another repository or inside the main checkout, or the main
+  checkout itself is refused before anything runs there: the message names the folder, the repository
+  and the reason, and gives the command that moves it aside. 0.4.0 started the seat in such a folder,
+  with that tree's gate and start context.
+- `check` and `up` refuse two roles that resolve to one working folder, compared as real paths, when
+  either is a worktree seat, naming both roles; two `project` roles on one folder pass, with a note. They
+  also refuse a link at a worktree seat's path, whatever it leads to. The commands that stop, list or
+  message a running team do not refuse two roles on one folder, so such a team can still be stopped. See
+  `workdir.name` in [The team file](team-file.md#its-parts).
+
+**Every tmux target reaches its session, and leftovers are found by session id** ([#461](../../../issues/461))
+
+- Every session target fabrikito uses is written `=<name>:`, so it reaches a session whose name holds a
+  dot (one started from an older team file). The attach command that `view` and `attach` print has the
+  colon too.
+- Every command refuses a session name that holds a `.` or a `:`, or starts with `$` (above): tmux reads
+  them as a pane, the end of the session's part and a session id, and some tmux builds turn a `.` into
+  `_` when they make a session. The message names the key and the value.
+- `status` lists a leftover session of the team, and `down --yes` stops it, by its tmux session id, not
+  its name. `down --yes` reads the session's values again by that id just before it kills it, and kills
+  only if the role and the team file are still the ones it listed. `say`'s check of another session's
+  sender reads that session by its id too.
 
 **A held-point marker is posted with an exact command** ([#697](../../../issues/697))
 
@@ -313,6 +348,16 @@ beside the running one. The same holds for a move back to `default`.
 - The Linux CI job gives the end-to-end test a time limit of its own, and a run that stops before its
   `RESULT` line shows an error naming the limit or the exit status, the area and the count of `FAIL` lines
   ([#689](../../../issues/689), [On Linux](testing.md#on-linux)).
+- A second CI job, `e2e-macos`, runs the syntax checks, `test/lint-portable.sh` and the whole end-to-end
+  test on a GitHub-hosted macOS runner on every pull request. Its check is not required before a merge.
+  A run takes about two hours, with limits of its own (200 minutes for the test, 210 for the job), and
+  its notices give the result line, each area's start and the wait for a runner
+  ([#702](../../../issues/702), [#719](../../../issues/719),
+  [On a hosted macOS runner](testing.md#on-a-hosted-macos-runner)).
+- Two end-to-end runs at once share no folder: every folder a case makes outside the scratch folder is
+  named by the run's name and its pid, and no case writes into the tree under test. A run fails if it
+  made a `.state` in that tree ([#701](../../../issues/701),
+  [More than one run at a time](testing.md#more-than-one-run-at-a-time)).
 - The tmux guard makes tmux's own check of its folder `tmux-<uid>`, which `-S` skips, and refuses as tmux
   would ([#516](../../../issues/516), [The tmux guard](testing.md#the-tmux-guard)).
 - The refusal of a hard link at the message log and at the gate hook's log and count, and of a team's
