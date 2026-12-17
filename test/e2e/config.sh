@@ -330,13 +330,16 @@ Y
   # file each: a worktree seat under a storage.volume link (wt), the team file's own folder (tf), the wrapper
   # (wr), a link under the repository's .claude/ (rc), a folder under Claude Code's config folder that its rules
   # name (cc, its skills/), the default state folder while a state: key names another (ds), and another team's state,
-  # listed (ol) or found beside this team's (of).
+  # listed (ol) or found beside this team's (of). The default state folder is <install>/.state/<team>, and the
+  # install is where lib/ really is, so ds runs from a copy of the install under $V ($V/inst, lib copied): its
+  # link never goes into the tree under test, which two runs from one checkout share (#701).
   mkdir -p "$V/w$VX" "$V/t$VX" "$V/wr$VX" "$V/c$VX" "$V/sk$VX" $V/rc/.git $V/rc/.claude $V/ccfg $V/dsgood $V/sr/tv \
     "$V/ds$VX/settings" "$V/ds$VX/launch" "$V/ds$VX/prompts" "$V/ot$VX/settings" "$V/ot$VX/launch" "$V/ot$VX/prompts" \
     "$V/sr/o$VX/settings" "$V/sr/o$VX/launch" "$V/sr/o$VX/prompts" \
     && ln -s "$V/w$VX" $V/lw && ln -s "$V/t$VX" $V/lt && ln -s "$V/wr$VX" $V/lwr && printf '#!/bin/sh\nexec "$@"\n' > "$V/wr$VX/wrap" \
     && chmod +x "$V/wr$VX/wrap" && printf "{}\n" > "$V/c$VX/settings.json" && ln -s "$V/c$VX/settings.json" $V/rc/.claude/settings.json && ln -s "$V/sk$VX" $V/ccfg/skills \
-    && ln -s "$V/ot$VX" $V/lot && mkdir -p $SRC/.state && ln -s "$V/ds$VX" "$SRC/.state/e493-$$" || bad "v493: fixtures"
+    && ln -s "$V/ot$VX" $V/lot && mkdir -p $V/inst/.state && cp $SRC/fabrikito $V/inst/fabrikito && cp -R $SRC/lib $V/inst/lib \
+    && ln -s $SRC/roles $V/inst/roles && ln -s $SRC/plugin $V/inst/plugin && ln -s "$V/ds$VX" "$V/inst/.state/e493" || bad "v493: fixtures"
   # v493y <file> <team> <repo> <storage volume> <sessions.claude> <extra top-level line> <extra role>
   v493y() {
     cat > "$1" <<Y
@@ -356,29 +359,28 @@ Y
   v493y $V/wr.yaml tv $T/repo $VOL "wrapper: $V/lwr/wrap" "" ""
   v493y $V/rc.yaml tv $V/rc $VOL "" "" ""
   v493y $V/cc.yaml tv $T/repo $VOL "" "" ""
-  v493y $V/ds.yaml "e493-$$" $T/repo $VOL "" "state: $V/dsgood" ""
+  v493y $V/ds.yaml e493 $T/repo $VOL "" "state: $V/dsgood" ""
   v493y $V/ol.yaml tv $T/repo $VOL "" "other_teams: [ { state: $V/lot } ]" ""
   v493y $V/of.yaml tv $T/repo $VOL "" "" ""
   wbad=
   for k in wt tf wr rc cc ds ol of; do
-    f=$V/$k.yaml; e=""
+    f=$V/$k.yaml; e=""; vs=$S
     case $k in
       wt) vr="$RV/w\\xFF" ;;
       tf) vr="$RV/t\\xFF"; f=$V/lt/team.yaml ;;
       wr) vr="$RV/wr\\xFF" ;;
       rc) vr="$RV/c\\xFF" ;;
       cc) vr="$RV/sk\\xFF"; e="CLAUDE_CONFIG_DIR=$V/ccfg" ;;
-      ds) vr="$RV/ds\\xFF" ;;
+      ds) vr="$RV/ds\\xFF"; vs=$V/inst/fabrikito ;;
       ol) vr="other_teams entry 1 (state) ($V/lot) leads to a folder whose name is not valid UTF-8 ($RV/ot\\xFF)" ;;
       of) vr="holds a team's state folder whose name is not valid UTF-8 ($V/sr/o\\xFF)"; e="TEAM_STATE_DIR=$V/sr/tv" ;;
     esac
-    vout=$(env $e $S -c "$f" check 2>&1); vrc=$?
+    vout=$(env $e $vs -c "$f" check 2>&1); vrc=$?
     [ $vrc != 0 ] || wbad="$wbad $k-check(rc 0)"
     echo "$vout" | grep -qF "team config error: " && echo "$vout" | grep -qF "not valid UTF-8" && echo "$vout" | grep -qF "$vr" || wbad="$wbad $k-message"
     echo "$vout" | grep -qE '\.rb:[0-9]+:in' && wbad="$wbad $k-stack-trace"
     case "$wbad" in *" $k-"*) echo "$vout" | tail -3 | LC_ALL=C cat -v ;; esac
   done
-  rm -f "$SRC/.state/e493-$$"
   [ -z "$wbad" ] && ok "check refuses every other folder whose real path becomes a rule (worktree seat, team file, wrapper, repo .claude link, a folder under Claude Code's config folder, default state folder, other teams listed and found) when its name is not UTF-8, naming it escaped, never a stack trace (#493)" \
     || bad "a folder that becomes a rule through a link to a folder whose name is not UTF-8:$wbad"
   # A part after the link that does not exist yet and is not ASCII (tl on #491). On Ruby 3.2 File.realpath tags a

@@ -89,7 +89,8 @@ cp teams/example.yaml teams/team.yaml     then edit it: repo, project, storage, 
                                           (never one a running process works in)
 ./fabrikito down --yes [role...]         kill seats (worktrees are kept)
 ./fabrikito run-exclusive -- <command>   run a heavy command (a gate, an e2e run) one at a time on this
-                                          host, waiting for the run before it (needs no team file)
+                                          host (or as many at once as run-exclusive.slots allows),
+                                          waiting for the run before it (needs no team file)
 ./fabrikito -c path/to/other.yaml up     use a different team file
 ```
 
