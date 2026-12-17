@@ -567,6 +567,25 @@ else
   y_dn=$(ys down --yes 2>&1); y_rc=$?
   [ $y_rc = 0 ] && tmux has-session -t "$y_hid" 2>/dev/null && ! tmux has-session -t '=ty-b:' 2>/dev/null \
     && ok "down --yes leaves the session of the client a seat's name reaches, and stops the default-named seat" || { bad "down --yes with a seat named as a client's tty (rc=$y_rc)"; echo "$y_dn" | tail -3; }
+  # A session name may hold spaces. Named "<tty> <tty> <tty>", the client's session printed beside seat a's name
+  # reads "<tty> <tty> <tty> <tty>", whose two halves are equal: the compare must still see that the names differ
+  # (tl on #721). The client stays attached through the rename, so =<tty>: still reaches the session.
+  tmux rename-session -t "$y_hid" "$y_tn $y_tn $y_tn"
+  if [ "$(tmux display-message -p -t "=$y_tn:" '#{session_id}' 2>/dev/null)" != "$y_hid" ]; then
+    bad "test setup: =$y_tn: does not reach the renamed ty-host ($y_hid)"
+  else
+    y_st=$(ys status 2>&1)
+    echo "$y_st" | grep -qE "^a +R a +$y_tn +down" \
+      && ok "status shows a seat named as a client's tty down when that client's session is named with the tty's name and spaces" || { bad "status of a seat named as a client's tty, its session named with spaces"; echo "$y_st" | grep -E '^a '; }
+    y_k0=$(wc -c < $T/keys-709.log 2>/dev/null | tr -d ' '); y_k0=${y_k0:-0}
+    y_sa=$(TEAM_ROLE=b ys say a "to-a2-709" 2>&1); y_rc=$?
+    y_k1=$(wc -c < $T/keys-709.log 2>/dev/null | tr -d ' '); y_k1=${y_k1:-0}
+    [ $y_rc != 0 ] && echo "$y_sa" | grep -qF "not delivered: a is down ($y_tn)" && [ "$y_k1" = "$y_k0" ] && ! tmux capture-pane -p -t "$y_hid" | grep -qF "to-a2-709" \
+      && ok "say delivers nothing to a client's session named with the tty's name and spaces" || { bad "say to a seat named as a client's tty, its session named with spaces (rc=$y_rc)"; echo "$y_sa" | tail -2; }
+    y_dn=$(ys down --yes 2>&1); y_rc=$?
+    [ $y_rc = 0 ] && tmux has-session -t "$y_hid" 2>/dev/null \
+      && ok "down --yes leaves a client's session named with the tty's name and spaces" || { bad "down --yes with the client's session named with spaces (rc=$y_rc)"; echo "$y_dn" | tail -3; }
+  fi
 fi
 # The client goes with ty-hold; both sessions are stopped by their ids.
 for x in "$y_kid" "$y_hid"; do [ -n "$x" ] && tmux kill-session -t "$x" 2>/dev/null; done

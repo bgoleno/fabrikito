@@ -251,16 +251,19 @@ check_role() {
 # that client's session. So the name tmux gives back is compared with the seat's. One display-message prints
 # the session's id, its name and the seat's name, which goes through the same printing as the session's: tmux
 # 3.0 to 3.4 print a $ that a letter, _ or { follows with a backslash before it (foreign_session), so the two
-# names are compared as printed, the second half against the first. The seat's name holds no '#'
-# (lib/team_config.rb refuses one), so the only character the format reads in it is %, doubled for strftime.
+# names are compared as printed, the second half against the first. A session name may hold spaces, so equal
+# halves alone do not make equal names ("t t t" beside "t" reads "t t t t"): the text must also hold exactly the
+# seat name's spaces twice and one between, and then its second half is the seat's name as printed and the first
+# the session's (tl on #721). The seat's name holds no '#' (lib/team_config.rb refuses one), so the only character
+# the format reads in it is %, doubled for strftime.
 seat_sid() {
-  local sess out id rest h
+  local sess out id rest h sp
   sess=$(session "$1")
   out=$(tmux_call -u display-message -p -t "=$sess:" "#{session_id} #{session_name} ${sess//\%/%%}" 2>/dev/null) || return 1
   id=${out%% *}; rest=${out#* }
   session_id_ok "$id" || return 1
-  h=$(( (${#rest} - 1) / 2 ))
-  [ $(( ${#rest} % 2 )) = 1 ] && [ "${rest:h:1}" = ' ' ] && [ "${rest:0:h}" = "${rest:h+1}" ] || return 1
+  h=$(( (${#rest} - 1) / 2 )); sp=${sess//[! ]/}
+  [ $(( ${#rest} % 2 )) = 1 ] && [ "${rest:h:1}" = ' ' ] && [ "${rest:0:h}" = "${rest:h+1}" ] && [ "${rest//[! ]/}" = "$sp $sp" ] || return 1
   printf '%s\n' "$id"
 }
 # seat_t <role>: the target of the seat's session, $<id>: (seat_sid), which tmux reads as that session only;
