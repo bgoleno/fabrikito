@@ -134,17 +134,43 @@ pzra=$(cat $PZS/resume/pa 2>/dev/null); pzrb=$(cat $PZS/resume/pb 2>/dev/null)
   || { bad "pause's resume records"; pz_show; echo "$pzra"; echo "$pzrb"; ls $PZS/resume; }
 [ "$(fs_mode $PZS/resume)" = 700 ] && [ "$(fs_mode $PZS/resume/pa)" = 600 ] && ok "the resume folder and its records are the owner's only" || { bad "resume folder modes $(fs_mode $PZS/resume) $(fs_mode $PZS/resume/pa)"; }
 
-# --force never writes a record without a head: a seat whose HEAD git cannot read gets none, and loses its old one.
+# A refusal --force does not skip (no head to record, or no place for a record), found with the seats running:
+# pause refuses before down, stops no seat and changes no record (tl on #717).
+pzr $S -c $T/pz.yaml up --no-view
 pzg=$(git -C "$PZA" rev-parse --absolute-git-dir)
 cp "$pzg/HEAD" $T/pz-head
+pzsum=$(cat $PZS/resume/pa $PZS/resume/pb | cksum)
 printf 'ref: refs/heads/pz-nope\n' > "$pzg/HEAD"
 pzr $S -c $T/pz.yaml pause --yes --force
+[ $rc -ne 0 ] && echo "$out" | grep -F "REFUSE pa: " | grep -qF "cannot read the HEAD" && echo "$out" | grep -qF "does not skip" && pz_all && [ "$(cat $PZS/resume/pa $PZS/resume/pb | cksum)" = "$pzsum" ] \
+  && ok "pause --force refuses before down a seat whose HEAD git cannot read, stops no seat and changes no record" || { bad "pause --force with an unreadable HEAD before down"; pz_show; }
+cp $T/pz-head "$pzg/HEAD"
+pzsum=$(cksum < $PZS/resume/pa)
+rm -f "$PZS/resume/pb"; mkdir $PZS/resume/pb
+pzr $S -c $T/pz.yaml pause --yes --force
+[ $rc -ne 0 ] && echo "$out" | grep -F "REFUSE pb: " | grep -qF "not a regular file" && echo "$out" | grep -qF "does not skip" && pz_all && [ -z "$(ls -A $PZS/resume/pb)" ] && [ "$(cksum < $PZS/resume/pa)" = "$pzsum" ] \
+  && ok "pause --force refuses before down a resume/<role> that is a folder, stops no seat and changes no record" || { bad "pause --force with a folder for a resume record before down"; pz_show; }
+rmdir "$PZS/resume/pb"
+mv $PZS/resume $T/pz-resume-saved; printf 'x\n' > $PZS/resume
+pzr $S -c $T/pz.yaml pause --yes --force
+[ $rc -ne 0 ] && echo "$out" | grep -F "REFUSE pa: " | grep -qF "not a real folder" && echo "$out" | grep -qF "does not skip" && pz_all && [ "$(cat $PZS/resume)" = x ] \
+  && ok "pause --force refuses before down a resume folder that is a file, and stops no seat" || { bad "pause --force with a file for the resume folder"; pz_show; }
+rm -f "$PZS/resume"; mv $T/pz-resume-saved $PZS/resume
+# The same, arising as a seat stops (after pass 1): pass 2 writes no record for that seat, even with --force,
+# removes its old one, and writes the others'. A process in the seat's worktree makes the change once the
+# team's tmux server has ended; pass 2 waits for it before it reads that seat.
+bash -c 'cd "$1" || exit; n=0; while tmux -S "$2" has-session 2>/dev/null && [ $n -lt 600 ]; do sleep 0.2; n=$((n + 1)); done; sleep 1; printf "ref: refs/heads/pz-nope\n" > "$3"' pz "$PZA" "$PZSOCK" "$pzg/HEAD" &
+pzl=$!
+pzr $S -c $T/pz.yaml pause --yes --force
+wait $pzl
 [ $rc -ne 0 ] && echo "$out" | grep -qF "no resume record for pa" && [ ! -e $PZS/resume/pa ] && [ -f $PZS/resume/pb ] \
   && ok "pause --force writes no resume record for a seat whose HEAD git cannot read, and removes its old one" || { bad "pause --force with an unreadable HEAD"; pz_show; cat $PZS/resume/pa 2>&1 | head -3; }
 cp $T/pz-head "$pzg/HEAD"
-# A resume/<role> that is a folder: no record is written into it, even with --force, and that seat is refused.
-rm -f "$PZS/resume/pb"; mkdir $PZS/resume/pb
+pzr $S -c $T/pz.yaml up --no-view
+bash -c 'cd "$1" || exit; n=0; while tmux -S "$2" has-session 2>/dev/null && [ $n -lt 600 ]; do sleep 0.2; n=$((n + 1)); done; sleep 1; rm -f "$3"; mkdir "$3"' pz "$PZB" "$PZSOCK" "$PZS/resume/pb" &
+pzl=$!
 pzr $S -c $T/pz.yaml pause --yes --force
+wait $pzl
 [ $rc -ne 0 ] && echo "$out" | grep -F "REFUSE pb: " | grep -qF "not a regular file" && [ -d $PZS/resume/pb ] && [ -z "$(ls -A $PZS/resume/pb)" ] && [ -f $PZS/resume/pa ] \
   && ok "pause --force writes no record into a resume/<role> that is a folder, refuses that seat and writes the others'" || { bad "pause with a folder for a resume record"; pz_show; ls -A $PZS/resume/pb 2>&1; }
 rmdir "$PZS/resume/pb"
@@ -155,7 +181,7 @@ pzr bash -c 'cd "$1" && exec "$2" -c "$3" pause --yes' pz "$PZA" "$S" "$T/pz.yam
 
 # Pass 2 waits for a seat's processes to end before it reads its worktree: a commit made as the seat stops is seen.
 pzr $S -c $T/pz.yaml up --no-view
-bash -c 'cd "$1" || exit; n=0; while tmux -S "$2" has-session 2>/dev/null && [ $n -lt 600 ]; do sleep 0.2; n=$((n + 1)); done; sleep 2; git commit -q --allow-empty -m "pz late"' pz "$PZA" "$PZSOCK" &
+bash -c 'cd "$1" || exit; n=0; while tmux -S "$2" has-session 2>/dev/null && [ $n -lt 600 ]; do sleep 0.2; n=$((n + 1)); done; sleep 1; git commit -q --allow-empty -m "pz late"' pz "$PZA" "$PZSOCK" &
 pzl=$!
 pzr $S -c $T/pz.yaml pause --yes
 wait $pzl
