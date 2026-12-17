@@ -167,7 +167,10 @@ wait $pzl
   && ok "pause --force writes no resume record for a seat whose HEAD git cannot read, and removes its old one" || { bad "pause --force with an unreadable HEAD"; pz_show; cat $PZS/resume/pa 2>&1 | head -3; }
 cp $T/pz-head "$pzg/HEAD"
 pzr $S -c $T/pz.yaml up --no-view
-bash -c 'cd "$1" || exit; n=0; while tmux -S "$2" has-session 2>/dev/null && [ $n -lt 600 ]; do sleep 0.2; n=$((n + 1)); done; sleep 1; rm -f "$3"; mkdir "$3"' pz "$PZB" "$PZSOCK" "$PZS/resume/pb" &
+# The folder is made when pa's record appears: pass 2 writes it just before it checks pb, so a check of pb's
+# entry made before pass 2's wait for this process would miss the folder.
+rm -f "$PZS/resume/pa"
+bash -c 'cd "$1" || exit; n=0; while tmux -S "$2" has-session 2>/dev/null && [ $n -lt 600 ]; do sleep 0.2; n=$((n + 1)); done; n=0; while [ ! -f "$4" ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n + 1)); done; rm -f "$3"; mkdir "$3"' pz "$PZB" "$PZSOCK" "$PZS/resume/pb" "$PZS/resume/pa" &
 pzl=$!
 pzr $S -c $T/pz.yaml pause --yes --force
 wait $pzl
