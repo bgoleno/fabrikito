@@ -127,7 +127,8 @@ Options:
   - A refusal stops nothing. Without `--yes` it is a dry run, as `down`'s is: it checks and says what it
     would do. `--force` skips the refusals, but never writes a record for a seat whose `HEAD` git cannot
     read, or where `<state>/resume/<role>` is not a regular file or `<state>/resume` not a folder. Found
-    while the seats run, these refuse even with `--force`, and stop nothing.
+    while the seats run, these refuse even with `--force`, and stop nothing; without `--force`, the
+    refusal says so rather than suggesting it.
   - Then it runs `down --yes`, and checks each seat again on the head `down` left, since a seat works
     until it is stopped. This pass first waits a few seconds for the processes still working in a seat's
     worktree to end, and refuses one that does not (one a seat started, which outlived it), then reads the
@@ -136,7 +137,9 @@ Options:
     `remote`, `forced` (what `--force` skipped for it, or `none`), `host` (the host's id, as other records
     hold it) and `paused` (UTC). A `project` seat gets none. A seat that fails this pass gets no record,
     and `pause` exits 1 naming it, with the team down: fix it and run `pause` again, which writes the
-    missing records. A worktree seat with no worktree gets none, and an earlier record of its is removed.
+    missing records. A worktree seat with no worktree gets none, and an earlier record of its is removed,
+    unless the storage volume is no longer mounted by then: that seat fails this pass, even with `--force`,
+    and its record is kept.
   - The handoff is not `pause`'s step. Ask every seat to run `fabrikito:handoff` (it commits and pushes
     its work and rewrites its note) before `pause`: `pause` checks the result and types into no seat.
 - `down` stops the seats the team file names now. A seat started from an older version of the file

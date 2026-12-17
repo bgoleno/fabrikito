@@ -3503,7 +3503,12 @@ cmd_pause() {
     while IFS= read -r line; do echo "REFUSE run lock: $line"; PZ_SKIP="$PZ_SKIP*"$'\t'"run lock: $line"$'\n'; n=$((n + 1)); done <<<"$lock"
   fi
   if [ "$n" -gt 0 ] && [ "$force" = 0 ]; then
-    echo "pause refused: $n problem(s) above. No seat was stopped and no resume record written. Fix them (a seat runs fabrikito:handoff, which commits and pushes its work and rewrites its note), or pass --force to pause anyway."
+    # With a refusal --force does not skip among them, offering --force would only lead to the refusal below (tl on #717).
+    if [ -n "$hard" ]; then
+      echo "pause refused: $n problem(s) above, and one is a refusal --force does not skip (git cannot read a seat's HEAD, or its resume record has no place to go). No seat was stopped and no resume record written. Fix them (a seat runs fabrikito:handoff, which commits and pushes its work and rewrites its note), then run pause again."
+    else
+      echo "pause refused: $n problem(s) above. No seat was stopped and no resume record written. Fix them (a seat runs fabrikito:handoff, which commits and pushes its work and rewrites its note), or pass --force to pause anyway."
+    fi
     exit 1
   fi
   # A refusal --force does not skip, found with the seats running: stopping them could not end in a record (tl on #717).
@@ -3528,6 +3533,13 @@ cmd_pause() {
     fi
     if [ -z "$PZ_DIR" ]; then
       # A worktree seat with no worktree: up makes it from the base, so an earlier pause's record must not stay.
+      # Unless the storage volume went away after pass 1 checked it (during down): then the worktree is hidden, not
+      # gone, and its record stays (sec on #717). --force does not skip this either.
+      if [ "$(wtype "$r")" = worktree ] && ! volume_ok; then
+        echo "REFUSE $r: storage volume $VOLUME is not mounted now, so its worktree cannot be read: its resume record, if any, is kept"
+        fails=$((fails + 1))
+        continue
+      fi
       if [ "$(wtype "$r")" = worktree ] && pause_rm_record "$r"; then echo "removed $r's earlier resume record: it has no worktree now"; fi
       continue
     fi
