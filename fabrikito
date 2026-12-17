@@ -3462,7 +3462,7 @@ cmd_pause() {
     exit 1
   fi
   if [ "$yes" = 0 ]; then
-    echo "would stop the team ($SELF -c $CONFIG down --yes) and write a resume record for each worktree seat in $STATE/resume$([ "$n" = 0 ] || echo ", skipping the $n refusal(s) above (--force)"); rerun with --yes"
+    echo "would stop the team ($SELF -c $(shell_q "$CONFIG") down --yes) and write a resume record for each worktree seat in $STATE/resume$([ "$n" = 0 ] || echo ", skipping the $n refusal(s) above (--force)"); rerun with --yes"
     return 0
   fi
   cmd_down "${downargs[@]}"
