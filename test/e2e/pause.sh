@@ -233,20 +233,22 @@ pz_yaml $T/pz.yaml
 # sees as gone and remove its record (sec on #717). Unmounting a real volume is not something a test can do, nor
 # time inside down's few seconds, so a df stand-in (mount_of reads df -P) answers for / once a flag file is there,
 # as for a folder that is no mount point, and the seat's worktree is moved aside at the same moment. A process in
-# pb's worktree makes both changes once the server has ended; pass 2 waits for it before it reads pb.
+# pb's worktree makes both changes once the server has ended, and leaves it only by the move (to a name that pb's
+# path is no prefix of): pass 2 waits for it, so it reads pb after both. Whether pa is read before or after them
+# is timing, so the case asserts nothing of pa.
 mkdir -p $T/pzdf
 printf '#!/bin/bash\n# df stand-in (pause): once %s exists, df of the storage volume answers for /.\nif [ -e %s ] && [ "${!#}" = %s ]; then set -- "${@:1:$(($# - 1))}" /; fi\nexec %s "$@"\n' \
   "$T/pzdf/off" "$T/pzdf/off" "$VOL" "$(command -v df)" > $T/pzdf/df
 chmod +x $T/pzdf/df
 pzb_ck=$(cksum < $PZS/resume/pb)
-bash -c 'cd "$1" || exit; n=0; while tmux -S "$2" has-session 2>/dev/null && [ $n -lt 600 ]; do sleep 0.2; n=$((n + 1)); done; sleep 1; : > "$3"; cd / && mv "$1" "$1.away"' pz "$PZB" "$PZSOCK" "$T/pzdf/off" &
+bash -c 'cd "$1" || exit; n=0; while tmux -S "$2" has-session 2>/dev/null && [ $n -lt 600 ]; do sleep 0.2; n=$((n + 1)); done; sleep 1; : > "$3"; mv "$1" "$4"' pz "$PZB" "$PZSOCK" "$T/pzdf/off" "$VOL/$ROOT/pz-away-pb" &
 pzl=$!
 pzr env "PATH=$T/pzdf:$PATH" $S -c $T/pz.yaml pause --yes --force
 wait $pzl
-[ $rc -ne 0 ] && echo "$out" | grep -F "REFUSE pb: " | grep -qF "not mounted" && ! echo "$out" | grep -qF "paused:" && [ "$(cksum < $PZS/resume/pb)" = "$pzb_ck" ] && [ -f $PZS/resume/pa ] \
+[ $rc -ne 0 ] && echo "$out" | grep -F "REFUSE pb: " | grep -qF "not mounted" && ! echo "$out" | grep -qF "paused:" && [ "$(cksum < $PZS/resume/pb)" = "$pzb_ck" ] \
   && ok "pause keeps a seat's resume record when the storage volume is gone after down, and does not say paused" || { bad "pause with the storage volume gone after down"; pz_show; ls $PZS/resume 2>&1; }
 rm -f "$T/pzdf/off"
-[ ! -d "$PZB.away" ] || mv "$PZB.away" "$PZB"
+[ ! -d "$VOL/$ROOT/pz-away-pb" ] || mv "$VOL/$ROOT/pz-away-pb" "$PZB"
 pzr $S -c $T/pz.yaml down --yes
 
 # The pass after down: a process still at work in a seat's worktree gets that seat no record, and pause exits 1.
