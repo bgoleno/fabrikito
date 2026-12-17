@@ -160,10 +160,12 @@ jobs:
             echo "::error title=e2e stopped before its RESULT line::$msg"
             echo "$msg" >> "$GITHUB_STEP_SUMMARY"
           fi
-          echo "::notice title=e2e on macOS, each area's start::$areas"
+          # No comma in a title, here or in any other: a comma ends a parameter of a workflow command, so
+          # the runner showed "e2e on macOS, each area's start" as "e2e on macOS" only (#719).
+          echo "::notice title=e2e on macOS (each area's start)::$areas"
           if [ "$fails" != 0 ]; then
             # One annotation, its lines joined as the runner reads them (%0A), each cut to 300 characters.
             first=$(grep '^FAIL' "$log" | head -n 10 | tr -d '\r' | cut -c1-300 | sed -e 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }' || true)
-            echo "::error title=e2e on macOS, $fails FAIL lines (the first 10)::$first"
+            echo "::error title=e2e on macOS with $fails FAIL lines (the first 10)::$first"
           fi
           exit "$rc"
