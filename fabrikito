@@ -3411,6 +3411,14 @@ cmd_pause() {
   done
   [ "$default_ok" = 1 ] || refuse_default_tmux pause "stop seats"
   refuse_state_mismatch pause "$state_ok"
+  # A storage volume that is not mounted hides every worktree: each worktree seat would read as one with none,
+  # the team would be stopped, and pass 2 would remove the records an earlier pause wrote (tl on #717). Nothing
+  # can be checked there, so --force does not skip this.
+  for r in $ROLES; do
+    [ "$(wtype "$r")" = worktree ] || continue
+    volume_ok || die "storage volume $VOLUME is not mounted, so the worktree seats' worktrees cannot be read: mount it, then run pause again. No seat was stopped and no resume record changed."
+    break
+  done
   # The down that pause --yes runs would stop a seat's session that pause runs in, before the second pass and
   # the records (tl on #717). A dry run stops nothing, so it may run there.
   if [ "$yes" = 1 ]; then

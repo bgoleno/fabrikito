@@ -105,6 +105,8 @@ Options:
   - Run it from your own terminal, outside the team, and from a folder that is no seat's worktree. The
     `down` it runs would stop a seat's session that it runs in, so `pause --yes` refuses there (a dry run
     works). From a seat's shell, as for `up` and `down`, it needs the team file named with `-c`.
+  - A team with a worktree seat whose storage volume is not mounted is refused before any check, even with
+    `--force`: its worktrees cannot be read, and each seat would look like one with no worktree.
   - First it checks every seat while the seats run, and refuses, naming each failure, when:
     - a seat's progress note (`notes/<role>.md`) is missing, or its first line does not start with `Status: `;
     - a worktree seat's worktree has uncommitted or untracked files;
