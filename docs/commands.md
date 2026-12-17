@@ -167,6 +167,17 @@ key. Team files other than the example, and anything under `projects/`, are git-
 project's specifics stay out of this repository. Keep a project's own prompts under `projects/<name>/`
 and point the team file at them.
 
+The team file's path may hold spaces and other printable characters, but no control character: no tab,
+no line break, nor any other of U+0000 to U+001F and U+007F to U+009F
+([#708](../../../issues/708)). Every command but `run-exclusive` (which reads no team file) stops on
+such a path before it looks for the file, and names the path with the character escaped: fabrikito
+prints the path in output and records that hold one value to a line, and in the commands it suggests.
+This covers the path as you give it and the folder it resolves from, so a relative path from a working
+folder with such a name is refused too. Move the team file, or rename the folder. A team that an
+older version started from such a path is refused there as well, `down` included: stop its seats with
+the version that started them, then move the file. A command fabrikito suggests names the launcher and the team file quoted for a shell, so a
+path with a space pastes as one word.
+
 ## Throwaway teams
 
 `up` takes a team file outside `teams/` for a throwaway one (a test) and will not start its seats on your

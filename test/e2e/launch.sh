@@ -504,16 +504,18 @@ esac
 ! echo "$o_st$o_dn" | grep -qF "to-t" && tmux has-session -t "$o_tid" 2>/dev/null \
   && ok "a session whose TEAM_ROLE is no role id is no leftover: status does not name it and down --yes leaves it" || { bad "a session whose TEAM_ROLE holds a tab"; echo "$o_st$o_dn" | grep -F 'to-t'; }
 for x in "$o_xid" "$o_cid" "$o_tid"; do [ -n "$x" ] && tmux kill-session -t "$x" 2>/dev/null; done
-# A leftover of a team file whose folder name holds a line break (#461): fabrikito takes such a path. The
-# leftover is named on one line, the path escaped, and stopped by down --yes.
+# A team file whose folder name holds a line break (#708): fabrikito refuses such a path, which it took before
+# (#461). status and down --yes with it say so on one line, the path escaped, and act on nothing: a session that
+# was started with that path, and would be this file's leftover, is neither named nor stopped.
 o_nl="$T/nl
 d"; mkdir -p "$o_nl"; cp $T/o.yaml "$o_nl/o.yaml"
 o_nx=$(printf '%s' "$o_nl/o.yaml" | od -An -v -tx1 | tr -dc '0123456789abcdef')
 o_nid=$(tmux new-session -d -P -F '#{session_id}' -s to-n -e TEAM_ROLE=n -e TEAM_STATE_REAL=$o_real -e TEAM_GITHUB=local/origin.git -e "TEAM_CONFIG=$o_nl/o.yaml" -e TEAM_CONFIG_HEX=$o_nx "sleep 600")
-o_st=$(TEAM_STATE_DIR=$T/state-o $S -c "$o_nl/o.yaml" status 2>&1); o_dn=$(TEAM_STATE_DIR=$T/state-o $S -c "$o_nl/o.yaml" down --yes 2>&1); o_rc=$?
-echo "$o_st" | grep -qxF "LEFTOVER to-n: role n, started with the team file $T/nl\\nd/o.yaml; this team file names no seat with that session (a role removed or renamed, or a changed prefix or session name): down --yes stops it" \
-  && ! echo "$o_st$o_dn" | grep -q '^d/o.yaml' && echo "$o_dn" | grep -qxF "killed to-n (role n, a seat this team file no longer names)" && ! echo "$o_dn" | grep -qF "left " && [ $o_rc = 0 ] && ! tmux has-session -t "$o_nid" 2>/dev/null \
-  && ok "a leftover of a team file whose folder name holds a line break is named on one line and stopped by down --yes" || { bad "a leftover of a team file path with a line break (down rc=$o_rc)"; echo "$o_st$o_dn" | grep -E 'LEFTOVER|kill|left|^d/'; }
+o_st=$(TEAM_STATE_DIR=$T/state-o $S -c "$o_nl/o.yaml" status 2>&1); o_src=$?; o_dn=$(TEAM_STATE_DIR=$T/state-o $S -c "$o_nl/o.yaml" down --yes 2>&1); o_rc=$?
+o_nm="error: the team file's path holds a control character (shown escaped): $T/nl\\nd/o.yaml"
+[ $o_src != 0 ] && [ $o_rc != 0 ] && [ "$(echo "$o_st" | wc -l | tr -d ' ')" = 1 ] && [ "$(echo "$o_dn" | wc -l | tr -d ' ')" = 1 ] && echo "$o_st" | grep -qF "$o_nm" && echo "$o_dn" | grep -qF "$o_nm" \
+  && ! echo "$o_st$o_dn" | grep -qE '^d/o.yaml|LEFTOVER|killed' && [ -n "$o_nid" ] && tmux has-session -t "$o_nid" 2>/dev/null \
+  && ok "status and down --yes refuse a team file whose folder name holds a line break, on one line, and leave a session that was started with that path" || { bad "status and down --yes with a team file path that holds a line break (status rc=$o_src, down rc=$o_rc)"; echo "$o_st$o_dn" | grep -E 'error|LEFTOVER|kill|left|^d/' | tail -4; }
 [ -n "$o_nid" ] && tmux kill-session -t "$o_nid" 2>/dev/null
 # A changed prefix: every seat the old file started is a leftover, and the new names are down.
 ow tp a b; os up --no-view >/dev/null 2>&1
