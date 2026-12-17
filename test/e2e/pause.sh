@@ -6,7 +6,7 @@ echo "--- pause: stop a team so that it can resume elsewhere (#704)"
 mkdir -p $T/pzproj $T/pzlock
 pz_yaml() {
   printf 'team: pz\nrepo: { path: %s/repo, github: local/origin.git, base: %s }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { prefix: pz, tmux_server: own, claude: { wrapper: %s/bin/wrap } }\nroles:\n  pa: { title: PA, workdir: { type: worktree }, prompt_text: "pa" }\n  pb: { title: PB, workdir: { type: worktree }, prompt_text: "pb" }\n  pe: { title: PE, workdir: { type: project, path: %s/pzproj }, prompt_text: "pe" }\n' \
-    $T "${2:-origin/main}" $VOL $ROOT $T $T > "$1"
+    $T "${2:-origin/main}" "${3:-$VOL}" $ROOT $T $T > "$1"
 }
 pz_yaml $T/pz.yaml
 PZS=$T/pzst
@@ -162,6 +162,18 @@ wait $pzl
 [ "$(git -C "$PZA" log -1 --format=%s)" = "pz late" ] && [ $rc -ne 0 ] && echo "$out" | grep -F "REFUSE pa: " | grep -qF "origin/pz-one" && [ ! -e $PZS/resume/pa ] && [ -f $PZS/resume/pb ] \
   && ok "pause's pass after down waits for a seat's processes, then reads its worktree: a commit made as it stops is refused" || { bad "pause with a commit made as a seat stops"; pz_show; git -C "$PZA" log -1 --format=%s; }
 [ "$(git -C "$PZA" log -1 --format=%s)" != "pz late" ] || git -C "$PZA" reset -q --soft HEAD~1
+
+# A storage volume that is not mounted hides every worktree: pause must not read each worktree seat as one with
+# none, stop the team, and remove the records an earlier pause wrote (tl on #717). It refuses before it checks.
+pzr $S -c $T/pz.yaml up --no-view
+mkdir -p $T/pz-unmounted
+# The same team file (its state folder's record names it), with a folder that is no mount for its volume, then back.
+pz_yaml $T/pz.yaml origin/main $T/pz-unmounted
+pzr $S -c $T/pz.yaml pause --yes --force
+[ $rc -ne 0 ] && echo "$out" | grep -qF "storage volume $T/pz-unmounted is not mounted" && pz_all && [ -f $PZS/resume/pb ] && [ -z "$(ls -A $T/pz-unmounted)" ] \
+  && ok "pause with the storage volume not mounted refuses, even with --force, stops no seat and keeps the resume records" || { bad "pause with the storage volume not mounted"; pz_show; ls $PZS/resume 2>&1; }
+pz_yaml $T/pz.yaml
+pzr $S -c $T/pz.yaml down --yes
 
 # The pass after down: a process still at work in a seat's worktree gets that seat no record, and pause exits 1.
 pzr $S -c $T/pz.yaml up --no-view
