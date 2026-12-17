@@ -137,9 +137,9 @@ Options:
     `remote`, `forced` (what `--force` skipped for it, or `none`), `host` (the host's id, as other records
     hold it) and `paused` (UTC). A `project` seat gets none. A seat that fails this pass gets no record,
     and `pause` exits 1 naming it, with the team down: fix it and run `pause` again, which writes the
-    missing records. A worktree seat with no worktree gets none, and an earlier record of its is removed,
-    unless the storage volume is no longer mounted by then: that seat fails this pass, even with `--force`,
-    and its record is kept.
+    missing records. A worktree seat with no worktree gets none, and an earlier record of its is removed.
+    If the storage volume is no longer mounted when this pass reads a worktree seat (it went away during
+    `down`), that seat fails this pass, even with `--force`, and its earlier record is kept.
   - The handoff is not `pause`'s step. Ask every seat to run `fabrikito:handoff` (it commits and pushes
     its work and rewrites its note) before `pause`: `pause` checks the result and types into no seat.
 - `down` stops the seats the team file names now. A seat started from an older version of the file
