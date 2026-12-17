@@ -294,10 +294,10 @@ ga=$(geo sa); gb=$(geo sb); gc=$(geo sc)
 tmux capture-pane -p -t '=tp-sa:' | grep -qF "Resize your terminal to at least 110 columns" && ok "stand-in: sa (89x13) draws the diff panel notice" || bad "stand-in: no notice on sa"
 # rshim logs say's resize-window and paste-buffer calls, in order. steps <role> prints them for that
 # seat: grow (to 220x50), shrink (any other size) and paste. Each call begins with -S and the socket (#319),
-# which the log leaves out.
+# which the log leaves out. say pastes by the session's id (#709), so a paste is matched by that id.
 mkdir -p $T/rshim && printf '#!/bin/sh\nrec() { [ "$1" = -S ] && shift 2; case "$1" in resize-window|paste-buffer) echo "$*" >> %s/resize.log ;; esac; }\nrec "$@"\nexec %s "$@"\n' $T "$(command -v tmux)" > $T/rshim/tmux && chmod +x $T/rshim/tmux; : > $T/resize.log
 steps() {
-  LC_ALL=C awk -v w="-t $(tmux display-message -p -t "=tp-$1:" '#{window_id}') " -v s="-t =tp-$1:" '
+  LC_ALL=C awk -v w="-t $(tmux display-message -p -t "=tp-$1:" '#{window_id}') " -v s="-t $(tmux display-message -p -t "=tp-$1:" '#{session_id}'):" '
     $1 == "paste-buffer" && index($0 " ", s " ") { printf "paste " }
     $1 == "resize-window" && index($0, w) { printf "%s ", ($0 ~ / -x 220 -y 50$/ ? "grow" : "shrink") }' $T/resize.log
 }

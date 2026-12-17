@@ -852,6 +852,11 @@ mk "" "" ", session: 'tv:x'"; out=$($S -c $T/v.yaml status 2>&1); rc=$?
 reject "a role session with a '.' (#461)" "roles.em.session: 'tv.x' holds a '.'" "" "" ", session: tv.x"
 mk "" "" ", session: tv.x"; out=$($S -c $T/v.yaml status 2>&1); rc=$?
 [ $rc != 0 ] && echo "$out" | grep -qF "roles.em.session: 'tv.x' holds a '.'" && ok "status refuses a role session with a '.' too (#461)" || { bad "status with a role session holding a '.' (rc=$rc)"; echo "$out" | tail -2; }
+# A '#' (#709): new-session expands a format in the name it is given (#{session_id} and the rest), and a target
+# does not, so the seat would run under another name than the team file gives and no command would find it.
+reject "a role session with a '#' (#709)" "roles.em.session: 'tv#x' holds a '#'" "" "" ", session: 'tv#x'"
+mk "" "" ", session: 'tv#{session_id}'"; out=$($S -c $T/v.yaml status 2>&1); rc=$?
+[ $rc != 0 ] && echo "$out" | grep -qF "roles.em.session: 'tv#{session_id}' holds a '#'" && ok "status refuses a role session with a tmux format in it too (#709)" || { bad "status with a role session holding a '#' (rc=$rc)"; echo "$out" | tail -2; }
 # review.knowledge (#507): the roles that review a PR changing a file under plugin/skills/knowledge/. Leaving the
 # key out is valid; each refusal names the key.
 reject "review that is not a mapping (#507)" "review must be a mapping, such as review: { knowledge: [tl, sec] }" "" "review: [em]"

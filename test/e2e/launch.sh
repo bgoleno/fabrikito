@@ -527,6 +527,51 @@ os down --yes >/dev/null 2>&1
 for x in to-z to-y tx-q to-m to-s; do tmux kill-session -t "=$x" 2>/dev/null; done
 # The team's state folder goes too: a later area's other_teams would find it beside the run's own.
 rm -rf "$T/state-o"
+echo "--- a seat whose session name is a client's tty name acts on no other session (#709)"
+# tmux reads a target =<name>: as the session named <name> or, when there is none, as the session of the client
+# whose tty has that name. Session ty-host runs a stand-in claude at its input box, with no team's values (as a
+# session made by hand, which foreign_session does not refuse), and a client is attached to it from a pane of
+# ty-hold, on that pane's tty. Team ty names its seat a by that tty's name, and a is down; its seat b keeps the
+# default name and is up (the control). status shows a down, say to a delivers nothing to ty-host, and down
+# --yes leaves ty-host running, while b is shown up, reached by say and stopped by down --yes, as before.
+y_sock="$(cd $T/tmux/tmux-$(id -u) && pwd -P)/default"
+y_hid=$(tmux new-session -d -P -F '#{session_id}' -s ty-host -x 220 -y 50 "env FAKE_KEYLOG=$T/keys-709.log FAKE_FILES=$T/fake-709 $T/bin/claude")
+y_kid=$(tmux new-session -d -P -F '#{session_id}' -s ty-hold -x 200 -y 50 "env -u TMUX tmux -S '$y_sock' attach -t '=ty-host:'")
+# Event waits, bounded only against a hang: the client is listed, then the stand-in has drawn its box.
+y_tty=; y_i=0
+while [ -z "$y_tty" ] && [ $y_i -lt 300 ]; do y_tty=$(tmux list-clients -t "$y_hid" -F '#{client_tty}' 2>/dev/null | head -1); [ -n "$y_tty" ] || sleep 0.1; y_i=$((y_i + 1)); done
+y_i=0; until tmux capture-pane -p -t "$y_hid" 2>/dev/null | grep -q '─────'; do [ $y_i -ge 300 ] && break; sleep 0.1; y_i=$((y_i + 1)); done
+y_tn=${y_tty#/dev/}
+{ printf 'team: ty\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\n' "$T"
+  printf 'storage: { volume: %s, root: %s }\nsessions: { prefix: ty }\nroles:\n' "$VOL" "$ROOT"
+  printf "  a: { title: R a, session: '%s', workdir: { type: project, path: %s/proj }, prompt_text: \"p\" }\n" "$y_tn" "$T"
+  printf '  b: { title: R b, workdir: { type: project, path: %s/proj }, prompt_text: "p" }\n' "$T"
+} > $T/y.yaml
+ys() { TEAM_STATE_DIR=$T/state-y $S -c $T/y.yaml "$@"; }
+if [ -z "$y_tn" ] || [ -z "$y_hid" ] || ! tmux has-session -t "=$y_tn:" 2>/dev/null; then
+  bad "test setup: no client attached to ty-host whose tty name reaches it (tty [$y_tty], host [$y_hid])"
+else
+  ys up --no-view b >/dev/null 2>&1
+  y_st=$(ys status 2>&1)
+  echo "$y_st" | grep -qE "^a +R a +$y_tn +down" && echo "$y_st" | grep -qE '^b +R b +ty-b +up ' \
+    && ok "status shows a seat named as a client's tty down, not up by that client's session, and a default-named seat up" || { bad "status of a seat named as a client's tty"; echo "$y_st" | grep -E '^(a|b) '; }
+  y_k0=$(wc -c < $T/keys-709.log 2>/dev/null | tr -d ' '); y_k0=${y_k0:-0}
+  y_sa=$(TEAM_ROLE=b ys say a "to-a-709" 2>&1); y_rc=$?
+  y_k1=$(wc -c < $T/keys-709.log 2>/dev/null | tr -d ' '); y_k1=${y_k1:-0}
+  [ $y_rc != 0 ] && echo "$y_sa" | grep -qF "not delivered: a is down ($y_tn)" && [ "$y_k1" = "$y_k0" ] && ! tmux capture-pane -p -t "$y_hid" | grep -qF "to-a-709" \
+    && ok "say to a seat named as a client's tty delivers nothing to that client's session" || { bad "say to a seat named as a client's tty (rc=$y_rc)"; echo "$y_sa" | tail -2; }
+  y_sb=$(TEAM_ROLE=a ys say b "to-b-709" 2>&1); y_rc=$?
+  y_i=0; until tmux capture-pane -p -t '=ty-b:' 2>/dev/null | grep -qF "to-b-709"; do [ $y_i -ge 100 ] && break; sleep 0.1; y_i=$((y_i + 1)); done
+  [ $y_rc = 0 ] && tmux capture-pane -p -t '=ty-b:' | grep -qF "[from a] to-b-709" \
+    && ok "say still delivers to a default-named seat (#709 control)" || { bad "say to a default-named seat (rc=$y_rc)"; echo "$y_sb" | tail -2; }
+  y_dn=$(ys down --yes 2>&1); y_rc=$?
+  [ $y_rc = 0 ] && tmux has-session -t "$y_hid" 2>/dev/null && ! tmux has-session -t '=ty-b:' 2>/dev/null \
+    && ok "down --yes leaves the session of the client a seat's name reaches, and stops the default-named seat" || { bad "down --yes with a seat named as a client's tty (rc=$y_rc)"; echo "$y_dn" | tail -3; }
+fi
+# The client goes with ty-hold; both sessions are stopped by their ids.
+for x in "$y_kid" "$y_hid"; do [ -n "$x" ] && tmux kill-session -t "$x" 2>/dev/null; done
+tmux kill-session -t '=ty-b:' 2>/dev/null
+rm -rf "$T/state-y"
 echo "--- a project seat's folder is missing: the commands that stop, list or message the team go on; up, migrate and check refuse (#410)"
 # A team of its own (prefix tm): seat a's folder goes missing while it runs, as on a volume that is not
 # mounted; seat b's is there. down, status, say, flush, attach, view and titles warn and go on, so the
