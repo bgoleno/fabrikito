@@ -33,8 +33,9 @@ pzr $S -c $T/pz.yaml pause
 [ $rc = 0 ] && echo "$out" | grep -qF "rerun with --yes" && ! echo "$out" | grep -q REFUSE && pz_up pa && pz_up pb && [ ! -e $PZS/resume ] \
   && ok "pause without --yes is a dry run: it checks, stops no seat and writes no resume record" || { bad "pause dry run on a clean team"; pz_show; }
 # The down a dry run names is a command to paste: the team file in it is quoted for a shell (as #722 does), here
-# one in a folder whose name holds a space.
-mkdir -p "$T/pz space"; cp $T/pz.yaml "$T/pz space/pz.yaml"
+# one in a folder whose name holds a space. A hard link, not a copy: the state folder's record (#646) names the
+# file that started it by its inode, and a copy outside teams/ is refused there as a throwaway team.
+mkdir -p "$T/pz space"; ln "$T/pz.yaml" "$T/pz space/pz.yaml"
 pzr $S -c "$T/pz space/pz.yaml" pause
 [ $rc = 0 ] && echo "$out" | grep -qF "would stop the team ($S -c $T/pz\\ space/pz.yaml down --yes)" && pz_up pa && pz_up pb && [ ! -e $PZS/resume ] \
   && ok "pause's dry run names the down it would run with the team file quoted for a shell" || { bad "pause dry run with a team file path holding a space"; pz_show; }
