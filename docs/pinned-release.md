@@ -167,7 +167,7 @@ The team's state is moved, not copied, so nothing is left behind:
 A seat not yet restarted keeps running the code it started with: its `say`, hooks and plugin all name
 the old checkout, which the upgrade does not change. So keep the old checkout in place until its last
 seat has restarted. To see which release a seat runs:
-`tmux show-environment -t '=<prefix>-<role>' TEAM_SCRIPT`.
+`tmux show-environment -t '=<prefix>-<role>:' TEAM_SCRIPT`.
 
 During the overlap, old and new seats share the state folder: the message log, the notes, the locks
 `say` takes and the claude copies. They can message each other, and both write the same log. The

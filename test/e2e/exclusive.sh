@@ -516,8 +516,9 @@ FABRIKITO_RUN_EXCLUSIVE_HELD="$rx/other.lock.2:$$" rx_lo u8n "$lo/u8n-$(printf '
 # Another user's folder: one that exists everywhere and that the system owns. Where the user running the
 # e2e owns it (a run as root), there is no such folder to use, and the case is a counted skip.
 if [ "$(ruby -e 'print File.stat("/usr").uid == Process.uid')" = false ]; then
-  rx_lo usr /usr/fab-e2e-$$.lock
-  [ $rc = 1 ] && [ "$runs" = 0 ] && echo "$out" | grep -qF "/usr is owned by another user, and the lock is never taken in it" && [ ! -e /usr/fab-e2e-$$.lock ] \
+  rx_usr=/usr/fab-e2e-$$.lock # pid-name-ok: never made, the case checks that it is refused
+  rx_lo usr $rx_usr
+  [ $rc = 1 ] && [ "$runs" = 0 ] && echo "$out" | grep -qF "/usr is owned by another user, and the lock is never taken in it" && [ ! -e $rx_usr ] \
     && ok "run-exclusive: a named lock in another user's folder is refused, naming the folder and the fix, and no run starts" || { bad "run-exclusive: a named lock in another user's folder (rc=$rc runs=$runs)"; echo "$out" | tail -2; }
 else
   skip "run-exclusive: a named lock in another user's folder is refused, naming the folder and the fix, and no run starts" "the e2e runs as the owner of /usr"
@@ -1377,6 +1378,137 @@ printf '#!/bin/sh\nPATH=%s/nogit:$PATH exec env TEST_VOLUME=%s/vol %s %s/src/tes
 EL_RUN=$el/nogit/run el_queued el_break
 rm -f "$el/gitfails"
 el_ran && ok "test/e2e.sh goes on when git cannot describe the tree after the wait: no check, never a new failure" || { bad "test/e2e.sh with a git that fails after the wait (waiting=$waiting h=$hrc e=$erc)"; tail -3 $el/out; el_show; }
+echo "--- two runs of test/e2e.sh at once share nothing (#701)"
+# Two runs from one stub tree, on one test volume, each in its own slot of 2. The tree is el's (above), with
+# its own fixture as the first area. The fixture records what its run uses: its scratch folder, its folder on
+# the test volume (made here as up makes it), the tmux folder, the guard's roots, the git config, the history
+# file and the run's own lock. Then the run whose start mark is first waits for the second's start (or for
+# $pr/go, in the control), and the other waits until the first run has ended and removed its folders, then
+# records whether the first run's folders were gone and its own still there at that moment. The volume folder
+# is named after the run's scratch folder and its pid (#701): see e2e_vname in test/e2e.sh.
+# As the area's rule says, no wait here ends on time (tl on #712): a run setting up on a loaded host can take
+# long before its start mark. Each wait ends on its event, or on $pr/stop, which the case writes as soon as
+# one of the two runs has ended while the other has not (so the other's event cannot come any more). Its
+# bound guards only against a hang: a wait that reaches it records "timeout", and the case fails naming it.
+pr=$rx/pr; mkdir -p $pr/src/test/e2e $pr/vol $pr/src/test/guard
+cp $SRC/test/e2e.sh $pr/src/test/e2e.sh; ln -s $SRC/fabrikito $pr/src/fabrikito
+cp $SRC/test/guard/tmux $pr/src/test/guard/tmux && chmod +x $pr/src/test/guard/tmux
+echo 'int main(void) { return 0; }' > $pr/src/test/e2e/fake-claude.c
+for pr_a in lib $AREAS; do echo "e2e_end=$pr_a" > $pr/src/test/e2e/$pr_a.sh; done
+{ echo "pr_d=$pr"; cat <<'EOF'
+pr_n=${T_TOP##*/}; mkdir -p "$VOL/$ROOT"
+{ echo "top=$T_TOP"; echo "vol=$VOL/$ROOT"; echo "pid=$$"; echo "tmux=$TMUX_TMPDIR"; echo "roots=$TMUX_GUARD_ROOTS"
+  echo "git=$GIT_CONFIG_GLOBAL"; echo "hist=$HISTFILE"; echo "lock=$FABRIKITO_RUN_LOCK"; } > "$pr_d/seen-$pr_n"
+echo "start $pr_n" >> "$pr_d/marks"
+# pr_await <condition>: prints met when the condition holds, stop when the case wrote $pr_d/stop and the
+# condition still does not hold, and timeout after 3000 turns of 0.2 s (10 minutes, a hang guard only).
+pr_await() { local i=0; until eval "$1"; do
+  [ -e "$pr_d/stop" ] && { if eval "$1"; then echo met; else echo stop; fi; return; }
+  i=$((i + 1)); [ $i -ge 3000 ] && { echo timeout; return; }; sleep 0.2; done; echo met; }
+# Which run is first is read from the marks, not from a count at one moment: two runs that write their marks
+# before either reads them would both count two.
+pr_f=$(sed -n 's/^start //p' "$pr_d/marks" | head -1)
+if [ "$pr_f" = "$pr_n" ]; then
+  echo "wait=$(pr_await '[ "$(grep -c "^start" "$pr_d/marks")" -ge 2 ] || [ -e "$pr_d/go" ]')" >> "$pr_d/seen-$pr_n"
+else
+  pr_ft=$(sed -n 's/^top=//p' "$pr_d/seen-$pr_f"); pr_fv=$(sed -n 's/^vol=//p' "$pr_d/seen-$pr_f")
+  echo "wait=$(pr_await '[ -n "$pr_ft" ] && [ ! -e "$pr_ft" ]')" >> "$pr_d/seen-$pr_n"
+  # Both read at one moment, after the wait: the first run's folders gone, this run's own still there.
+  { [ -n "$pr_ft" ] && [ -n "$pr_fv" ] && [ ! -e "$pr_ft" ] && [ ! -e "$pr_fv" ] && echo "first=gone" || echo "first=there"
+    [ -d "$T_TOP" ] && [ -d "$VOL/$ROOT" ] && echo "own=kept" || echo "own=gone"; } >> "$pr_d/seen-$pr_n"
+fi
+echo "end $pr_n" >> "$pr_d/marks"
+EOF
+  echo "e2e_end=${AREAS%% *}"; } > $pr/src/test/e2e/${AREAS%% *}.sh
+# pr_clean: removes the scratch folder of a run that did not end well (only a failure leaves one), by the path
+# its fixture wrote down, if shaped like one. Run before the records are reset, so a run of the two-slot
+# phase that failed is cleaned up too (tl on #712).
+pr_clean() { local f t; for f in $pr/seen-*; do [ -f "$f" ] || continue; t=$(sed -n 's/^top=//p' "$f")
+  case $t in "$e2e_tmp"/team-e2e.????) if [ -d "$t" ]; then rm -rf "$t"; fi ;; esac; done; }
+pr_reset() { pr_clean; rm -f "$pr"/marks "$pr"/seen-* "$pr"/A.out "$pr"/B.out "$pr"/go "$pr"/stop "$pr"/killed "$sl_file"; }
+# pr_val <run's name> <key>: a value its fixture recorded.
+pr_val() { sed -n "s/^$2=//p" "$pr/seen-$1"; }
+pr_show() { echo "  marks: $(tr '\n' ' ' < $pr/marks 2>/dev/null)"; for f in $pr/seen-*; do [ -f "$f" ] && sed "s#^#  ${f##*/}: #" "$f"; done; tail -2 $pr/A.out $pr/B.out 2>/dev/null; }
+pr_cmd="env TEST_VOLUME=$pr/vol $BASH $pr/src/test/e2e.sh"
+# pr_kill <pid>: a stub run that outlived every bound. Its pid is run-exclusive's (test/e2e.sh execs into it),
+# which started the stub test/e2e.sh as its child: both are killed, the child first, by pid, so nothing of
+# the run is left to write marks into the next phase (tl on #712).
+pr_kill() { echo "$1" >> $pr/killed; pkill -KILL -P "$1" 2>/dev/null; kill -KILL "$1" 2>/dev/null; }
+# pr_live <pid>: whether that job of this shell still runs, from bash's job table (sec on #712). kill -0
+# cannot tell: once bash has reaped a run that ended, its pid can belong to another process of the user's.
+# The table is written to a file by the builtin itself, in this shell: no subshell has to see the jobs.
+pr_live() { jobs -pr > $pr/jobs; grep -qx "$1" $pr/jobs; }
+# pr_until <condition>: waits for the condition, or for run A to end (the condition can then never come).
+# The bound (3000 turns of 0.2 s) guards only against a hang; it returns 1 then, as when A ended first.
+pr_until() { local i=0; until eval "$1"; do pr_live $pA || { eval "$1"; return; }
+  i=$((i + 1)); [ $i -ge 3000 ] && return 1; sleep 0.2; done; }
+# pr_both: waits for both runs to end and sets parc and pbrc. While one has ended and the other has not, it
+# writes $pr/stop, so the other's fixture stops waiting for an event that cannot come. Its bound, 4500
+# turns of 0.2 s (pr_bound), is past the fixtures' own, so it guards only against a hang (rx_wait's 60 s
+# would be a limit on time, tl on #712): it then kills the runs the job table listed in that turn, and
+# only those, and their status is that of the kill.
+pr_both() { local i=0 a b; while a=; b=; pr_live $pA && a=1; pr_live $pB && b=1; [ -n "$a$b" ]; do
+  [ "$a$b" = 1 ] && : > $pr/stop
+  i=$((i + 1)); [ $i -ge ${pr_bound:-4500} ] && { [ -n "$a" ] && pr_kill $pA; [ -n "$b" ] && pr_kill $pB; break; }; sleep 0.2; done
+  wait $pA; parc=$?; wait $pB; pbrc=$?; }
+# pr_waits: each run's wait as its fixture recorded it, for a failure's message.
+pr_waits() { echo "waits: ${pr_1:-?}=$(pr_val "$pr_1" wait 2>/dev/null) ${pr_2:-?}=$(pr_val "$pr_2" wait 2>/dev/null)"; }
+# With 2 in run-exclusive.slots: both runs hold a slot at once.
+pr_reset; echo 2 > "$sl_file"
+$pr_cmd > $pr/A.out 2>&1 & pA=$!
+pr_until "grep -q '^start' $pr/marks 2>/dev/null"
+$pr_cmd > $pr/B.out 2>&1 & pB=$!
+pr_both
+rm -f "$sl_file"
+pr_1=$(sed -n 's/^start //p' $pr/marks | sed -n 1p); pr_2=$(sed -n 's/^start //p' $pr/marks | sed -n 2p)
+pr_m=$(sed 's/ .*//' $pr/marks | tr '\n' ' ')
+pr_slots=$(cat $pr/A.out $pr/B.out | sed -n "s#^test/e2e.sh: running under the host's run lock (\(.*\))\$#\1#p" | LC_ALL=C sort | tr '\n' ' ')
+# The run names a lock under the home folder from ~ (test/e2e.sh), so the expected names are written the same way.
+pr_lk=$FABRIKITO_RUN_LOCK; case $pr_lk in "$HOME"/*) pr_lk="~${pr_lk#"$HOME"}" ;; esac
+[ $parc = 0 ] && [ $pbrc = 0 ] && el_result < $pr/A.out && el_result < $pr/B.out && [ "$pr_m" = "start start end end " ] \
+  && [ "$(pr_val "$pr_1" wait)" = met ] && [ "$pr_slots" = "$pr_lk $pr_lk.2 " ] \
+  && ok "two runs of test/e2e.sh with 2 in run-exclusive.slots run at once, each in its own slot, and both pass" || { bad "two runs of test/e2e.sh at once (a=$parc b=$pbrc marks: $pr_m slots: $pr_slots $(pr_waits))"; pr_show; }
+pr_same=
+for k in top vol pid tmux roots git hist lock; do
+  v1=$(pr_val "$pr_1" $k); v2=$(pr_val "$pr_2" $k)
+  { [ -n "$v1" ] && [ "$v1" != "$v2" ]; } || pr_same="$pr_same $k"
+done
+[ -n "$pr_1" ] && [ -n "$pr_2" ] && [ -z "$pr_same" ] \
+  && ok "two runs of test/e2e.sh at once use a scratch folder, a test volume folder, a tmux folder, guard roots, a git config, a history file and a run lock of their own" || { bad "two runs at once share:$pr_same"; pr_show; }
+[ -n "$pr_1" ] && [ -n "$(pr_val "$pr_1" pid)" ] && [ "$(pr_val "$pr_1" vol)" = "$pr/vol/Projects/_teamtest-$pr_1-$(pr_val "$pr_1" pid)" ] \
+  && [ -n "$pr_2" ] && [ -n "$(pr_val "$pr_2" pid)" ] && [ "$(pr_val "$pr_2" vol)" = "$pr/vol/Projects/_teamtest-$pr_2-$(pr_val "$pr_2" pid)" ] \
+  && ok "each run's folder on the test volume is named after its scratch folder and its pid, not its pid alone" || { bad "the test volume folders are not named after the runs' scratch folders and pids"; pr_show; }
+[ "$(pr_val "$pr_2" wait)" = met ] && [ "$(pr_val "$pr_2" first)" = gone ] && [ "$(pr_val "$pr_2" own)" = kept ] \
+  && [ ! -e "$(pr_val "$pr_1" top)" ] && [ ! -e "$(pr_val "$pr_1" vol)" ] && [ ! -e "$(pr_val "$pr_2" top)" ] && [ ! -e "$(pr_val "$pr_2" vol)" ] \
+  && ok "the run that ends first removes its own folders and leaves the other run's, which that run removes when it ends" || { bad "two runs at once: what each removed ($(pr_waits))"; pr_show; }
+# The control: with no run-exclusive.slots, the second run waits for the first to end.
+pr_reset
+$pr_cmd > $pr/A.out 2>&1 & pA=$!
+pr_until "grep -q '^start' $pr/marks 2>/dev/null"
+$pr_cmd > $pr/B.out 2>&1 & pB=$!
+pr_until "grep -q 'waiting for the lock' $pr/B.out"; pr_w=$?
+touch $pr/go; pr_both
+pr_1=$(sed -n 's/^start //p' $pr/marks | sed -n 1p); pr_2=$(sed -n 's/^start //p' $pr/marks | sed -n 2p)
+pr_m=$(sed 's/ .*//' $pr/marks | tr '\n' ' ')
+[ $pr_w = 0 ] && [ $parc = 0 ] && [ $pbrc = 0 ] && el_result < $pr/A.out && el_result < $pr/B.out && [ "$pr_m" = "start end start end " ] \
+  && [ "$(pr_val "$pr_1" wait)" = met ] && [ "$(pr_val "$pr_2" wait)" = met ] \
+  && ok "two runs of test/e2e.sh with no run-exclusive.slots run one after the other: the second waits for the lock" || { bad "two runs of test/e2e.sh, one slot (waiting=$pr_w a=$parc b=$pbrc marks: $pr_m $(pr_waits))"; pr_show; }
+pr_clean
+# At its bound, pr_both kills only a run that was still running in that turn (sec on #712): the pid of a run
+# that ended may belong to another process by then. A job that ends at once beside one that outlives a
+# short bound: only the second's pid reaches pr_kill, and it dies of the KILL (137).
+rm -f "$pr"/killed "$pr"/stop
+true & pA=$!; sleep 60 & pB=$!
+pr_bound=10; pr_both; pr_bound=
+pr_k=$(tr '\n' ' ' < $pr/killed 2>/dev/null)
+[ "$pr_k" = "$pB " ] && [ $parc = 0 ] && [ $pbrc = 137 ] \
+  && ok "at its hang bound the two-run wait kills only the run still running, never the pid of one that ended" || bad "the two-run wait at its bound (killed: ${pr_k:-none}, a=$pA rc $parc, b=$pB rc $pbrc)"
+rm -f "$pr"/killed "$pr"/stop "$pr"/jobs
+# No folder a case makes outside the scratch folder may be named by the pid alone (#701, tl on #712): the stub
+# runs above have empty areas, so only this sees a pid-named path come back into an area. A line that puts a
+# pid into a name ends with "# pid-name-ok: <reason>".
+pr_pid=$(cd $SRC && grep -n -E '[-_.]\$\$' test/e2e.sh test/e2e/*.sh | grep -v -E '# pid-name-ok: [^ ]')
+[ -z "$pr_pid" ] && ok "no e2e file names a folder or file by the pid without saying why" || bad "an e2e file names something by the pid: $pr_pid"
 # What this can show is that the cases of this area, which all run on the run's own lock, did not make
 # the real lock's folder. It says nothing about the run as a whole: started plainly, the run's own lock
 # step (#309) took the real lock before this area began, and made the folder then if it was not there.

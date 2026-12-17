@@ -115,6 +115,23 @@ the reference for each key, and the file to copy.
 - `roles`: ordered; each has `title`, `workdir` (`project` folder or `worktree`), a prompt, and
   optional `model`, `effort`, `session`, `kickoff`, `summary`, `skills`, `tmpdir`
   (see [Temp files](#temp-files)) and `triage`.
+- `workdir.name` (a `worktree` role): the worktree's folder name under the storage root, `team-<role id>`
+  by default. It must be unique in the file: `check` refuses two roles that resolve to one working
+  folder when either is a worktree seat (a copied role block that kept its `name:`, a `name:` equal to
+  another role's default folder, or a `project` path that is a worktree seat's folder), naming both,
+  with the folders compared as real paths ([#411](../../../issues/411), [#710](../../../issues/710)).
+  Two `project` roles on one folder pass, with a note. The commands that stop, list or message a running
+  team do not refuse it. `check` and `up`
+  also refuse a link at a worktree seat's path, whatever it leads to. And `up` starts a worktree seat
+  only in a worktree of `repo.path` of its own: an existing folder at its path that is not one (a clone
+  of its own, a folder inside another repository or inside the main checkout, or the main checkout
+  itself) is refused, named, with how to move it aside.
+- `session` (per role): the seat's tmux session name, in place of `<prefix>-<role id>`. It may not hold a
+  `.` or a `:`, and must not start with `$`. In a tmux target a `:` ends the session's part and a leading
+  `$` makes a session id, so no command could reach the session by its name. Some tmux builds (Ubuntu
+  24.04's) turn a `.` into `_` when they make the session, so the seat would run under another name. Every
+  command refuses such a name, naming the key ([#461](../../../issues/461)), so a team file is valid on every
+  host or on none.
 - `triage` (per role): `true` or `false`, whether the role holds the security-triage record folder,
   `<state>/triage/`: it may read and write the records there, and `up` makes the folder when any role
   holds it. Without the key only the role with id `sec` holds it. Set `triage: true` on a second

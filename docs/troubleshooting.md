@@ -136,7 +136,7 @@ at the worktree volume from `repo.bootstrap`. See [Package stores](team-file.md#
 You ran `attach` from inside tmux, on another server than the seat's: your own tmux, with the team on
 `sessions.tmux_server: own`, or a live test's server. Switching a client there could move someone
 else's view, so `attach` stops and prints the command to use instead. Run it from a plain terminal,
-not inside tmux: `tmux -S '<socket>' attach -t '=<session>'`.
+not inside tmux: `tmux -S '<socket>' attach -t '=<session>:'`.
 
 ### `status` or `up` says "NOTICE the team's tmux server stopped unexpectedly"
 

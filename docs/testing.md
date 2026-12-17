@@ -120,8 +120,8 @@ mkdir -p "$HOME" "$TMPDIR"
 env -u TMUX TEST_VOLUME=/mnt/fab-e2e test/e2e.sh
 ```
 
-In a container with about 8 GB of memory, one case, `limits: the defaults in check`, fails whatever the
-locale ([#490](../../../issues/490)).
+On a host or in a container with less than about 4.7 GB of memory, four config cases fail whatever the
+locale ([#667](../../../issues/667)).
 
 The run takes the host's run lock as it does on macOS ([One heavy run at a time](gate.md#one-heavy-run-at-a-time)).
 
@@ -130,18 +130,43 @@ and the whole end-to-end test on `ubuntu-24.04`, on every pull request and every
 hand (`gh workflow run linux.yml --ref <branch>`). Its check, `gate`, is required before a merge to
 `main`.
 
-The job gives the end-to-end test a time limit, about twice a typical run, with the measurements it rests
-on in a comment beside it ([#689](../../../issues/689)). A run that reaches the limit fails the check, but
+The job gives the end-to-end test a time limit of 140 minutes (`E2E_MINUTES` in the workflow file), about
+twice a typical run, with the measurements it rests on in a comment beside it ([#689](../../../issues/689)).
+A run that reaches the limit fails the check, but
 it is not a failing case. The job then shows an error, `e2e stopped before its RESULT line`, among the
 check's annotations and in its summary. The error names the limit, the area the run was in, and how many
 `FAIL` lines it had printed until then. The same error, with the exit status in place of the limit, shows
 a run that ended some other way before its `RESULT` line. A check that failed with a `RESULT` line and no
-such error failed on its cases: look for its `FAIL` lines.
+such error failed on its cases: look for its `FAIL` lines. The job as a whole has a limit too, 150 minutes
+(`timeout-minutes`): only a backstop, 10 minutes past the test's.
 
 That job is the reference setup for a Linux run: its mounts, its `TMPDIR` (with a comment that says
 why) and its command are in [`.github/workflows/linux.yml`](../.github/workflows/linux.yml). It sets
 no locale of its own. When a local Linux run fails where the job passes, compare its environment with the
 job's first.
+
+### On a hosted macOS runner
+
+A second GitHub Actions job (`.github/workflows/macos.yml`, [#702](../../../issues/702)) runs the syntax
+checks, `test/lint-portable.sh` and the whole end-to-end test on a GitHub-hosted macOS runner (`macos-26`,
+arm64), on every pull request. Its check, `e2e-macos`, is not required before a merge to `main`.
+
+Such a runner has no volume but its boot disk, so the job makes the test volume: a blank APFS disk image,
+attached at `/Volumes/fab-e2e`. With Homebrew it installs tmux, and GNU `timeout` for the time limit. It
+puts `/usr/bin` and `/bin` first on `PATH`, so the launcher runs on the system ruby. The time limit is
+this job's own: 200 minutes for the end-to-end test (`E2E_MINUTES`), with the measurements it rests on in
+a comment beside it, and 210 for the job as a whole (`timeout-minutes`). It works as the Linux job's does
+and shows the same error ([On Linux](#on-linux)).
+The job also shows three notices among the check's annotations: the result line with the minutes the run
+took, the second each area started at, and how long the job waited for a runner.
+
+A whole run there takes about two hours. GitHub runs 5 macOS jobs at once for an account on its Free, Pro
+and Team plans, so a sixth waits until one ends. A newer head of a pull request cancels the run for its
+older head.
+
+The run is not started from a tmux pane, so the one case that needs a tmux server among the run's
+ancestors is a counted skip there: the result line has one `pass` fewer and one `skip` more than a run of
+the same tree that a seat starts.
 
 ### One run at a time
 
@@ -228,6 +253,39 @@ What to watch with 2 or more:
   the one failure to rerun. Any other failure that appears only with two runs at once is a real
   finding: report it with the number in force and the load at the time.
 
+What two runs at once keep apart ([#701](../../../issues/701)). Each item is the run's own, so two runs on one
+host, from one checkout or two, on one test volume, cannot damage each other's:
+
+- **The scratch folder.** `mktemp -d` under `TMPDIR` makes it, with a name no other run under that `TMPDIR`
+  has. Its name is the run's name below.
+- **The test volume.** The run's folder there is `Projects/_teamtest-<run's name>-<pid>`, and every other
+  folder a case makes outside the scratch folder is named the same way (`_teamtest-state-<name>-<pid>`,
+  `e2e-ks-<name>-<pid>`). Neither part is enough alone: two runs in separate pid namespaces (containers)
+  that share one volume can have the same pid, and the run's name is unique only among runs under one
+  `TMPDIR` (each seat has its own). On one host the pid tells two runs apart.
+- **The tree under test.** No case writes into it. A case that needs a `.state` beside an install makes a
+  copy of the install in the scratch folder. The run fails if it made a `.state` in the tree. If the tree
+  already had one, it only notes a change there, since a team may run from that checkout.
+- **tmux.** `TMUX_TMPDIR` is in the scratch folder, the tmux guard's roots are the scratch folder, and the
+  run stops servers only by a socket under it.
+- **Processes.** Watchers are found under the scratch folder and stopped by pid. No case stops a process
+  by a pattern that another run's could match.
+- **Git and gh.** Git reads a config file in the scratch folder and no system config. No case calls `gh`.
+- **The stand-in claude and other built programs.** They are built in the scratch folder.
+- **The run lock.** The run holds one place of the host's lock. Its cases use a lock in the scratch folder.
+- **Ports.** No case listens on or connects to one.
+- **The user's home.** The home check counts only history lines that name this run, and fails only on a
+  new entry of the home. Another run makes none, so a second run never makes it fail.
+- **The Claude config folder.** No case writes there: the run clears `CLAUDE*`, and the stand-in claude
+  writes nothing.
+
+The exclusive area runs two stub runs of `test/e2e.sh` at once on 2 places and checks that each has its own
+scratch folder, test volume folder, tmux folder, guard roots, git config, history file and lock. It also
+checks that the run that ends first removes its folders and leaves the other's. A control with one place
+shows the second run waiting. Every wait in these cases ends on what it waits for, never on time, as the
+area's other cases. Another case fails if an e2e file names something by the pid without the reason
+`# pid-name-ok: <reason>` on that line.
+
 ### Its temp folder
 
 The run works in a scratch folder under `TMPDIR`, and removes it at the end. `TMPDIR` can be directly on a
@@ -242,7 +300,8 @@ on a server of their own (`sessions.tmux_server: own`, [#320](../../../issues/32
 `<state>/tmux/server` under the scratch folder, at most 36 characters past `TMPDIR`, so the same limit covers
 them; a team of yours with that key has its own limit, which `check` shows. A longer `TMPDIR` is refused
 at once, with the limit for your user id, and makes nothing. Folders outside `TMPDIR` are `TEST_VOLUME`'s
-throwaway folder, and `test/live-env.sh`'s own under `/tmp`; the run removes both.
+throwaway folder, named after the scratch folder and the run's pid, and `test/live-env.sh`'s own under `/tmp`; the run
+removes both.
 
 ### The paths it takes, and its repositories
 

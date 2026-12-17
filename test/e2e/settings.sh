@@ -1145,8 +1145,8 @@ reject "state: a file" "state: $T/ksfile is a file, not a folder" "" "state: $T/
 [ "$FAB_OS" = macos ] && nv=/Volumes/NoSuchVolume-e2e || nv=/mnt/NoSuchVolume-e2e # portable-ok: each platform's own removable root
 reject "state: a volume that is not mounted" "state: $nv/st is on $nv, which is not mounted" "" "state: $nv/st"
 if vr=$(ruby $SRC/lib/platform.rb removable-root "$VOL"); then
-  accept "state: on the test volume ($vr), a mounted removable volume" "" "state: $VOL/e2e-ks-$$"
-  rmdir "$VOL/e2e-ks-$$" 2>/dev/null
+  accept "state: on the test volume ($vr), a mounted removable volume" "" "state: $VOL/e2e-ks-$e2e_vname"
+  rmdir "$VOL/e2e-ks-$e2e_vname" 2>/dev/null
 else
   skip "accepts state: on the test volume, a mounted removable volume" "the test volume $VOL is not under a removable root"
 fi
@@ -1216,7 +1216,7 @@ reject "state: a seat's working directory itself" "state: $T/proj is, holds or s
 reject "state: inside a seat's working directory" "state: $T/proj/st is, holds or sits inside seat em's working directory" "" "state: $T/proj/st"
 reject "state: inside the worktree folder" "state: $VOL/$ROOT/st is, holds or sits inside this team's worktree folder" "" "state: $VOL/$ROOT/st"
 reject "state: inside the fabrikito checkout" "state: $SRC/lib/st is, holds or sits inside this fabrikito checkout" "" "state: $SRC/lib/st"
-accept "state: a folder under <checkout>/.state/" "" "state: $SRC/.state/e2e-ks-$$"
+accept "state: a folder under <checkout>/.state/" "" "state: $SRC/.state/e2e-ks-$e2e_vname"
 mk "" "state: $T/far/ksx/sub
 other_teams: [{ state: $T/far/ksx }]"; ko=$($S -c $T/v.yaml check 2>&1); rc=$?
 [ $rc != 0 ] && echo "$ko" | grep -qF "state: $T/far/ksx/sub is, holds or sits inside the state folder of another team (other_teams: $T/far/ksx)" && ok "rejects state: inside another team's listed state folder" || { bad "rejects state: inside a listed state (rc=$rc)"; echo "$ko" | tail -2; }
@@ -1247,7 +1247,7 @@ rejenv "TEAM_STATE_DIR: inside the worktree folder" "TEAM_STATE_DIR: $VOL/$ROOT/
 rejenv "TEAM_STATE_DIR: inside the fabrikito checkout" "TEAM_STATE_DIR: $SRC/lib/st is, holds or sits inside this fabrikito checkout" "$SRC/lib/st"
 rejenv "TEAM_STATE_DIR: inside a team's state folder" "TEAM_STATE_DIR: $T/ks2/other/mine sits inside a team's state folder ($RT/ks2/other)" "$T/ks2/other/mine"
 rejenv "TEAM_STATE_DIR: a folder holding a team's state folder" "TEAM_STATE_DIR: $T/ks2 holds another team's state folder ($T/ks2/other)" "$T/ks2"
-mk ""; TEAM_STATE_DIR=$SRC/.state/e2e-ks-$$ $S -c $T/v.yaml check >/dev/null 2>&1 && TEAM_STATE_DIR=$T/envst $S -c $T/v.yaml check >/dev/null 2>&1 \
+mk ""; TEAM_STATE_DIR=$SRC/.state/e2e-ks-$e2e_vname $S -c $T/v.yaml check >/dev/null 2>&1 && TEAM_STATE_DIR=$T/envst $S -c $T/v.yaml check >/dev/null 2>&1 \
   && ok "accepts TEAM_STATE_DIR: a folder under <checkout>/.state/, and a folder outside every checkout" || bad "accepts TEAM_STATE_DIR in a well-formed place"
 # The key is still checked when the variable wins, and the other commands refuse a bad variable as check does.
 mk "" "state: rel/st"; out=$(TEAM_STATE_DIR=$T/envst $S -c $T/v.yaml check 2>&1); rc=$?
@@ -1270,14 +1270,18 @@ owndeny "$od" $T/ks $RT/ks && ok "settings under a TEAM_STATE_DIR that is not th
 mk ""; od=$(TEAM_STATE_DIR=$T/envst $TC settings em | sdeny); rsrc=$(cd $SRC && pwd -P)
 owndeny "$od" $SRC/.state/tv $rsrc/.state/tv && ok "settings under a TEAM_STATE_DIR also deny the team's default state folder when the team file has no key" || { bad "denies for the default state folder under TEAM_STATE_DIR"; echo "$od" | grep -F "/.state/tv" | head -5; }
 # With a key that names a new folder, the default one can still hold the records made before it (a
-# team's state there: settings/, launch/, prompts/), and is denied too. Made here, removed by its paths.
-if [ ! -e $SRC/.state/tv ]; then
-  mkdir -p $SRC/.state/tv/settings $SRC/.state/tv/launch $SRC/.state/tv/prompts
-  mk "" "state: $T/ks"; od=$(nos $TC settings em | sdeny)
-  owndeny "$od" $SRC/.state/tv $rsrc/.state/tv && ! echo "$od" | grep -qF "/ks/notes/**)" \
-    && ok "settings deny the default state folder when it holds a team's state and the key names another folder, the one in use" || { bad "denies for a default state folder left behind by a key"; echo "$od" | grep -F "/.state/tv" | head -5; }
-  rmdir "$SRC/.state/tv/settings" "$SRC/.state/tv/launch" "$SRC/.state/tv/prompts" "$SRC/.state/tv"
-else bad "test setup: $SRC/.state/tv exists already"; fi
+# team's state there: settings/, launch/, prompts/), and is denied too. The folder is made in a copy of the
+# install under $T, never in the tree under test (#701): two runs from one checkout would make and remove the
+# same <checkout>/.state/tv. The install is where lib/ really is (team_config.rb takes it from its own real
+# path), so lib is copied; roles and plugin are only read, by path, and are links.
+ksi=$T/ks-install; mkdir -p $ksi && cp -R $SRC/lib $ksi/lib && ln -s $SRC/roles $ksi/roles && ln -s $SRC/plugin $ksi/plugin \
+  && mkdir -p $ksi/.state/tv/settings $ksi/.state/tv/launch $ksi/.state/tv/prompts || bad "test setup: the install copy $ksi"
+# The install is named by its real path ($T is reached through a link), so that is the one spelling the
+# rules have, as for a checkout that no link leads to.
+rksi=$(cd $ksi && pwd -P)
+mk "" "state: $T/ks"; od=$(nos ruby $ksi/lib/team_config.rb $T/v.yaml settings em | sdeny)
+owndeny "$od" $rksi/.state/tv $rksi/.state/tv &&! echo "$od" | grep -qF "/ks/notes/**)" \
+  && ok "settings deny the default state folder when it holds a team's state and the key names another folder, the one in use" || { bad "denies for a default state folder left behind by a key"; echo "$od" | grep -F "/.state/tv" | head -5; }
 mk "" "state: $T/ks"; od=$(TEAM_STATE_DIR=$RT/ks $TC settings em | sdeny); on=$(nos $TC settings em | sdeny)
 ! echo "$od" | grep -qF "/ks/notes/**)" && ! echo "$od" | grep -qxF "Edit(/$T/ks/**)" && ! echo "$od" | grep -qxF "Edit(/$RT/ks/**)" && ! echo "$on" | grep -qF "/ks/notes/**)" \
   && ok "settings add no deny on the team's own state folder when it is the folder in use (TEAM_STATE_DIR naming it by its real path, or no variable)" || { bad "own-folder denies when the folder in use is the team's own"; echo "$od" | grep -F "/ks/" | head -5; }

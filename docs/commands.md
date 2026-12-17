@@ -90,7 +90,8 @@ cp teams/example.yaml teams/team.yaml     then edit it: repo, project, storage, 
 ./fabrikito down --yes [role...]         kill seats (worktrees are kept)
 ./fabrikito pause --yes [--force]        check the team, then stop it so it can resume on another host
 ./fabrikito run-exclusive -- <command>   run a heavy command (a gate, an e2e run) one at a time on this
-                                          host, waiting for the run before it (needs no team file)
+                                          host (or as many at once as run-exclusive.slots allows),
+                                          waiting for the run before it (needs no team file)
 ./fabrikito -c path/to/other.yaml up     use a different team file
 ```
 
@@ -165,7 +166,7 @@ Options:
 - `attach` with no role attaches to the first role in the team file. Run from a pane of the seat's own
   tmux server, it switches your tmux client to the seat instead of attaching. Run from a pane of
   another tmux server (your own tmux, with the team on `sessions.tmux_server: own`), it stops and
-  prints the command to run from a plain terminal, `tmux -S '<socket>' attach -t '=<session>'`,
+  prints the command to run from a plain terminal, `tmux -S '<socket>' attach -t '=<session>:'`,
   because switching a client of the seat's server could move someone else's view.
 - With `sessions.tmux_server: own` ([The team file](team-file.md#its-parts)):
   - `check` prints the team's socket and its length against tmux's limit (`tmux      : its own server,

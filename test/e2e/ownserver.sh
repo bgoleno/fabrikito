@@ -313,7 +313,7 @@ done
 # attach from a pane of another tmux server (the user's own tmux): it switches no client of the team's server,
 # and stops with the command to run from a plain terminal.
 owr $T/ow2 "TMUX=$T/tmux/tmux-$(id -u)/default,1,0" $S -c $T/ow2.yaml attach oa
-[ $rc -ne 0 ] && ! grep -q 'switch-client' $T/ow.log && echo "$out" | grep -qF "tmux -S '$s2' attach -t '=o2-oa'" && echo "$out" | grep -qF "plain terminal" \
+[ $rc -ne 0 ] && ! grep -q 'switch-client' $T/ow.log && echo "$out" | grep -qF "tmux -S '$s2' attach -t '=o2-oa:'" && echo "$out" | grep -qF "plain terminal" \
   && ok "attach from a pane of another tmux server switches no client, and gives the command to run from a plain terminal" || { bad "attach from another server's pane"; ow_show; }
 # The SendMessage log hook: its settings name the team's socket, and a uds: address of o2-ob's pane process
 # resolves to ob through it, with TMUX unset and TMUX_TMPDIR naming no folder.
@@ -341,7 +341,7 @@ ow_one "$s4" && ow_up "$s4" o4-oa && ok "up with a space and a quote in the stat
 owr "$owq" $S -c $T/ow4.yaml view --print
 # The pane's command as the view writes it into AppleScript, read back, then run with a stand-in tmux that
 # records the socket it is given.
-owv=$(printf '%s\n' "$out" | grep -o 'tmux -S .* attach -t .=o4-oa.' | head -1 | ruby -e 'print STDIN.read.chomp.gsub(/\\(.)/, "\\1")')
+owv=$(printf '%s\n' "$out" | grep -o 'tmux -S .* attach -t .=o4-oa:.' | head -1 | ruby -e 'print STDIN.read.chomp.gsub(/\\(.)/, "\\1")')
 mkdir -p $T/owvt; printf '#!/bin/sh\nprintf "%%s" "$2" > %s/owv.sock\n' $T > $T/owvt/tmux; chmod +x $T/owvt/tmux; rm -f "$T/owv.sock"
 [ -n "$owv" ] && PATH=$T/owvt:$PATH sh -c "$owv" && [ "$(cat $T/owv.sock 2>/dev/null)" = "$s4" ] && ok "the view's command for a seat names its server's socket, a space and a quote in it, as the shell reads it" || bad "the view's command with a space and a quote: '$owv', socket given '$(cat $T/owv.sock 2>&1)'"
 owr "$owq" $S -c $T/ow4.yaml down --yes; sleep 0.5
