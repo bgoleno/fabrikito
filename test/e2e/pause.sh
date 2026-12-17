@@ -177,6 +177,10 @@ mv $PZS/resume $T/pz-resume-saved; printf 'x\n' > $PZS/resume
 pzr $S -c $T/pz.yaml pause --yes --force
 [ $rc -ne 0 ] && echo "$out" | grep -F "REFUSE pa: " | grep -qF "not a real folder" && echo "$out" | grep -qF "does not skip" && pz_all && [ "$(cat $PZS/resume)" = x ] \
   && ok "pause --force refuses before down a resume folder that is a file, and stops no seat" || { bad "pause --force with a file for the resume folder"; pz_show; }
+# Without --force, the refusal says --force would not help, rather than offering it (tl on #717).
+pzr $S -c $T/pz.yaml pause --yes
+[ $rc -ne 0 ] && echo "$out" | grep -qF "does not skip" && ! echo "$out" | grep -qF -- "pass --force" && pz_all && [ "$(cat $PZS/resume)" = x ] \
+  && ok "pause without --force, refused for a reason --force does not skip, does not offer --force" || { bad "pause with a hard refusal and no --force"; pz_show; }
 rm -f "$PZS/resume"; mv $T/pz-resume-saved $PZS/resume
 # The same, arising as a seat stops (after pass 1): pass 2 writes no record for that seat, even with --force,
 # removes its old one, and writes the others'. A process in the seat's worktree makes the change once the
@@ -225,6 +229,24 @@ pzr $S -c $T/pz.yaml pause --yes --force
 [ $rc -ne 0 ] && echo "$out" | grep -qF "storage volume $T/pz-unmounted is not mounted" && pz_all && [ -f $PZS/resume/pb ] && [ -z "$(ls -A $T/pz-unmounted)" ] \
   && ok "pause with the storage volume not mounted refuses, even with --force, stops no seat and keeps the resume records" || { bad "pause with the storage volume not mounted"; pz_show; ls $PZS/resume 2>&1; }
 pz_yaml $T/pz.yaml
+# The volume going away while down runs, after pass 1 found it mounted: pass 2 must not read a worktree it no longer
+# sees as gone and remove its record (sec on #717). Unmounting a real volume is not something a test can do, nor
+# time inside down's few seconds, so a df stand-in (mount_of reads df -P) answers for / once a flag file is there,
+# as for a folder that is no mount point, and the seat's worktree is moved aside at the same moment. A process in
+# pb's worktree makes both changes once the server has ended; pass 2 waits for it before it reads pb.
+mkdir -p $T/pzdf
+printf '#!/bin/bash\n# df stand-in (pause): once %s exists, df of the storage volume answers for /.\nif [ -e %s ] && [ "${!#}" = %s ]; then set -- "${@:1:$(($# - 1))}" /; fi\nexec %s "$@"\n' \
+  "$T/pzdf/off" "$T/pzdf/off" "$VOL" "$(command -v df)" > $T/pzdf/df
+chmod +x $T/pzdf/df
+pzb_ck=$(cksum < $PZS/resume/pb)
+bash -c 'cd "$1" || exit; n=0; while tmux -S "$2" has-session 2>/dev/null && [ $n -lt 600 ]; do sleep 0.2; n=$((n + 1)); done; sleep 1; : > "$3"; cd / && mv "$1" "$1.away"' pz "$PZB" "$PZSOCK" "$T/pzdf/off" &
+pzl=$!
+pzr env "PATH=$T/pzdf:$PATH" $S -c $T/pz.yaml pause --yes --force
+wait $pzl
+[ $rc -ne 0 ] && echo "$out" | grep -F "REFUSE pb: " | grep -qF "not mounted" && ! echo "$out" | grep -qF "paused:" && [ "$(cksum < $PZS/resume/pb)" = "$pzb_ck" ] && [ -f $PZS/resume/pa ] \
+  && ok "pause keeps a seat's resume record when the storage volume is gone after down, and does not say paused" || { bad "pause with the storage volume gone after down"; pz_show; ls $PZS/resume 2>&1; }
+rm -f "$T/pzdf/off"
+[ ! -d "$PZB.away" ] || mv "$PZB.away" "$PZB"
 pzr $S -c $T/pz.yaml down --yes
 
 # The pass after down: a process still at work in a seat's worktree gets that seat no record, and pause exits 1.
