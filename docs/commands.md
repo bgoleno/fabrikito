@@ -125,7 +125,8 @@ Options:
       is checked only if that shell sets it too.
   - A refusal stops nothing. Without `--yes` it is a dry run, as `down`'s is: it checks and says what it
     would do. `--force` skips the refusals, but never writes a record for a seat whose `HEAD` git cannot
-    read, or where `<state>/resume/<role>` is not a regular file.
+    read, or where `<state>/resume/<role>` is not a regular file or `<state>/resume` not a folder. Found
+    while the seats run, these refuse even with `--force`, and stop nothing.
   - Then it runs `down --yes`, and checks each seat again on the head `down` left, since a seat works
     until it is stopped. This pass first waits a few seconds for the processes still working in a seat's
     worktree to end, and refuses one that does not (one a seat started, which outlived it), then reads the

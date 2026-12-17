@@ -3230,8 +3230,8 @@ down_mark_end() {
 # The resume record, $STATE/resume/<role>, is what the up of PR 3 reads on the new host: the seat's note says
 # its branch in free text, which up cannot read reliably. "key: value" lines, written to a new file and renamed
 # into place. A project seat gets none: up does not make its folder.
-# The remote branch is read as this clone last saw it (no fetch): the branch's upstream when it has one, else
-# <remote>/<branch>, where <remote> is the remote whose remote-tracking branches hold the base. A seat pushes
+# The remote branch is <remote>/<branch>, read as this clone last saw it (no fetch), where <remote> is the remote
+# whose remote-tracking branches hold the base; never the branch's upstream (pause_seat says why). A seat pushes
 # with git push <remote> <b>:<b>, which sets no upstream (ensure_worktree makes each worktree detached) but
 # updates <remote>/<b>. A base that is no remote-tracking branch (a tag, a commit) gives no remote, and a seat
 # on a branch is refused then.
@@ -3261,11 +3261,14 @@ pause_note_why() {
   IFS= read -r first < "$f" || [ -n "$first" ] || true
   case $first in "Status: "*) ;; *) printf "the first line of %s is not a 'Status: ' line" "$(log_field "$f")" ;; esac
 }
-# pause_rec_why <role>: why no resume record can be written at <state>/resume/<role> (it is a link, or not a
-# regular file: mv would put the record inside a folder, or follow the link), or nothing.
+# pause_rec_why <role>: why no resume record can be written at <state>/resume/<role>, or nothing: the resume folder
+# is a link or no folder (pause_record would stop at the first seat, the later ones unchecked), or the entry is a
+# link or not a regular file (mv would put the record inside a folder, or follow the link).
 pause_rec_why() {
-  local f="$STATE/resume/$1"
-  if [ -L "$f" ] || { [ -e "$f" ] && [ ! -f "$f" ]; }; then
+  local d="$STATE/resume" f="$STATE/resume/$1"
+  if [ -L "$d" ] || { [ -e "$d" ] && [ ! -d "$d" ]; }; then
+    printf '%s is not a real folder (a link, or not a folder), so no resume record is written in it: remove it, then run pause again' "$(log_field "$d")"
+  elif [ -L "$f" ] || { [ -e "$f" ] && [ ! -f "$f" ]; }; then
     printf '%s is not a regular file (a link, or a folder), so no resume record is written there: remove it, then run pause again' "$(log_field "$f")"
   fi
 }
@@ -3316,10 +3319,13 @@ pause_seat() {
   if [ "$(wtype "$r")" = worktree ]; then
     dir=$(workdir "$r")
     [ -d "$dir" ] || dir=""
-    w=$(pause_rec_why "$r")
-    [ -z "$w" ] || { PZ_WHY=$w; PZ_HARD=1; }
   fi
   [ "$pass" != 2 ] || [ -z "$dir" ] || pause_users "$r" "$dir"
+  # After the wait in pass 2, so a resume entry made while the seat stopped is seen.
+  if [ "$(wtype "$r")" = worktree ]; then
+    w=$(pause_rec_why "$r")
+    [ -z "$w" ] || { PZ_WHY="$PZ_WHY${PZ_WHY:+$'\n'}$w"; PZ_HARD=1; }
+  fi
   w=$(pause_note_why "$r")
   [ -z "$w" ] || PZ_WHY="$PZ_WHY${PZ_WHY:+$'\n'}$w"
   [ -n "$dir" ] || return 0
@@ -3398,7 +3404,7 @@ pause_record() {
     || { rm -f "$t"; die "could not write $d/$1"; }
 }
 cmd_pause() {
-  local yes=0 force=0 default_ok=0 state_ok=0 a r n=0 lock="" fails=0 forced why line
+  local yes=0 force=0 default_ok=0 state_ok=0 a r n=0 lock="" fails=0 forced why line hard=""
   local -a downargs=(--yes)
   for a in "$@"; do
     case $a in
@@ -3431,6 +3437,7 @@ cmd_pause() {
   PZ_SKIP=""
   for r in $ROLES; do
     pause_seat "$r" 1
+    [ -z "$PZ_HARD" ] || hard=1
     if [ -n "$PZ_WHY" ]; then
       while IFS= read -r line; do echo "REFUSE $r: $line"; PZ_SKIP="$PZ_SKIP$r"$'\t'"$line"$'\n'; n=$((n + 1)); done <<<"$PZ_WHY"
     elif [ -n "$PZ_DIR" ]; then
@@ -3447,6 +3454,11 @@ cmd_pause() {
   fi
   if [ "$n" -gt 0 ] && [ "$force" = 0 ]; then
     echo "pause refused: $n problem(s) above. No seat was stopped and no resume record written. Fix them (a seat runs fabrikito:handoff, which commits and pushes its work and rewrites its note), or pass --force to pause anyway."
+    exit 1
+  fi
+  # A refusal --force does not skip, found with the seats running: stopping them could not end in a record (tl on #717).
+  if [ -n "$hard" ]; then
+    echo "pause refused: a refusal above is one --force does not skip (git cannot read a seat's HEAD, or its resume record has no place to go). No seat was stopped and no resume record written. Fix it, then run pause again."
     exit 1
   fi
   if [ "$yes" = 0 ]; then
