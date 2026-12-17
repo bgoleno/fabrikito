@@ -16,7 +16,7 @@ under the old name keeps running: `status` lists it as a LEFTOVER of the team, a
 `check` also refuses two roles that resolve to one working folder when either is a worktree seat (for
 example a copied role block that kept its `workdir.name`), and a link at a worktree seat's path
 ([#411](../../../issues/411), [#710](../../../issues/710), below): give each role a folder of its own.
-And `up` refuses an existing folder at a worktree seat's path that is not a worktree of `repo.path` of
+And `up` refuses an existing git tree at a worktree seat's path that is not a worktree of `repo.path` of
 its own, where 0.4.0 started the seat in it. Move it aside, with the command the message gives, and run
 `up` again: `up` then makes the worktree.
 
