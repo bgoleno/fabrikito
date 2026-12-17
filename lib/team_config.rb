@@ -3206,6 +3206,10 @@ class TeamConfig
       die "#{key}: '#{log_field(s)}' holds a ':', which tmux reads in a target as the end of the session's name, so no command could reach that session by its name. Use another name." if s.include?(':')
       die "#{key}: '#{log_field(s)}' holds a '.', which some tmux builds (Ubuntu 24.04's) turn into '_' when they make the session, so the seat would run under another name than this team file gives. Use another name." if s.include?('.')
       die "#{key}: '#{log_field(s)}' starts with '$', which tmux reads in a target as a session id, so a command could reach another session or none. Use another name." if s.start_with?('$')
+      # A '#' (#709): new-session expands a tmux format in the name it is given (#{session_id} and the rest) and a
+      # target does not, so the seat would run under another name than this file gives. fabrikito's own check of a
+      # seat's session (seat_sid) also puts the name in a format, where a '#' would be read.
+      die "#{key}: '#{log_field(s)}' holds a '#', which tmux reads as the start of a format when it makes the session, so the seat would run under another name than this team file gives and no command would find it. Use another name." if s.include?('#')
       die "roles.#{id}.session: #{s} is reserved: #{RESERVED_IDS['watch']}" if s == "#{prefix}-watch"
       die "session name '#{s}' is used by both '#{seen[s]}' and '#{id}'" if seen[s]
       seen[s] = id
