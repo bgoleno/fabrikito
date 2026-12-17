@@ -669,6 +669,86 @@ nx=$(LC_ALL=C.UTF-8 TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml up --no-view w20 
   && ok "up under a UTF-8 locale starts the seat in a free ASCII worktree while another process works in a folder with é in its name" || { bad "up in a free ASCII worktree with a process in a non-ASCII folder elsewhere (rc=$rc, raw lines $raw)"; echo "$nx" | tail -4; }
 kill $bp 2>/dev/null; wait $bp 2>/dev/null; rr_end w20; rmdir "$AF" 2>/dev/null
 
+echo "--- the team file's path: a control character in it is refused (#708)"
+# fabrikito prints the team file's path in output and records that hold one value to a line, and in commands
+# it suggests, so every command refuses a path that holds a control character (C0, DEL or C1), as it was given
+# and as it resolves, before it acts on the file. A team of its own (tcp), so no other case's file is touched.
+cat > $T/cp.yaml <<CPY
+team: tcp
+repo: { path: $T/repo, github: local/origin.git }
+project: { name: B, url: "https://github.com/users/x/projects/9" }
+storage: { volume: $VOL, root: $ROOT }
+sessions: { prefix: tcp }
+roles:
+  em: { title: M, workdir: { type: project, path: $T/proj }, prompt_text: "p" }
+CPY
+CPM="error: the team file's path holds a control character (shown escaped):"
+cp_tab="$T/cp"$'\t'"tab"; cp_nl="$T/cp"$'\n'"nl"; cp_sp="$T/cp space"; cp_end="$T/cpe"$'\n'; cp_u="$T/cp"$'\xe2\x9c\x93\xc3\xa9'
+mkdir -p "$cp_tab" "$cp_nl" "$cp_sp" "$cp_end" "$T/cpe" "$cp_u"
+for cp_d in "$cp_tab" "$cp_nl" "$cp_sp" "$cp_end" "$cp_u"; do cp $T/cp.yaml "$cp_d/t.yaml"; done
+# The folder beside the one whose name ends in a line break holds another team's file: a path cut at the line
+# break would name it.
+sed -e 's/^team: tcp/team: tcq/' -e 's/prefix: tcp/prefix: tcq/' $T/cp.yaml > $T/cpe/t.yaml
+cp_up() { TEAM_STATE_DIR=$1 $S -c "$2" up --no-view 2>&1; }
+for cp_k in tab nl; do
+  case $cp_k in
+    tab) cp_d=$cp_tab; cp_e="$T/cp\\ttab/t.yaml"; cp_w="a tab" ;;
+    nl) cp_d=$cp_nl; cp_e="$T/cp\\nnl/t.yaml"; cp_w="a line break" ;;
+  esac
+  out=$($S -c "$cp_d/t.yaml" check 2>&1); rc=$?
+  [ $rc -ne 0 ] && [ "$(echo "$out" | wc -l | tr -d ' ')" = 1 ] && echo "$out" | grep -qF "$CPM $cp_e" && ! echo "$out" | grep -qF "valid." \
+    && ok "check refuses a team file in a folder whose name holds $cp_w, naming the path escaped on one line" || { bad "check of a team file in a folder whose name holds $cp_w (rc=$rc)"; echo "$out" | tail -3; }
+  out=$(cp_up $T/state-cp-$cp_k "$cp_d/t.yaml"); rc=$?
+  [ $rc -ne 0 ] && [ "$(echo "$out" | wc -l | tr -d ' ')" = 1 ] && echo "$out" | grep -qF "$CPM $cp_e" && ! tmux has-session -t '=tcp-em:' 2>/dev/null && [ ! -e $T/state-cp-$cp_k ] \
+    && ok "up refuses a team file in a folder whose name holds $cp_w: no seat is started and no state folder is made" || { bad "up of a team file in a folder whose name holds $cp_w (rc=$rc)"; echo "$out" | tail -3; }
+  tmux has-session -t '=tcp-em:' 2>/dev/null && TEAM_STATE_DIR=$T/state-cp-$cp_k $S -c "$cp_d/t.yaml" down --yes >/dev/null 2>&1
+done
+# Every other command that reads the team file, with the tab path: refused the same way, nothing written.
+cp_fail=""
+for cp_c in "status" "down --yes" "say em hi" "flush" "attach em" "view --print" "titles" "migrate"; do
+  out=$(TEAM_STATE_DIR=$T/state-cp-all $S -c "$cp_tab/t.yaml" $cp_c 2>&1 </dev/null); rc=$?
+  { [ $rc -ne 0 ] && echo "$out" | grep -qF "$CPM $T/cp\\ttab/t.yaml"; } || cp_fail="$cp_fail [$cp_c: rc=$rc]"
+done
+[ -z "$cp_fail" ] && [ ! -e $T/state-cp-all ] \
+  && ok "status, down, say, flush, attach, view, titles and migrate each refuse a team file path that holds a tab, and make no state folder" || bad "commands that took a team file path with a tab:$cp_fail"
+# The other control characters, in a path given for a file that is not there: the refusal comes first, and the
+# character is shown escaped, never as it is. C1 goes by code point (U+0085, U+009B), and a byte from 0x80 to
+# 0x9F that is part of no character (a path that is not valid UTF-8) counts as one too.
+cp_fail=""
+for cp_x in $'\x1b' $'\x7f' $'\r' $'\xc2\x85' $'\xc2\x9b' $'\x9b'; do
+  out=$($S -c "$T/cp-${cp_x}x/t.yaml" check 2>&1); rc=$?
+  { [ $rc -ne 0 ] && echo "$out" | LC_ALL=C grep -qF "$CPM" && ! echo "$out" | LC_ALL=C grep -qF "$cp_x"; } || cp_fail="$cp_fail [$(printf '%s' "$cp_x" | od -An -v -tx1 | tr -d ' \n'): rc=$rc]"
+done
+[ -z "$cp_fail" ] && ok "check refuses a path that holds ESC, DEL, CR, U+0085, U+009B or a stray byte 0x9B, with the character escaped" || bad "control characters taken in a team file path (bytes):$cp_fail"
+# A folder whose name ends in a line break: the path is refused, not cut at the line break (which names the file
+# of the team tcq, in the folder beside it).
+out=$($S -c "$cp_end/t.yaml" check 2>&1); rc=$?
+[ $rc -ne 0 ] && echo "$out" | grep -qF "$CPM $T/cpe\\n/t.yaml" && ! echo "$out" | grep -qE 'tcq|valid\.' \
+  && ok "check refuses a team file in a folder whose name ends in a line break, and does not read the file in the folder named without it" || { bad "check of a team file in a folder whose name ends in a line break (rc=$rc)"; echo "$out" | tail -3; }
+# The path as it resolves: a relative -c from a working folder whose path holds a tab, or ends in a line break.
+out=$(cd "$cp_tab" && $S -c t.yaml check 2>&1); rc=$?
+[ $rc -ne 0 ] && echo "$out" | grep -qF "$CPM $T/cp\\ttab/t.yaml" && ! echo "$out" | grep -qF "valid." \
+  && ok "check refuses a relative team file path from a working folder whose path holds a tab, naming the path it resolves to" || { bad "check of a relative team file path from a working folder with a tab (rc=$rc)"; echo "$out" | tail -3; }
+out=$(cd "$cp_end" && $S -c t.yaml check 2>&1); rc=$?
+[ $rc -ne 0 ] && echo "$out" | grep -qF "$CPM $T/cpe\\n/t.yaml" && ! echo "$out" | grep -qE 'tcq|valid\.' \
+  && ok "check refuses a relative team file path from a working folder whose name ends in a line break" || { bad "check of a relative team file path from a working folder whose name ends in a line break (rc=$rc)"; echo "$out" | tail -3; }
+# What fabrikito took before, it still takes. A character with a byte from 0x80 to 0x9F in it is no control
+# character: the check mark is E2 9C 93.
+out=$($S -c "$cp_u/t.yaml" check 2>&1); rc=$?
+[ $rc -eq 0 ] && echo "$out" | grep -qxF "valid." && ok "check accepts a team file in a folder whose name holds a check mark and é" || { bad "check of a team file in a folder whose name holds a check mark and é (rc=$rc)"; echo "$out" | tail -3; }
+out=$($S -c "$cp_sp/t.yaml" check 2>&1); rc=$?
+[ $rc -eq 0 ] && echo "$out" | grep -qxF "team file : $cp_sp/t.yaml" && echo "$out" | grep -qxF "valid." \
+  && ok "check accepts a team file in a folder whose name holds a space" || { bad "check of a team file in a folder whose name holds a space (rc=$rc)"; echo "$out" | tail -3; }
+out=$(cp_up $T/state-cp-sp "$cp_sp/t.yaml"); rc=$?
+[ $rc -eq 0 ] && tmux has-session -t '=tcp-em:' 2>/dev/null && ok "up starts the seat of a team file in a folder whose name holds a space" || { bad "up of a team file in a folder whose name holds a space (rc=$rc)"; echo "$out" | tail -3; }
+out=$(TEAM_STATE_DIR=$T/state-cp-sp $S -c "$cp_sp/t.yaml" down --yes 2>&1); rc=$?
+[ $rc -eq 0 ] && ! tmux has-session -t '=tcp-em:' 2>/dev/null && ok "down stops the seat of a team file in a folder whose name holds a space" || { bad "down of a team file in a folder whose name holds a space (rc=$rc)"; echo "$out" | tail -3; }
+# A command fabrikito suggests names the team file quoted for a shell (printf %q), so it can be pasted: here
+# the one up prints when it is run without -c in a shell that carries a team's variables.
+out=$(TEAM_CONFIG="$cp_sp/t.yaml" $S up 2>&1); rc=$?
+[ $rc -ne 0 ] && echo "$out" | grep -qF "If that team is meant: $S -c $T/cp\\ space/t.yaml up." && ! tmux has-session -t '=tcp-em:' 2>/dev/null \
+  && ok "a suggested command names a team file whose path holds a space quoted for a shell" || { bad "the command up suggests for a team file path with a space (rc=$rc)"; echo "$out" | tail -3; }
+
 echo "--- check: the storage volume's file-system type and warnings (#379)"
 # Platform.mount_entry from a table in a file, on either platform: a mountinfo with a \040 space, one
 # folder mounted twice (the last entry is the mount on top), and macOS's mount form.

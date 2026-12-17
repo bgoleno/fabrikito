@@ -175,14 +175,50 @@ OWN_STATE_FREE=""
 case ${1:-} in
   up | down | migrate)
     if [ -z "$config_named" ] && [ -n "$team_shell" ]; then
-      die "$1 needs its team file named here: pass -c <team file>. This shell carries a team's variables ($([ -n "${TEAM_ROLE:-}" ] && printf 'TEAM_ROLE ')$([ -n "${TEAM_CONFIG:-}" ] && printf 'TEAM_CONFIG ')set: a seat's shell, or a live test's), and without -c the team file would be $CONFIG, so $1 would act on that whole team from here, on whichever tmux server this shell reaches. If that team is meant: $SELF -c $CONFIG $1. For a live test, name the throwaway file: d=\$($HERE/test/live-env.sh new); $HERE/test/live-env.sh run \"\$d\" $SELF -c <throwaway.yaml> $1"
+      die "$1 needs its team file named here: pass -c <team file>. This shell carries a team's variables ($([ -n "${TEAM_ROLE:-}" ] && printf 'TEAM_ROLE ')$([ -n "${TEAM_CONFIG:-}" ] && printf 'TEAM_CONFIG ')set: a seat's shell, or a live test's), and without -c the team file would be $CONFIG, so $1 would act on that whole team from here, on whichever tmux server this shell reaches. If that team is meant: $(shell_q "$SELF") -c $(shell_q "$CONFIG") $1. For a live test, name the throwaway file: d=\$($(shell_q "$HERE/test/live-env.sh") new); $(shell_q "$HERE/test/live-env.sh") run \"\$d\" $(shell_q "$SELF") -c <throwaway.yaml> $1"
     fi
     ;;
 esac
 command -v ruby >/dev/null || die "ruby not found (it parses the team file$(host_hint ruby))"
+
+# The team file's path holds no control character (#708): no tab, no line break, no other C0 control, no DEL and
+# no C1 control (U+0080 to U+009F). fabrikito prints that path in output and records that hold one value to a
+# line, and in commands it suggests; and a command substitution drops a line break at a value's end, so a path
+# that ends in one would be read as another file's. Every command stops here, before the file is looked for or
+# read. By code point, as log_field: the check mark is E2 9C 93, and holds no control character. In a path that
+# is not valid UTF-8 the characters that are valid go by code point, and a byte from 0x80 to 0x9F that is part of
+# no character counts as a C1 control (a terminal that reads bytes takes 0x9B as CSI). ruby's exit says which: 0
+# for a clean path, 3 for a control character. Any other exit (ruby failed) stops the command as well, so a
+# check that did not run lets no path through.
+team_path_clean() {
+  local rc=0
+  ruby --disable-gems -e '
+    s = ARGV[0].dup.force_encoding("UTF-8")
+    s = s.scrub { |bad| bad.b =~ /[\x80-\x9f]/n ? "\u0080" : "?" } unless s.valid_encoding?
+    exit(s =~ /[\u0000-\u001f\u007f-\u009f]/ ? 3 : 0)' -- "$1" || rc=$?
+  case $rc in
+    0) ;;
+    3) die "the team file's path holds a control character (shown escaped): $1 (a tab, a line break or another of U+0000 to U+001F and U+007F to U+009F: fabrikito prints this path in output and records that hold one value to a line, and in commands it suggests, so it takes none in it. Rename the folder or move the team file, and name the new path)" ;;
+    *) die "the team file's path could not be checked for control characters (ruby exited $rc), so it is not used: $1" ;;
+  esac
+}
+# The path as it was given, then the path it resolves to: a relative path takes the working folder's, which
+# may hold what the given part does not.
+team_path_clean "$CONFIG"
 [ -f "$CONFIG" ] || die "team file not found: $CONFIG (copy teams/example.yaml to teams/team.yaml and edit it, or pass -c <file>)"
-CONFIG=$(cd "$(dirname "$CONFIG")" && pwd)/$(basename "$CONFIG")
+# pwd's output is kept whole. A command substitution drops every line break at its end: the one pwd prints, and
+# any the folder's name ends in, and the path would then name the folder beside it. So a "." follows it, and the
+# "." and pwd's own line break are cut off by hand. dirname and basename read the path as it was given, which
+# holds no line break by now.
+config_given=$CONFIG
+config_dir=$(cd "$(dirname "$CONFIG")" && pwd && printf .) || die "the folder of the team file could not be entered: $CONFIG"
+CONFIG=${config_dir%??}/$(basename "$CONFIG")
+[ "$CONFIG" = "$config_given" ] || team_path_clean "$CONFIG"
 export TEAM_CONFIG=$CONFIG
+# The launcher and the team file as a suggested command names them, quoted for a shell (shell_q): a path with a
+# space or a quote in it would not paste as one word (#708).
+SELF_Q=$(shell_q "$SELF")
+CONFIG_Q=$(shell_q "$CONFIG")
 
 cfg() { ruby "$RB" "$CONFIG" "$@"; }
 
@@ -357,7 +393,8 @@ foreign_session() {
 # The seats this team started under an older team file (#412): sessions on the server that up started
 # for this team, under a name the team file gives no seat now (a role removed or renamed, or the prefix
 # or a session name changed). One per line, by tabs: the session's id, its role, the team file that started
-# it as hex digits (hex_of: a path may hold a tab or a line break, which fabrikito takes, #461), and its name,
+# it as hex digits (hex_of: that path is read from the session, where it may hold a tab or a line break, as a
+# team file's could until #708; #461), and its name,
 # last, so the name comes back whole. A session is read and stopped by its id, never by its name (#461): the
 # names come from the server, not the team file, and tmux reads a ':' in a target as the end of the session's
 # part and a leading $ as a session id, so a name could reach another session, or none.
@@ -819,7 +856,7 @@ refuse_default_tmux() {
   fi
   on_default_tmux || rc=$?
   [ $rc != 1 ] || return 0
-  how="Run it on a private server: d=\$($HERE/test/live-env.sh new); $HERE/test/live-env.sh run \"\$d\" $SELF -c $CONFIG $cmd (or unset TMUX, TEAM_CONFIG and TEAM_SCRIPT, point TMUX_TMPDIR at a folder that exists, and keep the -c). If this team is meant to run on the default server, pass $cmd --default-socket."
+  how="Run it on a private server: d=\$($(shell_q "$HERE/test/live-env.sh") new); $(shell_q "$HERE/test/live-env.sh") run \"\$d\" $SELF_Q -c $CONFIG_Q $cmd (or unset TMUX, TEAM_CONFIG and TEAM_SCRIPT, point TMUX_TMPDIR at a folder that exists, and keep the -c). If this team is meant to run on the default server, pass $cmd --default-socket."
   [ $rc != 2 ] || die "refusing to $what for $CONFIG: the tmux socket path $(printf '%q' "$UNRESOLVED") could not be resolved, so this may be the default tmux server, where your real team runs, and the team file is outside $HERE/teams/, so it looks like a throwaway team. $how"
   die "refusing to $what for $CONFIG on the default tmux server ($DEFAULT_SOCK), where your real team runs: the team file is outside $HERE/teams/, so it looks like a throwaway team. $how"
 }
@@ -978,7 +1015,7 @@ ensure_worktree() {
   legacy=""
   while IFS= read -r -d '' p; do legacy="$legacy${legacy:+, }$(log_field "$p")"; done < <(other_worktrees_named "$(cfg role "$id" worktree_name)" "$dir")
   if [ -n "$legacy" ]; then
-    die "'$id' already has a worktree elsewhere ($legacy). Stop the seat and run: $SELF -c $CONFIG migrate $id"
+    die "'$id' already has a worktree elsewhere ($legacy). Stop the seat and run: $SELF_Q -c $CONFIG_Q migrate $id"
   fi
   require_volume
   url=$(git -C "$REPO" remote get-url origin)
@@ -1509,7 +1546,7 @@ cmd_up() {
     if alive "$r"; then
       echo "skip   $r: session $sess already exists (left alone)"
       if [ "$(seat_exe "$r")" = REPLACED ]; then
-        echo "ATTENTION $r runs a claude executable that has been replaced under it; restart it: $SELF -c $CONFIG down --yes $r, then $SELF -c $CONFIG up $r"
+        echo "ATTENTION $r runs a claude executable that has been replaced under it; restart it: $SELF_Q -c $CONFIG_Q down --yes $r, then $SELF_Q -c $CONFIG_Q up $r"
       fi
       continue
     fi
@@ -1768,7 +1805,7 @@ cmd_view() {
       a=$(foreign_session "$r"); [ -z "$a" ] || die "refusing to open a view of the seats: $a"
     done
   fi
-  [ -n "$list" ] || die "no seats are running; start them with: $SELF -c $CONFIG up"
+  [ -n "$list" ] || die "no seats are running; start them with: $SELF_Q -c $CONFIG_Q up"
   # The iTerm view is macOS only (docs/design-linux.md, section 4). On Linux, view says so and gives the
   # command that attaches to each running seat, then fails: nothing was opened. --print still prints.
   if [ $print -eq 0 ] && [ "$FAB_OS" != macos ]; then
@@ -3042,7 +3079,7 @@ cmd_migrate() {
     while IFS= read -r -d '' p; do
       [ -n "$p" ] || continue
       s=$(log_field "$p")
-      if alive "$r"; then echo "skip   $r: seat is up; stop it first ($SELF -c $CONFIG down --yes $r)"; continue; fi
+      if alive "$r"; then echo "skip   $r: seat is up; stop it first ($SELF_Q -c $CONFIG_Q down --yes $r)"; continue; fi
       if [ ! -d "$p" ]; then echo "skip   $r: $s is registered but missing (run: git -C $REPO worktree prune)"; continue; fi
       if [ -n "$(git -C "$p" status --porcelain --untracked-files=all --ignore-submodules=none)" ]; then echo "REFUSE $r: $s has uncommitted or untracked files"; continue; fi
       # The branch name is shown escaped too: git refuses ESC and a newline in a ref name, but takes a
@@ -3085,7 +3122,7 @@ cmd_migrate() {
       [ -z "$maybe" ] || why="$why${why:+; }the working folder of process $maybe, which may descend from this team's tmux server (its parent chain could not be read), could not be read"
       if [ -n "$why" ]; then echo "REFUSE $r: cannot tell whether a running process works in $s: $why; stop it first"; continue; fi
       git -C "$REPO" worktree remove "$p"
-      echo "moved  $r: removed $s; '$SELF -c $CONFIG up $r' recreates it at $dir"
+      echo "moved  $r: removed $s; '$SELF_Q -c $CONFIG_Q up $r' recreates it at $dir"
       moved=$((moved + 1))
     done < <(other_worktrees_named "$name" "$dir")
   done
