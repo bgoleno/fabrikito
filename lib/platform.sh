@@ -25,7 +25,8 @@ case $(uname -s 2>/dev/null) in
 esac
 FAB_PLATFORM_RB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/platform.rb"
 # FAB_ARCH is the machine, from `uname -m` (arm64 and x86_64 on macOS, aarch64 and x86_64 on Linux): with
-# FAB_OS it names the platform a claude copy was made for (#704). unknown when uname gives anything else.
+# FAB_OS it names the platform a claude copy was made for (#704). Any other machine name made only of letters,
+# digits and _ is kept as it is; unknown when uname fails or prints anything else, since the name goes into a path.
 FAB_ARCH=$(uname -m 2>/dev/null)
 [[ $FAB_ARCH =~ ^[A-Za-z0-9_]+$ ]] || FAB_ARCH=unknown
 
