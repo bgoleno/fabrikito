@@ -73,6 +73,22 @@ out=$(cat $T/pzin.out 2>&1); rc=$(cat $T/pzin.rc 2>/dev/null) || rc=none
 [ ! -e $PZS/resume ] || rm -rf "$PZS/resume"
 ! pz_up px || tmux -S "$PZSOCK" kill-session -t "=pz-px:"
 pz_all || pzr $S -c $T/pz.yaml up --no-view
+# A session that is not the team's, whose name has a seat's session name as a prefix (pz-pa, then x): pause
+# reaches each seat's session by the id seat_sid gives, as down does (#709, #737), so a run there is not taken
+# for one in that seat. An untracked file in pa makes pass 1 refuse, so this --yes run stops before down. The
+# old form (=<name>:) is exact too, so this case guards the form rather than failing without it.
+tmux -S "$PZSOCK" new-session -d -s pz-pax "sleep 600"
+echo x > "$PZA/pz-untracked"
+rm -f "$T/pzin.rc" "$T/pzin.out"
+tmux -S "$PZSOCK" new-window -d -t "=pz-pax:" "env -u TMUX -u TMUX_TMPDIR TEAM_STATE_DIR=$PZS FABRIKITO_RUN_LOCK=$T/pzlock/lock TEAM_VIEW=0 $S -c $T/pz.yaml pause --yes >$T/pzin.out 2>&1; echo \$? >$T/pzin.rc"
+n=0; while [ ! -s $T/pzin.rc ] && [ $n -lt 60 ]; do sleep 0.5; n=$((n + 1)); done
+out=$(cat $T/pzin.out 2>&1); rc=$(cat $T/pzin.rc 2>/dev/null) || rc=none
+[ "$rc" != none ] && [ "$rc" != 0 ] && ! echo "$out" | grep -qF "outside the team" && echo "$out" | grep -F "REFUSE pa: " | grep -qF "untracked files" && pz_all && [ ! -e $PZS/resume ] \
+  && ok "pause --yes in a session not the team's, whose name has a seat's as a prefix, is not taken for that seat's" || { bad "pause --yes in a session named with a seat's name as a prefix"; pz_show; }
+rm -f "$PZA/pz-untracked"
+[ ! -e $PZS/resume ] || rm -rf "$PZS/resume"
+! tmux -S "$PZSOCK" has-session -t "=pz-pax:" 2>/dev/null || tmux -S "$PZSOCK" kill-session -t "=pz-pax:"
+pz_all || pzr $S -c $T/pz.yaml up --no-view
 
 # Each refusal: named, and nothing is stopped or written.
 echo x > "$PZA/pz-untracked"
@@ -80,6 +96,13 @@ pzr $S -c $T/pz.yaml pause --yes
 [ $rc -ne 0 ] && echo "$out" | grep -qF "REFUSE pa: " && echo "$out" | grep -F "REFUSE pa: " | grep -qF "uncommitted or untracked files" && pz_up pa && pz_up pb && [ ! -e $PZS/resume ] \
   && ok "pause refuses a seat whose worktree has untracked files, naming it, and stops no seat" || { bad "pause with an untracked file in a seat's worktree"; pz_show; }
 rm "$PZA/pz-untracked"
+# A modified tracked file (qa2 on #717). pb, detached at the base, commits a file and then changes it; its
+# detached commit is not in the base, a second refusal this case does not look at. Put back at the base after.
+echo one > "$PZB/pz-tracked" && git -C "$PZB" add pz-tracked && git -C "$PZB" commit -q -m "pz tracked" && echo two > "$PZB/pz-tracked"
+pzr $S -c $T/pz.yaml pause --yes
+[ $rc -ne 0 ] && [ -z "$(git -C "$PZB" ls-files --others --exclude-standard)" ] && echo "$out" | grep -F "REFUSE pb: " | grep -qF "uncommitted or untracked files" && pz_all && [ ! -e $PZS/resume ] \
+  && ok "pause refuses a seat whose worktree has a modified tracked file, naming it, and stops no seat" || { bad "pause with a modified tracked file in a seat's worktree"; pz_show; }
+git -C "$PZB" checkout -q -f --detach "$PZBASE"
 git -C "$PZA" commit -q --allow-empty -m "pz unpushed"
 pzr $S -c $T/pz.yaml pause --yes
 [ $rc -ne 0 ] && echo "$out" | grep -F "REFUSE pa: " | grep -qF "origin/pz-one" && echo "$out" | grep -F "REFUSE pa: " | grep -qF "as this clone last saw it" && pz_up pa && [ ! -e $PZS/resume ] \
@@ -166,6 +189,7 @@ printf 'ref: refs/heads/pz-nope\n' > "$pzg/HEAD"
 pzr $S -c $T/pz.yaml pause --yes --force
 [ $rc -ne 0 ] && echo "$out" | grep -F "REFUSE pa: " | grep -qF "cannot read the HEAD" && echo "$out" | grep -qF "does not skip" && pz_all && [ "$(cat $PZS/resume/pa $PZS/resume/pb | cksum)" = "$pzsum" ] \
   && ok "pause --force refuses before down a seat whose HEAD git cannot read, stops no seat and changes no record" || { bad "pause --force with an unreadable HEAD before down"; pz_show; }
+echo "$out" | grep -qF "a refusal above is one --force does not skip" && ok "pause --force names one refusal --force does not skip in the singular" || { bad "pause --force summary with one refusal it does not skip"; pz_show; }
 cp $T/pz-head "$pzg/HEAD"
 pzsum=$(cksum < $PZS/resume/pa)
 rm -f "$PZS/resume/pb"; mkdir $PZS/resume/pb
@@ -177,10 +201,13 @@ mv $PZS/resume $T/pz-resume-saved; printf 'x\n' > $PZS/resume
 pzr $S -c $T/pz.yaml pause --yes --force
 [ $rc -ne 0 ] && echo "$out" | grep -F "REFUSE pa: " | grep -qF "not a real folder" && echo "$out" | grep -qF "does not skip" && pz_all && [ "$(cat $PZS/resume)" = x ] \
   && ok "pause --force refuses before down a resume folder that is a file, and stops no seat" || { bad "pause --force with a file for the resume folder"; pz_show; }
+# That file refuses both worktree seats, and the summary counts them (qa2 on #717).
+echo "$out" | grep -qF "2 refusals above are ones --force does not skip" && ok "pause --force counts the refusals --force does not skip in its summary" || { bad "pause --force summary with two refusals it does not skip"; pz_show; }
 # Without --force, the refusal says --force would not help, rather than offering it (tl on #717).
 pzr $S -c $T/pz.yaml pause --yes
 [ $rc -ne 0 ] && echo "$out" | grep -qF "does not skip" && ! echo "$out" | grep -qF -- "pass --force" && pz_all && [ "$(cat $PZS/resume)" = x ] \
   && ok "pause without --force, refused for a reason --force does not skip, does not offer --force" || { bad "pause with a hard refusal and no --force"; pz_show; }
+echo "$out" | grep -qF "2 problem(s) above, and 2 of them are refusals --force does not skip" && ok "pause without --force counts the refusals --force does not skip in its summary" || { bad "pause summary with two refusals --force does not skip, no --force"; pz_show; }
 rm -f "$PZS/resume"; mv $T/pz-resume-saved $PZS/resume
 # The same, arising as a seat stops (after pass 1): pass 2 writes no record for that seat, even with --force,
 # removes its old one, and writes the others'. A process in the seat's worktree makes the change once the
