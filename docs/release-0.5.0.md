@@ -313,16 +313,6 @@ beside the running one. The same holds for a move back to `default`.
   session, `up`'s bootstrap to run by hand) quotes the value in ASCII so that it still reads back as
   the path. Only the display changes: fabrikito stores and uses the path itself.
 
-**A state folder path with a control character is refused** ([#744](../../../issues/744))
-
-- A `TEAM_STATE_DIR`, or a `state:` key, that holds a control character (a tab, a line break, ESC or
-  another of U+0000 to U+001F and U+007F to U+009F) stops every command that reads the team file,
-  before any tmux call and with nothing written; the message names the variable or the key and shows
-  the value escaped. 0.4.0 refused only a line break (and a NUL in `state:`) and took the rest. The
-  refusals of `say`, `flush` and a live test that name the state folder, the message log, a seat's lock
-  or the team's own socket show that path escaped as well, as `check`, `status` and `up` do. See
-  [commands.md](commands.md), Which team file.
-
 **The default server is found as tmux finds it** ([#605](../../../issues/605))
 
 - On the default server, fabrikito works out the socket from `TMUX_TMPDIR` the way tmux does. A
