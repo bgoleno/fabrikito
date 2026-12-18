@@ -184,6 +184,39 @@ the reference for each key, and the file to copy.
   skill) with an optional note on when to use it. They are listed after the role's prompt with a note
   that a skill may not be installed; naming one installs nothing. The example team lists commonly
   useful ones from the superpowers plugin and Claude Code's bundled skills.
+- `testing` (optional): the pace the team tests at. See [Testing](#testing).
+
+## Testing
+
+Every seat's prompt has a generated **Testing** section that states what is run before a task, at each
+head and at the merge gate ([On a pull request](gate.md#on-a-pull-request)); the skills that run or cite
+the gate point to it. `testing.pace` picks the process it states, one of three presets
+([#639](../../../issues/639), [#735](../../../issues/735)):
+
+```yaml
+testing: { pace: balanced }   # thorough | balanced | lean; no key is balanced
+```
+
+| | `thorough` | `balanced` (no key) | `lean` |
+|---|---|---|---|
+| the author at each head | every check, the test suite whole | every check, the suite narrowed to the parts the change touches | the quick checks only (every check but the test suite) |
+| the new cases run red on the old code | yes | yes | yes |
+| the merge gate: one whole run on the stacked pull requests | yes | yes | yes, and it is the first whole run of each change |
+| before a task: cite the base's merge gate | yes | yes | yes |
+
+- `thorough` suits a small team or a fast test suite. The merge gate still runs once on the stack, since
+  pull requests that pass alone may not pass together.
+- `balanced` is the process [On a pull request](gate.md#on-a-pull-request) describes. The suite is narrowed by the
+  repository's own option (its contribution guide names it), and run whole where it cannot be narrowed and
+  for a change to the gate.
+- `lean` suits a slow suite with few pull requests in flight. A failure shows only at the merge gate,
+  which then bisects the stack more often.
+
+In every preset, reviewers and QA cite the author's run and run the suite only when the review finds a
+reason. `check` prints the effective settings and where they came from, for example
+`testing   : pace balanced (default): author_run areas, red_run required, merge_gate whole, pre_task cite`.
+Every command refuses a `testing` that is not a mapping, a key other than `pace` under it, and a `pace`
+outside the three.
 
 ## Checked at load time
 

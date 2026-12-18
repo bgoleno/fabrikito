@@ -253,6 +253,17 @@ permissions:
 # fabrikito ships no fixed set. One choice, for a team that adds a writer seat with id dw:
 # review: { knowledge: [tl, dw, sec] }
 
+# testing (optional): the pace the team tests at, which every seat's generated Testing section states and the
+# gate skills point to (docs/team-file.md, Testing). pace is one of three presets; no key is balanced:
+#   thorough  the author runs every check and the whole test suite at each head
+#   balanced  the author runs every check, the suite narrowed to the parts the change touches by the
+#             repository's own option (its contribution guide names it), whole for a change to the gate
+#   lean      the author runs the quick checks only (every check but the test suite)
+# In every preset the author runs the new cases red on the old code, the merge gate runs the whole gate once
+# on the stacked pull requests, and a seat cites that run before a task instead of running the gate on the base.
+# check prints the effective settings.
+# testing: { pace: balanced }
+
 # Seats start in this order. Each needs: title, workdir, and one of `prompt` (a file) or
 # `prompt_text` (inline). `summary` is the line shown in the roster every seat sees.
 # To remove or rename a role, or change sessions.prefix or a role's `session`, run `down` before the

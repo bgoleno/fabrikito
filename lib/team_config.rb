@@ -135,7 +135,19 @@ $VERBOSE = nil
 Encoding.default_external = Encoding::UTF_8
 $VERBOSE = verbose
 
-TOP_KEYS = %w[team owner repo project storage state sessions display prompts kickoff permissions roles other_teams limits review].freeze
+TOP_KEYS = %w[team owner repo project storage state sessions display prompts kickoff permissions roles other_teams limits review
+              testing].freeze
+# testing (#735, step 2 of #639): the pace a team tests at, a preset its pace names. Each preset sets the same
+# four keys; they differ only in what the author runs at each head. Every preset keeps the red run, one whole run
+# on the stacked merge gate and citing it before a task (the owner's decisions on #639: lean keeps the red run,
+# and the merge gate has the one value). Overrides of single keys are #736, so pace is the only key for now.
+TESTING_KEYS = %w[pace].freeze
+TESTING_PRESETS = {
+  'thorough' => { 'author_run' => 'whole', 'red_run' => 'required', 'merge_gate' => 'whole', 'pre_task' => 'cite' },
+  'balanced' => { 'author_run' => 'areas', 'red_run' => 'required', 'merge_gate' => 'whole', 'pre_task' => 'cite' },
+  'lean' => { 'author_run' => 'quick', 'red_run' => 'required', 'merge_gate' => 'whole', 'pre_task' => 'cite' }
+}.freeze
+TESTING_DEFAULT_PACE = 'balanced'
 # review: the roles that review a PR changing one folder, by key (#507). Only knowledge is built; another folder
 # would be another key here, with its folder in REVIEW_FOLDERS.
 REVIEW_KEYS = %w[knowledge].freeze
@@ -527,6 +539,42 @@ class TeamConfig
     return 'none set for the knowledge pages (review.knowledge)' if set.empty?
 
     "a PR that changes a file under #{REVIEW_FOLDERS['knowledge']} is reviewed by #{set.join(', ')} too (review.knowledge)"
+  end
+
+  # testing (#735). A key, or a value that is not a string, is shown as log_field shows a field (#561).
+  def validate_testing
+    return unless @c.key?('testing')
+
+    t = @c['testing']
+    die 'testing must be a mapping, such as testing: { pace: balanced }' unless t.is_a?(Hash)
+    t.each_key do |k|
+      die "testing.#{log_field(k.to_s)} is not a key: testing takes #{TESTING_KEYS.join(', ')}" unless TESTING_KEYS.include?(k)
+    end
+    return unless t.key?('pace')
+
+    v = t['pace']
+    return if v.is_a?(String) && TESTING_PRESETS.key?(v)
+
+    got = v.to_s.empty? ? 'nothing' : log_field(v.to_s)
+    die "testing.pace must be one of #{TESTING_PRESETS.keys.join(', ')} (got #{got})"
+  end
+
+  # The pace the team file names, or the default. validate checks the value first.
+  def testing_pace
+    t = @c['testing']
+    t.is_a?(Hash) && t['pace'] ? t['pace'] : TESTING_DEFAULT_PACE
+  end
+
+  # The effective settings, the four keys of the pace's preset.
+  def testing_settings
+    TESTING_PRESETS.fetch(testing_pace)
+  end
+
+  # For check: the effective settings and where they came from.
+  def testing_summary
+    t = @c['testing']
+    src = t.is_a?(Hash) && t['pace'] ? 'testing.pace' : 'default'
+    "pace #{testing_pace} (#{src}): #{testing_settings.map { |k, v| "#{k} #{v}" }.join(', ')}"
   end
 
   def validate_docs_repos
@@ -1055,19 +1103,33 @@ class TeamConfig
   # rule: every line counts toward the prompt budget (#117), and the EM's prompt is near its cap. It names no
   # skill a seat may not use (merge-train is the EM's): the e2e reads a writer's render naming one as a writer
   # listing it.
+  #
+  # The text follows the effective settings (#735): testing.pace picks the preset, and the author-run sentence
+  # is the one the presets differ in. With no key the section is the balanced one, byte for byte what #640
+  # rendered. red_run, merge_gate and pre_task have one value in every preset, so their text is fixed here;
+  # #736's overrides give them a sentence per value.
+  TESTING_AUTHOR_RUN = {
+    'whole' => 'At each head, the author runs every check the base defines, the test suite whole.',
+    'areas' => 'At each head, the author runs every check the base defines, with the test suite narrowed to the parts ' \
+               "the change touches by the repository's own option (its contribution guide names it): the parts whose " \
+               'files the change edits or that read a file it edits, with the parts they need, and whole where it cannot ' \
+               'be narrowed and for a change to the gate.',
+    'quick' => "At each head, the author runs the gate's quick checks (every check but the test suite), not the test suite."
+  }.freeze
+
   def testing_section
+    s = testing_settings
+    quick = s['author_run'] == 'quick'
     ['## Testing',
      '- Before a task, do not run the whole gate on the base: it ran when the base was merged. Cite that run ' \
      '(the base commit, its result line and a link to it; `fabrikito:start-task` says where to find it), and run ' \
      "the gate's quick checks there (every check but the test suite: format, lint, types, syntax). If the base " \
      'has no passing whole gate on record, ask the EM.',
-     '- At each head, the author runs every check the base defines, with the test suite narrowed to the parts ' \
-     "the change touches by the repository's own option (its contribution guide names it): the parts whose " \
-     'files the change edits or that read a file it edits, with the parts they need, and whole where it cannot ' \
-     'be narrowed and for a change to the gate. The author also runs the new cases red on the old code, and ' \
+     "- #{TESTING_AUTHOR_RUN.fetch(s['author_run'])} The author also runs the new cases red on the old code, and " \
      'posts each result with the parts it ran and its counts. Reviewers and QA cite that run and run the suite ' \
-     'again only when the review finds a reason. Before merging, the engineering manager stacks the cleared ' \
-     'pull requests on the base and runs the whole gate once on the stack, bisecting on a failure. Report ' \
+     "#{quick ? '' : 'again '}only when the review finds a reason. Before merging, the engineering manager stacks the cleared " \
+     'pull requests on the base and runs the whole gate once on the stack, bisecting on a failure' \
+     "#{quick ? '; that is the first whole run of each change' : ''}. Report " \
      'the actual result of every check you run, and say which checks run ' \
      'only in CI and could not be run locally.'].join("\n") + "\n"
   end
@@ -3236,6 +3298,7 @@ class TeamConfig
     validate_workdir_same unless missing_ok
     validate_limits
     validate_review
+    validate_testing
     prompts_common
     prompts_project
     roles.each_key { |id| render(id) } # unknown @@placeholders and a project label fail here, not at launch
@@ -3328,6 +3391,7 @@ when 'get'
   when 'hooks.note' then puts cfg.hooks_note.to_s
   when 'prompts.summary' then puts cfg.prompts_summary
   when 'review.summary' then puts cfg.review_summary
+  when 'testing.summary' then puts cfg.testing_summary
   when 'prompts.warning' then puts cfg.prompts_warning
   when 'repo.bootstrap' then puts(cfg.bootstrap || '')
   when 'repo.copy' then puts cfg.copy_paths
