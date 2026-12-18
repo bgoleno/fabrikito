@@ -39,6 +39,15 @@ mkdir -p "$T/pz space"; ln "$T/pz.yaml" "$T/pz space/pz.yaml"
 pzr $S -c "$T/pz space/pz.yaml" pause
 [ $rc = 0 ] && echo "$out" | grep -qF "would stop the team ($S -c $T/pz\\ space/pz.yaml down --yes)" && pz_up pa && pz_up pb && [ ! -e $PZS/resume ] \
   && ok "pause's dry run names the down it would run with the team file quoted for a shell" || { bad "pause dry run with a team file path holding a space"; pz_show; }
+# The launcher in that command is quoted too (#723): a copy of it in a folder whose name holds a space and a ',
+# with the same team file. The command is read as a shell reads it and not run: it would stop this team.
+pzq="$T/pz it's"; mkdir -p "$pzq" && cp $SRC/fabrikito "$pzq/fabrikito" && cp $SRC/factory.sh "$pzq/factory.sh"
+for pzp in lib roles plugin test; do ln -s $SRC/$pzp "$pzq/$pzp"; done
+pzr "$pzq/fabrikito" -c "$T/pz space/pz.yaml" pause
+pzc=$(echo "$out" | sed -n 's/^would stop the team (\(.* down --yes\)) and write a resume record.*/\1/p')
+pzw=$(eval "set -- $pzc" 2>/dev/null && printf '%s\n' "$@")
+[ $rc = 0 ] && [ -n "$pzc" ] && [ "$pzw" = "$(printf '%s\n' "$pzq/fabrikito" -c "$T/pz space/pz.yaml" down --yes)" ] && pz_up pa && pz_up pb && [ ! -e $PZS/resume ] \
+  && ok "pause's dry run names the launcher and the team file as one word each when the launcher's path holds a space and a '" || { bad "pause dry run from a launcher in a folder whose name holds a space and a '"; pz_show; }
 rm -f "$T/pz space/pz.yaml"; rmdir "$T/pz space"
 pz_all() { pz_up pa && pz_up pb && pz_up pe; }
 
