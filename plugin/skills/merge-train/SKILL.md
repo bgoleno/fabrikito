@@ -118,7 +118,9 @@ nothing outside its scratch clone. Use it to see what a real run would do.
    - Stop the train at the first PR that fails any check, and report as below. A new commit on a
      PR, or a base that moved by anything other than this run's own checked merge, starts that PR's
      bar again: stop, and say so.
-   - Then step 10, whether the train ran to its end or stopped after a merge.
+   - Then step 10, whether the train ran to its end or stopped after a merge. A train that pushed a
+     `stack/` branch (step 2) and stopped before any merge runs step 10 too, for its last bullet
+     only: it posts no comment, but it deletes those branches.
    - A train of one PR is a stack of one: the whole run is on its own merge.
 4. **Pin the head:** `gh pr view <n> -R <repo> --json <fields>` with `state`, `isDraft`,
    `author`, `headRefName`, `headRefOid`, `baseRefName`, `isCrossRepository`,
@@ -393,7 +395,8 @@ nothing outside its scratch clone. Use it to see what a real run would do.
          run, whatever its branch says: a `stack/` branch has no ruleset, and anyone who can push can
          move it;
        - the run and the job concluded `success`;
-       - its RESULT line, `gh run view -R <repo> --log --job <job databaseId> | grep -o 'RESULT pass=.*'`,
+       - its RESULT line, the first the job's log prints (a job may print it again with its minutes),
+         `gh run view -R <repo> --log --job <job databaseId> | grep -o 'RESULT pass=.*' | head -n 1`,
          names no narrowing.
 
        Keep each run's URL, its RESULT line and its minutes. A run that failed is a failed whole run:

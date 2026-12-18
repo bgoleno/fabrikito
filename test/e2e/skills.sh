@@ -196,6 +196,7 @@ sk_has "$mt" 'never by a display name' && sk_has "$mt" 'its workflow file and jo
   && sk_has "$mt" '--workflow <file> --branch stack/<name> --event push' && sk_has "$mt" 'its `event` is `push`, and its `headBranch` is the branch the train pushed' \
   && sk_has "$mt" 'its `headSha` is `S`, and `git rev-parse <S>^{tree}` is `T`. A run on any other commit is no run' \
   && sk_has "$mt" 'the run and the job concluded `success`' && sk_has "$mt" 'names no narrowing' && sk_has "$mt" 'A citation needs every such workflow'"'"'s run on `S` to pass.' \
+  && sk_has "$mt" 'its RESULT line, the first the job'"'"'s log prints' && sk_has "$mt" "grep -o 'RESULT pass=.*' | head -n 1" \
   && ok "merge-train step 6: a CI whole run counts only by B0's workflow file and job id, a push on the train's branch, headSha S with tree T, success, and no narrowing (#733)" \
   || bad "merge-train step 6 does not say which CI run counts as the whole run (#733)"
 sk_has "$mt" '**Only runs of the same platform and source** are compared' && sk_has "$mt" 'push `B0` to `stack/<B0 short>-base` (step 2) with `S`, so that both runs go at once' \
@@ -209,6 +210,7 @@ sk_has "$mt" 'on the host by default' && sk_has "$mt" 'When the whole run failed
 sk_has "$mt" 'CI whole runs: <workflow file> <run URL> at <commit> (<its RESULT line>); ...' && sk_has "$mt" 'The line keeps its format.' \
   && sk_has "$mt" '`git push --force-with-lease=refs/heads/stack/<name>:<commit> origin :refs/heads/stack/<name>`' \
   && sk_has "$mt" 'delete with `git push origin --delete refs/heads/stack/<name>` only when it printed exactly that commit' && sk_has "$mt" 'Delete no other branch.' \
+  && sk_has "$mt" 'A train that pushed a `stack/` branch (step 2) and stopped before any merge runs step 10 too, for its last bullet only: it posts no comment, but it deletes those branches.' \
   && ok "merge-train step 10: the comment cites each CI whole run, and each stack/ branch is deleted by name only while it points at the commit pushed (#733)" \
   || bad "merge-train step 10 does not cite the CI runs or delete the stack/ branches safely (#733)"
 sk_has "$mt" 'stop on one that failed, or is still pending' && sk_has "$mt" 'The tree of `origin/<base>` must equal `T`' && sk_has "$mt" 'never retry a merge that was refused or failed' \
