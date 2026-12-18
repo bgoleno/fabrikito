@@ -199,9 +199,9 @@ testing: { pace: balanced }   # thorough | balanced | lean; no key is balanced
 
 | | `thorough` | `balanced` (no key) | `lean` |
 |---|---|---|---|
-| the author at each head | every check, the test suite whole | every check, the suite narrowed to the parts the change touches | the quick checks only (every check but the test suite) |
+| the author at each head | every check, the test suite whole | every check, the suite narrowed to the parts the change touches | the quick checks (every check but the test suite), and the suite whole for a change to the gate |
 | the new cases run red on the old code | yes | yes | yes |
-| the merge gate: one whole run on the stacked pull requests | yes | yes | yes, and it is the first whole run of each change |
+| the merge gate: one whole run on the stacked pull requests | yes | yes | yes, and it is the first whole run of a change other than a change to the gate |
 | before a task: cite the base's merge gate | yes | yes | yes |
 
 - `thorough` suits a small team or a fast test suite. The merge gate still runs once on the stack, since
@@ -212,8 +212,11 @@ testing: { pace: balanced }   # thorough | balanced | lean; no key is balanced
 - `lean` suits a slow suite with few pull requests in flight. A failure shows only at the merge gate,
   which then bisects the stack more often.
 
-In every preset, reviewers and QA cite the author's run and run the suite only when the review finds a
-reason. `check` prints the effective settings and where they came from, for example
+In every preset, reviewers and QA cite the author's results and run the suite only when the review finds a
+reason. Under `lean` there is no run of the suite at the head to cite, but for a change to the gate: the
+section says that reviewers and QA cite the quick checks and the red run in its place, so the gate skills,
+which otherwise wait for one, do not stall ([#735](../../../issues/735)).
+`check` prints the effective settings and where they came from, for example
 `testing   : pace balanced (default): author_run areas, red_run required, merge_gate whole, pre_task cite`.
 Every command refuses a `testing` that is not a mapping, a key other than `pace` under it, and a `pace`
 outside the three.

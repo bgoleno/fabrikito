@@ -408,7 +408,7 @@ mk "" "testing: { pace: balanced }"; [ "$(tsec)" = "$tp_none" ] || tp_bad="$tp_b
 [ -n "$tp_none" ] && [ "$tp_none" = "$pts" ] || tp_bad="$tp_bad default"
 tp_narrow="At each head, the author runs every check the base defines, with the test suite narrowed to the parts the change touches by the repository's own option"
 tp_whole='At each head, the author runs every check the base defines, the test suite whole.'
-tp_quick="At each head, the author runs the gate's quick checks (every check but the test suite), not the test suite."
+tp_quick="At each head, the author runs the gate's quick checks (every check but the test suite), and the test suite whole for a change to the gate."
 for pc in balanced:tp_narrow thorough:tp_whole lean:tp_quick; do
   pace=${pc%%:*}; mk "" "testing: { pace: $pace }"; s=$(tsec); flat=$(printf '%s\n' "$s" | tr '\n' ' ' | tr -s ' ')
   [ "$(printf '%s\n' "$s" | grep -c -x '## Testing')" = 1 ] || tp_bad="$tp_bad $pace(count)"
@@ -423,8 +423,15 @@ for pc in balanced:tp_narrow thorough:tp_whole lean:tp_quick; do
   case "$flat" in *E2E_AREAS*) tp_bad="$tp_bad $pace(E2E_AREAS)";; esac
 done
 mk "" "testing: { pace: lean }"
-case "$(tsec | tr '\n' ' ')" in *'the first whole run of each change'*) ;; *) tp_bad="$tp_bad lean(merge)";; esac
-[ -z "$tp_bad" ] && ok "testing.pace: no key, {} and balanced render the #640 section, and thorough, balanced and lean each state their own author run and keep the red run, the merge gate and citing the base" \
+# Under lean the gate skills have no suite run at the head to wait for, but for a change to the gate: the section
+# says what reviewers and QA cite in its place (tl on #745), and the merge gate is the first whole run of the rest.
+case "$(tsec | tr '\n' ' ')" in *'Reviewers and QA cite those results, with the red run, in place of a run of the suite at the head, which this pace has only for a change to the gate'*) ;; *) tp_bad="$tp_bad lean(cite)";; esac
+case "$(tsec | tr '\n' ' ')" in *'that is the first whole run of a change other than a change to the gate'*) ;; *) tp_bad="$tp_bad lean(merge)";; esac
+for pace in balanced thorough; do
+  mk "" "testing: { pace: $pace }"
+  case "$(tsec | tr '\n' ' ')" in *'Reviewers and QA cite that run and run the suite again only when the review finds a reason'*) ;; *) tp_bad="$tp_bad $pace(cite)";; esac
+done
+[ -z "$tp_bad" ] && ok "testing.pace: no key, {} and balanced render the #640 section, thorough, balanced and lean each state their own author run and keep the red run, the merge gate and citing the base, and lean says what reviewers cite" \
   || bad "testing.pace in the Testing section:$tp_bad"
 mk ""; out=$($S -c $T/v.yaml check 2>&1)
 mk "" "testing: { pace: lean }"; out2=$($S -c $T/v.yaml check 2>&1)

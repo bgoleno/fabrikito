@@ -1114,8 +1114,14 @@ class TeamConfig
                "the change touches by the repository's own option (its contribution guide names it): the parts whose " \
                'files the change edits or that read a file it edits, with the parts they need, and whole where it cannot ' \
                'be narrowed and for a change to the gate.',
-    'quick' => "At each head, the author runs the gate's quick checks (every check but the test suite), not the test suite."
+    'quick' => "At each head, the author runs the gate's quick checks (every check but the test suite), and the test suite " \
+               'whole for a change to the gate.'
   }.freeze
+  # Under quick there is no run of the suite at the head to cite, but for a change to the gate. The gate skills
+  # (review-pr step 6, verify-behavior step 7) wait for one, so the section says what stands in for it (tl on
+  # #745): the prompt wins where it and a skill differ.
+  TESTING_QUICK_CITE = 'Reviewers and QA cite those results, with the red run, in place of a run of the suite at ' \
+                       'the head, which this pace has only for a change to the gate, and run the suite'
 
   def testing_section
     s = testing_settings
@@ -1126,10 +1132,11 @@ class TeamConfig
      "the gate's quick checks there (every check but the test suite: format, lint, types, syntax). If the base " \
      'has no passing whole gate on record, ask the EM.',
      "- #{TESTING_AUTHOR_RUN.fetch(s['author_run'])} The author also runs the new cases red on the old code, and " \
-     'posts each result with the parts it ran and its counts. Reviewers and QA cite that run and run the suite ' \
-     "#{quick ? '' : 'again '}only when the review finds a reason. Before merging, the engineering manager stacks the cleared " \
+     'posts each result with the parts it ran and its counts. ' \
+     "#{quick ? TESTING_QUICK_CITE : 'Reviewers and QA cite that run and run the suite again'} only when the review " \
+     'finds a reason. Before merging, the engineering manager stacks the cleared ' \
      'pull requests on the base and runs the whole gate once on the stack, bisecting on a failure' \
-     "#{quick ? '; that is the first whole run of each change' : ''}. Report " \
+     "#{quick ? '; that is the first whole run of a change other than a change to the gate' : ''}. Report " \
      'the actual result of every check you run, and say which checks run ' \
      'only in CI and could not be run locally.'].join("\n") + "\n"
   end
