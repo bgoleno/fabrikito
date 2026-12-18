@@ -386,13 +386,14 @@ nothing outside its scratch clone. Use it to see what a real run would do.
        hold, each read from GitHub by the workflow's file and the job's id, never by a display name:
        - its workflow file and job id are the ones step 2 wrote down from `B0`:
          `gh run list -R <repo> --workflow <file> --branch stack/<name> --event push --json databaseId,headSha,headBranch,event,status,conclusion,url`,
-         then `gh run view <id> -R <repo> --json jobs` for the job;
+         then `gh run view <id> -R <repo> --json jobs` for the job: the one whose `name` there is
+         the name `B0`'s file gives it (its `name:` key if it has one, its id otherwise);
        - its `event` is `push`, and its `headBranch` is the branch the train pushed;
        - its `headSha` is `S`, and `git rev-parse <S>^{tree}` is `T`. A run on any other commit is no
          run, whatever its branch says: a `stack/` branch has no ruleset, and anyone who can push can
          move it;
        - the run and the job concluded `success`;
-       - its RESULT line, `gh run view <id> -R <repo> --log --job <job id> | grep -o 'RESULT pass=.*'`,
+       - its RESULT line, `gh run view -R <repo> --log --job <job databaseId> | grep -o 'RESULT pass=.*'`,
          names no narrowing.
 
        Keep each run's URL, its RESULT line and its minutes. A run that failed is a failed whole run:
