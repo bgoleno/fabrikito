@@ -85,7 +85,10 @@ the reference for each key, and the file to copy.
   names. Run `down` before the edit and `up` after it. If the file was edited first, `status` names each
   such seat on a `LEFTOVER` line and `down --yes` stops it ([Commands](commands.md#the-commands)).
 - `permissions` (`deny`, `ask`, `allow`), at the top level and per role: see
-  [Safety](safety.md).
+  [Safety](safety.md). fabrikito adds no rule that names the launcher. The prompts show the launcher's path
+  shell-quoted when it holds anything but letters, digits, `_ - . , : + / @` and non-ASCII characters (#728):
+  `'/Volumes/Your Drive/fabrikito/fabrikito' status`, not `/Volumes/Your Drive/fabrikito/fabrikito status`. So a
+  rule you write for the launcher's commands names it in that quoted form, the form a seat types.
 - `other_teams`: other teams' state folders that aren't beside this team's own, each with the
   `observers` allowed to read its log and notes. That log does not hold the body of a message to or from
   `sec` (#227), but it can still carry private security reports sent to the EM, so an observer treats it
