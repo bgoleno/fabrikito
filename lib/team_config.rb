@@ -959,10 +959,23 @@ class TeamConfig
     (["| role id | seat | session |", '|---|---|---|'] + rows).join("\n")
   end
 
+  # The launcher's path as one shell word (#728): the prompts show it at the head of commands a seat types (say,
+  # status, check, run-exclusive), so a folder whose name holds a space or a shell character would give a command
+  # that does not run as printed. A path of letters, digits and _ - . , : + / @ is printed as it is, so a plain one
+  # renders as before; so is any non-ASCII character, which no shell reads as syntax (printf %q under LC_ALL=C, as
+  # the launcher quotes, would print one as $'\303\251'). Anything else goes in single quotes, with a ' as '\''.
+  # Nothing in the settings names the launcher (permission_entries), so no rule has to follow this form; a rule a
+  # team file writes for the launcher's commands does (docs/team-file.md).
+  def shell_word(s)
+    return s if s.match?(%r{\A(?:[A-Za-z0-9_\-.,:+/@]|[^\x00-\x7F])+\z})
+
+    "'#{s.gsub("'") { "'\\''" }}'"
+  end
+
   def vars(id)
     {
       'TITLE' => title(id), 'ROLE' => id, 'SESSION' => session(id), 'PREFIX' => prefix,
-      'SCRIPT' => env_utf8('TEAM_SCRIPT', 'fabrikito'), 'LOG' => env_utf8('TEAM_LOG', 'messages.log'),
+      'SCRIPT' => shell_word(env_utf8('TEAM_SCRIPT', 'fabrikito')), 'LOG' => env_utf8('TEAM_LOG', 'messages.log'),
       'REPO' => repo_path, 'WORKDIR' => workdir(id), 'WORKTREE_ROOT' => worktree_root,
       'VOLUME' => volume, 'GITHUB_REPO' => github, 'GITHUB_URL' => "https://github.com/#{github}",
       'PROJECT_NAME' => project['name'].to_s, 'PROJECT_URL' => project['url'].to_s, 'TEAM' => @c['team'].to_s, 'OWNER' => owner, 'ROSTER' => roster,
