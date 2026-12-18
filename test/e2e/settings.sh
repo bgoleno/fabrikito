@@ -565,18 +565,21 @@ $S -c $T/team.yaml check >/dev/null 2>&1 && [ "$(TEAM_STATE_DIR=$T/state ruby $S
 grep -qx "export CLAUDE_CODE_DISABLE_AUTO_MEMORY=1" $T/state/launch/em.sh && grep -qx "export CLAUDE_CODE_DISABLE_AUTO_MEMORY=1" $T/state/launch/w1.sh && ok "auto memory: the launch script exports the variable" || { bad "auto memory: launch scripts"; grep -H AUTO_MEMORY $T/state/launch/*.sh; }
 echo "$chk" | grep -qE "^em .* off +- " && echo "$chk" | grep -qE "^w1 .* off +on-stop " && echo "$chk" | grep -qE "^w2 .* \(inherit\) +- " && ok "check: MEMORY column (off for em and w1, (inherit) for w2)" || { bad "check MEMORY column"; echo "$chk" | grep -E "^(ROLE|em|w1|w2) "; }
 # Seats run the team's own copy of claude, made by up, never the shared install (#50).
-CP=$T/state/bin/claude-9.9.9/claude
+# Its folder names the version and the platform, the os and the machine (#704): a copy carried from a host of
+# another platform has a folder of its own, never the path of this host's copy.
+CK=claude-9.9.9-$FAB_OS-$FAB_ARCH
+CP=$T/state/bin/$CK/claude
 [ -x $CP ] && grep -qx "em $CP" $T/bin.log && grep -qx "w1 $CP" $T/bin.log && ok "seats run the team's copy of claude ($CP), made by up" || { bad "seats' claude copy"; cat $T/bin.log; ls -la $T/state/bin 2>&1; }
 ! grep -qF -e "$T/bin/claude" -e "$RT/bin/claude" $T/state/launch/em.sh $T/state/launch/w1.sh && grep -qF "$CP" $T/state/launch/em.sh && ok "the launch script names the copy, never the shared install" || { bad "launch script claude path"; grep claude_bin $T/state/launch/em.sh; }
 # How up made the copy: an APFS clone on macOS; a copy on Linux, where check cannot tell a reflink (lib/platform.sh).
 [ "$FAB_OS" = macos ] && cpy=clone || cpy=copy
-echo "$chk" | grep -qF "claude    : $RT/bin/claude, version 9.9.9" && echo "$chk" | grep -qF "$T/state/bin/claude-9.9.9 ($cpy): em w1" && ok "check: the shared claude, its version, and each copy with the seats running it" || { bad "check: claude lines"; echo "$chk" | grep -A3 "^claude"; }
+echo "$chk" | grep -qF "claude    : $RT/bin/claude, version 9.9.9" && echo "$chk" | grep -qF "$T/state/bin/$CK ($cpy): em w1" && ok "check: the shared claude, its version, and each copy with the seats running it" || { bad "check: claude lines"; echo "$chk" | grep -A3 "^claude"; }
 # The shared install is replaced the way npm does it (a new file in its place): the seats keep theirs.
 # The new file is built under the name claude, so its bytes are the old one's, as a reinstall of the
 # same version brings: cc writes the output's name into the binary's ad hoc signature, and up refuses a
 # copy that differs from the shared file (#208).
 mkdir -p $T/cc && cc -o $T/cc/claude $T/c.c && mv $T/cc/claude $T/bin/claude
-$S -c $T/team.yaml status | grep -E "^em " | grep -qF "$RT/state/bin/claude-9.9.9/claude" && ok "status: after the shared claude is replaced, em still runs its intact copy" || { bad "status after shared replace"; $S -c $T/team.yaml status; }
+$S -c $T/team.yaml status | grep -E "^em " | grep -qF "$RT/state/bin/$CK/claude" && ok "status: after the shared claude is replaced, em still runs its intact copy" || { bad "status after shared replace"; $S -c $T/team.yaml status; }
 echo "$chk" | grep -qF "updates   : Claude Code's auto-updater is off in every seat (DISABLE_AUTOUPDATER=1)" && ok "check: says the auto-updater is off in seats" || bad "check: updater line"
 # check shows how many heavy runs may hold the run lock at once, and where that number came from (#559):
 # the host file run-exclusive.slots in the lock's folder, lowered by FABRIKITO_RUN_SLOTS, or the default.

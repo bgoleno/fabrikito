@@ -4,7 +4,7 @@ Reference documentation for fabrikito. The [README](../README.md) introduces the
 
 | Page | Read it to |
 |---|---|
-| [How it works](how-it-works.md) | See how the parts fit together: what `up` does, what a seat is made of, the hooks, how seats talk, the gate, progress notes and the plugin skills. |
+| [How it works](how-it-works.md) | See how the parts fit together: what `up` does, what a seat is made of, the hooks, how seats talk, the gate, progress notes, what the state folder holds and moving a team to another host, and the plugin skills. |
 | [Commands](commands.md) | Install and run a team: requirements, every `fabrikito` command and option, which team file is used, throwaway teams, and the iTerm view. |
 | [The team file](team-file.md) | Set up a team: what each part of the team file does, what is checked when it loads, and how a new worktree is prepared (`repo.copy`, `repo.bootstrap`). Every key is documented in [`teams/example.yaml`](../teams/example.yaml). |
 | [Right-sizing a team](right-sizing.md) | Decide how many seats to run, set effort and model per seat, and see what a team costs. |

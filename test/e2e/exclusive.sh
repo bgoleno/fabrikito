@@ -197,6 +197,24 @@ rx_until "grep -q 'waiting for the lock' $rx/u.err"
 touch $rx/go; rx_wait $h; rx_wait $w
 grep -q 'held by an unknown holder' $rx/u.err && ! grep -q 'gone' $rx/u.err \
   && ok "run-exclusive: a holder record whose pid is gone shows an unknown holder" || { bad "run-exclusive: a dead holder record"; cat $rx/u.err; }
+# A holder record from another host (#704: a lock a team keeps in its state folder, carried with it) names a
+# pid of that host, which may be a live one here: it names no one either. This host's id is lib/platform.rb's
+# (exit 1: none can be read, and then no record can be told from another host's).
+if [ "$(ruby $SRC/lib/platform.rb host-id >/dev/null 2>&1; echo $?)" = 1 ]; then
+  skip "run-exclusive: a holder record from another host shows an unknown holder (#704)" "this host has no id that can be read"
+else
+  rm -f "$rx/go"
+  $S run-exclusive -- $rx/hold H $rx/hh.marks $rx/go 2>/dev/null &
+  h=$!
+  rx_until "grep -q 'H start' $rx/hh.marks 2>/dev/null"
+  printf '{"pid":%s,"host":"0000other0000","who":"elsewhere","since":"2000-01-01T00:00:00","cwd":"/","cmd":"x"}' $h > $FABRIKITO_RUN_LOCK.holder
+  $S run-exclusive -- true 2>$rx/hh.err &
+  w=$!
+  rx_until "grep -q 'waiting for the lock' $rx/hh.err"
+  touch $rx/go; rx_wait $h; rx_wait $w
+  grep -q 'held by an unknown holder' $rx/hh.err && ! grep -q 'elsewhere' $rx/hh.err \
+    && ok "run-exclusive: a holder record from another host shows an unknown holder (#704)" || { bad "run-exclusive: a holder record from another host"; cat $rx/hh.err; }
+fi
 # The record's fields come from another run: control characters are shown escaped, never sent to the
 # terminal that reads the waiting message (sec on #240).
 rm -f "$rx/go"

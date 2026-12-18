@@ -370,7 +370,10 @@ out3=$($PFRB removable-root /home/u/x linux 2>&1); rc3=$?
 pf_eq "Platform.fold: NFC and lower case" "$($PFRB fold "$(printf 'E\314\201COLE/Dir')" 2>&1)" "$(printf '\303\251cole/dir')"
 
 # fabrikito refuses an unknown platform before it reads a team file, and is unchanged on Darwin.
-for pf_n in FreeBSD Darwin; do mkdir -p $PF/uname-$pf_n; printf '#!/bin/sh\necho %s\n' $pf_n > $PF/uname-$pf_n/uname; chmod +x $PF/uname-$pf_n/uname; done # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
+# Each stand-in names its system for `uname` and `uname -s` only, and passes `-m` to the real uname: the machine
+# names the platform a claude copy was made for (FAB_ARCH, #704), and a real Darwin uname never prints Darwin there.
+pf_uname=$(command -v uname) # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
+for pf_n in FreeBSD Darwin; do mkdir -p $PF/uname-$pf_n; printf '#!/bin/sh\n[ "$1" = -m ] && exec %s -m\necho %s\n' "$pf_uname" $pf_n > $PF/uname-$pf_n/uname; chmod +x $PF/uname-$pf_n/uname; done # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
 out=$(PATH=$PF/uname-FreeBSD:$PATH $S -c $PF/no-team.yaml check 2>&1); rc=$? # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool
 [ $rc = 1 ] && [ "$out" = "error: unsupported platform: FreeBSD (fabrikito runs on macOS and Linux)" ] && ok "fabrikito check on FreeBSD exits 1 with unsupported platform, before looking for the team file" || bad "fabrikito check on FreeBSD (rc=$rc): $out"
 out=$(PATH=$PF/uname-FreeBSD:$PATH $S -c $T/team.yaml check 2>&1); rc=$? # portable-ok: the layer's own cases: a helper against the raw form, or a stand-in of the tool

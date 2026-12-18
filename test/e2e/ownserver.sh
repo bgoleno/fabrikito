@@ -798,8 +798,26 @@ else
   for c in "$owc1" "$owc2" "$owc3"; do skip "$c" "this disk tells $T/OWR8 from $T/owr8"; done
 fi
 
+# A state folder carried from another host (#704): its record names the team file's path there, which is not
+# on this host. For the team file whose own folder it is, that is no refusal: check and status do not read the
+# record, and up writes it again for this host, keeping what the seats wrote. A run that TEAM_STATE_DIR points
+# at the folder still reads such a record as another team file's (state_record_verdict: a gone file is another
+# one), so it is refused there (#646, and #694's side of the line).
+ow_yaml $T/owinst/teams/mv.yaml omv omv own; printf 'state: %s/owmv\n' $T >> $T/owinst/teams/mv.yaml
+smv=$OWT/owmv/tmux/server
+mkdir -p $T/owmv/notes && printf 'Status: free\n' > $T/owmv/notes/oa.md
+ow_rec $T/owmv "$T/owhostA/teams/mv.yaml"
+owr3 $T/owinst/fabrikito -c $T/owinst/teams/mv.yaml check; mvck=$rc; mvcko=$out
+owr3 $T/owinst/fabrikito -c $T/owinst/teams/mv.yaml up --no-view; mvup=$rc; mvupo=$out
+owr3 $T/owinst/fabrikito -c $T/owinst/teams/mv.yaml status; mvst=$rc; mvsto=$out
+[ $mvck = 0 ] && [ $mvup = 0 ] && [ $mvst = 0 ] && ! printf '%s\n%s\n%s\n' "$mvcko" "$mvupo" "$mvsto" | grep -qF "owhostA" \
+  && ow_up "$smv" omv-oa && ow_up "$smv" omv-ob && ow_recf $T/owmv $T/owinst/teams/mv.yaml && [ "$(cat $T/owmv/notes/oa.md)" = "Status: free" ] \
+  && ok "a state folder whose record names the team file's path on another host is taken over by that team file: check and status pass, up starts its seats and records the file here, and the notes stay (#704)" \
+  || { bad "a state folder carried from another host (check rc=$mvck, up rc=$mvup, status rc=$mvst)"; printf '%s\n' "$mvupo" | tail -3; cat $T/owmv/team-file 2>&1; }
+owr3 $T/owinst/fabrikito -c $T/owinst/teams/mv.yaml down --yes
+
 # No server is left behind by this area.
-for s in "$s1" "$s2" "$s3" "$s4" "$s8" "$sq"; do
+for s in "$s1" "$s2" "$s3" "$s4" "$s8" "$sq" "$smv"; do
   if [ -S "$s" ] && tmux -S "$s" has-session 2>/dev/null; then bad "a server is left at $s"; tmux -S "$s" kill-server 2>/dev/null; fi
 done
 e2e_end=ownserver # the last line: test/e2e.sh checks that the file ran to here
