@@ -433,9 +433,10 @@ nothing outside its scratch clone. Use it to see what a real run would do.
      - **In CI,** the clearing run's macOS counts are compared with `B0`'s CI macOS run. The
        citation's counts are CI macOS counts when that comment's `CI whole runs:` line (step 10)
        cites a macOS run on `B0`. When `B0` has no such run (the comment has no such line, its line
-       says the host ran the whole run, it cites `none`, or the owner merged `B0` by hand), push `B0` to `stack/<B0 short>-base` (step 2) with `S`, so that both runs go at once,
-       and use its macOS run, cited as "In CI" says, with `B0` in place of `S` and `B0`'s tree in
-       place of `T`.
+       says the host ran the whole run, it cites `none`, or the owner merged `B0` by hand), push `B0`
+       to `stack/<B0 short>-base` (step 2) with `S`, so that both runs go at once, and use its macOS
+       run, cited as "In CI" says, with `B0` in place of `S` and `B0`'s tree in place of `T`. If
+       that run fails, the gate fails on the base itself: stop before any merge and ask.
      - **On the host,** if `B0` has no whole run of its own (the comment cites `none`, or the
        owner merged `B0` by hand), use the newest whole run on record (an `em merge gate` comment's
        citation) whose commit is an ancestor of `B0`: the PRs merged between that commit and `B0`,
