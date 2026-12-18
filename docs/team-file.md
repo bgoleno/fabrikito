@@ -127,11 +127,14 @@ the reference for each key, and the file to copy.
   of its own, a folder inside another repository or inside the main checkout, or the main checkout
   itself) is refused, named, with how to move it aside.
 - `session` (per role): the seat's tmux session name, in place of `<prefix>-<role id>`. It may not hold a
-  `.` or a `:`, and must not start with `$`. In a tmux target a `:` ends the session's part and a leading
+  `.`, a `:` or a `#`, and must not start with `$`. In a tmux target a `:` ends the session's part and a leading
   `$` makes a session id, so no command could reach the session by its name. Some tmux builds (Ubuntu
-  24.04's) turn a `.` into `_` when they make the session, so the seat would run under another name. Every
-  command refuses such a name, naming the key ([#461](../../../issues/461)), so a team file is valid on every
-  host or on none.
+  24.04's) turn a `.` into `_` when they make the session, and tmux reads a `#` there as the start of a format
+  ([#709](../../../issues/709)), so the seat would run under another name. Every command refuses such a name,
+  naming the key ([#461](../../../issues/461)), so a team file is valid on every host or on none.
+  Every command acts only on the session whose name is exactly the seat's, by that session's id: tmux would
+  otherwise take a name that is a terminal's (`ttys003`, `pts/3`) for the session of the client attached on
+  it, when no session has that name ([#709](../../../issues/709)).
 - `triage` (per role): `true` or `false`, whether the role holds the security-triage record folder,
   `<state>/triage/`: it may read and write the records there, and `up` makes the folder when any role
   holds it. Without the key only the role with id `sec` holds it. Set `triage: true` on a second

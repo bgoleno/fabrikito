@@ -304,7 +304,8 @@ e9o=; for e9i in $(seq 1 50); do e9o=$(e9s status 2>&1); echo "$e9o" | grep -E '
 echo "$e9o" | grep -E '^x ' | grep -qF "/bin/claude-" && ! echo "$e9o" | grep -E '^x ' | grep -qF REPLACED && [ -x "$e9/launch/x.sh" ] \
   && ok "up starts a seat whose state folder holds a space, a tab, an apostrophe, a backslash, \$HOME and a ;" || { bad "up starts a seat whose state folder holds a space, a tab, an apostrophe, a backslash, \$HOME and a ;"; echo "$e9o" | LC_ALL=C cat -v | tail -3; }
 [ ! -e "$T/w562/ran562" ] && [ ! -e "$HOME/ran562" ] && ok "nothing after the ; in the state folder path is run" || { bad "nothing after the ; in the state folder path is run"; ls -l "$T/w562/ran562" "$HOME/ran562" 2>&1 | head -2; }
-e9k=$(grep -F 'send-keys -t =tc-x: ' "$T/k562/keys.log" 2>/dev/null)
+# up types into the seat by its session's id (#709).
+e9k=$(grep -F "send-keys -t $(tmux display-message -p -t '=tc-x:' '#{session_id}'): " "$T/k562/keys.log" 2>/dev/null)
 [ "$(printf '%s\n' "$e9k" | grep -c .)" = 1 ] && ! printf '%s' "$e9k" | grep -qF -e st562 -e /launch/ -e "$T" \
   && ok "up types one constant line into the seat's pane, with no byte of the launch path" || { bad "up types one constant line into the seat's pane, with no byte of the launch path"; printf '%s\n' "$e9k" | LC_ALL=C cat -v | head -3; }
 # tmux 3.0 to 3.4 print a command's output with a backslash before a $ that a letter, _ or { follows; 3.5 and later
