@@ -262,7 +262,12 @@ permissions:
 #             change to the gate; reviewers and QA cite those and the red run in place of a suite run
 # In every preset the author runs the new cases red on the old code, the merge gate runs the whole gate once
 # on the stacked pull requests, and a seat cites that run before a task instead of running the gate on the base.
-# check prints the effective settings.
+# Next to pace, single keys of the preset may be overridden, each changing only its own sentence:
+#   author_run: whole | areas | quick   what the author runs at each head (as the three presets above)
+#   red_run: required | optional        the new cases run red on the old code
+#   merge_gate: whole                   the one value for now
+#   pre_task: cite | run                before a task, cite the base's merge gate, or run the whole gate on it
+# check prints the effective settings, each override marked (override).
 # testing: { pace: balanced }
 
 # Seats start in this order. Each needs: title, workdir, and one of `prompt` (a file) or
