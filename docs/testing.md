@@ -126,7 +126,8 @@ locale ([#667](../../../issues/667)).
 The run takes the host's run lock as it does on macOS ([One heavy run at a time](gate.md#one-heavy-run-at-a-time)).
 
 A GitHub Actions job (`.github/workflows/linux.yml`) runs the syntax checks, `test/lint-portable.sh`
-and the whole end-to-end test on `ubuntu-24.04`, on every pull request and every push to `main`, and by
+and the whole end-to-end test on `ubuntu-24.04`, on every pull request, every push to `main` and every
+push to a `stack/` branch ([#732](../../../issues/732)), and by
 hand (`gh workflow run linux.yml --ref <branch>`). Its check, `gate`, is required before a merge to
 `main`.
 
@@ -149,7 +150,14 @@ job's first.
 
 A second GitHub Actions job (`.github/workflows/macos.yml`, [#702](../../../issues/702)) runs the syntax
 checks, `test/lint-portable.sh` and the whole end-to-end test on a GitHub-hosted macOS runner (`macos-26`,
-arm64), on every pull request. Its check, `e2e-macos`, is not required before a merge to `main`.
+arm64), on every pull request and every push to a `stack/` branch. Its check, `e2e-macos`, is not
+required before a merge to `main`.
+
+Both jobs run on a push to a `stack/` branch ([#732](../../../issues/732)) so that the merge train can
+cite a whole run on the exact tree it merges: it pushes the top commit of the stack it gates to such a
+branch. A push runs on the pushed commit itself, not on a merge with `main`, with the workflow files in
+that commit. The run is cited by its commit, not by its branch. On a push, the macOS job's notice of how
+long it waited for a runner says the event gives no time to compare with.
 
 Such a runner has no volume but its boot disk, so the job makes the test volume: a blank APFS disk image,
 attached at `/Volumes/fab-e2e`. With Homebrew it installs tmux, and GNU `timeout` for the time limit. It
@@ -162,7 +170,8 @@ took, the second each area started at, and how long the job waited for a runner.
 
 A whole run there takes about two hours. GitHub runs 5 macOS jobs at once for an account on its Free, Pro
 and Team plans, so a sixth waits until one ends. A newer head of a pull request cancels the run for its
-older head.
+older head. A push to a `stack/` branch cancels only an older run on the same branch, so two stacks
+pushed at once both run.
 
 The run is not started from a tmux pane, so the one case that needs a tmux server among the run's
 ancestors is a counted skip there: the result line has one `pass` fewer and one `skip` more than a run of
