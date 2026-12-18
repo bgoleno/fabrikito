@@ -24,7 +24,7 @@ A `session:` that holds a `#` is refused too ([#709](../../../issues/709), below
 A team file path that holds a control character (a tab, a line break, any of U+0000 to U+001F and
 U+007F to U+009F) is refused by every command but `run-exclusive` ([#708](../../../issues/708), below).
 A team that 0.4.0 started from such a path is refused there too, `down` included: stop its seats with
-0.4.0 (`./fabrikito down --yes`) before you upgrade, then move the team file or rename its folder
+0.4.0 (`./fabrikito -c <team file> down --yes`) before you upgrade, then move the team file or rename its folder
 ([Which team file](commands.md#which-team-file)).
 
 One case needs a step: a team on the default server, run from a shell outside tmux whose `TMUX_TMPDIR`
