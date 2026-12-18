@@ -19,6 +19,13 @@ example a copied role block that kept its `workdir.name`), and a link at a workt
 And `up` refuses an existing git tree at a worktree seat's path that is not a worktree of `repo.path` of
 its own, where 0.4.0 started the seat in it. Move it aside, with the command the message gives, and run
 `up` again: `up` then makes the worktree.
+A `session:` that holds a `#` is refused too ([#709](../../../issues/709), below): change it as for a `.`.
+
+A team file path that holds a control character (a tab, a line break, any of U+0000 to U+001F and
+U+007F to U+009F) is refused by every command but `run-exclusive` ([#708](../../../issues/708), below).
+A team that 0.4.0 started from such a path is refused there too, `down` included: stop its seats with
+0.4.0 (`./fabrikito down --yes`) before you upgrade, then move the team file or rename its folder
+([Which team file](commands.md#which-team-file)).
 
 One case needs a step: a team on the default server, run from a shell outside tmux whose `TMUX_TMPDIR`
 names a folder with a colon in its name, or a file. 0.4.0 ran such a team on the server under `/tmp`;
@@ -250,6 +257,34 @@ beside the running one. The same holds for a move back to `default`.
   its name. `down --yes` reads the session's values again by that id just before it kills it, and kills
   only if the role and the team file are still the ones it listed. `say`'s check of another session's
   sender reads that session by its id too.
+- Every command acts on a seat only through the session whose name is exactly the seat's, by that
+  session's id ([#709](../../../issues/709)). Before, tmux took a seat name that is a terminal's
+  (`ttys003`, `pts/3`) for the session of the client attached on that terminal when the seat was down,
+  so `status` showed the seat up, `say` pasted into that session and `down --yes` killed it. The
+  commands fabrikito prints for you to type keep `=<name>:`, which reaches the exact name first.
+- Every command refuses a session name that holds a `#`, since tmux reads it as the start of a format
+  when it makes the session, and the seat would run under another name ([#709](../../../issues/709)).
+
+**A team file path with a control character is refused** ([#708](../../../issues/708))
+
+- Every command that reads the team file (all but `run-exclusive`) stops on a path that holds a control
+  character, before it looks for the file, with the path escaped in the message. It checks the path as
+  given and the one it resolves to, so a relative path from a folder with such a name is refused too.
+  See the upgrade step above and [Which team file](commands.md#which-team-file).
+- Most of the commands that fabrikito suggests with `-c` name the launcher and the team file quoted for
+  a shell, so a path with a space pastes as one word. A few messages still print them as they are
+  ([#723](../../../issues/723)).
+
+**Prompts show the launcher's path as one shell word** ([#728](../../../issues/728))
+
+- A role prompt shows the launcher's path (`@@SCRIPT@@`) in single quotes when it holds anything but
+  letters, digits, `_ - . , : + / @` and non-ASCII characters, so the commands it shows (`check`,
+  `status`, `say`, `run-exclusive`) run as printed from a folder whose name holds a space. A plain path
+  is shown as before. Write `@@SCRIPT@@` bare in your own prompts, never inside quotes of your own
+  ([#731](../../../issues/731)).
+- A permission rule you write for the launcher's commands names the quoted form a seat types.
+  `permissions` in [The team file](team-file.md#its-parts) gives a rule that matches both forms,
+  `Bash(*/fabrikito* down*)` ([#731](../../../issues/731)).
 
 **A held-point marker is posted with an exact command** ([#697](../../../issues/697))
 
@@ -376,6 +411,11 @@ beside the running one. The same holds for a move back to `default`.
   named by the run's name and its pid, and no case writes into the tree under test. A run fails if it
   made a `.state` in that tree ([#701](../../../issues/701),
   [More than one run at a time](testing.md#more-than-one-run-at-a-time)).
+- Both CI jobs, `gate` and `e2e-macos`, also run on a push to a `stack/` branch, on the pushed commit
+  itself, so that a whole run can be cited for the exact tree a stack merges; each such branch has a run
+  of its own ([#732](../../../issues/732), [On a hosted macOS runner](testing.md#on-a-hosted-macos-runner)).
+- `CLAUDE.md` names `E2E_AREAS` beside the gate: a run of some areas, posted by a PR's author at each
+  head, does not replace the gate's whole run ([#675](../../../issues/675)).
 - The tmux guard makes tmux's own check of its folder `tmux-<uid>`, which `-S` skips, and refuses as tmux
   would ([#516](../../../issues/516), [The tmux guard](testing.md#the-tmux-guard)).
 - The refusal of a hard link at the message log and at the gate hook's log and count, and of a team's
