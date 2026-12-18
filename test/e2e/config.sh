@@ -756,6 +756,14 @@ nx=$(LC_ALL=C.UTF-8 TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml up --no-view w20 
 [ "$raw" -ge 1 ] && [ $rc -eq 0 ] && tmux has-session -t '=tv-w20' 2>/dev/null && ! echo "$nx" | grep -qF "Error" \
   && ok "up under a UTF-8 locale starts the seat in a free ASCII worktree while another process works in a folder with é in its name" || { bad "up in a free ASCII worktree with a process in a non-ASCII folder elsewhere (rc=$rc, raw lines $raw)"; echo "$nx" | tail -4; }
 kill $bp 2>/dev/null; wait $bp 2>/dev/null; rr_end w20; rmdir "$AF" 2>/dev/null
+# An exported CDPATH (#723): the check that a folder is a worktree of the repository of its own enters the git
+# folder git names, and for the main checkout that is the relative ".git". With CDPATH naming a folder that
+# holds a .git, here the repository itself, cd would print where it went and the folder would read as two
+# lines, so the seat's own worktree would be refused.
+rr_wt w20; nx=$(export CDPATH=$T/repo; rr_up w20); rc=$?
+[ $rc -eq 0 ] && tmux has-session -t '=tv-w20' 2>/dev/null && ! echo "$nx" | grep -qF "is not a worktree of" \
+  && ok "up with CDPATH exported starts a seat in its own worktree: the git folders are entered as git names them" || { bad "up in a seat's own worktree with CDPATH exported (rc=$rc)"; echo "$nx" | tail -3 | cut -c1-300; }
+rr_end w20
 
 echo "--- the team file's path: a control character in it is refused (#708)"
 # fabrikito prints the team file's path in output and records that hold one value to a line, and in commands
@@ -836,6 +844,117 @@ out=$(TEAM_STATE_DIR=$T/state-cp-sp $S -c "$cp_sp/t.yaml" down --yes 2>&1); rc=$
 out=$(TEAM_CONFIG="$cp_sp/t.yaml" $S up 2>&1); rc=$?
 [ $rc -ne 0 ] && echo "$out" | grep -qF "If that team is meant: $S -c $T/cp\\ space/t.yaml up." && ! tmux has-session -t '=tcp-em:' 2>/dev/null \
   && ok "a suggested command names a team file whose path holds a space quoted for a shell" || { bad "the command up suggests for a team file path with a space (rc=$rc)"; echo "$out" | tail -3; }
+
+echo "--- suggested commands quote every path, and a path resolves against the current folder only (#723)"
+# A command fabrikito suggests is pasted into a shell, so each path in it is printed quoted for one (printf %q):
+# the launcher's own, the team file's and the live-test helper's. The launcher here is a copy in a folder whose
+# name holds a space and a ', with a team file in its teams/ folder (the checkout's own path can hold neither:
+# the run refuses one at entry). A copy, not a link: a link to the file is the real install (#263).
+q_d="$T/q it's"; QS="$q_d/inst/fabrikito"; QF="$q_d/inst/teams/team.yaml"; QL="$q_d/inst/test/live-env.sh"
+mkdir -p "$q_d/inst/teams" "$q_d/tf" $T/qproj && cp $SRC/fabrikito "$QS" && cp $SRC/factory.sh "$q_d/inst/factory.sh"
+for p in lib roles plugin test; do ln -s $SRC/$p "$q_d/inst/$p"; done
+sed -e 's/^team: tcp$/team: tq/' -e 's/prefix: tcp }/prefix: tq }/' $T/cp.yaml > "$QF"
+echo "  b: { title: B, workdir: { type: project, path: $T/qproj }, prompt_text: \"p\" }" >> "$QF"
+sed -e 's/^team: tcp$/team: tqo/' -e 's/prefix: tcp }/prefix: tqo, tmux_server: own }/' $T/cp.yaml > "$q_d/tf/own.yaml"
+# q_words <command text>: the words a shell reads the text as, one to a line. The text is the operand of set,
+# so no command in it runs; no text given here holds a command substitution. q_is <command text> <word>...:
+# the shell reads it as exactly those words.
+q_words() { ( d=; eval "set -- $1" 2>/dev/null || exit 1; printf '%s\n' "$@" ); }
+q_is() { local c=$1; shift; [ "$(q_words "$c")" = "$(printf '%s\n' "$@")" ]; }
+q_said() { TEAM_ROLE=em TEAM_STATE_DIR=$T/state-q "$QS" -c "$QF" say b "$1" 2>&1; }
+out=$(TEAM_STATE_DIR=$T/state-q "$QS" up --no-view 2>&1); rc=$?; sleep 2
+qa=$(echo "$out" | sed -n 's/^Attach with: //p')
+qdn=$(echo "$out" | sed -n 's/.*stop the seats this up starts (\(.* down --yes\), from this same shell.*/\1/p')
+[ $rc -eq 0 ] && tmux has-session -t '=tq-em:' 2>/dev/null && tmux has-session -t '=tq-b:' 2>/dev/null \
+  && ok "up starts the seats from a launcher and a team file in a folder whose name holds a space and a '" || { bad "up from a launcher in a folder whose name holds a space and a ' (rc=$rc)"; echo "$out" | tail -5; }
+q_is "${qa/<role>/em}" "$QS" attach em \
+  && ok "the attach command up prints for a launcher in a folder with a space and a ' reads as the launcher, attach and the role" || { bad "the attach command up prints for a launcher path with a space and a '"; echo "$qa"; }
+q_is "$qdn" "$QS" -c "$QF" down --yes \
+  && ok "the down command up suggests for a state folder from TEAM_STATE_DIR names the launcher and the team file as one word each" || { bad "the down command up suggests for a launcher and a team file path with a space and a '"; echo "$qdn"; }
+# say's refusals name the launcher too: for text in the seat's box (attach and flush), and for copy mode.
+tmux send-keys -t '=tq-b:' -l "words someone typed" 2>/dev/null; sleep 0.4
+so=$(q_said "routine message one")
+qsa=$(echo "$so" | sed -n 's/.*its owner can submit or clear it (\(.* attach b\)).*/\1/p')
+qsf=$(echo "$so" | sed -n 's/.*say itself left there, \(.* flush b\) submits it.*/\1/p')
+q_is "$qsa" "$QS" attach b && q_is "$qsf" "$QS" flush b \
+  && ok "say's refusal for a box that holds text names the launcher as one word in its attach and its flush command" || { bad "the commands in say's refusal for a box that holds text, with a launcher path with a space and a '"; echo "$so"; }
+# The flush command, run as printed: it reaches the seat (the refusal is flush's own, for text that is not
+# say's), and that refusal's attach command reads whole too. TEAM_ROLE is set as the other flush cases set it:
+# a run started from a pane of another tmux server is refused before the box is read otherwise.
+fo=""; ! q_is "$qsf" "$QS" flush b || fo=$(export TEAM_STATE_DIR=$T/state-q TEAM_ROLE=em; eval "$qsf" 2>&1)
+qfa=$(echo "$fo" | sed -n 's/.*the owner can attach: \(.* attach b\).*/\1/p')
+echo "$fo" | grep -qF "input box of b" && q_is "$qfa" "$QS" attach b \
+  && ok "the flush command say suggests runs as printed, and flush's own refusal names the launcher as one word" || { bad "the flush command say suggests, run as printed"; echo "$fo"; }
+tmux send-keys -t '=tq-b:' C-u 2>/dev/null; sleep 0.3; tmux copy-mode -t '=tq-b:' 2>/dev/null
+so=$(q_said "routine message two"); tmux send-keys -t '=tq-b:' -X cancel 2>/dev/null
+qsa=$(echo "$so" | sed -n 's/.*leave it with q (\(.* attach b\)).*/\1/p')
+q_is "$qsa" "$QS" attach b && ok "say's refusal for a pane in copy mode names the launcher as one word in its attach command" || { bad "the attach command in say's copy mode refusal, with a launcher path with a space and a '"; echo "$so"; }
+# The down command, run as printed, from the same shell (the same TEAM_STATE_DIR) as its message says.
+! q_is "$qdn" "$QS" -c "$QF" down --yes || (export TEAM_STATE_DIR=$T/state-q; eval "$qdn") >/dev/null 2>&1
+if ! tmux has-session -t '=tq-em:' 2>/dev/null && ! tmux has-session -t '=tq-b:' 2>/dev/null; then ok "the down command up suggests runs as printed and stops the seats"
+else bad "the down command up suggests, run as printed"; TEAM_STATE_DIR=$T/state-q "$QS" -c "$QF" down --yes >/dev/null 2>&1; fi
+# The refusal of a throwaway team file with sessions.tmux_server: own and no state folder of its own gives a
+# live-test command: the helper's path twice, the launcher and the team file. The first part, d=$(<helper>
+# new), is read without its command substitution, so nothing runs.
+out=$("$QS" -c "$q_d/tf/own.yaml" up --no-view 2>&1); rc=$?
+qh=$(echo "$out" | sed -n 's/.*with TEAM_STATE_DIR: \(d=.*\)\. If this team is meant to run there.*/\1/p')
+qn=${qh%%; *}; qn=${qn#d=\$\(}; qn=${qn%\)}
+[ $rc -ne 0 ] && ! tmux has-session -t '=tqo-em:' 2>/dev/null && q_is "$qn" "$QL" new && q_is "${qh#*; }" "$QL" run "" "$QS" -c "$q_d/tf/own.yaml" up \
+  && ok "the live-test command in the refusal of a throwaway own-server team names the helper, the launcher and the team file as one word each" || { bad "the live-test command for a launcher and a team file path with a space and a ' (rc=$rc)"; echo "$out" | tail -2; }
+QV_CASE="check on Linux names the launcher as one word in its attach command when its path holds a space and a '"
+if [ "$FAB_OS" != macos ]; then
+  out=$("$QS" check 2>&1); qa=$(echo "$out" | sed -n 's/^view      : none on Linux.*attach with //p')
+  q_is "${qa/<role>/em}" "$QS" attach em && ok "$QV_CASE" || { bad "$QV_CASE"; echo "$out" | grep -F "view      :"; }
+else
+  skip "$QV_CASE" "Linux only: check prints an attach command where there is no view"
+fi
+# The messages no case here brings up (a watcher that did not start, a replaced claude, a session tmux did not
+# make, the view that did not open, status's notice) are read in the source: with the quoted forms taken out,
+# no line names the launcher, the team file after -c, the live-test helper or repo.path after git -C as it is.
+# The one printf that quotes with %q itself (view's attach list) is left out by its format.
+qsrc=$(sed -E 's/shell_q "\$(SELF|CONFIG|REPO|HERE\/test\/live-env\.sh)"//g; s/TEAM_SCRIPT=\$SELF//g' $S \
+  | grep -n -E '\$SELF([^_A-Za-z]|$)|\$HERE/test/live-env\.sh|-c \$CONFIG([^_A-Za-z]|$)|git -C \$REPO ' | grep -v -F "printf '  %q -c %q attach%s %s\\n' \"\$SELF\" \"\$CONFIG\"")
+[ -z "$qsrc" ] && ok "no message in the launcher's source names the launcher, the team file after -c, the live-test helper or repo.path after git -C unquoted" \
+  || { bad "the launcher's source prints a path unquoted in a suggested command"; echo "$qsrc" | cut -c1-150; }
+# Control: in plain folders the same two lines of up print what they printed before, character for character.
+mkdir -p $T/cda/inst/teams && cp $SRC/fabrikito $T/cda/inst/fabrikito && cp $SRC/factory.sh $T/cda/inst/factory.sh
+for p in lib roles plugin test; do ln -s $SRC/$p $T/cda/inst/$p; done
+sed -e 's/^team: tcp$/team: tqp/' -e 's/prefix: tcp }/prefix: tqp }/' $T/cp.yaml > $T/cda/inst/teams/team.yaml
+out=$(TEAM_STATE_DIR=$T/state-qp $T/cda/inst/fabrikito up --no-view 2>&1); rc=$?
+[ $rc -eq 0 ] && echo "$out" | grep -qxF "Attach with: $T/cda/inst/fabrikito attach <role>" \
+  && echo "$out" | grep -qF "stop the seats this up starts ($T/cda/inst/fabrikito -c $T/cda/inst/teams/team.yaml down --yes, from this same shell" \
+  && ok "a launcher and a team file in plain folders print the attach and the down command as before, with nothing quoted" || { bad "the commands up prints for a launcher and a team file in plain folders (rc=$rc)"; echo "$out" | tail -4; }
+TEAM_STATE_DIR=$T/state-qp $T/cda/inst/fabrikito down --yes >/dev/null 2>&1
+# An exported CDPATH: cd looks for a relative folder in the folders it names before the current one, and
+# prints where it went, so $(cd <relative> && pwd) would name another folder, on two lines. The team file,
+# and the launcher's own folder when it is called by a relative path, resolve against the current folder
+# only. cdb holds the same relative folders as cda, with another team's file.
+mkdir -p $T/cda/sub $T/cda/-t $T/cda/lnk $T/cdb/sub $T/cdb/inst $T/cdb/lnk
+sed -e 's/^team: tcp$/team: tca/' -e 's/prefix: tcp }/prefix: tca }/' $T/cp.yaml > $T/cda/sub/t.yaml
+sed -e 's/^team: tcp$/team: tcb/' -e 's/prefix: tcp }/prefix: tcb }/' $T/cp.yaml > $T/cdb/sub/t.yaml
+cp $T/cda/sub/t.yaml $T/cda/-t/t.yaml; cp $T/cda/sub/t.yaml $T/cda/-t.yaml; ln -s ../inst/fabrikito $T/cda/lnk/fab
+cd_ok() { [ $rc -eq 0 ] && echo "$out" | grep -qxF "team file : $T/cda/$1" && echo "$out" | grep -qxF "valid." && ! echo "$out" | grep -qF "$T/cdb"; }
+out=$(cd $T/cda && CDPATH=$T/cdb $S -c sub/t.yaml check 2>&1); rc=$?
+cd_ok sub/t.yaml && ok "check with CDPATH exported reads a relative team file from the current folder, not from a folder CDPATH names" || { bad "check of a relative team file with CDPATH exported (rc=$rc)"; echo "$out" | tail -3 | cut -c1-300; }
+for c in status "down --yes"; do
+  out=$(cd $T/cda && CDPATH=$T/cdb TEAM_STATE_DIR=$T/state-cd $S -c sub/t.yaml $c 2>&1); rc=$?
+  [ $rc -eq 0 ] && ! echo "$out" | grep -qF "control character" && ! echo "$out" | grep -qE "$T/cdb|tcb-" && { [ "$c" != status ] || echo "$out" | grep -qF "tca-em"; } \
+    && ok "${c%% *} with CDPATH exported acts for the relative team file in the current folder" || { bad "${c%% *} of a relative team file with CDPATH exported (rc=$rc)"; echo "$out" | tail -3 | cut -c1-300; }
+done
+out=$(cd $T/cda && $S -c sub/t.yaml check 2>&1); rc=$?
+cd_ok sub/t.yaml && ok "check without CDPATH reads a relative team file from the current folder, as before" || { bad "check of a relative team file without CDPATH (rc=$rc)"; echo "$out" | tail -3; }
+out=$(cd $T/cda && CDPATH=$T/cdb inst/fabrikito -c $T/cda/sub/t.yaml check 2>&1); rc=$?
+cd_ok sub/t.yaml && ok "a launcher called by a relative path with CDPATH exported finds its own folder, not one CDPATH names" || { bad "a launcher called by a relative path with CDPATH exported (rc=$rc)"; echo "$out" | tail -3 | cut -c1-300; }
+out=$(cd $T/cda && CDPATH=$T/cdb lnk/fab -c $T/cda/sub/t.yaml check 2>&1); rc=$?
+cd_ok sub/t.yaml && ok "a launcher called through a relative link with CDPATH exported resolves the link from its own folder" || { bad "a launcher called through a relative link with CDPATH exported (rc=$rc)"; echo "$out" | tail -3 | cut -c1-300; }
+out=$(cd $T/cda && CDPATH=$T/cdb inst/factory.sh -c $T/cda/sub/t.yaml check 2>&1); rc=$?
+cd_ok sub/t.yaml && echo "$out" | grep -qxF "factory.sh is deprecated; use fabrikito" \
+  && ok "factory.sh called by a relative path with CDPATH exported finds fabrikito next to it" || { bad "factory.sh called by a relative path with CDPATH exported (rc=$rc)"; echo "$out" | tail -3 | cut -c1-300; }
+# A team file path that starts with a dash is a path, never an option of cd, dirname or basename.
+out=$(cd $T/cda && $S -c -t/t.yaml check 2>&1); rc=$?
+cd_ok -t/t.yaml && ok "check reads a relative team file in a folder whose name starts with a dash" || { bad "check of a team file in a folder whose name starts with a dash (rc=$rc)"; echo "$out" | tail -3; }
+out=$(cd $T/cda && $S -c -t.yaml check 2>&1); rc=$?
+cd_ok -t.yaml && ok "check reads a relative team file whose name starts with a dash" || { bad "check of a team file whose name starts with a dash (rc=$rc)"; echo "$out" | tail -3; }
 
 echo "--- check: the storage volume's file-system type and warnings (#379)"
 # Platform.mount_entry from a table in a file, on either platform: a mountinfo with a \040 space, one
