@@ -75,6 +75,9 @@ args = ARGV.dup
 # `ruby lib/run_exclusive.rb --slots` prints the number of runs at once in force and where it came from,
 # and runs nothing (fabrikito check, #559).
 show_slots = args == ["--slots"]
+# `ruby lib/run_exclusive.rb --holders` prints each run that holds a slot of the lock now, and runs nothing
+# (fabrikito pause, #704). See the block after --slots's below.
+show_holders = args == ["--holders"]
 args.shift if args.first == "--"
 die("usage: fabrikito run-exclusive -- <command> [args...]", 64) if args.empty?
 
@@ -241,8 +244,8 @@ def held_by_parent?(value, lk, slots = false)
   holder_alive?(rec) && rec["pid"] == m[2].to_i
 end
 
-# --slots runs nothing, so it never nests: it goes on to the folder's checks below.
-if !show_slots && [[ENV["FABRIKITO_RUN_EXCLUSIVE_HELD"], lock, true], [ENV["FACTORY_RUN_EXCLUSIVE_HELD"], lock, true], [ENV["FACTORY_RUN_EXCLUSIVE_HELD"], legacy, false]]
+# --slots and --holders run nothing, so they never nest: they go on to the folder's checks below (sec on #717).
+if !show_slots && !show_holders && [[ENV["FABRIKITO_RUN_EXCLUSIVE_HELD"], lock, true], [ENV["FACTORY_RUN_EXCLUSIVE_HELD"], lock, true], [ENV["FACTORY_RUN_EXCLUSIVE_HELD"], legacy, false]]
    .any? { |value, lk, s| lk && held_by_parent?(value, lk, s) }
   begin
     exec([args[0], args[0]], *args[1..-1])
@@ -382,6 +385,65 @@ if show_slots
     puts "error: #{e.message}"
     exit 1
   end
+end
+# fabrikito pause (#704): each run that holds a slot of the lock now, one line each, "<pid>\t<slot file>\t<who>",
+# with "-" for the pid when its record names none. Nothing is made: a folder that is not there has no holder.
+# A slot counts as held by the lock, not by its record: each slot file there is tried with a flock that does
+# not wait and that is let go at once, and only one that cannot be taken is held. A record left by a run that
+# has ended can name a pid the system has since given to another process (sec on #712). Every slot file
+# there is tried, not only the slots in force: a run that took slot 5 under a higher number keeps it after the
+# number is lowered. The number is still read through slots_in_force, so a file it refuses is refused here
+# too. On the default lock the old-name lock (#273) is tried as well, since an older checkout's run holds only
+# that one: whether or not the new folder is there, and with its own folder checked as the run checks it (sec on
+# #717). Each file is opened for writing, as the run opens it: where flock is emulated with POSIX locks (Linux on
+# NFS), an exclusive lock needs that (tl on #717). Exits 1 with the error on stderr when it cannot tell.
+if show_holders
+  files = []
+  dir = File.dirname(lock)
+  if (File.lstat(dir) rescue nil)
+    lock_dir!(dir)
+    begin
+      slots_in_force(slots_file)
+    rescue SlotsError => e
+      die(e.message)
+    end
+    names = begin
+      Dir.children(dir).map { |n| File.join(dir, n) }.select { |p| slot_file_of?(p, lock) }.sort
+    rescue SystemCallError => e
+      die("cannot list #{dir}: #{e.message}")
+    end
+    files = [lock] + names
+  end
+  if legacy && (File.lstat(File.dirname(legacy)) rescue nil)
+    lock_dir!(File.dirname(legacy))
+    files << legacy
+  end
+  files.each do |s|
+    begin
+      st = File.lstat(s)
+    rescue Errno::ENOENT
+      next
+    rescue SystemCallError => e
+      die("cannot read #{s}: #{e.message}")
+    end
+    die("#{s} is a symlink, a hard link or not a regular file, so whether a run holds it cannot be told") if st.symlink? || !st.file? || st.nlink > 1
+    free = begin
+      File.open(s, File::RDWR | File::NOFOLLOW | File::NONBLOCK) do |f|
+        got = f.flock(File::LOCK_EX | File::LOCK_NB)
+        f.flock(File::LOCK_UN) if got
+        got
+      end
+    rescue Errno::ENOENT
+      true
+    rescue SystemCallError => e
+      die("cannot open #{s}: #{e.message}")
+    end
+    next if free
+    rec = record("#{s}.holder")
+    pid = rec.is_a?(Hash) && rec["pid"].is_a?(Integer) ? rec["pid"] : "-"
+    puts "#{pid}\t#{shown(s)}\t#{who(rec)}"
+  end
+  exit 0
 end
 lock_dir!(File.dirname(lock), default_lock)
 # The slots (#559): slot 1 is the lock file itself, slots 2..N are <lock>.2 ... <lock>.N, each a lock of
