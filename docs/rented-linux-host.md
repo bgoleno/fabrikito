@@ -22,7 +22,7 @@ messaging, `say` against a real Claude Code and the hooks are not checked on Lin
 | Where | What | Why |
 |---|---|---|
 | The persistent volume | The main checkout (`repo.path`), the seats' worktrees (`storage.volume` and `storage.root`), the team's state folder, the seats' temp folders (`roles.<id>.tmpdir`), and your fabrikito checkout | The worktrees hold work in progress, the state folder holds the progress notes, the message log and the triage records, and the main checkout holds the git objects every worktree shares. |
-| The machine | The operating system, the packages, Claude Code and `gh`, the tmux server, the team's copy of `claude` | Installed again each period. Nothing on it is needed next period. |
+| The machine | The operating system, the packages, Claude Code and `gh`, the tmux server | Installed again each period. Nothing on it is needed next period. |
 | Memory only (a tmpfs) | The GitHub token and the Claude Code sign-in | See [Credentials](#credentials). |
 
 On the volume:
@@ -39,11 +39,11 @@ On the volume:
   nothing on its own disk.
 - **Keep the state folder on the volume:** keep your fabrikito checkout there (the default state folder
   is `.state/<team>/` inside it), or point the team file's `state:` key at a folder on the volume.
-- **The team's copy of `claude`** (`bin/` in the state folder) is this host's only. A new machine of
-  the same platform finds the old copy at its own path and uses it only if it is the installed `claude`
-  byte for byte; otherwise `up` starts no seat until you remove it
-  ([Updating Claude Code](updating-claude-code.md)). Install the same Claude Code version each period, or
-  remove the old copy before the first `up`.
+- **The team's copies of `claude`** are in the state folder (`bin/claude-<version>-<os>-<machine>/`), so
+  they stay on the volume. A period that installs a new Claude Code version gets a new copy beside the
+  old one, and the old one stays until you remove it: `check` lists every copy with the running seats that
+  use it, and [Old copies](updating-claude-code.md#old-copies) says how to remove one that no seat runs,
+  by its exact path. Each holds about 310 MB.
 
 The seats' Claude Code conversations do not carry over to the next period: a seat starts a new
 conversation and resumes from its progress note, as after `/clear`
@@ -127,7 +127,7 @@ panes, one ssh session per seat you want to watch. Do not forward your ssh agent
    ([Hardening the host](#hardening-the-host)), then mount it at its usual path.
 2. Harden the host ([below](#hardening-the-host)).
 3. Install the packages and tools ([Commands](commands.md#linux)): `tmux`, `git`, `ruby`, `procps`, `gh`
-   and Claude Code, at the version the team used last period.
+   and Claude Code.
 4. Make the tmpfs and sign in, with the credentials on it ([Credentials](#credentials)).
 5. From your fabrikito checkout on the volume: `./fabrikito check`, then `./fabrikito up`. The
    worktrees are already there, on their branches, and `up` starts each seat in its own. Each seat reads
