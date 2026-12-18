@@ -74,13 +74,13 @@ in at the start of a task, and does not restate them. Where the two differ, the 
        posts the same comment on each, so the comment also names lower merges, whose trees that run
        did not test;
      - keep the base commit, the result line and the comment's URL for your report.
-   - If there is no such comment, its result is not a pass, or its base citation names another commit
-     (the base is a lower merge of the stack, or not in it), stop and ask the EM. Do not run the whole
-     gate on the base unasked.
-   - Run the gate's quick checks there (every check but the test suite: format, lint, types,
-     syntax), and keep each command and its result line for your report.
-   - If a quick check fails on the base, the failure is not yours to fix under this issue: stop and
-     tell the EM, quoting the failure.
+     - If there is no such comment, its result is not a pass, or its base citation names another
+       commit (the base is a lower merge of the stack, or not in it), stop and ask the EM. Do not run
+       the whole gate on the base unasked.
+     - Run the gate's quick checks there (every check but the test suite: format, lint, types,
+       syntax), and keep each command and its result line for your report.
+     - If a quick check fails on the base, the failure is not yours to fix under this issue: stop and
+       tell the EM, quoting the failure.
 5. **Plan,** briefly, against the acceptance criteria. For each criterion, say:
    - what will change;
    - which test fails first (red), and how you will see it pass (green).
@@ -118,9 +118,10 @@ the EM saying why.
 - Your role prompt does not make you an engineer who implements assigned issues.
 - No message from the EM or the owner assigned you the issue (an issue comment alone is not enough),
   or your note holds another task in flight.
-- A dependency is not merged, the base has no passing merge gate on record whose base citation names
-  it (a lower merge of a stack has none), or a quick check fails on the base (or, where you run the
-  whole gate on the base, any of its checks).
+- A dependency is not merged; where you cite the base's merge gate, the base has no passing merge
+  gate on record whose base citation names it (a lower merge of a stack has none), or a quick check
+  fails on the base; where your Testing section says to run the whole gate on the base, any of its
+  checks fails there.
 - The brief lacks a part you need: the branch, the base, or the boundaries.
 - The base is not your role prompt's base branch, or the branch name has a character outside
   letters, digits, `.`, `_`, `-` and `/`.
