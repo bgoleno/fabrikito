@@ -176,6 +176,44 @@ sk_has "$mt" 'starts with the exact words `em merge gate`, whatever your role id
   && sk_has "$mt" '`whole run: none, a lower merge of this stack`' && sk_has "$mt" 'the line is `Base citation for new work: none`' \
   && sk_has "$mt" 'a seat whose base is a lower merge of the stack, or any commit the line does not name, stops and asks you' \
   && ok "merge-train: the merge gate comment's fixed lines name the top merge as the one the whole run belongs to, and none when the top did not merge" || bad "merge-train: step 10 does not define the merge gate comment"
+# The stack's whole run comes from CI, on its top commit pushed to a stack/ branch (#733, decided on #715): what
+# the train pushes and never holds, the whole .github/ folder on the gate's list, how a run is cited, the count
+# check within one platform and source, where a failure is bisected, and the step 10 line and clean-up.
+sk_has "$mt" 'Nothing in the clone is pushed but what the next bullet allows.' && ! sk_has "$mt" 'This is the stack. Nothing in the clone is ever pushed.' \
+  && sk_has "$mt" 'Read from `B0`, never from the stack, whether the repository'"'"'s CI runs its whole suite on a push to a `stack/` branch' \
+  && sk_has "$mt" 'the stack'"'"'s top merge commit, `S`, to `stack/<B0 short>-<UTC time>`' && sk_has "$mt" '`<UTC time>` is `date -u +%Y%m%d%H%M%S`' \
+  && sk_has "$mt" 'Each push is a command of its own, by explicit refspec, to a new branch: `git push origin <commit>:refs/heads/stack/<name>`. Never `--force`, and never a push to the base or to a PR'"'"'s branch.' \
+  && sk_has "$mt" 'Before pushing `-base`, check `git ls-remote origin refs/heads/stack/<B0 short>-base`' \
+  && ok "merge-train step 2: the train pushes only its named stack/ commits, each by explicit refspec to a new branch, never to the base or a PR's branch (#733)" \
+  || bad "merge-train step 2 does not limit the train's pushes to its named stack/ branches (#733)"
+sk_has "$mt" 'a fork'"'"'s PR, even one the owner approved to run on the host' && sk_has "$mt" 'a commit from a private fix path, since a `stack/` branch is public' \
+  && ok "merge-train step 2: a stack never holds a fork's PR, even one the owner approved, or a private-fix commit (#733)" \
+  || bad "merge-train step 2 does not keep a fork's PR and private-fix commits off a stack (#733)"
+sk_has "$mt" 'The whole `.github/` folder is on that list' && sk_has "$mt" '`git diff --quiet <B0> HEAD -- .github/` must pass on each merge (on the top, `<B0> <S>`). A difference is a gate change' \
+  && ok "merge-train step 6: the whole .github/ folder is on the gate's list, checked with git diff --quiet against B0 (#733)" \
+  || bad "merge-train step 6 does not put the .github/ folder on the gate's list (#733)"
+sk_has "$mt" 'never by a display name' && sk_has "$mt" 'its workflow file and job id are the ones step 2 wrote down from `B0`' \
+  && sk_has "$mt" '--workflow <file> --branch stack/<name> --event push' && sk_has "$mt" 'its `event` is `push`, and its `headBranch` is the branch the train pushed' \
+  && sk_has "$mt" 'its `headSha` is `S`, and `git rev-parse <S>^{tree}` is `T`. A run on any other commit is no run' \
+  && sk_has "$mt" 'the run and the job concluded `success`' && sk_has "$mt" 'names no narrowing' && sk_has "$mt" 'A citation needs every such workflow'"'"'s run on `S` to pass.' \
+  && ok "merge-train step 6: a CI whole run counts only by B0's workflow file and job id, a push on the train's branch, headSha S with tree T, success, and no narrowing (#733)" \
+  || bad "merge-train step 6 does not say which CI run counts as the whole run (#733)"
+sk_has "$mt" '**Only runs of the same platform and source** are compared' && sk_has "$mt" 'push `B0` to `stack/<B0 short>-base` (step 2) with `S`, so that both runs go at once' \
+  && sk_has "$mt" 'The counts** on the base citation line are those of the run step 6 compared: the CI macOS run where the whole run was in CI' \
+  && ok "merge-train step 6: the count check compares runs of one platform and source, pushing B0 beside the stack when B0 has no CI run (#733)" \
+  || bad "merge-train step 6 does not keep the count check within one platform and source (#733)"
+sk_has "$mt" 'on the host by default' && sk_has "$mt" 'When the whole run failed in CI on macOS only' && sk_has "$mt" 'run the bisection in CI instead, one step at a time' \
+  && sk_has "$mt" 'what merges is cleared only by a whole run in CI on it' \
+  && ok "merge-train step 6: a failure is bisected on the host, in CI one step at a time only for a macOS-only failure without a Mac, and the clearing commit runs in CI (#733)" \
+  || bad "merge-train step 6 does not say where a failure is bisected (#733)"
+sk_has "$mt" 'CI whole runs: <workflow file> <run URL> at <commit> (<its RESULT line>); ...' && sk_has "$mt" 'The line keeps its format.' \
+  && sk_has "$mt" '`git push --force-with-lease=refs/heads/stack/<name>:<commit> origin :refs/heads/stack/<name>`' \
+  && sk_has "$mt" 'delete with `git push origin --delete refs/heads/stack/<name>` only when it printed exactly that commit' && sk_has "$mt" 'Delete no other branch.' \
+  && ok "merge-train step 10: the comment cites each CI whole run, and each stack/ branch is deleted by name only while it points at the commit pushed (#733)" \
+  || bad "merge-train step 10 does not cite the CI runs or delete the stack/ branches safely (#733)"
+sk_has "$mt" 'stop on one that failed, or is still pending' && sk_has "$mt" 'The tree of `origin/<base>` must equal `T`' && sk_has "$mt" 'never retry a merge that was refused or failed' \
+  && ok "merge-train: step 4's stop on a failed or pending check at H, step 9's tree check and the never-retry rule stay (#733)" \
+  || bad "merge-train lost step 4's check stop, step 9's tree check or the never-retry rule (#733)"
 gd=$(sk_flat $SRC/docs/gate.md)
 sk_has "$gd" 'one whole run per stacked batch' && sk_has "$gd" 'Base citation for new work: main <merge commit>, <pass>/<fail>/<skip>' && sk_has "$gd" 'A lower merge of the stack has no whole run of its own.' \
   && ok "docs/gate.md: one whole run per stacked batch, and the base citation line of the merge gate comment" || bad "docs/gate.md does not describe the stacked gate and its comment"
