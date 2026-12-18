@@ -133,12 +133,13 @@ panes, one ssh session per seat you want to watch. Do not forward your ssh agent
 2. Harden the host ([below](#hardening-the-host)).
 3. Install the packages and tools ([Commands](commands.md#linux)): `tmux`, `git`, `ruby`, `procps`, `gh`
    and Claude Code.
-4. Make the tmpfs and sign in, with the credentials on it ([Credentials](#credentials)).
-5. From your fabrikito checkout on the volume: `./fabrikito check`, then `./fabrikito up`. The
+4. Check that the package installs left the core dump setting alone, before any credential is on the
+   machine: `cat /proc/sys/kernel/core_pattern` must print `|/bin/false`
+   ([Hardening the host](#hardening-the-host)).
+5. Make the tmpfs and sign in, with the credentials on it ([Credentials](#credentials)).
+6. From your fabrikito checkout on the volume: `./fabrikito check`, then `./fabrikito up`. The
    worktrees are already there, on their branches, and `up` starts each seat in its own. Each seat reads
    its progress note at its start.
-6. Check that the package installs left the core dump setting alone: `cat /proc/sys/kernel/core_pattern`
-   must print `|/bin/false` ([Hardening the host](#hardening-the-host)).
 
 ## Ending a period
 
@@ -179,7 +180,7 @@ unlocked volume while it runs.
   `/etc/fstab`.
 - **Core dumps off.** A core dump writes a process's memory, a credential in it included, to disk.
   - First disable Ubuntu's crash reporter, apport, where it is installed:
-    `sudo systemctl disable --now apport.service`, or `enabled=0` in `/etc/default/apport`. At each start
+    `sudo systemctl disable --now apport.service`. At each start
     it sets `kernel.core_pattern` to its own pipe, after the files in `/etc/sysctl.d/` are applied. A
     package install that restarts it does the same, and it then writes crash reports to `/var/crash` on
     the boot disk.
@@ -187,7 +188,7 @@ unlocked volume while it runs.
     `/etc/sysctl.d/99-no-core.conf` (a later file wins), and run `sudo sysctl --system`.
   - A hard `core` limit of `0` in `/etc/security/limits.conf` covers a dump to a file, not one to a
     pipe: the kernel ignores the limit for a pipe (core(5)). So the pattern is the setting that counts.
-    Check it at the end of [Starting a period](#starting-a-period).
+    Check it after the package installs, before signing in ([Starting a period](#starting-a-period)).
 - **An encrypted persistent volume.** Format it with LUKS (`cryptsetup luksFormat`), and unlock it
   each period with a passphrase you type, never one stored on the host or the volume. The volume holds
   the main checkout, the worktrees, the progress notes and the message log, which outlive the machine,
