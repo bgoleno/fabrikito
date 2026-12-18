@@ -30,9 +30,9 @@ fc=$(PATH=$T/brk:/usr/bin:/bin TEAM_STATE_DIR=$T/state2 TEAM_VIEW=0 $S -c $T/tc.
 [ $rc -ne 0 ] && echo "$fc" | grep -q "retry up" && ! tmux has-session -t '=tc-x' 2>/dev/null && ok "a shared claude caught mid-reinstall (a dangling link) stops the start with 'retry up'" || { bad "mid-reinstall (rc=$rc)"; echo "$fc" | tail -3; }
 # Two ups at once: the second must not replace a copy the first one's seat may already run. A file
 # put at the copy's path before the move (not executable, so up does not take it as finished) stays.
-mkdir -p $T/state4/bin/claude-9.9.9 && printf 'x' > $T/state4/bin/claude-9.9.9/claude && ino=$(fs_dev_ino $T/state4/bin/claude-9.9.9/claude)
+mkdir -p $T/state4/bin/$CK && printf 'x' > $T/state4/bin/$CK/claude && ino=$(fs_dev_ino $T/state4/bin/$CK/claude)
 fc=$(TEAM_STATE_DIR=$T/state4 TEAM_VIEW=0 $S -c $T/tc.yaml up --no-view 2>&1); rc=$?
-[ $rc -ne 0 ] && [ -n "$ino" ] && [ "$(fs_dev_ino $T/state4/bin/claude-9.9.9/claude)" = "$ino" ] && [ -z "$(ls -A $T/state4/bin/claude-9.9.9 | grep partial)" ] && ! tmux has-session -t '=tc-x' 2>/dev/null && ok "an existing file at the copy's path is never replaced (no partial left, and the start is refused while it is not runnable)" || { bad "copy race (rc=$rc)"; echo "$fc" | tail -2; ls -la $T/state4/bin/claude-9.9.9; }
+[ $rc -ne 0 ] && [ -n "$ino" ] && [ "$(fs_dev_ino $T/state4/bin/$CK/claude)" = "$ino" ] && [ -z "$(ls -A $T/state4/bin/$CK | grep partial)" ] && ! tmux has-session -t '=tc-x' 2>/dev/null && ok "an existing file at the copy's path is never replaced (no partial left, and the start is refused while it is not runnable)" || { bad "copy race (rc=$rc)"; echo "$fc" | tail -2; ls -la $T/state4/bin/$CK; }
 echo "--- a running seat whose state folder path the process lister prints escaped is not REPLACED (#497)"
 # lsof prints #442's characters (which Ruby's File.expand_path dropped on macOS) as \xHH bytes: the copy's
 # path read back from it must be the one on disk, or status shows REPLACED and up asks for a restart. The
@@ -213,6 +213,18 @@ fc=$(PATH=$T/gnustat3:$PATH TEAM_STATE_DIR=$T/statef TEAM_VIEW=0 $S -c $T/tc.yam
 [ $rc = 0 ] && tmux has-session -t '=tc-x' 2>/dev/null && [ -n "$ino" ] && [ "$(fs_dev_ino $T/statef/bin/$cv/claude)" = "$ino" ] \
   && ok "up with a GNU stat first on PATH reuses a claude copy that matches the shared claude, and starts the seat" || { bad "a matching claude copy with a GNU stat first on PATH (rc=$rc)"; echo "$fc" | tail -3; }
 TEAM_STATE_DIR=$T/statef $S -c $T/tc.yaml down --yes x >/dev/null 2>&1
+# A state folder carried from a host of another platform (#704) holds that host's copy of the same version:
+# at the path of a copy made before #704 (bin/claude-<version>), and at another platform's folder. Neither is
+# this host's copy: up makes its own in this platform's folder and starts the seat, and leaves both as they are.
+cvv=claude-$($T/bin/claude --version 2>/dev/null | awk 'NR == 1 { print $1 }')
+printf '#!/bin/sh\necho another platform\n' > $T/otherplat; chmod 0555 $T/otherplat
+mkdir -p $T/stateo/bin/$cvv $T/stateo/bin/$cvv-otheros-otherarch && cp $T/otherplat $T/stateo/bin/$cvv/claude && cp $T/otherplat $T/stateo/bin/$cvv-otheros-otherarch/claude
+fc=$(TEAM_STATE_DIR=$T/stateo TEAM_VIEW=0 $S -c $T/tc.yaml up --no-view 2>&1); rc=$?
+[ $rc = 0 ] && tmux has-session -t '=tc-x' 2>/dev/null && cmp -s $T/stateo/bin/$cv/claude $T/bin/claude \
+  && cmp -s $T/stateo/bin/$cvv/claude $T/otherplat && cmp -s $T/stateo/bin/$cvv-otheros-otherarch/claude $T/otherplat \
+  && ok "up with a state folder from a host of another platform makes this platform's own claude copy, starts the seat, and leaves that host's copies as they are (#704)" \
+  || { bad "a claude copy from another platform's host (rc=$rc)"; echo "$fc" | tail -3; ls -la $T/stateo/bin; }
+TEAM_STATE_DIR=$T/stateo $S -c $T/tc.yaml down --yes x >/dev/null 2>&1
 # A hard link to the shared claude has its bytes, but a second name: refused too (sec on #234).
 mkdir -p $T/stated/bin/$cv && ln $T/bin/claude $T/stated/bin/$cv/claude
 fc=$(TEAM_STATE_DIR=$T/stated TEAM_VIEW=0 $S -c $T/tc.yaml up --no-view 2>&1); rc=$?

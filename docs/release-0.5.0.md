@@ -322,6 +322,21 @@ beside the running one. The same holds for a move back to `default`.
   naming it, since tmux itself fails every call then; 0.4.0 took `/tmp`. An empty value, or one that
   names nothing, still means `/tmp`. See `sessions` in `teams/example.yaml`.
 
+**A state folder can be carried to another host** ([#704](../../../issues/704))
+
+- The team's copy of claude is in a folder named by the version and the platform,
+  `bin/claude-<version>-<os>-<machine>/` (for example `claude-2.1.316-macos-arm64`). A seat started by
+  0.5.0 runs a new copy there; a seat already running keeps its copy in the old folder,
+  `bin/claude-<version>/`, which `check` lists until you remove it once no seat runs it
+  ([Updating Claude Code](updating-claude-code.md#old-copies)). Where `up` can clone the
+  shared file (APFS, or a Linux file system with reflinks, on the same volume), the new copy takes no
+  space while the shared file is unchanged.
+- The watcher's records and the run lock's holder record hold the host's id beside each pid, and a record
+  from another host is ignored: `status` and `up` give no notice of a server that ran there.
+- [What the state folder holds](how-it-works.md#what-the-state-folder-holds) and
+  [Moving a team to another host](how-it-works.md#moving-a-team-to-another-host) say what moves and what
+  does not. Seats' conversations do not move: a seat resumes from its progress note.
+
 **For contributors**
 
 - The end-to-end test's plugin check requires a `tools` line in each agent's frontmatter, since an agent

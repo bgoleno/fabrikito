@@ -9,7 +9,7 @@ macOS then can no longer identify a seat still running the old file, and the pri
 under (a removable volume holding the worktrees, for example) stop working until the seat restarts
 ([#50](../../../issues/50)). So:
 
-- **Each seat runs the team's own copy of claude**, `.state/<team>/bin/claude-<version>/claude` (in the
+- **Each seat runs the team's own copy of claude**, `.state/<team>/bin/claude-<version>-<os>-<machine>/claude` (in the
   team file's `state:` folder, if it sets one: see [The team file](team-file.md)). `up`
   makes it from the shared executable when it is missing: on macOS an APFS clone where the state
   folder is on the same file system (it takes no space while the shared file exists), else a plain
@@ -35,7 +35,9 @@ starts on it.
 
 Old copies are never removed automatically. Once the shared file has moved on, each one holds about
 310 MB. When `check` lists a copy with no running seat, remove that folder by its exact path, for
-example `rm -r .state/<team>/bin/claude-2.1.314`.
+example `rm -r .state/<team>/bin/claude-2.1.314-macos-arm64`. A copy made before 0.5.0 has a folder
+named by the version alone (`claude-2.1.314`), and `up` no longer uses it ([#704](../../../issues/704)):
+remove it the same way once no seat runs it.
 
 For a team run from a pinned release, the copies live in the shared state folder, so every release
 uses them: see [Running a team from a pinned release](pinned-release.md). If `up` stops with "... is

@@ -48,6 +48,7 @@ require "shellwords"
 # from inside another chdir block, and no thread is started before this line.
 Dir.chdir(__dir__) { require "./platform" }
 
+HOST_ID = Platform.host_id # this host's id, beside the pid in a holder record (#704)
 LOCK_POLL = 2       # seconds between tries while the lock is busy
 TICKET_STALE = 10   # seconds: a waiting run touches its ticket every poll; one untouched this long is not waiting (#283)
 # Seconds between "still waiting" lines. A test's stand-in that loads this file can set it lower first
@@ -184,8 +185,16 @@ rescue StandardError
   "?"
 end
 
+# Whether a holder record names a live run of this host. A record holds this host's id beside its pid (#704):
+# a lock a team keeps in its state folder (FABRIKITO_RUN_LOCK) can be carried to another host with it, and
+# a pid recorded there may be a live process here. One from another host names no holder here: the flock
+# itself is the host's own, so a lock carried with the folder is free on arrival.
+def holder_alive?(rec)
+  rec.is_a?(Hash) && !Platform.foreign_host?(rec["host"], HOST_ID) && alive?(rec["pid"])
+end
+
 def who(rec)
-  return "an unknown holder" unless rec.is_a?(Hash) && alive?(rec["pid"])
+  return "an unknown holder" unless holder_alive?(rec)
   "#{shown(rec["who"])} (pid #{rec["pid"]}, in #{shown(rec["cwd"])}), holding since #{shown(rec["since"])}: #{shown(rec["cmd"])}"
 end
 
@@ -198,7 +207,7 @@ end
 def holder_shown(holder, old_lock)
   rec = record(holder)
   plain = who(rec)
-  return plain unless old_lock && rec.is_a?(Hash) && rec["waiting_for_old_lock"] == true && alive?(rec["pid"])
+  return plain unless old_lock && holder_alive?(rec) && rec["waiting_for_old_lock"] == true
   old = record("#{old_lock}.holder")
   # The two records are read one after the other. If the holder took the old lock and wrote both in
   # between, the old record is its own: it is not waiting any more, so it reads as a plain holder (tl on #441).
@@ -229,7 +238,7 @@ def held_by_parent?(value, lk, slots = false)
   m = utf8(value.to_s).scrub.match(/\A(.+):(\d+)\z/)
   return false unless m && (m[1] == lk || (slots && slot_file_of?(m[1], lk)))
   rec = record("#{m[1]}.holder")
-  rec.is_a?(Hash) && rec["pid"] == m[2].to_i && alive?(m[2].to_i)
+  holder_alive?(rec) && rec["pid"] == m[2].to_i
 end
 
 # --slots runs nothing, so it never nests: it goes on to the folder's checks below.
@@ -615,6 +624,7 @@ legacy_f = nil
 me = Process.pid
 rec = {
   "pid" => me,
+  "host" => HOST_ID,
   "who" => utf8([ENV["TEAM_ROLE"].to_s.empty? ? "a shell" : ENV["TEAM_ROLE"],
                  (ENV["TEAM_CONFIG"].to_s.empty? ? nil : File.basename(ENV["TEAM_CONFIG"], ".*"))].compact.join(" of ")).scrub,
   "since" => Time.now.strftime("%Y-%m-%dT%H:%M:%S"),
