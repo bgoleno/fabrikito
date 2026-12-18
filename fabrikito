@@ -61,11 +61,11 @@ src=${BASH_SOURCE[0]} hops=0
 while [ -L "$src" ]; do
   hops=$((hops + 1))
   [ "$hops" -le 40 ] || { echo "error: too many symbolic links (a loop?) resolving $0" >&2; exit 1; }
-  d=$(cd -P "$(dirname "$src")" && pwd -P) # physical, so a target with .. resolves as the kernel does
+  d=$(CDPATH= cd -P -- "$(dirname -- "$src")" && pwd -P) # physical, so a target with .. resolves as the kernel does
   src=$(readlink "$src")
   case $src in /*) ;; *) src=$d/$src ;; esac
 done
-HERE=$(cd "$(dirname "$src")" && pwd)
+HERE=$(CDPATH= cd -- "$(dirname -- "$src")" && pwd)
 # The platform layer (#376): FAB_OS, and the helpers for what differs between macOS and Linux. On any
 # other platform it prints the refusal, and nothing else runs: no team file is looked for or read.
 . "$HERE/lib/platform.sh" || exit 1
@@ -212,16 +212,22 @@ team_path_clean "$CONFIG"
 # pwd's output is kept whole. A command substitution drops every line break at its end: the one pwd prints, and
 # any the folder's name ends in, and the path would then name the folder beside it. So a "." follows it, and the
 # "." and pwd's own line break are cut off by hand. dirname and basename read the path as it was given, which
-# holds no line break by now.
+# holds no line break by now. A relative folder is entered as ./<folder>: cd reads an operand of "-" alone as the
+# previous folder, even after "--", so a team file in a folder of that name was refused, with a message about
+# another folder (#723).
 config_given=$CONFIG
-config_dir=$(cd "$(dirname "$CONFIG")" && pwd && printf .) || die "the folder of the team file could not be entered: $CONFIG"
-CONFIG=${config_dir%??}/$(basename "$CONFIG")
+config_dir=$(dirname -- "$CONFIG")
+case $config_dir in /*) ;; *) config_dir=./$config_dir ;; esac
+config_dir=$(CDPATH= cd -- "$config_dir" && pwd && printf .) || die "the folder of the team file could not be entered: $CONFIG"
+CONFIG=${config_dir%??}/$(basename -- "$CONFIG")
 [ "$CONFIG" = "$config_given" ] || team_path_clean "$CONFIG"
 export TEAM_CONFIG=$CONFIG
 # The launcher and the team file as a suggested command names them, quoted for a shell (shell_q): a path with a
-# space or a quote in it would not paste as one word (#708).
+# space or a quote in it would not paste as one word (#708). Every message that suggests a command uses these,
+# and LIVE_ENV_Q for the live-test helper (#723); a plain path reads the same quoted as not.
 SELF_Q=$(shell_q "$SELF")
 CONFIG_Q=$(shell_q "$CONFIG")
+LIVE_ENV_Q=$(shell_q "$HERE/test/live-env.sh")
 
 cfg() { ruby "$RB" "$CONFIG" "$@"; }
 
@@ -381,7 +387,7 @@ foreign_session() {
   # its seats started from another copy of its file (docs/pinned-release.md) stay its own.
   if [ -n "$THROWAWAY_OWN" ] && { [ -z "$file" ] || [ "$(real_path "$file")" != "$(real_path "$CONFIG")" ]; }; then
     if [ -n "$file" ]; then from="the team file $(log_field "$file")"; else from="no team file recorded (its session has no TEAM_CONFIG)"; fi
-    echo "session $sess was started with $from, not with this throwaway team's file ($CONFIG), on the server in the state folder TEAM_STATE_DIR names ($STATE): it is another team's, and a throwaway run with sessions.tmux_server: own acts only on the sessions its own team file started. Give the throwaway run a state folder of its own: d=\$($HERE/test/live-env.sh new); $HERE/test/live-env.sh run \"\$d\" $SELF -c $CONFIG <command>"
+    echo "session $sess was started with $from, not with this throwaway team's file ($CONFIG), on the server in the state folder TEAM_STATE_DIR names ($STATE): it is another team's, and a throwaway run with sessions.tmux_server: own acts only on the sessions its own team file started. Give the throwaway run a state folder of its own: d=\$($LIVE_ENV_Q new); $LIVE_ENV_Q run \"\$d\" $SELF_Q -c $CONFIG_Q <command>"
     return
   fi
   # The stored path is a real one, so only a state folder written another way needs resolving.
@@ -658,7 +664,7 @@ watch_ensure() {
     # Exit 3: the watcher of the team's last run was ending (an up right after down, #648) and had not ended
     # after start's wait, so none was started for these seats.
     3) wp=$(watch_rb running "$WATCH_DIR" 2>/dev/null) || wp="?"
-       echo "warning: no watcher of the team's tmux server is running: the watcher of its last run (pid $wp) had not ended when this up started one, so none was; a stop of the server will not be recorded until $SELF up is run again" >&2 ;;
+       echo "warning: no watcher of the team's tmux server is running: the watcher of its last run (pid $wp) had not ended when this up started one, so none was; a stop of the server will not be recorded until $SELF_Q up is run again" >&2 ;;
     *) echo "warning: could not start the watcher of the team's tmux server (lib/server_watch.rb); a stop of the server will not be recorded" >&2 ;;
   esac
 }
@@ -885,11 +891,11 @@ refuse_default_tmux() {
   # what makes a run a throwaway one there is a state folder of its own (state_of_its_own).
   if [ "$TMUX_SERVER" = own ]; then
     if state_of_its_own; then THROWAWAY_OWN=1; return 0; fi
-    die "refusing to $what for $CONFIG: the team file is outside $HERE/teams/, so it looks like a throwaway team, and with sessions.tmux_server: own it would run on the server in its state folder ($TMUX_SOCK), where the real team with this file runs ($OWN_STATE_WHY). Give it a state folder of its own, other than the one the team file names, with TEAM_STATE_DIR: d=\$($HERE/test/live-env.sh new); $HERE/test/live-env.sh run \"\$d\" $SELF -c $CONFIG $cmd. If this team is meant to run there, pass $cmd --default-socket."
+    die "refusing to $what for $CONFIG: the team file is outside $HERE/teams/, so it looks like a throwaway team, and with sessions.tmux_server: own it would run on the server in its state folder ($TMUX_SOCK), where the real team with this file runs ($OWN_STATE_WHY). Give it a state folder of its own, other than the one the team file names, with TEAM_STATE_DIR: d=\$($LIVE_ENV_Q new); $LIVE_ENV_Q run \"\$d\" $SELF_Q -c $CONFIG_Q $cmd. If this team is meant to run there, pass $cmd --default-socket."
   fi
   on_default_tmux || rc=$?
   [ $rc != 1 ] || return 0
-  how="Run it on a private server: d=\$($(shell_q "$HERE/test/live-env.sh") new); $(shell_q "$HERE/test/live-env.sh") run \"\$d\" $SELF_Q -c $CONFIG_Q $cmd (or unset TMUX, TEAM_CONFIG and TEAM_SCRIPT, point TMUX_TMPDIR at a folder that exists, and keep the -c). If this team is meant to run on the default server, pass $cmd --default-socket."
+  how="Run it on a private server: d=\$($LIVE_ENV_Q new); $LIVE_ENV_Q run \"\$d\" $SELF_Q -c $CONFIG_Q $cmd (or unset TMUX, TEAM_CONFIG and TEAM_SCRIPT, point TMUX_TMPDIR at a folder that exists, and keep the -c). If this team is meant to run on the default server, pass $cmd --default-socket."
   [ $rc != 2 ] || die "refusing to $what for $CONFIG: the tmux socket path $(printf '%q' "$UNRESOLVED") could not be resolved, so this may be the default tmux server, where your real team runs, and the team file is outside $HERE/teams/, so it looks like a throwaway team. $how"
   die "refusing to $what for $CONFIG on the default tmux server ($DEFAULT_SOCK), where your real team runs: the team file is outside $HERE/teams/, so it looks like a throwaway team. $how"
 }
@@ -1174,9 +1180,9 @@ setup_refusal() {
 not_own_worktree() {
   local dir=$1 top common own repo_common c
   top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || top=""
-  common=$(cd "$dir" && c=$(git rev-parse --git-common-dir 2>/dev/null) && cd "$c" 2>/dev/null && pwd -P) || common=""
-  own=$(cd "$dir" && c=$(git rev-parse --git-dir 2>/dev/null) && cd "$c" 2>/dev/null && pwd -P) || own=""
-  repo_common=$(cd "$REPO" && c=$(git rev-parse --git-common-dir 2>/dev/null) && cd "$c" 2>/dev/null && pwd -P) || repo_common=""
+  common=$(CDPATH= cd -- "$dir" && c=$(git rev-parse --git-common-dir 2>/dev/null) && CDPATH= cd -- "$c" 2>/dev/null && pwd -P) || common=""
+  own=$(CDPATH= cd -- "$dir" && c=$(git rev-parse --git-dir 2>/dev/null) && CDPATH= cd -- "$c" 2>/dev/null && pwd -P) || own=""
+  repo_common=$(CDPATH= cd -- "$REPO" && c=$(git rev-parse --git-common-dir 2>/dev/null) && CDPATH= cd -- "$c" 2>/dev/null && pwd -P) || repo_common=""
   if [ -z "$common" ] || [ -z "$repo_common" ] || ! [ "$common" -ef "$repo_common" ]; then
     echo "its git folder is $(log_field "${common:-unknown}"), not the repository's"
   elif [ -z "$top" ] || ! [ "$top" -ef "$dir" ]; then
@@ -1425,7 +1431,7 @@ cmd_check() {
   echo "project   : $PROJECT_NAME $PROJECT_URL"
   echo "worktrees : $(log_field "$WT_ROOT")   [volume $(log_field "$VOLUME"): $on$fs_note]"
   printf '%s' "$fs_warn"
-  [ "$FAB_OS" = macos ] || echo "view      : none on Linux (display.iterm is ignored); attach with $SELF attach <role>"
+  [ "$FAB_OS" = macos ] || echo "view      : none on Linux (display.iterm is ignored); attach with $SELF_Q attach <role>"
   if [ -n "$WRAPPER" ]; then echo "wrapper   : $(log_field "$WRAPPER")"; else echo "wrapper   : none (claude runs directly)"; fi
   local plugin
   plugin=$(cfg get sessions.plugin)
@@ -1536,7 +1542,7 @@ cmd_up() {
   # from the environment is unusual enough for a line of its own.
   echo "state     : $(log_field "$STATE") ($(cfg get state.source))"
   if [ -n "${TEAM_STATE_DIR+set}" ] && config_in_teams; then
-    echo "ATTENTION the state folder comes from TEAM_STATE_DIR in the environment, not from the team file $CONFIG, which is in $HERE/teams/ (where real teams are kept): settings, prompts, notes and the message log go there, and the seats' rules are computed from it. If that is not meant: stop the seats this up starts ($SELF -c $CONFIG down --yes, from this same shell and with the same flags), unset TEAM_STATE_DIR, and run up again."
+    echo "ATTENTION the state folder comes from TEAM_STATE_DIR in the environment, not from the team file $CONFIG, which is in $HERE/teams/ (where real teams are kept): settings, prompts, notes and the message log go there, and the seats' rules are computed from it. If that is not meant: stop the seats this up starts ($SELF_Q -c $CONFIG_Q down --yes, from this same shell and with the same flags), unset TEAM_STATE_DIR, and run up again."
   fi
   roles=${args:-$ROLES}
   command -v tmux >/dev/null || die "tmux not found$(host_hint tmux)"
@@ -1724,7 +1730,7 @@ cmd_up() {
     [ -z "$OWN_SOCK_DIR" ] || own_server_started
     # The line is typed only into the session of exactly this name (seat_t, #709).
     if ! tg=$(seat_t "$r"); then
-      echo "ATTENTION $r: tmux has no session named exactly $(log_field "$sess") after making it, so nothing was typed into one; see $SELF status" >&2
+      echo "ATTENTION $r: tmux has no session named exactly $(log_field "$sess") after making it, so nothing was typed into one; see $SELF_Q status" >&2
       continue
     fi
     apply_title "$r"
@@ -1740,12 +1746,12 @@ cmd_up() {
   for r in $roles; do
     alive "$r" || continue
     if [ "$(box_state "$r" | cut -f1)" != empty ]; then
-      echo "ATTENTION $r is not at its input box (a startup dialog?): $SELF attach $r, answer it, detach (ctrl-b d)"
+      echo "ATTENTION $r is not at its input box (a startup dialog?): $SELF_Q attach $r, answer it, detach (ctrl-b d)"
     fi
   done
   # The watcher of the server the seats run on (#324): started now if none runs, also when no seat started.
   watch_ensure
-  echo "Attach with: $SELF attach <role>"
+  echo "Attach with: $SELF_Q attach <role>"
   # Show the team: one iTerm tab with every running seat. A failure here never fails `up`.
   if [ "$started" -gt 0 ] && [ "$want_view" = 1 ] && [ "$VIEW_ITERM" = true ] && [ "${TEAM_VIEW:-1}" != 0 ] && [ "$FAB_OS" != macos ]; then
     # display.iterm is ignored on Linux, so one team file works on either host: one line, and up succeeds.
@@ -1753,7 +1759,7 @@ cmd_up() {
   elif [ "$started" -gt 0 ] && [ "$want_view" = 1 ] && [ "$VIEW_ITERM" = true ] && [ "${TEAM_VIEW:-1}" != 0 ]; then
     # up's own --default-socket carries over to the view, which applies the same rule (#105).
     if [ "$default_ok" = 1 ]; then set -- --default-socket; else set --; fi
-    cmd_view "$@" || echo "warning: could not open the iTerm view (the seats are running; try: $SELF view)" >&2
+    cmd_view "$@" || echo "warning: could not open the iTerm view (the seats are running; try: $SELF_Q view)" >&2
   fi
 }
 
@@ -1860,7 +1866,7 @@ attach_cmd() {
 }
 
 # What up and view say on Linux, where there is no iTerm view (docs/design-linux.md, section 4).
-no_view_line() { echo "no view on Linux (the iTerm view is macOS only): attach with $SELF attach <role>"; }
+no_view_line() { echo "no view on Linux (the iTerm view is macOS only): attach with $SELF_Q attach <role>"; }
 
 # Resize the iTerm window to the usable area of the screen it is on (not the menu bar or Dock).
 # Finder's desktop bounds are no use: with two displays they describe one rectangle spanning both.
@@ -2007,7 +2013,7 @@ EOF
     case $first$last$count in ''|*[!0-9]*) continue ;; esac
     [ "$count" -ge "$SAY_NOTICE_COUNT" ] || continue
     printf 'NOTICE %s: its input box held text when %s sends were refused between %s and %s (as of the last refusal: only a later say clears this). If it is a message fragment say left, run: %s flush %s\n' \
-      "$r" "$count" "$(epoch_time "$first" || echo '?')" "$(epoch_time "$last" || echo '?')" "$SELF" "$r"
+      "$r" "$count" "$(epoch_time "$first" || echo '?')" "$(epoch_time "$last" || echo '?')" "$SELF_Q" "$r"
   done
 }
 
@@ -2057,7 +2063,7 @@ copy_same_or_die() {
   fi
   # Not only a planted file: the shared claude can also change without a new version, as a reinstall
   # under way can (tl on #234). The message names both.
-  die "$CLAUDE_COPY is not a copy of $CLAUDE_SRC (claude $CLAUDE_VERSION): its bytes differ, or it has a second name (a hard link). So up starts no seat on it: it was refused, not replaced. Either it was put there (report it), or the shared claude changed without a new version (if a reinstall is under way, retry up when it is done). Once no seat runs it ($SELF status), remove that exact file, then run up again"
+  die "$CLAUDE_COPY is not a copy of $CLAUDE_SRC (claude $CLAUDE_VERSION): its bytes differ, or it has a second name (a hard link). So up starts no seat on it: it was refused, not replaced. Either it was put there (report it), or the shared claude changed without a new version (if a reinstall is under way, retry up when it is done). Once no seat runs it ($SELF_Q status), remove that exact file, then run up again"
 }
 
 # Make the copy if it is not there yet: an APFS clone or a reflink (clone_copy: a file of its own that
@@ -2066,7 +2072,7 @@ copy_same_or_die() {
 # checked before it is moved into place, so a seat never runs a partial copy. Any failure stops up:
 # falling back to the shared file would bring the problem back without a sign.
 copy_link() {
-  [ ! -L "$CLAUDE_COPY" ] || die "$CLAUDE_COPY is a symlink, not a copy of claude, so up starts no seat on it: it was refused, not removed. Once no seat runs it ($SELF status), remove that exact link, then run up again"
+  [ ! -L "$CLAUDE_COPY" ] || die "$CLAUDE_COPY is a symlink, not a copy of claude, so up starts no seat on it: it was refused, not removed. Once no seat runs it ($SELF_Q status), remove that exact link, then run up again"
 }
 ensure_claude_copy() {
   local dir tmp how size mv_rc=0 mv_err
@@ -2241,11 +2247,11 @@ box_state() {
 box_refusal() {
   case ${2%%	*} in
     empty) ;;
-    text) echo "the input box of $1 is not empty (someone typing, or an earlier message that was not sent): wait and try once more later, do not loop; its owner can submit or clear it ($SELF attach $1)" ;;
-    copy-mode) echo "$1's pane is in copy mode (someone is scrolling): leave it with q ($SELF attach $1)" ;;
+    text) echo "the input box of $1 is not empty (someone typing, or an earlier message that was not sent): wait and try once more later, do not loop; its owner can submit or clear it ($SELF_Q attach $1)" ;;
+    copy-mode) echo "$1's pane is in copy mode (someone is scrolling): leave it with q ($SELF_Q attach $1)" ;;
     unreadable) echo "could not read $1's screen" ;;
-    diff-notice) echo "$1 shows Claude Code's diff panel notice (\"Resize your terminal to at least 110 columns to show the diff panel\") in a pane too short to show the input box under it: make the pane 110 columns wide or more (the panel then docks beside the transcript), or give it 16 rows or more, or close the diff panel in $1 ($SELF attach $1)" ;;
-    *) echo "screen not recognised as ready (a permission prompt, a menu, a dialog?): attach $1 ($SELF attach $1)" ;;
+    diff-notice) echo "$1 shows Claude Code's diff panel notice (\"Resize your terminal to at least 110 columns to show the diff panel\") in a pane too short to show the input box under it: make the pane 110 columns wide or more (the panel then docks beside the transcript), or give it 16 rows or more, or close the diff panel in $1 ($SELF_Q attach $1)" ;;
+    *) echo "screen not recognised as ready (a permission prompt, a menu, a dialog?): attach $1 ($SELF_Q attach $1)" ;;
   esac
 }
 
@@ -2523,7 +2529,7 @@ SAYBOX
   case $first$last$count in *[!0-9]*) first=0 last=0 count=0 kept="" lastseen="" ;; esac
   case $lastseen in *[!0-9]*) lastseen="" ;; esac
   [ "$first" -gt 0 ] 2>/dev/null || first=$now
-  out="$why: if the text is a message fragment say itself left there, $SELF flush $to submits it (nothing is deleted); text someone typed is theirs: they submit or clear it"
+  out="$why: if the text is a message fragment say itself left there, $SELF_Q flush $to submits it (nothing is deleted); text someone typed is theirs: they submit or clear it"
   if [ -n "$lastseen" ] && [ $((now - lastseen)) -lt "$SAY_RESEND_WINDOW" ]; then
     class=box-text-repeat
     out="this exact text to $to was refused $((now - lastseen)) s ago and the input box of $to still holds text, so it is refused again without a retry: do not resend it, and do not loop. Tell the EM or the owner (status shows a notice for $to once this has happened $SAY_NOTICE_COUNT times); $why"
@@ -3018,7 +3024,7 @@ cmd_flush() {
     rec=$(say_state_get "paste-$to")
     st=$(box_state "$to")
     if [ -z "$rec" ]; then
-      why="say has no record of leaving text in the input box of $to, so nothing there is say's to submit; text someone typed is theirs (the owner can attach: $SELF attach $to)"
+      why="say has no record of leaving text in the input box of $to, so nothing there is say's to submit; text someone typed is theirs (the owner can attach: $SELF_Q attach $to)"
     else
       sender=$(log_field "$(printf '%s\n' "$rec" | sed -n 1p)"); when=$(printf '%s\n' "$rec" | sed -n 2p); case $when in ''|*[!0-9]*) when=0 ;; esac; label=$(printf '%s\n' "$rec" | sed -n 3p)
       body=$(printf '%s\n' "$rec" | sed -n '4,$p')
@@ -3037,7 +3043,7 @@ EOF
       if [ "$dim" != 0 ]; then
         why="dim text is drawn in the box of $to (a hint or a suggestion from Claude Code), so it is not only say's text; nothing was sent"
       elif [ -z "$v" ] || { [ "${rt#"$v"}" = "$rt" ] && ! { [ "${v#"$lab"}" != "$v" ] && [[ ${v#"$lab"} =~ $ph ]]; }; }; then
-        why="the input box of $to does not hold the start of a message say pasted (it is not what the record says), so it is not touched: it is someone's own text, or a message that was pasted another way; the owner can attach: $SELF attach $to"
+        why="the input box of $to does not hold the start of a message say pasted (it is not what the record says), so it is not touched: it is someone's own text, or a message that was pasted another way; the owner can attach: $SELF_Q attach $to"
       else
         # Right before the Enter: the box must read exactly as it did.
         st2=$(box_state "$to")
@@ -3237,7 +3243,7 @@ cmd_migrate() {
       [ -n "$p" ] || continue
       s=$(log_field "$p")
       if alive "$r"; then echo "skip   $r: seat is up; stop it first ($SELF_Q -c $CONFIG_Q down --yes $r)"; continue; fi
-      if [ ! -d "$p" ]; then echo "skip   $r: $s is registered but missing (run: git -C $REPO worktree prune)"; continue; fi
+      if [ ! -d "$p" ]; then echo "skip   $r: $s is registered but missing (run: git -C $(shell_q "$REPO") worktree prune)"; continue; fi
       if wt_dirty "$p"; then echo "REFUSE $r: $s has uncommitted or untracked files"; continue; fi
       # The branch name is shown escaped too: git refuses ESC and a newline in a ref name, but takes a
       # C1 control or a bidi override, which would reorder the line on a terminal. set -e: a failing
@@ -3624,7 +3630,7 @@ cmd_pause() {
     exit 1
   fi
   if [ "$yes" = 0 ]; then
-    echo "would stop the team ($SELF -c $(shell_q "$CONFIG") down --yes) and write a resume record for each worktree seat in $STATE/resume$([ "$n" = 0 ] || echo ", skipping the $n refusal(s) above (--force)"); rerun with --yes"
+    echo "would stop the team ($SELF_Q -c $CONFIG_Q down --yes) and write a resume record for each worktree seat in $STATE/resume$([ "$n" = 0 ] || echo ", skipping the $n refusal(s) above (--force)"); rerun with --yes"
     return 0
   fi
   cmd_down "${downargs[@]}"
