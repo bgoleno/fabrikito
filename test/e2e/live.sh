@@ -121,8 +121,10 @@ lt $S -c $T/lt.yaml up --no-view --default-socket
 [ "$calls" -gt 0 ] && ! echo "$out" | grep -qF "default tmux server" && ok "up --default-socket goes ahead on the default server" || { bad "up --default-socket (rc=$rc, calls=$calls)"; echo "$out"; }
 # a team file in teams/ next to fabrikito: an install under $T (links to lib, roles and plugin), so nothing is written in the checkout
 # fabrikito is copied, not linked: a link to the file is the real install (#263), so a linked file would make $SRC the install.
+# Its state folder is its own ($T/ltinst, set on each call): ltstate's record names lt.yaml, and up refuses a
+# TEAM_STATE_DIR whose record names another team file (#694).
 mkdir -p $T/inst/teams; cp $SRC/fabrikito $T/inst/fabrikito; for p in lib roles plugin; do ln -s $SRC/$p $T/inst/$p; done; cp $T/lt.yaml $T/inst/teams/lt.yaml
-lt $T/inst/fabrikito -c $T/inst/teams/lt.yaml up --no-view
+lt TEAM_STATE_DIR=$T/ltinst $T/inst/fabrikito -c $T/inst/teams/lt.yaml up --no-view
 [ "$calls" -gt 0 ] && ! echo "$out" | grep -qF "default tmux server" && ok "up goes ahead on the default server for a team file in teams/" || { bad "up for a team file in teams/ (rc=$rc, calls=$calls)"; echo "$out"; }
 # Two TMUX_TMPDIR layouts tmux reads otherwise than a plain folder (#605). tmux expands TMUX_TMPDIR after it
 # splits its list of socket folders on colons, so a value with a colon is one folder to it: used when it is
@@ -141,28 +143,28 @@ lt "TMUX_TMPDIR=$T/no:such" $S -c $T/lt.yaml up --no-view
 refused_default && ok "up refuses a TMUX_TMPDIR with a colon that names no folder (tmux then uses /tmp)" || { bad "up with a TMUX_TMPDIR with a colon that names no folder (rc=$rc, calls=$calls)"; echo "$out"; }
 printf 'x\n' > $T/tmpdir-file
 lt_file_refused() { [ $rc -ne 0 ] && echo "$out" | grep -qF "TMUX_TMPDIR ($T/tmpdir-file) is not a folder" && echo "$out" | grep -qF "couldn't create directory $T/tmpdir-file/tmux-$lt_uid"; }
-lt TMUX_TMPDIR=$T/tmpdir-file $T/inst/fabrikito -c $T/inst/teams/lt.yaml up --no-view
+lt TMUX_TMPDIR=$T/tmpdir-file TEAM_STATE_DIR=$T/ltinst $T/inst/fabrikito -c $T/inst/teams/lt.yaml up --no-view
 lt_file_refused && [ "$calls" = 0 ] && ok "up refuses a TMUX_TMPDIR that is a file, naming it, before any tmux call, for a team file in teams/ (tmux fails every call then)" || { bad "up with a TMUX_TMPDIR that is a file (rc=$rc, calls=$calls)"; echo "$out"; }
-lt TMUX_TMPDIR=$T/tmpdir-file $T/inst/fabrikito -c $T/inst/teams/lt.yaml check
+lt TMUX_TMPDIR=$T/tmpdir-file TEAM_STATE_DIR=$T/ltinst $T/inst/fabrikito -c $T/inst/teams/lt.yaml check
 lt_file_refused && ok "check refuses a TMUX_TMPDIR that is a file, naming it" || { bad "check with a TMUX_TMPDIR that is a file (rc=$rc)"; echo "$out" | tail -3; }
-lt TMUX_TMPDIR=$T/tmpdir-file $T/inst/fabrikito -c $T/inst/teams/lt.yaml status
+lt TMUX_TMPDIR=$T/tmpdir-file TEAM_STATE_DIR=$T/ltinst $T/inst/fabrikito -c $T/inst/teams/lt.yaml status
 lt_file_refused && [ "$calls" = 0 ] && ok "status refuses a TMUX_TMPDIR that is a file, before any tmux call, instead of saying no server runs" || { bad "status with a TMUX_TMPDIR that is a file (rc=$rc, calls=$calls)"; echo "$out"; }
 # The file spelt with a trailing slash, or /.. after it (tl on #626). tmux takes what realpath(3) gives:
 # macOS's resolves both (the file, and the folder it is in) where stat fails, glibc's fails on both as stat
 # does, so tmux on Linux takes /tmp. The launcher follows each platform: on macOS it refuses the first and
 # uses the folder for the second; on Linux both go to /tmp.
-lt "TMUX_TMPDIR=$T/tmpdir-file/" $T/inst/fabrikito -c $T/inst/teams/lt.yaml up --no-view
+lt "TMUX_TMPDIR=$T/tmpdir-file/" TEAM_STATE_DIR=$T/ltinst $T/inst/fabrikito -c $T/inst/teams/lt.yaml up --no-view
 if [ "$FAB_OS" = macos ]; then
   [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "TMUX_TMPDIR ($T/tmpdir-file/) is not a folder" && echo "$out" | grep -qF "couldn't create directory $lt_tr/tmpdir-file/tmux-$lt_uid" \
     && ok "up refuses a TMUX_TMPDIR that is a file spelt with a trailing slash, as macOS's realpath resolves it to the file" || { bad "up with a TMUX_TMPDIR of a file and a trailing slash (rc=$rc, calls=$calls)"; echo "$out"; }
 else
   [ "$calls" -gt 0 ] && grep -qF -- "-S /tmp/tmux-$lt_uid/default " $T/notmux.log && ok "up takes /tmp for a TMUX_TMPDIR that is a file spelt with a trailing slash, as glibc's realpath fails on it" || { bad "up with a TMUX_TMPDIR of a file and a trailing slash (rc=$rc, calls=$calls)"; echo "$out"; head -2 $T/notmux.log; }
 fi
-lt "TMUX_TMPDIR=$T/tmpdir-file/.." $T/inst/fabrikito -c $T/inst/teams/lt.yaml up --no-view
+lt "TMUX_TMPDIR=$T/tmpdir-file/.." TEAM_STATE_DIR=$T/ltinst $T/inst/fabrikito -c $T/inst/teams/lt.yaml up --no-view
 if [ "$FAB_OS" = macos ]; then lt_want=$lt_tr/tmux-$lt_uid/default; else lt_want=/tmp/tmux-$lt_uid/default; fi
 [ "$calls" -gt 0 ] && grep -qF -- "-S $lt_want " $T/notmux.log && ! echo "$out" | grep -qF "is not a folder" \
   && ok "up takes the socket folder tmux takes for a TMUX_TMPDIR of a file with /.. after it (macOS: the file's folder; Linux: /tmp)" || { bad "up with a TMUX_TMPDIR of a file and /.. (rc=$rc, calls=$calls, want $lt_want)"; echo "$out"; head -2 $T/notmux.log; }
-lt TMUX_TMPDIR=$T/tmpdir-file TMUX=$T/tmux/tmux-$lt_uid/default,1,0 $T/inst/fabrikito -c $T/inst/teams/lt.yaml up --no-view
+lt TMUX_TMPDIR=$T/tmpdir-file TMUX=$T/tmux/tmux-$lt_uid/default,1,0 TEAM_STATE_DIR=$T/ltinst $T/inst/fabrikito -c $T/inst/teams/lt.yaml up --no-view
 [ "$calls" -gt 0 ] && ! echo "$out" | grep -qF "is not a folder" && ok "up goes ahead with a TMUX_TMPDIR that is a file when TMUX names the socket (tmux then reads no TMUX_TMPDIR)" || { bad "up with a file TMUX_TMPDIR and TMUX set (rc=$rc, calls=$calls)"; echo "$out"; }
 # The same rule for down (with and without --yes), say, attach and view (#105). A team of two
 # stand-in seats (fw-fa, fw-fb) runs on the e2e's private server. A copy of its team file outside
@@ -572,13 +574,16 @@ out=$(TEAM_STATE_DIR=$T/sfenv $S -c $T/sf2.yaml check 2>&1); rc=$?
 lt TMUX_TMPDIR=$T/tmux $S -c $T/lt.yaml up --no-view
 echo "$out" | grep -qxF "state     : $T/ltstate (TEAM_STATE_DIR in the environment)" && ! echo "$out" | grep -qF "not from the team file" \
   && ok "up prints the state folder and where its name came from, with no further line for a team file outside teams/" || { bad "up's state line (rc=$rc)"; echo "$out" | head -3; }
+# --state-from-env: stl holds a link and no record, which up refuses first otherwise (#694); this case is
+# about the look at the folder that comes after.
 mkdir -p $T/stl && ln -s $T/stl-nowhere $T/stl/settings
-lt TMUX_TMPDIR=$T/tmux TEAM_STATE_DIR=$T/stl $S -c $T/lt.yaml up --no-view
+lt TMUX_TMPDIR=$T/tmux TEAM_STATE_DIR=$T/stl $S -c $T/lt.yaml up --no-view --state-from-env
 [ $rc -ne 0 ] && echo "$out" | grep -qxF "state     : $T/stl (TEAM_STATE_DIR in the environment)" && echo "$out" | grep -qF "is not a real folder" && [ ! -e $T/stl/prompts ] && [ ! -e $T/stl/notes ] && [ ! -e $T/stl-nowhere ] \
   && ok "up prints the state line before it writes anything: it is there when up stops at its first look at the folder" || { bad "up's state line before the first write (rc=$rc)"; echo "$out" | head -3; ls -A $T/stl; }
 # A team file in teams/ is a real team's: its state folder coming from the environment gets a line of its own.
-lt TMUX_TMPDIR=$T/tmux $T/inst1/fabrikito -c $T/inst1/teams/team.yaml up --no-view
-echo "$out" | grep -qxF "state     : $T/ltstate (TEAM_STATE_DIR in the environment)" && echo "$out" | grep -F "ATTENTION" | grep -F "TEAM_STATE_DIR in the environment, not from the team file $T/inst1/teams/team.yaml" | grep -qF "unset TEAM_STATE_DIR" \
+# A folder of its own (ltinst1): ltstate's record names lt.yaml, which up refuses for this file (#694).
+lt TMUX_TMPDIR=$T/tmux TEAM_STATE_DIR=$T/ltinst1 $T/inst1/fabrikito -c $T/inst1/teams/team.yaml up --no-view
+echo "$out" | grep -qxF "state     : $T/ltinst1 (TEAM_STATE_DIR in the environment)" && echo "$out" | grep -F "ATTENTION" | grep -F "TEAM_STATE_DIR in the environment, not from the team file $T/inst1/teams/team.yaml" | grep -qF "unset TEAM_STATE_DIR" \
   && ok "up for a team file in teams/ says on a line of its own that the state folder comes from the environment" || { bad "up's line for a teams/ file with TEAM_STATE_DIR (rc=$rc)"; echo "$out" | head -4; }
 # A relative folder must reach the command as an absolute one, or a command that changes directory sends tmux to /tmp.
 got=$(cd "$(dirname "$le")" && $LE run "$(basename "$le")" sh -c 'cd / && printf "%s|%s" "$TMUX_TMPDIR" "$TEAM_STATE_DIR"' 2>&1)

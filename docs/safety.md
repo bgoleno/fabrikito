@@ -145,8 +145,19 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   ([#646](../../../issues/646)). This too guards against a mistake, not an
   attack: the record is a file the machine user can write, `--default-socket` from your own shell
   overrides the rule, `status` and `migrate` do not apply it, and without
-  `sessions.tmux_server: own` the record is written and not read: a throwaway run is kept apart there
-  by its tmux server, not by its state folder.
+  `sessions.tmux_server: own` the throwaway rule does not read the record: a throwaway run is kept
+  apart there by its tmux server, not by its state folder.
+
+  `up` reads the record for every team file, from any shell, when `TEAM_STATE_DIR` names a folder that
+  is not the one the team file names itself: a record that names another team file, no record in a
+  folder that holds anything, or a record `up` did not write refuses it before it writes anything or
+  makes any tmux call, because it would otherwise write its files into another team's state folder,
+  replace that team's record and start its seats there. The message names the folder and the team file
+  the record names; `up --state-from-env` goes on when the folder is meant. A team file that has moved
+  or been renamed reads as another file, so its old folder is refused too until that flag is passed
+  (it fails closed). Like the throwaway rule, this guards against a mistake, not an attack
+  ([The state folder from the environment](commands.md#the-state-folder-from-the-environment),
+  [#694](../../../issues/694)).
 
   An observer may read the observed team's message log, which records that team's messages in full
   except those to or from `sec` (their body is not logged, [#227](../../../issues/227)), so it can still
