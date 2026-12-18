@@ -387,7 +387,7 @@ foreign_session() {
   # its seats started from another copy of its file (docs/pinned-release.md) stay its own.
   if [ -n "$THROWAWAY_OWN" ] && { [ -z "$file" ] || [ "$(real_path "$file")" != "$(real_path "$CONFIG")" ]; }; then
     if [ -n "$file" ]; then from="the team file $(log_field "$file")"; else from="no team file recorded (its session has no TEAM_CONFIG)"; fi
-    echo "session $sess was started with $from, not with this throwaway team's file ($CONFIG), on the server in the state folder TEAM_STATE_DIR names ($STATE): it is another team's, and a throwaway run with sessions.tmux_server: own acts only on the sessions its own team file started. Give the throwaway run a state folder of its own: d=\$($LIVE_ENV_Q new); $LIVE_ENV_Q run \"\$d\" $SELF_Q -c $CONFIG_Q <command>"
+    echo "session $sess was started with $from, not with this throwaway team's file ($CONFIG), on the server in the state folder TEAM_STATE_DIR names ($(log_field "$STATE")): it is another team's, and a throwaway run with sessions.tmux_server: own acts only on the sessions its own team file started. Give the throwaway run a state folder of its own: d=\$($LIVE_ENV_Q new); $LIVE_ENV_Q run \"\$d\" $SELF_Q -c $CONFIG_Q <command>"
     return
   fi
   # The stored path is a real one, so only a state folder written another way needs resolving.
@@ -807,7 +807,8 @@ state_of_its_own() {
 }
 # Whether the state folder's record (#646) lets this team file take the folder for its own: it names this file,
 # or the folder is nobody's yet (OWN_STATE_FREE). Otherwise OWN_STATE_WHY says what the record is.
-# Usage: state_record_ok <what the folder is called in the reason>.
+# Usage: state_record_ok <what the folder is called in the reason>. A caller that names the folder's path there
+# passes it through log_field (#744): the reason is echoed, by say and flush, as well as given to die.
 state_record_ok() {
   local rec
   rec=$(cfg state_record) || rec="unreadable"$'\n'"it could not be checked"
@@ -815,13 +816,13 @@ state_record_ok() {
     own) ;;
     free) OWN_STATE_FREE=1 ;;
     other)
-      OWN_STATE_WHY="$1 belongs to the team file $(log_field "${rec#*$'\n'}"), which started it (its record: $STATE/team-file), not to this one"
+      OWN_STATE_WHY="$1 belongs to the team file $(log_field "${rec#*$'\n'}"), which started it (its record: $(log_field "$STATE/team-file")), not to this one"
       return 1 ;;
     none)
-      OWN_STATE_WHY="$1 is not empty and has no record of the team file that started it ($STATE/team-file), so it may be another team's: one started by a release before the record was kept, or a folder with files put there by hand"
+      OWN_STATE_WHY="$1 is not empty and has no record of the team file that started it ($(log_field "$STATE/team-file")), so it may be another team's: one started by a release before the record was kept, or a folder with files put there by hand"
       return 1 ;;
     *)
-      OWN_STATE_WHY="the record of the team file that started $1 ($STATE/team-file) is not one up wrote ($(log_field "${rec#*$'\n'}")), so the folder may be another team's"
+      OWN_STATE_WHY="the record of the team file that started $1 ($(log_field "$STATE/team-file")) is not one up wrote ($(log_field "${rec#*$'\n'}")), so the folder may be another team's"
       return 1 ;;
   esac
 }
@@ -848,7 +849,7 @@ live_test_own() {
     # Where the folder is nobody's yet, OWN_STATE_FREE stays set: the log line of the refusal is then the
     # folder's first file, and the record goes in before it (throwaway_claim), so the next refused attempt
     # finds a folder that is this file's and not one with files and no record.
-    if state_record_ok "the state folder this team file names itself ($STATE)"; then return 0; fi
+    if state_record_ok "the state folder this team file names itself ($(log_field "$STATE"))"; then return 0; fi
     echo "not $1: TEAM_ROLE 'live-test' is for live tests in a state folder of their own (test/live-env.sh run sets TEAM_STATE_DIR), and $OWN_STATE_WHY, so this refused attempt is not recorded in its message log. Nothing was sent, and nothing was written there." >&2
     exit 1
   fi
@@ -947,7 +948,7 @@ refuse_state_other_team() {
   [ -z "$THROWAWAY_OWN" ] || return 0
   [ "$(cfg get state.source)" = "TEAM_STATE_DIR in the environment" ] || return 0
   [ "$(cfg get state.is_own)" = other ] || return 0
-  if state_record_ok "the state folder TEAM_STATE_DIR names ($STATE)"; then OWN_STATE_FREE=$free; return 0; fi
+  if state_record_ok "the state folder TEAM_STATE_DIR names ($(log_field "$STATE"))"; then OWN_STATE_FREE=$free; return 0; fi
   die "refusing to start seats for $CONFIG: $OWN_STATE_WHY. That folder is not the one the team file names itself ($(log_field "$(cfg get state.own_dir)")), so up would write this team's files there, replace its record and start seats in another team's state folder. If TEAM_STATE_DIR is not meant, unset it, or name the team file you meant with -c. If the folder is meant (one whose team file has since moved or been renamed reads as another's), pass up --state-from-env."
 }
 
@@ -2415,10 +2416,10 @@ shrink_window() {
 seat_lock() {
   local f="$STATE/say/$1.lock" rc
   if [ -L "$f" ] || { [ -e "$f" ] && [ ! -f "$f" ]; }; then
-    LOCK_WHY="$f is not a regular file: remove it"
+    LOCK_WHY="$(log_field "$f") is not a regular file: remove it"
     return 1
   fi
-  mkdir -p "$STATE/say" 2>/dev/null && exec 9<>"$f" || { LOCK_WHY="could not open $f"; return 1; }
+  mkdir -p "$STATE/say" 2>/dev/null && exec 9<>"$f" || { LOCK_WHY="could not open $(log_field "$f")"; return 1; }
   rc=0
   perl -MFcntl=:flock -e 'open(my $f, "+<&=", 9) or exit 70; for (1 .. 80) { exit 0 if flock($f, LOCK_EX | LOCK_NB); select(undef, undef, undef, 0.1) } exit 75' || rc=$?
   [ "$rc" = 0 ] && return 0
@@ -2426,7 +2427,7 @@ seat_lock() {
   if [ "$rc" = 75 ]; then
     LOCK_WHY="another say is typing into $1 and did not finish within 8 seconds; try again"
   else
-    LOCK_WHY="could not take the lock on $f (perl exited $rc)"
+    LOCK_WHY="could not take the lock on $(log_field "$f") (perl exited $rc)"
   fi
   return 1
 }
@@ -2826,7 +2827,7 @@ sender_refusal() {
       # passed, and a refusal reaches this line only where the state folder is the one the team file names itself
       # and its record says it is this file's, or nobody's yet.
       if [ "$TMUX_SERVER" = own ]; then
-        [ -n "$THROWAWAY_OWN" ] || state_of_its_own || echo "TEAM_ROLE 'live-test' is for live tests in a state folder of their own (test/live-env.sh run sets TEAM_STATE_DIR), and this say, with sessions.tmux_server: own and no TEAM_STATE_DIR naming another state folder than the team file's own, addresses the team's own server ($TMUX_SOCK), where the real team runs"
+        [ -n "$THROWAWAY_OWN" ] || state_of_its_own || echo "TEAM_ROLE 'live-test' is for live tests in a state folder of their own (test/live-env.sh run sets TEAM_STATE_DIR), and this say, with sessions.tmux_server: own and no TEAM_STATE_DIR naming another state folder than the team file's own, addresses the team's own server ($(log_field "$TMUX_SOCK")), where the real team runs"
         return
       fi
       r=0; on_default_tmux || r=$?
@@ -2843,7 +2844,7 @@ sender_refusal() {
 cmd_say() {
   # Before anything else, tmux, caller_seat and the log included (#105).
   if [ "${1:-}" = --default-socket ]; then shift; else refuse_default_tmux say "type into seats"; fi
-  local to=${1:-} from=${TEAM_ROLE:-} why="" label r rc=0 lrc=0 held out="" body text
+  local to=${1:-} from=${TEAM_ROLE:-} why="" label r rc=0 lrc=0 lerr="" held out="" body text
   [ -n "$to" ] && [ $# -ge 2 ] || die "usage: say <role|all> <message...>"
   [ "$to" = all ] || check_role "$to"
   # A live test in own mode, and any throwaway run: nothing is written where the state folder or a session
@@ -2906,7 +2907,7 @@ cmd_say() {
   # just before it. Anything else that cannot be appended to (a folder, a file without write
   # permission) fails the append itself, after the delivery, as before (#128).
   if log_unsafe && [ -z "$why" ]; then
-    why="$LOG is a symlink, a FIFO or a hard link, and say does not write through one: report it to the EM (only a seat could have put it there). Do not delete this file: it may be the real one, with a second name made elsewhere. Remove the other name, or move this file aside"
+    why="$(log_field "$LOG") is a symlink, a FIFO or a hard link, and say does not write through one: report it to the EM (only a seat could have put it there). Do not delete this file: it may be the real one, with a second name made elsewhere. Remove the other name, or move this file aside"
   fi
   # Record before report (#128): the messages.log line is written before any terminal message.
   # The log is the record the owner and the EM go by. A write to the terminal or a pipe can fail:
@@ -2949,8 +2950,11 @@ cmd_say() {
     if triage_role "$to"; then body="[body not logged: $to]"
     elif triage_role "$from"; then body="[body not logged: $(log_field "$from")]"
     else body=$(log_field "$*"); fi
-    printf '%s\t%s\t%s\t%s\t%s\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "$(log_field "$from")" "$to" \
-      "$([ "$rc" -eq 0 ] && echo delivered || echo NOT-DELIVERED)" "$body" >>"$LOG" || lrc=$?
+    # The shell's own message for a log that cannot be opened names the log's path, so it is caught
+    # and shown escaped, as the note below shows the path (#744).
+    lerr=$( { printf '%s\t%s\t%s\t%s\t%s\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "$(log_field "$from")" "$to" \
+      "$([ "$rc" -eq 0 ] && echo delivered || echo NOT-DELIVERED)" "$body" >>"$LOG"; } 2>&1 ) || lrc=$?
+    [ -z "$lerr" ] || printf '%s\n' "$(log_field "$lerr")" >&2
   fi
   # Read in full before writing, so that nothing is written to the terminal when nothing was held.
   [ -z "$held" ] || { out=$(cat <&8); exec 7>&- 8<&-; }
@@ -2960,7 +2964,7 @@ cmd_say() {
   # delivered message again (sec on #137).
   if [ "$lrc" != 0 ]; then
     if [ "$rc" = 0 ]; then out=delivered; elif [ "$to" = all ]; then out="not delivered to every seat"; else out="not delivered"; fi
-    echo "say: this say's record could not be written to $LOG$(log_unsafe && echo ', a symlink, a FIFO or a hard link') (the message was $out)" >&2
+    echo "say: this say's record could not be written to $(log_field "$LOG")$(log_unsafe && echo ', a symlink, a FIFO or a hard link') (the message was $out)" >&2
     return 1
   fi
   return "$rc"

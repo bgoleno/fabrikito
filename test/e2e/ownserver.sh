@@ -760,6 +760,145 @@ for d in ow694e ow694own; do
   ow694_stop $T/$d
 done
 
+# A control character in the state folder's path (#744): TEAM_STATE_DIR and the state: key refuse one, as the
+# team file's path does (#708): the launcher prints that path in its messages and keeps it in records that hold
+# one value to a line. Every command stops there, before any tmux call and with nothing written (the folder
+# named is not made, and the team file's own state folder is as it was), and the refusal shows the value
+# escaped, so the output holds no ESC byte.
+ow_esc=$'\033'; ow_rlo=$'\342\200\256'
+# ow_noraw <bytes>: the output of the last run holds none of them. ow_vis: ow_show for a case whose output may
+# hold them, made visible.
+ow_noraw() { ! printf '%s' "$out" | LC_ALL=C grep -qF -- "$1"; }
+ow_vis() { ow_show 2>&1 | LC_ALL=C cat -v | LC_ALL=C cut -c1-600; }
+mkdir -p $T/owinst4/teams $T/ow744own; cp $SRC/fabrikito $T/owinst4/fabrikito; for p in lib roles plugin; do ln -s $SRC/$p $T/owinst4/$p; done
+: > $T/ow744own/keep
+ow_yaml $T/owinst4/teams/t744.yaml o744 o74 own; printf 'state: %s/ow744own\n' $T >> $T/owinst4/teams/t744.yaml
+ow744() { owr "$1" $T/owinst4/fabrikito -c $T/owinst4/teams/t744.yaml "${@:2}"; }
+# ow744_down <state folder> <launcher> <team file> [<option>]: on the code before #744 the up of a case started
+# seats in the folder it should have refused: stops them and waits for the watcher. With #744 the folder is not
+# there, and this does nothing.
+ow744_down() { [ -e "$1" ] || return 0; owr "$1" "$2" -c "$3" down --yes ${4:+"$4"}; ow_wgone "$1"; }
+ow744e="$T/ow744e${ow_esc}[31mx"
+ow_before $T/ow744own
+# --state-from-env says the folder TEAM_STATE_DIR names is meant: it does not lift this refusal.
+for c in "up --no-view" "up --no-view --state-from-env" "down --yes" "say ob hi-744" "flush ob" "migrate" "status" "titles" "pause"; do
+  ow744 "$ow744e" $c
+  [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "TEAM_STATE_DIR holds a control character (shown escaped): $T/ow744e\\x1B[31mx" && ow_noraw "$ow_esc" \
+    && [ ! -e "$ow744e" ] && [ ! -L "$ow744e" ] && ow_same $T/ow744own \
+    && ok "$c with an ESC in TEAM_STATE_DIR is refused before any tmux call and with nothing written, and the refusal shows the value escaped (#744)" \
+    || { bad "$c with an ESC in TEAM_STATE_DIR (rc=$rc)"; ow_vis; ow_diff | LC_ALL=C cat -v; }
+done
+ow744_down "$ow744e" $T/owinst4/fabrikito $T/owinst4/teams/t744.yaml --state-from-env
+# A throwaway team, whose state folder TEAM_STATE_DIR always names, and a live test's say there.
+ow_yaml $T/t744.yaml o744t o74 own
+ow744t="$T/ow744t${ow_esc}[31mx"
+for c in "up --no-view" "say ob hi-744t"; do
+  if [ "$c" = "up --no-view" ]; then owr "$ow744t" $S -c $T/t744.yaml $c; else owr "$ow744t" TEAM_ROLE=live-test $S -c $T/t744.yaml $c; fi
+  [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "TEAM_STATE_DIR holds a control character (shown escaped): $T/ow744t\\x1B[31mx" && ow_noraw "$ow_esc" \
+    && [ ! -e "$ow744t" ] && [ ! -L "$ow744t" ] \
+    && ok "${c%% *} of a throwaway team$([ "${c%% *}" = say ] && echo ", as a live test,") with an ESC in TEAM_STATE_DIR is refused before any tmux call and with nothing written (#744)" \
+    || { bad "${c%% *} of a throwaway team with an ESC in TEAM_STATE_DIR (rc=$rc)"; ow_vis; }
+done
+ow744_down "$ow744t" $S $T/t744.yaml
+# The state: key of a real team's file, with no TEAM_STATE_DIR: the same refusal, naming the key.
+ow_yaml $T/owinst4/teams/k744.yaml o744k o74 own; printf 'state: "%s/ow744k\\e[31mx"\n' $T >> $T/owinst4/teams/k744.yaml
+ow744k="$T/ow744k${ow_esc}[31mx"
+for c in "up --no-view" "down --yes" "say ob hi-744k" "status"; do
+  owr3 $T/owinst4/fabrikito -c $T/owinst4/teams/k744.yaml $c
+  [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "state holds a control character (shown escaped): $T/ow744k\\x1B[31mx" && ow_noraw "$ow_esc" \
+    && [ ! -e "$ow744k" ] && [ ! -L "$ow744k" ] \
+    && ok "$c with an ESC in the team file's state: key is refused before any tmux call and with nothing written, naming the key and showing the value escaped (#744)" \
+    || { bad "$c with an ESC in the team file's state: key (rc=$rc)"; ow_vis; }
+done
+if [ -e "$ow744k" ]; then owr3 $T/owinst4/fabrikito -c $T/owinst4/teams/k744.yaml down --yes; ow_wgone "$ow744k"; fi
+rm -f "$T/owinst4/teams/k744.yaml"
+# Every message that prints the state folder, or a path in it, shows it escaped (#744). The refusal above leaves
+# no control character to print, so these cases put a format character in the folder's name: U+202E, which
+# turns the text after it right to left on a terminal. It is no control character, so a state folder may hold
+# it, and the launcher's messages escape it as they do a control character (log_field).
+ow744r="$T/ow744r${ow_rlo}x"; ow744rs="$T/ow744r\\xE2\\x80\\xAEx"
+ow_yaml $T/t744u.yaml o744u o75 own; ow_yaml $T/t744v.yaml o744v o75 own
+owr "$ow744r" $S -c $T/t744u.yaml up --no-view
+[ $rc = 0 ] && ow_up "$OWT/ow744r${ow_rlo}x/tmux/server" o75-oa && ow_up "$OWT/ow744r${ow_rlo}x/tmux/server" o75-ob \
+  && ok "a state folder with a format character (U+202E) in its name is taken, since that is no control character: up starts the seats there (#744)" \
+  || { bad "up with U+202E in the state folder's name (rc=$rc)"; ow_vis; }
+# say's lock for a seat, where something that is no regular file is at its name. The seat has to be at its
+# claude first: until then say stops before the lock.
+mkdir -p "$ow744r/say/ob.lock"
+own=0; while :; do
+  owr "$ow744r" TEAM_ROLE=live-test $S -c $T/t744u.yaml say ob hi-744c
+  echo "$out" | grep -qF "has no claude process" && [ $own -lt 30 ] || break
+  sleep 0.3; own=$((own+1))
+done
+[ $rc -ne 0 ] && echo "$out" | grep -qF "not delivered: $ow744rs/say/ob.lock is not a regular file" && ow_noraw "$ow_rlo" \
+  && ok "say's notice of a lock that is no regular file shows the state folder escaped (#744)" || { bad "say's lock notice with U+202E in the state folder's name (rc=$rc)"; ow_vis; }
+rmdir "$ow744r/say/ob.lock"
+# The session check of a throwaway run (#633): the record is set by hand to a second team file, whose say then
+# finds seats that the first file started.
+ow744rec=$(cat "$ow744r/team-file" 2>/dev/null)
+ow_rec "$ow744r" $T/t744v.yaml
+owr "$ow744r" $S -c $T/t744v.yaml say ob hi-744e
+[ $rc -ne 0 ] && echo "$out" | grep -qF "started with the team file $T/t744u.yaml" && echo "$out" | grep -qF "the state folder TEAM_STATE_DIR names ($ow744rs)" && ow_noraw "$ow_rlo" \
+  && ok "the session check's refusal of a throwaway say shows the state folder escaped (#744)" || { bad "the session check's refusal with U+202E in the state folder's name (rc=$rc)"; ow_vis; }
+ow_rec "$ow744r" "$ow744rec"
+owr "$ow744r" $S -c $T/t744u.yaml down --yes; ow_wgone "$ow744r"
+# say's notices of a message log it cannot write: a folder at its name, then a link.
+ow744l="$T/ow744l${ow_rlo}x"; ow744ls="$T/ow744l\\xE2\\x80\\xAEx"
+mkdir -p "$ow744l/messages.log"; ow_rec "$ow744l" $T/t744u.yaml
+owr "$ow744l" TEAM_ROLE=live-test $S -c $T/t744u.yaml say ob hi-744d
+[ $rc -ne 0 ] && echo "$out" | grep -qF "record could not be written to $ow744ls/messages.log (the message was not delivered)" && ow_noraw "$ow_rlo" \
+  && ok "say's notice of a record it could not write shows the message log's path escaped (#744)" || { bad "say's notice of an unwritable log with U+202E in the state folder's name (rc=$rc)"; ow_vis; }
+rmdir "$ow744l/messages.log"; ln -s $T/ow744-elsewhere "$ow744l/messages.log"
+owr "$ow744l" TEAM_ROLE=live-test $S -c $T/t744u.yaml say ob hi-744d2
+[ $rc -ne 0 ] && echo "$out" | grep -qF "not delivered: $ow744ls/messages.log is a symlink, a FIFO or a hard link" && echo "$out" | grep -qF "record could not be written to $ow744ls/messages.log, a symlink, a FIFO or a hard link" \
+  && ow_noraw "$ow_rlo" && [ ! -e $T/ow744-elsewhere ] \
+  && ok "say's refusal to write through a link at the message log shows the log's path escaped, in both of its lines (#744)" || { bad "say's refusal of a link at the message log with U+202E in the state folder's name (rc=$rc)"; ow_vis; }
+# A live test's say where TEAM_STATE_DIR names a folder that is not its own, by each thing its record can be:
+# none, another team file's, and one up did not write (here a link).
+ow744a="$T/ow744a${ow_rlo}x"; ow744as="$T/ow744a\\xE2\\x80\\xAEx"
+mkdir -p "$ow744a"; : > "$ow744a/keep"
+for k in none other link; do
+  case $k in
+    none) kw="is not empty and has no record of the team file that started it ($ow744as/team-file)" ;;
+    other) ow_rec "$ow744a" $T/t744v.yaml; kw="belongs to the team file $T/t744v.yaml, which started it (its record: $ow744as/team-file)" ;;
+    link) rm -f "$ow744a/team-file"; ln -s $T/ow744-nowhere "$ow744a/team-file"; kw="the record of the team file that started the state folder TEAM_STATE_DIR names ($ow744as/team-file) is not one up wrote" ;;
+  esac
+  ow_before "$ow744a"
+  owr "$ow744a" TEAM_ROLE=live-test $S -c $T/t744u.yaml say --default-socket ob hi-744a
+  [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "TEAM_ROLE 'live-test'" && echo "$out" | grep -qF "$kw" && ow_noraw "$ow_rlo" && ow_same "$ow744a" \
+    && ok "a live test's say that TEAM_STATE_DIR takes to a folder not its own (record: $k) is refused with the folder's path escaped (#744)" \
+    || { bad "a live test's say into a state folder with U+202E in its name that is not its own (record: $k, rc=$rc)"; ow_vis; ow_diff | LC_ALL=C cat -v; }
+done
+# The same reason in a refusal that was escaped before (die): it is escaped once, not twice.
+owr "$ow744a" $S -c $T/t744u.yaml say ob hi-744a2
+[ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "($ow744as/team-file)" && ! echo "$out" | grep -qF '\\x' && ow_noraw "$ow_rlo" \
+  && ok "a refusal that was escaped before shows the state folder's path escaped once, not twice (#744)" || { bad "the throwaway refusal with U+202E in the state folder's name (rc=$rc)"; ow_vis; }
+# The folder the team file names itself (state:), with files and no record, then empty: the refusal of the
+# live-test label names the folder, then the team's socket in it.
+ow_yaml $T/t744b.yaml o744b o76 own; printf 'state: "%s/ow744b\\u202Ex"\n' $T >> $T/t744b.yaml
+ow744b="$T/ow744b${ow_rlo}x"; ow744bs="$T/ow744b\\xE2\\x80\\xAEx"
+mkdir -p "$ow744b"; : > "$ow744b/keep"; ow_before "$ow744b"
+owr3 TEAM_ROLE=live-test $S -c $T/t744b.yaml say --default-socket ob hi-744b
+[ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "the state folder this team file names itself ($ow744bs) is not empty and has no record of the team file that started it ($ow744bs/team-file)" \
+  && ow_noraw "$ow_rlo" && ow_same "$ow744b" \
+  && ok "a live test's say in the folder its team file names itself, which has files and no record, is refused with the folder's path escaped (#744)" \
+  || { bad "a live test's say in a state: folder with U+202E in its name and no record (rc=$rc)"; ow_vis; ow_diff | LC_ALL=C cat -v; }
+rm -f "$ow744b/keep"
+owr3 TEAM_ROLE=live-test $S -c $T/t744b.yaml say --default-socket ob hi-744f
+[ $rc -ne 0 ] && echo "$out" | grep -qF "addresses the team's own server ($OWT/ow744b\\xE2\\x80\\xAEx/tmux/server)" && ow_noraw "$ow_rlo" \
+  && ok "the refusal of the live-test label on a team's own server shows the socket's path escaped (#744)" || { bad "the live-test refusal with U+202E in the socket's path (rc=$rc)"; ow_vis; }
+# The messages no case here brings up (a lock that could not be opened or taken) are read in the source: with
+# the escaped form taken out, no line of a message (an echo, a reason kept for one, the name state_record_ok is
+# given for the folder) names the state folder, the message log, the team's socket or a seat's lock as it is.
+# Left out: what is no message (the two functions that print a path for their caller, up's list of folders),
+# the default server's socket, which is not in the state folder, and the reason die prints, which die escapes.
+osrc=$(sed -E 's/\$\(log_field "[^"]*"\)//g' $S \
+  | grep -n -E '(echo "|WHY="|why="|state_record_ok ").*\$(STATE|LOG|TMUX_SOCK)([^_A-Za-z0-9]|$)|LOCK_WHY="[^"]*\$f([^_A-Za-z0-9]|$)' \
+  | grep -v -E '^[0-9]+:setup_(mark|pending)\(\) \{ echo "\$STATE/setup/|for a in \$[gh]dirs; do echo "\$STATE/\$a"; done|the default server for this shell, socket \$TMUX_SOCK|why="the socket path \$TMUX_SOCK is too long' \
+  | grep -v -E '\$STATE/resume|Carry the state folder \$STATE')
+[ -z "$osrc" ] && ok "no message in the launcher's source names the state folder, the message log, the team's socket or a seat's lock unescaped (#744)" \
+  || { bad "the launcher's source prints the state folder, or a path in it, unescaped in a message"; echo "$osrc" | cut -c1-150; }
+
 # A throwaway team in a state folder of its own still runs, from a checkout whose teams/ holds other teams' files
 # (#646; the lookup there must not take an unrelated folder for a real team's), and its up records its team file.
 sq=$OWT/owq8st/tmux/server

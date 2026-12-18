@@ -1348,11 +1348,24 @@ class TeamConfig
 
     v = env_utf8('TEAM_STATE_DIR')
     die 'TEAM_STATE_DIR is set but empty: unset it, or give it the state folder (an absolute path). An empty value would make the folder each command runs in the state folder' if v.strip.empty?
+    state_path_clean('TEAM_STATE_DIR', v)
     die "TEAM_STATE_DIR must be an absolute path (/... or ~/...), not a relative one (#{v.inspect}): a relative path would mean a different folder wherever a command runs" unless v.start_with?('/', '~/') || v == '~'
-    die "TEAM_STATE_DIR must not contain a newline: #{v.inspect}" if v =~ /[\n\r]/
     die "TEAM_STATE_DIR must not contain ..: #{v}" if v.split('/').include?('..')
 
     expand(v)
+  end
+
+  # No control character in the state folder's path (#744), by code point: U+0000 to U+001F, U+007F, and the
+  # C1 controls U+0080 to U+009F, which a terminal takes as it takes ESC (U+009B is CSI). The launcher prints
+  # this path in its messages and keeps it in records that hold one value to a line, as it does the team
+  # file's path, which is held to the same rule (team_path_clean in the launcher, #708). Checked before the
+  # other forms, so that no refusal after it has such a character to print; die shows the value escaped.
+  # `name` is what names the folder: TEAM_STATE_DIR, or the state key.
+  def state_path_clean(name, path)
+    return unless path =~ /[\u0000-\u001f\u007f-\u009f]/
+
+    die "#{name} holds a control character (shown escaped): #{path} (a tab, a line break or another of U+0000 to U+001F and U+007F to U+009F: " \
+        'fabrikito prints the state folder\'s path in output and in records that hold one value to a line, so it takes none in it. Name a folder without one)'
   end
 
   # Each way the state folder is named here, as [name, absolute path]: the key, and TEAM_STATE_DIR.
@@ -1403,8 +1416,8 @@ class TeamConfig
 
     v = @c['state']
     die "state must be a path (absolute, or starting with ~/): the team's state folder, not #{v.inspect}" unless v.is_a?(String) && !v.strip.empty?
+    state_path_clean('state', v)
     die 'state must be an absolute path (/... or ~/...), not a relative one: a relative path would mean a different folder for every seat' unless v.start_with?('/', '~/') || v == '~'
-    die "state must not contain a newline or a NUL: #{v.inspect}" if v =~ /[\n\r\0]/
     die "state must not contain ..: #{v}" if v.split('/').include?('..')
 
     expand(v)
