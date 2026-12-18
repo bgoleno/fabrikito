@@ -16,9 +16,9 @@ reject "a tmpdir that does not name the role" "must name the team and the role a
 reject "a tmpdir with the names only inside a longer folder name" "must name the team and the role as folders" "" "" ", tmpdir: $TD/xtv/emx"
 # up refuses it too, before any seat starts, and makes nothing.
 # Not under $T: a run's TMPDIR may be on TEST_VOLUME, and then that path is inside the volume.
-mk "" "" ", tmpdir: /tmp/sf-e2e-out-$$/tv/em"
+mk "" "" ", tmpdir: /tmp/sf-e2e-out-$e2e_vname/tv/em"
 out=$(TEAM_STATE_DIR=$T/state-td0 $S -c $T/v.yaml up --no-view 2>&1); rc=$?
-[ $rc -ne 0 ] && echo "$out" | grep -qF "must be a folder inside storage.volume" && [ ! -e /tmp/sf-e2e-out-$$ ] && ! tmux has-session -t '=tv-em' 2>/dev/null && ok "up refuses a tmpdir outside storage.volume, and makes and starts nothing" || { bad "up with a tmpdir outside storage.volume (rc=$rc)"; echo "$out" | tail -2; }
+[ $rc -ne 0 ] && echo "$out" | grep -qF "must be a folder inside storage.volume" && [ ! -e /tmp/sf-e2e-out-$e2e_vname ] && ! tmux has-session -t '=tv-em' 2>/dev/null && ok "up refuses a tmpdir outside storage.volume, and makes and starts nothing" || { bad "up with a tmpdir outside storage.volume (rc=$rc)"; echo "$out" | tail -2; }
 # check shows the folder and inherit, per role, and makes nothing.
 mk "" "" ", tmpdir: $TD/tv/em"
 echo '  w2: { title: W, workdir: { type: project, path: '$T'/proj }, prompt_text: "p" }' >> $T/v.yaml
@@ -104,7 +104,7 @@ out=$($S -c $T/td-un.yaml check 2>&1); rc=$?
 [ $rc -eq 0 ] && echo "$out" | grep -qF "not mounted" && echo "$out" | grep -qxF "  w1    $T/td-unmounted/tmp/ta/w1" && [ -z "$(ls -A $T/td-unmounted)" ] && ok "check on an unmounted volume shows the folder, says not mounted and creates nothing" || { bad "check with the volume not mounted (rc=$rc)"; echo "$out" | tail -2; }
 # A symlink on the volume that leads off it. /tmp is on another volume than any TEST_VOLUME that is a
 # real mount. A check of the path as written passes this; a mkdir -p would write through the link.
-TOFF=sf-e2e-off-$$
+TOFF=sf-e2e-off-$e2e_vname
 mkdir -p "$TD" && ln -s /tmp "$TD/lnk"
 td_team ta "$TD/lnk/$TOFF/ta/w1"
 out=$($S -c $T/td-ta.yaml check 2>&1); rc=$?
@@ -199,7 +199,7 @@ tdo "two roles that name one folder as their tmpdir" "$TD/tv/em/w2" "$(tdo_w2 "p
   "roles.w2.tmpdir ($TD/tv/em/w2) is, holds or sits inside roles.em.tmpdir ($TD/tv/em/w2)"
 # The state folder of these is beside the worktree folder, not in it: a state folder inside it is refused for
 # that, whether the key or TEAM_STATE_DIR names it.
-TS=$VOL/_teamtest-state-$$
+TS=$VOL/_teamtest-state-$e2e_vname
 tdo "a tmpdir that holds the state folder (TEAM_STATE_DIR)" "$TS/tv/em" "" "" \
   "roles.em.tmpdir ($TS/tv/em) is, holds or sits inside this team's state folder ($TS/tv/em/state, from TEAM_STATE_DIR in the environment)" -- TEAM_STATE_DIR=$TS/tv/em/state
 tdo "a tmpdir inside the state folder (state: in the team file)" "$TS/tv/em" "" "s#^roles:#state: $TS\\
@@ -312,7 +312,7 @@ TEAM_STATE_DIR=$T/ownlink/sa TEAM_ROLE=ob $S -c $OA say oa "through a link OWN-O
 # over. It names the tmux server, so it is run here as printed from a shell that would reach another one
 # (no TMUX_TMPDIR), and only when it is exactly the expected command: a wrong one never reaches the
 # default server.
-own_sock="$(cd $T/tmux/tmux-$(id -u) && pwd -P)/default"; own_t="tmux -S $own_sock set-environment -t '=ow-oa'"
+own_sock="$(cd $T/tmux/tmux-$(id -u) && pwd -P)/default"; own_t="tmux -S $own_sock set-environment -t '=ow-oa:'"
 own_fix() { own_fixed=${own_out##*hand it over: }; own_fixed=${own_fixed%%$'\n'*}; }
 # The state folder is stored as its path and again as hex digits (#505), so its handover is two commands.
 own_hex() { printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n'; }

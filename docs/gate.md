@@ -149,6 +149,13 @@ command at a time across every seat of every team on the host, and the owner's s
 ./fabrikito run-exclusive -- make check
 ```
 
+One at a time is the default. A host with spare cores and memory can allow more at once
+([#559](../../../issues/559)): a whole number in the file `run-exclusive.slots`, next to the lock (below), is
+how many runs hold the lock at once, each in a place of its own. `FABRIKITO_RUN_SLOTS` can lower that number
+for the runs that set it, never raise it. `fabrikito check` shows the number in force on its `run lock` line.
+[More than one run at a time](testing.md#more-than-one-run-at-a-time) says how to make the file safely and
+what to watch, and what two e2e runs at once keep apart.
+
 This repository's own `test/e2e.sh` needs no `run-exclusive` in front: it takes the lock itself
 ([Testing](testing.md#one-run-at-a-time)). With one in front, that outer `run-exclusive` waits its turn like any other run, and the step inside then
 does not wait a second time.

@@ -89,7 +89,8 @@ cp teams/example.yaml teams/team.yaml     then edit it: repo, project, storage, 
                                           (never one a running process works in)
 ./fabrikito down --yes [role...]         kill seats (worktrees are kept)
 ./fabrikito run-exclusive -- <command>   run a heavy command (a gate, an e2e run) one at a time on this
-                                          host, waiting for the run before it (needs no team file)
+                                          host (or as many at once as run-exclusive.slots allows),
+                                          waiting for the run before it (needs no team file)
 ./fabrikito -c path/to/other.yaml up     use a different team file
 ```
 
@@ -126,7 +127,7 @@ Options:
 - `attach` with no role attaches to the first role in the team file. Run from a pane of the seat's own
   tmux server, it switches your tmux client to the seat instead of attaching. Run from a pane of
   another tmux server (your own tmux, with the team on `sessions.tmux_server: own`), it stops and
-  prints the command to run from a plain terminal, `tmux -S '<socket>' attach -t '=<session>'`,
+  prints the command to run from a plain terminal, `tmux -S '<socket>' attach -t '=<session>:'`,
   because switching a client of the seat's server could move someone else's view.
 - With `sessions.tmux_server: own` ([The team file](team-file.md#its-parts)):
   - `check` prints the team's socket and its length against tmux's limit (`tmux      : its own server,
@@ -165,6 +166,17 @@ finds its team through `TEAM_CONFIG`). `teams/example.yaml` documents every
 key. Team files other than the example, and anything under `projects/`, are git-ignored so each
 project's specifics stay out of this repository. Keep a project's own prompts under `projects/<name>/`
 and point the team file at them.
+
+The team file's path may hold spaces and other printable characters, but no control character: no tab,
+no line break, nor any other of U+0000 to U+001F and U+007F to U+009F
+([#708](../../../issues/708)). Every command but `run-exclusive` (which reads no team file) stops on
+such a path before it looks for the file, and names the path with the character escaped: fabrikito
+prints the path in output and records that hold one value to a line, and in the commands it suggests.
+This covers the path as you give it and the folder it resolves from, so a relative path from a working
+folder with such a name is refused too. Move the team file, or rename the folder. A team that an
+older version started from such a path is refused there as well, `down` included: stop its seats with
+the version that started them, then move the file. A command fabrikito suggests names the launcher and the team file quoted for a shell, so a
+path with a space pastes as one word.
 
 ## Throwaway teams
 

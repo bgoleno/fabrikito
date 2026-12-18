@@ -257,7 +257,7 @@ permissions:
 # LEFTOVER, and down --yes stops them). See docs/team-file.md.
 # Each seat costs tokens while it works, so start only the seats a task needs: docs/right-sizing.md.
 # Optional per role: `gate_on_stop:` (see repo.gate), `model:`, `effort:` and `permission_mode:` (override sessions.claude),
-# `permissions:` (added to the team's), `session:` (tmux name), `kickoff:` (first message),
+# `permissions:` (added to the team's), `session:` (tmux name; no `.`, `:` or `#`, and no `$` first), `kickoff:` (first message),
 # `skills:` (skills to name in the seat's prompt, below), `may_merge:` (below), `triage:` (below),
 # `limits:` (memory, above).
 # triage: true names a role that holds the security-triage record folder (<state>/triage/): it may read
@@ -283,7 +283,8 @@ permissions:
 # off the volume is refused by `check` and `up`. Without the key, the seat inherits its temp settings
 # from whatever started it, and `check` shows (inherit). See docs/team-file.md, "Temp files".
 #   workdir.type: project   an existing folder: path: ...
-#   workdir.type: worktree  a git worktree under storage (optional: name: folder-name)
+#   workdir.type: worktree  a git worktree under storage (optional: name: folder-name, unique in the file;
+#                           default team-<role id>; check refuses two roles on one working folder)
 roles:
   em:
     title: Engineering Manager

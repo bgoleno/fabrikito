@@ -313,7 +313,7 @@ done
 # attach from a pane of another tmux server (the user's own tmux): it switches no client of the team's server,
 # and stops with the command to run from a plain terminal.
 owr $T/ow2 "TMUX=$T/tmux/tmux-$(id -u)/default,1,0" $S -c $T/ow2.yaml attach oa
-[ $rc -ne 0 ] && ! grep -q 'switch-client' $T/ow.log && echo "$out" | grep -qF "tmux -S '$s2' attach -t '=o2-oa'" && echo "$out" | grep -qF "plain terminal" \
+[ $rc -ne 0 ] && ! grep -q 'switch-client' $T/ow.log && echo "$out" | grep -qF "tmux -S '$s2' attach -t '=o2-oa:'" && echo "$out" | grep -qF "plain terminal" \
   && ok "attach from a pane of another tmux server switches no client, and gives the command to run from a plain terminal" || { bad "attach from another server's pane"; ow_show; }
 # The SendMessage log hook: its settings name the team's socket, and a uds: address of o2-ob's pane process
 # resolves to ob through it, with TMUX unset and TMUX_TMPDIR naming no folder.
@@ -341,7 +341,7 @@ ow_one "$s4" && ow_up "$s4" o4-oa && ok "up with a space and a quote in the stat
 owr "$owq" $S -c $T/ow4.yaml view --print
 # The pane's command as the view writes it into AppleScript, read back, then run with a stand-in tmux that
 # records the socket it is given.
-owv=$(printf '%s\n' "$out" | grep -o 'tmux -S .* attach -t .=o4-oa.' | head -1 | ruby -e 'print STDIN.read.chomp.gsub(/\\(.)/, "\\1")')
+owv=$(printf '%s\n' "$out" | grep -o 'tmux -S .* attach -t .=o4-oa:.' | head -1 | ruby -e 'print STDIN.read.chomp.gsub(/\\(.)/, "\\1")')
 mkdir -p $T/owvt; printf '#!/bin/sh\nprintf "%%s" "$2" > %s/owv.sock\n' $T > $T/owvt/tmux; chmod +x $T/owvt/tmux; rm -f "$T/owv.sock"
 [ -n "$owv" ] && PATH=$T/owvt:$PATH sh -c "$owv" && [ "$(cat $T/owv.sock 2>/dev/null)" = "$s4" ] && ok "the view's command for a seat names its server's socket, a space and a quote in it, as the shell reads it" || bad "the view's command with a space and a quote: '$owv', socket given '$(cat $T/owv.sock 2>&1)'"
 owr "$owq" $S -c $T/ow4.yaml down --yes; sleep 0.5
@@ -861,8 +861,26 @@ else
   for c in "$owc1" "$owc2" "$owc3"; do skip "$c" "this disk tells $T/OWR8 from $T/owr8"; done
 fi
 
+# A state folder carried from another host (#704): its record names the team file's path there, which is not
+# on this host. For the team file whose own folder it is, that is no refusal: check and status do not read the
+# record, and up writes it again for this host, keeping what the seats wrote. A run that TEAM_STATE_DIR points
+# at the folder still reads such a record as another team file's (state_record_verdict: a gone file is another
+# one), so it is refused there (#646, and #694's side of the line).
+ow_yaml $T/owinst/teams/mv.yaml omv omv own; printf 'state: %s/owmv\n' $T >> $T/owinst/teams/mv.yaml
+smv=$OWT/owmv/tmux/server
+mkdir -p $T/owmv/notes && printf 'Status: free\n' > $T/owmv/notes/oa.md
+ow_rec $T/owmv "$T/owhostA/teams/mv.yaml"
+owr3 $T/owinst/fabrikito -c $T/owinst/teams/mv.yaml check; mvck=$rc; mvcko=$out
+owr3 $T/owinst/fabrikito -c $T/owinst/teams/mv.yaml up --no-view; mvup=$rc; mvupo=$out
+owr3 $T/owinst/fabrikito -c $T/owinst/teams/mv.yaml status; mvst=$rc; mvsto=$out
+[ $mvck = 0 ] && [ $mvup = 0 ] && [ $mvst = 0 ] && ! printf '%s\n%s\n%s\n' "$mvcko" "$mvupo" "$mvsto" | grep -qF "owhostA" \
+  && ow_up "$smv" omv-oa && ow_up "$smv" omv-ob && ow_recf $T/owmv $T/owinst/teams/mv.yaml && [ "$(cat $T/owmv/notes/oa.md)" = "Status: free" ] \
+  && ok "a state folder whose record names the team file's path on another host is taken over by that team file: check and status pass, up starts its seats and records the file here, and the notes stay (#704)" \
+  || { bad "a state folder carried from another host (check rc=$mvck, up rc=$mvup, status rc=$mvst)"; printf '%s\n' "$mvupo" | tail -3; cat $T/owmv/team-file 2>&1; }
+owr3 $T/owinst/fabrikito -c $T/owinst/teams/mv.yaml down --yes
+
 # No server is left behind by this area.
-for s in "$s1" "$s2" "$s3" "$s4" "$s8" "$sq"; do
+for s in "$s1" "$s2" "$s3" "$s4" "$s8" "$sq" "$smv"; do
   if [ -S "$s" ] && tmux -S "$s" has-session 2>/dev/null; then bad "a server is left at $s"; tmux -S "$s" kill-server 2>/dev/null; fi
 done
 e2e_end=ownserver # the last line: test/e2e.sh checks that the file ran to here

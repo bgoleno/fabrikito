@@ -136,7 +136,7 @@ at the worktree volume from `repo.bootstrap`. See [Package stores](team-file.md#
 You ran `attach` from inside tmux, on another server than the seat's: your own tmux, with the team on
 `sessions.tmux_server: own`, or a live test's server. Switching a client there could move someone
 else's view, so `attach` stops and prints the command to use instead. Run it from a plain terminal,
-not inside tmux: `tmux -S '<socket>' attach -t '=<session>'`.
+not inside tmux: `tmux -S '<socket>' attach -t '=<session>:'`.
 
 ### `status` or `up` says "NOTICE the team's tmux server stopped unexpectedly"
 
@@ -254,7 +254,7 @@ worktree volume, for example). Restart the seat: `./fabrikito down --yes <role>`
 
 ### `up` stops: "... is not a copy of ..."
 
-The file at the team's copy of claude, `.state/<team>/bin/claude-<version>/claude`, is runnable but
+The file at the team's copy of claude, `.state/<team>/bin/claude-<version>-<os>-<machine>/claude`, is runnable but
 differs from the shared executable of that version, or is a hard link (a file with a second name), so
 `up` would have every seat run something that may not be that claude. Either it was put there (by a
 seat or a person: find out which before going on), or the shared claude changed without a new version,

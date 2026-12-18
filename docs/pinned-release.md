@@ -167,7 +167,7 @@ The team's state is moved, not copied, so nothing is left behind:
 A seat not yet restarted keeps running the code it started with: its `say`, hooks and plugin all name
 the old checkout, which the upgrade does not change. So keep the old checkout in place until its last
 seat has restarted. To see which release a seat runs:
-`tmux show-environment -t '=<prefix>-<role>' TEAM_SCRIPT`.
+`tmux show-environment -t '=<prefix>-<role>:' TEAM_SCRIPT`.
 
 During the overlap, old and new seats share the state folder: the message log, the notes, the locks
 `say` takes and the claude copies. They can message each other, and both write the same log. The
@@ -208,4 +208,7 @@ place. Remove it by its path anyway, so nothing relies on that.) Git-ignored fil
 `git worktree remove`, which deletes them with the checkout, the copied project prompts included.
 
 Updating Claude Code is unchanged: see [Updating Claude Code](updating-claude-code.md). The
-copies of claude live in the shared state folder, so every release uses them.
+copies of claude live in the shared state folder. From 0.5.0 on, a copy's folder names the platform
+as well as the version (`bin/claude-<version>-<os>-<machine>/`, [#704](../../../issues/704)), so a
+release before 0.5.0 and one from 0.5.0 on each make a copy of their own; releases on the same side of
+that line share theirs.
