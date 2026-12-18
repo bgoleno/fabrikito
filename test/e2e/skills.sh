@@ -204,11 +204,13 @@ sk_has "$mt" '**Only runs of the same platform and source** are compared' && sk_
   && sk_has "$mt" 'The counts** on the base citation line are those of the run step 6 compared: the CI macOS run where the whole run was in CI' \
   && sk_has "$mt" 'cites a macOS run whose tree is `B0`'"'"'s (`git rev-parse <B0>^{tree}`). Match by the tree, not the commit' \
   && sk_has "$mt" 'it counts as the train'"'"'s own, for the citation (step 6) and for the delete (step 11)' \
+  && sk_has "$mt" 'Where it lists more than one run of a workflow at `B0` on that name, every one must have passed' \
   && ok "merge-train step 6: the count check compares runs of one platform and source, pushing B0 beside the stack when B0 has no CI run (#733)" \
   || bad "merge-train step 6 does not keep the count check within one platform and source (#733)"
 sk_has "$mt" 'only for a failure on the host'"'"'s own platform' && sk_has "$mt" 'The host first runs the top itself: if it passes there, the host cannot place the failure' \
   && sk_has "$mt" 'Any other failure stops the train before any merge, with nothing cleared' && sk_has "$mt" 'a Linux-only failure with a Mac as the host' \
   && sk_has "$mt" 'A failed run on it stops the train before any merge.' && sk_has "$mt" 'it never starts another bisection' \
+  && sk_has "$mt" 'must fail the same cases as the CI run' && sk_has "$mt" 'in a CI run that the repository documents as a flake stops the train before any merge too' \
   && sk_has "$mt" 'When the whole run failed in CI on macOS only' && sk_has "$mt" 'run the bisection in CI instead, one step at a time' \
   && sk_has "$mt" 'what merges is cleared only by a whole run in CI on it' \
   && ok "merge-train step 6: a failure is bisected on the host, in CI one step at a time only for a macOS-only failure without a Mac, and the clearing commit runs in CI (#733)" \
@@ -216,7 +218,10 @@ sk_has "$mt" 'only for a failure on the host'"'"'s own platform' && sk_has "$mt"
 sk_has "$mt" 'CI whole runs: <workflow file> <run URL> at <commit>, tree <tree> (<its RESULT line>); ...' && sk_has "$mt" 'The line keeps its format.' \
   && sk_has "$mt" '`git push --force-with-lease=refs/heads/stack/<name>:<commit> origin :refs/heads/stack/<name>`' \
   && sk_has "$mt" 'delete with `git push origin --delete refs/heads/stack/<name>` only when it printed exactly that commit' && sk_has "$mt" 'Delete no other branch.' \
-  && sk_has "$mt" 'This step runs at every end of a real run that pushed one, whatever ended it' && sk_has "$mt" 'a train that stopped at any step (before any merge too), and a run under a standing instruction (step 1), after its step 9' \
+  && sk_has "$mt" 'This step runs at every end of a real run that pushed one, whatever ended it' && sk_has "$mt" 'a train that stopped at any step (before any merge too), and a run under a standing instruction (step 1) at its end, whatever ended it, a stop in step 6 or 7 included' \
+  && sk_has "$mt" 'A run that pushed a `stack/` branch (step 2) then runs step 11 at every end, a stop included.' \
+  && sk_has "$mt" 'Keep these entries through every rewrite of the note until step 11 takes them out.' && sk_has "$mt" 'From the first push on, every end of the run, a stop at any step included' \
+  && sk_has "$mt" 'check it has step 2'"'"'s form before it goes into a command' && sk_has "$mt" 'A branch is left only for step 11'"'"'s own reasons' \
   && sk_has "$mt" 'Before each push, write its name and the commit in your progress note' \
   && ok "merge-train step 10: the comment cites each CI whole run, and each stack/ branch is deleted by name only while it points at the commit pushed (#733)" \
   || bad "merge-train step 10 does not cite the CI runs or delete the stack/ branches safely (#733)"

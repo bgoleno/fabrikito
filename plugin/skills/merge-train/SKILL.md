@@ -88,7 +88,10 @@ nothing outside its scratch clone. Use it to see what a real run would do.
      once for the train, and `<n>` counts the pushes after the top's, from 1. Before each push, write
      its name and the commit in your progress note (the file your role prompt names), so that the
      branch can still be deleted if the run ends by a restart or a compaction: they are the only
-     branches the train pushes or deletes (step 11).
+     branches the train pushes or deletes (step 11). Keep these entries through every rewrite of the
+     note until step 11 takes them out. From the first push on, every end of the run, a stop at any
+     step included (in step 6 or 7, and under a standing instruction too), runs step 11 before the
+     report.
      Each push is a command of its own, by explicit refspec, to a new branch:
      `git push origin <commit>:refs/heads/stack/<name>`. Never `--force`, and never a push to the
      base or to a PR's branch. If a push is refused, stop before any merge and report it. Before
@@ -96,7 +99,8 @@ nothing outside its scratch clone. Use it to see what a real run would do.
      one name cancels the first run (a push run's concurrency group is its ref). If it points at
      `B0`, do not push: it counts as the train's own, for the citation (step 6) and for the delete
      (step 11), so write it in your note as if pushed, and wait for or cite its run. If it points
-     elsewhere, stop and report it. A dry run pushes nothing: it says `would push <commit> to stack/<name>`, and reports
+     elsewhere, stop and report it. A dry run pushes nothing: it says
+     `would push <commit> to stack/<name>`, and reports
      that no whole run ran. Without such a workflow at `B0`, nothing in the clone is ever pushed, and
      the host runs the whole suite (step 6).
    - **What a stack never holds,** since a push runs the workflow files in the pushed commit with the
@@ -122,6 +126,7 @@ nothing outside its scratch clone. Use it to see what a real run would do.
      PR, or a base that moved by anything other than this run's own checked merge, starts that PR's
      bar again: stop, and say so.
    - Then step 10, whether the train ran to its end or stopped after a merge.
+   - A run that pushed a `stack/` branch (step 2) then runs step 11 at every end, a stop included.
    - A train of one PR is a stack of one: the whole run is on its own merge.
 4. **Pin the head:** `gh pr view <n> -R <repo> --json <fields>` with `state`, `isDraft`,
    `author`, `headRefName`, `headRefOid`, `baseRefName`, `isCrossRepository`,
@@ -407,7 +412,9 @@ nothing outside its scratch clone. Use it to see what a real run would do.
        Keep each run's URL, its RESULT line and its minutes. A run that failed is a failed whole run:
        classify it, then find the PR at fault (below). A run that was cancelled, or ended with no
        RESULT line, clears nothing: stop before any merge and report it. A failed run on the clearing
-       commit (below) stops the train before any merge: it never starts another bisection.
+       commit (below) stops the train before any merge: it never starts another bisection. A failure
+       in a CI run that the repository documents as a flake stops the train before any merge too: a
+       rerun there is attempt 2, which clears nothing.
      - **On the host,** where there is no such workflow: run the test suite on `S` in the clone. Start
        it with the repository's own option that narrows its suite unset (its contribution guide names
        it), so that nothing left in your shell narrows it. Keep the command and its result line, and
@@ -425,7 +432,9 @@ nothing outside its scratch clone. Use it to see what a real run would do.
        own platform (`uname -s`: `Darwin` is macOS, `Linux` is Linux): the host ran the whole run, or
        the failed CI run is the one for the host's platform. Each step in CI takes as long as the whole
        run. The host first runs the top itself: if it passes there, the host cannot place the failure,
-       so stop before any merge and report it.
+       so stop before any merge and report it. Where the whole run was in CI, the host's run of the top
+       must fail the same cases as the CI run (its FAIL lines): if it fails others, it would place
+       another failure, so stop before any merge and report both.
      - When the whole run failed in CI on macOS only (every other platform's run passed) and this host
        is not a Mac, run the bisection in CI instead, one step at a time: push that step's merge commit
        (step 2), wait for its runs, and cite them as "In CI" says, with that commit in place of `S`
@@ -450,11 +459,15 @@ nothing outside its scratch clone. Use it to see what a real run would do.
        citation's counts are CI macOS counts when that comment's `CI whole runs:` line (step 10)
        cites a macOS run whose tree is `B0`'s (`git rev-parse <B0>^{tree}`). Match by the tree, not
        the commit: that run was on the train's own `S`, and what landed on the base is GitHub's merge
-       commit, with the same tree (step 9). When `B0` has no such run (the comment has no such line, its line
-       says the host ran the whole run, it cites `none`, or the owner merged `B0` by hand), push `B0`
-       to `stack/<B0 short>-base` (step 2) with `S`, so that both runs go at once, and use its macOS
-       run, cited as "In CI" says, with `B0` in place of `S` and `B0`'s tree in place of `T`. If
-       that run fails, the gate fails on the base itself: stop before any merge and ask.
+       commit, with the same tree (step 9). When `B0` has no such run (the comment has no such
+       line, its line says the host ran the whole run, it cites `none`, or the owner merged `B0` by
+       hand), push `B0` to `stack/<B0 short>-base` (step 2) with `S`, so that both runs go at once,
+       and use its macOS run, cited as "In CI" says, with `B0` in place of `S` and `B0`'s tree in
+       place of `T`. If that run fails, the gate fails on the base itself: stop before any merge and
+       ask. The `-base` name is the same for every train on `B0`, and `gh run list` also lists the
+       runs of its earlier pushes, each at `B0` with attempt 1. Where it lists more than one run of a
+       workflow at `B0` on that name, every one must have passed (a re-push is a rerun the attempt
+       check cannot see); otherwise stop before any merge and report them all.
      - **On the host,** if `B0` has no whole run of its own (the comment cites `none`, or the
        owner merged `B0` by hand), use the newest whole run on record (an `em merge gate` comment's
        citation) whose commit is an ancestor of `B0`: the PRs merged between that commit and `B0`,
@@ -553,14 +566,21 @@ nothing outside its scratch clone. Use it to see what a real run would do.
 11. **Delete the `stack/` branches** the train pushed, or took as its own (step 2), not in a dry run.
     This step runs at every end of a real run that pushed one, whatever ended it: a train that ran
     to its end, a train that stopped at any step (before any merge too), and a run under a standing
-    instruction (step 1), after its step 9. A run that ended by a restart or a compaction stops as
-    step 1 says, and the names in your progress note (step 2) are then deleted by this same rule.
+    instruction (step 1) at its end, whatever ended it, a stop in step 6 or 7 included. A run that
+    ended by a restart or a compaction stops as step 1 says, and the names in your progress note
+    (step 2) are then deleted by this same rule.
+    - Read each name and commit back from your note, and check it has step 2's form before it goes
+      into a command: `stack/`, the first 7 characters of `B0`, then `-` and 14 digits with an
+      optional `-` and digits, or `-base`; the commit 40 hex characters. One that does not is not
+      deleted: report it.
     - Each branch by its exact name from your note, each as a command of its own, and only while it
       still points at the commit written with it:
       `git push --force-with-lease=refs/heads/stack/<name>:<commit> origin :refs/heads/stack/<name>`.
       If the team's rules ask before a `--force` form, run
       `git ls-remote origin refs/heads/stack/<name>` just before, and delete with
       `git push origin --delete refs/heads/stack/<name>` only when it printed exactly that commit.
+      Delete a `-base` the train took as its own (an earlier session pushed it) by that `ls-remote`
+      check and `--delete` form, never a `--force` form.
     - A branch that points at another commit, or is gone, is left as it is and reported. Delete no
       other branch. Then take the names out of your note.
     - The runs and their logs stay on GitHub, and the step 10 comment cites them by URL, commit and
@@ -575,7 +595,9 @@ In your session, and to the owner as your role prompt says (a dry run only in yo
   each bisection run with the merge commit and tree it ran on; and the count comparison with `B0`'s
   last whole run (which run it used, and the PR that explains any drop).
 - Each `stack/` branch the train pushed (or, in a dry run, would push): its name, the commit, each
-  run's URL and RESULT line, and whether step 11 deleted it, or why not.
+  run's URL and RESULT line, and whether step 11 deleted it. A branch is left only for step 11's own
+  reasons: it points at another commit, it is gone, or its name or commit in the note is not step 2's
+  form.
 - If the owner named a change under `.github/` as a gate change: the cited runs ran the stack's own
   workflow files, not `B0`'s.
 - The URLs of the step 10 comments.
