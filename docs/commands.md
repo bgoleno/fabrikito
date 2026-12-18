@@ -34,7 +34,8 @@ and `gh` and Claude Code as their own instructions say. `procps` gives `ps`: a s
 a minimal or container image may not. `perl`, which `say` uses for its lock, comes with every Ubuntu
 install (`perl-base` is an essential package). The versions tested are those of the 24.04 archive, the
 oldest `check` names ([Requirements](#requirements)). Ubuntu 22.04 is not supported (its git, 2.34.1, is
-older than 2.36), nor is any other distribution or WSL 2.
+older than 2.36), nor is any other distribution or WSL 2. To run a team on a machine you rent for a period
+of work, see [A rented Linux host](rented-linux-host.md).
 
 What differs from macOS:
 
