@@ -61,6 +61,11 @@ together in one iTerm tab. Read `README.md` for the overview, `docs/` for use, a
   ends with `# portable-ok: <reason>`, #380), and
   `env -u TMUX TEST_VOLUME=/Volumes/<a mounted, writable volume> test/e2e.sh` (all assertions must pass; it takes the
   host's run lock itself and waits for its turn, #309).
+- A run of some e2e areas: `E2E_AREAS="<areas>"` before that last command runs only the areas it names and the
+  areas they need, and its result line says so (`docs/testing.md`, A run of some areas). The author of a pull
+  request posts such a run at each head, for the areas whose files the change edits or that read a file it
+  edits (`docs/gate.md`, On a pull request). It does not replace the gate: the merge gate runs the whole e2e,
+  with the command above as it is.
 - Do not run the e2e test, or any experiment, against the user's real tmux server: unset `TMUX` and use
   `TMUX_TMPDIR`, as the test does. Never kill or restart seats of a running team without being asked.
 - Commit or push only when asked. The repository is public: write issue, PR, comment and commit text for a
