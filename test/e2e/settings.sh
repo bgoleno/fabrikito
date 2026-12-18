@@ -1476,6 +1476,9 @@ ZF="$Q/f${Z}ab" ZP="$Q/fplain" ZFR="$RQ/f${Z}ab" ZPR="$RQ/fplain"
 for zd in "$ZF" "$ZP"; do mkdir -p "$zd" && cp -R $SRC/fabrikito $SRC/lib $SRC/roles $SRC/plugin "$zd/" || bad "z465: a copy in $zd"; done
 zchk() { env -u TEAM_STATE_DIR CLAUDE_CONFIG_DIR="$Q/c${Z}fg" "$1/fabrikito" -c "$Q/d${Z}ir/team.yaml" check 2>&1; }
 zpo=$(zchk "$ZP"); zprc=$?; zfo=$(zchk "$ZF"); zfrc=$?
+# On Linux check names the launcher in an attach command too, quoted for a shell (#723): printf %q under
+# LC_ALL=C spells U+200C its own way, so that word maps to <install>/fabrikito as this same shell quotes it.
+for zd in "$ZFR" "$ZF"; do zq=$(export LC_ALL=C; printf '%q' "$zd/fabrikito"); zfo=${zfo//"$zq"/<install>/fabrikito}; done
 [ "$zprc" = 0 ] && [ "$zfrc" = 0 ] && [ "$(printf '%s\n' "$zfo" | sed -e "s|${ZFR%%$Z*}\\\\xE2\\\\x80\\\\x8C${ZFR#*$Z}|<install>|g" -e "s|${ZF%%$Z*}\\\\xE2\\\\x80\\\\x8C${ZF#*$Z}|<install>|g" -e "s|$ZFR|<install>|g" -e "s|$ZF|<install>|g")" = "$(printf '%s\n' "$zpo" | sed -e "s|$ZPR|<install>|g" -e "s|$ZP|<install>|g")" ] \
   && ok "check from a copy installed in a folder with U+200C in its name prints what the same copy prints from a plain folder" \
   || { bad "check from an install folder with U+200C (rc=$zfrc, plain rc=$zprc)"; printf '%s\n' "$zfo" | tail -3 | LC_ALL=C cat -v; }

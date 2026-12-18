@@ -209,9 +209,13 @@ team_path_clean "$CONFIG"
 # pwd's output is kept whole. A command substitution drops every line break at its end: the one pwd prints, and
 # any the folder's name ends in, and the path would then name the folder beside it. So a "." follows it, and the
 # "." and pwd's own line break are cut off by hand. dirname and basename read the path as it was given, which
-# holds no line break by now.
+# holds no line break by now. A relative folder is entered as ./<folder>: cd reads an operand of "-" alone as the
+# previous folder, even after "--", so a team file in a folder of that name was refused, with a message about
+# another folder (#723).
 config_given=$CONFIG
-config_dir=$(CDPATH= cd -- "$(dirname -- "$CONFIG")" && pwd && printf .) || die "the folder of the team file could not be entered: $CONFIG"
+config_dir=$(dirname -- "$CONFIG")
+case $config_dir in /*) ;; *) config_dir=./$config_dir ;; esac
+config_dir=$(CDPATH= cd -- "$config_dir" && pwd && printf .) || die "the folder of the team file could not be entered: $CONFIG"
 CONFIG=${config_dir%??}/$(basename -- "$CONFIG")
 [ "$CONFIG" = "$config_given" ] || team_path_clean "$CONFIG"
 export TEAM_CONFIG=$CONFIG

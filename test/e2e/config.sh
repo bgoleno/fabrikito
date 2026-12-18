@@ -955,6 +955,14 @@ out=$(cd $T/cda && $S -c -t/t.yaml check 2>&1); rc=$?
 cd_ok -t/t.yaml && ok "check reads a relative team file in a folder whose name starts with a dash" || { bad "check of a team file in a folder whose name starts with a dash (rc=$rc)"; echo "$out" | tail -3; }
 out=$(cd $T/cda && $S -c -t.yaml check 2>&1); rc=$?
 cd_ok -t.yaml && ok "check reads a relative team file whose name starts with a dash" || { bad "check of a team file whose name starts with a dash (rc=$rc)"; echo "$out" | tail -3; }
+# A folder named with a dash alone: cd reads that operand as the previous folder, even after "--", so a
+# relative folder is entered as ./<folder>. Without that the file was refused, never read from another folder:
+# with no previous folder cd fails ("OLDPWD not set", bash 3.2, which takes none from the environment), and with
+# one cd prints its name, so the path holds a line break. OLDPWD names the other team's folder for a bash that
+# takes it from the environment.
+mkdir -p $T/cda/-; cp $T/cda/sub/t.yaml $T/cda/-/t.yaml
+out=$(cd $T/cda && OLDPWD=$T/cdb/sub $S -c -/t.yaml check 2>&1); rc=$?
+cd_ok -/t.yaml && ok "check reads a relative team file in a folder named with a dash alone" || { bad "check of a team file in a folder named with a dash alone (rc=$rc)"; echo "$out" | tail -3 | cut -c1-300; }
 
 echo "--- check: the storage volume's file-system type and warnings (#379)"
 # Platform.mount_entry from a table in a file, on either platform: a mountinfo with a \040 space, one
