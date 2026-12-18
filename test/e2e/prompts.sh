@@ -432,4 +432,46 @@ kp=""; for r in $(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml ids); do
 done
 [ -z "$kp" ] && ok "every example seat's prompt says to send a general lesson to the EM as a proposed knowledge page, never write one, and route a security lesson to sec and the EM first" \
   || bad "the knowledge page proposal rule is missing from the rendered prompt of:$kp"
+echo "--- the commands a prompt shows with the launcher's path run as printed (#728)"
+# A launcher in a folder whose name holds a space and a ' (sq), and one in a plain folder (pl): a stand-in at each
+# records that it ran, with its first argument. Each example seat's prompt is rendered with that launcher as
+# TEAM_SCRIPT, and every code span that names its folder is run with bash as printed, up to its first <placeholder>
+# (`say <role id | all>` runs as `say`).
+q7=$T/q728; mkdir -p "$q7/la unch'728" "$q7/plain728"
+for q7d in "$q7/la unch'728" "$q7/plain728"; do printf '#!/bin/sh\nprintf "ran%%s\\n" "${1:+ $1}" >> "%s/ran.log"\n' "$q7" > "$q7d/fabrikito"; chmod +x "$q7d/fabrikito"; done
+q7spans() { # q7spans <launcher> <role>: the prompt's code spans that name the launcher's folder (up to a ', which
+  # a quoted form writes another way), cut before a <
+  local m; m=$(dirname "$1"); m=${m%%\'*}
+  TEAM_STATE_DIR=$T/state TEAM_SCRIPT="$1" ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml render "$2" 2>/dev/null |
+    ruby -e 'd = ARGV[0]; STDIN.read.scan(/`([^`]*)`/m).flatten.each { |s| puts s.split("<")[0].strip if s.include?(d) }' "$m"
+}
+q7run() { # q7run <launcher>: runs every span of every example seat; prints the count run, then how many failed
+  # and the first two of them
+  local r s n=0 k=0 f=""; : > "$q7/ran.log"
+  for r in $(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml ids); do
+    while IFS= read -r s; do [ -n "$s" ] || continue; n=$((n + 1)); (cd "$q7" && bash -c "$s" >/dev/null 2>&1) || { k=$((k + 1)); [ $k -gt 2 ] || f="$f [$r: $s]"; }; done <<Q7
+$(q7spans "$1" "$r")
+Q7
+  done
+  echo "$n${f:+ ($k failed:$f)}"
+}
+q7want() { for w in check status say run-exclusive; do grep -qx "ran $w" "$q7/ran.log" || return 1; done; grep -qx ran "$q7/ran.log"; }
+q7o=$(q7run "$q7/la unch'728/fabrikito")
+[ "${q7o%% *}" -gt 0 ] && [ "$q7o" = "${q7o%% *}" ] && [ "$(wc -l < "$q7/ran.log" | tr -d ' ')" = "${q7o%% *}" ] && q7want \
+  && ok "every command an example prompt shows with a launcher in a folder holding a space and a ' runs as printed (check, status, say, run-exclusive and the path alone)" \
+  || { bad "commands a prompt shows with a launcher in a folder holding a space and a ' ($q7o)"; sort "$q7/ran.log" | uniq -c | head -5; }
+q7o=$(q7run "$q7/plain728/fabrikito"); q7u=""
+for r in $(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml ids); do
+  q7spans "$q7/plain728/fabrikito" "$r" | grep -vqE "^$q7/plain728/fabrikito( |\$)" && q7u="$q7u $r"
+done
+[ "${q7o%% *}" -gt 0 ] && [ "$q7o" = "${q7o%% *}" ] && [ -z "$q7u" ] && q7want \
+  && ok "a launcher in a plain folder is shown as its path, unquoted, and its commands run (#728 control)" || { bad "a launcher in a plain folder ($q7o; quoted in:$q7u)"; }
+# Nothing in a seat's generated settings names the launcher, so there is no rule a quoted path could stop matching.
+q7s=""
+for r in $(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml ids); do
+  TEAM_STATE_DIR=$T/state TEAM_SCRIPT="$q7/la unch'728/fabrikito" ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml settings "$r" > "$q7/s.json" 2>&1 || q7s="$q7s $r(rc)"
+  grep -qF "la unch" "$q7/s.json" && q7s="$q7s $r"
+done
+[ -z "$q7s" ] && ok "no example seat's generated settings name the launcher's path (#728)" || bad "the generated settings name the launcher's path:$q7s"
+rm -rf "$q7"
 e2e_end=prompts # the last line: test/e2e.sh checks that the file ran to here
