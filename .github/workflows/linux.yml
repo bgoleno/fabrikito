@@ -6,13 +6,19 @@
 # Safe for a fork's PR: the event is pull_request (never pull_request_target), the token can only
 # read the repository's contents, and the job uses no secret. No step expands text from the event
 # (a title, a branch name) into a command.
+#
+# A push to a stack/ branch runs it too (#732, decided on #715): the merge train pushes the top commit of
+# the stack it gates there, to cite a whole run on the exact tree it merges. A push runs on the pushed
+# commit itself, not on a merge with main, with the workflow file in that commit, the same read-only
+# token and no secret. The run is cited by its commit (headSha), never by its branch.
 name: linux
 
-# On every PR and every push to main (#380). By hand as well: gh workflow run linux.yml --ref <branch>.
+# On every PR, every push to main (#380) and every push to a stack/ branch (#732). By hand as well:
+# gh workflow run linux.yml --ref <branch>.
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, 'stack/**']
   workflow_dispatch:
 
 permissions:

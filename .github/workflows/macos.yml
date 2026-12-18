@@ -8,10 +8,19 @@
 # token can only read the repository's contents, and the job uses no secret. No step expands text from
 # the event (a title, a branch name) into a command. One value of the event is read, the time GitHub
 # gives for it: it reaches its step as an environment variable, and is used only if it reads as a time.
+#
+# It also runs on a push to a stack/ branch (#732, decided on #715): the merge train pushes the top
+# commit of the stack it gates there, so that it can cite a whole run on the exact tree it merges. A
+# push runs on the pushed commit itself, not on a merge with main, and uses the workflow file in that
+# commit, with the same read-only token and no secret. Only those who can push to this repository can
+# start such a run. The run is cited by its commit (headSha), never by its branch, since a stack/
+# branch has no ruleset and anyone who can push can move it.
 name: macos
 
 on:
   pull_request:
+  push:
+    branches: ['stack/**']
 
 permissions:
   contents: read
@@ -20,9 +29,12 @@ permissions:
 # jobs at once for an account: its limits page says 5 on the Free, Pro and Team plans, and 5 is what
 # seven jobs started together showed here (#702: the sixth and seventh started as the first ones ended).
 # A run takes about two hours, and only the result at the head counts. The group is named by the pull
-# request's number, not by its branch.
+# request's number, not by its branch. A push has no pull request, so its group is named by its ref
+# (refs/heads/stack/...): two stacks pushed at once run side by side, where an empty number would put
+# every push in one group and cancel the older run (#732). The ref is used in this expression only,
+# never in a command.
 concurrency:
-  group: macos-${{ github.event.pull_request.number }}
+  group: macos-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -41,6 +53,11 @@ jobs:
         # How long the job waited for a runner: from the time of the pull request's event (a push to its
         # branch, or its opening) to now. Only a first attempt measures that; a run started again by hand
         # is later for another reason, and the line says which attempt it is.
+        #
+        # A push (to a stack/ branch, #732) has no pull request, so EVENT_AT is empty there and the step
+        # says the event gives no time, and goes on. The push's head_commit.timestamp is not used: it is
+        # when the commit was made, not when it was pushed, so it does not measure the wait, and it carries
+        # the committer's zone offset, which the pattern below does not read.
         env:
           EVENT_AT: ${{ github.event.pull_request.updated_at }}
         run: |

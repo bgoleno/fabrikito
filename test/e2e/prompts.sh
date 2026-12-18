@@ -474,4 +474,28 @@ for r in $(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml ids); do
 done
 [ -z "$q7s" ] && ok "no example seat's generated settings name the launcher's path (#728)" || bad "the generated settings name the launcher's path:$q7s"
 rm -rf "$q7"
+echo "--- the docs' example rule for a launcher command matches its path bare and quoted (#731)"
+# docs/team-file.md (permissions) gives a rule with a * between the launcher's name and its command, so that it
+# matches the launcher as a prompt shows it: bare from a plain folder, quoted from one whose name holds a space
+# (#728). The rule is read from the docs, added to a copy of the example team's deny list, and checked through
+# matching_rules, the launcher's reading of a rule (Claude Code's own matching is not run here).
+q8=$T/q731; mkdir -p "$q8/teams"; ln -sfn $SRC/roles $q8/roles
+q8r=$(grep -o 'Bash(\*/fabrikito\*[^)]*)' $SRC/docs/team-file.md | head -1)
+ruby -e 'r = ARGV[1]; File.write(ARGV[2], File.read(ARGV[0]).sub(/^permissions:\n  deny:\n/) { "#{$&}    - \"#{r}\"\n" })' \
+  $SRC/teams/example.yaml "$q8r" $q8/teams/x.yaml
+q8w() { # q8w <launcher>: the launcher as em's prompt shows it, from the span `<launcher> status`
+  TEAM_STATE_DIR=$T/state TEAM_SCRIPT="$1" ruby $SRC/lib/team_config.rb $q8/teams/x.yaml render em 2>/dev/null |
+    ruby -e 'puts STDIN.read.scan(/`([^`]*) status`/).flatten.first'
+}
+q8m() { TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $q8/teams/x.yaml matching_rules em "$1" 2>&1; }
+q8f=""
+case $(q8w "/opt/Your Drive/fabrikito/fabrikito") in "'"*"'") ;; *) q8f="$q8f [a folder with a space is not shown quoted]";; esac
+for q8l in "/opt/Your Drive/fabrikito/fabrikito" "/opt/YourDrive/fabrikito/fabrikito"; do
+  q8x=$(q8w "$q8l"); [ -n "$q8x" ] || { q8f="$q8f [no status span for $q8l]"; continue; }
+  for q8c in "$q8x down" "$q8x down --yes"; do q8m "$q8c" | grep -qxF "deny $q8r" || q8f="$q8f [not caught: $q8c]"; done
+  q8m "$q8x status" | grep -qF "$q8r" && q8f="$q8f [caught: $q8x status]"
+done
+[ -n "$q8r" ] && [ -z "$q8f" ] && ok "the example rule in docs/team-file.md for a launcher command matches the launcher bare and quoted, and not its other commands (#731)" \
+  || bad "the example launcher rule in docs/team-file.md (${q8r:-none found}):$q8f"
+rm -rf "$q8"
 e2e_end=prompts # the last line: test/e2e.sh checks that the file ran to here
