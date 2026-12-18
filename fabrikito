@@ -3615,7 +3615,7 @@ cmd_pause() {
     # record would be removed (sec on #717). So the volume is checked again after each worktree seat's check,
     # before its record is removed or written; that seat fails, even with --force, and its record stays.
     if [ "$(wtype "$r")" = worktree ] && ! volume_ok; then
-      echo "REFUSE $r: storage volume $VOLUME is not mounted now, so its worktree cannot be read: its resume record, if any, is kept"
+      echo "REFUSE $r: storage volume $(log_field "$VOLUME") is not mounted now, so its worktree cannot be read: its resume record, if any, is kept"
       fails=$((fails + 1))
       continue
     fi
