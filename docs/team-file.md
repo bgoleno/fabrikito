@@ -88,7 +88,15 @@ the reference for each key, and the file to copy.
   [Safety](safety.md). fabrikito adds no rule that names the launcher. The prompts show the launcher's path
   shell-quoted when it holds anything but letters, digits, `_ - . , : + / @` and non-ASCII characters (#728):
   `'/Volumes/Your Drive/fabrikito/fabrikito' status`, not `/Volumes/Your Drive/fabrikito/fabrikito status`. So a
-  rule you write for the launcher's commands names it in that quoted form, the form a seat types.
+  rule you write for the launcher's commands names it in that quoted form, the form a seat types. A rule with a
+  `*` between the launcher's name and its command matches both forms (#731). For example, to stop a seat from
+  stopping the team: `deny: ["Bash(*/fabrikito* down*)"]`. The `*` after `/fabrikito` matches the `'` that
+  closes a quoted path, or nothing after a bare one, so the rule matches
+  `/Volumes/YourDrive/fabrikito/fabrikito down` and `'/Volumes/Your Drive/fabrikito/fabrikito' down` alike;
+  `Bash(*/fabrikito down*)` would miss the quoted one. A deny, not an ask, so that a seat is refused at once
+  instead of waiting at a prompt. Each `*` matches any text, so the rule also denies any command with
+  `/fabrikito` in it and ` down` after that, such as a `say` whose message holds the word, or a `grep` for
+  `/fabrikito down`: write those another way.
 - `other_teams`: other teams' state folders that aren't beside this team's own, each with the
   `observers` allowed to read its log and notes. That log does not hold the body of a message to or from
   `sec` (#227), but it can still carry private security reports sent to the EM, so an observer treats it

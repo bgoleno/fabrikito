@@ -154,6 +154,9 @@ prompts:
                                # @@WORKDIR_RULE@@ @@DESTRUCTIVE_SCOPE@@ (where the seat works, and where
                                # rule 6 allows git reset --hard and git clean: a project seat in
                                # repo.path is told its folder is the main checkout, #407)
+                               # @@SCRIPT@@ is the launcher's path as one shell word, already quoted
+                               # when it needs it (#728): write it bare, as in `@@SCRIPT@@ status`,
+                               # never inside quotes of your own
   # project: ../projects/myapp/project.md
                                # optional: your project's specifics (what the product is, folders
                                # that are off limits, a running instance never to touch, the gate,
