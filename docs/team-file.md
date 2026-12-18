@@ -186,7 +186,7 @@ the reference for each key, and the file to copy.
   skill) with an optional note on when to use it. They are listed after the role's prompt with a note
   that a skill may not be installed; naming one installs nothing. The example team lists commonly
   useful ones from the superpowers plugin and Claude Code's bundled skills.
-- `testing` (optional): the pace the team tests at. See [Testing](#testing).
+- `testing` (optional): the pace the team tests at, and overrides of its single keys. See [Testing](#testing).
 
 ## Testing
 
@@ -218,10 +218,31 @@ In every preset, reviewers and QA cite the author's results and run the suite on
 reason. Under `lean` there is no run of the suite at the head to cite, but for a change to the gate: the
 section says that reviewers and QA cite the quick checks and the red run in its place, so the gate skills,
 which otherwise wait for one, do not stall ([#735](../../../issues/735)).
+
+Next to `pace`, a team file may override single keys of the preset ([#736](../../../issues/736)). Each
+replaces its own key and changes only its own sentence of the section; the rest is the preset's:
+
+```yaml
+testing:
+  pace: balanced
+  author_run: whole      # whole | areas | quick: what the author runs at each head (the table's first row)
+  red_run: optional      # required | optional: the new cases run red on the old code, result posted
+  merge_gate: whole      # whole: the one value (#639: no other until a team asks)
+  pre_task: run          # cite | run: before a task, cite the base's merge gate, or run the whole gate on it
+```
+
+- `pre_task: run`: before a task a seat runs the whole gate on the base, under `run-exclusive`, and reports
+  its result line in place of the citation (`fabrikito:start-task` step 4).
+- `red_run: optional`: the section says the red run is optional on this team. Under `author_run: quick`,
+  what reviewers and QA cite names the red run only where the author ran one.
+- A combination with no whole run of the test suite before a merge, or with `pre_task: cite` and nothing
+  to cite, is refused naming its keys. While `merge_gate` takes only `whole`, no team file can reach one.
+
 `check` prints the effective settings and where they came from, for example
 `testing   : pace balanced (default): author_run areas, red_run required, merge_gate whole, pre_task cite`.
-Every command refuses a `testing` that is not a mapping, a key other than `pace` under it, and a `pace`
-outside the three.
+An override is marked on its own field, `pre_task run (override)`; one equal to the preset's value is shown
+as the preset's. Every command refuses a `testing` that is not a mapping, a key under it other than `pace`
+and the four above, and a value outside its key's list, naming the key.
 
 ## Checked at load time
 
