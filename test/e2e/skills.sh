@@ -192,25 +192,32 @@ sk_has "$mt" 'a fork'"'"'s PR, even one the owner approved to run on the host' &
 sk_has "$mt" 'The whole `.github/` folder is on that list' && sk_has "$mt" '`git diff --quiet <B0> HEAD -- .github/` must pass on each merge (on the top, `<B0> <S>`). A difference is a gate change' \
   && ok "merge-train step 6: the whole .github/ folder is on the gate's list, checked with git diff --quiet against B0 (#733)" \
   || bad "merge-train step 6 does not put the .github/ folder on the gate's list (#733)"
-sk_has "$mt" 'never by a display name' && sk_has "$mt" 'its workflow file and job id are the ones step 2 wrote down from `B0`' \
+sk_has "$mt" 'never by a run'"'"'s display title' && sk_has "$mt" 'its workflow file and job id are the ones step 2 wrote down from `B0`' \
   && sk_has "$mt" '--workflow <file> --branch stack/<name> --event push' && sk_has "$mt" 'its `event` is `push`, and its `headBranch` is the branch the train pushed' \
   && sk_has "$mt" 'its `headSha` is `S`, and `git rev-parse <S>^{tree}` is `T`. A run on any other commit is no run' \
   && sk_has "$mt" 'the run and the job concluded `success`' && sk_has "$mt" 'names no narrowing' && sk_has "$mt" 'A citation needs every such workflow'"'"'s run on `S` to pass.' \
+  && sk_has "$mt" 'its `attempt` is 1 (`gh run view <id> -R <repo> --json attempt`). A run re-run by hand clears nothing' \
   && sk_has "$mt" 'its RESULT line, the first the job'"'"'s log prints' && sk_has "$mt" "grep -o 'RESULT pass=.*' | head -n 1" \
   && ok "merge-train step 6: a CI whole run counts only by B0's workflow file and job id, a push on the train's branch, headSha S with tree T, success, and no narrowing (#733)" \
   || bad "merge-train step 6 does not say which CI run counts as the whole run (#733)"
 sk_has "$mt" '**Only runs of the same platform and source** are compared' && sk_has "$mt" 'push `B0` to `stack/<B0 short>-base` (step 2) with `S`, so that both runs go at once' \
   && sk_has "$mt" 'The counts** on the base citation line are those of the run step 6 compared: the CI macOS run where the whole run was in CI' \
+  && sk_has "$mt" 'cites a macOS run whose tree is `B0`'"'"'s (`git rev-parse <B0>^{tree}`). Match by the tree, not the commit' \
+  && sk_has "$mt" 'it counts as the train'"'"'s own, for the citation (step 6) and for the delete (step 11)' \
   && ok "merge-train step 6: the count check compares runs of one platform and source, pushing B0 beside the stack when B0 has no CI run (#733)" \
   || bad "merge-train step 6 does not keep the count check within one platform and source (#733)"
-sk_has "$mt" 'on the host by default' && sk_has "$mt" 'When the whole run failed in CI on macOS only' && sk_has "$mt" 'run the bisection in CI instead, one step at a time' \
+sk_has "$mt" 'only for a failure on the host'"'"'s own platform' && sk_has "$mt" 'The host first runs the top itself: if it passes there, the host cannot place the failure' \
+  && sk_has "$mt" 'Any other failure stops the train before any merge, with nothing cleared' && sk_has "$mt" 'a Linux-only failure with a Mac as the host' \
+  && sk_has "$mt" 'A failed run on it stops the train before any merge.' && sk_has "$mt" 'it never starts another bisection' \
+  && sk_has "$mt" 'When the whole run failed in CI on macOS only' && sk_has "$mt" 'run the bisection in CI instead, one step at a time' \
   && sk_has "$mt" 'what merges is cleared only by a whole run in CI on it' \
   && ok "merge-train step 6: a failure is bisected on the host, in CI one step at a time only for a macOS-only failure without a Mac, and the clearing commit runs in CI (#733)" \
   || bad "merge-train step 6 does not say where a failure is bisected (#733)"
-sk_has "$mt" 'CI whole runs: <workflow file> <run URL> at <commit> (<its RESULT line>); ...' && sk_has "$mt" 'The line keeps its format.' \
+sk_has "$mt" 'CI whole runs: <workflow file> <run URL> at <commit>, tree <tree> (<its RESULT line>); ...' && sk_has "$mt" 'The line keeps its format.' \
   && sk_has "$mt" '`git push --force-with-lease=refs/heads/stack/<name>:<commit> origin :refs/heads/stack/<name>`' \
   && sk_has "$mt" 'delete with `git push origin --delete refs/heads/stack/<name>` only when it printed exactly that commit' && sk_has "$mt" 'Delete no other branch.' \
-  && sk_has "$mt" 'A train that pushed a `stack/` branch (step 2) and stopped before any merge runs step 10 too, for its last bullet only: it posts no comment, but it deletes those branches.' \
+  && sk_has "$mt" 'This step runs at every end of a real run that pushed one, whatever ended it' && sk_has "$mt" 'a train that stopped at any step (before any merge too), and a run under a standing instruction (step 1), after its step 9' \
+  && sk_has "$mt" 'Before each push, write its name and the commit in your progress note' \
   && ok "merge-train step 10: the comment cites each CI whole run, and each stack/ branch is deleted by name only while it points at the commit pushed (#733)" \
   || bad "merge-train step 10 does not cite the CI runs or delete the stack/ branches safely (#733)"
 sk_has "$mt" 'stop on one that failed, or is still pending' && sk_has "$mt" 'The tree of `origin/<base>` must equal `T`' && sk_has "$mt" 'never retry a merge that was refused or failed' \
