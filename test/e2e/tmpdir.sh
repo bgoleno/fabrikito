@@ -109,17 +109,19 @@ mkdir -p "$TD" && ln -s /tmp "$TD/lnk"
 td_team ta "$TD/lnk/$TOFF/ta/w1"
 out=$($S -c $T/td-ta.yaml check 2>&1); rc=$?
 [ $rc -ne 0 ] && echo "$out" | grep -qF "not on the storage volume" && ok "check refuses a tmpdir that a symlink leads off the volume" || { bad "check with a symlink off the volume (rc=$rc)"; echo "$out" | tail -2; }
-out=$(TEAM_STATE_DIR=$T/state-tu $S -c $T/td-ta.yaml up --no-view 2>&1); rc=$?
+# td-ta's own state folder: state-tu is td-un's, and up refuses another team file in a TEAM_STATE_DIR whose
+# record names another (#694). These ups are refused for the temp folder, as before.
+out=$(TEAM_STATE_DIR=$T/state-ta $S -c $T/td-ta.yaml up --no-view 2>&1); rc=$?
 [ $rc -ne 0 ] && echo "$out" | grep -qF "not on the storage volume" && [ ! -e /tmp/$TOFF ] && ! tmux has-session -t '=ta-w1' 2>/dev/null && ok "up refuses a tmpdir that a symlink leads off the volume, and writes nothing through it" || { bad "up with a symlink off the volume (rc=$rc)"; echo "$out" | tail -2; rm -rf "/tmp/$TOFF"; }
 rm "$TD/lnk"
 # A link at the folder or at its claude/, even one that stays on the volume: mkdir -p and chmod follow it.
 TL=$TD/ta/w1; rm -rf "$TL"; mkdir -p "$TD/keep" "$TD/ta"; chmod 755 "$TD/keep"
 ln -s "$TD/keep" "$TL"
 td_team ta "$TL"
-out=$(TEAM_STATE_DIR=$T/state-tu $S -c $T/td-ta.yaml up --no-view 2>&1); rc=$?
+out=$(TEAM_STATE_DIR=$T/state-ta $S -c $T/td-ta.yaml up --no-view 2>&1); rc=$?
 [ $rc -ne 0 ] && echo "$out" | grep -qF "$TL is not a real folder" && [ "$(fs_mode $TD/keep)" = 755 ] && [ ! -e $TD/keep/claude ] && ok "up refuses a symlink at the temp folder and leaves what it points at alone" || { bad "up with a link at the temp folder (rc=$rc)"; echo "$out" | tail -2; }
 rm "$TL"; mkdir -p "$TL"; ln -s "$TD/keep" "$TL/claude"
-out=$(TEAM_STATE_DIR=$T/state-tu $S -c $T/td-ta.yaml up --no-view 2>&1); rc=$?
+out=$(TEAM_STATE_DIR=$T/state-ta $S -c $T/td-ta.yaml up --no-view 2>&1); rc=$?
 [ $rc -ne 0 ] && echo "$out" | grep -qF "$TL/claude is not a real folder" && [ "$(fs_mode $TD/keep)" = 755 ] && ok "up refuses a symlink at the temp folder's claude/ and leaves what it points at alone" || { bad "up with a link at claude/ (rc=$rc)"; echo "$out" | tail -2; }
 out=$($S -c $T/td-ta.yaml check 2>&1); rc=$?
 [ $rc -ne 0 ] && echo "$out" | grep -qF "$TL/claude is not a real folder" && ok "check refuses a symlink at the temp folder's claude/" || { bad "check with a link at claude/ (rc=$rc)"; echo "$out" | tail -2; }
@@ -332,13 +334,16 @@ P1=$T/own/p1/team.yaml; P2=$T/own/p2/team.yaml
 own_team $P1 top Seat; own_team $P2 top Seat
 op() { TEAM_STATE_DIR=$T/own/sp "$@"; }
 op $S -c $P1 up --no-view >/dev/null 2>&1; sleep 1
+# The second copy's up passes --state-from-env: the folder's record names the first copy, and up refuses
+# another team file in a TEAM_STATE_DIR whose record names another (#694). A pinned team names its folder with
+# state: instead (docs/pinned-release.md), which each copy takes as its own.
 tmux has-session -t '=ow-oa' 2>/dev/null && tmux has-session -t '=ow-ob' 2>/dev/null || bad "test setup: the first copy's two seats did not start"
 op env TEAM_ROLE=ob $S -c $P2 say oa "new copy to old seat PIN-1" >/dev/null 2>&1; rc1=$?; sleep 1
 [ $rc1 = 0 ] && keytext $T/keys-oa.log | grep -q "PIN-1" && ok "say from a second copy of the team file, with the same state folder, reaches a seat the first copy started" || bad "say from the second copy to the first copy's seat (rc=$rc1)"
 own_pid=$(tmux list-sessions -F '#{session_name} #{pane_pid}' | grep '^ow-ob ')
 own_out=$(op $S -c $P2 down --yes oa 2>&1); rc1=$?; tmux has-session -t '=ow-oa' 2>/dev/null; rc2=$?
 own_out="$own_out
-$(op $S -c $P2 up --no-view oa 2>&1)"; rc3=$?; sleep 1
+$(op $S -c $P2 up --no-view --state-from-env oa 2>&1)"; rc3=$?; sleep 1
 [ $rc1 = 0 ] && [ $rc2 != 0 ] && [ $rc3 = 0 ] && [ "$(tmux show-environment -t '=ow-oa' TEAM_CONFIG 2>/dev/null)" = "TEAM_CONFIG=$P2" ] && [ "$(tmux list-sessions -F '#{session_name} #{pane_pid}' | grep '^ow-ob ')" = "$own_pid" ] \
   && ok "down <role> and up <role> from the second copy stop and start a seat the first copy started, beside the first copy's other seat" || { bad "the second copy's down and up of one seat (rc=$rc1,$rc2,$rc3)"; echo "$own_out" | tail -4; }
 op env TEAM_ROLE=ob $S -c $P1 say oa "old copy to new seat PIN-2" >/dev/null 2>&1; rc1=$?
@@ -351,7 +356,9 @@ G=$T/own/g/team.yaml; own_team $G top Seat local/other.git
 op $S -c $P1 down --yes ob >/dev/null 2>&1; sleep 1
 own_before=$(own_seat); own_run=op; own_file=$P2
 echo "$own_before" | grep -q '^ow-oa ' && ! echo "$own_before" | grep -q '^ow-ob ' || bad "test setup: oa alone was to be running for the copied file's cases ($own_before)"
-own_refused "up for a team file with the first one's state folder and prefix and another repository fails and starts nothing" $S -c $G up --no-view
+# --state-from-env takes up past the folder's record (it names the second copy now, #694) to the check this
+# case is about.
+own_refused "up for a team file with the first one's state folder and prefix and another repository fails and starts nothing" $S -c $G up --no-view --state-from-env
 echo "$own_last" | grep -qF "its repository is local/origin.git, this team's is local/other.git" && ! echo "$own_last" | grep -qF "its state folder is" \
   && ok "that refusal names the value that differs: the repository, and not the state folder, which is the same" || { bad "the refusal does not name the repository as the value that differs"; echo "$own_last" | tail -2; }
 own_refused "down --yes for a team file with the first one's state folder and another repository stops nothing" $S -c $G down --yes
