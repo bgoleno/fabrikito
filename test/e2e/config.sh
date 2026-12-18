@@ -528,12 +528,14 @@ rr_end w13
 # The command it prints runs the bootstrap as up does: pasted into a seat's shell, it passes on none of the
 # seat's messaging or tmux variables (sec, PR #106), whatever their names. Run here as printed, in bash.
 sed "s#bootstrap: \"$T/bin/boot\"#bootstrap: \"$T/bin/boot-env $T/byhand-env.log\"#" $T/v.yaml > $T/v-bh.yaml
-rr_wt w13; rr_commit w13; nx=$(TEAM_STATE_DIR=$T/state-rr $S -c $T/v-bh.yaml up --no-view w13 2>&1); rc=$?
+# A state folder of its own: state-rr is v.yaml's, and up refuses another team file in a TEAM_STATE_DIR whose record
+# names another (#694). The worktree is no more marked set up in a new folder than in state-rr.
+rr_wt w13; rr_commit w13; nx=$(TEAM_STATE_DIR=$T/state-bh $S -c $T/v-bh.yaml up --no-view w13 2>&1); rc=$?
 bh=$(echo "$nx" | sed -n 's/.*run the bootstrap by hand: \(.*\) That leaves out repo\.copy.*/\1/p')
 [ -n "$bh" ] && env CLAUDE_CODE_MESSAGING_TOKEN=e2e-token 'CLAUDE_CODE_MESSAGING_A-B=e2e-ab' CLAUDECODE=1 TMUX=$T/none,1,0 TMUX_PANE=%9 bash -c "$bh" >/dev/null 2>&1
 [ "$(cat $T/byhand-env.log 2>/dev/null)" = "messaging=[] claudecode=unset role=w13" ] &&
   ok "the bootstrap command printed to run by hand drops the messaging variables (any name) and CLAUDECODE, as up does" || { bad "the printed by-hand bootstrap command (rc=$rc)"; echo "$bh"; cat $T/byhand-env.log 2>/dev/null; }
-TEAM_STATE_DIR=$T/state-rr $S -c $T/v-bh.yaml down --yes w13 >/dev/null 2>&1; rr_end w13
+TEAM_STATE_DIR=$T/state-bh $S -c $T/v-bh.yaml down --yes w13 >/dev/null 2>&1; rr_end w13
 rr_wt w14; echo new > "$VOL/$ROOT/team-w14/new-file.txt"; nx=$(rr_up w14); rc=$?
 [ $rc -eq 0 ] && ! rr_ran w14 && rr_said w14 "$nx" && echo "$nx" | grep -qF "changed or new files" && tmux has-session -t '=tv-w14' 2>/dev/null &&
   ok "an unmarked worktree with a new file at a commit of the base: no copy, no bootstrap, the line with the command, and the seat starts" || { bad "unmarked worktree with a new file (rc=$rc)"; echo "$nx" | tail -4; grep "^w14 " $T/boot.log; }
@@ -630,10 +632,11 @@ TEAM_STATE_DIR=$T/state-w28 $S -c $T/v-w28.yaml down --yes w28 >/dev/null 2>&1; 
 echo "  w29: { title: R, workdir: { type: worktree }, prompt_text: \"p\" }" >> $T/v.yaml
 if [ $T/REPO -ef $T/repo ]; then
   rr_wt w29; sed "s#path: $T/repo,#path: $T/REPO,#" $T/v.yaml > $T/v-w29.yaml
-  nx=$(TEAM_STATE_DIR=$T/state-rr $S -c $T/v-w29.yaml up --no-view w29 2>&1); rc=$?
+  # A state folder of its own, as w28 has above: state-rr is v.yaml's (#694).
+  nx=$(TEAM_STATE_DIR=$T/state-w29 $S -c $T/v-w29.yaml up --no-view w29 2>&1); rc=$?
   [ $rc -eq 0 ] && tmux has-session -t '=tv-w29' 2>/dev/null && ! echo "$nx" | grep -qF "is not a worktree of" &&
     ok "up starts a seat in its own worktree when repo.path is typed in another letter case than the disk's (tl on #699)" || { bad "repo.path in another case (rc=$rc)"; echo "$nx" | tail -3; }
-  rr_end w29
+  TEAM_STATE_DIR=$T/state-w29 $S -c $T/v-w29.yaml down --yes w29 >/dev/null 2>&1; rr_end w29
 else
   skip "up starts a seat in its own worktree when repo.path is typed in another letter case than the disk's (tl on #699)" "this disk tells letter case apart"
 fi

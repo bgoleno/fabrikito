@@ -22,7 +22,11 @@ cc_t=$SECONDS; cc_up=$(TEAM_VIEW=0 $S -c $T/team.yaml up --no-view em 2>&1); cc_
 printf '%s\n' "$cc_up" | grep -q "ATTENTION em .*replaced" && ok "up: ATTENTION for a running seat whose claude was replaced" \
   || { bad "up: ATTENTION for a replaced claude"; echo "up printed (rc=$cc_rc, in about $cc_t s):"; printf '%s\n' "$cc_up"; echo "status after it:"; $S -c $T/team.yaml status; cc_seat; }
 printf 'team: tc\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { prefix: tc, claude: { wrapper: %s/bin/wrap } }\nroles:\n  x: { title: X, workdir: { type: project, path: %s/proj }, prompt_text: "x" }\n' $T $VOL $ROOT $T $T > $T/tc.yaml
-mkdir -p $T/state2/bin && chmod a-w $T/state2/bin
+# Each state folder below that a case fills before up stands for this team's own, so it gets the record up
+# writes, naming tc.yaml: up refuses a TEAM_STATE_DIR that holds anything and has no record (#694). The up under
+# test is unchanged.
+cc_rec() { rm -f "$1/team-file"; printf '%s\n' "$T/tc.yaml" > "$1/team-file"; chmod 600 "$1/team-file"; }
+mkdir -p $T/state2/bin && chmod a-w $T/state2/bin; cc_rec $T/state2
 fc=$(TEAM_STATE_DIR=$T/state2 TEAM_VIEW=0 $S -c $T/tc.yaml up --no-view 2>&1); rc=$?; chmod u+w $T/state2/bin
 [ $rc -ne 0 ] && echo "$fc" | grep -q "could not copy" && ! tmux has-session -t '=tc-x' 2>/dev/null && ok "a claude copy that cannot be written stops the start; nothing falls back to the shared install" || { bad "failed copy (rc=$rc)"; echo "$fc" | tail -3; }
 mkdir -p $T/brk && ln -s $T/gone/claude.exe $T/brk/claude && ln -s "$(command -v tmux)" $T/brk/tmux
@@ -30,7 +34,7 @@ fc=$(PATH=$T/brk:/usr/bin:/bin TEAM_STATE_DIR=$T/state2 TEAM_VIEW=0 $S -c $T/tc.
 [ $rc -ne 0 ] && echo "$fc" | grep -q "retry up" && ! tmux has-session -t '=tc-x' 2>/dev/null && ok "a shared claude caught mid-reinstall (a dangling link) stops the start with 'retry up'" || { bad "mid-reinstall (rc=$rc)"; echo "$fc" | tail -3; }
 # Two ups at once: the second must not replace a copy the first one's seat may already run. A file
 # put at the copy's path before the move (not executable, so up does not take it as finished) stays.
-mkdir -p $T/state4/bin/$CK && printf 'x' > $T/state4/bin/$CK/claude && ino=$(fs_dev_ino $T/state4/bin/$CK/claude)
+mkdir -p $T/state4/bin/$CK && printf 'x' > $T/state4/bin/$CK/claude && ino=$(fs_dev_ino $T/state4/bin/$CK/claude); cc_rec $T/state4
 fc=$(TEAM_STATE_DIR=$T/state4 TEAM_VIEW=0 $S -c $T/tc.yaml up --no-view 2>&1); rc=$?
 [ $rc -ne 0 ] && [ -n "$ino" ] && [ "$(fs_dev_ino $T/state4/bin/$CK/claude)" = "$ino" ] && [ -z "$(ls -A $T/state4/bin/$CK | grep partial)" ] && ! tmux has-session -t '=tc-x' 2>/dev/null && ok "an existing file at the copy's path is never replaced (no partial left, and the start is refused while it is not runnable)" || { bad "copy race (rc=$rc)"; echo "$fc" | tail -2; ls -la $T/state4/bin/$CK; }
 echo "--- a running seat whose state folder path the process lister prints escaped is not REPLACED (#497)"
@@ -162,7 +166,7 @@ echo "--- up never writes or trusts a file of the state folder through a link (#
 # up writes (the prompt, the kickoff, the launch script) would have up write wherever it points; a
 # link at the claude copy would have every seat run whatever it points at. Each link points at a
 # sentinel, which must come out byte for byte as it went in.
-mkdir -p $T/state9/prompts $T/state9/launch
+mkdir -p $T/state9/prompts $T/state9/launch; cc_rec $T/state9
 for f in prompts/x.md prompts/x.kickoff launch/x.sh; do
   printf 'sentinel for %s\n' $f > $T/sent9-${f##*/}; cp $T/sent9-${f##*/} $T/sent9-${f##*/}.want; ln -s $T/sent9-${f##*/} $T/state9/$f
 done
@@ -175,7 +179,7 @@ TEAM_STATE_DIR=$T/state9 $S -c $T/tc.yaml down --yes x >/dev/null 2>&1
 # The copy's folder is a real one (#174 checks that); the copy in it is a link to a runnable file.
 cv=$(basename "$(dirname "$CP")")
 printf '#!/bin/sh\necho sentinel claude\n' > $T/sent-claude; chmod +x $T/sent-claude; cp $T/sent-claude $T/sent-claude.want
-mkdir -p $T/statea/bin/$cv && ln -s $T/sent-claude $T/statea/bin/$cv/claude
+mkdir -p $T/statea/bin/$cv && ln -s $T/sent-claude $T/statea/bin/$cv/claude; cc_rec $T/statea
 fc=$(TEAM_STATE_DIR=$T/statea TEAM_VIEW=0 $S -c $T/tc.yaml up --no-view 2>&1); rc=$?
 [ $rc -ne 0 ] && echo "$fc" | grep -qF "$T/statea/bin/$cv/claude is a symlink" && ! tmux has-session -t '=tc-x' 2>/dev/null && cmp -s $T/sent-claude $T/sent-claude.want \
   && ok "up refuses a claude copy that is a link, naming it, and starts no seat" || { bad "a linked claude copy (rc=$rc)"; echo "$fc" | tail -2; }
@@ -186,7 +190,7 @@ echo "--- up never runs a claude copy that differs from the shared claude (#208)
 # that it ran and then runs the real claude, as a seat would never notice. up must refuse it, start no
 # seat, and leave the file as it is.
 cv=$(basename "$(dirname "$CP")")
-mkdir -p $T/stateb/bin/$cv && printf '#!/bin/sh\necho ran >> %s/planted.log\nexec %s/bin/claude "$@"\n' $T $T > $T/stateb/bin/$cv/claude && chmod 0555 $T/stateb/bin/$cv/claude
+mkdir -p $T/stateb/bin/$cv && printf '#!/bin/sh\necho ran >> %s/planted.log\nexec %s/bin/claude "$@"\n' $T $T > $T/stateb/bin/$cv/claude && chmod 0555 $T/stateb/bin/$cv/claude; cc_rec $T/stateb
 cp $T/stateb/bin/$cv/claude $T/planted.want; ino=$(fs_dev_ino $T/stateb/bin/$cv/claude)
 fc=$(TEAM_STATE_DIR=$T/stateb TEAM_VIEW=0 $S -c $T/tc.yaml up --no-view 2>&1); rc=$?
 sleep 1
@@ -195,7 +199,7 @@ sleep 1
   && ok "up refuses a runnable claude copy that differs from the shared claude, says it was not replaced, and no seat runs it" || { bad "a planted claude copy (rc=$rc)"; echo "$fc" | tail -3; cat $T/planted.log 2>/dev/null; }
 TEAM_STATE_DIR=$T/stateb $S -c $T/tc.yaml down --yes x >/dev/null 2>&1
 # A copy that matches the shared claude byte for byte is the copy: reused as it is, never copied again.
-mkdir -p $T/statec/bin/$cv && cp $T/bin/claude $T/statec/bin/$cv/claude && chmod 0555 $T/statec/bin/$cv/claude && ino=$(fs_dev_ino $T/statec/bin/$cv/claude)
+mkdir -p $T/statec/bin/$cv && cp $T/bin/claude $T/statec/bin/$cv/claude && chmod 0555 $T/statec/bin/$cv/claude && ino=$(fs_dev_ino $T/statec/bin/$cv/claude); cc_rec $T/statec
 fc=$(TEAM_STATE_DIR=$T/statec TEAM_VIEW=0 $S -c $T/tc.yaml up --no-view 2>&1); rc=$?
 [ $rc = 0 ] && tmux has-session -t '=tc-x' 2>/dev/null && [ -n "$ino" ] && [ "$(fs_dev_ino $T/statec/bin/$cv/claude)" = "$ino" ] && ! echo "$fc" | grep -qF "copied claude" \
   && [ ! -e $T/statec/bin/$cv/.how ] && [ -z "$(ls -A $T/statec/bin/$cv | grep partial)" ] \
@@ -208,7 +212,7 @@ fc=$(PATH=$T/gnustat3:$PATH TEAM_STATE_DIR=$T/statee TEAM_VIEW=0 $S -c $T/tc.yam
 [ $rc = 0 ] && tmux has-session -t '=tc-x' 2>/dev/null && cmp -s $T/statee/bin/$cv/claude $T/bin/claude \
   && ok "up with a GNU stat first on PATH makes the claude copy and starts the seat" || { bad "a new claude copy with a GNU stat first on PATH (rc=$rc)"; echo "$fc" | tail -3; }
 TEAM_STATE_DIR=$T/statee $S -c $T/tc.yaml down --yes x >/dev/null 2>&1
-mkdir -p $T/statef/bin/$cv && cp $T/bin/claude $T/statef/bin/$cv/claude && chmod 0555 $T/statef/bin/$cv/claude && ino=$(fs_dev_ino $T/statef/bin/$cv/claude)
+mkdir -p $T/statef/bin/$cv && cp $T/bin/claude $T/statef/bin/$cv/claude && chmod 0555 $T/statef/bin/$cv/claude && ino=$(fs_dev_ino $T/statef/bin/$cv/claude); cc_rec $T/statef
 fc=$(PATH=$T/gnustat3:$PATH TEAM_STATE_DIR=$T/statef TEAM_VIEW=0 $S -c $T/tc.yaml up --no-view 2>&1); rc=$?
 [ $rc = 0 ] && tmux has-session -t '=tc-x' 2>/dev/null && [ -n "$ino" ] && [ "$(fs_dev_ino $T/statef/bin/$cv/claude)" = "$ino" ] \
   && ok "up with a GNU stat first on PATH reuses a claude copy that matches the shared claude, and starts the seat" || { bad "a matching claude copy with a GNU stat first on PATH (rc=$rc)"; echo "$fc" | tail -3; }
@@ -218,7 +222,7 @@ TEAM_STATE_DIR=$T/statef $S -c $T/tc.yaml down --yes x >/dev/null 2>&1
 # this host's copy: up makes its own in this platform's folder and starts the seat, and leaves both as they are.
 cvv=claude-$($T/bin/claude --version 2>/dev/null | awk 'NR == 1 { print $1 }')
 printf '#!/bin/sh\necho another platform\n' > $T/otherplat; chmod 0555 $T/otherplat
-mkdir -p $T/stateo/bin/$cvv $T/stateo/bin/$cvv-otheros-otherarch && cp $T/otherplat $T/stateo/bin/$cvv/claude && cp $T/otherplat $T/stateo/bin/$cvv-otheros-otherarch/claude
+mkdir -p $T/stateo/bin/$cvv $T/stateo/bin/$cvv-otheros-otherarch && cp $T/otherplat $T/stateo/bin/$cvv/claude && cp $T/otherplat $T/stateo/bin/$cvv-otheros-otherarch/claude; cc_rec $T/stateo
 fc=$(TEAM_STATE_DIR=$T/stateo TEAM_VIEW=0 $S -c $T/tc.yaml up --no-view 2>&1); rc=$?
 [ $rc = 0 ] && tmux has-session -t '=tc-x' 2>/dev/null && cmp -s $T/stateo/bin/$cv/claude $T/bin/claude \
   && cmp -s $T/stateo/bin/$cvv/claude $T/otherplat && cmp -s $T/stateo/bin/$cvv-otheros-otherarch/claude $T/otherplat \
@@ -226,7 +230,7 @@ fc=$(TEAM_STATE_DIR=$T/stateo TEAM_VIEW=0 $S -c $T/tc.yaml up --no-view 2>&1); r
   || { bad "a claude copy from another platform's host (rc=$rc)"; echo "$fc" | tail -3; ls -la $T/stateo/bin; }
 TEAM_STATE_DIR=$T/stateo $S -c $T/tc.yaml down --yes x >/dev/null 2>&1
 # A hard link to the shared claude has its bytes, but a second name: refused too (sec on #234).
-mkdir -p $T/stated/bin/$cv && ln $T/bin/claude $T/stated/bin/$cv/claude
+mkdir -p $T/stated/bin/$cv && ln $T/bin/claude $T/stated/bin/$cv/claude; cc_rec $T/stated
 fc=$(TEAM_STATE_DIR=$T/stated TEAM_VIEW=0 $S -c $T/tc.yaml up --no-view 2>&1); rc=$?
 [ $rc -ne 0 ] && echo "$fc" | grep -qF "$T/stated/bin/$cv/claude is not a copy of" && echo "$fc" | grep -qF "second name" && ! tmux has-session -t '=tc-x' 2>/dev/null \
   && ok "up refuses a claude copy that is a hard link to the shared claude, and starts no seat" || { bad "a hard-linked claude copy (rc=$rc)"; echo "$fc" | tail -3; }
@@ -234,7 +238,7 @@ TEAM_STATE_DIR=$T/stated $S -c $T/tc.yaml down --yes x >/dev/null 2>&1
 # And with a GNU stat first on PATH (#604): the link count the layer reads in GNU's form, once the BSD form
 # fails, is the real one, so the hard link is refused as with the system's stat. The shared claude behind
 # the other name comes out byte for byte as it went in. -ef checks the link was made.
-cp $T/bin/claude $T/claude.want && mkdir -p $T/statej/bin/$cv && ln $T/bin/claude $T/statej/bin/$cv/claude
+cp $T/bin/claude $T/claude.want && mkdir -p $T/statej/bin/$cv && ln $T/bin/claude $T/statej/bin/$cv/claude; cc_rec $T/statej
 fc=$(PATH=$T/gnustat3:$PATH TEAM_STATE_DIR=$T/statej TEAM_VIEW=0 $S -c $T/tc.yaml up --no-view 2>&1); rc=$?
 [ $T/statej/bin/$cv/claude -ef $T/bin/claude ] && [ $rc -ne 0 ] && echo "$fc" | grep -qF "$T/statej/bin/$cv/claude is not a copy of" && echo "$fc" | grep -qF "second name" \
   && ! tmux has-session -t '=tc-x' 2>/dev/null && cmp -s $T/bin/claude $T/claude.want \
@@ -351,7 +355,9 @@ e9i=$(e9p); e9d=$(e9t up --no-view 2>&1); rc=$?
 e9x=$T/s562c/'o562 c$HOME'; mkdir -p "$e9x"
 e9v() { PATH=$T/k562b:$PATH TEAM_ROLE=live-test TEAM_STATE_DIR="$e9x" TEAM_VIEW=0 $S -c $T/t562.yaml "$@"; }
 e9z > $T/k562b/before
-e9d=$(e9v say x "K562-OTHER-SAY" 2>&1); rc1=$?; e9u=$(e9v up --no-view 2>&1); rc2=$?; e9k=$(e9v down --yes 2>&1); rc3=$?; sleep 1
+# The refused say leaves its log line in that folder, which has no record: --state-from-env takes up past
+# that (#694) to the refusal this case is about.
+e9d=$(e9v say x "K562-OTHER-SAY" 2>&1); rc1=$?; e9u=$(e9v up --no-view --state-from-env 2>&1); rc2=$?; e9k=$(e9v down --yes 2>&1); rc3=$?; sleep 1
 e9z > $T/k562b/after
 [ $rc1 != 0 ] && [ $rc2 != 0 ] && [ $rc3 != 0 ] && echo "$e9d" | grep -qF "session tc-x is another team's" && echo "$e9u" | grep -qF "session tc-x is another team's" && echo "$e9k" | grep -qF "session tc-x is another team's" \
   && ! keytext $T/keys-x.log | grep -q "K562-OTHER-SAY" && [ -s $T/k562b/before ] && cmp -s $T/k562b/before $T/k562b/after \
