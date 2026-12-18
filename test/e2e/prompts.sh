@@ -395,6 +395,55 @@ for pk in "" "prompts: { common: $T/pc.md }"; do
 done
 [ -z "$ts_bad" ] && ok "every example seat's prompt has exactly one generated Testing section, between the shared text and the role's, stating the balanced process with no E2E_AREAS, and a team with its own or no common file gets it too" \
   || bad "the generated Testing section:$ts_bad"
+echo "--- testing.pace picks the preset every seat's Testing section states (#735)"
+# Step 2 of #639: testing: { pace: thorough | balanced | lean }. The presets differ only in what the author
+# runs at each head (the suite whole, the touched parts, or the quick checks alone); every one keeps the red
+# run, the one whole run on the stacked merge gate, and citing it before a task. No key, an empty mapping and
+# pace: balanced render the same section, the one #640 generates (the case above checks its text).
+tsec() { rp | sed -n '/^## Testing$/,/^$/p'; }
+tp_bad=
+mk ""; tp_none=$(tsec)
+mk "" "testing: {}"; [ "$(tsec)" = "$tp_none" ] || tp_bad="$tp_bad empty"
+mk "" "testing: { pace: balanced }"; [ "$(tsec)" = "$tp_none" ] || tp_bad="$tp_bad balanced"
+[ -n "$tp_none" ] && [ "$tp_none" = "$pts" ] || tp_bad="$tp_bad default"
+tp_narrow="At each head, the author runs every check the base defines, with the test suite narrowed to the parts the change touches by the repository's own option"
+tp_whole='At each head, the author runs every check the base defines, the test suite whole.'
+tp_quick="At each head, the author runs the gate's quick checks (every check but the test suite), and the test suite whole for a change to the gate."
+for pc in balanced:tp_narrow thorough:tp_whole lean:tp_quick; do
+  pace=${pc%%:*}; mk "" "testing: { pace: $pace }"; s=$(tsec); flat=$(printf '%s\n' "$s" | tr '\n' ' ' | tr -s ' ')
+  [ "$(printf '%s\n' "$s" | grep -c -x '## Testing')" = 1 ] || tp_bad="$tp_bad $pace(count)"
+  for v in tp_narrow tp_whole tp_quick; do
+    eval "want=\$$v"
+    case "$flat" in *"$want"*) [ "$v" = "${pc#*:}" ] || tp_bad="$tp_bad $pace(has:$v)";; *) [ "$v" != "${pc#*:}" ] || tp_bad="$tp_bad $pace(no:$v)";; esac
+  done
+  for w in 'Before a task, do not run the whole gate on the base' 'runs the new cases red on the old code' \
+    'runs the whole gate once on the stack, bisecting on a failure'; do
+    case "$flat" in *"$w"*) ;; *) tp_bad="$tp_bad $pace(common)";; esac
+  done
+  case "$flat" in *E2E_AREAS*) tp_bad="$tp_bad $pace(E2E_AREAS)";; esac
+done
+mk "" "testing: { pace: lean }"
+# Under lean the gate skills have no suite run at the head to wait for, but for a change to the gate: the section
+# says what reviewers and QA cite in its place (tl on #745), and the merge gate is the first whole run of the rest.
+case "$(tsec | tr '\n' ' ')" in *'Reviewers and QA cite those results, with the red run, in place of a run of the suite at the head, which this pace has only for a change to the gate'*) ;; *) tp_bad="$tp_bad lean(cite)";; esac
+case "$(tsec | tr '\n' ' ')" in *'that is the first whole run of a change other than a change to the gate'*) ;; *) tp_bad="$tp_bad lean(merge)";; esac
+for pace in balanced thorough; do
+  mk "" "testing: { pace: $pace }"
+  case "$(tsec | tr '\n' ' ')" in *'Reviewers and QA cite that run and run the suite again only when the review finds a reason'*) ;; *) tp_bad="$tp_bad $pace(cite)";; esac
+done
+[ -z "$tp_bad" ] && ok "testing.pace: no key, {} and balanced render the #640 section, thorough, balanced and lean each state their own author run and keep the red run, the merge gate and citing the base, and lean says what reviewers cite" \
+  || bad "testing.pace in the Testing section:$tp_bad"
+mk ""; out=$($S -c $T/v.yaml check 2>&1)
+mk "" "testing: { pace: lean }"; out2=$($S -c $T/v.yaml check 2>&1)
+echo "$out" | grep -qxF 'testing   : pace balanced (default): author_run areas, red_run required, merge_gate whole, pre_task cite' \
+  && echo "$out2" | grep -qxF 'testing   : pace lean (testing.pace): author_run quick, red_run required, merge_gate whole, pre_task cite' \
+  && ok "check prints the testing line: the effective settings and where the pace came from" \
+  || { bad "check's testing line"; printf '%s\n%s\n' "$out" "$out2" | grep -F testing; }
+reject "a testing that is not a mapping" 'testing must be a mapping, such as testing: { pace: balanced }' "" "testing: [balanced]"
+reject "an unknown key under testing, escaped" 'testing.pa\x07ce is not a key: testing takes pace' "" 'testing: { "pa\ace": lean }'
+reject "a testing.pace outside the list, escaped" 'testing.pace must be one of thorough, balanced, lean (got fast\x1B[31m)' "" 'testing: { pace: "fast\e[31m" }'
+reject "a testing.pace that is not a string" 'testing.pace must be one of thorough, balanced, lean (got true)' "" "testing: { pace: true }"
+reject "an empty testing.pace" 'testing.pace must be one of thorough, balanced, lean (got nothing)' "" "testing: { pace: }"
 echo "--- the EM starts every message to the owner with a time read from the clock (#486)"
 # The owner reads the EM's updates hours apart: each one starts with the host's local time, read from the clock
 # when it is written, never guessed or carried over, and with the date once the date has changed. It is

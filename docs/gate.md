@@ -74,8 +74,10 @@ the shared and project text and before the role's own, so a team whose `prompts.
 or none, gets it too. `fabrikito:ready-for-review`, `fabrikito:review-pr`, `fabrikito:verify-behavior`,
 `fabrikito:start-task` and `fabrikito:merge-train` point to it rather than copy it, and keep their
 procedure: how a result is posted and cited, what counts as a change to the gate, the bisection and the
-base citation line. The section states the balanced process (the owner's decisions,
-[#419](../../../issues/419) and [#431](../../../issues/431)):
+base citation line. The team file's `testing.pace` picks the process the section states, one of three
+presets ([Testing](team-file.md#testing), [#735](../../../issues/735)). The list below describes `balanced`,
+the one a team without the key gets (the owner's decisions, [#419](../../../issues/419) and
+[#431](../../../issues/431)):
 
 - before a task, a seat does not run the whole gate on the base: it cites the base's merge gate and runs
   the gate's quick checks there;
