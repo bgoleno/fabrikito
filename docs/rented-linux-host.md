@@ -78,21 +78,26 @@ export CLAUDE_CONFIG_DIR=/mnt/secrets/claude
 
 Then sign in from a new login shell:
 
-- **GitHub.** `gh auth login --with-token < <the token file>`, then `gh auth setup-git`, as
-  [The token](machine-account.md#the-token) says. `GH_CONFIG_DIR` is where `gh` keeps its configuration.
-  On a host with no system credential store, which a server usually has not, `gh` writes the token to a
-  plain-text file; `gh auth status` says where it is kept, and that must be under `/mnt/secrets`. Bring
+- **GitHub.** `gh auth login --with-token --insecure-storage < <the token file>`, then
+  `gh auth setup-git`, as [The token](machine-account.md#the-token) says. `GH_CONFIG_DIR` is where `gh`
+  keeps its configuration, and `--insecure-storage` makes it write the token there, in plain text on the
+  tmpfs, even on a host with a system credential store, which would otherwise keep it elsewhere.
+  `gh auth status` says where the token is kept: check that it is under `/mnt/secrets`. Bring
   the token file in on the tmpfs and remove it once `gh` has the token. `gh auth setup-git` writes only
   the helper's name to `~/.gitconfig`, no token. A seat's `gh` reads the token through `GH_CONFIG_DIR`,
   and its `git` asks `gh` for it over HTTPS. Keep the remotes on `https://`
   ([Keep your credentials out of the seats' reach](machine-account.md#keep-your-credentials-out-of-the-seats-reach)).
-- **Claude Code.** Run `claude` once and sign in. On Linux, Claude Code keeps its sign-in in
+- **Claude Code.** Run `claude` once and sign in with a claude.ai account. On Linux, Claude Code keeps
+  that sign-in in
   `.credentials.json` (mode 600) in its config folder, which is `CLAUDE_CONFIG_DIR` when that is set
   ([Claude Code's authentication docs](https://code.claude.com/docs/en/authentication)). `up` pins the
   `CLAUDE_CONFIG_DIR` of the shell it runs in into every seat's launch script, so each seat reads the same
   sign-in, and the rules that protect Claude Code's user settings under `~/.claude` cover that folder
   too ([Safety](safety.md)). The rest of Claude Code's user config (its settings and the seats'
   conversations) is in that folder too, so it is gone next period: size the tmpfs for the conversations.
+  A Claude Console sign-in without an API key is not kept there: Claude Code's authentication docs say it
+  is stored outside the configuration folder (on Linux, `~/.config/anthropic`, on the boot disk). This
+  page does not use that kind of sign-in.
 
 The other way to give Claude Code a sign-in, the `CLAUDE_CODE_OAUTH_TOKEN` variable that
 `claude setup-token` makes a token for, puts the token in the environment of every process a seat
@@ -132,6 +137,8 @@ panes, one ssh session per seat you want to watch. Do not forward your ssh agent
 5. From your fabrikito checkout on the volume: `./fabrikito check`, then `./fabrikito up`. The
    worktrees are already there, on their branches, and `up` starts each seat in its own. Each seat reads
    its progress note at its start.
+6. Check that the package installs left the core dump setting alone: `cat /proc/sys/kernel/core_pattern`
+   must print `|/bin/false` ([Hardening the host](#hardening-the-host)).
 
 ## Ending a period
 
@@ -153,6 +160,11 @@ volume, but a period should end with every branch on the remote, so the volume i
 
 These are Ubuntu 24.04's standard settings. fabrikito does not set or check any of them.
 
+What they protect against: the tmpfs, swap off, core dumps off and the encrypted volume keep the
+credentials and the work out of snapshots, images and a disk the provider reuses. They do not keep them
+from the provider of the running machine, which can read its memory, the tmpfs included, and the
+unlocked volume while it runs.
+
 - **A firewall that allows ssh only.** With `ufw`: `sudo ufw default deny incoming`,
   `sudo ufw allow OpenSSH`, `sudo ufw enable`. fabrikito runs no server and needs no inbound connection
   but your ssh. A provider's own firewall in front of the machine does the same job; keep at least one of
@@ -165,9 +177,17 @@ These are Ubuntu 24.04's standard settings. fabrikito does not set or check any 
 - **Swap off.** A tmpfs is memory, and the kernel can write memory to swap, which is on a disk. Check
   with `swapon --show`; if it prints anything, run `sudo swapoff -a` and remove the swap line from
   `/etc/fstab`.
-- **Core dumps off.** A core dump writes a process's memory, a credential in it included, to disk. Set
-  the kernel's `kernel.core_pattern` to `|/bin/false` (a file under `/etc/sysctl.d/`, then
-  `sudo sysctl --system`), and a hard `core` limit of `0` in `/etc/security/limits.conf`.
+- **Core dumps off.** A core dump writes a process's memory, a credential in it included, to disk.
+  - First disable Ubuntu's crash reporter, apport, where it is installed:
+    `sudo systemctl disable --now apport.service`, or `enabled=0` in `/etc/default/apport`. At each start
+    it sets `kernel.core_pattern` to its own pipe, after the files in `/etc/sysctl.d/` are applied. A
+    package install that restarts it does the same, and it then writes crash reports to `/var/crash` on
+    the boot disk.
+  - Then set `kernel.core_pattern = |/bin/false` in a file whose name sorts last, such as
+    `/etc/sysctl.d/99-no-core.conf` (a later file wins), and run `sudo sysctl --system`.
+  - A hard `core` limit of `0` in `/etc/security/limits.conf` covers a dump to a file, not one to a
+    pipe: the kernel ignores the limit for a pipe (core(5)). So the pattern is the setting that counts.
+    Check it at the end of [Starting a period](#starting-a-period).
 - **An encrypted persistent volume.** Format it with LUKS (`cryptsetup luksFormat`), and unlock it
   each period with a passphrase you type, never one stored on the host or the volume. The volume holds
   the main checkout, the worktrees, the progress notes and the message log, which outlive the machine,
