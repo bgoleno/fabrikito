@@ -376,8 +376,8 @@ nothing outside its scratch clone. Use it to see what a real run would do.
      `git rev-parse HEAD^{tree}`. This PR's merge must give this tree (step 9).
    - **The whole run,** once, after this step for the last PR of the stack: the test suite on the
      stack as it then stands, the top of the stack (every PR of the stack merged onto `B0`), from
-     the top's list of checks. Its merge commit is `S` and its tree the last PR's `T`. A result line
-     that names the parts it ran is a failure of the train, never a whole run. Classify a failure as
+     the top's list of checks. Its merge commit is `S` and its tree the last PR's `T`. Wherever it
+     runs, a result line that names the parts it ran is a failure of the train, never a whole run. Classify a failure as
      above. A lower merge of the stack has no whole run of its own: its tree is never run in full.
      Only a bisection (below) runs one, to find the PR at fault.
      - **In CI,** where step 2 found a workflow that runs on a push to a `stack/` branch: push `S`
