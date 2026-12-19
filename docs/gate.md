@@ -117,10 +117,11 @@ The whole run is in CI or on the host ([#715](../../../issues/715), [#733](../..
   pushes the top of the stack to a `stack/` branch of its own and waits for the run of each such
   workflow on that commit; the host does not run the suite. In this repository both CI jobs do, `gate`
   on Linux and `e2e-macos` on macOS ([On a hosted macOS runner](testing.md#on-a-hosted-macos-runner)),
-  and both runs must pass. What makes a run count (its workflow and job, its commit and tree, its
-  conclusion, a first attempt, a RESULT line that names no narrowing) is in `fabrikito:merge-train`
-  step 6, "In CI": a run that falls short of it clears nothing. At its end, whatever ended it, the train
-  deletes the `stack/` branches it pushed (step 11). The runs stay on GitHub, cited by URL, commit and
+  and both runs must pass. What makes a run count (its workflow and job, its event and branch, its
+  commit and tree, its conclusion, a first attempt, a RESULT line that names no narrowing) is in
+  `fabrikito:merge-train` step 6, "In CI": a run that falls short of it clears nothing, such as a run
+  started by hand. At its end, whatever ended it, the train deletes the `stack/` branches it pushed, and
+  a `-base` branch it took as its own (step 11). The runs stay on GitHub, cited by URL, commit and
   tree.
 - **On the host,** where no workflow of the base runs on such a push: the engineering manager runs the
   suite on the top of the stack in its scratch clone.
@@ -147,19 +148,20 @@ record, the engineering manager stops and asks the owner.
 
 After the train, the engineering manager posts one merge gate comment on each pull request it merged.
 Its first line starts with `em merge gate`. It has a line for each merge (head, tree, merge commit, and
-`whole run:` with the result on the merge that run tested, `none` on every lower one) and ends with a line of its
-own:
+`whole run:` with the result on the merge that run tested, `none` on every lower one) and ends with two
+lines of its own:
 
 ```
+CI whole runs: <workflow file> <run URL> at <commit>, tree <tree> (<its RESULT line>); ...
 Base citation for new work: main <merge commit>, <pass>/<fail>/<skip>
 ```
 
-That line names the merge the whole run belongs to: the top of the stack, or after a bisection, the
-highest pull request its passing run cleared. Its counts are the CI macOS run's where the whole run was
-in CI, and the host's run's otherwise. A line before it, `CI whole runs:`, cites each CI run the train
-counted, with its URL, commit, tree and RESULT line, or reads
-`CI whole runs: none, the host ran the whole run`. It reads `Base citation for new work: none` when the
-train stopped before that merge. A seat starting new work on that commit cites it instead of running
+The base citation line names the merge the whole run belongs to: the top of the stack, or after a
+bisection, the highest pull request its passing run cleared. Its counts are the CI macOS run's where the
+whole run was in CI, and the host's run's otherwise. The line before it, `CI whole runs:`, cites each
+CI run the train counted, with its URL, commit, tree and RESULT line, or reads
+`CI whole runs: none, the host ran the whole run`. The base citation line reads
+`Base citation for new work: none` when the train stopped before that merge. A seat starting new work on that commit cites it instead of running
 the whole gate on the base (`fabrikito:start-task`).
 A seat whose base is any other commit, a lower merge of a stack included, asks the engineering manager.
 The skill's step 10 gives the exact lines.
