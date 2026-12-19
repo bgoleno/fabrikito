@@ -3472,8 +3472,8 @@ pause_users() {
   w=$(wt_unread_why)
   [ -z "$w" ] || PZ_WHY="$PZ_WHY${PZ_WHY:+$'\n'}cannot tell whether a running process works in $s: $w"
 }
-# pause_seat <role> <pass>: checks one seat. Sets PZ_WHY (its refusals, one per line), PZ_HARD (1 when one of them
-# is one --force does not skip: no head to record, or no place for the record), and for a worktree seat whose
+# pause_seat <role> <pass>: checks one seat. Sets PZ_WHY (its refusals, one per line), PZ_HARD (how many of them
+# --force does not skip, empty for none: no head to record, or no place for the record), and for a worktree seat whose
 # worktree is there PZ_DIR, PZ_BRANCH and PZ_HEAD. pass 2 adds the process check, and runs it first: a commit or
 # a file a seat makes while it stops is then in what the checks after it read (tl on #717).
 pause_seat() {
@@ -3487,7 +3487,7 @@ pause_seat() {
   # After the wait in pass 2, so a resume entry made while the seat stopped is seen.
   if [ "$(wtype "$r")" = worktree ]; then
     w=$(pause_rec_why "$r")
-    [ -z "$w" ] || { PZ_WHY="$PZ_WHY${PZ_WHY:+$'\n'}$w"; PZ_HARD=1; }
+    [ -z "$w" ] || { PZ_WHY="$PZ_WHY${PZ_WHY:+$'\n'}$w"; PZ_HARD=$((${PZ_HARD:-0} + 1)); }
   fi
   w=$(pause_note_why "$r")
   [ -z "$w" ] || PZ_WHY="$PZ_WHY${PZ_WHY:+$'\n'}$w"
@@ -3495,7 +3495,7 @@ pause_seat() {
   PZ_DIR=$dir
   s=$(log_field "$dir")
   PZ_HEAD=$(git -C "$dir" rev-parse --verify -q 'HEAD^{commit}' 2>/dev/null) || PZ_HEAD=""
-  if [ -z "$PZ_HEAD" ]; then PZ_WHY="$PZ_WHY${PZ_WHY:+$'\n'}git cannot read the HEAD of $s"; PZ_HARD=1; return 0; fi
+  if [ -z "$PZ_HEAD" ]; then PZ_WHY="$PZ_WHY${PZ_WHY:+$'\n'}git cannot read the HEAD of $s"; PZ_HARD=$((${PZ_HARD:-0} + 1)); return 0; fi
   if wt_dirty "$dir"; then PZ_WHY="$PZ_WHY${PZ_WHY:+$'\n'}$s has uncommitted or untracked files: commit and push them, or remove them"; fi
   b=$(git -C "$dir" branch --show-current 2>/dev/null) || b=""
   PZ_BRANCH=$b
@@ -3518,11 +3518,12 @@ pause_seat() {
 }
 # pause_in_team: 0 when this command runs in a pane of a session the down it runs would stop (a seat of this
 # team's, or a leftover one), 2 when that cannot be told for a pane (its parent chain could not be read), else 1.
-# By the panes, not the server: on the default server the owner's own terminal may descend from it too. A seat's
-# session is reached by its name (=<name>:), a leftover one by its session id, as down does (leftover_sessions).
+# By the panes, not the server: on the default server the owner's own terminal may descend from it too. Each
+# session is reached by its id, as down does: a seat's by the id seat_sid gives (seat_t, #709, #737), a leftover
+# one by the id leftover_sessions gives.
 pause_in_team() {
-  local r s p pu rc=1 list=""
-  for r in $ROLES; do if alive "$r"; then list="$list=$(session "$r"):"$'\n'; fi; done
+  local r s t p pu rc=1 list=""
+  for r in $ROLES; do if t=$(seat_t "$r"); then list="$list$t"$'\n'; fi; done
   while IFS=$'\t' read -r s _; do [ -z "$s" ] || list="$list$s"$'\n'; done < <(leftover_sessions)
   while IFS= read -r s; do
     [ -n "$s" ] || continue
@@ -3601,7 +3602,7 @@ cmd_pause() {
   PZ_SKIP=""
   for r in $ROLES; do
     pause_seat "$r" 1
-    [ -z "$PZ_HARD" ] || hard=1
+    [ -z "$PZ_HARD" ] || hard=$((${hard:-0} + PZ_HARD))
     if [ -n "$PZ_WHY" ]; then
       while IFS= read -r line; do echo "REFUSE $r: $line"; PZ_SKIP="$PZ_SKIP$r"$'\t'"$line"$'\n'; n=$((n + 1)); done <<<"$PZ_WHY"
     elif [ -n "$PZ_DIR" ]; then
@@ -3619,7 +3620,9 @@ cmd_pause() {
   if [ "$n" -gt 0 ] && [ "$force" = 0 ]; then
     # With a refusal --force does not skip among them, offering --force would only lead to the refusal below (tl on #717).
     if [ -n "$hard" ]; then
-      echo "pause refused: $n problem(s) above, and one is a refusal --force does not skip (git cannot read a seat's HEAD, or its resume record has no place to go). No seat was stopped and no resume record written. Fix them (a seat runs fabrikito:handoff, which commits and pushes its work and rewrites its note), then run pause again."
+      # Counted, so the summary agrees with the lines above it (qa2 on #717).
+      if [ "$hard" = 1 ]; then why="one is a refusal"; else why="$hard of them are refusals"; fi
+      echo "pause refused: $n problem(s) above, and $why --force does not skip (git cannot read a seat's HEAD, or its resume record has no place to go). No seat was stopped and no resume record written. Fix them (a seat runs fabrikito:handoff, which commits and pushes its work and rewrites its note), then run pause again."
     else
       echo "pause refused: $n problem(s) above. No seat was stopped and no resume record written. Fix them (a seat runs fabrikito:handoff, which commits and pushes its work and rewrites its note), or pass --force to pause anyway."
     fi
@@ -3627,7 +3630,8 @@ cmd_pause() {
   fi
   # A refusal --force does not skip, found with the seats running: stopping them could not end in a record (tl on #717).
   if [ -n "$hard" ]; then
-    echo "pause refused: a refusal above is one --force does not skip (git cannot read a seat's HEAD, or its resume record has no place to go). No seat was stopped and no resume record written. Fix it, then run pause again."
+    if [ "$hard" = 1 ]; then why="a refusal above is one"; else why="$hard refusals above are ones"; fi
+    echo "pause refused: $why --force does not skip (git cannot read a seat's HEAD, or its resume record has no place to go). No seat was stopped and no resume record written. Fix $([ "$hard" = 1 ] && echo it || echo them), then run pause again."
     exit 1
   fi
   if [ "$yes" = 0 ]; then
