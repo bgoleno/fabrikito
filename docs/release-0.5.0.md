@@ -207,8 +207,17 @@ beside the running one. The same holds for a move back to `default`.
   the whole suite at each head), `balanced` (the default: the areas the change touches) or `lean` (the
   quick checks, and the whole suite only for a change to the gate). Every pace keeps the red run, the
   merge gate's whole run and the base's cited gate. Without the key, the section reads as before.
-  `check` prints a `testing` line with the pace, and refuses another key under `testing` or another
-  value ([#735](../../../issues/735), [Testing](team-file.md#testing)).
+  `check` prints a `testing` line with the pace, and refuses an unknown key under `testing` or a value
+  outside its key's list ([#735](../../../issues/735), [Testing](team-file.md#testing)).
+- Next to `pace`, the keys `author_run`, `red_run`, `merge_gate` and `pre_task` each override one key of
+  the preset and change only its own sentence of the section, with one exception: under
+  `author_run: quick`, `red_run: optional` also changes what reviewers and QA cite, which then names the
+  red run only where the author ran one. `pre_task: run` has a seat run the whole
+  gate on the base under `run-exclusive` before a task and report its result line in place of the
+  citation (`fabrikito:start-task` step 4); `red_run: optional` makes the red run optional;
+  `merge_gate` takes only `whole`. `check`'s `testing` line marks an override `(override)`, and a
+  combination with no whole run before a merge, or nothing to cite, is refused naming its keys
+  ([#736](../../../issues/736)).
 
 **The tmux lines of `check`** ([#320](../../../issues/320))
 
@@ -398,7 +407,30 @@ beside the running one. The same holds for a move back to `default`.
   does not. Seats' conversations do not move: a seat resumes from its progress note.
 - `fabrikito pause --yes` stops a team for a move: it refuses while a seat's work is not pushed or its note
   has no `Status:` line, or a run of the team's holds the run lock (unless `--force`), then runs `down`
-  and writes a resume record per worktree seat ([Commands](commands.md#the-commands)).
+  and writes a resume record per worktree seat ([Commands](commands.md#the-commands)). It reaches each
+  seat's session by its id, as `down` does, and its summary counts the refusals `--force` does not skip
+  ([#737](../../../issues/737)).
+- [A rented Linux host](rented-linux-host.md) is a new page on running a team on a Linux machine rented
+  for a period of work: what persists on a volume of its own, the credentials on a tmpfs only, attaching
+  over ssh, starting and ending a period with `pause`, and hardening the host. It was not checked on a
+  rented host ([#703](../../../issues/703)).
+
+**The merge train's whole run can be a CI run** ([#733](../../../issues/733))
+
+- Where a workflow file of the base runs the test suite on a push to a `stack/` branch,
+  `fabrikito:merge-train` pushes the top commit of the stack it gates to a `stack/` branch of its own, and
+  every such workflow's run on that commit is the whole run; the host does not run the suite. Only a run
+  that meets step 6's conditions counts (its workflow and job, a push on that branch, its commit and tree,
+  success, a first attempt, no narrowing). Without such a workflow, the host runs the suite as before.
+- The train pushes only to `stack/` branches it names, each a new branch, never to the base or a pull
+  request's branch, and a stack never holds a fork's pull request or a private-fix commit. At every end
+  it deletes the `stack/` branches it pushed, and a `-base` branch it took as its own.
+- The whole `.github/` folder is on the gate's list, so a pull request that changes anything under it is
+  a change to the gate that the owner names at the merge.
+- A failure on macOS only, with a host that is not a Mac, is bisected in CI one step at a time; the
+  counts compared are a CI macOS run's against the base's CI macOS run. The merge gate comment gains a
+  `CI whole runs:` line, and its base citation's counts are the CI macOS run's where the run was in CI.
+  See [Before a merge](gate.md#before-a-merge) ([#748](../../../issues/748)).
 
 **For contributors**
 
