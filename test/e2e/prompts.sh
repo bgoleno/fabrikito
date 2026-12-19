@@ -341,7 +341,7 @@ done
   || bad "the shared prompt's pre-task gate line:$bg_bad"
 st=$(tr '\n' ' ' < $SRC/plugin/skills/start-task/SKILL.md | tr -s ' ')
 bg_bad=
-case "$st" in *"What you run on the base is what your prompt's **Testing** section says: not the whole gate, which ran when the base was merged."*) ;; *) bg_bad="$bg_bad rule";; esac
+case "$st" in *"Otherwise, what you run on the base is what your prompt's **Testing** section says: not the whole gate, which ran when the base was merged."*) ;; *) bg_bad="$bg_bad rule";; esac
 case "$st" in *'gh api "repos/<repo>/commits/<base SHA>/pulls"'*) ;; *) bg_bad="$bg_bad pr";; esac
 case "$st" in *"the EM's merge gate comment"*) ;; *) bg_bad="$bg_bad comment";; esac
 case "$st" in *'Run the gate'"'"'s quick checks there'*) ;; *) bg_bad="$bg_bad quick";; esac
@@ -395,6 +395,127 @@ for pk in "" "prompts: { common: $T/pc.md }"; do
 done
 [ -z "$ts_bad" ] && ok "every example seat's prompt has exactly one generated Testing section, between the shared text and the role's, stating the balanced process with no E2E_AREAS, and a team with its own or no common file gets it too" \
   || bad "the generated Testing section:$ts_bad"
+echo "--- testing.pace picks the preset every seat's Testing section states (#735)"
+# Step 2 of #639: testing: { pace: thorough | balanced | lean }. The presets differ only in what the author
+# runs at each head (the suite whole, the touched parts, or the quick checks alone); every one keeps the red
+# run, the one whole run on the stacked merge gate, and citing it before a task. No key, an empty mapping and
+# pace: balanced render the same section, the one #640 generates (the case above checks its text).
+tsec() { rp | sed -n '/^## Testing$/,/^$/p'; }
+tp_bad=
+mk ""; tp_none=$(tsec)
+mk "" "testing: {}"; [ "$(tsec)" = "$tp_none" ] || tp_bad="$tp_bad empty"
+mk "" "testing: { pace: balanced }"; [ "$(tsec)" = "$tp_none" ] || tp_bad="$tp_bad balanced"
+[ -n "$tp_none" ] && [ "$tp_none" = "$pts" ] || tp_bad="$tp_bad default"
+tp_narrow="At each head, the author runs every check the base defines, with the test suite narrowed to the parts the change touches by the repository's own option"
+tp_whole='At each head, the author runs every check the base defines, the test suite whole.'
+tp_quick="At each head, the author runs the gate's quick checks (every check but the test suite), and the test suite whole for a change to the gate."
+for pc in balanced:tp_narrow thorough:tp_whole lean:tp_quick; do
+  pace=${pc%%:*}; mk "" "testing: { pace: $pace }"; s=$(tsec); flat=$(printf '%s\n' "$s" | tr '\n' ' ' | tr -s ' ')
+  [ "$(printf '%s\n' "$s" | grep -c -x '## Testing')" = 1 ] || tp_bad="$tp_bad $pace(count)"
+  for v in tp_narrow tp_whole tp_quick; do
+    eval "want=\$$v"
+    case "$flat" in *"$want"*) [ "$v" = "${pc#*:}" ] || tp_bad="$tp_bad $pace(has:$v)";; *) [ "$v" != "${pc#*:}" ] || tp_bad="$tp_bad $pace(no:$v)";; esac
+  done
+  for w in 'Before a task, do not run the whole gate on the base' 'runs the new cases red on the old code' \
+    'runs the whole gate once on the stack, bisecting on a failure'; do
+    case "$flat" in *"$w"*) ;; *) tp_bad="$tp_bad $pace(common)";; esac
+  done
+  case "$flat" in *E2E_AREAS*) tp_bad="$tp_bad $pace(E2E_AREAS)";; esac
+done
+mk "" "testing: { pace: lean }"
+# Under lean the gate skills have no suite run at the head to wait for, but for a change to the gate: the section
+# says what reviewers and QA cite in its place (tl on #745), and the merge gate is the first whole run of the rest.
+case "$(tsec | tr '\n' ' ')" in *'Reviewers and QA cite those results, with the red run, in place of a run of the suite at the head, which this pace has only for a change to the gate'*) ;; *) tp_bad="$tp_bad lean(cite)";; esac
+case "$(tsec | tr '\n' ' ')" in *'that is the first whole run of a change other than a change to the gate'*) ;; *) tp_bad="$tp_bad lean(merge)";; esac
+for pace in balanced thorough; do
+  mk "" "testing: { pace: $pace }"
+  case "$(tsec | tr '\n' ' ')" in *'Reviewers and QA cite that run and run the suite again only when the review finds a reason'*) ;; *) tp_bad="$tp_bad $pace(cite)";; esac
+done
+[ -z "$tp_bad" ] && ok "testing.pace: no key, {} and balanced render the #640 section, thorough, balanced and lean each state their own author run and keep the red run, the merge gate and citing the base, and lean says what reviewers cite" \
+  || bad "testing.pace in the Testing section:$tp_bad"
+mk ""; out=$($S -c $T/v.yaml check 2>&1)
+mk "" "testing: { pace: lean }"; out2=$($S -c $T/v.yaml check 2>&1)
+echo "$out" | grep -qxF 'testing   : pace balanced (default): author_run areas, red_run required, merge_gate whole, pre_task cite' \
+  && echo "$out2" | grep -qxF 'testing   : pace lean (testing.pace): author_run quick, red_run required, merge_gate whole, pre_task cite' \
+  && ok "check prints the testing line: the effective settings and where the pace came from" \
+  || { bad "check's testing line"; printf '%s\n%s\n' "$out" "$out2" | grep -F testing; }
+reject "a testing that is not a mapping" 'testing must be a mapping, such as testing: { pace: balanced }' "" "testing: [balanced]"
+reject "an unknown key under testing, escaped" 'testing.pa\x07ce is not a key: testing takes pace, author_run, red_run, merge_gate, pre_task' "" 'testing: { "pa\ace": lean }'
+reject "a testing.pace outside the list, escaped" 'testing.pace must be one of thorough, balanced, lean (got fast\x1B[31m)' "" 'testing: { pace: "fast\e[31m" }'
+reject "a testing.pace that is not a string" 'testing.pace must be one of thorough, balanced, lean (got true)' "" "testing: { pace: true }"
+reject "an empty testing.pace" 'testing.pace must be one of thorough, balanced, lean (got nothing)' "" "testing: { pace: }"
+echo "--- an override of one testing key changes only that key's sentence and check field (#736)"
+# Step 3 of #639: author_run, red_run, pre_task and merge_gate (whole only) next to pace, each replacing its
+# own key of the preset. The presets differ only in author_run, so overriding it to another preset's value
+# must render that preset's section exactly; the other keys are checked by swapping their one sentence in
+# the preset's section (to_sec), or, for pre_task, whose sentence is the whole first bullet, line by line.
+to_sec() { printf '%s\n' "$1" | ruby -e 'a, b = ARGV; s = STDIN.read; exit 1 unless s.include?(a); print s.sub(a, b)' "$2" "$3"; }
+to_red='The author also runs the new cases red on the old code, and posts each result with the parts it ran and its counts.'
+to_opt='The author may also run the new cases red on the old code (optional on this team), and posts each result with the parts it ran and its counts.'
+to_bad=
+for to_pc in balanced:thorough:whole balanced:lean:quick thorough:balanced:areas lean:thorough:whole; do
+  to_p=${to_pc%%:*}; to_q=${to_pc#*:}; to_v=${to_q#*:}; to_q=${to_q%%:*}
+  mk "" "testing: { pace: $to_q }"; to_want=$(tsec)
+  mk "" "testing: { pace: $to_p, author_run: $to_v }"; [ -n "$to_want" ] && [ "$(tsec)" = "$to_want" ] || to_bad="$to_bad $to_p+author_run:$to_v"
+done
+for to_p in balanced thorough lean; do
+  mk "" "testing: { pace: $to_p }"; to_base=$(tsec)
+  # An override equal to the preset's value, and merge_gate's one value, render the preset's section.
+  for to_kv in "red_run: required" "merge_gate: whole" "pre_task: cite"; do
+    mk "" "testing: { pace: $to_p, $to_kv }"; [ "$(tsec)" = "$to_base" ] || to_bad="$to_bad $to_p+$to_kv(same)"
+  done
+  to_want=$(to_sec "$to_base" "$to_red" "$to_opt") || to_bad="$to_bad $to_p(no red sentence)"
+  # Under lean, what reviewers cite names the red run; with the red run optional it names it only where it ran.
+  [ $to_p = lean ] && { to_want=$(to_sec "$to_want" 'cite those results, with the red run, in place' 'cite those results, with the red run if the author ran one, in place') || to_bad="$to_bad lean(no cite)"; }
+  mk "" "testing: { pace: $to_p, red_run: optional }"; [ "$(tsec)" = "$to_want" ] || to_bad="$to_bad $to_p+red_run:optional"
+  mk "" "testing: { pace: $to_p, pre_task: run }"; to_got=$(tsec)
+  [ "$(printf '%s\n' "$to_got" | sed 2d)" = "$(printf '%s\n' "$to_base" | sed 2d)" ] || to_bad="$to_bad $to_p+pre_task:run(rest)"
+  to_l2=$(printf '%s\n' "$to_got" | sed -n 2p)
+  case "$to_l2" in "- Before a task, run the whole gate on the base (every check the base defines, the test suite whole)"*'run-exclusive'*'report its result line in place of a citation of the base'"'"'s merge gate'*) ;; *) to_bad="$to_bad $to_p+pre_task:run(text)";; esac
+  case "$to_l2" in *'do not run the whole gate'*) to_bad="$to_bad $to_p+pre_task:run(old)";; esac
+done
+[ -z "$to_bad" ] && ok "testing overrides: author_run, red_run and pre_task each change only their own sentence of the preset's section, and an override equal to the preset's value, or merge_gate: whole, renders the preset's" \
+  || bad "testing overrides in the Testing section:$to_bad"
+to_bad=
+for to_c in "pace: thorough, pre_task: run|pace thorough (testing.pace): author_run whole, red_run required, merge_gate whole, pre_task run (override)" \
+  "red_run: optional|pace balanced (default): author_run areas, red_run optional (override), merge_gate whole, pre_task cite" \
+  "pace: lean, author_run: areas, merge_gate: whole|pace lean (testing.pace): author_run areas (override), red_run required, merge_gate whole, pre_task cite" \
+  "pace: balanced, author_run: areas, red_run: required|pace balanced (testing.pace): author_run areas, red_run required, merge_gate whole, pre_task cite"; do
+  mk "" "testing: { ${to_c%%|*} }"; out=$($S -c $T/v.yaml check 2>&1)
+  echo "$out" | grep -qxF "testing   : ${to_c#*|}" || { to_bad="$to_bad {${to_c%%|*}}"; echo "$out" | grep -F testing; }
+done
+[ -z "$to_bad" ] && ok "check marks an override (override) on its own field only, and an override equal to the preset's value not at all" \
+  || bad "check's testing line with overrides:$to_bad"
+reject "an unknown key under testing, naming every key" 'testing.speed is not a key: testing takes pace, author_run, red_run, merge_gate, pre_task' "" "testing: { speed: lean }"
+reject "a testing.author_run outside its list, escaped" 'testing.author_run must be one of whole, areas, quick (got fast\x1B[31m)' "" 'testing: { author_run: "fast\e[31m" }'
+reject "a testing.red_run that is not a string" 'testing.red_run must be one of required, optional (got true)' "" "testing: { pace: lean, red_run: true }"
+reject "a testing.merge_gate other than whole" 'testing.merge_gate must be one of whole (got none)' "" "testing: { merge_gate: none }"
+reject "an empty testing.pre_task" 'testing.pre_task must be one of cite, run (got nothing)' "" "testing: { pre_task: }"
+# The combination check: no whole run of the test suite before a merge, or nothing for pre_task: cite to cite,
+# is refused naming the keys. merge_gate has the one value whole (the owner's decision on #639), so neither is
+# reachable from a team file: the case runs a copy of the lib whose merge_gate list also takes none.
+# The copy sits where an install has its lib, beside links to the plugin and roles that the lib finds from there.
+to_bad=; rm -rf "$T/tc736"; mkdir -p "$T/tc736/lib"; cp "$SRC"/lib/*.rb "$T/tc736/lib/"; ln -s "$SRC/plugin" "$T/tc736/plugin"; ln -s "$SRC/roles" "$T/tc736/roles"
+sed "s/'merge_gate' => %w\[whole\]/'merge_gate' => %w[whole none]/" "$SRC/lib/team_config.rb" > "$T/tc736/lib/team_config.rb"
+grep -qF "'merge_gate' => %w[whole none]" "$T/tc736/lib/team_config.rb" || to_bad="$to_bad patch"
+for to_c in "pace: balanced, merge_gate: none|testing: merge_gate: none needs author_run: whole, or no whole test suite runs before a merge" \
+  "pace: lean, merge_gate: none, pre_task: run|testing: merge_gate: none needs author_run: whole, or no whole test suite runs before a merge" \
+  "pace: thorough, merge_gate: none|testing: merge_gate: none needs pre_task: run, as pre_task: cite needs a merge gate to cite"; do
+  mk "" "testing: { ${to_c%%|*} }"; out=$(TEAM_STATE_DIR=$T/state ruby "$T/tc736/lib/team_config.rb" $T/v.yaml validate 2>&1); rc=$?
+  [ $rc -ne 0 ] && echo "$out" | grep -qF "${to_c#*|}" || { to_bad="$to_bad {${to_c%%|*}}(rc=$rc)"; echo "$out" | tail -2; }
+done
+mk "" "testing: { pace: balanced, merge_gate: whole }"; TEAM_STATE_DIR=$T/state ruby "$T/tc736/lib/team_config.rb" $T/v.yaml validate >/dev/null 2>&1 || to_bad="$to_bad whole"
+[ -z "$to_bad" ] && ok "the testing combination check refuses a merge gate with no whole suite before it, or nothing to cite, naming the keys (on a lib that takes merge_gate: none)" \
+  || bad "the testing combination check:$to_bad"
+# start-task step 4 under pre_task: run: the seat runs the whole gate on the base under run-exclusive, and
+# reports its result line in place of the citation.
+st=$(tr '\n' ' ' < $SRC/plugin/skills/start-task/SKILL.md | tr -s ' ')
+to_bad=
+case "$st" in *'If your **Testing** section says to run the whole gate on the base'*) ;; *) to_bad="$to_bad when";; esac
+case "$st" in *'run-exclusive'*'report its result line in place of the citation'*) ;; *) to_bad="$to_bad run";; esac
+case "$st" in *'If the whole gate fails on the base, the failure is not yours to fix under this issue'*) ;; *) to_bad="$to_bad fail";; esac
+[ -z "$to_bad" ] && ok "start-task, when the Testing section says to run the whole gate on the base, runs it under run-exclusive and reports its result line in place of a citation" \
+  || bad "start-task under pre_task: run:$to_bad"
 echo "--- the EM starts every message to the owner with a time read from the clock (#486)"
 # The owner reads the EM's updates hours apart: each one starts with the host's local time, read from the clock
 # when it is written, never guessed or carried over, and with the date once the date has changed. It is

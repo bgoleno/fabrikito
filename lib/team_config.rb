@@ -135,7 +135,27 @@ $VERBOSE = nil
 Encoding.default_external = Encoding::UTF_8
 $VERBOSE = verbose
 
-TOP_KEYS = %w[team owner repo project storage state sessions display prompts kickoff permissions roles other_teams limits review].freeze
+TOP_KEYS = %w[team owner repo project storage state sessions display prompts kickoff permissions roles other_teams limits review
+              testing].freeze
+# testing (#735, step 2 of #639): the pace a team tests at, a preset its pace names. Each preset sets the same
+# four keys; they differ only in what the author runs at each head. Every preset keeps the red run, one whole run
+# on the stacked merge gate and citing it before a task (the owner's decisions on #639: lean keeps the red run,
+# and the merge gate has the one value). Next to pace, a key of the preset may be overridden alone (#736, step
+# 3): each override replaces its own key and nothing else, from the values TESTING_VALUES lists. merge_gate has
+# the one value whole until a team asks for more (the owner's decision 1 on #639).
+TESTING_VALUES = {
+  'author_run' => %w[whole areas quick],
+  'red_run' => %w[required optional],
+  'merge_gate' => %w[whole],
+  'pre_task' => %w[cite run]
+}.freeze
+TESTING_KEYS = (%w[pace] + TESTING_VALUES.keys).freeze
+TESTING_PRESETS = {
+  'thorough' => { 'author_run' => 'whole', 'red_run' => 'required', 'merge_gate' => 'whole', 'pre_task' => 'cite' },
+  'balanced' => { 'author_run' => 'areas', 'red_run' => 'required', 'merge_gate' => 'whole', 'pre_task' => 'cite' },
+  'lean' => { 'author_run' => 'quick', 'red_run' => 'required', 'merge_gate' => 'whole', 'pre_task' => 'cite' }
+}.freeze
+TESTING_DEFAULT_PACE = 'balanced'
 # review: the roles that review a PR changing one folder, by key (#507). Only knowledge is built; another folder
 # would be another key here, with its folder in REVIEW_FOLDERS.
 REVIEW_KEYS = %w[knowledge].freeze
@@ -527,6 +547,69 @@ class TeamConfig
     return 'none set for the knowledge pages (review.knowledge)' if set.empty?
 
     "a PR that changes a file under #{REVIEW_FOLDERS['knowledge']} is reviewed by #{set.join(', ')} too (review.knowledge)"
+  end
+
+  # The combinations of effective settings that are refused, each naming its keys (#736): no whole run of the
+  # test suite before a merge, or a merge gate run that pre_task: cite has nothing to cite from. While
+  # merge_gate takes only whole, neither is reachable; a value added to its list meets this check, not a gap.
+  TESTING_UNSAFE = [
+    lambda { |s|
+      "merge_gate: #{s['merge_gate']} needs author_run: whole, or no whole test suite runs before a merge" \
+        if s['merge_gate'] != 'whole' && s['author_run'] != 'whole'
+    },
+    lambda { |s|
+      "merge_gate: #{s['merge_gate']} needs pre_task: run, as pre_task: cite needs a merge gate to cite" \
+        if s['merge_gate'] != 'whole' && s['pre_task'] == 'cite'
+    }
+  ].freeze
+
+  # testing (#735, #736). A key, or a value that is not a string, is shown as log_field shows a field (#561).
+  def validate_testing
+    return unless @c.key?('testing')
+
+    t = @c['testing']
+    die 'testing must be a mapping, such as testing: { pace: balanced }' unless t.is_a?(Hash)
+    t.each_key do |k|
+      die "testing.#{log_field(k.to_s)} is not a key: testing takes #{TESTING_KEYS.join(', ')}" unless TESTING_KEYS.include?(k)
+    end
+    t.each do |k, v|
+      list = k == 'pace' ? TESTING_PRESETS.keys : TESTING_VALUES.fetch(k)
+      next if v.is_a?(String) && list.include?(v)
+
+      got = v.to_s.empty? ? 'nothing' : log_field(v.to_s)
+      die "testing.#{k} must be one of #{list.join(', ')} (got #{got})"
+    end
+    TESTING_UNSAFE.each do |rule|
+      msg = rule.call(testing_settings)
+      die "testing: #{msg}" if msg
+    end
+  end
+
+  # The pace the team file names, or the default. validate checks the value first.
+  def testing_pace
+    t = @c['testing']
+    t.is_a?(Hash) && t['pace'] ? t['pace'] : TESTING_DEFAULT_PACE
+  end
+
+  # The overrides the team file sets (#736): its keys other than pace, in the preset's order.
+  def testing_overrides
+    t = @c['testing']
+    t.is_a?(Hash) ? TESTING_VALUES.keys.select { |k| t.key?(k) }.to_h { |k| [k, t[k]] } : {}
+  end
+
+  # The effective settings: the pace's preset, each key the team file overrides replaced, nothing else.
+  def testing_settings
+    TESTING_PRESETS.fetch(testing_pace).merge(testing_overrides)
+  end
+
+  # For check: the effective settings and where they came from. A key is marked (override) only where its
+  # value differs from the preset's; an override equal to it is shown as the preset's (#639's design).
+  def testing_summary
+    t = @c['testing']
+    src = t.is_a?(Hash) && t['pace'] ? 'testing.pace' : 'default'
+    preset = TESTING_PRESETS.fetch(testing_pace)
+    fields = testing_settings.map { |k, v| "#{k} #{v}#{v == preset[k] ? '' : ' (override)'}" }
+    "pace #{testing_pace} (#{src}): #{fields.join(', ')}"
   end
 
   def validate_docs_repos
@@ -1055,19 +1138,59 @@ class TeamConfig
   # rule: every line counts toward the prompt budget (#117), and the EM's prompt is near its cap. It names no
   # skill a seat may not use (merge-train is the EM's): the e2e reads a writer's render naming one as a writer
   # listing it.
+  #
+  # The text follows the effective settings (#735): testing.pace picks the preset, and the author-run sentence
+  # is the one the presets differ in. With no key the section is the balanced one, byte for byte what #640
+  # rendered. Each key has a sentence per value (#736), so an override changes its own sentence and no other:
+  # pre_task is the first bullet, the others are sentences of the second. Under quick, what reviewers cite
+  # names the red run, and names it only where the author ran one when red_run is optional: the one place
+  # where a sentence reads two keys.
+  TESTING_PRE_TASK = {
+    'cite' => 'Before a task, do not run the whole gate on the base: it ran when the base was merged. Cite that run ' \
+              '(the base commit, its result line and a link to it; `fabrikito:start-task` says where to find it), and run ' \
+              "the gate's quick checks there (every check but the test suite: format, lint, types, syntax). If the base " \
+              'has no passing whole gate on record, ask the EM.',
+    'run' => 'Before a task, run the whole gate on the base (every check the base defines, the test suite whole), as ' \
+             'a heavy command under `@@SCRIPT@@ run-exclusive --`, and report its result line in place of a citation of ' \
+             "the base's merge gate (`fabrikito:start-task` says how). If it fails there, tell the EM."
+  }.freeze
+  TESTING_RED_RUN = {
+    'required' => 'The author also runs the new cases red on the old code, and posts each result with the parts it ' \
+                  'ran and its counts.',
+    'optional' => 'The author may also run the new cases red on the old code (optional on this team), and posts each ' \
+                  'result with the parts it ran and its counts.'
+  }.freeze
+  TESTING_MERGE_GATE = {
+    'whole' => 'Before merging, the engineering manager stacks the cleared pull requests on the base and runs the ' \
+               'whole gate once on the stack, bisecting on a failure'
+  }.freeze
+  TESTING_AUTHOR_RUN = {
+    'whole' => 'At each head, the author runs every check the base defines, the test suite whole.',
+    'areas' => 'At each head, the author runs every check the base defines, with the test suite narrowed to the parts ' \
+               "the change touches by the repository's own option (its contribution guide names it): the parts whose " \
+               'files the change edits or that read a file it edits, with the parts they need, and whole where it cannot ' \
+               'be narrowed and for a change to the gate.',
+    'quick' => "At each head, the author runs the gate's quick checks (every check but the test suite), and the test suite " \
+               'whole for a change to the gate.'
+  }.freeze
+  # Under quick there is no run of the suite at the head to cite, but for a change to the gate. The gate skills
+  # (review-pr step 6, verify-behavior step 7) wait for one, so the section says what stands in for it (tl on
+  # #745): the prompt wins where it and a skill differ.
+  def testing_quick_cite(red_run)
+    red = red_run == 'required' ? 'with the red run' : 'with the red run if the author ran one'
+    "Reviewers and QA cite those results, #{red}, in place of a run of the suite at the head, which this pace has " \
+      'only for a change to the gate, and run the suite'
+  end
+
   def testing_section
+    s = testing_settings
+    quick = s['author_run'] == 'quick'
     ['## Testing',
-     '- Before a task, do not run the whole gate on the base: it ran when the base was merged. Cite that run ' \
-     '(the base commit, its result line and a link to it; `fabrikito:start-task` says where to find it), and run ' \
-     "the gate's quick checks there (every check but the test suite: format, lint, types, syntax). If the base " \
-     'has no passing whole gate on record, ask the EM.',
-     '- At each head, the author runs every check the base defines, with the test suite narrowed to the parts ' \
-     "the change touches by the repository's own option (its contribution guide names it): the parts whose " \
-     'files the change edits or that read a file it edits, with the parts they need, and whole where it cannot ' \
-     'be narrowed and for a change to the gate. The author also runs the new cases red on the old code, and ' \
-     'posts each result with the parts it ran and its counts. Reviewers and QA cite that run and run the suite ' \
-     'again only when the review finds a reason. Before merging, the engineering manager stacks the cleared ' \
-     'pull requests on the base and runs the whole gate once on the stack, bisecting on a failure. Report ' \
+     "- #{TESTING_PRE_TASK.fetch(s['pre_task'])}",
+     "- #{TESTING_AUTHOR_RUN.fetch(s['author_run'])} #{TESTING_RED_RUN.fetch(s['red_run'])} " \
+     "#{quick ? testing_quick_cite(s['red_run']) : 'Reviewers and QA cite that run and run the suite again'} only " \
+     "when the review finds a reason. #{TESTING_MERGE_GATE.fetch(s['merge_gate'])}" \
+     "#{quick ? '; that is the first whole run of a change other than a change to the gate' : ''}. Report " \
      'the actual result of every check you run, and say which checks run ' \
      'only in CI and could not be run locally.'].join("\n") + "\n"
   end
@@ -3249,6 +3372,7 @@ class TeamConfig
     validate_workdir_same unless missing_ok
     validate_limits
     validate_review
+    validate_testing
     prompts_common
     prompts_project
     roles.each_key { |id| render(id) } # unknown @@placeholders and a project label fail here, not at launch
@@ -3341,6 +3465,7 @@ when 'get'
   when 'hooks.note' then puts cfg.hooks_note.to_s
   when 'prompts.summary' then puts cfg.prompts_summary
   when 'review.summary' then puts cfg.review_summary
+  when 'testing.summary' then puts cfg.testing_summary
   when 'prompts.warning' then puts cfg.prompts_warning
   when 'repo.bootstrap' then puts(cfg.bootstrap || '')
   when 'repo.copy' then puts cfg.copy_paths
