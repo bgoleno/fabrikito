@@ -73,9 +73,7 @@ What differs from macOS:
   without `hidepid`. Either costs the protection `hidepid` gives: a member of that group sees every
   process's `/proc` entries, other users' command lines included, and your seats get the group too once
   you log in again with it, so on a host you share with other users every seat sees their processes;
-  mounting `/proc` without `hidepid` lets every user see them. To keep it from the seats, give the group
-  to the `pause` run alone, for example `sudo -g <group> ./fabrikito pause --yes` under a sudoers rule
-  that allows that group, rather than adding your user to it.
+  mounting `/proc` without `hidepid` lets every user see them.
 - **A UTF-8 locale.** `check` warns when the locale's character set is not UTF-8: `say` finds Claude
   Code's input box by the box-drawing characters it draws, and could refuse every send. Set
   `LANG=C.UTF-8`, or another UTF-8 locale, where `up` runs. The end-to-end test does not need one: it
