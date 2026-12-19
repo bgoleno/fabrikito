@@ -151,7 +151,8 @@ job's first.
 A second GitHub Actions job (`.github/workflows/macos.yml`, [#702](../../../issues/702)) runs the syntax
 checks, `test/lint-portable.sh` and the whole end-to-end test on a GitHub-hosted macOS runner (`macos-26`,
 arm64), on every pull request and every push to a `stack/` branch. Its check, `e2e-macos`, is not
-required before a merge to `main`.
+required before a merge to `main` by GitHub, but the merge train needs its run on the stack's
+`stack/` push to pass before it merges anything ([Before a merge](gate.md#before-a-merge)).
 
 Both jobs run on a push to a `stack/` branch ([#732](../../../issues/732)) so that the merge train can
 cite a whole run on the exact tree it merges: it pushes the top commit of the stack it gates to such a

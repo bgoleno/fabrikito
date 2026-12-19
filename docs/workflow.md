@@ -177,8 +177,9 @@ of the gate per head. They are prompt and skill text: nothing in the launcher en
   narrowed and for a change to the gate, runs the new cases red on the old code, and posts each result
   with the parts it ran and its counts. Reviewers and QA cite that run and do not run the suite again
   unless the review finds a reason. Before merging, the engineering manager stacks the cleared pull
-  requests on the base and runs the whole gate once on the stack; on a failure it runs the gate on part
-  of the stack to find the pull request at fault (`fabrikito:merge-train` step 6). In this repository
+  requests on the base and gates the stack once with the whole gate (the test suite in CI or on the
+  host, [Before a merge](gate.md#before-a-merge)); on a failure it runs the gate on part of the stack
+  to find the pull request at fault (`fabrikito:merge-train` step 6). In this repository
   the narrowed run is `E2E_AREAS` ([A run of some areas](testing.md#a-run-of-some-areas)), and its
   result line names the areas it ran. The author posts the result as a pull request comment that starts
   with the author's role id and names the head
@@ -204,7 +205,9 @@ of the gate per head. They are prompt and skill text: nothing in the launcher en
   manager gates exactly what lands: the pull requests stacked on the base in order, each with the
   gate's quick checks, and the whole test suite once, on the top of the stack, before any of them
   merges (steps 3 and 6; one whole run per stacked batch, the owner's pace ruling,
-  [#453](../../../issues/453)). That run, not a reviewer's, is the last whole run before such a merge.
+  [#453](../../../issues/453)). That run is in CI, on the top of the stack pushed to a `stack/` branch,
+  where the base has a workflow that runs on such a push, and on the host otherwise
+  ([Before a merge](gate.md#before-a-merge)). That run, not a reviewer's, is the last whole run before such a merge.
   If it fails, the engineering manager bisects the stack to find the first pull request at fault and
   merges only those below it; before any merge, it compares the run's counts with the base's last whole
   run. A lower merge of the stack has no whole run of its own, and the merge gate comment says so (step
