@@ -210,7 +210,9 @@ beside the running one. The same holds for a move back to `default`.
   `check` prints a `testing` line with the pace, and refuses an unknown key under `testing` or a value
   outside its key's list ([#735](../../../issues/735), [Testing](team-file.md#testing)).
 - Next to `pace`, the keys `author_run`, `red_run`, `merge_gate` and `pre_task` each override one key of
-  the preset and change only its own sentence of the section. `pre_task: run` has a seat run the whole
+  the preset and change only its own sentence of the section, with one exception: under
+  `author_run: quick`, `red_run: optional` also changes what reviewers and QA cite, which then names the
+  red run only where the author ran one. `pre_task: run` has a seat run the whole
   gate on the base under `run-exclusive` before a task and report its result line in place of the
   citation (`fabrikito:start-task` step 4); `red_run: optional` makes the red run optional;
   `merge_gate` takes only `whole`. `check`'s `testing` line marks an override `(override)`, and a
