@@ -27,6 +27,12 @@ A team that 0.4.0 started from such a path is refused there too, `down` included
 0.4.0 (`./fabrikito -c <team file> down --yes`) before you upgrade, then move the team file or rename its folder
 ([Which team file](commands.md#which-team-file)).
 
+A team you start with `TEAM_STATE_DIR` naming a folder other than the team file's own needs one flag the
+first time ([#694](../../../issues/694), below). 0.4.0 wrote no record of the team file in a state
+folder, so `up` finds such a folder not empty and with no record, and refuses it. Pass
+`up --state-from-env` once, when the folder is meant: `up` then writes the record, and later runs need no
+flag. The same holds after you move or rename the team file.
+
 One case needs a step: a team on the default server, run from a shell outside tmux whose `TMUX_TMPDIR`
 names a folder with a colon in its name, or a file. 0.4.0 ran such a team on the server under `/tmp`;
 0.5.0 reads `TMUX_TMPDIR` as tmux does ([#605](../../../issues/605), below), so it looks for the seats
@@ -197,6 +203,12 @@ beside the running one. The same holds for a move back to `default`.
   head, the author runs the checks with the suite narrowed to what the change touches, and the EM runs
   the whole gate once on the stacked pull requests. The gate skills point to it, and no skill names
   `E2E_AREAS`. A team whose shared prompt is its own file gets it too ([Gate](gate.md)).
+- A new top-level key, `testing.pace`, picks the pace that section states: `thorough` (the author runs
+  the whole suite at each head), `balanced` (the default: the areas the change touches) or `lean` (the
+  quick checks, and the whole suite only for a change to the gate). Every pace keeps the red run, the
+  merge gate's whole run and the base's cited gate. Without the key, the section reads as before.
+  `check` prints a `testing` line with the pace, and refuses another key under `testing` or another
+  value ([#735](../../../issues/735), [Testing](team-file.md#testing)).
 
 **The tmux lines of `check`** ([#320](../../../issues/320))
 
@@ -271,9 +283,22 @@ beside the running one. The same holds for a move back to `default`.
   character, before it looks for the file, with the path escaped in the message. It checks the path as
   given and the one it resolves to, so a relative path from a folder with such a name is refused too.
   See the upgrade step above and [Which team file](commands.md#which-team-file).
-- Most of the commands that fabrikito suggests with `-c` name the launcher and the team file quoted for
-  a shell, so a path with a space pastes as one word. A few messages still print them as they are
-  ([#723](../../../issues/723)).
+- Every command that fabrikito suggests prints each path in it quoted for a shell (the launcher, the team
+  file, `test/live-env.sh`, `repo.path`), so a path with a space or a quote pastes as one word. A plain
+  path prints as before ([#723](../../../issues/723)).
+- The team file's path and the launcher's own folder resolve against the current folder only: an
+  exported `CDPATH` no longer sends them to another folder, and a path that starts with a dash is no
+  longer read as an option ([#723](../../../issues/723)).
+
+**`up` refuses a state folder from `TEAM_STATE_DIR` that another team file started** ([#694](../../../issues/694))
+
+- When `TEAM_STATE_DIR` names a folder other than the team file's own, `up` refuses it if its record
+  (`team-file`) names another team file, or if it holds anything and has no record, from any shell and
+  for any team file. It refuses before it writes anything or makes a tmux call, and names the folder,
+  the recorded team file and how to go on: unset the variable, name the team file you meant with `-c`,
+  or pass `up --state-from-env` when the folder is meant. A missing or empty folder, or one whose record
+  names this team file, is taken as before. See the upgrade step above and
+  [The state folder from the environment](commands.md#the-state-folder-from-the-environment).
 
 **Prompts show the launcher's path as one shell word** ([#728](../../../issues/728))
 
