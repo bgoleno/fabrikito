@@ -303,4 +303,27 @@ mkdir -p $PZS/resume; printf 'role: pa\nbranch: pz-old\n' > $PZS/resume/pa
 pzr $S -c $T/pz.yaml pause --yes
 [ $rc = 0 ] && echo "$out" | grep -qF "skip   pa: no worktree" && [ ! -e $PZS/resume/pa ] \
   && ok "pause removes an old resume record of a worktree seat that has no worktree now" || { bad "pause with an old record and no worktree"; pz_show; }
+
+# The state folder's path in pause's own lines (#744): what a dry run would do, each resume record and the
+# closing line show it escaped, as the lines of up and say do. A team of its own in a state folder whose name
+# holds a format character (U+202E): no control character, so the folder is taken, and one a terminal acts on.
+pzu_rlo=$'\342\200\256'
+PZU="$T/pzu${pzu_rlo}x"; PZUS="$T/pzu\\xE2\\x80\\xAEx"
+printf 'team: pzu\nrepo: { path: %s/repo, github: local/origin.git, base: origin/main }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { prefix: pzu, tmux_server: own, claude: { wrapper: %s/bin/wrap } }\nroles:\n  pu: { title: PU, workdir: { type: worktree }, prompt_text: "pu" }\n' \
+  $T $VOL $ROOT $T > $T/pzu.yaml
+pzur() { out=$(env -u TMUX -u TMUX_TMPDIR "TEAM_STATE_DIR=$PZU" "FABRIKITO_RUN_LOCK=$T/pzlock/lock" TEAM_VIEW=0 "$@" 2>&1 </dev/null); rc=$?; }
+pzu_noraw() { ! printf '%s' "$out" | LC_ALL=C grep -qF -- "$pzu_rlo"; }
+pzu_show() { echo "rc=$rc"; echo "$out" | LC_ALL=C cat -v | LC_ALL=C cut -c1-400 | head -12; }
+pzur $S -c $T/pzu.yaml up --no-view
+mkdir -p "$PZU/notes"; printf 'Status: free\npu\n' > "$PZU/notes/pu.md"
+pzur $S -c $T/pzu.yaml pause
+[ $rc = 0 ] && echo "$out" | grep -qF "write a resume record for each worktree seat in $PZUS/resume; rerun with --yes" && pzu_noraw && [ ! -e "$PZU/resume" ] \
+  && ok "pause's dry run shows the state folder escaped where it names the resume folder (#744)" || { bad "pause dry run with U+202E in the state folder's name"; pzu_show; }
+pzur $S -c $T/pzu.yaml pause --yes
+[ $rc = 0 ] && echo "$out" | grep -qF "resume pu: $PZUS/resume/pu (detached at " && echo "$out" | grep -qF "Carry the state folder $PZUS to the new host" && pzu_noraw && [ -f "$PZU/resume/pu" ] \
+  && ok "pause shows the state folder escaped in each resume record's line and in its closing line, and writes the record in the folder itself (#744)" || { bad "pause --yes with U+202E in the state folder's name"; pzu_show; ls -A "$PZU/resume" 2>&1 | LC_ALL=C cat -v; }
+# Where pause did not stop that team, down does: no seat of it outlives the area. Its worktree goes, as the
+# others' did above: the run's folder on the volume is checked empty at the end.
+pzur $S -c $T/pzu.yaml down --yes
+git -C $T/repo worktree remove --force "$VOL/$ROOT/team-pu" 2>/dev/null
 e2e_end=pause
