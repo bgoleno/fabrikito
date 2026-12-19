@@ -151,7 +151,8 @@ volume, but a period should end with every branch on the remote, so the volume i
 2. Run `./fabrikito pause` from your own ssh session, outside the seats. Without `--yes` it is a dry
    run: it names every seat whose note is missing or has no `Status:` line, whose worktree has
    uncommitted or untracked files, or whose branch has commits its remote branch does not, and a run of
-   the team's that holds the run lock ([Commands](commands.md#the-commands)). Fix what it names.
+   the team's that holds the run lock ([Commands](commands.md#the-commands)). Fix what it names. On a
+   host whose `/proc` is mounted with `hidepid`, `pause` needs more ([Commands](commands.md#linux)).
 3. Run `./fabrikito pause --yes`. It checks again, stops the team (`down --yes`), checks each seat again
    on the head `down` left, and writes a resume record for each worktree seat in the state folder.
 4. Unmount the volume (and lock it, if it is encrypted), detach it, then destroy the machine. The tmpfs,
