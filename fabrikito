@@ -3541,10 +3541,12 @@ pause_in_team() {
 # whose record names no pid, with a server to ask, may be this team's. With no server (the team is down)
 # none is.
 pause_lock() {
-  local list hp hf hw srv pu
+  local list hp hf hw srv pu opt hide=""
   PZ_LOCK=""
   list=$(ruby "$HERE/lib/run_exclusive.rb" --holders) || return 1
   srv=$(team_server_pid)
+  # Where /proc hides other users' processes, a run outside the team has a chain that stops at one of them (#726).
+  if opt=$(proc_hidepid); then hide=", as /proc is mounted with $opt, which hides other users' processes from this user"; fi
   while IFS=$'\t' read -r hp hf hw; do
     [ -n "$hp" ] || continue
     if [ "$srv" = none ]; then pu=1
@@ -3552,7 +3554,7 @@ pause_lock() {
     else pu=0; pid_under "$hp" "$srv" || pu=$?; fi
     case $pu in
       0) PZ_LOCK="$PZ_LOCK${PZ_LOCK:+$'\n'}$hw holds $hf: a run of this team's (it descends from the team's tmux server); wait for it to end" ;;
-      2) PZ_LOCK="$PZ_LOCK${PZ_LOCK:+$'\n'}$hw holds $hf, and may be a run of this team's (its parent chain could not be read); wait for it to end" ;;
+      2) PZ_LOCK="$PZ_LOCK${PZ_LOCK:+$'\n'}$hw holds $hf, and may be a run of this team's (its parent chain could not be read$hide); wait for it to end" ;;
       *) echo "note   run lock: $hw holds $hf; it is not a run of this team's, which down would stop, so pause does not wait for it" ;;
     esac
   done <<<"$list"
@@ -3569,7 +3571,7 @@ pause_record() {
     || { rm -f "$t"; die "could not write $d/$1"; }
 }
 cmd_pause() {
-  local yes=0 force=0 default_ok=0 state_ok=0 a r n=0 lock="" fails=0 forced why line hard=""
+  local yes=0 force=0 default_ok=0 state_ok=0 a r n=0 lock="" fails=0 forced why line hard="" hp them
   local -a downargs=(--yes)
   for a in "$@"; do
     case $a in
@@ -3595,6 +3597,12 @@ cmd_pause() {
   if [ "$yes" = 1 ]; then
     a=0; pause_in_team || a=$?
     [ "$a" != 0 ] || die "pause --yes runs in a session of this team's, which the down it runs would stop before it checks the seats again and writes their records. Run it from a terminal outside the team (the owner's own). A dry run, without --yes, works from here."
+    # Where /proc hides other users' processes, the chain stops at the first of them above this one (an sshd, a
+    # login), whatever terminal pause runs in: say so, and what lets pause see it (#726). Fails closed either way:
+    # a seat's shell may run pause through another user's process (sudo), so a chain cut there is not "outside".
+    if [ "$a" = 2 ] && hp=$(proc_hidepid); then
+      die "pause --yes cannot tell whether it runs in a session of this team's, which the down it runs would stop before it checks the seats again and writes their records: /proc is mounted with $hp, which hides other users' processes from this user, so the parent chain of this process could not be read. No seat was stopped. On this host pause needs to read that chain: run it as a member of the group named by the gid= mount option of /proc, or have /proc mounted without hidepid (see proc(5))."
+    fi
     [ "$a" != 2 ] || die "pause --yes may run in a session of this team's (the parent chain of this process could not be read), which the down it runs would stop before it checks the seats again and writes their records. Run it from a terminal outside the team (the owner's own)."
   fi
   PZ_REMOTE=$(base_remote)
@@ -3618,13 +3626,15 @@ cmd_pause() {
     while IFS= read -r line; do echo "REFUSE run lock: $line"; PZ_SKIP="$PZ_SKIP*"$'\t'"run lock: $line"$'\n'; n=$((n + 1)); done <<<"$lock"
   fi
   if [ "$n" -gt 0 ] && [ "$force" = 0 ]; then
+    # "it" for one problem, "them" for more, as the --force line below (qa2 on #743).
+    them=them; [ "$n" != 1 ] || them=it
     # With a refusal --force does not skip among them, offering --force would only lead to the refusal below (tl on #717).
     if [ -n "$hard" ]; then
       # Counted, so the summary agrees with the lines above it (qa2 on #717).
       if [ "$hard" = 1 ]; then why="one is a refusal"; else why="$hard of them are refusals"; fi
-      echo "pause refused: $n problem(s) above, and $why --force does not skip (git cannot read a seat's HEAD, or its resume record has no place to go). No seat was stopped and no resume record written. Fix them (a seat runs fabrikito:handoff, which commits and pushes its work and rewrites its note), then run pause again."
+      echo "pause refused: $n problem(s) above, and $why --force does not skip (git cannot read a seat's HEAD, or its resume record has no place to go). No seat was stopped and no resume record written. Fix $them (a seat runs fabrikito:handoff, which commits and pushes its work and rewrites its note), then run pause again."
     else
-      echo "pause refused: $n problem(s) above. No seat was stopped and no resume record written. Fix them (a seat runs fabrikito:handoff, which commits and pushes its work and rewrites its note), or pass --force to pause anyway."
+      echo "pause refused: $n problem(s) above. No seat was stopped and no resume record written. Fix $them (a seat runs fabrikito:handoff, which commits and pushes its work and rewrites its note), or pass --force to pause anyway."
     fi
     exit 1
   fi
