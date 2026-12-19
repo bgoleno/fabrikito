@@ -64,6 +64,8 @@ trap xn_clean EXIT; trap 'exit 143' TERM INT
 printf '%s\n' "$SYS" > "$X/syspath"
 mkdir -p "$X/bin" "$X/tree/test/e2e" "$X/tree/test/guard" "$X/vol" "$X/cwd" || exit 2
 cp "$UNDER" "$X/tree/test/e2e.sh" && cp "$SRC/test/e2e/fake-claude.c" "$X/tree/test/e2e/fake-claude.c" || exit 2
+# The scan of the removes (#760), which a narrowed run of the file under test runs; the old code does not.
+if [ -f "$SRC/test/e2e-removes.sh" ]; then cp "$SRC/test/e2e-removes.sh" "$X/tree/test/e2e-removes.sh" || exit 2; fi
 for a in lib $areas; do echo "e2e_end=$a" > "$X/tree/test/e2e/$a.sh"; done
 if [ -f "$SRC/test/guard/tmux" ]; then cp "$SRC/test/guard/tmux" "$X/tree/test/guard/tmux" && chmod +x "$X/tree/test/guard/tmux" || exit 2; fi
 # The stand-ins. A line is one call: the tool, the folder it was called in, then its arguments. $X/pass
@@ -381,6 +383,29 @@ printf '%s\n' "$out" | grep -qxF "test/e2e.sh: a narrowed run (E2E_AREAS=$xa4): 
 printf '%s\n' "$out" | grep -qE "^RESULT pass=[1-9][0-9]* fail=0 \(narrowed by E2E_AREAS: ran only $xa1 $xa3 $xa4\)$"; check "its RESULT line says the run was narrowed, and which areas ran" $?
 gone; check "the narrowed run removes its scratch folder" $?
 finish
+echo "--- a narrowed run scans test/e2e.sh and every area file for removes, run or not (#760)"
+# A narrowed run sources only some areas, and the scan of every area file is a check of test/e2e-entry.sh,
+# which only the live area runs: a remove without quotes in a test file showed first in the whole run. So
+# test/e2e.sh runs the scan itself in a narrowed run, as a case of its own. The rm below is never run (if
+# false): only the scan can see it. It goes into an area the run sources, then into one it does not.
+xn_scan="a narrowed run scans test/e2e.sh and every area file: no rm, rmdir or git worktree remove takes an expansion without quotes"
+xn_narrow E2E_AREAS="$xa1"
+[ "$rc" = 0 ] && printf '%s\n' "$out" | grep -qxF "PASS $xn_scan"; check "a narrowed run with no such remove runs the scan, as a case that passes (exit $rc)" $?
+finish
+for xs in "$xa1" "$xa2"; do
+  cp "$X/narrow/test/e2e/$xs.sh" "$X/narrow-keep.sh" || exit 2
+  printf 'echo %s >> "%s/ran"\nif false; then rm $xn_gone; fi\ne2e_end=%s\n' "$xs" "$X" "$xs" > "$X/narrow/test/e2e/$xs.sh"
+  xn_narrow E2E_AREAS="$xa1"
+  [ "$rc" != 0 ] && printf '%s\n' "$out" | grep -qxF "FAIL $xn_scan" && printf '%s\n' "$out" | grep -qF "test/e2e/$xs.sh:2: rm \$xn_gone" \
+    && printf '%s\n' "$out" | grep -qE "^RESULT pass=[0-9]+ fail=1 \(narrowed by E2E_AREAS: ran only $xa1\)$"
+  check "E2E_AREAS=$xa1 with an rm of an unquoted expansion in test/e2e/$xs.sh: the narrowed run fails, naming the file and line (exit $rc)" $?
+  finish
+  mv "$X/narrow-keep.sh" "$X/narrow/test/e2e/$xs.sh" || exit 2
+done
+# The whole run is as it was: its scan is test/e2e-entry.sh's, in the live area, and test/e2e.sh adds none.
+xn_narrow
+ended && ! printf '%s\n' "$out" | grep -qF "$xn_scan"; check "a whole run does not run the narrowed run's scan: the live area's test/e2e-entry.sh scans it (exit $rc)" $?
+finish
 echo "--- without E2E_AREAS, or with it empty, the run is the whole suite"
 for xv in unset "E2E_AREAS=" "E2E_AREAS=  "; do
   if [ "$xv" = unset ]; then xn_narrow; else xn_narrow "$xv"; fi
@@ -417,67 +442,13 @@ done
 
 # The refusal at entry is what protects; this is the second line. A remove whose argument is an expansion
 # without quotes takes whatever that expansion is cut or globbed into, so no rm, rmdir or git worktree
-# remove of the run has one:
-# in the file under test, and in the area files beside it when it is this tree's own. The reader below
-# splits a line into words as a shell would, as far as that needs: quotes, $'...', $(...) and comments.
+# remove of the run has one: in the file under test, and in the area files beside it when it is this tree's
+# own. test/e2e-removes.sh reads them (#760); test/e2e.sh runs it too, in a narrowed run, as a case of its own.
 echo "--- the run's removes: no rm, rmdir or git worktree remove takes an expansion without quotes"
 xn_files=("$UNDER"); [ "$UNDER" -ef "$SRC/test/e2e.sh" ] && xn_files+=("$SRC"/test/e2e/*.sh)
-cat > "$X/loose.rb" <<'RUBY'
-def words(line)
-  out = []; i = 0; n = line.length; q = nil; start = nil; unq = false
-  push = lambda { |e| out << [line[start...e], unq] if start; start = nil; unq = false }
-  while i < n
-    c = line[i]
-    if q == "'" then q = nil if c == "'"; i += 1; next end
-    if q == '"'
-      if c == '\\' && i + 1 < n then i += 2; next end
-      q = nil if c == '"'; i += 1; next
-    end
-    if c == '\\' && i + 1 < n then start ||= i; i += 2; next end
-    if c == "'" || c == '"' then start ||= i; q = c; i += 1; next end
-    break if c == '#' && start.nil?
-    if c == '$'
-      start ||= i
-      if line[i, 2] == "$'"
-        j = i + 2; j += (line[j] == '\\' ? 2 : 1) while j < n && line[j] != "'"
-        i = j + 1; next
-      end
-      if line[i, 2] == '$('
-        depth = 0; j = i + 1
-        while j < n
-          depth += 1 if line[j] == '('
-          if line[j] == ')' then depth -= 1; break if depth.zero? end
-          j += 1
-        end
-        unq = true; i = j + 1; next
-      end
-      unq = true; i += 1; next
-    end
-    if c == ' ' || c == "\t" then push.call(i); i += 1; next end
-    if ';&|(){}<>'.include?(c) then push.call(i); out << [c, nil]; i += 1; next end
-    start ||= i; i += 1
-  end
-  push.call(n); out
-end
-ARGV.each do |f|
-  File.read(f, encoding: 'UTF-8').each_line.with_index(1) do |line, ln|
-    cmd = nil; atcmd = true; prev = nil
-    words(line.chomp).each do |w, u|
-      if u.nil? then next if w == '<' || w == '>'; cmd = nil; atcmd = true; next end
-      if atcmd
-        next if w =~ /\A[A-Za-z_][A-Za-z0-9_]*=/ || %w[if then else elif do ! while until env command exec].include?(w)
-        cmd = %w[rm rmdir].include?(w) ? w : (w == 'git' ? :git : nil); prev = nil; atcmd = false; next
-      end
-      # git ... worktree remove <path>: from `remove` on, its arguments are removes too
-      if cmd == :git then cmd = 'git worktree remove' if prev == 'worktree' && w == 'remove'; prev = w; next end
-      puts "#{f.sub(%r{\A.*/test/}, 'test/')}:#{ln}: #{cmd} #{w}" if cmd && u && !w.start_with?('-')
-    end
-  end
-end
-RUBY
-xn_loose=$(ruby "$X/loose.rb" "${xn_files[@]}" 2>&1)
+xn_loose=$("$SRC/test/e2e-removes.sh" "${xn_files[@]}" 2>&1); xn_rc=$?
 xn_n=$(printf '%s' "$xn_loose" | grep -c .)
-[ "$xn_n" = 0 ]; check "no rm, rmdir or git worktree remove in test/e2e.sh or an area file takes an expansion without quotes ($xn_n do)" $?
+[ "$xn_rc" = 0 ] && [ "$xn_n" = 0 ]; check "no rm, rmdir or git worktree remove in test/e2e.sh or an area file takes an expansion without quotes ($xn_n do)" $?
 [ "$xn_n" = 0 ] || printf '%s\n' "$xn_loose" | head -8 | sed 's/^/  /'
 
 rm -rf "$X"
