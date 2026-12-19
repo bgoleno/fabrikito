@@ -894,8 +894,7 @@ owr3 TEAM_ROLE=live-test $S -c $T/t744b.yaml say --default-socket ob hi-744f
 # the default server's socket, which is not in the state folder, and the reason die prints, which die escapes.
 osrc=$(sed -E 's/\$\(log_field "[^"]*"\)//g' $S \
   | grep -n -E '(echo "|WHY="|why="|state_record_ok ").*\$(STATE|LOG|TMUX_SOCK)([^_A-Za-z0-9]|$)|LOCK_WHY="[^"]*\$f([^_A-Za-z0-9]|$)' \
-  | grep -v -E '^[0-9]+:setup_(mark|pending)\(\) \{ echo "\$STATE/setup/|for a in \$[gh]dirs; do echo "\$STATE/\$a"; done|the default server for this shell, socket \$TMUX_SOCK|why="the socket path \$TMUX_SOCK is too long' \
-  | grep -v -E '\$STATE/resume|Carry the state folder \$STATE')
+  | grep -v -E '^[0-9]+:setup_(mark|pending)\(\) \{ echo "\$STATE/setup/|for a in \$[gh]dirs; do echo "\$STATE/\$a"; done|the default server for this shell, socket \$TMUX_SOCK|why="the socket path \$TMUX_SOCK is too long')
 [ -z "$osrc" ] && ok "no message in the launcher's source names the state folder, the message log, the team's socket or a seat's lock unescaped (#744)" \
   || { bad "the launcher's source prints the state folder, or a path in it, unescaped in a message"; echo "$osrc" | cut -c1-150; }
 

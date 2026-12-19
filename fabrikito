@@ -3639,7 +3639,7 @@ cmd_pause() {
     exit 1
   fi
   if [ "$yes" = 0 ]; then
-    echo "would stop the team ($SELF_Q -c $CONFIG_Q down --yes) and write a resume record for each worktree seat in $STATE/resume$([ "$n" = 0 ] || echo ", skipping the $n refusal(s) above (--force)"); rerun with --yes"
+    echo "would stop the team ($SELF_Q -c $CONFIG_Q down --yes) and write a resume record for each worktree seat in $(log_field "$STATE/resume")$([ "$n" = 0 ] || echo ", skipping the $n refusal(s) above (--force)"); rerun with --yes"
     return 0
   fi
   cmd_down "${downargs[@]}"
@@ -3676,10 +3676,10 @@ cmd_pause() {
       forced=$(printf '%s\n' "$forced" | awk 'NF && !seen[$0]++ { printf "%s%s", (n++ ? "; " : ""), $0 }')
     fi
     pause_record "$r" "${forced:-none}"
-    echo "resume $r: $STATE/resume/$r ($(if [ -n "$PZ_BRANCH" ]; then echo "branch '$(log_field "$PZ_BRANCH")'"; else echo "detached"; fi) at ${PZ_HEAD:0:12}${forced:+, forced})"
+    echo "resume $r: $(log_field "$STATE/resume/$r") ($(if [ -n "$PZ_BRANCH" ]; then echo "branch '$(log_field "$PZ_BRANCH")'"; else echo "detached"; fi) at ${PZ_HEAD:0:12}${forced:+, forced})"
   done
   [ "$fails" = 0 ] || die "the team is down, but $fails seat(s) failed the check after down (above): fix each, then run pause again. It writes the missing records; the seats stay down."
-  echo "paused: the team is down and each worktree seat has a resume record. Carry the state folder $STATE to the new host and run up there (docs/how-it-works.md, Moving a team to another host)."
+  echo "paused: the team is down and each worktree seat has a resume record. Carry the state folder $(log_field "$STATE") to the new host and run up there (docs/how-it-works.md, Moving a team to another host)."
 }
 
 # In own mode (#320) a socket that cannot be used (own_sock_refuse) stops every command but check, which shows
