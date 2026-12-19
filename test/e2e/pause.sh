@@ -108,7 +108,7 @@ printf '#!/bin/bash\n# cat stand-in (pause, #726): /proc as on a host that mount
 printf '#!/bin/bash\n# ps stand-in (pause, #726): the parent of process %s cannot be read.\n[ "$*" != "-o ppid= -p %s" ] || exit 1\nexec %s "$@"\n' $$ $$ "$(command -v ps)" > $T/pzh/ps
 chmod +x $T/pzh/cat $T/pzh/ps
 pzr env "PATH=$T/pzh:$PATH" $S -c $T/pz.yaml pause --yes
-[ $rc -ne 0 ] && echo "$out" | grep -qF "/proc is mounted with hidepid=invisible" && echo "$out" | grep -qF "gid=" && pz_all && [ ! -e $PZS/resume ] \
+[ $rc -ne 0 ] && echo "$out" | grep -qF "/proc is mounted with hidepid=invisible" && echo "$out" | grep -qF "gid=" && echo "$out" | grep -qF "docs/commands.md (Linux) says what each costs" && pz_all && [ ! -e $PZS/resume ] \
   && ok "pause --yes where /proc hides other users' processes refuses naming the cause and what to do, and stops no seat" || { bad "pause --yes with /proc mounted hidepid"; pz_show; }
 : > $T/pzh/plain
 pzr env "PATH=$T/pzh:$PATH" $S -c $T/pz.yaml pause --yes
