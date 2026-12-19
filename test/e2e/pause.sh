@@ -114,7 +114,7 @@ pzr env "PATH=$T/pzh:$PATH" $S -c $T/pz.yaml pause --yes
 pzr env "PATH=$T/pzh:$PATH" $S -c $T/pz.yaml pause --yes
 [ $rc -ne 0 ] && echo "$out" | grep -qF "the parent chain of this process could not be read" && ! echo "$out" | grep -qF "hidepid" && pz_all && [ ! -e $PZS/resume ] \
   && ok "pause --yes whose parent chain cannot be read, with no hidepid on /proc, refuses as before and names no hidepid" || { bad "pause --yes with an unreadable parent chain and no hidepid"; pz_show; }
-rm -f $T/pzh/plain
+rm -f "$T/pzh/plain"
 [ ! -e $PZS/resume ] || rm -rf "$PZS/resume"
 pz_all || pzr $S -c $T/pz.yaml up --no-view
 
