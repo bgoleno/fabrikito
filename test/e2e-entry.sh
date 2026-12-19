@@ -64,8 +64,10 @@ trap xn_clean EXIT; trap 'exit 143' TERM INT
 printf '%s\n' "$SYS" > "$X/syspath"
 mkdir -p "$X/bin" "$X/tree/test/e2e" "$X/tree/test/guard" "$X/vol" "$X/cwd" || exit 2
 cp "$UNDER" "$X/tree/test/e2e.sh" && cp "$SRC/test/e2e/fake-claude.c" "$X/tree/test/e2e/fake-claude.c" || exit 2
-# The scan of the removes (#760), which a narrowed run of the file under test runs; the old code does not.
+# The scans of the removes and of pid names (#760), which a narrowed run of the file under test runs; the
+# old code does not.
 if [ -f "$SRC/test/e2e-removes.sh" ]; then cp "$SRC/test/e2e-removes.sh" "$X/tree/test/e2e-removes.sh" || exit 2; fi
+if [ -f "$SRC/test/e2e-pid-names.sh" ]; then cp "$SRC/test/e2e-pid-names.sh" "$X/tree/test/e2e-pid-names.sh" || exit 2; fi
 for a in lib $areas; do echo "e2e_end=$a" > "$X/tree/test/e2e/$a.sh"; done
 if [ -f "$SRC/test/guard/tmux" ]; then cp "$SRC/test/guard/tmux" "$X/tree/test/guard/tmux" && chmod +x "$X/tree/test/guard/tmux" || exit 2; fi
 # The stand-ins. A line is one call: the tool, the folder it was called in, then its arguments. $X/pass
@@ -383,28 +385,36 @@ printf '%s\n' "$out" | grep -qxF "test/e2e.sh: a narrowed run (E2E_AREAS=$xa4): 
 printf '%s\n' "$out" | grep -qE "^RESULT pass=[1-9][0-9]* fail=0 \(narrowed by E2E_AREAS: ran only $xa1 $xa3 $xa4\)$"; check "its RESULT line says the run was narrowed, and which areas ran" $?
 gone; check "the narrowed run removes its scratch folder" $?
 finish
-echo "--- a narrowed run scans test/e2e.sh and every area file for removes, run or not (#760)"
-# A narrowed run sources only some areas, and the scan of every area file is a check of test/e2e-entry.sh,
-# which only the live area runs: a remove without quotes in a test file showed first in the whole run. So
-# test/e2e.sh runs the scan itself in a narrowed run, as a case of its own. The rm below is never run (if
-# false): only the scan can see it. It goes into an area the run sources, then into one it does not.
+echo "--- a narrowed run scans test/e2e.sh and every area file, run or not (#760)"
+# A narrowed run sources only some areas, and two checks of every area file's text live in areas it may
+# leave out: the scan for a remove of an expansion without quotes (this test's own, which only the live
+# area runs) and the scan for a folder or file named by the pid alone (the exclusive area's, #701). A defect
+# in a test file then showed first in the whole run. So test/e2e.sh runs both scans itself in a narrowed
+# run, each as a case of its own. Each line below is never run (if false): only a scan can see it. It goes
+# into an area the run sources, then into one it does not.
 xn_scan="a narrowed run scans test/e2e.sh and every area file: no rm, rmdir or git worktree remove takes an expansion without quotes"
+xn_scanp="a narrowed run scans test/e2e.sh and every area file: none names a folder or file by the pid without saying why"
 xn_narrow E2E_AREAS="$xa1"
-[ "$rc" = 0 ] && printf '%s\n' "$out" | grep -qxF "PASS $xn_scan"; check "a narrowed run with no such remove runs the scan, as a case that passes (exit $rc)" $?
+[ "$rc" = 0 ] && printf '%s\n' "$out" | grep -qxF "PASS $xn_scan" && printf '%s\n' "$out" | grep -qxF "PASS $xn_scanp"; check "a narrowed run with neither defect runs both scans, as cases that pass (exit $rc)" $?
 finish
-for xs in "$xa1" "$xa2"; do
-  cp "$X/narrow/test/e2e/$xs.sh" "$X/narrow-keep.sh" || exit 2
-  printf 'echo %s >> "%s/ran"\nif false; then rm $xn_gone; fi\ne2e_end=%s\n' "$xs" "$X" "$xs" > "$X/narrow/test/e2e/$xs.sh"
+# xn_defect <area> <the line, never run> <its case> <what that case lists> <what the check says>
+xn_defect() {
+  cp "$X/narrow/test/e2e/$1.sh" "$X/narrow-keep.sh" || exit 2
+  printf 'echo %s >> "%s/ran"\nif false; then %s; fi\ne2e_end=%s\n' "$1" "$X" "$2" "$1" > "$X/narrow/test/e2e/$1.sh"
   xn_narrow E2E_AREAS="$xa1"
-  [ "$rc" != 0 ] && printf '%s\n' "$out" | grep -qxF "FAIL $xn_scan" && printf '%s\n' "$out" | grep -qF "test/e2e/$xs.sh:2: rm \$xn_gone" \
+  [ "$rc" != 0 ] && printf '%s\n' "$out" | grep -qxF "FAIL $3" && printf '%s\n' "$out" | grep -qF -- "$4" \
     && printf '%s\n' "$out" | grep -qE "^RESULT pass=[0-9]+ fail=1 \(narrowed by E2E_AREAS: ran only $xa1\)$"
-  check "E2E_AREAS=$xa1 with an rm of an unquoted expansion in test/e2e/$xs.sh: the narrowed run fails, naming the file and line (exit $rc)" $?
+  check "E2E_AREAS=$xa1 with $5 in test/e2e/$1.sh: the narrowed run fails, naming the file and line (exit $rc)" $?
   finish
-  mv "$X/narrow-keep.sh" "$X/narrow/test/e2e/$xs.sh" || exit 2
+  mv "$X/narrow-keep.sh" "$X/narrow/test/e2e/$1.sh" || exit 2
+}
+for xs in "$xa1" "$xa2"; do
+  xn_defect "$xs" 'rm $xn_gone' "$xn_scan" "test/e2e/$xs.sh:2: rm \$xn_gone" "an rm of an unquoted expansion"
+  xn_defect "$xs" 'mkdir -p "$T/x-$$"' "$xn_scanp" "test/e2e/$xs.sh:2:if false; then mkdir -p \"\$T/x-\$\$\"; fi" "a folder named by the pid alone"
 done
-# The whole run is as it was: its scan is test/e2e-entry.sh's, in the live area, and test/e2e.sh adds none.
+# The whole run is as it was: its scans are the live and exclusive areas', and test/e2e.sh adds none.
 xn_narrow
-ended && ! printf '%s\n' "$out" | grep -qF "$xn_scan"; check "a whole run does not run the narrowed run's scan: the live area's test/e2e-entry.sh scans it (exit $rc)" $?
+ended && ! printf '%s\n' "$out" | grep -qF -e "$xn_scan" -e "$xn_scanp"; check "a whole run does not run the narrowed run's scans: the live and exclusive areas scan the same files (exit $rc)" $?
 finish
 echo "--- without E2E_AREAS, or with it empty, the run is the whole suite"
 for xv in unset "E2E_AREAS=" "E2E_AREAS=  "; do

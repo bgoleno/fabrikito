@@ -382,19 +382,27 @@ change touches ([On a pull request](gate.md#on-a-pull-request)). The merge gate 
 a narrowed run does not stand in for it.
 
 A narrowed run also checks the text of every test file, whichever areas it ran
-([#760](../../../issues/760)). The scan that no `rm`, `rmdir` or `git worktree remove` takes an
-expansion without quotes is a check of `test/e2e-entry.sh`, which only the `live` area runs. A narrowed
-run therefore runs that scan itself (`test/e2e-removes.sh`), over `test/e2e.sh` and every area file, as
-one case of its own:
+([#760](../../../issues/760)). Two checks read every area file, and each lives in an area a narrowed run
+may leave out:
+- the scan that no `rm`, `rmdir` or `git worktree remove` takes an expansion without quotes is
+  `test/e2e-entry.sh`'s, which only the `live` area runs;
+- the scan that no folder or file is named by the pid alone, unless its line ends with
+  `# pid-name-ok: <reason>`, is the `exclusive` area's ([#701](../../../issues/701)).
+
+A narrowed run therefore runs both scans itself (`test/e2e-removes.sh` and `test/e2e-pid-names.sh`),
+over `test/e2e.sh` and every area file, each as one case of its own:
 
 ```
---- the removes in test/e2e.sh and every area file (a narrowed run)
+--- the text of test/e2e.sh and every area file (a narrowed run)
 PASS a narrowed run scans test/e2e.sh and every area file: no rm, rmdir or git worktree remove takes an expansion without quotes
+PASS a narrowed run scans test/e2e.sh and every area file: none names a folder or file by the pid without saying why
 ```
 
 So a change to a test file needs no extra area for its text to be checked: the areas the change touches
-are enough, and a defect in the file fails the author's run. A whole run does not add this case, since
-its `live` area scans the same files.
+are enough, and a defect in the file fails the author's run. A whole run does not add these two cases,
+since its `live` and `exclusive` areas run the same scans. A narrowed run's count has these two cases
+more than the same areas gave before #760, which matters only when it is compared with an older narrowed
+run of the same areas.
 
 `E2E_NEEDS` was checked by running each area alone, with what it needs, and comparing its PASS, FAIL and
 skip lines (from its `=== area` line to the next) with those of the same area in a whole run of the same

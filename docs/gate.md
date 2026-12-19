@@ -93,9 +93,10 @@ the one a team without the key gets (the owner's decisions, [#419](../../../issu
 The section names no option of this launcher's, since every team's prompt has it. In this repository the
 option is `E2E_AREAS`: the areas whose files the change edits or that read a file it edits, and the run
 adds the areas they need. For a change to a test file, that is the areas whose files it edits. A
-narrowed run also scans `test/e2e.sh` and every area file for a remove of an expansion without quotes,
-whichever areas it ran ([A run of some areas](testing.md#a-run-of-some-areas), [#760](../../../issues/760)).
-So the author need not add the `live` area, whose `test/e2e-entry.sh` holds that scan in a whole run.
+narrowed run also scans `test/e2e.sh` and every area file for a remove of an expansion without quotes
+and for a folder or file named by the pid alone, whichever areas it ran ([A run of some
+areas](testing.md#a-run-of-some-areas), [#760](../../../issues/760)). So the author need not add the
+`live` or `exclusive` area, which hold those scans in a whole run.
 
 This repository's gate is four checks, listed in `CLAUDE.md` and the pull request template: `bash -n`
 over every bash file, `ruby -c` over `lib/*.rb` (one call per file), `test/lint-portable.sh` (no
