@@ -1106,9 +1106,11 @@ other_worktrees_named() {
 # to make that seat's worktree (#769, tl's design on #704): the seat then starts on the record's branch rather than
 # detached in the base. The folder may have been carried from another host, so the record is input: resume_read
 # takes a readable regular file only, in a real folder, refuses one that names another role, a branch git would not
-# take as a branch name (or would read as another: '@', @{-1}, a leading -, or a name such as origin/main that is
-# already another ref), a head that is not a full hex id, and a remote other than the base's: that is the one pause
-# records, and the one whose URL up checks against repo.github (tl and sec on #774). Each value reaches git as an argument of its own (after -- where git takes one), and
+# take as a branch name (or would read as another: '@', @{-1}, a leading -, a name under refs/, or a name such as
+# origin/main that is already another ref), a head that is not a full hex id, and a remote other than origin. The
+# base's remote is the one pause records, and origin is the one remote whose URL up checks against repo.github
+# (ensure_worktree), so a record is taken only when the base is on origin (tl and sec on #774, #779). Each value
+# reaches git as an argument of its own (after -- where git takes one), and
 # is shown through log_field. It sets RS_ACT: none (no record, or an empty branch: one paused detached in the
 # base, made from the base as without a record), use, or refuse (RS_WHY says why, and what to do). The RS_* values
 # are the record's. Always status 0: up runs under set -e, and a function called in a condition runs without it.
@@ -1149,6 +1151,11 @@ resume_read() {
   done <"$RS_FILE"
   if [ "$RS_ROLE" != "$id" ]; then rs_refuse "it names role $(log_field "$RS_ROLE"), not $id: remove it, or put back the record pause wrote for $id"; return 0; fi
   [ -n "$RS_BRANCH" ] || return 0
+  # git takes refs/heads/x as a branch name, and makes refs/heads/refs/heads/x of it (sec on #774): pause records a
+  # branch by its short name, so a name under refs/ is no record of pause's.
+  case $RS_BRANCH in refs/*)
+    rs_refuse "its branch $(log_field "$RS_BRANCH") starts with refs/, which git would make a branch under refs/heads/refs/ of (pause records a branch by its short name): correct its branch: line, or remove the record to start the seat from the base"; return 0 ;;
+  esac
   # check-ref-format --branch reads @{-N} as the branch checked out N switches ago, and prints that: a name is
   # taken only when git prints it back as it is. '@' alone is HEAD where git takes a branch name.
   out=""
@@ -1168,6 +1175,10 @@ resume_read() {
   br=$(base_remote)
   if [ -z "$br" ]; then
     rs_refuse "this team file's base, $(log_field "$BASE"), is no remote-tracking branch, so up resumes no seat on a branch: remove the record to start the seat from the base"; return 0
+  fi
+  # up checks origin's URL against repo.github, and no other remote's: a seat's branch is fetched from origin alone.
+  if [ "$br" != origin ]; then
+    rs_refuse "this team file's base, $(log_field "$BASE"), is on the remote $(log_field "$br"), not origin, the one remote whose URL up checks against repo.github, so up resumes no seat on a branch: remove the record to start the seat from the base"; return 0
   fi
   if [ "$RS_REMOTE" != "$br" ]; then
     rs_refuse "its remote $(log_field "$RS_REMOTE") is not $(log_field "$br"), the remote of this team file's base ($(log_field "$BASE")), which is the one pause records: correct its remote: line, or remove the record to start the seat from the base"; return 0
@@ -1295,10 +1306,12 @@ ensure_worktree() {
     # there only at that same tip and checked out nowhere (resume_fetch), so -B moves nothing.
     # git can still refuse the branch (a local branch named as a folder of it, one another worktree is rebasing):
     # the add runs in a condition, so that refuses this seat alone rather than ending up under set -e (tl on #774).
-    t=-b; [ -z "$RS_LOCAL" ] || t=-B
+    # A branch up makes here (-b, no local one was there) is deleted by setup_failed if the setup then fails, so
+    # that a failed start leaves no branch behind (tl on #774, #779); one that was there (-B) is left as it is.
+    if [ -z "$RS_LOCAL" ]; then t=-b BOOT_BRANCH=$RS_BRANCH BOOT_TIP=$RS_TIP; else t=-B; fi
     if ! n=$(git -C "$REPO" worktree add --no-track "$t" "$RS_BRANCH" -- "$dir" "$RS_TIP" 2>&1 >/dev/null); then
       trap - INT TERM HUP
-      BOOT_DIR="" BOOT_NEW=""
+      BOOT_DIR="" BOOT_NEW="" BOOT_BRANCH="" BOOT_TIP=""
       rs_refuse "git worktree add of branch $(log_field "$RS_BRANCH") failed ($(log_field "$(printf '%s\n' "$n" | tail -n 1)")): look at this clone's branches (git -C $(log_field "$REPO") branch --list), rename or delete the one in the way, then run up $id again, or remove the record to start the seat from the base"
       resume_refused "$id"; return 0
     fi
@@ -1310,6 +1323,14 @@ ensure_worktree() {
         echo "  $id: the local branch $(log_field "$RS_BRANCH") tracked $(log_field "$n"): up unset that, as a resumed branch has no upstream"
       else
         echo "  warning: $id: the local branch $(log_field "$RS_BRANCH") tracks $(log_field "$n"), and up could not unset that: run git -C $(log_field "$dir") branch --unset-upstream before the seat pushes" >&2
+      fi
+    fi
+    # --unset-upstream leaves branch.<b>.pushRemote, where a bare git push still goes (sec on #774, #779).
+    if n=$(git -C "$dir" config --get "branch.$RS_BRANCH.pushRemote" 2>/dev/null); then
+      if git -C "$dir" config --unset-all "branch.$RS_BRANCH.pushRemote" >/dev/null 2>&1; then
+        echo "  $id: the local branch $(log_field "$RS_BRANCH") pushed to $(log_field "$n") (branch.$(log_field "$RS_BRANCH").pushRemote): up unset that, as a resumed branch pushes only where the seat names"
+      else
+        echo "  warning: $id: the local branch $(log_field "$RS_BRANCH") pushes to $(log_field "$n"), and up could not unset that: run git -C $(log_field "$dir") config --unset-all branch.$(log_field "$RS_BRANCH").pushRemote before the seat pushes" >&2
       fi
     fi
     if [ "$RS_TIP" != "$RS_HEAD" ]; then
@@ -1328,6 +1349,7 @@ ensure_worktree() {
     trap - INT TERM HUP
     BOOT_DIR="" BOOT_NEW=""
   fi
+  BOOT_BRANCH="" BOOT_TIP=""
   # Once the worktree is made and set up, the record has done its work: kept, a later up after a migrate would put
   # the seat back on an old branch. A setup that fails stops up above, with the record kept.
   if [ "$RS_ACT" = use ] && pause_rm_record "$id"; then echo "  removed $id's resume record $(log_field "$RS_FILE")"; fi
@@ -1344,6 +1366,9 @@ ensure_worktree() {
 # For a new worktree that holds from before git worktree add (ensure_worktree installs the trap there,
 # #198); a KILL, which no trap catches, is covered by the missing mark.
 BOOT_DIR="" BOOT_PID="" BOOT_NEW="" BOOT_ID=""
+# The branch ensure_worktree made for a resumed seat with -b, and the tip it made it at, which setup_failed deletes
+# with the new worktree; empty otherwise (#779).
+BOOT_BRANCH="" BOOT_TIP=""
 setup_wanted() { [ -n "$BOOTSTRAP" ] || [ -n "$COPY_PATHS" ]; }
 setup_mark() { echo "$STATE/setup/$1"; }
 setup_done() { [ "$(cat "$(setup_mark "$1")" 2>/dev/null)" = "$(cd "$2" && pwd -P)" ]; }
@@ -1607,7 +1632,16 @@ boot_interrupted() {
 setup_failed() {
   trap - INT TERM HUP
   if [ "$BOOT_NEW" = new ]; then
-    git -C "$REPO" worktree remove --force "$BOOT_DIR" >/dev/null 2>&1 || echo "  warning: could not remove $(log_field "$BOOT_DIR"); remove it before the next up" >&2
+    if ! git -C "$REPO" worktree remove --force "$BOOT_DIR" >/dev/null 2>&1; then
+      echo "  warning: could not remove $(log_field "$BOOT_DIR"); remove it before the next up" >&2
+    elif [ -n "$BOOT_BRANCH" ]; then
+      # Only while it is at the tip up made it at (update-ref checks that): a commit on it is work, and stays.
+      if git -C "$REPO" update-ref -d "refs/heads/$BOOT_BRANCH" "$BOOT_TIP" >/dev/null 2>&1; then
+        echo "  removed the branch $(log_field "$BOOT_BRANCH"), which up made for $BOOT_ID; its resume record is kept"
+      else
+        echo "  warning: could not remove the branch $(log_field "$BOOT_BRANCH"), which up made for $BOOT_ID at ${BOOT_TIP:0:12}: look at it (git -C $(log_field "$REPO") log -1 $(log_field "$BOOT_BRANCH")), and delete it before the next up" >&2
+      fi
+    fi
     [ -z "$BOOT_ID" ] || rm -f "$(setup_pending "$BOOT_ID")"
     die "$1; the new worktree was removed, so the next up sets it up again"
   fi
