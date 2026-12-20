@@ -68,8 +68,10 @@ What differs from macOS:
   and the chain of a run holding the run lock, to tell whether it is the team's. Where `/proc` is mounted
   with `hidepid` (any value but 0, proc(5)), a chain stops at the first process of another user above it,
   such as the `sshd` of your ssh session. `pause --yes` then refuses, naming the `hidepid` option as the
-  cause, and a run outside the team that holds the lock is refused as one that may be the team's. On such
-  a host, run `pause` as a member of the group named by `/proc`'s `gid=` mount option, or mount `/proc`
+  cause. A run outside the team that holds the lock is refused as one that may be the team's when its
+  chain reaches a process of another user, such as an `sshd`; one whose chain is all yours up to process
+  1 (an orphaned run, whose parent has ended) gets the usual note that it is not the team's. On such a
+  host, run `pause` as a member of the group named by `/proc`'s `gid=` mount option, or mount `/proc`
   without `hidepid`. Either costs the protection `hidepid` gives: a member of that group sees every
   process's `/proc` entries, other users' command lines included, and your seats get the group too once
   you log in again with it, so on a host you share with other users every seat sees their processes;
