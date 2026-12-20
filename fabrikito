@@ -1464,7 +1464,8 @@ install_line() {
   top=$(git -C "$HERE" rev-parse --show-toplevel 2>/dev/null) || top=""
   if [ -n "$top" ] && [ "$(cd -P "$top" && pwd -P)" = "$real" ] &&
     d=$(GIT_OPTIONAL_LOCKS=0 git -C "$HERE" describe --tags --always --dirty 2>/dev/null); then
-    echo "install   : $(log_field "$HERE") at $d"
+    # What describe prints is the checkout's own text: a tag's name can hold a format character (#778).
+    echo "install   : $(log_field "$HERE") at $(log_field "$d")"
   else
     echo "install   : $(log_field "$HERE") (not a git checkout)"
   fi
@@ -1673,10 +1674,15 @@ cmd_up() {
   # explicit override of the throwaway rule, and the folder is then this file's. A throwaway up into a folder
   # that was nobody's makes the record instead, and stops if another run made one first (throwaway_claim).
   if [ -n "$THROWAWAY_OWN" ] && [ -n "$OWN_STATE_FREE" ]; then throwaway_claim; else cfg write_state_record || exit 1; fi
-  for a in $gdirs; do mkdir -p -m 700 "$STATE/$a" 2>/dev/null && chmod go-rwx "$STATE/$a" 2>/dev/null || die "could not take group and other permission off $STATE/$a"; done
+  # Two steps, two messages (#778): each says which step failed, as the state folder's two lines above do.
+  for a in $gdirs; do
+    mkdir -p -m 700 "$STATE/$a" 2>/dev/null || die "could not make the folder $STATE/$a"
+    chmod go-rwx "$STATE/$a" 2>/dev/null || die "could not take group and other permission off $STATE/$a"
+  done
   if [ -f "$LOG" ] && ! log_unsafe; then chmod go-rwx "$LOG" 2>/dev/null || die "could not take group and other permission off $LOG"; fi
   # Progress notes (#5): seats write them, so up only makes the folder and never touches a note.
-  mkdir -p -m 700 "$ndir" 2>/dev/null && chmod go-rwx "$ndir" 2>/dev/null || die "could not take group and other permission off $ndir"
+  mkdir -p -m 700 "$ndir" 2>/dev/null || die "could not make the folder $ndir"
+  chmod go-rwx "$ndir" 2>/dev/null || die "could not take group and other permission off $ndir"
   # The security-triage record folder (#138), when the team has the role that writes it: up only
   # makes it, owner-only, and nothing deletes a record (disposing of one is the owner's call).
   # mkdir -m sets the mode only on a folder it creates, so chmod gives an existing one the mode too.
@@ -3639,7 +3645,9 @@ pause_record() {
   if [ -L "$d" ] || { [ -e "$d" ] && [ ! -d "$d" ]; }; then die "$d is not a real folder (a symlink, or not a folder): remove it, then run pause again"; fi
   # A tool's own error, and the shell's for the redirect, name the path as it is: each is discarded, and the
   # message that follows names it escaped (#759).
-  mkdir -p -m 700 "$d" 2>/dev/null && chmod go-rwx "$d" 2>/dev/null || die "could not take group and other permission off $d"
+  # Two steps, two messages (#778): each says which step failed.
+  mkdir -p -m 700 "$d" 2>/dev/null || die "could not make the folder $d"
+  chmod go-rwx "$d" 2>/dev/null || die "could not take group and other permission off $d"
   host=$(ruby "$HERE/lib/platform.rb" host-id 2>/dev/null) || host=""
   t=$(umask 077; mktemp "$d/.tmp-$1.XXXXXX" 2>/dev/null) || die "cannot write in $d"
   { printf 'role: %s\nbranch: %s\nhead: %s\nbase: %s\nremote: %s\nforced: %s\nhost: %s\npaused: %s\n' \
