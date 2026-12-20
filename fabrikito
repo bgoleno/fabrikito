@@ -1056,7 +1056,10 @@ UP_REFUSED=""
 rs_refuse() { RS_ACT=refuse; RS_WHY=$1; }
 resume_read() {
   local id=$1 d="$STATE/resume" line k v seen=" " out r found=""
-  RS_ACT=none RS_WHY="" RS_FILE="$STATE/resume/$1" RS_ROLE="" RS_BRANCH="" RS_HEAD="" RS_BASE="" RS_REMOTE="" RS_FORCED="" RS_TIP="" RS_LOCAL=""
+  # RS_FILE is set on a line of its own: ownserver's scan of this source reads a line with a WHY= and $STATE on
+  # it as a message printing the state folder unescaped (#744). Every message shows RS_FILE through log_field.
+  RS_FILE="$STATE/resume/$1"
+  RS_ACT=none RS_WHY="" RS_ROLE="" RS_BRANCH="" RS_HEAD="" RS_BASE="" RS_REMOTE="" RS_FORCED="" RS_TIP="" RS_LOCAL=""
   [ -e "$d" ] || [ -L "$d" ] || return 0
   if [ -L "$d" ] || [ ! -d "$d" ]; then
     rs_refuse "the resume folder $(log_field "$d") is a link or not a folder, so no record in it is read: remove it (pause makes a real folder), then run up again"; return 0
