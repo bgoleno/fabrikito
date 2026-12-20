@@ -654,8 +654,14 @@ nmc() { (cd "$nmw" && env -u TEAM_CONFIG "$nm/fabrikito" "$@" 2>&1); }
 nmf() { printf '%s\n' "$1" | sed -n 's/^team file : //p'; }
 o=$(nmc -c nmt check); rc=$?
 [ $rc = 0 ] && [ "$(nmf "$o")" = "$nmd/nmt.yaml" ] && ok "-c <name> uses teams/<name>.yaml next to fabrikito, from any working folder" || { bad "-c <name> (rc=$rc)"; printf '%s\n' "$o" | tail -3; }
+# A name that is a file in teams/ and another file in the working folder is refused, naming both and the two
+# forms that say which: the two could be different teams. From inside teams/ they are one file, and it is read.
 o=$(nmc -c nmt.yaml check); rc=$?
-[ $rc = 0 ] && [ "$(nmf "$o")" = "$nmd/nmt.yaml" ] && ok "-c <name>.yaml uses teams/<name>.yaml, even with a file of that name in the working folder: teams/ wins for a name" || { bad "-c <name>.yaml with a clash in the working folder (rc=$rc)"; printf '%s\n' "$o" | tail -3; }
+[ $rc != 0 ] && printf '%s\n' "$o" | grep -qF "$nm/teams/nmt.yaml" && printf '%s\n' "$o" | grep -qF "$nmwd/nmt.yaml" \
+  && printf '%s\n' "$o" | grep -qF -- "-c ./nmt.yaml" && ! printf '%s\n' "$o" | grep -q '^team file : ' \
+  && ok "-c <name>.yaml with a file in teams/ and another of that name in the working folder is refused, naming both and how to say which" || { bad "-c <name>.yaml with a clash in the working folder (rc=$rc)"; printf '%s\n' "$o" | tail -3; }
+o=$(cd "$nm/teams" && env -u TEAM_CONFIG "$nm/fabrikito" -c nmt.yaml check 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(nmf "$o")" = "$nmd/nmt.yaml" ] && ok "-c <name>.yaml from inside teams/, where the name and the working folder's file are one file, reads it" || { bad "-c <name>.yaml from inside teams/ (rc=$rc)"; printf '%s\n' "$o" | tail -3; }
 o=$(nmc -c ./nmt.yaml check); rc=$?
 [ $rc = 0 ] && [ "$(nmf "$o")" = "$nmwd/nmt.yaml" ] && ok "-c ./<name>.yaml reaches the working folder's file of that name" || { bad "-c ./<name>.yaml (rc=$rc)"; printf '%s\n' "$o" | tail -3; }
 o=$(nmc -c nmo.yml check); rc=$?
