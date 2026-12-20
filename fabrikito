@@ -1102,10 +1102,135 @@ other_worktrees_named() {
   return 0
 }
 
+# The resume record pause wrote for a worktree seat (#717), $STATE/resume/<role>, read by up only when it is about
+# to make that seat's worktree (#769, tl's design on #704): the seat then starts on the record's branch rather than
+# detached in the base. The folder may have been carried from another host, so the record is input: resume_read
+# takes a readable regular file only, in a real folder, refuses one that names another role, a branch git would not
+# take as a branch name (or would read as another: '@', @{-1}, a leading -, or a name such as origin/main that is
+# already another ref), a head that is not a full hex id, and a remote other than the base's: that is the one pause
+# records, and the one whose URL up checks against repo.github (tl and sec on #774). Each value reaches git as an argument of its own (after -- where git takes one), and
+# is shown through log_field. It sets RS_ACT: none (no record, or an empty branch: one paused detached in the
+# base, made from the base as without a record), use, or refuse (RS_WHY says why, and what to do). The RS_* values
+# are the record's. Always status 0: up runs under set -e, and a function called in a condition runs without it.
+RS_ACT="" RS_WHY="" RS_FILE="" RS_ROLE="" RS_BRANCH="" RS_HEAD="" RS_BASE="" RS_REMOTE="" RS_FORCED="" RS_TIP="" RS_LOCAL=""
+# The seats up did not start because their record was refused, in start order: cmd_up names them at its end.
+UP_REFUSED=""
+rs_refuse() { RS_ACT=refuse; RS_WHY=$1; }
+resume_read() {
+  local id=$1 d="$STATE/resume" line k v seen=" " out br
+  # RS_FILE is set on a line of its own: ownserver's scan of this source reads a line with a WHY= and $STATE on
+  # it as a message printing the state folder unescaped (#744). Every message shows RS_FILE through log_field.
+  RS_FILE="$STATE/resume/$1"
+  RS_ACT=none RS_WHY="" RS_ROLE="" RS_BRANCH="" RS_HEAD="" RS_BASE="" RS_REMOTE="" RS_FORCED="" RS_TIP="" RS_LOCAL=""
+  [ -e "$d" ] || [ -L "$d" ] || return 0
+  if [ -L "$d" ] || [ ! -d "$d" ]; then
+    rs_refuse "the resume folder $(log_field "$d") is a link or not a folder, so no record in it is read: remove it (pause makes a real folder), then run up again"; return 0
+  fi
+  [ -e "$RS_FILE" ] || [ -L "$RS_FILE" ] || return 0
+  if [ -L "$RS_FILE" ] || [ ! -f "$RS_FILE" ]; then
+    rs_refuse "it is a link or not a regular file (pause writes a regular file): remove it, then run up again, which makes the worktree from the base"; return 0
+  fi
+  # A file this user cannot read (its mode, or another owner on a carried volume) would end up under set -e at the
+  # read below.
+  if [ ! -r "$RS_FILE" ]; then
+    rs_refuse "it cannot be read (look at its mode and owner): make it readable, or remove it to start the seat from the base, then run up again"; return 0
+  fi
+  # "key: value" lines, as pause_record writes them. Other keys (host, paused) and other lines are not read; a key
+  # given twice is refused, since which of the two pause wrote cannot be told.
+  while IFS= read -r line || [ -n "$line" ]; do
+    case $line in *:*) ;; *) continue ;; esac
+    k=${line%%:*} v=${line#*:} v=${v# }
+    case $k in role | branch | head | base | remote | forced) ;; *) continue ;; esac
+    case $seen in *" $k "*) rs_refuse "it holds two $k: lines: remove it, or put back the record pause wrote"; return 0 ;; esac
+    seen="$seen$k "
+    case $k in
+      role) RS_ROLE=$v ;; branch) RS_BRANCH=$v ;; head) RS_HEAD=$v ;; base) RS_BASE=$v ;; remote) RS_REMOTE=$v ;; forced) RS_FORCED=$v ;;
+    esac
+  done <"$RS_FILE"
+  if [ "$RS_ROLE" != "$id" ]; then rs_refuse "it names role $(log_field "$RS_ROLE"), not $id: remove it, or put back the record pause wrote for $id"; return 0; fi
+  [ -n "$RS_BRANCH" ] || return 0
+  # check-ref-format --branch reads @{-N} as the branch checked out N switches ago, and prints that: a name is
+  # taken only when git prints it back as it is. '@' alone is HEAD where git takes a branch name.
+  out=""
+  case $RS_BRANCH in -* | @) ;; *) out=$(git -C "$REPO" check-ref-format --branch "$RS_BRANCH" 2>/dev/null) || out="" ;; esac
+  if [ "$out" != "$RS_BRANCH" ]; then
+    rs_refuse "its branch $(log_field "$RS_BRANCH") is no branch name git takes (git check-ref-format --branch, and no leading -): correct its branch: line, or remove the record to start the seat from the base"; return 0
+  fi
+  # check-ref-format takes origin/main, FETCH_HEAD or refs/remotes/...: a local branch of such a name would leave the
+  # name meaning two refs in this clone. Only a name git reads as no ref, or as that local branch, is taken.
+  out=$(git -C "$REPO" rev-parse --verify -q --symbolic-full-name "$RS_BRANCH" 2>/dev/null) || out=""
+  if [ -n "$out" ] && [ "$out" != "refs/heads/$RS_BRANCH" ]; then
+    rs_refuse "its branch $(log_field "$RS_BRANCH") is a name git reads as $(log_field "$out") (git rev-parse --symbolic-full-name), so a local branch of that name would make it mean two refs: correct its branch: line, or remove the record to start the seat from the base"; return 0
+  fi
+  if ! [[ $RS_HEAD =~ ^[0-9a-f]{40}$ || $RS_HEAD =~ ^[0-9a-f]{64}$ ]]; then
+    rs_refuse "its head $(log_field "$RS_HEAD") is not a full hex commit id: correct its head: line, or remove the record to start the seat from the base"; return 0
+  fi
+  br=$(base_remote)
+  if [ -z "$br" ]; then
+    rs_refuse "this team file's base, $(log_field "$BASE"), is no remote-tracking branch, so up resumes no seat on a branch: remove the record to start the seat from the base"; return 0
+  fi
+  if [ "$RS_REMOTE" != "$br" ]; then
+    rs_refuse "its remote $(log_field "$RS_REMOTE") is not $(log_field "$br"), the remote of this team file's base ($(log_field "$BASE")), which is the one pause records: correct its remote: line, or remove the record to start the seat from the base"; return 0
+  fi
+  RS_ACT=use
+}
+# resume_fetch <role>: for a record resume_read takes, fetches <remote>/<branch> into its remote-tracking branch, checks
+# that the recorded head is in it and that the local branch of that name, if this clone has one, is at its tip
+# and checked out nowhere. Sets RS_TIP, and RS_LOCAL when that local branch is there, or refuses (RS_ACT, RS_WHY).
+resume_fetch() {
+  local id=$1 rt="refs/remotes/$RS_REMOTE/$RS_BRANCH" rb lc p wt="" rc=0
+  rb=$(log_field "$RS_REMOTE/$RS_BRANCH")
+  if ! git -C "$REPO" fetch --quiet --no-tags -- "$RS_REMOTE" "+refs/heads/$RS_BRANCH:$rt" 2>/dev/null; then
+    git -C "$REPO" ls-remote --exit-code --heads -- "$RS_REMOTE" "refs/heads/$RS_BRANCH" >/dev/null 2>&1 || rc=$?
+    if [ "$rc" = 2 ]; then
+      rs_refuse "$rb is not on the remote (deleted, or never pushed): push the seat's branch there from where it was, or remove the record to start the seat from the base"
+    else
+      rs_refuse "could not fetch $rb (git fetch failed, and the remote could not be asked whether the branch is there): check the remote and the network, then run up $id again"
+    fi
+    return 0
+  fi
+  if ! RS_TIP=$(git -C "$REPO" rev-parse --verify --quiet "$rt^{commit}"); then
+    rs_refuse "$rb was fetched, but git cannot read it as a commit: look at it with git -C $(log_field "$REPO") log -1 $rb, then run up $id again"; return 0
+  fi
+  if ! git -C "$REPO" merge-base --is-ancestor "$RS_HEAD" "$RS_TIP" 2>/dev/null; then
+    rs_refuse "its head ${RS_HEAD:0:12} is not in $rb (at ${RS_TIP:0:12}): the branch was rewritten or reset since pause. Push the seat's work there from where it was, or correct the record's head: line once you know which commit the seat should start at"; return 0
+  fi
+  lc=$(git -C "$REPO" rev-parse --verify --quiet "refs/heads/$RS_BRANCH^{commit}") || lc=""
+  if [ -n "$lc" ] && [ "$lc" != "$RS_TIP" ]; then
+    rs_refuse "this clone has a local branch $(log_field "$RS_BRANCH") at ${lc:0:12}, not at $rb's ${RS_TIP:0:12}: look at it, then rename or delete it (git -C $(log_field "$REPO") branch -m), or push it if it holds the seat's work, and run up $id again"; return 0
+  fi
+  while IFS= read -r -d '' p; do
+    case $p in
+      "worktree "*) wt=${p#worktree } ;;
+      "branch refs/heads/$RS_BRANCH")
+        rs_refuse "branch $(log_field "$RS_BRANCH") is checked out in the worktree $(log_field "$wt"): switch that worktree to another branch, or remove it, then run up $id again"; return 0 ;;
+    esac
+  done < <(git -C "$REPO" worktree list --porcelain -z)
+  RS_LOCAL=$lc
+}
+# resume_refused <role>: the refusal resume_read, resume_fetch or ensure_worktree set (RS_WHY): the seat is not
+# started, and cmd_up names it at its end.
+resume_refused() {
+  echo "REFUSE $1: resume record $(log_field "$RS_FILE"): $RS_WHY. The seat is not started, and the record is kept."
+  UP_REFUSED="$UP_REFUSED${UP_REFUSED:+ }$1"
+}
+# resume_notice <role> <dir>: for a seat whose worktree is there, a record that would have applied is named, and
+# left: up never alters a worktree that exists, and a record is used only when up makes one.
+resume_notice() {
+  resume_read "$1"
+  [ "$RS_ACT" != none ] || return 0
+  if [ "$RS_ACT" = refuse ]; then
+    echo "notice $1: its resume record $(log_field "$RS_FILE") is not used, and would be refused if up made the worktree: $RS_WHY. Its worktree $(log_field "$2") is there, and up uses a record only when it makes the worktree."
+    return 0
+  fi
+  echo "notice $1: its resume record $(log_field "$RS_FILE")$([ -z "$RS_BRANCH" ] || echo " names branch $(log_field "$RS_BRANCH"),") and is not used: its worktree $(log_field "$2") is there, and up uses a record only when it makes the worktree. Remove the record once the seat is on the branch it should be on."
+}
+
 # Create the worktree detached at the base ref, but never reuse or alter one that exists: it
-# may hold a seat's unfinished work.
+# may hold a seat's unfinished work. A seat with a resume record that names a branch starts on that branch instead
+# (resume_read), and one whose record is refused is not made: its role goes in UP_REFUSED.
 ensure_worktree() {
-  local id=$1 dir url legacy p why byhand copy t
+  local id=$1 dir url legacy p why byhand copy t n
   dir=$(workdir "$id")
   # A link at the seat's own path is refused whatever it leads to, even nowhere yet (#710): the main
   # checkout, another seat's worktree, a worktree no role names. A worktree is made there by up, as a folder.
@@ -1119,6 +1244,7 @@ ensure_worktree() {
     if why=$(not_own_worktree "$dir"); then
       not_own_die "$id" "$dir" "$why"
     fi
+    resume_notice "$id" "$dir"
     if setup_wanted && ! setup_done "$id" "$dir"; then
       if why=$(setup_refusal "$id" "$dir"); then
         # The seat still starts: an engineer's worktree with work in progress is this case by design, and
@@ -1155,20 +1281,56 @@ ensure_worktree() {
     *) die "origin of $REPO is '$url', expected it to contain '$GITHUB'" ;;
   esac
   git -C "$REPO" fetch --quiet origin "${BASE#origin/}" || echo "warning: fetch failed; using the local $BASE" >&2
+  resume_read "$id"
+  [ "$RS_ACT" != use ] || resume_fetch "$id"
+  if [ "$RS_ACT" = refuse ]; then resume_refused "$id"; return 0; fi
   # The interrupt handling is on before the worktree exists (#198): bash runs a trap only when the
   # foreground command returns, so a TERM, INT or HUP during the add is handled once git is done, and
   # the new worktree is then removed by its exact path, like one whose setup fails, and no seat starts.
   # setup_failed removes only when BOOT_NEW is new. Without a setup, the trap is cleared after the add.
   BOOT_DIR=$dir BOOT_NEW=new BOOT_ID=$id
   trap 'boot_interrupted' INT TERM HUP
-  git -C "$REPO" worktree add --detach "$dir" "$(base_ref)" >/dev/null
-  echo "  created worktree $(log_field "$dir")"
+  if [ "$RS_ACT" = use ]; then
+    # At the tip resume_fetch read, with no upstream, as a seat cuts its branch. A local branch of that name is
+    # there only at that same tip and checked out nowhere (resume_fetch), so -B moves nothing.
+    # git can still refuse the branch (a local branch named as a folder of it, one another worktree is rebasing):
+    # the add runs in a condition, so that refuses this seat alone rather than ending up under set -e (tl on #774).
+    t=-b; [ -z "$RS_LOCAL" ] || t=-B
+    if ! n=$(git -C "$REPO" worktree add --no-track "$t" "$RS_BRANCH" -- "$dir" "$RS_TIP" 2>&1 >/dev/null); then
+      trap - INT TERM HUP
+      BOOT_DIR="" BOOT_NEW=""
+      rs_refuse "git worktree add of branch $(log_field "$RS_BRANCH") failed ($(log_field "$(printf '%s\n' "$n" | tail -n 1)")): look at this clone's branches (git -C $(log_field "$REPO") branch --list), rename or delete the one in the way, then run up $id again, or remove the record to start the seat from the base"
+      resume_refused "$id"; return 0
+    fi
+    echo "  created worktree $(log_field "$dir") on branch '$(log_field "$RS_BRANCH")' at ${RS_TIP:0:12}, from its resume record ($(log_field "$RS_REMOTE/$RS_BRANCH"))"
+    # --no-track sets no upstream, but keeps one the local branch had (-B): a bare git push from the seat would go
+    # there, the base for a branch cut without --no-track (tl on #774).
+    if n=$(git -C "$dir" config --get "branch.$RS_BRANCH.merge" 2>/dev/null); then
+      if git -C "$dir" branch --unset-upstream >/dev/null 2>&1; then
+        echo "  $id: the local branch $(log_field "$RS_BRANCH") tracked $(log_field "$n"): up unset that, as a resumed branch has no upstream"
+      else
+        echo "  warning: $id: the local branch $(log_field "$RS_BRANCH") tracks $(log_field "$n"), and up could not unset that: run git -C $(log_field "$dir") branch --unset-upstream before the seat pushes" >&2
+      fi
+    fi
+    if [ "$RS_TIP" != "$RS_HEAD" ]; then
+      n=$(git -C "$REPO" rev-list --count "$RS_HEAD..$RS_TIP")
+      echo "  $id: $(log_field "$RS_REMOTE/$RS_BRANCH") is $n commit(s) ahead of the head its resume record names (${RS_HEAD:0:12}): the seat starts at the remote tip, ${RS_TIP:0:12}"
+    fi
+    [ "$RS_FORCED" = none ] || echo "  $id: its resume record says pause was forced past a refusal (forced: $(log_field "$RS_FORCED")): look at the worktree before the seat goes on"
+    [ "$RS_BASE" = "$BASE" ] || echo "  $id: its resume record's base, $(log_field "$RS_BASE"), is not this team file's base, $(log_field "$BASE")"
+  else
+    git -C "$REPO" worktree add --detach "$dir" "$(base_ref)" >/dev/null
+    echo "  created worktree $(log_field "$dir")"
+  fi
   if setup_wanted; then
     bootstrap_worktree "$id" "$dir" new
   else
     trap - INT TERM HUP
     BOOT_DIR="" BOOT_NEW=""
   fi
+  # Once the worktree is made and set up, the record has done its work: kept, a later up after a migrate would put
+  # the seat back on an old branch. A setup that fails stops up above, with the record kept.
+  if [ "$RS_ACT" = use ] && pause_rm_record "$id"; then echo "  removed $id's resume record $(log_field "$RS_FILE")"; fi
 }
 
 # A worktree up has made has none of the main checkout's git-ignored files and no installed
@@ -1710,7 +1872,10 @@ cmd_up() {
       continue
     fi
     dir=$(workdir "$r")
-    if [ "$(wtype "$r")" = worktree ]; then ensure_worktree "$r"; fi
+    if [ "$(wtype "$r")" = worktree ]; then
+      ensure_worktree "$r"
+      case " $UP_REFUSED " in *" $r "*) continue ;; esac
+    fi
     [ -d "$dir" ] || die "working directory $dir does not exist"
     cfg project_settings "$r"
     args_q=""
@@ -1828,6 +1993,11 @@ cmd_up() {
     # up's own --default-socket carries over to the view, which applies the same rule (#105).
     if [ "$default_ok" = 1 ]; then set -- --default-socket; else set --; fi
     cmd_view "$@" || echo "warning: could not open the iTerm view (the seats are running; try: $SELF_Q view)" >&2
+  fi
+  # A seat refused for its resume record (#769) is named again here, so the last line says up did not do it all.
+  if [ -n "$UP_REFUSED" ]; then
+    echo "up refused $(echo $UP_REFUSED | wc -w | tr -d ' ') seat(s) above for their resume records: $UP_REFUSED. Every other seat was started. Fix each record as its line says, or remove it to start that seat from the base, then run: $SELF_Q -c $CONFIG_Q up <role>"
+    return 1
   fi
 }
 
