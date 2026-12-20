@@ -1237,7 +1237,7 @@ state: $T/hf768-state
 sessions: { claude: { wrapper: $T/bin/wrap } }
 Y
 o=$(hfc); rc=$?
-[ $rc = 0 ] && printf '%s\n' "$o" | grep -qxF "host file : $hf/h.host.yaml" && printf '%s\n' "$o" | grep -qxF "  repo.path: $T/repo" \
+[ $rc = 0 ] && printf '%s\n' "$o" | grep -qxF "host file : $RT/hf768/h.host.yaml" && printf '%s\n' "$o" | grep -qxF "  repo.path: $T/repo" \
   && printf '%s\n' "$o" | grep -qxF "  storage.volume: $VOL" && printf '%s\n' "$o" | grep -qxF "  state: $T/hf768-state" \
   && printf '%s\n' "$o" | grep -qxF "  sessions.claude.wrapper: $T/bin/wrap" \
   && printf '%s\n' "$o" | grep -q "^repo      : .* at $T/repo " && printf '%s\n' "$o" | grep -qxF "wrapper   : $T/bin/wrap" \
@@ -1260,7 +1260,7 @@ printf '%s' "$hs" | grep -qF "\"Edit(/$RT/hf768/h.host.yaml)\"" \
 hfr() {
   printf '%s\n' "$2" > "$hf/h.host.yaml"
   o=$(hfc); rc=$?
-  [ $rc != 0 ] && printf '%s\n' "$o" | grep -qF "$hf/h.host.yaml" && printf '%s\n' "$o" | grep -qF -- "$3" \
+  [ $rc != 0 ] && printf '%s\n' "$o" | grep -qF "$RT/hf768/h.host.yaml" && printf '%s\n' "$o" | grep -qF -- "$3" \
     && ok "a host file with $1 is refused, naming the host file and $3" || { bad "a host file with $1 (rc=$rc)"; printf '%s\n' "$o" | tail -2; }
 }
 hfr "a key outside the list" "repo: { path: $T/repo, github: x/y.git }" "key repo.github"
@@ -1268,6 +1268,12 @@ hfr "team: in it" "team: other" "key team "
 hfr "a role the team file does not have" "roles: { nosuch: { tmpdir: $T/x } }" "key roles.nosuch"
 hfr "a key of a role outside the list" "roles: { em: { model: opus } }" "key roles.em.model"
 hfr "a text that does not parse" "repo: { path: [" "does not parse"
+cp "$hf/h.yaml" "$hf/hw.yaml"; echo '  w: { title: W, workdir: { type: worktree }, prompt_text: "p" }' >> "$hf/hw.yaml"
+printf 'repo: { path: %s }\nstorage: { volume: %s }\nroles: { w: { workdir: { path: %s } } }\n' "$T/repo" "$VOL" "$T/proj" > "$hf/hw.host.yaml"
+o=$($S -c "$hf/hw.yaml" check 2>&1); rc=$?
+[ $rc != 0 ] && printf '%s\n' "$o" | grep -qF "key roles.w.workdir is not one a host file may set (seat w is not a project seat)" \
+  && ok "a host file with a workdir.path for a seat that is not a project seat is refused, naming the key" || { bad "a host file's workdir.path for a worktree seat (rc=$rc)"; printf '%s\n' "$o" | tail -2; }
+rm -f "$hf/hw.yaml" "$hf/hw.host.yaml"
 # The merged values pass the team file's own checks: a state folder inside the repository is refused.
 printf 'repo: { path: %s }\nstorage: { volume: %s }\nstate: %s\n' "$T/repo" "$VOL" "$T/repo/.hf768-state" > "$hf/h.host.yaml"
 o=$(env -u TEAM_STATE_DIR $S -c "$hf/h.yaml" check 2>&1); rc=$?
@@ -1276,7 +1282,20 @@ o=$(env -u TEAM_STATE_DIR $S -c "$hf/h.yaml" check 2>&1); rc=$?
 # A host file is never taken as a team file: -c refuses one, by path as by name.
 o=$($S -c "$hf/h.host.yaml" check 2>&1); rc=$?
 [ $rc != 0 ] && printf '%s\n' "$o" | grep -qF "is a host file" && ok "-c refuses a host file given by its path" || { bad "-c with a host file's path (rc=$rc)"; printf '%s\n' "$o" | tail -2; }
-rm -f "$hf/h.host.yaml"
+# The host file is the one beside the file a team file leads to (tl on #781): through a link from another folder,
+# the same host file, not one beside the link.
+printf 'repo: { path: %s }\nstorage: { volume: %s }\n' "$T/repo" "$VOL" > "$hf/h.host.yaml"
+mkdir -p "$T/hf768link"; ln -s "$hf/h.yaml" "$T/hf768link/l.yaml"
+o=$($S -c "$T/hf768link/l.yaml" check 2>&1); rc=$?
+[ $rc = 0 ] && printf '%s\n' "$o" | grep -qxF "host file : $RT/hf768/h.host.yaml" \
+  && ok "a team file reached through a link reads the host file beside the file it leads to" || { bad "a linked team file and its host file (rc=$rc)"; printf '%s\n' "$o" | tail -2; }
+rm -f "$T/hf768link/l.yaml"; rmdir "$T/hf768link"
+# A host file named .host.yml is refused, naming the name it must have (tl on #781): never passed over in silence.
+mv "$hf/h.host.yaml" "$hf/h.host.yml"
+o=$($S -c "$hf/h.yaml" check 2>&1); rc=$?
+[ $rc != 0 ] && printf '%s\n' "$o" | grep -qF "$RT/hf768/h.host.yml is named as no host file is" && printf '%s\n' "$o" | grep -qF "$RT/hf768/h.host.yaml (.host.yaml, not .host.yml)" \
+  && ok "a host file named .host.yml is refused, naming the .host.yaml name it must have" || { bad "a .host.yml host file (rc=$rc)"; printf '%s\n' "$o" | tail -2; }
+rm -f "$hf/h.host.yml"
 # Under teams/, the lookups of team files pass a host file over by its name, even one that holds team: and state:
 # (which no command would load as a team's): check names no second team file for the state folder, and a
 # throwaway run's rule (#633) does not count it. And a team's own state folder is the one its host file names.
@@ -1297,5 +1316,9 @@ printf 'state: %s\n' "$T/hf768-c-here" > "$hi/teams/c.host.yaml"
 o=$(ruby $SRC/lib/team_config.rb "$hi/teams/b.yaml" files_with_state "$hi/teams" "$T/hf768-c-here" 2>&1)
 o2=$(ruby $SRC/lib/team_config.rb "$hi/teams/b.yaml" files_with_state "$hi/teams" "$T/hf768-c" 2>&1)
 [ "$o" = "$hi/teams/c.yaml" ] && [ -z "$o2" ] && ok "another team's own state folder, for that lookup, is the one its host file names" || { bad "another team's state folder through its host file: '$o' '$o2'"; }
+sed "s#^team: tb#team: td#; s#prefix: tb#prefix: td#; s#^state: .*#state: $T/hf768-d#" "$hi/teams/b.yaml" > "$hi/teams/d.yaml"
+printf 'state: [\n' > "$hi/teams/d.host.yaml"
+o=$(ruby $SRC/lib/team_config.rb "$hi/teams/b.yaml" files_with_state "$hi/teams" "$T/hf768-elsewhere" 2>&1)
+[ "$o" = "$hi/teams/d.yaml" ] && ok "a team whose host file does not parse is counted by that lookup, since its state folder here is not known" || { bad "the #633 lookup with a host file that does not parse: '$o'"; }
 rm -rf "$hf" "$hi"
 e2e_end=config # the last line: test/e2e.sh checks that the file ran to here
