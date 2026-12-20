@@ -40,6 +40,9 @@ A trap that cleans up (removes a scratch folder, stops a server) runs in the chi
 still working, and removes what the top shell is still using. A check of `BASH_SUBSHELL` or `$$` in the
 trap does not stop it.
 
+An EXIT trap also changes how a function in a pipeline ends when its reader exits first: see
+[bash 3.2 prints a broken-pipe write error from a function in a pipeline when an EXIT trap is set](bash32-broken-pipe-exit-trap.md).
+
 ## Instead
 
 A trap that compares the pid of the shell it runs in with the top shell's pid acts only in the top shell:
