@@ -70,7 +70,8 @@ storage:
 # wins over it (throwaway teams and tests). Refused by `check`: a relative path, the home folder or a
 # folder holding it, a folder inside the repository, a seat's working directory, the worktree folder
 # or a fabrikito checkout (except under <fabrikito checkout>/.state/, which that checkout git-ignores), a volume that is not mounted, and a folder
-# that is, holds or sits inside another team's state folder. It moves nothing: an existing team that
+# that is, holds or sits inside another team's state folder, and a path with a control character in it
+# (a tab, a line break, ESC: #744; TEAM_STATE_DIR is held to the same). It moves nothing: an existing team that
 # adds it starts with an empty folder, so move the old state first (docs/pinned-release.md).
 # state: /path/outside/every/checkout/example-state
 

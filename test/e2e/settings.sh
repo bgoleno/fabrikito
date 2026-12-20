@@ -1254,6 +1254,50 @@ mk "" "state: rel/st"; out=$(TEAM_STATE_DIR=$T/envst $S -c $T/v.yaml check 2>&1)
 [ $rc -ne 0 ] && echo "$out" | grep -qF "state must be an absolute path" && ok "state: a bad key is refused even while TEAM_STATE_DIR names the folder in use" || { bad "a bad key under TEAM_STATE_DIR (rc=$rc)"; echo "$out" | tail -2; }
 mk ""; out=$(TEAM_STATE_DIR= TEAM_ROLE=em $S -c $T/v.yaml say em "must-not-be-sent" 2>&1); rc=$?
 [ $rc -ne 0 ] && echo "$out" | grep -qF "TEAM_STATE_DIR is set but empty" && ok "say refuses an empty TEAM_STATE_DIR instead of logging into the folder it runs in" || { bad "say with an empty TEAM_STATE_DIR (rc=$rc)"; echo "$out" | tail -2; }
+# A control character in the state folder's path is refused (#744), in TEAM_STATE_DIR and in state:, as one in
+# the team file's path is (#708): fabrikito prints that path in messages and in records that hold one value to
+# a line. By code point: U+0000 to U+001F, U+007F, and the C1 controls U+0080 to U+009F. The refusal names the
+# variable or the key and shows the value escaped, so the output holds none of those bytes.
+# rejctl <what> <the message, with the value as it is shown> <the raw bytes the output must not hold, or "">:
+# reads out and rc. A failed case prints the output with its control bytes made visible.
+rejctl() {
+  if [ $rc -ne 0 ] && echo "$out" | grep -qF -- "$2" && { [ -z "$3" ] || ! printf '%s' "$out" | LC_ALL=C grep -qF -- "$3"; }; then ok "rejects $1"
+  else bad "rejects $1 (rc=$rc)"; echo "$out" | tail -2 | LC_ALL=C cat -v | LC_ALL=C cut -c1-400; fi
+}
+# ctlenv <what> <the value as it is shown, after $T/> <the value, after $T/> <the raw bytes>
+ctlenv() {
+  mk ""; out=$(TEAM_STATE_DIR="$T/$3" $S -c $T/v.yaml check 2>&1); rc=$?
+  rejctl "TEAM_STATE_DIR: $1 (#744)" "TEAM_STATE_DIR holds a control character (shown escaped): $T/$2" "$4"
+}
+ctlenv "an ESC" 'ce\x1B[31mx' $'ce\033[31mx' $'\033'
+ctlenv "a tab" 'ce\tx' $'ce\tx' $'\t'
+ctlenv "a DEL (U+007F)" 'ce\x7Fx' $'ce\177x' $'\177'
+ctlenv "a C0 control (U+0001)" 'ce\x01x' $'ce\001x' $'\001'
+ctlenv "a C1 control (U+009B, which a terminal takes as CSI)" 'ce\xC2\x9Bx' $'ce\302\233x' $'\302\233'
+ctlenv "a line break, shown escaped as the other control characters are" 'ce\nx' $'ce\nx' ""
+ctlenv "a carriage return" 'ce\rx' $'ce\rx' $'\r'
+# ctlkey <what> <the value as it is shown, after $T/> <the value as YAML writes it, after $T/> <the raw bytes>
+ctlkey() {
+  mk "" "state: \"$T/$3\""; out=$($S -c $T/v.yaml check 2>&1); rc=$?
+  rejctl "state: $1 (#744)" "state holds a control character (shown escaped): $T/$2" "$4"
+}
+ctlkey "an ESC" 'ck\x1B[31mx' 'ck\e[31mx' $'\033'
+ctlkey "a tab" 'ck\tx' 'ck\tx' $'\t'
+ctlkey "a DEL (U+007F)" 'ck\x7Fx' 'ck\x7Fx' $'\177'
+ctlkey "a C0 control (U+0001)" 'ck\x01x' 'ck\x01x' $'\001'
+ctlkey "a C1 control (U+009B)" 'ck\xC2\x9Bx' 'ck\u009Bx' $'\302\233'
+ctlkey "a line break" 'ck\nx' 'ck\nx' ""
+ctlkey "a NUL" 'ck\x00x' 'ck\0x' ""
+# The key is refused while the variable names the folder in use, as its other forms are.
+mk "" "state: \"$T/ck\\e[31mx\""; out=$(TEAM_STATE_DIR=$T/envst $S -c $T/v.yaml check 2>&1); rc=$?
+rejctl "state: an ESC, while TEAM_STATE_DIR names the folder in use (#744)" "state holds a control character (shown escaped): $T/ck\\x1B[31mx" $'\033'
+# A TEAM_STATE_DIR that is not valid UTF-8 was refused before, with the bad byte shown as "?": a stray 0x9B,
+# which a terminal that reads bytes takes as CSI, does not reach the output either.
+mk ""; out=$(TEAM_STATE_DIR="$T/ce"$'\233'"x" $S -c $T/v.yaml check 2>&1); rc=$?
+rejctl "TEAM_STATE_DIR: a stray byte 0x9B that is part of no character, without printing it (#744)" "TEAM_STATE_DIR is not valid UTF-8" $'\233'
+# By code point, not by byte: U+201B is E2 80 9B, and holds no control character. It stays a state folder's name.
+mk ""; TEAM_STATE_DIR="$T/ce"$'\342\200\233'"x" $S -c $T/v.yaml check >/dev/null 2>&1 && mk "" "state: \"$T/ck\\u201Bx\"" && $S -c $T/v.yaml check >/dev/null 2>&1 \
+  && ok "accepts TEAM_STATE_DIR and state: with U+201B in the name: its bytes E2 80 9B are no control character (#744)" || bad "accepts a state folder with U+201B in its name"
 # A seat started while TEAM_STATE_DIR names another folder than the team file's own (its key, else the
 # default) has rules computed from the folder in use. Its settings also deny the team file's own folder,
 # in both spellings, as another team's is denied: the triage records, notes, message log and say records

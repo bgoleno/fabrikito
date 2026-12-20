@@ -221,6 +221,14 @@ older version started from such a path is refused there as well, `down` included
 the version that started them, then move the file. A command fabrikito suggests names the launcher and the team file quoted for a shell, so a
 path with a space pastes as one word.
 
+The state folder's path is held to the same rule, whether the team file's `state:` key names it or
+`TEAM_STATE_DIR` does ([#744](../../../issues/744)): with a control character in either, every command
+that reads the team file stops before it reaches tmux or writes anything, names the key or the variable,
+and shows the value escaped. Name a folder without one. A team that an older version started with such
+a state folder is refused as well, `down` included: stop its seats with the version that started them.
+Where a message names the state folder or a path in it (the message log, a seat's lock, the team's own
+socket), any other character that could act on a terminal, such as a bidi mark, is shown escaped too.
+
 ## Throwaway teams
 
 `up` takes a team file outside `teams/` for a throwaway one (a test) and will not start its seats on your
