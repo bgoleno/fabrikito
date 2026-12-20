@@ -884,6 +884,49 @@ owr $T/ow759e $T/owinst4/fabrikito -c "$ow759a" up --no-view --state-from-env
   && ok "up's line for a team file in teams/ with the state folder from the environment shows the team file's path escaped (#759)" \
   || { bad "up's ATTENTION line with U+202E in the team file's name (rc=$rc)"; ow_vis; }
 rm -f "$ow759a"
+# The folder fabrikito is installed in, with U+202E in its name (sec on #759): a team file in its teams/ then
+# has it in its path, and so has every message that names teams/ there. A copy of the launcher in such a folder:
+# up's line above, check's line for the install, and a live test's say that TEAM_STATE_DIR takes to the state
+# folder of a team file in that teams/ (the reason names the file and teams/), then the same where teams/ could
+# not be read whole (a subfolder that cannot be listed).
+ow759i="$T/owinst5${ow_rlo}x"; ow759is="$T/owinst5\\xE2\\x80\\xAEx"
+mkdir -p "$ow759i/teams" $T/ow759r; cp $SRC/fabrikito "$ow759i/fabrikito"; for p in lib roles plugin; do ln -s $SRC/$p "$ow759i/$p"; done
+ow_yaml "$ow759i/teams/t.yaml" o759i o78 own
+ow_yaml "$ow759i/teams/r.yaml" o759r o79 own; printf 'state: %s/ow759r\n' $T >> "$ow759i/teams/r.yaml"
+ow_yaml $T/t759q.yaml o759q o79 own
+mkdir -p $T/ow759f && ln -s $T/ow759-nowhere2 $T/ow759f/settings
+owr $T/ow759f "$ow759i/fabrikito" -c "$ow759i/teams/t.yaml" up --no-view --state-from-env
+[ $rc -ne 0 ] && echo "$out" | grep -F "ATTENTION" | grep -qF "not from the team file $ow759is/teams/t.yaml, which is in $ow759is/teams/ (where real teams are kept)" \
+  && echo "$out" | grep -qF "is not a real folder" && ow_noraw "$ow_rlo" && [ ! -e $T/ow759-nowhere2 ] && [ ! -e $T/ow759f/prompts ] \
+  && ok "up's line for a team file in teams/ with the state folder from the environment shows the folder of teams/ escaped (#759)" \
+  || { bad "up's ATTENTION line with U+202E in the install folder's name (rc=$rc)"; ow_vis; }
+owr3 "$ow759i/fabrikito" -c "$ow759i/teams/t.yaml" check
+[ $rc = 0 ] && echo "$out" | grep -qxF "install   : $ow759is (not a git checkout)" && ow_noraw "$ow_rlo" \
+  && ok "check's line for the install shows its folder escaped (#759)" || { bad "check from an install folder with U+202E in its name (rc=$rc)"; ow_vis; }
+owr $T/ow759r TEAM_ROLE=live-test "$ow759i/fabrikito" -c $T/t759q.yaml say --default-socket ob hi-759r
+[ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "TEAM_STATE_DIR names the state folder of the team file $ow759is/teams/r.yaml in $ow759is/teams/, a real team's" \
+  && ow_noraw "$ow_rlo" && [ -z "$(ls -A $T/ow759r)" ] \
+  && ok "a live test's say that TEAM_STATE_DIR takes to a real team's state folder is refused with that team's file and teams/ escaped (#759)" \
+  || { bad "a live test's say into the state folder of a team file in an install folder with U+202E in its name (rc=$rc)"; ow_vis; }
+ow759lk="a live test's say where the team files in teams/ could not be compared is refused with the folder of teams/ escaped (#759)"
+mkdir "$ow759i/teams/locked"; chmod 000 "$ow759i/teams/locked"
+if ls "$ow759i/teams/locked" >/dev/null 2>&1; then
+  skip "$ow759lk" "this user lists a folder with no permission bits"
+else
+  owr $T/ow759r TEAM_ROLE=live-test "$ow759i/fabrikito" -c $T/t759q.yaml say --default-socket ob hi-759l
+  [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "the team files in $ow759is/teams/ could not be compared with TEAM_STATE_DIR" && ow_noraw "$ow_rlo" && [ -z "$(ls -A $T/ow759r)" ] \
+    && ok "$ow759lk" || { bad "$ow759lk (rc=$rc)"; ow_vis; }
+fi
+chmod 700 "$ow759i/teams/locked"; rmdir "$ow759i/teams/locked"
+# A seat's team file with U+202E in its name (TEAM_CONFIG, which a seat carries): a live test's say with another
+# team file, from that seat, into the state folder the seat carries, names the seat's file in its reason.
+ow759s="$T/t759s${ow_rlo}a.yaml"; ow_yaml "$ow759s" o759s o79 own; mkdir -p $T/ow759s
+owr $T/ow759s TEAM_ROLE=live-test "TEAM_CONFIG=$ow759s" $S -c $T/t759q.yaml say --default-socket ob hi-759s
+[ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "this shell is a seat of the team whose state folder TEAM_STATE_DIR names (its team file is $T/t759s\\xE2\\x80\\xAEa.yaml)" \
+  && ow_noraw "$ow_rlo" && [ -z "$(ls -A $T/ow759s)" ] \
+  && ok "a live test's say from a seat of another team file is refused with the seat's team file escaped (#759)" \
+  || { bad "a live test's say from a seat whose team file has U+202E in its name (rc=$rc)"; ow_vis; }
+rm -f "$ow759s"
 # say's notices of a message log it cannot write: a folder at its name, then a link.
 ow744l="$T/ow744l${ow_rlo}x"; ow744ls="$T/ow744l\\xE2\\x80\\xAEx"
 mkdir -p "$ow744l/messages.log"; ow_rec "$ow744l" $T/t744u.yaml
@@ -940,32 +983,42 @@ owr3 TEAM_ROLE=live-test $S -c $T/t744b.yaml say --default-socket ob hi-744f
 # printf whose own arguments name one of them (up to the next ; & or |: what follows is another command's),
 # with the file the line writes to (>> "$LOG") taken out first, as it is no part of what is printed, and
 # without a line that is a die, whose text may hold a printf.
+# Read for as well (sec on #759): a seat's team file (SEAT_CONFIG) and the folder fabrikito is installed in
+# (HERE), which is in the path of every team file in its teams/. Left out there: the line that runs a program
+# of the install (lib/run_exclusive.rb) and prints what that says, not the path.
+# What this reading does not see: a printf whose arguments are on a continuation line, a value printed through
+# another function or through a variable set from one of these names, and what a tool prints itself. The cases
+# above bring up the messages they can.
 ow_srcscan() {
-  local s v='\$\{?(STATE|LOG|TMUX_SOCK|CONFIG)\}?([^_A-Za-z0-9]|$)'
+  local s v='\$\{?(STATE|LOG|TMUX_SOCK|CONFIG|SEAT_CONFIG|HERE)\}?([^_A-Za-z0-9]|$)'
   s=$(sed -E 's/\$\(log_field "[^"]*"\)//g')
   { printf '%s\n' "$s" | grep -n -E "(echo \"|WHY=\"|why=\"|state_record_ok \").*$v|LOCK_WHY=\"[^\"]*\\\$\\{?f\\}?([^_A-Za-z0-9]|\$)" \
-      | grep -v -E '^[0-9]+:setup_(mark|pending)\(\) \{ echo "\$STATE/setup/|for a in \$[gh]dirs; do echo "\$STATE/\$a"; done|the default server for this shell, socket \$TMUX_SOCK|why="the socket path \$TMUX_SOCK is too long'
+      | grep -v -E '^[0-9]+:setup_(mark|pending)\(\) \{ echo "\$STATE/setup/|for a in \$[gh]dirs; do echo "\$STATE/\$a"; done|the default server for this shell, socket \$TMUX_SOCK|why="the socket path \$TMUX_SOCK is too long|echo "run lock  : \$\(ruby "\$HERE/lib/run_exclusive\.rb" '
     printf '%s\n' "$s" | sed -E 's/[0-9]*>>?[ ]*"[^"]*"//g' | grep -n -E "printf [^;&|]*$v" \
-      | grep -v -E '^[0-9]+: +die "|^[0-9]+:sock_len\(\) \{ printf |^[0-9]+: +printf .  (--append-system-prompt )?"\$\(cat %q\)".*"\$STATE/prompts/\$r\.'
+      | grep -v -E '^[0-9]+: +(\[ [^]]*\] \|\| )?die "|^[0-9]+:sock_len\(\) \{ printf |^[0-9]+: +printf .  (--append-system-prompt )?"\$\(cat %q\)".*"\$STATE/prompts/\$r\.'
   } | sort -t: -k1,1n -u
 }
 osrc=$(ow_srcscan < $S)
 [ -z "$osrc" ] && ok "no message in the launcher's source names the state folder, the message log, the team's socket, a seat's lock or the team file unescaped (#744, #759)" \
-  || { bad "the launcher's source prints the state folder, a path in it or the team file unescaped in a message"; echo "$osrc" | cut -c1-150; }
-# The reading itself, on lines written for it: each form of a raw print is found (the first five lines), and a
-# line that escapes the value, or names it only in a later command, is not (the last three).
+  || { bad "the launcher's source prints the state folder, a path in it, a team file or the install folder unescaped in a message"; echo "$osrc" | cut -c1-150; }
+# The reading itself, on lines written for it: each form of a raw print is found (the first seven lines), and a
+# line that escapes the value, names it only in a later command, or is a die (which escapes) is not (the rest).
 cat > $T/ow759src <<'OWSRC'
   echo "the state folder ${STATE}/x is not there"
   printf 'the message log %s\n' "$LOG" >&2
   printf '%s is the socket\n' "${TMUX_SOCK}"
   echo "started with the team file $CONFIG"
   why="no record in ${STATE}/team-file"
+  echo "its team file is $SEAT_CONFIG"
+  WHY="the team files in $HERE/teams/ could not be compared"
   echo "the state folder $(log_field "$STATE"), its log $(log_field "${LOG}")"
   printf '%s\n' "$(log_field "$CONFIG")"
   printf '%s' "$x" > "$t" && touch "$STATE/say/$1"
+  echo "its team file is $(log_field "$SEAT_CONFIG"), in $(log_field "$HERE/teams")/"
+  [ $rc != 2 ] || die "the socket $(printf '%q' "$u") could not be resolved, and the team file is outside $HERE/teams/"
 OWSRC
 osrc=$(ow_srcscan < $T/ow759src)
-[ "$(printf '%s\n' "$osrc" | cut -d: -f1 | tr '\n' ' ')" = "1 2 3 4 5 " ] \
+[ "$(printf '%s\n' "$osrc" | cut -d: -f1 | tr '\n' ' ')" = "1 2 3 4 5 6 7 " ] \
   && ok "the reading of the launcher's source finds a raw print written \${STATE} or with printf, and of the team file, and passes an escaped one (#759)" \
   || { bad "the reading of the launcher's source, on lines written for it"; printf '%s\n' "$osrc" | cut -c1-150; }
 

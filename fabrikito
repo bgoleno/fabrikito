@@ -791,16 +791,18 @@ state_of_its_own() {
   # Nor a folder that a team file in teams/ resolves to itself (#633): a real team's, and in own mode its server.
   # Another team file with the same prefix and repository, outside every seat, would reach that team's seats.
   # A list that cannot be made (a path there that is not valid UTF-8) counts as a match: the rule fails closed.
-  OWN_STATE_WHY="the team files in $HERE/teams/ could not be compared with TEAM_STATE_DIR"
+  # The reasons below name the folder of teams/ and a seat's team file escaped (#759): live_test_own echoes them
+  # as they are, and die leaves a part that is escaped already as it is.
+  OWN_STATE_WHY="the team files in $(log_field "$HERE/teams")/ could not be compared with TEAM_STATE_DIR"
   real_f=$(cfg files_with_state "$HERE/teams" "$st") || return 1
   real_f=${real_f%%$'\n'*}
   if [ -n "$real_f" ]; then
-    OWN_STATE_WHY="TEAM_STATE_DIR names the state folder of the team file $(log_field "$real_f") in $HERE/teams/, a real team's, so this would reach that team's server"
+    OWN_STATE_WHY="TEAM_STATE_DIR names the state folder of the team file $(log_field "$real_f") in $(log_field "$HERE/teams")/, a real team's, so this would reach that team's server"
     return 1
   fi
   if [ -n "$SEAT_CONFIG" ] && [ "$(real_path "$SEAT_CONFIG")" != "$(real_path "$CONFIG")" ] \
     && { [ -z "${TEAM_STATE_REAL:-}" ] || [ "$(real_path "$TEAM_STATE_REAL")" = "$st" ]; }; then
-    OWN_STATE_WHY="this shell is a seat of the team whose state folder TEAM_STATE_DIR names (its team file is $SEAT_CONFIG), so a copy used here would reach that team's server"
+    OWN_STATE_WHY="this shell is a seat of the team whose state folder TEAM_STATE_DIR names (its team file is $(log_field "$SEAT_CONFIG")), so a copy used here would reach that team's server"
     return 1
   fi
   state_record_ok "the state folder TEAM_STATE_DIR names"
@@ -1403,9 +1405,9 @@ install_line() {
   top=$(git -C "$HERE" rev-parse --show-toplevel 2>/dev/null) || top=""
   if [ -n "$top" ] && [ "$(cd -P "$top" && pwd -P)" = "$real" ] &&
     d=$(GIT_OPTIONAL_LOCKS=0 git -C "$HERE" describe --tags --always --dirty 2>/dev/null); then
-    echo "install   : $HERE at $d"
+    echo "install   : $(log_field "$HERE") at $d"
   else
-    echo "install   : $HERE (not a git checkout)"
+    echo "install   : $(log_field "$HERE") (not a git checkout)"
   fi
 }
 
@@ -1546,7 +1548,7 @@ cmd_up() {
   # from the environment is unusual enough for a line of its own.
   echo "state     : $(log_field "$STATE") ($(cfg get state.source))"
   if [ -n "${TEAM_STATE_DIR+set}" ] && config_in_teams; then
-    echo "ATTENTION the state folder comes from TEAM_STATE_DIR in the environment, not from the team file $(log_field "$CONFIG"), which is in $HERE/teams/ (where real teams are kept): settings, prompts, notes and the message log go there, and the seats' rules are computed from it. If that is not meant: stop the seats this up starts ($SELF_Q -c $CONFIG_Q down --yes, from this same shell and with the same flags), unset TEAM_STATE_DIR, and run up again."
+    echo "ATTENTION the state folder comes from TEAM_STATE_DIR in the environment, not from the team file $(log_field "$CONFIG"), which is in $(log_field "$HERE/teams")/ (where real teams are kept): settings, prompts, notes and the message log go there, and the seats' rules are computed from it. If that is not meant: stop the seats this up starts ($SELF_Q -c $CONFIG_Q down --yes, from this same shell and with the same flags), unset TEAM_STATE_DIR, and run up again."
   fi
   roles=${args:-$ROLES}
   command -v tmux >/dev/null || die "tmux not found$(host_hint tmux)"
