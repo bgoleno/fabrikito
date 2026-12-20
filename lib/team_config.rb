@@ -2215,7 +2215,9 @@ class TeamConfig
       state_record_path,
       # the team file, its host file (#768: it sets the wrapper and the state folder; denied whether or not it
       # is there yet, so one made later is not a seat's to write), and the prompts it loads into every seat
-      @path, *TeamConfig.host_path_of(@path),
+      # The host file both as it is spelled beside the team file given and beside the file that leads to (sec on
+      # #781): the first is the spelling a seat would use through a linked folder.
+      @path, *TeamConfig.host_path_for(@path), *TeamConfig.host_path_of(@path),
       *([prompts_common_path, prompts_project_path] + roles.values.map { |r| r['prompt'] && expand(r['prompt']) }).compact,
       # the launcher itself, and the wrapper it runs claude through
       File.join(INSTALL, 'fabrikito'), File.join(INSTALL, 'factory.sh'), File.join(INSTALL, 'lib', '**'), File.join(INSTALL, 'roles', '**'),
