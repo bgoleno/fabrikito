@@ -225,9 +225,11 @@ key.
   to `fabrikito`, from any working folder: `-c myteam` is `teams/myteam.yaml`, and `-c myteam.yaml` or
   `-c myteam.yml` is the file of that name there. So `fabrikito -c myteam attach qa` attaches to the
   `qa` seat of the team in `teams/myteam.yaml`.
-- **The working folder:** when the working folder holds a file of the same name, `teams/` wins.
-  `-c ./myteam.yaml` reaches the working folder's file. With no such file in `teams/`, a name reads the
-  working folder's file, as before.
+- **The working folder:** a name that is a file in `teams/` and also another file in the working
+  folder is refused, naming both, since the two could be different teams. Say which: `-c ./myteam.yaml`
+  for the working folder's file, or the `teams/` file's path. Run from inside `teams/`, where the two are
+  one file, the name is read. With no such file in `teams/`, a name reads the working folder's file, as
+  before.
 - **A missing name** fails, naming where it looked and listing the teams `teams/` holds, each as `-c`
   takes it (a `.yml` file by its full name; host files, links out of `teams/` and names `-c` would read
   as a path are left out). It never falls back to `teams/team.yaml` or `TEAM_CONFIG`.

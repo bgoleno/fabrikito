@@ -38,7 +38,7 @@
 #
 # The team file is -c, else $TEAM_CONFIG, else teams/team.yaml next to this script. -c takes a team's name
 # (myteam: teams/myteam.yaml next to this script; myteam.yaml or .yml: that file there) or a path (any value
-# with a /). For a name, teams/ wins over a file of that name in the working folder, which ./<name> reaches.
+# with a /). A name that is also another file in the working folder is refused: say ./<name> or the path.
 # up, down and migrate take it from -c alone in a shell that has TEAM_ROLE or TEAM_CONFIG set (a seat's, or a
 # live test's).
 #
@@ -210,9 +210,9 @@ team_path_clean() {
 }
 # -c <name> (#767): a team kept in teams/ next to this script is named by its name alone, as in
 # `fabrikito -c myteam attach qa`. A value with a / in it is a path, read as before. A bare name (letters,
-# digits, ., _ and -) is teams/<name>.yaml, or teams/<name> when it ends in .yaml or .yml. teams/ wins over a file
-# of that name in the working folder, which ./<name> still reaches; with no such file in teams/, the working
-# folder's file is read, as before. A name with no file in either place stops here, naming where it looked and
+# digits, ., _ and -) is teams/<name>.yaml, or teams/<name> when it ends in .yaml or .yml. A name that is a file
+# in teams/ and another file in the working folder is refused, naming both: ./<name> or the teams/ path says
+# which. With no such file in teams/, the working folder's file is read, as before. A name with no file in either place stops here, naming where it looked and
 # the teams teams/ holds: it never falls back to teams/team.yaml or TEAM_CONFIG. The path of the team file decides
 # whether it is a real team's or a throwaway one (config_in_teams), so a name whose file in teams/ is a link that
 # leads out of teams/ is refused: such a file is named by its path, and then counts as outside teams/ for what
@@ -239,6 +239,11 @@ if [ -n "$config_named" ]; then
       if [ -e "$HERE/teams/$cfg_n" ] || [ -L "$HERE/teams/$cfg_n" ]; then
         cfg_inside "$HERE/teams/$cfg_n" \
           || die "-c $CONFIG: $HERE/teams/$cfg_n leads out of $HERE/teams/ (or to nothing), and where the team file is decides whether it is a real team's: a name reaches only a file in teams/. Give the team file's path instead"
+        # The name is also a file in the working folder, and another one: the two could be different teams,
+        # so neither is guessed. From inside teams/ they are one file, and it is read.
+        if { [ -e "$CONFIG" ] || [ -L "$CONFIG" ]; } && ! [ "$CONFIG" -ef "$HERE/teams/$cfg_n" ]; then
+          die "-c $CONFIG names two files: $HERE/teams/$cfg_n, and $(pwd)/$CONFIG in the working folder. Say which: -c ./$CONFIG for the working folder's, or -c $HERE/teams/$cfg_n for the one in teams/"
+        fi
         CONFIG=$HERE/teams/$cfg_n
       elif [ ! -e "$CONFIG" ]; then
         # The teams a name reaches, each as -c takes it: x.yaml as x, x.yml by its full name (x alone would be
