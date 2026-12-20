@@ -5,7 +5,7 @@
 # SendMessage; `say` types a message into a seat (the owner, scripts, and the fallback). The team
 # (roles, prompts, session names, claude flags, worktrees) is a YAML file: see teams/example.yaml.
 #
-#   fabrikito [-c team.yaml] <command>
+#   fabrikito [-c <team name> | -c <team file>] <command>    e.g. fabrikito -c myteam attach qa
 #
 #   check                      validate the team file and show where everything will live
 #   up [--no-view] [--default-socket] [role...]
@@ -36,8 +36,11 @@
 # up, down and migrate refuse, in a shell with TEAM_ROLE or TEAM_CONFIG set (a seat's, a live test's), a
 # team file whose own state folder holds a team's state while TEAM_STATE_DIR names another: --state-from-env.
 #
-# The team file is -c, else $TEAM_CONFIG, else teams/team.yaml next to this script. up, down and migrate
-# take it from -c alone in a shell that has TEAM_ROLE or TEAM_CONFIG set (a seat's, or a live test's).
+# The team file is -c, else $TEAM_CONFIG, else teams/team.yaml next to this script. -c takes a team's name
+# (myteam: teams/myteam.yaml next to this script; myteam.yaml or .yml: that file there) or a path (any value
+# with a /). A name that is also another file in the working folder is refused: say ./<name> or the path.
+# up, down and migrate take it from -c alone in a shell that has TEAM_ROLE or TEAM_CONFIG set (a seat's, or a
+# live test's).
 #
 # Each seat starts with a generated settings file (--settings): the team's and its role's
 # permission rules, plus Edit denies on the files that would change its next start. Deny and ask
@@ -205,10 +208,66 @@ team_path_clean() {
     *) die "the team file's path could not be checked for control characters (ruby exited $rc), so it is not used: $1" ;;
   esac
 }
+# -c <name> (#767): a team kept in teams/ next to this script is named by its name alone, as in
+# `fabrikito -c myteam attach qa`. A value with a / in it is a path, read as before. A bare name (letters,
+# digits, ., _ and -) is teams/<name>.yaml, or teams/<name> when it ends in .yaml or .yml. A name that is a file
+# in teams/ and another file in the working folder is refused, naming both: ./<name> or the teams/ path says
+# which. With no such file in teams/, the working folder's file is read, as before. A name with no file in either place stops here, naming where it looked and
+# the teams teams/ holds: it never falls back to teams/team.yaml or TEAM_CONFIG. The path of the team file decides
+# whether it is a real team's or a throwaway one (config_in_teams), so a name whose file in teams/ is a link that
+# leads out of teams/ is refused: such a file is named by its path, and then counts as outside teams/ for what
+# it reaches. A name ending in .host (myteam.host, myteam.host.yaml) is refused: teams/<team>.host.yaml is the
+# per-host file planned beside a team file (#704), never a team, and the list of teams leaves such files out.
+# Only -c is read this way: TEAM_CONFIG is always a path.
+if [ -n "$config_named" ]; then
+  # cfg_inside <file in teams/>: whether it is in teams/ by its real path, so a link that leads out is not (the
+  # folders compared with -ef, as one folder on disk, however each is spelled).
+  cfg_inside() {
+    local real
+    real=$(ruby --disable-gems -e 'print File.realpath(ARGV[0])' -- "$1" 2>/dev/null) || return 1
+    [ "$(dirname -- "$real")" -ef "$HERE/teams" ]
+  }
+  cfg_chars=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-
+  case $CONFIG in
+    */* | '') ;;
+    . | ..) die "-c $(shell_q "$CONFIG"): a team's name cannot be . or ..: name a team (its file in $HERE/teams/, without .yaml), or give the team file's path" ;;
+    *[!$cfg_chars]*) ;;
+    *)
+      case $CONFIG in *.yaml | *.yml) cfg_n=$CONFIG ;; *) cfg_n=$CONFIG.yaml ;; esac
+      cfg_s=${cfg_n%.yaml}; cfg_s=${cfg_s%.yml}
+      case $cfg_s in *.host) die "-c $(shell_q "$CONFIG"): a name ending in .host names a host file (teams/<team>.host.yaml), not a team: name the team itself (-c ${cfg_s%.host}), or give a path" ;; esac
+      if [ -e "$HERE/teams/$cfg_n" ] || [ -L "$HERE/teams/$cfg_n" ]; then
+        cfg_inside "$HERE/teams/$cfg_n" \
+          || die "-c $(shell_q "$CONFIG"): $HERE/teams/$cfg_n leads out of $HERE/teams/ (or to nothing), and where the team file is decides whether it is a real team's: a name reaches only a file in teams/. Give the team file's path instead"
+        # The name is also a file in the working folder, and another one: the two could be different teams,
+        # so neither is guessed. From inside teams/ they are one file, and it is read.
+        if { [ -e "$CONFIG" ] || [ -L "$CONFIG" ]; } && ! [ "$CONFIG" -ef "$HERE/teams/$cfg_n" ]; then
+          die "-c $(shell_q "$CONFIG") names two files: $HERE/teams/$cfg_n, and $(pwd)/$CONFIG in the working folder. Say which: -c $(shell_q "./$CONFIG") for the working folder's, or -c $(shell_q "$HERE/teams/$cfg_n") for the one in teams/"
+        fi
+        CONFIG=$HERE/teams/$cfg_n
+      elif [ ! -e "$CONFIG" ]; then
+        # The teams a name reaches, each as -c takes it: x.yaml as x, x.yml by its full name (x alone would be
+        # x.yaml). Left out: a host file, a link out of teams/, and a file whose name -c would read as a path.
+        cfg_lines=
+        for f in "$HERE"/teams/*.yaml "$HERE"/teams/*.yml; do
+          [ -f "$f" ] || continue
+          b=${f##*/}
+          case $b in *[!$cfg_chars]*) continue ;; esac
+          s=${b%.yaml}; s=${s%.yml}
+          case $s in *.host) continue ;; esac
+          cfg_inside "$f" || continue
+          case $b in *.yaml) cfg_lines="$cfg_lines${b%.yaml}"$'\n' ;; *) cfg_lines="$cfg_lines$b"$'\n' ;; esac
+        done
+        cfg_list=$(printf '%s' "$cfg_lines" | LC_ALL=C sort -u | paste -sd ',' - | sed 's/,/, /g')
+        die "no team named $CONFIG: there is no $HERE/teams/$cfg_n, and no $CONFIG in the working folder ($(pwd)). The teams in $HERE/teams/: ${cfg_list:-none}. Name one of them (fabrikito -c <name> <command>), or give the team file's path"
+      fi
+      ;;
+  esac
+fi
 # The path as it was given, then the path it resolves to: a relative path takes the working folder's, which
 # may hold what the given part does not.
 team_path_clean "$CONFIG"
-[ -f "$CONFIG" ] || die "team file not found: $CONFIG (copy teams/example.yaml to teams/team.yaml and edit it, or pass -c <file>)"
+[ -f "$CONFIG" ] || die "team file not found: $CONFIG (copy teams/example.yaml to teams/team.yaml and edit it, or pass -c <team name> or -c <file>)"
 # pwd's output is kept whole. A command substitution drops every line break at its end: the one pwd prints, and
 # any the folder's name ends in, and the path would then name the folder beside it. So a "." follows it, and the
 # "." and pwd's own line break are cut off by hand. dirname and basename read the path as it was given, which
