@@ -914,9 +914,9 @@ fi
 # The messages no case here brings up (a watcher that did not start, a replaced claude, a session tmux did not
 # make, the view that did not open, status's notice) are read in the source: with the quoted forms taken out,
 # no line names the launcher, the team file after -c, the live-test helper or repo.path after git -C as it is.
-# The one printf that quotes with %q itself (view's attach list) is left out by its format.
+# No line is left out: view's attach list, which quoted with %q itself, prints the quoted forms since #759.
 qsrc=$(sed -E 's/shell_q "\$(SELF|CONFIG|REPO|HERE\/test\/live-env\.sh)"//g; s/TEAM_SCRIPT=\$SELF//g' $S \
-  | grep -n -E '\$SELF([^_A-Za-z]|$)|\$HERE/test/live-env\.sh|-c \$CONFIG([^_A-Za-z]|$)|git -C \$REPO ' | grep -v -F "printf '  %q -c %q attach%s %s\\n' \"\$SELF\" \"\$CONFIG\"")
+  | grep -n -E '\$SELF([^_A-Za-z]|$)|\$HERE/test/live-env\.sh|-c \$CONFIG([^_A-Za-z]|$)|git -C \$REPO ')
 [ -z "$qsrc" ] && ok "no message in the launcher's source names the launcher, the team file after -c, the live-test helper or repo.path after git -C unquoted" \
   || { bad "the launcher's source prints a path unquoted in a suggested command"; echo "$qsrc" | cut -c1-150; }
 # Control: in plain folders the same two lines of up print what they printed before, character for character.

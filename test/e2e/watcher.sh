@@ -31,7 +31,10 @@ echo "$out" | grep -qF "watcher: running, pid $wp" && ok "status shows the watch
 # test/e2e.sh's own listing of the run's watchers, which its end-of-run check and its cleanup use, finds this
 # one, and knows it by its folder however that is spelt: through the scratch link (as up was given it), by its
 # real path, with a trailing slash (tl and sec on #632). Another folder is not its.
-e2e_watchers | grep -q "^$wp " && e2e_watcher_is "$wp" "$wd" && e2e_watcher_is "$wp" "$wd/" && e2e_watcher_is "$wp" "$(cd -P "$wd" && pwd)" && ! e2e_watcher_is "$wp" "$T" \
+# grep reads the whole listing, not grep -q: -q quits at the first match, and when another watcher is listed after
+# this one, the listing's next echo writes to a closed pipe. With the run's EXIT trap set, bash 3.2's pipeline child
+# then prints "echo: write error: Broken pipe" into the run's output (#762).
+e2e_watchers | grep "^$wp " >/dev/null &&e2e_watcher_is "$wp" "$wd" && e2e_watcher_is "$wp" "$wd/" && e2e_watcher_is "$wp" "$(cd -P "$wd" && pwd)" && ! e2e_watcher_is "$wp" "$T" \
   && ok "test/e2e.sh's listing of the run's watchers finds a running watcher and knows it by its folder, however spelt" || bad "test/e2e.sh's listing of watchers: '$(e2e_watchers | tr "\n" " ")', watcher $wp on $wd"
 # Detached: not a child of the server, nor of this shell, and in a process group of its own.
 ww_pp=$(ps -o ppid= -p "${wp:-1}" | tr -d ' '); ww_pg=$(ps -o pgid= -p "${wp:-1}" | tr -d ' ')
