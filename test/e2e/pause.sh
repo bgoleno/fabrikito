@@ -368,6 +368,26 @@ else
     || { bad "pause that cannot write a resume record, with U+202E in the state folder's name (rc=$rc)"; pzu_show; }
 fi
 chmod 700 "$PZU/resume"
+# The resume folder (#778): the message says which step failed, creating the folder or taking group and other
+# permission off it, and names the folder escaped. Creating it fails where the state folder takes no new entry.
+# The other step fails for no folder this user owns, so there a stand-in chmod, first on PATH, fails without a
+# word for the one path PZ778_FAIL names (the call's last argument) and is the real tool for every other call.
+rm -f "$PZU/resume/pu"; rmdir "$PZU/resume"; chmod 500 "$PZU"
+pz778k="pause where the resume folder cannot be made says that creating it failed, with its path escaped (#778)"
+if [ -w "$PZU" ]; then
+  skip "$pz778k" "this user writes in a folder without the write permission"
+else
+  pzur $S -c $T/pzu.yaml pause --yes
+  [ $rc -ne 0 ] && echo "$out" | grep -qF "error: could not make the folder $PZUS/resume" && ! echo "$out" | grep -qF "could not take group and other permission off" && pzu_noraw && [ ! -e "$PZU/resume" ] \
+    && ok "$pz778k" || { bad "pause where the resume folder, in a state folder with U+202E in its name, cannot be made (rc=$rc)"; pzu_show; }
+fi
+chmod 700 "$PZU"
+mkdir -p $T/pz778bin
+printf '#!/bin/sh\nfor a; do :; done\n[ "${PZ778_FAIL:-}" = "$a" ] && exit 1\nexec %s "$@"\n' "$(command -v chmod)" > $T/pz778bin/chmod; chmod 755 $T/pz778bin/chmod
+pzur "PATH=$T/pz778bin:$PATH" "PZ778_FAIL=$PZU/resume" $S -c $T/pzu.yaml pause --yes
+[ $rc -ne 0 ] && echo "$out" | grep -qF "error: could not take group and other permission off $PZUS/resume" && ! echo "$out" | grep -qF "could not make the folder" && pzu_noraw && [ -d "$PZU/resume" ] && [ ! -e "$PZU/resume/pu" ] \
+  && ok "pause where the resume folder is there and its permission cannot be changed says that, with its path escaped (#778)" \
+  || { bad "pause where the permission of the resume folder, in a state folder with U+202E in its name, cannot be changed (rc=$rc)"; pzu_show; }
 # Where pause did not stop that team, down does: no seat of it outlives the area. Its worktree goes, as the
 # others' did above: the run's folder on the volume is checked empty at the end.
 pzur $S -c $T/pzu.yaml down --yes

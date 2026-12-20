@@ -873,6 +873,30 @@ for c in "up --no-view" "say ob hi-759c" "flush ob"; do
     || { bad "${c%% *} where the state folder, with U+202E in its name, cannot be made (rc=$rc)"; ow_vis; }
 done
 chmod 700 $T/ow759p
+# up's inner folders and the notes folder (#778): the message says which step failed, creating the folder or
+# taking group and other permission off it, and names the folder escaped. up writes its record in the state
+# folder just before, so either step fails for real only where that folder stops taking a write between two
+# writes of one command. Here a stand-in mkdir and chmod, first on PATH, fail without a word for the one path
+# OW778_FAIL names (the call's last argument) and are the real tool for every other call. up stops there, before
+# it starts anything.
+mkdir -p $T/ow778bin
+for c in mkdir chmod; do
+  printf '#!/bin/sh\nfor a; do :; done\n[ "${OW778_FAIL:-}" = "%s $a" ] && exit 1\nexec %s "$@"\n' $c "$(command -v $c)" > $T/ow778bin/$c; chmod 755 $T/ow778bin/$c
+done
+ow778="$T/ow778${ow_rlo}x"; ow778s="$T/ow778\\xE2\\x80\\xAEx"
+for c in "mkdir settings" "chmod settings" "mkdir notes" "chmod notes"; do
+  ow778f=${c#* }; ow778w="an inner folder"; [ $ow778f != notes ] || ow778w="the notes folder"
+  owr "$ow778" "PATH=$T/ow778bin:$T/owtmux:$PATH" "OW778_FAIL=${c%% *} $ow778/$ow778f" $S -c $T/t744u.yaml up --no-view
+  if [ ${c%% *} = mkdir ]; then
+    [ $rc -ne 0 ] && echo "$out" | grep -qF "error: could not make the folder $ow778s/$ow778f" && ! echo "$out" | grep -qF "could not take group and other permission off" \
+      && ow_noraw "$ow_rlo" && [ ! -e "$ow778/$ow778f" ] && ok "up where $ow778w cannot be made says that creating it failed, with its path escaped (#778)" \
+      || { bad "up where $ow778w, in a state folder with U+202E in its name, cannot be made (rc=$rc)"; ow_vis; }
+  else
+    [ $rc -ne 0 ] && echo "$out" | grep -qF "error: could not take group and other permission off $ow778s/$ow778f" && ! echo "$out" | grep -qF "could not make the folder" \
+      && ow_noraw "$ow_rlo" && [ -d "$ow778/$ow778f" ] && ok "up where $ow778w is there and its permission cannot be changed says that, with its path escaped (#778)" \
+      || { bad "up where the permission of $ow778w, in a state folder with U+202E in its name, cannot be changed (rc=$rc)"; ow_vis; }
+  fi
+done
 # up's line for a team file in teams/ whose state folder comes from the environment (#759): it names the team
 # file, here one whose name holds U+202E. up stops at its first look at the folder (a link where it would make
 # settings/), after that line and before it starts anything; --state-from-env as the folder has no record.

@@ -417,6 +417,16 @@ echo changed >> $T/ginst/VERSION
 gd=$($T/ginst/fabrikito -c $T/ginst/teams/team.yaml check 2>&1 | grep "^install ")
 [ "$gl" = "install   : $T/ginst at v9.8.7" ] && [ "$gd" = "install   : $T/ginst at v9.8.7-dirty" ] \
   && ok "check: the install line names the fabrikito checkout and its tag (lightweight), with -dirty after a change" || { bad "check: install line in a git checkout"; echo "clean: $gl"; echo "dirty: $gd"; }
+# The tag's name is the checkout's to give, and git takes a format character in one (U+202E here; a control
+# character it refuses): the install line shows it escaped, as it shows the folder (#778). A second commit
+# with a tag of its own, so that describe names that tag and no other.
+gi_rlo=$'\342\200\256'; gi_k="check: the install line shows a format character in the tag's name escaped (#778)"
+if gq add -A && gq commit -q -m next && gq tag "v9${gi_rlo}8"; then
+  gu=$($T/ginst/fabrikito -c $T/ginst/teams/team.yaml check 2>&1 | grep "^install ")
+  [ "$gu" = "install   : $T/ginst at v9\\xE2\\x80\\xAE8" ] && ok "$gi_k" || { bad "check: install line with U+202E in the tag's name"; echo "$gu" | LC_ALL=C cat -v; }
+else
+  skip "$gi_k" "git here takes no tag whose name holds U+202E"
+fi
 # fabrikito is copied, not linked: a link to the file is the real install (#263), so a linked file would make $SRC the install.
 mkdir -p $T/linst/teams; cp $SRC/fabrikito $T/linst/fabrikito; for p in lib roles plugin; do ln -s $SRC/$p $T/linst/$p; done; cp $T/team.yaml $T/linst/teams/team.yaml
 $T/linst/fabrikito -c $T/linst/teams/team.yaml check 2>&1 | grep -qxF "install   : $T/linst (not a git checkout)" && ok "check: an install outside any git checkout says so" || { bad "check: install line outside git"; $T/linst/fabrikito -c $T/linst/teams/team.yaml check 2>&1 | grep -E "^(install|error)"; }
