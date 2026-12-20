@@ -325,6 +325,25 @@ pid_under 999999999 $$; rc=$?
 [ "$(pf_stat_ppid '4242 (a) S 1 (b) S 777 4242 4242 0 -1')" = 777 ] && [ "$(pf_stat_ppid '4243 (tmux: server) S 1 4243 4243 0 -1')" = 1 ] && ! pf_stat_ppid 'no parens here' \
   && ok "pf_stat_ppid reads the parent's pid after the last ') ', whatever the name holds" || bad "pf_stat_ppid: '$(pf_stat_ppid '4242 (a) S 1 (b) S 777 4242 4242 0 -1')'"
 kill $pf_pid $pf_bp $pf_hp 2>/dev/null; wait $pf_pid $pf_bp $pf_hp 2>/dev/null
+# proc_hidepid (#726): whether /proc hides other users' processes from this one, read from /proc/mounts through
+# cat. A cat stand-in gives the table in PF_MOUNTS, so these run on both platforms (macOS has no /proc/mounts).
+mkdir -p $PF/pcat
+printf '#!/bin/bash\n# cat stand-in (proc_hidepid): /proc/mounts is PF_MOUNTS.\nif [ "$*" = /proc/mounts ]; then printf "%%s\\n" "$PF_MOUNTS"; exit 0; fi\nexec %s "$@"\n' "$(command -v cat)" > $PF/pcat/cat # portable-ok: the layer's own cases: a helper against a stand-in of the tool
+chmod +x $PF/pcat/cat
+pf_hide() { out=$(PATH=$PF/pcat:$PATH PF_MOUNTS=$1; export PF_MOUNTS; proc_hidepid); rc=$?; }
+pf_g=$(id -g); pf_ng=$(( $(id -G | tr ' ' '\n' | sort -n | tail -1) + 1 ))
+pf_hide "proc /proc proc rw,nosuid,nodev,noexec,relatime,hidepid=invisible 0 0"
+[ $rc = 0 ] && [ "$out" = hidepid=invisible ] && ok "proc_hidepid names the hidepid option /proc is mounted with" || bad "proc_hidepid with hidepid=invisible: rc=$rc '$out'"
+pf_hide "proc /proc proc rw,relatime,hidepid=2,gid=$pf_ng 0 0"
+[ $rc = 0 ] && [ "$out" = hidepid=2 ] && ok "proc_hidepid names hidepid when its gid= names a group this user is not in" || bad "proc_hidepid with hidepid=2,gid=$pf_ng: rc=$rc '$out'"
+pf_hide "proc /proc proc rw,relatime,hidepid=2,gid=$pf_g 0 0"
+[ $rc = 1 ] && [ -z "$out" ] && ok "proc_hidepid: a hidepid whose gid= names this user's group hides nothing from it (1)" || bad "proc_hidepid with hidepid=2,gid=$pf_g (this user's): rc=$rc '$out'"
+pf_hide "$(printf '%s\n' "sysfs /sys sysfs rw 0 0" "proc /proc proc rw,relatime,hidepid=0 0 0" "proc /home/u/proc proc rw,hidepid=2 0 0")"
+[ $rc = 1 ] && [ -z "$out" ] && ok "proc_hidepid: hidepid=0 on /proc, and a hidepid on a proc mounted elsewhere, hide nothing (1)" || bad "proc_hidepid with hidepid=0: rc=$rc '$out'"
+pf_hide "$(printf '%s\n' "proc /proc proc rw,hidepid=2 0 0" "proc /proc proc rw,relatime 0 0")"
+[ $rc = 1 ] && [ -z "$out" ] && ok "proc_hidepid reads the last mount on /proc, the one in effect" || bad "proc_hidepid with /proc mounted twice, the last plain: rc=$rc '$out'"
+pf_hide ""
+[ $rc = 1 ] && [ -z "$out" ] && ok "proc_hidepid with no /proc in the mount table (macOS) hides nothing (1)" || bad "proc_hidepid with no /proc: rc=$rc '$out'"
 
 # volume_mounted and the mount table.
 volume_mounted "$VOL" && ok "volume_mounted: the test volume is mounted" || bad "volume_mounted $VOL"
