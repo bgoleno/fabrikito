@@ -120,17 +120,30 @@ Options:
     (`git worktree add --no-track -b <branch> <dir> <tip>`). It prints the branch and the tip, says how many
     commits the tip is past the recorded head when it is, and removes the record once the worktree is set
     up. It also names a record whose `forced` is not `none`, and one whose `base` is not the team file's.
+  - A local branch of that name is used when it is at the remote tip and checked out in no worktree. If it
+    tracks a branch (one cut without `--no-track` tracks the base), `up` unsets that and says so, so that a
+    bare `git push` from the seat goes nowhere it did not name.
   - A record with an empty `branch` (a seat paused detached in the base) changes nothing: the worktree is
     made from the base, as with no record.
-  - A worktree that is there is never altered: a record for its seat gives a notice, and is kept.
-  - It refuses a record, naming it, why and what to do, when the record or the resume folder is a link or
-    not a regular file (a folder), it names another role or a key twice, its `branch` is no branch name
-    `git check-ref-format --branch` gives back as it is (or starts with `-`), its `head` is not a full hex
-    commit id, or its `remote` is not one `git remote` lists; and when the remote branch is gone or cannot
-    be fetched, the recorded head is not in it, or this clone has a local branch of that name at another
-    commit or checked out in another worktree. That seat is not started and its record is kept; every
-    other seat starts, and `up` ends by naming the refused seats and exits 1. Fix the record, or remove it
-    to start the seat from the base, then run `up <role>`.
+  - A worktree that is there is never altered: a record for its seat gives a notice, and is kept. The notice
+    says why when `up` would refuse the record.
+  - It refuses a record, naming it, why and what to do, when:
+    - the record or the resume folder is a link or not a regular file (a folder), or the record cannot be
+      read;
+    - it names another role, or gives a key twice;
+    - its `branch` is no branch name `git check-ref-format --branch` gives back as it is (or starts with
+      `-`), or is a name git already reads as another ref (`origin/main`, a tag);
+    - its `head` is not a full hex commit id;
+    - its `remote` is not the remote of `repo.base`, which is the one `pause` records and the one whose URL
+      `up` checks against `repo.github`, or `repo.base` is no remote-tracking branch;
+    - the remote branch is gone or cannot be fetched, or the recorded head is not in it;
+    - this clone has a local branch of that name at another commit, or checked out in another worktree, or
+      `git worktree add` cannot make the branch (a local branch named as one of its folders, `x` for
+      `x/y`).
+
+    That seat is not started and its record is kept; every other seat starts, and `up` ends by naming the
+    refused seats and exits 1. Fix the record, or remove it to start the seat from the base, then run
+    `up <role>`.
 - `view --print` prints the AppleScript that would build the view, for every role in the team file,
   running or not, and opens nothing.
 - `down` without `--yes` lists the seats it would kill and kills nothing.
