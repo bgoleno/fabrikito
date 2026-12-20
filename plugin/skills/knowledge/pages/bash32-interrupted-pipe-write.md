@@ -36,6 +36,9 @@ zsh -f -c 'big=$(printf "%0200000d" 0); { sleep 0.1 & echo "$big"; wait; } | { s
 A script that works on an idle host fails now and then under load, with a message that names neither
 the script's own line nor a cause. A rerun usually passes, which hides it.
 
+`echo: write error: Broken pipe` is another message, with another cause: a reader that exited first. See
+[bash 3.2 prints a broken-pipe write error from a function in a pipeline when an EXIT trap is set](bash32-broken-pipe-exit-trap.md).
+
 ## Instead
 
 An external command (`/bin/echo`, `cat`) writing the same text does not lose it, and zsh 5.9's builtin
