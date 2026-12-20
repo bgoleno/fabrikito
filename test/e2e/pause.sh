@@ -425,7 +425,8 @@ echo "$out" | grep -qF "rs2: its resume record says pause was forced past a refu
   && ok "up refuses a seat whose remote branch is gone, naming the fix (#769)" || { bad "up with a remote branch that is gone"; pzm_show 4; }
 ! pzm_up rs5 && [ ! -e "$(pzm_wt rs5)" ] && pzm_rf rs5 "this clone has a local branch pzm-five at ${pzm_b:0:12}, not at origin/pzm-five's ${pzm_c5:0:12}" \
   && [ "$(git -C $T/repo rev-parse pzm-five)" = "$pzm_b" ] && ok "up refuses a seat whose branch is a local branch at another commit, and leaves that branch (#769)" || { bad "up with a local branch at another commit"; pzm_show 5; }
-! pzm_up rs6 && [ ! -e "$(pzm_wt rs6)" ] && pzm_rf rs6 "branch pzm-six is checked out in the worktree $T/pzm-co" \
+# git lists a worktree by its real path, and the run's folder may be reached through a link.
+! pzm_up rs6 && [ ! -e "$(pzm_wt rs6)" ] && pzm_rf rs6 "branch pzm-six is checked out in the worktree $(cd $T && pwd -P)/pzm-co" \
   && ok "up refuses a seat whose branch is checked out in another worktree (#769)" || { bad "up with the branch checked out in another worktree"; pzm_show 6; }
 ! pzm_up rs7 && ! pzm_up rs15 && pzm_rf rs7 "it is a link or not a regular file" && pzm_rf rs15 "it is a link or not a regular file" && [ ! -e "$(pzm_wt rs7)" ] \
   && ok "up refuses a resume record that is a link or a folder (#769)" || { bad "up with a resume record that is a link or a folder"; pzm_show 7; pzm_show 15; }
