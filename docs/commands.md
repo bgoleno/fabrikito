@@ -109,6 +109,25 @@ cp teams/example.yaml teams/team.yaml     then edit it: repo, project, storage, 
 Options:
 
 - `up --no-view` starts the seats without opening the iTerm view.
+- `up` resumes a worktree seat from the resume record `pause` wrote for it (`<state>/resume/<role>`,
+  [Moving a team to another host](how-it-works.md#moving-a-team-to-another-host)), and only when it makes
+  the seat's worktree ([#769](../../../issues/769)):
+  - With a record that names a branch, it fetches `<remote>/<branch>`, checks that the recorded `head` is
+    in it, and makes the worktree on a local branch of that name at the remote tip, with no upstream
+    (`git worktree add --no-track -b <branch> <dir> <tip>`). It prints the branch and the tip, says how many
+    commits the tip is past the recorded head when it is, and removes the record once the worktree is set
+    up. It also names a record whose `forced` is not `none`, and one whose `base` is not the team file's.
+  - A record with an empty `branch` (a seat paused detached in the base) changes nothing: the worktree is
+    made from the base, as with no record.
+  - A worktree that is there is never altered: a record for its seat gives a notice, and is kept.
+  - It refuses a record, naming it, why and what to do, when the record or the resume folder is a link or
+    not a regular file (a folder), it names another role or a key twice, its `branch` is no branch name
+    `git check-ref-format --branch` gives back as it is (or starts with `-`), its `head` is not a full hex
+    commit id, or its `remote` is not one `git remote` lists; and when the remote branch is gone or cannot
+    be fetched, the recorded head is not in it, or this clone has a local branch of that name at another
+    commit or checked out in another worktree. That seat is not started and its record is kept; every
+    other seat starts, and `up` ends by naming the refused seats and exits 1. Fix the record, or remove it
+    to start the seat from the base, then run `up <role>`.
 - `view --print` prints the AppleScript that would build the view, for every role in the team file,
   running or not, and opens nothing.
 - `down` without `--yes` lists the seats it would kill and kills nothing.

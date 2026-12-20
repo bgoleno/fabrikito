@@ -303,8 +303,12 @@ team at once.
 the run lock, then runs `down` and writes a resume record for each worktree seat in `resume/`: its
 branch, head, base and remote. Run it from your own terminal, outside the team's seats: the `down` it runs
 would stop a seat that runs it. A record left for a role the team file no longer has is harmless and can
-stay. Resuming from those records on the new host (`up` putting each worktree on its branch) is planned
-on [#704](../../../issues/704).
+stay. On the new host, `up` resumes each worktree seat from its record when it makes the seat's worktree: it
+fetches the record's branch from its remote, checks that the recorded head is in it, and makes the worktree
+on that branch at the remote tip, with no upstream, saying so (and how far the tip is past the recorded head,
+when it is). Then it removes the record. A seat whose record cannot be used safely is not started, and the
+others are: `up` names the record, why, and what to do, and exits 1. A worktree that is already there is
+left as it is, with a notice. [Commands](commands.md) (`up`) gives the details.
 
 ## The plugin skills
 
