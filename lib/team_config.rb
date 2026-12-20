@@ -504,12 +504,31 @@ class TeamConfig
     h == f ? nil : h
   end
 
+  # The host file of the team file <f> as fabrikito reads it: beside the file <f> leads to (tl on #781). A team
+  # file reached through a link is the same team file to the rest of fabrikito (the state record compares by
+  # device and inode), so it reads the same host file, not one beside the link.
+  def self.host_path_of(f)
+    host_path_for((File.realpath(f) rescue f))
+  end
+
+  # A file named <team>.host.yml beside the real team file: the name a host file does not have, which -c and the
+  # team-file lookups still take for a host file's (tl on #781). It is refused rather than passed over in silence.
+  def self.host_yml_of(f)
+    r = (File.realpath(f) rescue f)
+    y = r.sub(/\.ya?ml\z/i, '.host.yml')
+    y == r ? nil : y
+  end
+
   attr_reader :host_path, :host_set
 
   def load_host
     @host_path = nil
     @host_set = []
-    hp = TeamConfig.host_path_for(@path)
+    hp = TeamConfig.host_path_of(@path)
+    y = TeamConfig.host_yml_of(@path)
+    if y && (File.exist?(y) || File.symlink?(y)) && !(hp && File.exist?(hp) && File.identical?(y, hp))
+      die "#{y} is named as no host file is: the host file of #{@path} is #{hp} (.host.yaml, not .host.yml). Rename it, so that it is read"
+    end
     return unless hp && (File.exist?(hp) || File.symlink?(hp))
 
     die "#{hp}, the host file of #{@path}, is not a regular file" unless File.file?(hp)
@@ -526,7 +545,7 @@ class TeamConfig
   end
 
   def host_refuse(dotted, why = nil)
-    die "#{@host_path || TeamConfig.host_path_for(@path)}, the host file of #{@path}: key #{dotted} is not one a host file may set" \
+    die "#{@host_path || TeamConfig.host_path_of(@path)}, the host file of #{@path}: key #{dotted} is not one a host file may set" \
         "#{why ? " (#{why})" : ''}. A host file sets only #{HOST_ALLOWED}"
   end
 
@@ -789,7 +808,8 @@ class TeamConfig
   def files_with_state(dir, folder)
     team_files_under(dir).select do |f|
       other = file_own_state_dir(f)
-      other && same_on_disk?(other, folder)
+      # A team whose host file cannot be read is counted (fail closed): its state folder on this host is not known.
+      other == :unknown || (other && same_on_disk?(other, folder))
     end
   end
 
@@ -974,10 +994,18 @@ class TeamConfig
     return nil unless c.is_a?(Hash) && c['team'].is_a?(String) && !c['team'].empty?
 
     s = c['state']
-    # That team's host file (#768) names its state folder on this host, when it names one.
-    hp = TeamConfig.host_path_for(f)
-    hc = hp && File.file?(hp) ? (YAML.safe_load(File.read(hp)) rescue nil) : nil
-    s = hc['state'] if hc.is_a?(Hash) && hc.key?('state')
+    # That team's host file (#768) names its state folder on this host, when it names one. One that is there but
+    # cannot be read, or a .host.yml (which that team refuses), gives :unknown: the caller counts the team (sec on
+    # #781), since its state folder here is not known.
+    hp = TeamConfig.host_path_of(f)
+    y = TeamConfig.host_yml_of(f)
+    return :unknown if y && (File.exist?(y) || File.symlink?(y))
+    if hp && (File.exist?(hp) || File.symlink?(hp))
+      hc = File.file?(hp) ? (YAML.safe_load(File.read(hp)) rescue :bad) : :bad
+      return :unknown unless hc.nil? || hc.is_a?(Hash)
+
+      s = hc['state'] if hc.is_a?(Hash) && hc.key?('state')
+    end
     if s.nil? then File.join(INSTALL, '.state', c['team'])
     elsif s.is_a?(String) && s.start_with?('/', '~/') && !s.split('/').include?('..') then (expand(s) rescue nil)
     end
@@ -2187,7 +2215,7 @@ class TeamConfig
       state_record_path,
       # the team file, its host file (#768: it sets the wrapper and the state folder; denied whether or not it
       # is there yet, so one made later is not a seat's to write), and the prompts it loads into every seat
-      @path, *TeamConfig.host_path_for(@path),
+      @path, *TeamConfig.host_path_of(@path),
       *([prompts_common_path, prompts_project_path] + roles.values.map { |r| r['prompt'] && expand(r['prompt']) }).compact,
       # the launcher itself, and the wrapper it runs claude through
       File.join(INSTALL, 'fabrikito'), File.join(INSTALL, 'factory.sh'), File.join(INSTALL, 'lib', '**'), File.join(INSTALL, 'roles', '**'),

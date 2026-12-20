@@ -251,7 +251,9 @@ A team file can run on more than one host. Each host keeps its own paths in a ho
 file ([#768](../../../issues/768)), which is git-ignored as every file in `teams/` but the examples is:
 
 - **Its name** is the team file's with `.yaml` (or `.yml`) replaced by `.host.yaml`: `teams/myteam.yaml`
-  has `teams/myteam.host.yaml`. It is found from the team file's resolved path, so `-c myteam` reaches it too.
+  has `teams/myteam.host.yaml`. It is found beside the file the team file's path leads to, so `-c myteam`
+  reaches it, and a team file reached through a link reads the host file beside the file the link leads to,
+  not one beside the link. A host file named `.host.yml` is refused, naming the `.host.yaml` name it must have.
 - **What it may set,** and nothing else:
   - `repo.path`, `storage.volume`, `storage.root`, `state`;
   - `sessions.claude.wrapper`;
@@ -275,7 +277,10 @@ file ([#768](../../../issues/768)), which is git-ignored as every file in `teams
 - **It is never a team file.** `-c` refuses one, by its path or by a name ending in `.host`. The lookups
   of team files under `teams/` (`check`'s note on another team file with the same state folder, and the
   rule for a throwaway run's state folder, #633) pass a host file over by its name, whatever it holds. For
-  those lookups, another team's own state folder is the one its host file names, when it names one.
+  those lookups, another team's own state folder is the one its host file names, when it names one; a
+  team whose host file is there but cannot be read is counted, since its state folder here is not known.
+- **A seat may not edit it,** as it may not edit the team file: its settings deny `Edit` on the host
+  file, whether or not there is one yet ([Safety](safety.md)).
 
 ## Checked at load time
 
