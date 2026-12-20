@@ -230,19 +230,19 @@ if [ -n "$config_named" ]; then
   cfg_chars=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-
   case $CONFIG in
     */* | '') ;;
-    . | ..) die "-c $CONFIG: a team's name cannot be . or ..: name a team (its file in $HERE/teams/, without .yaml), or give the team file's path" ;;
+    . | ..) die "-c $(shell_q "$CONFIG"): a team's name cannot be . or ..: name a team (its file in $HERE/teams/, without .yaml), or give the team file's path" ;;
     *[!$cfg_chars]*) ;;
     *)
       case $CONFIG in *.yaml | *.yml) cfg_n=$CONFIG ;; *) cfg_n=$CONFIG.yaml ;; esac
       cfg_s=${cfg_n%.yaml}; cfg_s=${cfg_s%.yml}
-      case $cfg_s in *.host) die "-c $CONFIG: a name ending in .host names a host file (teams/<team>.host.yaml), not a team: name the team itself (-c ${cfg_s%.host}), or give a path" ;; esac
+      case $cfg_s in *.host) die "-c $(shell_q "$CONFIG"): a name ending in .host names a host file (teams/<team>.host.yaml), not a team: name the team itself (-c ${cfg_s%.host}), or give a path" ;; esac
       if [ -e "$HERE/teams/$cfg_n" ] || [ -L "$HERE/teams/$cfg_n" ]; then
         cfg_inside "$HERE/teams/$cfg_n" \
-          || die "-c $CONFIG: $HERE/teams/$cfg_n leads out of $HERE/teams/ (or to nothing), and where the team file is decides whether it is a real team's: a name reaches only a file in teams/. Give the team file's path instead"
+          || die "-c $(shell_q "$CONFIG"): $HERE/teams/$cfg_n leads out of $HERE/teams/ (or to nothing), and where the team file is decides whether it is a real team's: a name reaches only a file in teams/. Give the team file's path instead"
         # The name is also a file in the working folder, and another one: the two could be different teams,
         # so neither is guessed. From inside teams/ they are one file, and it is read.
         if { [ -e "$CONFIG" ] || [ -L "$CONFIG" ]; } && ! [ "$CONFIG" -ef "$HERE/teams/$cfg_n" ]; then
-          die "-c $CONFIG names two files: $HERE/teams/$cfg_n, and $(pwd)/$CONFIG in the working folder. Say which: -c ./$CONFIG for the working folder's, or -c $HERE/teams/$cfg_n for the one in teams/"
+          die "-c $(shell_q "$CONFIG") names two files: $HERE/teams/$cfg_n, and $(pwd)/$CONFIG in the working folder. Say which: -c $(shell_q "./$CONFIG") for the working folder's, or -c $(shell_q "$HERE/teams/$cfg_n") for the one in teams/"
         fi
         CONFIG=$HERE/teams/$cfg_n
       elif [ ! -e "$CONFIG" ]; then
