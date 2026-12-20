@@ -106,6 +106,7 @@ cp teams/example.yaml teams/team.yaml     then edit it: repo, project, storage, 
                                           host (or as many at once as run-exclusive.slots allows),
                                           waiting for the run before it (needs no team file)
 ./fabrikito -c path/to/other.yaml up     use a different team file
+./fabrikito -c myteam attach qa          name a team in teams/ by its name: teams/myteam.yaml
 ```
 
 Options:
@@ -237,7 +238,34 @@ test's: there they stop and ask for `-c`, because the fallback would be the real
 `TEAM_CONFIG`, or `teams/team.yaml`), and one left-out `-c` would start or stop all of it. Your own
 shell sets neither and keeps the fallback, and so do the other commands everywhere (a seat's `say`
 finds its team through `TEAM_CONFIG`). `teams/example.yaml` documents every
-key. Team files other than the example, and anything under `projects/`, are git-ignored so each
+key.
+
+`-c` takes a team's name or a path ([#767](../../../issues/767)):
+
+- **A name**, letters, digits, `.`, `_` and `-` with no `/`, is a team file in the `teams/` folder next
+  to `fabrikito`, from any working folder: `-c myteam` is `teams/myteam.yaml`, and `-c myteam.yaml` or
+  `-c myteam.yml` is the file of that name there. So `fabrikito -c myteam attach qa` attaches to the
+  `qa` seat of the team in `teams/myteam.yaml`.
+- **The working folder:** a name that is a file in `teams/` and also another file in the working
+  folder is refused, naming both, since the two could be different teams. Say which: `-c ./myteam.yaml`
+  for the working folder's file, or the `teams/` file's path. Run from inside `teams/`, where the two are
+  one file, the name is read. With no such file in `teams/`, a name reads the working folder's file, as
+  before.
+- **A missing name** fails, naming where it looked and listing the teams `teams/` holds, each as `-c`
+  takes it (a `.yml` file by its full name; host files, links out of `teams/` and names `-c` would read
+  as a path are left out). It never falls back to `teams/team.yaml` or `TEAM_CONFIG`.
+- **A name that would leave `teams/` is refused:** `.`, `..`, and a file in `teams/` that is a link to a
+  file outside it. Where the team file is decides whether it is a real team's or a throwaway one
+  ([Throwaway teams](#throwaway-teams)), so such a file is named by its path, and then counts as
+  outside `teams/`.
+- **A name ending in `.host`** (`-c myteam.host`, `-c myteam.host.yaml`) is refused, and the list of
+  teams leaves such files out: `teams/<team>.host.yaml` is the per-host file planned beside a team file
+  ([#704](../../../issues/704)), never a team.
+- **A value with a `/` in it** is a path, read as before, relative to the working folder.
+
+What fabrikito prints or suggests afterwards (`check`'s and `status`'s lines, `ATTENTION` lines, the
+command in a refusal) names the file the name resolved to, by its full path. Only `-c` takes a name:
+`TEAM_CONFIG` is always a path. Team files other than the example, and anything under `projects/`, are git-ignored so each
 project's specifics stay out of this repository. Keep a project's own prompts under `projects/<name>/`
 and point the team file at them.
 
