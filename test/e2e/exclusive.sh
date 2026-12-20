@@ -1506,9 +1506,10 @@ pr_k=$(tr '\n' ' ' < $pr/killed 2>/dev/null)
 rm -f "$pr"/killed "$pr"/stop "$pr"/jobs
 # No folder a case makes outside the scratch folder may be named by the pid alone (#701, tl on #712): the stub
 # runs above have empty areas, so only this sees a pid-named path come back into an area. A line that puts a
-# pid into a name ends with "# pid-name-ok: <reason>".
-pr_pid=$(cd $SRC && grep -n -E '[-_.]\$\$' test/e2e.sh test/e2e/*.sh | grep -v -E '# pid-name-ok: [^ ]')
-[ -z "$pr_pid" ] && ok "no e2e file names a folder or file by the pid without saying why" || bad "an e2e file names something by the pid: $pr_pid"
+# pid into a name ends with "# pid-name-ok: <reason>". test/e2e-pid-names.sh holds the one copy of the
+# pattern, which a narrowed run of test/e2e.sh runs too (#760).
+pr_pid=$(cd $SRC && test/e2e-pid-names.sh test/e2e.sh test/e2e/*.sh 2>&1)
+[ $? = 0 ] && [ -z "$pr_pid" ] && ok "no e2e file names a folder or file by the pid without saying why" || bad "an e2e file names something by the pid: $pr_pid"
 # What this can show is that the cases of this area, which all run on the run's own lock, did not make
 # the real lock's folder. It says nothing about the run as a whole: started plainly, the run's own lock
 # step (#309) took the real lock before this area began, and made the folder then if it was not there.

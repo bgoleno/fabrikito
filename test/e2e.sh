@@ -502,6 +502,21 @@ for e2e_a in lib $E2E_RUN; do
 done
 [ "$e2e_done" = " lib $E2E_RUN" ] || { for e2e_x in lib $E2E_RUN; do case "$e2e_done " in *" $e2e_x "*) ;; *) break ;; esac; done
   echo "test/e2e/$e2e_x.sh did not run to its last line (these did:$e2e_done): a top-level continue or break" >&2; exit 2; }
+# A narrowed run's scans of every area file (#760). A narrowed run sources only some areas, but a check of a
+# test file's own text can live in an area the run leaves out: the scan for a remove of an expansion without
+# quotes is test/e2e-entry.sh's, which only the live area runs, and the scan for a folder or file named by the
+# pid alone is the exclusive area's (#701). A defect in a test file then showed first in the whole run. So a
+# narrowed run runs both scans itself, over test/e2e.sh and every area file, each as one case, whichever
+# areas it ran. A whole run adds nothing here: its live and exclusive areas scan the same files.
+if [ -n "$e2e_narrow" ]; then
+  echo "--- the text of test/e2e.sh and every area file (a narrowed run)"
+  e2e_loose=$("$SRC/test/e2e-removes.sh" "$SRC/test/e2e.sh" "$E2E_DIR"/*.sh 2>&1) \
+    && ok "a narrowed run scans test/e2e.sh and every area file: no rm, rmdir or git worktree remove takes an expansion without quotes" \
+    || { bad "a narrowed run scans test/e2e.sh and every area file: no rm, rmdir or git worktree remove takes an expansion without quotes"; printf '%s\n' "$e2e_loose" | head -8 | sed 's/^/  /'; }
+  e2e_pid=$(cd "$SRC" && test/e2e-pid-names.sh test/e2e.sh test/e2e/*.sh 2>&1) \
+    && ok "a narrowed run scans test/e2e.sh and every area file: none names a folder or file by the pid without saying why" \
+    || { bad "a narrowed run scans test/e2e.sh and every area file: none names a folder or file by the pid without saying why"; printf '%s\n' "$e2e_pid" | head -8 | sed 's/^/  /'; }
+fi
 # Two shells on the run's server keep their history in the run's folder (#400): test/e2e/lib.sh. Called only
 # when lib.sh defined it: test/e2e-entry.sh and test/e2e-exit-trap.sh run this file with every area a stub,
 # lib.sh included, and with a tmux that does nothing. In a whole run lib.sh ran to its end (checked above).

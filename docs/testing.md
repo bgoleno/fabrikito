@@ -332,7 +332,8 @@ those variables name. The setup's git commands name their repository with `-C`, 
 folder outside the scratch folder. Once the scratch folder exists, git's search for a repository stops
 there (`GIT_CEILING_DIRECTORIES`), so a command in a folder where no repository was made finds none, and
 not one that `TMPDIR` is inside. The areas' `rm`, `rmdir` and `git worktree remove` quote every path
-they take.
+they take: `test/e2e-removes.sh` scans for one that does not, in a whole run through `test/e2e-entry.sh`
+and in a narrowed run as a case of `test/e2e.sh` ([A run of some areas](#a-run-of-some-areas)).
 
 `test/e2e-entry.sh` checks all of this, and the run includes it as one case. Like
 `test/e2e-exit-trap.sh` it runs `test/e2e.sh` from a scratch tree with stub areas and stand-ins that
@@ -379,6 +380,29 @@ RESULT pass=<n> fail=0 skip=<n> (narrowed by E2E_AREAS: ran only launch settings
 so it cannot pass for a whole run. A narrowed run is what an author posts at each head, for the areas a
 change touches ([On a pull request](gate.md#on-a-pull-request)). The merge gate always runs the whole suite:
 a narrowed run does not stand in for it.
+
+A narrowed run also checks the text of every test file, whichever areas it ran
+([#760](../../../issues/760)). Two checks read every area file, and each lives in an area a narrowed run
+may leave out:
+- the scan that no `rm`, `rmdir` or `git worktree remove` takes an expansion without quotes is
+  `test/e2e-entry.sh`'s, which only the `live` area runs;
+- the scan that no folder or file is named by the pid alone, unless its line ends with
+  `# pid-name-ok: <reason>`, is the `exclusive` area's ([#701](../../../issues/701)).
+
+A narrowed run therefore runs both scans itself (`test/e2e-removes.sh` and `test/e2e-pid-names.sh`),
+over `test/e2e.sh` and every area file, each as one case of its own:
+
+```
+--- the text of test/e2e.sh and every area file (a narrowed run)
+PASS a narrowed run scans test/e2e.sh and every area file: no rm, rmdir or git worktree remove takes an expansion without quotes
+PASS a narrowed run scans test/e2e.sh and every area file: none names a folder or file by the pid without saying why
+```
+
+So a change to a test file needs no extra area for its text to be checked: the areas the change touches
+are enough, and a defect in the file fails the author's run. A whole run does not add these two cases,
+since its `live` and `exclusive` areas run the same scans. A narrowed run's count has these two cases
+more than the same areas gave before #760, which matters only when it is compared with an older narrowed
+run of the same areas.
 
 `E2E_NEEDS` was checked by running each area alone, with what it needs, and comparing its PASS, FAIL and
 skip lines (from its `=== area` line to the next) with those of the same area in a whole run of the same
