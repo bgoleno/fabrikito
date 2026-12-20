@@ -1253,8 +1253,9 @@ hs=$(TEAM_STATE_DIR=$T/hf768-env ruby $SRC/lib/team_config.rb "$hf/h.yaml" setti
 printf '%s' "$hs" | grep -qF "$T/repo" && ! printf '%s' "$hs" | grep -qF "$T/hf768-norepo" \
   && ok "a seat's settings are built from the host file's repo.path, not the team file's" || { bad "settings from the host file's values"; printf '%s\n' "$hs" | head -3; }
 # A seat may not edit the host file, which sets the wrapper and the state folder, as it may not edit the team file.
-printf '%s' "$hs" | grep -qF "\"Edit(/$RT/hf768/h.host.yaml)\"" \
-  && ok "a seat's settings deny Edit on the team file's host file" || { bad "no Edit deny on the host file"; printf '%s\n' "$hs" | grep -o 'Edit([^)]*hf768[^)]*)' | head -3; }
+# Both spellings, as the team file's: the scratch folder is reached through a link ($T), and its real path is $RT.
+printf '%s' "$hs" | grep -qF "\"Edit(/$RT/hf768/h.host.yaml)\"" && { [ "$T" = "$RT" ] || printf '%s' "$hs" | grep -qF "\"Edit(/$T/hf768/h.host.yaml)\""; } \
+  && ok "a seat's settings deny Edit on the team file's host file, in both spellings of its folder" || { bad "no Edit deny on the host file"; printf '%s\n' "$hs" | grep -o 'Edit([^)]*hf768[^)]*)' | head -3; }
 # Refused, naming the host file and the key: a key outside the list, a role the team file does not have, a
 # workdir.path for a seat that is not a project seat, and a file that does not parse.
 hfr() {
@@ -1305,8 +1306,8 @@ echo "state: $T/hf768-shared" >> "$hi/teams/b.yaml"
 printf 'team: ta\nstate: %s\n' "$T/hf768-shared" > "$hi/teams/a.host.yaml"
 # The deny holds before there is a host file too: one made later would otherwise be a seat's to write.
 hs=$(TEAM_STATE_DIR=$T/hf768-env ruby $SRC/lib/team_config.rb "$hi/teams/b.yaml" settings em 2>&1)
-printf '%s' "$hs" | grep -qF "\"Edit(/$RT/hf768inst/teams/b.host.yaml)\"" && [ ! -e "$hi/teams/b.host.yaml" ] \
-  && ok "a seat's settings deny Edit on its team file's host file before there is one" || { bad "no Edit deny on a host file not made yet"; printf '%s\n' "$hs" | grep -o 'Edit([^)]*hf768inst[^)]*)' | head -3; }
+printf '%s' "$hs" | grep -qF "\"Edit(/$RT/hf768inst/teams/b.host.yaml)\"" && { [ "$T" = "$RT" ] || printf '%s' "$hs" | grep -qF "\"Edit(/$T/hf768inst/teams/b.host.yaml)\""; } && [ ! -e "$hi/teams/b.host.yaml" ] \
+  && ok "a seat's settings deny Edit on its team file's host file before there is one, in both spellings" || { bad "no Edit deny on a host file not made yet"; printf '%s\n' "$hs" | grep -o 'Edit([^)]*hf768inst[^)]*)' | head -3; }
 o=$(env -u TEAM_STATE_DIR "$hi/fabrikito" -c "$hi/teams/b.yaml" check 2>&1); rc=$?
 [ $rc = 0 ] && ! printf '%s\n' "$o" | grep -qF "a.host.yaml" && ok "check names no host file under teams/ as a second team file for its state folder" || { bad "check with a host file under teams/ (rc=$rc)"; printf '%s\n' "$o" | grep -F -e host -e ATTENTION | head -3; }
 o=$(ruby $SRC/lib/team_config.rb "$hi/teams/b.yaml" files_with_state "$hi/teams" "$T/hf768-shared" 2>&1)
