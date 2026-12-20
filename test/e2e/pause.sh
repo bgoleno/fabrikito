@@ -365,7 +365,7 @@ git -C $T/repo worktree remove --force "$VOL/$ROOT/team-pu" 2>/dev/null
 # and the record names a branch, it fetches <remote>/<branch>, checks the recorded head is in it, and makes the
 # worktree on that branch at the remote tip; every unsafe record is refused for that seat alone. A team of its own
 # with a seat per case, so that one up shows each, and that every other seat starts beside a refusal.
-pzm_roles="rs0 rs1 rs2 rs3 rs4 rs5 rs6 rs7 rs8 rs9 rs10 rs11 rs12 rs13 rs14 rs15"
+pzm_roles="rs0 rs1 rs2 rs3 rs4 rs5 rs6 rs7 rs8 rs9 rs10 rs11 rs12 rs13 rs14 rs15 rs16 rs17 rs18 rs19 rs20 rs21 rs22 rs23"
 { printf 'team: pzm\nrepo: { path: %s/repo, github: local/origin.git, base: origin/main }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { prefix: pzm, tmux_server: own, claude: { wrapper: %s/bin/wrap } }\nroles:\n' $T $VOL $ROOT $T
   for r in $pzm_roles; do printf '  %s: { title: %s, workdir: { type: worktree }, prompt_text: "%s" }\n' $r $r $r; done; } > $T/pzm.yaml
 PZMS=$T/pzmst
@@ -377,7 +377,8 @@ pzm_b=$(git -C $T/repo rev-parse origin/main)
 pzm_c() { git -C $T/repo commit-tree -p "$1" -m "$2" "$(git -C $T/repo rev-parse "$pzm_b^{tree}")"; }
 pzm_c1=$(pzm_c $pzm_b "pzm one"); pzm_a1=$(pzm_c $pzm_b "pzm ahead 1"); pzm_a2=$(pzm_c $pzm_a1 "pzm ahead 2")
 pzm_x=$(pzm_c $pzm_b "pzm stray"); pzm_c5=$(pzm_c $pzm_b "pzm five")
-for pzm_p in "$pzm_c1:pzm-one" "$pzm_a2:pzm-ahead" "$pzm_c5:pzm-five" "$pzm_c1:pzm-six" "$pzm_c1:pzm-fourteen"; do
+for pzm_p in "$pzm_c1:pzm-one" "$pzm_a2:pzm-ahead" "$pzm_c5:pzm-five" "$pzm_c1:pzm-six" "$pzm_c1:pzm-fourteen" "$pzm_c1:pzm-sixteen" \
+  "$pzm_c1:origin/pzm-one" "$pzm_c1:pzm-tt/x" "$pzm_c1:pzm-tt3"; do
   git -C $T/repo push -q origin "${pzm_p%%:*}:refs/heads/${pzm_p#*:}" 2>/dev/null
 done
 # A first up, of a seat with no record, so that the state folder has its team file's record (#646) before the
@@ -388,6 +389,11 @@ pzm_up rs0 || { bad "the resume team's first seat did not start (rc=$rc)"; echo 
 git -C $T/repo branch pzm-five $pzm_b
 git -C $T/repo branch pzm-six $pzm_c1 && git -C $T/repo worktree add -q $T/pzm-co pzm-six 2>/dev/null
 git -C $T/repo branch pzm-fourteen $pzm_c1
+# A second remote of the clone, holding the same branches (a fork added to look at a PR); a local branch whose name
+# is a folder of a remote branch's (git cannot make pzm-tt/x beside it); one at the tip that tracks the base.
+git -C $T/repo remote add pzmfork "$(git -C $T/repo remote get-url origin)"
+git -C $T/repo branch pzm-tt $pzm_b
+git -C $T/repo branch pzm-tt3 $pzm_c1 && git -C $T/repo branch -q --set-upstream-to=origin/main pzm-tt3
 # pzm_rec <role> <role line> <branch> <head> [remote] [forced] [base]: a record as pause writes it.
 mkdir -p -m 700 $PZMS/resume
 pzm_rec() { printf 'role: %s\nbranch: %s\nhead: %s\nbase: %s\nremote: %s\nforced: %s\nhost: h\npaused: 2026-01-01T00:00:00Z\n' \
@@ -407,6 +413,17 @@ pzm_rec rs12 rs12 pzm-one $pzm_c1 nosuch
 pzm_rec rs13 rs13 '' $pzm_b
 pzm_rec rs14 rs14 pzm-fourteen $pzm_c1
 mkdir $PZMS/resume/rs15
+pzm_rec rs16 rs16 pzm-sixteen $pzm_c1 pzmfork
+pzm_rec rs17 rs17 origin/pzm-one $pzm_c1
+pzm_rec rs18 rs18 pzm-one $pzm_c1; printf 'branch: pzm-ahead\n' >> $PZMS/resume/rs18
+pzm_rec rs19 rs19 '@' $pzm_c1
+pzm_rec rs20 rs20 '@{-1}' $pzm_c1
+# A record that cannot be read (mode 000). It names another role, so that up refuses it as well where the mode
+# does not keep it from being read (a run as root): the case is then skipped, and the closing line holds.
+pzm_rec rs21 rs1 pzm-one $pzm_c1; chmod 000 $PZMS/resume/rs21
+pzm_nr=1; [ ! -r $PZMS/resume/rs21 ] || pzm_nr=""
+pzm_rec rs22 rs22 pzm-tt/x $pzm_c1
+pzm_rec rs23 rs23 pzm-tt3 $pzm_c1
 pzm_rf() { echo "$out" | grep -F "REFUSE $1: resume record $PZMS/resume/$1: " | grep -qF -- "$2"; }
 pzm_br() { [ "$(git -C "$(pzm_wt $1)" symbolic-ref -q --short HEAD)" = "$2" ] && [ "$(git -C "$(pzm_wt $1)" rev-parse HEAD)" = "$3" ] \
   && ! git -C "$(pzm_wt $1)" rev-parse -q --verify "$2@{upstream}" >/dev/null 2>&1; }
@@ -436,13 +453,34 @@ echo "$out" | grep -qF "rs2: its resume record says pause was forced past a refu
   && ok "up refuses a resume record whose branch fails git check-ref-format --branch or starts with - (#769)" || { bad "up with a bad branch in a resume record"; pzm_show 9; pzm_show 10; }
 ! pzm_up rs11 && pzm_rf rs11 "its head ${pzm_c1:0:12} is not a full hex commit id" \
   && ok "up refuses a resume record whose head is not a full hex commit id (#769)" || { bad "up with a short head in a resume record"; pzm_show 11; }
-! pzm_up rs12 && pzm_rf rs12 "its remote nosuch is not a remote of $T/repo" \
+! pzm_up rs12 && pzm_rf rs12 "its remote nosuch is not origin, the remote of this team file's base (origin/main)" \
   && ok "up refuses a resume record whose remote this clone does not have (#769)" || { bad "up with an unknown remote in a resume record"; pzm_show 12; }
+# The base's remote is the one whose URL up checks against repo.github; another remote of the clone is not.
+! pzm_up rs16 && [ ! -e "$(pzm_wt rs16)" ] && pzm_rf rs16 "its remote pzmfork is not origin, the remote of this team file's base (origin/main)" \
+  && ! git -C $T/repo rev-parse -q --verify refs/heads/pzm-sixteen >/dev/null \
+  && ok "up refuses a resume record whose remote is another remote of the clone, not the base's (#769)" || { bad "up with a second remote in a resume record"; pzm_show 16; }
+! pzm_up rs17 && pzm_rf rs17 "its branch origin/pzm-one is a name git reads as refs/remotes/origin/pzm-one" \
+  && ! git -C $T/repo rev-parse -q --verify refs/heads/origin/pzm-one >/dev/null \
+  && ok "up refuses a resume record whose branch git reads as another ref, and makes no local branch of that name (#769)" || { bad "up with a branch named as a remote-tracking branch"; pzm_show 17; }
+! pzm_up rs18 && pzm_rf rs18 "it holds two branch: lines" \
+  && ok "up refuses a resume record that gives a key twice (#769)" || { bad "up with a key twice in a resume record"; pzm_show 18; }
+! pzm_up rs19 && ! pzm_up rs20 && pzm_rf rs19 "its branch @ is no branch name git takes" && pzm_rf rs20 "its branch @{-1} is no branch name git takes" \
+  && ok "up refuses a resume record whose branch is @ or @{-1}, which git reads as HEAD or an earlier branch (#769)" || { bad "up with @ or @{-1} as the branch"; pzm_show 19; pzm_show 20; }
+if [ -n "$pzm_nr" ]; then
+  ! pzm_up rs21 && pzm_rf rs21 "it cannot be read" && [ -f $PZMS/resume/rs21 ] \
+    && ok "up refuses a resume record it cannot read, and goes on with the other seats (#769)" || { bad "up with a resume record it cannot read"; pzm_show 21; }
+else
+  skip "up refuses a resume record it cannot read, and goes on with the other seats (#769)" "a file of mode 000 is readable here (a run as root)"
+fi
+! pzm_up rs22 && [ ! -e "$(pzm_wt rs22)" ] && pzm_rf rs22 "git worktree add of branch pzm-tt/x failed" && pzm_rf rs22 "cannot lock ref" && [ -f $PZMS/resume/rs22 ] \
+  && ok "up refuses a seat whose branch git cannot make (a local branch named as its folder), and goes on with the other seats (#769)" || { bad "up with a branch git worktree add refuses"; pzm_show 22; }
+pzm_up rs23 && pzm_br rs23 pzm-tt3 $pzm_c1 && echo "$out" | grep -qF "rs23: the local branch pzm-tt3 tracked refs/heads/main: up unset that, as a resumed branch has no upstream" \
+  && ok "up unsets the upstream of a local branch it uses for a resumed seat, and says so (#769)" || { bad "up with a local branch at the tip that has an upstream"; pzm_show 23; }
 pzm_up rs13 && [ "$(git -C "$(pzm_wt rs13)" rev-parse HEAD)" = "$pzm_b" ] && ! git -C "$(pzm_wt rs13)" symbolic-ref -q HEAD >/dev/null && [ -f $PZMS/resume/rs13 ] \
   && ok "up with a resume record whose branch is empty makes the worktree from the base, as with none (#769)" || { bad "up with an empty branch in a resume record"; pzm_show 13; }
 pzm_up rs14 && pzm_br rs14 pzm-fourteen $pzm_c1 && [ ! -e $PZMS/resume/rs14 ] \
   && ok "up uses a local branch of the record's name that is at the remote tip and checked out nowhere (#769)" || { bad "up with a local branch at the remote tip"; pzm_show 14; }
-echo "$out" | grep -qF "up refused 11 seat(s) above for their resume records: rs3 rs4 rs5 rs6 rs7 rs8 rs9 rs10 rs11 rs12 rs15" \
+echo "$out" | grep -qF "up refused 18 seat(s) above for their resume records: rs3 rs4 rs5 rs6 rs7 rs8 rs9 rs10 rs11 rs12 rs15 rs16 rs17 rs18 rs19 rs20 rs21 rs22" \
   && ok "up ends by naming the seats it refused for their resume records, and exits 1 (#769)" || { bad "up's closing line after resume record refusals"; echo "rc=$rc"; echo "$out" | tail -3; }
 # A worktree that is there is not altered: a record naming a branch gives a notice, and is kept.
 pzmr $S -c $T/pzm.yaml down --yes
@@ -451,8 +489,27 @@ pzmr $S -c $T/pzm.yaml up --no-view rs1
 [ $rc = 0 ] && pzm_up rs1 && pzm_br rs1 pzm-one $pzm_c1 && [ -f $PZMS/resume/rs1 ] \
   && echo "$out" | grep -qF "notice rs1: its resume record $PZMS/resume/rs1 names branch pzm-ahead, and is not used: its worktree $(pzm_wt rs1) is there" \
   && ok "up leaves a seat's worktree that is there as it is, with a notice for a resume record naming a branch (#769)" || { bad "up with a worktree there and a resume record"; pzm_show 1; }
+# A record that would be refused, for a seat whose worktree is there: the notice says why, and up goes on. The
+# record cannot be read (mode 000), or, where it still can (as root), it names another role.
+pzm_rec rs2 rs1 pzm-ahead $pzm_a1; chmod 000 $PZMS/resume/rs2
+pzm_why="it names role rs1, not rs2"; [ -z "$pzm_nr" ] || pzm_why="it cannot be read"
+pzmr $S -c $T/pzm.yaml up --no-view rs2
+[ $rc = 0 ] && pzm_up rs2 && pzm_br rs2 pzm-ahead $pzm_a2 && [ -f $PZMS/resume/rs2 ] \
+  && echo "$out" | grep -qF "notice rs2: its resume record $PZMS/resume/rs2 is not used, and would be refused if up made the worktree: $pzm_why" \
+  && ok "up starts a seat whose worktree is there and whose resume record would be refused, with a notice that says why (#769)" || { bad "up with a worktree there and a record it would refuse"; pzm_show 2; }
+chmod 600 $PZMS/resume/rs2 $PZMS/resume/rs21
+# A resume folder that is a link: no record in it is read, and the seat is refused.
+pzmr $S -c $T/pzm.yaml down --yes
+mv $PZMS/resume $PZMS/resume-real && ln -s resume-real $PZMS/resume
+pzmr $S -c $T/pzm.yaml up --no-view rs3
+[ $rc -ne 0 ] && ! pzm_up rs3 && [ ! -e "$(pzm_wt rs3)" ] && pzm_rf rs3 "the resume folder $PZMS/resume is a link or not a folder" \
+  && ok "up refuses a seat whose resume folder is a link (#769)" || { bad "up with a resume folder that is a link"; pzm_show 3; }
+rm -f "$PZMS/resume" && mv $PZMS/resume-real $PZMS/resume
 pzmr $S -c $T/pzm.yaml down --yes
 for r in $pzm_roles; do [ ! -d "$(pzm_wt $r)" ] || git -C $T/repo worktree remove --force "$(pzm_wt $r)"; done
 git -C "$T/repo" worktree remove --force "$T/pzm-co"
-for b in pzm-one pzm-ahead pzm-five pzm-six pzm-fourteen; do git -C $T/repo branch -q -D $b 2>/dev/null || true; done
+for b in pzm-one pzm-ahead pzm-five pzm-six pzm-fourteen pzm-sixteen origin/pzm-one pzm-tt pzm-tt/x pzm-tt3; do git -C $T/repo branch -q -D $b 2>/dev/null || true; done
+# The remote branches whose names could be read as other refs go too, and the second remote.
+git -C $T/repo push -q origin :refs/heads/origin/pzm-one :refs/heads/pzm-tt/x 2>/dev/null
+git -C $T/repo remote remove pzmfork
 e2e_end=pause
