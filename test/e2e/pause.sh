@@ -322,6 +322,18 @@ pzur $S -c $T/pzu.yaml pause
 pzur $S -c $T/pzu.yaml pause --yes
 [ $rc = 0 ] && echo "$out" | grep -qF "resume pu: $PZUS/resume/pu (detached at " && echo "$out" | grep -qF "Carry the state folder $PZUS to the new host" && pzu_noraw && [ -f "$PZU/resume/pu" ] \
   && ok "pause shows the state folder escaped in each resume record's line and in its closing line, and writes the record in the folder itself (#744)" || { bad "pause --yes with U+202E in the state folder's name"; pzu_show; ls -A "$PZU/resume" 2>&1 | LC_ALL=C cat -v; }
+# A resume record that cannot be written (#759): the folder takes no new file. mktemp's own error names the
+# folder as it is, format character included, so pause shows only its own message, with the path escaped.
+chmod 500 "$PZU/resume"
+if [ -w "$PZU/resume" ]; then
+  skip "pause that cannot write a resume record shows the state folder escaped in a message of its own, and the tool's own error is not shown (#759)" "this user writes in a folder without the write permission"
+else
+  pzur $S -c $T/pzu.yaml pause --yes
+  [ $rc -ne 0 ] && echo "$out" | grep -qF "cannot write in $PZUS/resume" && pzu_noraw \
+    && ok "pause that cannot write a resume record shows the state folder escaped in a message of its own, and the tool's own error is not shown (#759)" \
+    || { bad "pause that cannot write a resume record, with U+202E in the state folder's name (rc=$rc)"; pzu_show; }
+fi
+chmod 700 "$PZU/resume"
 # Where pause did not stop that team, down does: no seat of it outlives the area. Its worktree goes, as the
 # others' did above: the run's folder on the volume is checked empty at the end.
 pzur $S -c $T/pzu.yaml down --yes
