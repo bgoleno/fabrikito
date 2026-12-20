@@ -228,8 +228,9 @@ key.
 - **The working folder:** when the working folder holds a file of the same name, `teams/` wins.
   `-c ./myteam.yaml` reaches the working folder's file. With no such file in `teams/`, a name reads the
   working folder's file, as before.
-- **A missing name** fails, naming where it looked and listing the teams `teams/` holds. It never falls
-  back to `teams/team.yaml` or `TEAM_CONFIG`.
+- **A missing name** fails, naming where it looked and listing the teams `teams/` holds, each as `-c`
+  takes it (a `.yml` file by its full name; host files, links out of `teams/` and names `-c` would read
+  as a path are left out). It never falls back to `teams/team.yaml` or `TEAM_CONFIG`.
 - **A name that would leave `teams/` is refused:** `.`, `..`, and a file in `teams/` that is a link to a
   file outside it. Where the team file is decides whether it is a real team's or a throwaway one
   ([Throwaway teams](#throwaway-teams)), so such a file is named by its path, and then counts as
