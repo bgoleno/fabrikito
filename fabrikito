@@ -446,7 +446,7 @@ foreign_session() {
   # its seats started from another copy of its file (docs/pinned-release.md) stay its own.
   if [ -n "$THROWAWAY_OWN" ] && { [ -z "$file" ] || [ "$(real_path "$file")" != "$(real_path "$CONFIG")" ]; }; then
     if [ -n "$file" ]; then from="the team file $(log_field "$file")"; else from="no team file recorded (its session has no TEAM_CONFIG)"; fi
-    echo "session $sess was started with $from, not with this throwaway team's file ($CONFIG), on the server in the state folder TEAM_STATE_DIR names ($(log_field "$STATE")): it is another team's, and a throwaway run with sessions.tmux_server: own acts only on the sessions its own team file started. Give the throwaway run a state folder of its own: d=\$($LIVE_ENV_Q new); $LIVE_ENV_Q run \"\$d\" $SELF_Q -c $CONFIG_Q <command>"
+    echo "session $sess was started with $from, not with this throwaway team's file ($(log_field "$CONFIG")), on the server in the state folder TEAM_STATE_DIR names ($(log_field "$STATE")): it is another team's, and a throwaway run with sessions.tmux_server: own acts only on the sessions its own team file started. Give the throwaway run a state folder of its own: d=\$($LIVE_ENV_Q new); $LIVE_ENV_Q run \"\$d\" $SELF_Q -c $CONFIG_Q <command>"
     return
   fi
   # The stored path is a real one, so only a state folder written another way needs resolving.
@@ -850,16 +850,18 @@ state_of_its_own() {
   # Nor a folder that a team file in teams/ resolves to itself (#633): a real team's, and in own mode its server.
   # Another team file with the same prefix and repository, outside every seat, would reach that team's seats.
   # A list that cannot be made (a path there that is not valid UTF-8) counts as a match: the rule fails closed.
-  OWN_STATE_WHY="the team files in $HERE/teams/ could not be compared with TEAM_STATE_DIR"
+  # The reasons below name the folder of teams/ and a seat's team file escaped (#759): live_test_own echoes them
+  # as they are, and die leaves a part that is escaped already as it is.
+  OWN_STATE_WHY="the team files in $(log_field "$HERE/teams")/ could not be compared with TEAM_STATE_DIR"
   real_f=$(cfg files_with_state "$HERE/teams" "$st") || return 1
   real_f=${real_f%%$'\n'*}
   if [ -n "$real_f" ]; then
-    OWN_STATE_WHY="TEAM_STATE_DIR names the state folder of the team file $(log_field "$real_f") in $HERE/teams/, a real team's, so this would reach that team's server"
+    OWN_STATE_WHY="TEAM_STATE_DIR names the state folder of the team file $(log_field "$real_f") in $(log_field "$HERE/teams")/, a real team's, so this would reach that team's server"
     return 1
   fi
   if [ -n "$SEAT_CONFIG" ] && [ "$(real_path "$SEAT_CONFIG")" != "$(real_path "$CONFIG")" ] \
     && { [ -z "${TEAM_STATE_REAL:-}" ] || [ "$(real_path "$TEAM_STATE_REAL")" = "$st" ]; }; then
-    OWN_STATE_WHY="this shell is a seat of the team whose state folder TEAM_STATE_DIR names (its team file is $SEAT_CONFIG), so a copy used here would reach that team's server"
+    OWN_STATE_WHY="this shell is a seat of the team whose state folder TEAM_STATE_DIR names (its team file is $(log_field "$SEAT_CONFIG")), so a copy used here would reach that team's server"
     return 1
   fi
   state_record_ok "the state folder TEAM_STATE_DIR names"
@@ -1194,7 +1196,9 @@ setup_pending() { echo "$STATE/setup/$1.pending"; }
 write_whole() {
   local f=$1 t
   shift
-  t=$(mktemp "$f.XXXXXX") && printf '%s\n' "$@" >"$t" && mv -f "$t" "$f"
+  # Each caller prints its own message, with the path escaped: a tool's own error, and the shell's for the
+  # redirect, would name it as it is (#759). The group keeps the shell's stderr for the rest of the run.
+  t=$(mktemp "$f.XXXXXX" 2>/dev/null) && { printf '%s\n' "$@" >"$t"; } 2>/dev/null && mv -f "$t" "$f" 2>/dev/null
 }
 
 # Why up must not redo the setup in the existing, unmarked worktree $2 of role $1 (status 0, the reason
@@ -1460,9 +1464,9 @@ install_line() {
   top=$(git -C "$HERE" rev-parse --show-toplevel 2>/dev/null) || top=""
   if [ -n "$top" ] && [ "$(cd -P "$top" && pwd -P)" = "$real" ] &&
     d=$(GIT_OPTIONAL_LOCKS=0 git -C "$HERE" describe --tags --always --dirty 2>/dev/null); then
-    echo "install   : $HERE at $d"
+    echo "install   : $(log_field "$HERE") at $d"
   else
-    echo "install   : $HERE (not a git checkout)"
+    echo "install   : $(log_field "$HERE") (not a git checkout)"
   fi
 }
 
@@ -1603,7 +1607,7 @@ cmd_up() {
   # from the environment is unusual enough for a line of its own.
   echo "state     : $(log_field "$STATE") ($(cfg get state.source))"
   if [ -n "${TEAM_STATE_DIR+set}" ] && config_in_teams; then
-    echo "ATTENTION the state folder comes from TEAM_STATE_DIR in the environment, not from the team file $CONFIG, which is in $HERE/teams/ (where real teams are kept): settings, prompts, notes and the message log go there, and the seats' rules are computed from it. If that is not meant: stop the seats this up starts ($SELF_Q -c $CONFIG_Q down --yes, from this same shell and with the same flags), unset TEAM_STATE_DIR, and run up again."
+    echo "ATTENTION the state folder comes from TEAM_STATE_DIR in the environment, not from the team file $(log_field "$CONFIG"), which is in $(log_field "$HERE/teams")/ (where real teams are kept): settings, prompts, notes and the message log go there, and the seats' rules are computed from it. If that is not meant: stop the seats this up starts ($SELF_Q -c $CONFIG_Q down --yes, from this same shell and with the same flags), unset TEAM_STATE_DIR, and run up again."
   fi
   roles=${args:-$ROLES}
   command -v tmux >/dev/null || die "tmux not found$(host_hint tmux)"
@@ -1658,7 +1662,10 @@ cmd_up() {
   # that is there loses them as well, unless it is one say would not write to (log_unsafe: chmod follows
   # a link). The umask itself is left alone here: the tmux server up starts, and every seat in it, would
   # inherit it.
-  mkdir -p "$STATE" && chmod go-rwx "$STATE" || die "could not take group and other permission off $STATE"
+  # A tool's own error here is discarded (#759): it names the path as it is, format characters included, and
+  # the message that follows names it escaped (die).
+  mkdir -p "$STATE" 2>/dev/null || die "could not make the state folder $STATE"
+  chmod go-rwx "$STATE" 2>/dev/null || die "could not take group and other permission off $STATE"
   # Which team file started this state folder (#646): what a throwaway run reads before it takes the folder
   # for its own (state_of_its_own). Written by every up, before anything else goes into the folder and before a
   # session starts, as a new file renamed into place (lib/team_config.rb: write_state_record), so a link or a
@@ -1666,19 +1673,19 @@ cmd_up() {
   # explicit override of the throwaway rule, and the folder is then this file's. A throwaway up into a folder
   # that was nobody's makes the record instead, and stops if another run made one first (throwaway_claim).
   if [ -n "$THROWAWAY_OWN" ] && [ -n "$OWN_STATE_FREE" ]; then throwaway_claim; else cfg write_state_record || exit 1; fi
-  for a in $gdirs; do mkdir -p -m 700 "$STATE/$a" && chmod go-rwx "$STATE/$a" || die "could not take group and other permission off $STATE/$a"; done
-  if [ -f "$LOG" ] && ! log_unsafe; then chmod go-rwx "$LOG" || die "could not take group and other permission off $LOG"; fi
+  for a in $gdirs; do mkdir -p -m 700 "$STATE/$a" 2>/dev/null && chmod go-rwx "$STATE/$a" 2>/dev/null || die "could not take group and other permission off $STATE/$a"; done
+  if [ -f "$LOG" ] && ! log_unsafe; then chmod go-rwx "$LOG" 2>/dev/null || die "could not take group and other permission off $LOG"; fi
   # Progress notes (#5): seats write them, so up only makes the folder and never touches a note.
-  mkdir -p -m 700 "$ndir" && chmod go-rwx "$ndir" || die "could not take group and other permission off $ndir"
+  mkdir -p -m 700 "$ndir" 2>/dev/null && chmod go-rwx "$ndir" 2>/dev/null || die "could not take group and other permission off $ndir"
   # The security-triage record folder (#138), when the team has the role that writes it: up only
   # makes it, owner-only, and nothing deletes a record (disposing of one is the owner's call).
   # mkdir -m sets the mode only on a folder it creates, so chmod gives an existing one the mode too.
-  [ -z "$tdir" ] || { mkdir -p -m 700 "$tdir" && chmod 700 "$tdir"; }
+  [ -z "$tdir" ] || { mkdir -p -m 700 "$tdir" 2>/dev/null && chmod 700 "$tdir" 2>/dev/null; } || die "could not make the triage folder $tdir, for its owner only"
   # The team's own socket folder (#320), mode 700, made here and nowhere else; checked again first, since
   # the state folder may have changed since the check above.
   if [ -n "$OWN_SOCK_DIR" ]; then
     own_sock_refuse "start seats"
-    [ -d "$OWN_SOCK_DIR" ] || mkdir -m 700 "$OWN_SOCK_DIR" || die "could not make the socket folder $OWN_SOCK_DIR"
+    [ -d "$OWN_SOCK_DIR" ] || mkdir -m 700 "$OWN_SOCK_DIR" 2>/dev/null || die "could not make the socket folder $OWN_SOCK_DIR"
   fi
   ensure_claude_copy
   # What every session is given to say whose it is (foreign_session): the state folder exists by
@@ -1973,7 +1980,9 @@ cmd_view() {
     no_view_line >&2
     for r in $list; do
       if [ "$default_ok" = 1 ]; then a=" --default-socket"; else a=""; fi
-      printf '  %q -c %q attach%s %s\n' "$SELF" "$CONFIG" "$a" "$r"
+      # The escaped forms, as every other command fabrikito prints (#759): %q in the user's own locale
+      # leaves a format character in the team file's path as it is.
+      printf '  %s -c %s attach%s %s\n' "$SELF_Q" "$CONFIG_Q" "$a" "$r"
     done
     return 1
   fi
@@ -2479,7 +2488,9 @@ seat_lock() {
     LOCK_WHY="$(log_field "$f") is not a regular file: remove it"
     return 1
   fi
-  mkdir -p "$STATE/say" 2>/dev/null && exec 9<>"$f" || { LOCK_WHY="could not open $(log_field "$f")"; return 1; }
+  # The shell's own error for the open names the lock as it is, so it is discarded (#759): by a group, since
+  # a redirect written on exec itself would stay, and silence the shell's stderr for the rest of the run.
+  mkdir -p "$STATE/say" 2>/dev/null && { exec 9<>"$f"; } 2>/dev/null || { LOCK_WHY="could not open $(log_field "$f")"; return 1; }
   rc=0
   perl -MFcntl=:flock -e 'open(my $f, "+<&=", 9) or exit 70; for (1 .. 80) { exit 0 if flock($f, LOCK_EX | LOCK_NB); select(undef, undef, undef, 0.1) } exit 75' || rc=$?
   [ "$rc" = 0 ] && return 0
@@ -2958,7 +2969,7 @@ cmd_say() {
   # What say creates is for the owner only: the state folder when up has not made it, and messages.log,
   # which the first say's append creates. say starts no seat and no tmux server, so nothing inherits this.
   umask 077
-  mkdir -p "$STATE"
+  mkdir -p "$STATE" 2>/dev/null || die "could not make the state folder $STATE"   # mkdir's own error names it unescaped (#759)
   throwaway_claim
   # The log is appended to with >>, which follows a link (#194, sec on #174): a seat could put one at
   # messages.log after up, and every say's line would then be written wherever it points (and a FIFO
@@ -2983,7 +2994,7 @@ cmd_say() {
   # followed (truncating its target) or blocked on (sec on #137).
   held=$(mktemp "$STATE/say.XXXXXXXX" 2>/dev/null) || held=""
   if [ -n "$held" ]; then
-    if exec 7>"$held" 8<"$held"; then rm -f "$held"; else rm -f "$held"; held=""; fi
+    if { exec 7>"$held" 8<"$held"; } 2>/dev/null; then rm -f "$held"; else rm -f "$held"; held=""; fi
   fi
   if [ -n "$why" ]; then
     rc=1
@@ -3069,7 +3080,7 @@ cmd_flush() {
   fi
   # As in say: the state folder and the log, if this is what creates them, are for the owner only.
   umask 077
-  mkdir -p "$STATE"
+  mkdir -p "$STATE" 2>/dev/null || die "could not make the state folder $STATE"
   throwaway_claim
   sess=$(session "$to")
   if [ -z "$why" ]; then
@@ -3626,11 +3637,13 @@ pause_lock() {
 pause_record() {
   local d="$STATE/resume" t host
   if [ -L "$d" ] || { [ -e "$d" ] && [ ! -d "$d" ]; }; then die "$d is not a real folder (a symlink, or not a folder): remove it, then run pause again"; fi
-  mkdir -p -m 700 "$d" && chmod go-rwx "$d" || die "could not take group and other permission off $d"
+  # A tool's own error, and the shell's for the redirect, name the path as it is: each is discarded, and the
+  # message that follows names it escaped (#759).
+  mkdir -p -m 700 "$d" 2>/dev/null && chmod go-rwx "$d" 2>/dev/null || die "could not take group and other permission off $d"
   host=$(ruby "$HERE/lib/platform.rb" host-id 2>/dev/null) || host=""
-  t=$(umask 077; mktemp "$d/.tmp-$1.XXXXXX") || die "cannot write in $d"
-  printf 'role: %s\nbranch: %s\nhead: %s\nbase: %s\nremote: %s\nforced: %s\nhost: %s\npaused: %s\n' \
-    "$1" "$PZ_BRANCH" "$PZ_HEAD" "$BASE" "$PZ_REMOTE" "$2" "$host" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$t" && mv -f "$t" "$d/$1" \
+  t=$(umask 077; mktemp "$d/.tmp-$1.XXXXXX" 2>/dev/null) || die "cannot write in $d"
+  { printf 'role: %s\nbranch: %s\nhead: %s\nbase: %s\nremote: %s\nforced: %s\nhost: %s\npaused: %s\n' \
+    "$1" "$PZ_BRANCH" "$PZ_HEAD" "$BASE" "$PZ_REMOTE" "$2" "$host" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$t"; } 2>/dev/null && mv -f "$t" "$d/$1" 2>/dev/null \
     || { rm -f "$t"; die "could not write $d/$1"; }
 }
 cmd_pause() {
