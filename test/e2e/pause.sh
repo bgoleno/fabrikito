@@ -98,12 +98,34 @@ rm -f "$PZA/pz-untracked"
 [ ! -e $PZS/resume ] || rm -rf "$PZS/resume"
 ! tmux -S "$PZSOCK" has-session -t "=pz-pax:" 2>/dev/null || tmux -S "$PZSOCK" kill-session -t "=pz-pax:"
 pz_all || pzr $S -c $T/pz.yaml up --no-view
+# A Linux host whose /proc is mounted hidepid=2 (#726): this user cannot read another user's process there, so the
+# parent chain of a pause run from an ssh session stops at the sshd above it, and pid_under answers 2 ("cannot
+# tell"). Stand-ins show the host as such a user sees it: /proc/mounts names the option (unless pzh/plain is
+# there), and the parent of the e2e's own shell, an ancestor of every pause run here, cannot be read (cat for
+# /proc/<pid>/stat on Linux, ps on macOS, as pid_under reads it on each).
+mkdir -p $T/pzh
+printf '#!/bin/bash\n# cat stand-in (pause, #726): /proc as on a host that mounts it hidepid=2.\ncase $* in\n  /proc/mounts) if [ -e %s ]; then echo "proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0"; else echo "proc /proc proc rw,nosuid,nodev,noexec,relatime,hidepid=invisible 0 0"; fi; exit 0 ;;\n  /proc/%s/stat) echo "cat: /proc/%s/stat: No such file or directory" >&2; exit 1 ;;\nesac\nexec %s "$@"\n' "$T/pzh/plain" $$ $$ "$(command -v cat)" > $T/pzh/cat # portable-ok: a stand-in of Linux's /proc, as pid_under and proc_hidepid read it
+printf '#!/bin/bash\n# ps stand-in (pause, #726): the parent of process %s cannot be read.\n[ "$*" != "-o ppid= -p %s" ] || exit 1\nexec %s "$@"\n' $$ $$ "$(command -v ps)" > $T/pzh/ps
+chmod +x $T/pzh/cat $T/pzh/ps
+pzr env "PATH=$T/pzh:$PATH" $S -c $T/pz.yaml pause --yes
+[ $rc -ne 0 ] && echo "$out" | grep -qF "/proc is mounted with hidepid=invisible" && echo "$out" | grep -qF "gid=" && echo "$out" | grep -qF "docs/commands.md (Linux) says what each costs" && pz_all && [ ! -e $PZS/resume ] \
+  && ok "pause --yes where /proc hides other users' processes refuses naming the cause and what to do, and stops no seat" || { bad "pause --yes with /proc mounted hidepid"; pz_show; }
+: > $T/pzh/plain
+pzr env "PATH=$T/pzh:$PATH" $S -c $T/pz.yaml pause --yes
+[ $rc -ne 0 ] && echo "$out" | grep -qF "the parent chain of this process could not be read" && ! echo "$out" | grep -qF "hidepid" && pz_all && [ ! -e $PZS/resume ] \
+  && ok "pause --yes whose parent chain cannot be read, with no hidepid on /proc, refuses as before and names no hidepid" || { bad "pause --yes with an unreadable parent chain and no hidepid"; pz_show; }
+rm -f "$T/pzh/plain"
+[ ! -e $PZS/resume ] || rm -rf "$PZS/resume"
+pz_all || pzr $S -c $T/pz.yaml up --no-view
 
 # Each refusal: named, and nothing is stopped or written.
 echo x > "$PZA/pz-untracked"
 pzr $S -c $T/pz.yaml pause --yes
 [ $rc -ne 0 ] && echo "$out" | grep -qF "REFUSE pa: " && echo "$out" | grep -F "REFUSE pa: " | grep -qF "uncommitted or untracked files" && pz_up pa && pz_up pb && [ ! -e $PZS/resume ] \
   && ok "pause refuses a seat whose worktree has untracked files, naming it, and stops no seat" || { bad "pause with an untracked file in a seat's worktree"; pz_show; }
+# One problem: the summary says "it" (qa2 on #743).
+echo "$out" | grep -qF "pause refused: 1 problem(s) above. No seat was stopped and no resume record written. Fix it (a seat runs" \
+  && ok "pause without --force says 'Fix it' in its summary for one problem" || { bad "pause summary for one problem, no --force"; pz_show; }
 rm "$PZA/pz-untracked"
 # A modified tracked file (qa2 on #717). pb, detached at the base, commits a file and then changes it; its
 # detached commit is not in the base, a second refusal this case does not look at. Put back at the base after.
@@ -137,6 +159,8 @@ rm "$PZS/notes/pe.md"; printf 'no status here\n' > $PZS/notes/pb.md
 pzr $S -c $T/pz.yaml pause --yes
 [ $rc -ne 0 ] && echo "$out" | grep -F "REFUSE pe: " | grep -qF "no progress note" && echo "$out" | grep -F "REFUSE pb: " | grep -qF "Status: " && pz_up pe && [ ! -e $PZS/resume ] \
   && ok "pause refuses a seat with no progress note, and one whose note does not start with a Status: line, project seats included" || { bad "pause with a missing or malformed note"; pz_show; }
+echo "$out" | grep -qF "pause refused: 2 problem(s) above. No seat was stopped and no resume record written. Fix them (a seat runs" \
+  && ok "pause without --force says 'Fix them' in its summary for two problems" || { bad "pause summary for two problems, no --force"; pz_show; }
 pz_notes
 # A base that is no remote-tracking branch: there is no remote to compare a branch with, so that seat is refused.
 git -C $T/repo tag -f pz-base origin/main >/dev/null
@@ -161,6 +185,11 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do pzr ruby $SRC/lib/run_exclusive.rb --holders; 
 pzr $S -c $T/pz.yaml pause
 [ $rc = 0 ] && echo "$out" | grep -F "note   run lock: " | grep -qF "sleep 120" && ! echo "$out" | grep -q REFUSE \
   && ok "pause lists a run that is not this team's holding the run lock as a note, and does not refuse for it" || { bad "pause with another run holding the lock"; pz_show; }
+# The same run where /proc hides other users' processes (#726, the stand-ins above): its parent chain, through the
+# e2e's shell, cannot be read, so it may be the team's. The refusal names the cause.
+pzr env "PATH=$T/pzh:$PATH" $S -c $T/pz.yaml pause
+[ $rc -ne 0 ] && echo "$out" | grep -F "REFUSE run lock: " | grep -F "sleep 120" | grep -qF "/proc is mounted with hidepid=invisible" \
+  && ok "pause names /proc's hidepid as the reason it cannot tell whether a run holding the lock is the team's" || { bad "pause with another run holding the lock and /proc mounted hidepid"; pz_show; }
 pzp=$(sed -n 's/.*"pid": *\([0-9][0-9]*\).*/\1/p' $T/pzlock/lock.holder)
 pzr env "FABRIKITO_RUN_EXCLUSIVE_HELD=$T/pzlock/lock:$pzp" ruby $SRC/lib/run_exclusive.rb --holders
 [ $rc = 0 ] && echo "$out" | grep -qF "sleep 120" \
@@ -199,6 +228,10 @@ pzr $S -c $T/pz.yaml pause --yes --force
 [ $rc -ne 0 ] && echo "$out" | grep -F "REFUSE pa: " | grep -qF "cannot read the HEAD" && echo "$out" | grep -qF "does not skip" && pz_all && [ "$(cat $PZS/resume/pa $PZS/resume/pb | cksum)" = "$pzsum" ] \
   && ok "pause --force refuses before down a seat whose HEAD git cannot read, stops no seat and changes no record" || { bad "pause --force with an unreadable HEAD before down"; pz_show; }
 echo "$out" | grep -qF "a refusal above is one --force does not skip" && ok "pause --force names one refusal --force does not skip in the singular" || { bad "pause --force summary with one refusal it does not skip"; pz_show; }
+# The same without --force: one problem in all, which --force does not skip, is "it" (qa2 on #743).
+pzr $S -c $T/pz.yaml pause --yes
+[ $rc -ne 0 ] && echo "$out" | grep -qF "pause refused: 1 problem(s) above, and one is a refusal --force does not skip" && echo "$out" | grep -qF ". Fix it (a seat runs" && pz_all \
+  && ok "pause without --force says 'Fix it' for one problem, a refusal --force does not skip" || { bad "pause summary for one hard refusal, no --force"; pz_show; }
 cp $T/pz-head "$pzg/HEAD"
 pzsum=$(cksum < $PZS/resume/pa)
 rm -f "$PZS/resume/pb"; mkdir $PZS/resume/pb
@@ -217,6 +250,7 @@ pzr $S -c $T/pz.yaml pause --yes
 [ $rc -ne 0 ] && echo "$out" | grep -qF "does not skip" && ! echo "$out" | grep -qF -- "pass --force" && pz_all && [ "$(cat $PZS/resume)" = x ] \
   && ok "pause without --force, refused for a reason --force does not skip, does not offer --force" || { bad "pause with a hard refusal and no --force"; pz_show; }
 echo "$out" | grep -qF "2 problem(s) above, and 2 of them are refusals --force does not skip" && ok "pause without --force counts the refusals --force does not skip in its summary" || { bad "pause summary with two refusals --force does not skip, no --force"; pz_show; }
+echo "$out" | grep -qF ". Fix them (a seat runs" && ok "pause without --force says 'Fix them' for two refusals --force does not skip" || { bad "pause summary 'Fix them' for two hard refusals, no --force"; pz_show; }
 rm -f "$PZS/resume"; mv $T/pz-resume-saved $PZS/resume
 # The same, arising as a seat stops (after pass 1): pass 2 writes no record for that seat, even with --force,
 # removes its old one, and writes the others'. A process in the seat's worktree makes the change once the

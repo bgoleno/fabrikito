@@ -1510,6 +1510,18 @@ rm -f "$pr"/killed "$pr"/stop "$pr"/jobs
 # pattern, which a narrowed run of test/e2e.sh runs too (#760).
 pr_pid=$(cd $SRC && test/e2e-pid-names.sh test/e2e.sh test/e2e/*.sh 2>&1)
 [ $? = 0 ] && [ -z "$pr_pid" ] && ok "no e2e file names a folder or file by the pid without saying why" || bad "an e2e file names something by the pid: $pr_pid"
+# A scan that did not run is no pass (#763): with a grep that fails (status 2) first on its PATH, the script
+# exits 2 and says the scan failed, where it passed before. Its results for grep's 0 and 1 stay as they were:
+# a file with a pid-named line gives that line and 1, a file without gives nothing and 0.
+mkdir -p "$T/grep763" && printf '#!/bin/sh\necho "grep: a stand-in that fails" >&2\nexit 2\n' > "$T/grep763/grep" && chmod +x "$T/grep763/grep"
+pr_g=$(cd $SRC && PATH="$T/grep763:$PATH" test/e2e-pid-names.sh test/e2e.sh 2>&1); pr_grc=$?
+[ "$pr_grc" = 2 ] && printf '%s\n' "$pr_g" | grep -qF "test/e2e-pid-names.sh: the scan failed" \
+  && ok "test/e2e-pid-names.sh exits 2 and says the scan failed when its grep fails" || bad "test/e2e-pid-names.sh with a grep that fails (rc=$pr_grc): $pr_g"
+printf 'mkdir "$T/x-$$"\n' > "$T/pid763-yes.sh"; printf 'mkdir "$T/x"\n' > "$T/pid763-no.sh" # pid-name-ok: a line for the scan to find, written to a file, not run
+pr_g=$("$SRC/test/e2e-pid-names.sh" "$T/pid763-yes.sh" 2>&1); pr_grc=$?
+pr_g0=$("$SRC/test/e2e-pid-names.sh" "$T/pid763-no.sh" 2>&1); pr_g0rc=$?
+[ "$pr_grc" = 1 ] && [ "$pr_g" = "$T/pid763-yes.sh:1:mkdir \"\$T/x-\$\$\"" ] && [ "$pr_g0rc" = 0 ] && [ -z "$pr_g0" ] \
+  && ok "test/e2e-pid-names.sh still gives a pid-named line and 1, and nothing and 0 for a file without one" || bad "test/e2e-pid-names.sh on a file with and without a pid-named line (rc=$pr_grc, $pr_g0rc): $pr_g $pr_g0"
 # What this can show is that the cases of this area, which all run on the run's own lock, did not make
 # the real lock's folder. It says nothing about the run as a whole: started plainly, the run's own lock
 # step (#309) took the real lock before this area began, and made the folder then if it was not there.

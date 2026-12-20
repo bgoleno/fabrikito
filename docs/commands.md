@@ -64,6 +64,16 @@ What differs from macOS:
   `migrate`, which removes files, refuses a worktree when such a process descends from the team's tmux
   server (or may: its chain of parents could not be read all the way), and names any other in a `note:`
   line.
+- **`pause` reads its own chain of parents** in `/proc`, to tell that it does not run in a seat's session,
+  and the chain of a run holding the run lock, to tell whether it is the team's. Where `/proc` is mounted
+  with `hidepid` (any value but 0, proc(5)), a chain stops at the first process of another user above it,
+  such as the `sshd` of your ssh session. `pause --yes` then refuses, naming the `hidepid` option as the
+  cause, and a run outside the team that holds the lock is refused as one that may be the team's. On such
+  a host, run `pause` as a member of the group named by `/proc`'s `gid=` mount option, or mount `/proc`
+  without `hidepid`. Either costs the protection `hidepid` gives: a member of that group sees every
+  process's `/proc` entries, other users' command lines included, and your seats get the group too once
+  you log in again with it, so on a host you share with other users every seat sees their processes;
+  mounting `/proc` without `hidepid` lets every user see them.
 - **A UTF-8 locale.** `check` warns when the locale's character set is not UTF-8: `say` finds Claude
   Code's input box by the box-drawing characters it draws, and could refuse every send. Set
   `LANG=C.UTF-8`, or another UTF-8 locale, where `up` runs. The end-to-end test does not need one: it

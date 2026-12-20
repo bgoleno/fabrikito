@@ -355,6 +355,29 @@ pid_under() {
   done
   return 2
 }
+# proc_hidepid: when /proc hides other users' processes from this user, the option it is mounted with, as
+# /proc/mounts gives it (hidepid=2, or hidepid=invisible), and status 0; else nothing and status 1 (#726). Any
+# hidepid but 0 (off) hides them (proc(5): 1 noaccess, 2 invisible, 4 ptraceable), unless this user is root or
+# in the group its gid= option names, which see every process. On such a host pid_under cannot read a parent
+# that is another user's (the sshd or login above a shell) and answers 2, so a caller can name this as the
+# cause. The last mount on /proc is the one in effect. macOS has no /proc/mounts: status 1. It is read with cat,
+# as pid_under reads /proc/<pid>/stat, so one stand-in shows a test such a host.
+proc_hidepid() {
+  local dev mnt fs opts rest o hp="" gid=""
+  local -a ops
+  [ "$(id -u 2>/dev/null)" != 0 ] || return 1
+  while read -r dev mnt fs opts rest; do
+    [ "$mnt" = /proc ] && [ "$fs" = proc ] || continue
+    hp=""; gid=""
+    IFS=, read -r -a ops <<<"$opts"
+    for o in "${ops[@]}"; do
+      case $o in hidepid=*) hp=$o ;; gid=*) gid=${o#gid=} ;; esac
+    done
+  done < <(cat /proc/mounts 2>/dev/null)
+  case $hp in '' | hidepid=0 | hidepid=off) return 1 ;; esac
+  if [ -n "$gid" ]; then for o in $(id -G 2>/dev/null); do [ "$o" != "$gid" ] || return 1; done; fi
+  printf '%s\n' "$hp"
+}
 # pf_stat_ppid <line>: the parent's pid from a /proc/<pid>/stat line. The name (field 2) is in
 # parentheses and may hold spaces and ")" (tmux's server is "tmux: server"), so the fields are read
 # after the LAST ") ": the state, then the parent's pid.
