@@ -2185,8 +2185,9 @@ class TeamConfig
       File.join(state_dir, 'messages.log'),
       # the record of the team file that started the state folder (#646): what lets a throwaway run in, or not
       state_record_path,
-      # the team file and the prompts it loads into every seat
-      @path,
+      # the team file, its host file (#768: it sets the wrapper and the state folder; denied whether or not it
+      # is there yet, so one made later is not a seat's to write), and the prompts it loads into every seat
+      @path, *TeamConfig.host_path_for(@path),
       *([prompts_common_path, prompts_project_path] + roles.values.map { |r| r['prompt'] && expand(r['prompt']) }).compact,
       # the launcher itself, and the wrapper it runs claude through
       File.join(INSTALL, 'fabrikito'), File.join(INSTALL, 'factory.sh'), File.join(INSTALL, 'lib', '**'), File.join(INSTALL, 'roles', '**'),
