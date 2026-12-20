@@ -646,7 +646,7 @@ echo "--- -c takes a team's name for a team file in teams/ (#767)"
 # of its own, which holds files that clash with the names.
 nm=$T/nminst; nmw=$T/nmcwd
 mkdir -p "$nm/teams" "$nmw"; cp "$SRC/fabrikito" "$nm/fabrikito"; for p in lib roles plugin; do ln -s "$SRC/$p" "$nm/$p"; done
-cp "$T/team.yaml" "$nm/teams/nmt.yaml"; cp "$T/team.yaml" "$nm/teams/nmo.yml"; cp "$T/team.yaml" "$nm/teams/team.yaml"
+cp "$T/team.yaml" "$nm/teams/nmt.yaml"; cp "$T/team.yaml" "$nm/teams/nmo.yml"; cp "$T/team.yaml" "$nm/teams/team.yaml"; cp "$T/team.yaml" "$nm/teams/nmt.host.yaml"
 cp "$T/team.yaml" "$nmw/nmt.yaml"; cp "$T/team.yaml" "$nmw/only.yaml"; cp "$T/team.yaml" "$T/nmout.yaml"
 ln -s "$T/nmout.yaml" "$nm/teams/nmlnk.yaml"
 nmd=$(cd "$nm/teams" && pwd); nmwd=$(cd "$nmw" && pwd)
@@ -666,6 +666,11 @@ o=$(cd "$nmw" && TEAM_CONFIG="$nm/teams/nmt.yaml" "$nm/fabrikito" -c nosuch chec
 [ $rc != 0 ] && printf '%s\n' "$o" | grep -qF "no team named nosuch" && printf '%s\n' "$o" | grep -qF "$nm/teams/nosuch.yaml" \
   && printf '%s\n' "$o" | grep -qF "nmlnk, nmo, nmt, team" && ! printf '%s\n' "$o" | grep -q '^team file : ' \
   && ok "-c <a missing name> fails, naming where it looked and the teams teams/ holds, with no fall back to teams/team.yaml or TEAM_CONFIG" || { bad "-c <a missing name> (rc=$rc)"; printf '%s\n' "$o" | tail -3; }
+for v in nmt.host nmt.host.yaml; do
+  o=$(nmc -c $v check); rc=$?
+  [ $rc != 0 ] && printf '%s\n' "$o" | grep -qF "a name ending in .host names a host file" && ! printf '%s\n' "$o" | grep -q '^team file : ' \
+    && ok "-c $v is refused: a name ending in .host is a host file (#704), not a team" || { bad "-c $v (rc=$rc)"; printf '%s\n' "$o" | tail -3; }
+done
 o=$(nmc -c .. check); rc=$?
 [ $rc != 0 ] && printf '%s\n' "$o" | grep -qF "a team's name cannot be . or .." && ok "-c .. is refused as a name" || { bad "-c .. (rc=$rc)"; printf '%s\n' "$o" | tail -3; }
 o=$(nmc -c teams/nmt.yaml check); rc=$?

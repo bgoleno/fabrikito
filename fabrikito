@@ -216,7 +216,9 @@ team_path_clean() {
 # the teams teams/ holds: it never falls back to teams/team.yaml or TEAM_CONFIG. The path of the team file decides
 # whether it is a real team's or a throwaway one (config_in_teams), so a name whose file in teams/ is a link that
 # leads out of teams/ is refused: such a file is named by its path, and then counts as outside teams/ for what
-# it reaches. Only -c is read this way: TEAM_CONFIG is always a path.
+# it reaches. A name ending in .host (myteam.host, myteam.host.yaml) is refused: teams/<team>.host.yaml is the
+# per-host file planned beside a team file (#704), never a team, and the list of teams leaves such files out.
+# Only -c is read this way: TEAM_CONFIG is always a path.
 if [ -n "$config_named" ]; then
   case $CONFIG in
     */* | '') ;;
@@ -224,6 +226,8 @@ if [ -n "$config_named" ]; then
     *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-]*) ;;
     *)
       case $CONFIG in *.yaml | *.yml) cfg_n=$CONFIG ;; *) cfg_n=$CONFIG.yaml ;; esac
+      cfg_s=${cfg_n%.yaml}; cfg_s=${cfg_s%.yml}
+      case $cfg_s in *.host) die "-c $CONFIG: a name ending in .host names a host file (teams/<team>.host.yaml), not a team: name the team itself (-c ${cfg_s%.host}), or give a path" ;; esac
       if [ -e "$HERE/teams/$cfg_n" ] || [ -L "$HERE/teams/$cfg_n" ]; then
         cfg_teams=$(CDPATH= cd -- "$HERE/teams" && pwd -P) || die "-c $CONFIG: the folder $HERE/teams could not be entered"
         cfg_real=$(ruby --disable-gems -e 'print File.realpath(ARGV[0])' -- "$HERE/teams/$cfg_n" 2>/dev/null) \
@@ -232,7 +236,7 @@ if [ -n "$config_named" ]; then
           || die "-c $CONFIG: $HERE/teams/$cfg_n leads out of $HERE/teams/ (to $cfg_real), and where the team file is decides whether it is a real team's: a name reaches only a file in teams/. Give the team file's path instead"
         CONFIG=$HERE/teams/$cfg_n
       elif [ ! -e "$CONFIG" ]; then
-        cfg_list=$(for f in "$HERE"/teams/*.yaml "$HERE"/teams/*.yml; do [ -f "$f" ] || continue; f=${f##*/}; f=${f%.yaml}; printf '%s\n' "${f%.yml}"; done | LC_ALL=C sort -u | paste -sd ',' - | sed 's/,/, /g')
+        cfg_list=$(for f in "$HERE"/teams/*.yaml "$HERE"/teams/*.yml; do [ -f "$f" ] || continue; f=${f##*/}; f=${f%.yaml}; f=${f%.yml}; [ "${f%.host}" = "$f" ] || continue; printf '%s\n' "$f"; done | LC_ALL=C sort -u | paste -sd ',' - | sed 's/,/, /g')
         die "no team named $CONFIG: there is no $HERE/teams/$cfg_n, and no $CONFIG in the working folder ($(pwd)). The teams in $HERE/teams/: ${cfg_list:-none}. Name one of them (fabrikito -c <name> <command>), or give the team file's path"
       fi
       ;;
