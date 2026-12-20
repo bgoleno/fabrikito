@@ -25,7 +25,8 @@ the reference for each key, and the file to copy.
   notes, triage records), an absolute path or `~/...`. Without it, `<install>/.state/<team>`. `up`,
   `check`, `say`, the hooks and every seat read it from the team file, so a team run from a pinned
   release needs no link in each release ([Running a team from a pinned release](pinned-release.md)).
-  Precedence: `TEAM_STATE_DIR` (throwaway teams and tests), then `state`, then the default; `check`
+  Precedence: `TEAM_STATE_DIR` (throwaway teams and tests), then the host file's `state` ([The host
+  file](#the-host-file)), then the team file's `state`, then the default; `check`
   prints the folder and which of the three it is, and `up` prints it before it writes anything. The
   folder `TEAM_STATE_DIR` names is held to the same refusals as the key's (below), by every command,
   and an empty or relative value is refused: an empty one would mean the folder the command runs in.
@@ -243,6 +244,38 @@ testing:
 An override is marked on its own field, `pre_task run (override)`; one equal to the preset's value is shown
 as the preset's. Every command refuses a `testing` that is not a mapping, a key under it other than `pace`
 and the four above, and a value outside its key's list, naming the key.
+
+## The host file
+
+A team file can run on more than one host. Each host keeps its own paths in a host file beside the team
+file ([#768](../../../issues/768)), which is git-ignored as every file in `teams/` but the examples is:
+
+- **Its name** is the team file's with `.yaml` (or `.yml`) replaced by `.host.yaml`: `teams/myteam.yaml`
+  has `teams/myteam.host.yaml`. It is found from the team file's resolved path, so `-c myteam` reaches it too.
+- **What it may set,** and nothing else:
+  - `repo.path`, `storage.volume`, `storage.root`, `state`;
+  - `sessions.claude.wrapper`;
+  - `other_teams` and `limits`, each replacing the team file's whole value;
+  - `roles.<id>.tmpdir`, and `roles.<id>.workdir.path` for a `project` seat.
+
+  `teams/example.host.yaml` is a commented example.
+- **How it applies:** each value it sets replaces the team file's, for every command, hook and generated
+  file (settings, launch script, prompt), and gets the same checks as the team file's own. A host file
+  whose `state:` names a folder inside the repository is refused as the team file's would be.
+  `TEAM_STATE_DIR` still wins over its `state:`.
+- **`check`** prints the host file's path and each value it set, after the team file's line, and names
+  `state: in the host file` as the state folder's source when it set one.
+- **What is refused,** by every command, naming the host file and the key:
+  - a key outside the list (`team:` among them);
+  - a role the team file does not have;
+  - a `workdir.path` for a seat that is not a project seat;
+  - a text that does not parse.
+
+  An empty host file sets nothing.
+- **It is never a team file.** `-c` refuses one, by its path or by a name ending in `.host`. The lookups
+  of team files under `teams/` (`check`'s note on another team file with the same state folder, and the
+  rule for a throwaway run's state folder, #633) pass a host file over by its name, whatever it holds. For
+  those lookups, another team's own state folder is the one its host file names, when it names one.
 
 ## Checked at load time
 

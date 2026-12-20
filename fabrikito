@@ -1484,6 +1484,8 @@ cmd_check() {
   fi
   install_line
   echo "team file : $(log_field "$CONFIG")"
+  # The host file beside the team file (#768), and each value it set: nothing when there is none.
+  cfg host_lines
   echo "team      : $TEAM (tmux prefix '$PREFIX')"
   echo "repo      : $GITHUB at $(log_field "$REPO") (origin must contain '$GITHUB', base $BASE)"
   docs_repos=$(cfg get repo.docs_repos)
