@@ -1322,4 +1322,58 @@ printf 'state: [\n' > "$hi/teams/d.host.yaml"
 o=$(ruby $SRC/lib/team_config.rb "$hi/teams/b.yaml" files_with_state "$hi/teams" "$T/hf768-elsewhere" 2>&1)
 [ "$o" = "$hi/teams/d.yaml" ] && ok "a team whose host file does not parse is counted by that lookup, since its state folder here is not known" || { bad "the #633 lookup with a host file that does not parse: '$o'"; }
 rm -rf "$hf" "$hi"
+echo "--- a host file's edges: an unreadable one, a link to a team file named otherwise, a state: that is no path (#782)"
+he=$T/he782; mkdir -p "$he"
+cat > "$he/e.yaml" <<Y
+team: te
+repo: { path: $T/repo, github: local/origin.git }
+project: { name: B, url: "https://github.com/users/x/projects/9" }
+storage: { volume: $VOL, root: $ROOT }
+sessions: { prefix: te, claude: { } }
+roles:
+  em: { title: M, workdir: { type: project, path: $T/proj }, prompt_text: "p" }
+Y
+# A host file that cannot be read stops the command, naming the file and the step: it could not be read.
+printf 'state: %s\n' "$T/he782-s" > "$he/e.host.yaml"; chmod 000 "$he/e.host.yaml"
+if cat "$he/e.host.yaml" >/dev/null 2>&1; then
+  skip "a host file that cannot be read is refused, naming it and that it could not be read" "this user reads a file of mode 000"
+else
+  o=$($S -c "$he/e.yaml" check 2>&1); rc=$?
+  [ $rc != 0 ] && printf '%s\n' "$o" | grep -qF "/he782/e.host.yaml, the host file of " && printf '%s\n' "$o" | grep -qF "could not be read" \
+    && ok "a host file that cannot be read is refused, naming it and that it could not be read" || { bad "a host file that cannot be read (rc=$rc)"; printf '%s\n' "$o" | tail -2; }
+fi
+chmod 600 "$he/e.host.yaml"; rm -f "$he/e.host.yaml"
+# A team file reached through a link, whose own name ends in neither .yaml nor .yml, has no host file. A host file
+# beside the link is never read for it, so its use is refused rather than passed over in silence.
+cp "$he/e.yaml" "$he/econf"; mkdir -p "$he/l"; ln -s "$he/econf" "$he/l/m.yaml"
+o=$($S -c "$he/l/m.yaml" check 2>&1); rc=$?
+[ $rc = 0 ] && ! printf '%s\n' "$o" | grep -q '^host file' && ok "a linked team file named neither .yaml nor .yml, with no host file beside the link, reads as before" || { bad "a link to a team file named otherwise, no host file (rc=$rc)"; printf '%s\n' "$o" | tail -2; }
+printf 'storage: { root: wt782 }\n' > "$he/l/m.host.yaml"
+o=$($S -c "$he/l/m.yaml" check 2>&1); rc=$?
+[ $rc != 0 ] && printf '%s\n' "$o" | grep -qF "/he782/l/m.host.yaml" && printf '%s\n' "$o" | grep -qF "has no host file, so that one would not be read" \
+  && ok "a host file beside a link to a team file named neither .yaml nor .yml is refused, not passed over" || { bad "a host file beside a link to a team file named otherwise (rc=$rc)"; printf '%s\n' "$o" | tail -2; }
+# In teams/, another team whose state folder here is not known (its host file does not parse, or names a state:
+# that is not an absolute path or one under ~/) is counted for the state folder, and check's note says it is
+# not known, not that it is the same.
+hi=$T/he782inst; mkdir -p "$hi/teams"; cp "$SRC/fabrikito" "$hi/fabrikito"; for p in lib roles plugin; do ln -s "$SRC/$p" "$hi/$p"; done
+sed "s#^team: te#team: tb#; s#prefix: te#prefix: tb#" "$he/e.yaml" > "$hi/teams/b.yaml"; echo "state: $T/he782-b" >> "$hi/teams/b.yaml"
+sed "s#^team: te#team: tu#; s#prefix: te#prefix: tu#" "$he/e.yaml" > "$hi/teams/u.yaml"; echo "state: $T/he782-u" >> "$hi/teams/u.yaml"
+for hv in 'state: [' 'state: rel782/x'; do
+  printf '%s\n' "$hv" > "$hi/teams/u.host.yaml"
+  o=$(ruby $SRC/lib/team_config.rb "$hi/teams/b.yaml" files_with_state "$hi/teams" "$T/he782-b" 2>&1)
+  c=$(env -u TEAM_STATE_DIR "$hi/fabrikito" -c "$hi/teams/b.yaml" check 2>&1)
+  printf '%s\n' "$o" | grep -qxF "$hi/teams/u.yaml" && printf '%s\n' "$c" | grep -qF "ATTENTION the state folder of $hi/teams/u.yaml on this host is not known" \
+    && ! printf '%s\n' "$c" | grep -qF "$hi/teams/u.yaml resolves to the same state folder" \
+    && ok "another team whose host file says '$hv' is counted for the state folder, and check says its folder here is not known" \
+    || { bad "another team whose host file says '$hv': lookup '$o'"; printf '%s\n' "$c" | grep -F u.yaml | head -2; }
+done
+# A host file's state: "~" is the home folder, as the loader takes it (tl on #789): that team is counted for the
+# home folder alone, and its state folder is not unknown.
+printf 'state: "~"\n' > "$hi/teams/u.host.yaml"
+o=$(ruby $SRC/lib/team_config.rb "$hi/teams/b.yaml" files_with_state "$hi/teams" "$T/he782-b" 2>&1)
+oh=$(ruby $SRC/lib/team_config.rb "$hi/teams/b.yaml" files_with_state "$hi/teams" "$HOME" 2>&1)
+ou=$(ruby $SRC/lib/team_config.rb "$hi/teams/b.yaml" state_unknown "$hi/teams/u.yaml" 2>&1)
+! printf '%s\n' "$o" | grep -qxF "$hi/teams/u.yaml" && printf '%s\n' "$oh" | grep -qxF "$hi/teams/u.yaml" && [ -z "$ou" ] \
+  && ok "another team whose host file says state: ~ has the home folder as its state folder in that lookup, as the loader takes it" || { bad "another team whose host file says state: ~: '$o' '$oh' '$ou'"; }
+rm -rf "$he" "$hi"
 e2e_end=config # the last line: test/e2e.sh checks that the file ran to here

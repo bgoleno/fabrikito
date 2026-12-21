@@ -856,7 +856,15 @@ state_of_its_own() {
   real_f=$(cfg files_with_state "$HERE/teams" "$st") || return 1
   real_f=${real_f%%$'\n'*}
   if [ -n "$real_f" ]; then
+    # A team counted because its state folder on this host is not known (its host file, #782) is named as such:
+    # TEAM_STATE_DIR may name its folder, not does.
+    local unk
+    unk=$(cfg state_unknown "$real_f") || unk="its state folder could not be read"
+    if [ -n "$unk" ]; then
+      OWN_STATE_WHY="TEAM_STATE_DIR may name the state folder of the team file $(log_field "$real_f") in $(log_field "$HERE/teams")/, a real team's: its state folder on this host is not known ($(log_field "$unk")), so it is counted as this one, and this could reach that team's server. Fix that team's host file"
+    else
     OWN_STATE_WHY="TEAM_STATE_DIR names the state folder of the team file $(log_field "$real_f") in $(log_field "$HERE/teams")/, a real team's, so this would reach that team's server"
+    fi
     return 1
   fi
   if [ -n "$SEAT_CONFIG" ] && [ "$(real_path "$SEAT_CONFIG")" != "$(real_path "$CONFIG")" ] \
@@ -1710,10 +1718,17 @@ cmd_check() {
   # for both): one state folder is one team's records and, in own mode, one tmux server (#320).
   # The list is read before the loop, so a list that could not be made is seen: a subfolder of teams/ that cannot
   # be listed stops the lookup (#646), and check then says that the comparison was not made.
-  local same_f same
+  local same_f same same_unk
   if same=$(cfg same_state_files "$HERE/teams"); then
     while IFS= read -r same_f; do
-      [ -z "$same_f" ] || echo "ATTENTION $(log_field "$same_f") resolves to the same state folder as this team file ($(log_field "$(cfg get state.own_dir)")): the two would share one team's records and, with sessions.tmux_server: own, one tmux server. Give one of them another team: or state:."
+      [ -n "$same_f" ] || continue
+      # A team counted because its state folder on this host is not known (its host file, #782) is named as such.
+      same_unk=$(cfg state_unknown "$same_f") || same_unk="its state folder could not be read"
+      if [ -n "$same_unk" ]; then
+        echo "ATTENTION the state folder of $(log_field "$same_f") on this host is not known ($(log_field "$same_unk")), so whether it is this team file's ($(log_field "$(cfg get state.own_dir)")) cannot be told: it is counted as the same. Fix that team's host file."
+        continue
+      fi
+      echo "ATTENTION $(log_field "$same_f") resolves to the same state folder as this team file ($(log_field "$(cfg get state.own_dir)")): the two would share one team's records and, with sessions.tmux_server: own, one tmux server. Give one of them another team: or state:."
     done <<EOF
 $same
 EOF
