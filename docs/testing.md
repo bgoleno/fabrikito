@@ -445,6 +445,19 @@ tmux falls back to the default server. Only the shell that started the run clean
 exit trap in a child too, when an unset variable ends a command in a pipeline
 (`echo "$out" | grep -q "$unset"`), and such a child now removes nothing and stops nothing.
 
+The run's other servers go the same way ([#345](../../../issues/345)):
+- **Every tmux socket under the scratch folder** is the run's own. Before the folder is removed, each such
+  server is stopped by its socket (`-S`), skipping a socket or a folder that is a link. That covers the
+  teams on a server of their own (`<state>/tmux/server`) and the servers the `live` area starts on sockets of
+  its own. It happens both at the end and when the run stops early.
+- **The `live` area's `test/live-env.sh` environments** live under `/tmp`, outside the scratch folder. The
+  area writes each one down in `<scratch>/live-envs` as it makes it, with `TERM` and `INT` held off until it
+  has. A run stopped anywhere in the area brings each listed environment down with `test/live-env.sh down`,
+  which stops its server by its socket and removes its folder. `down` refuses a folder that `new` did not
+  make.
+- **The guard stays in force throughout:** the cleanup reaches no socket outside the run's folders and the
+  environments it lists.
+
 `test/e2e-exit-trap.sh` checks this, and the run includes it as one case. It runs `test/e2e.sh` from a
 scratch tree where the areas are stubs, with a stand-in `tmux` that records each call and runs nothing. It
 starts no tmux server, so it can run alone, and against another copy of the file:

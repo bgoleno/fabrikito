@@ -278,16 +278,21 @@ export PATH=$E2E_GUARD:$T/bin:$PATH TEAM_VIEW=0 TMUX_GUARD_ROOTS=$T_TOP TMUX_GUA
 E2E_SOCK=$T/tmux/tmux-$(id -u)/default
 e2e_own_server() { [ -S "$E2E_SOCK" ] && [ ! -L "$E2E_SOCK" ] && [ ! -L "${E2E_SOCK%/*}" ] && [ ! -L "$T/tmux" ]; }
 e2e_stop_server() { e2e_own_server && tmux -S "$E2E_SOCK" kill-server 2>/dev/null; }
-# The servers of the teams an area started on a server of their own (sessions.tmux_server: own, #320): a socket
-# named server in a tmux/ folder under the scratch folder. Stopped the same way, each by -S, skipping one whose
-# socket or folder is a link, and before the folder is removed: else such a server, with its seats, would run
-# on with its socket gone. A green run leaves none (test/e2e/ownserver.sh checks that); a failed or stopped
-# one may. find does not follow links, so only the scratch folder's own tree is searched.
+# Every other tmux server the run started on a socket under the scratch folder: the servers of the teams an area
+# started on a server of their own (sessions.tmux_server: own, #320: <state>/tmux/server), and those the live
+# area starts on sockets of its own (#345: $T/skf/tmux-<uid>/default, $T/tmux/sw-a/s and others). Each socket
+# under the scratch folder is stopped the same way, by -S, skipping one whose socket or folder is a link, and
+# before the folder is removed: else such a server, with its seats, would run on with its socket gone. The run's
+# own server is stopped by e2e_stop_server, and skipped here. A green run leaves none (ownserver.sh and live.sh
+# check that); a failed or stopped one may. find follows no link but $T itself (-H), so each socket is spelled as
+# the run spells it, and only the scratch folder's own tree is searched, and every socket in it is the run's (the guard, TMUX_GUARD_ROOTS, takes the same folder). No area
+# keeps a socket of another kind open there, which a tmux client could wait on.
 e2e_stop_own_servers() {
   local s
   while IFS= read -r s; do
+    { [ "$s" = "$E2E_SOCK" ] || [ "$s" -ef "$E2E_SOCK" ]; } && continue
     [ -S "$s" ] && [ ! -L "$s" ] && [ ! -L "${s%/*}" ] && tmux -S "$s" kill-server 2>/dev/null
-  done < <(find "$T_TOP" -path "*/tmux/server" -type s 2>/dev/null)
+  done < <(find -H "$T" -type s 2>/dev/null)
 }
 # The watchers this run's ups started (#324, lib/server_watch.rb): one per state folder, holding the lock
 # <state>/watch/watcher.lock with its pid in it. Each ends by itself within a second of its server, so after
@@ -350,6 +355,12 @@ on_exit() {
   e2e_stop_server; e2e_stop_own_servers; e2e_stop_watchers
   [ -n "${LIVE_D:-}" ] && "$SRC/test/live-env.sh" down "$LIVE_D" 2>/dev/null
   [ -n "${OW_LE:-}" ] && "$SRC/test/live-env.sh" down "$OW_LE" 2>/dev/null
+  # The live area's live-env environments (#345), each written down in $T/live-envs as live.sh made it: down stops
+  # its server by its own socket, under the guard for its folder, and removes the folder. It refuses a folder that
+  # live-env.sh new did not make, so a line it does not know acts on nothing.
+  if [ -f "$T/live-envs" ] && [ ! -L "$T/live-envs" ]; then
+    while IFS= read -r e2e_le; do [ -n "$e2e_le" ] && "$SRC/test/live-env.sh" down "$e2e_le" 2>/dev/null; done < "$T/live-envs"
+  fi
   for w in "$VOL/$ROOT"/*; do [ -d "$w" ] && git -C "$T/repo" worktree remove --force "$w" 2>/dev/null; done
   [ -n "${TD:-}" ] && rm -rf "$TD"; rmdir "$VOL/$ROOT" 2>/dev/null; rm -rf "$T_TOP"
   echo "ABORTED before the end (exit $rc): pass=${pass:-0} fail=${fail:-0} skip=${skipn:-0}" >&2

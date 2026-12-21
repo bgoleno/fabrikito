@@ -428,7 +428,12 @@ tmux -S $SWB kill-session -t '=swc' 2>/dev/null; tmux -S $SWB kill-session -t '=
 ! tmux -S $SWA has-session 2>/dev/null && ! tmux -S $SWB has-session 2>/dev/null || bad "test cleanup: the -S probe servers are still running"
 # test/live-env.sh: new makes a private environment, run runs a command in it, down removes it.
 LE=$SRC/test/live-env.sh
-le=$(env -u TMUX $LE new 2>&1); rc=$?
+# le_new: live-env.sh new, with the folder it made written down in $T/live-envs, which the exit trap of test/e2e.sh
+# brings down if the run stops (#345). TERM and INT are ignored from before new runs until the folder is written
+# down, so a run stopped here either never made the folder or has it on the list. The subshell's ignored signals
+# end with it.
+le_new() { (trap '' TERM INT; d=$(env -u TMUX "$LE" new 2>&1); rc=$?; [ -d "$d" ] && printf '%s\n' "$d" >> "$T/live-envs"; printf '%s' "$d"; exit $rc); }
+le=$(le_new); rc=$?
 [ $rc = 0 ] && [ -d "$le/tmux" ] && [ -d "$le/state" ] && [ -f "$le/.live-env" ] && [ "$(fs_mode "$le")" = 700 ] && ok "live-env new: a private folder (0700) with tmux/ and state/" || { bad "live-env new (rc=$rc)"; echo "$le"; }
 lereal=$(cd "$le" 2>/dev/null && pwd -P)
 got=$(TMUX=$DEFSOCK,1,0 TMUX_TMPDIR=/tmp TEAM_STATE_DIR=/somewhere $LE run "$le" sh -c 'printf "%s|%s|%s|%s" "${TMUX-unset}" "$TMUX_TMPDIR" "$TEAM_STATE_DIR" "$TEAM_VIEW"' 2>&1)
@@ -450,7 +455,7 @@ got=$(le_seen $T/le329.env)
 [ "$got" = "|4" ] && grep -qxF TEAM_ROLE=live-test $T/le329.env && grep -qxF "TEAM_STATE_DIR=$lereal/state" $T/le329.env \
   && ok "live-env run from a seat's environment: none of its TEAM_* or CLAUDE* names (a marker in each), its pane or its Claude Code process variables reach the command; the sign-in, config folder, provider and other names do, and run's own TEAM_* are set" \
   || { bad "live-env run passes the calling seat's variables on (#329): $got"; }
-le329=$(env -u TMUX $LE new 2>&1)
+le329=$(le_new)
 env $seat329 $LE run "$le329" tmux new-session -d -s le329 "env > $T/le329s.env" 2>/dev/null
 for _ in $(seq 25); do [ -s $T/le329s.env ] && break; sleep 0.2; done
 got=$(le_seen $T/le329s.env)
@@ -607,7 +612,7 @@ leref() { rm -f "$T/le-ran"; out=$($LE run "$1" touch $T/le-ran 2>&1); rc=$?; [ 
 leref $T/le-missing "does not exist" && ok "live-env run refuses a folder that does not exist" || { bad "live-env missing folder (rc=$rc)"; echo "$out"; }
 mkdir -p $T/le-plain/tmux $T/le-plain/state
 leref $T/le-plain "not made by" && ok "live-env run refuses a folder that live-env new did not make" || { bad "live-env plain folder (rc=$rc)"; echo "$out"; }
-le2=$(env -u TMUX $LE new 2>/dev/null); [ -d "$le2/tmux" ] || { le2=$T/le2-none; mkdir -p $le2/tmux; }   # never act on an empty path
+le2=$(le_new 2>/dev/null); [ -d "$le2/tmux" ] || { le2=$T/le2-none; mkdir -p $le2/tmux; }   # never act on an empty path
 rmdir "$le2/tmux"; ln -s /tmp "$le2/tmux"
 leref "$le2" "default tmux server" && ok "live-env run refuses a folder whose tmux/ resolves to /tmp (the default socket)" || { bad "live-env tmux -> /tmp (rc=$rc)"; echo "$out"; }
 out=$($LE down $T/le-plain 2>&1); rc=$?
@@ -617,7 +622,7 @@ out=$($LE down "$le2" 2>&1); rc=$?
 rm "$le2/tmux"; mkdir "$le2/tmux"; $LE down "$le2" >/dev/null 2>&1
 # down must not follow a link inside the folder: tmux -S would reach whatever server it points at, and
 # a link to /tmp/tmux-<uid> would stop the default one. The links here point at $le's private server only.
-le3=$(env -u TMUX $LE new 2>/dev/null); [ -d "$le3/tmux" ] || { le3=$T/le3-none; mkdir -p $le3/tmux; }   # never act on an empty path
+le3=$(le_new 2>/dev/null); [ -d "$le3/tmux" ] || { le3=$T/le3-none; mkdir -p $le3/tmux; }   # never act on an empty path
 ledir="$(cd "$le/tmux" && pwd -P)/tmux-$(id -u)"
 ln -s "$ledir" "$le3/tmux/tmux-$(id -u)"
 out=$($LE down "$le3" 2>&1); rc=$?
@@ -628,14 +633,14 @@ out=$($LE down "$le3" 2>&1); rc=$?
 [ $rc -ne 0 ] && [ -d "$le3" ] && leprobe && ok "live-env down refuses a folder whose socket is a link, and the server it points at keeps running" || { bad "live-env down with a linked socket (rc=$rc)"; echo "$out"; }
 rm -f "$le3/tmux/tmux-$(id -u)/default"; $LE down "$le3" >/dev/null 2>&1
 # ... and a tmux/ that links into another environment's tmux/ (the socket folder then looks like its own)
-le5=$(env -u TMUX $LE new 2>/dev/null); [ -d "$le5/tmux" ] || { le5=$T/le5-none; mkdir -p $le5/tmux; }   # never act on an empty path
+le5=$(le_new 2>/dev/null); [ -d "$le5/tmux" ] || { le5=$T/le5-none; mkdir -p $le5/tmux; }   # never act on an empty path
 rmdir "$le5/tmux"; ln -s "$le/tmux" "$le5/tmux"
 out=$($LE down "$le5" 2>&1); rc=$?
 [ $rc -ne 0 ] && [ -d "$le5" ] && leprobe && ok "live-env down refuses a folder whose tmux/ links into another one, and that server keeps running" || { bad "live-env down with tmux/ linked elsewhere (rc=$rc)"; echo "$out"; }
 rm "$le5/tmux"; mkdir "$le5/tmux"; $LE down "$le5" >/dev/null 2>&1
 # The folder is resolved physically, once: <link>/.. is the parent of where the link leads (as the
 # kernel and rm see it), not the folder that holds the link (as a logical cd sees it).
-le4=$(env -u TMUX $LE new 2>/dev/null); [ -d "$le4/tmux" ] || { le4=$T/le4-none; mkdir -p $le4/tmux; }   # never act on an empty path
+le4=$(le_new 2>/dev/null); [ -d "$le4/tmux" ] || { le4=$T/le4-none; mkdir -p $le4/tmux; }   # never act on an empty path
 ln -s "$le4/tmux" $T/le4link
 out=$($LE down "$T/le4link/.." 2>&1); rc=$?
 [ $rc = 0 ] && [ ! -e "$le4" ] && [ -d $T ] && [ -L $T/le4link ] && ok "live-env down resolves <link>/.. physically: it removes the folder the link leads into, and nothing else" || { bad "live-env down with <link>/.. (rc=$rc)"; echo "$out"; }

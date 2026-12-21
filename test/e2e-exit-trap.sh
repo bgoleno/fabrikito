@@ -187,8 +187,9 @@ e2e_end='"$first"
 finish
 
 # tmux connects through a link at any of the three places below the scratch folder, so each one is a case:
-# the socket there leads to another server's (a socket file elsewhere in the scratch folder, with short
-# names, so that no socket path is longer than the run's own).
+# the socket there leads to another server's (a socket file in this test's own folder, outside the run's, with
+# short names, so that no socket path is longer than the run's own). Not in the scratch folder: every socket
+# there is the run's own, which the cleanup stops (#345).
 linked() { # linked <what is a link> <fixture lines that make it one>
   echo "--- $1 is a link to another server's"
   nested "$2"'; xt_mark "at the start"
@@ -198,9 +199,9 @@ linked() { # linked <what is a link> <fixture lines that make it one>
   [ -n "$top" ] && [ ! -e "$top" ]; check "linked $1: the scratch folder is still removed" $?
   finish
 }
-linked "socket" 'xt_socket "$T/os"; ln -s "$T/os" "$xt_sock"'
-linked "tmux-<uid>" 'rmdir "${xt_sock%/*}"; mkdir -m 700 "$T/od"; xt_socket "$T/od/default"; ln -s "$T/od" "${xt_sock%/*}"'
-linked "tmux/" 'rmdir "${xt_sock%/*}" "$T/tmux"; mkdir -p -m 700 "$T/ot/tmux-$(id -u)"; xt_socket "$T/ot/tmux-$(id -u)/default"; ln -s "$T/ot" "$T/tmux"'
+linked "socket" 'xt_socket "$xt_x/os"; ln -s "$xt_x/os" "$xt_sock"'
+linked "tmux-<uid>" 'rmdir "${xt_sock%/*}"; mkdir -m 700 "$xt_x/od"; xt_socket "$xt_x/od/default"; ln -s "$xt_x/od" "${xt_sock%/*}"'
+linked "tmux/" 'rmdir "${xt_sock%/*}" "$T/tmux"; mkdir -p -m 700 "$xt_x/ot/tmux-$(id -u)"; xt_socket "$xt_x/ot/tmux-$(id -u)/default"; ln -s "$xt_x/ot" "$T/tmux"'
 
 # A signal must not end the cleanup of the run's own shell before it starts (tl on #318). Neither case
 # depends on timing: the fixture puts a wrapper around a function of the file under test, which sends the
