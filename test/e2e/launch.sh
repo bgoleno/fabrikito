@@ -646,11 +646,12 @@ echo "--- -c takes a team's name for a team file in teams/ (#767)"
 # of its own, which holds files that clash with the names.
 nm=$T/nminst; nmw=$T/nmcwd
 mkdir -p "$nm/teams" "$nmw"; cp "$SRC/fabrikito" "$nm/fabrikito"; for p in lib roles plugin; do ln -s "$SRC/$p" "$nm/$p"; done
-cp "$T/team.yaml" "$nm/teams/nmt.yaml"; cp "$T/team.yaml" "$nm/teams/nmo.yml"; cp "$T/team.yaml" "$nm/teams/team.yaml"; cp "$T/team.yaml" "$nm/teams/nmt.host.yaml"; cp "$T/team.yaml" "$nm/teams/n m.yaml"
+cp "$T/team.yaml" "$nm/teams/nmt.yaml"; cp "$T/team.yaml" "$nm/teams/nmo.yml"; cp "$T/team.yaml" "$nm/teams/team.yaml"; : > "$nm/teams/nmt.host.yaml"; cp "$T/team.yaml" "$nm/teams/n m.yaml"
 cp "$T/team.yaml" "$nmw/nmt.yaml"; cp "$T/team.yaml" "$nmw/only.yaml"; cp "$T/team.yaml" "$T/nmout.yaml"
 ln -s "$T/nmout.yaml" "$nm/teams/nmlnk.yaml"
 nmd=$(cd "$nm/teams" && pwd); nmwd=$(cd "$nmw" && pwd)
 nmc() { (cd "$nmw" && env -u TEAM_CONFIG "$nm/fabrikito" "$@" 2>&1); }
+# teams/nmt.host.yaml is nmt.yaml's host file (#768): empty, it sets nothing, and -c refuses it as a team.
 nmf() { printf '%s\n' "$1" | sed -n 's/^team file : //p'; }
 o=$(nmc -c nmt check); rc=$?
 [ $rc = 0 ] && [ "$(nmf "$o")" = "$nmd/nmt.yaml" ] && ok "-c <name> uses teams/<name>.yaml next to fabrikito, from any working folder" || { bad "-c <name> (rc=$rc)"; printf '%s\n' "$o" | tail -3; }

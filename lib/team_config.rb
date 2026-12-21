@@ -469,12 +469,137 @@ class TeamConfig
     @path = spelled(utf8(path, 'the team file path'))
     @dir = File.dirname(@path)
     die "cannot read #{@path}" unless File.file?(@path)
+    # A host file (#768) holds one host's values for a team file beside it, never a team of its own.
+    die "#{@path} is a host file (<team file>.host.yaml, #768), not a team file: name the team file beside it" if File.basename(@path) =~ HOST_NAME
     begin
       @c = YAML.safe_load(read_utf8(@path), permitted_classes: [], aliases: false)
     rescue Psych::Exception => e
       die "#{@path} is not valid YAML: #{e.message}"
     end
     die 'top level must be a mapping' unless @c.is_a?(Hash)
+    load_host
+  end
+
+  # The host file (#768): <team file> with .yaml or .yml replaced by .host.yaml, beside it (teams/myteam.yaml gives
+  # teams/myteam.host.yaml). It is git-ignored and holds this host's values for a short, checked list of keys, so
+  # one team file runs on more than one host. Each value it sets replaces the team file's, here, where the file is
+  # read: everything after (the checks, the settings, the launch script, the prompt, every command and hook) reads
+  # the merged values and applies the same checks to them as to the team file's own. TEAM_STATE_DIR still wins over
+  # its state:, as over the team file's. A key outside the list, a role the team file does not have, a
+  # workdir.path for a seat that is not a project seat, or a file that does not parse stops every command, naming
+  # the host file and the key. It may not set team: or anything else that says which team this is.
+  HOST_SPEC = {
+    'repo' => { 'path' => true }, 'storage' => { 'volume' => true, 'root' => true }, 'state' => true,
+    'sessions' => { 'claude' => { 'wrapper' => true } }, 'other_teams' => true, 'limits' => true, 'roles' => :roles
+  }.freeze
+  HOST_ROLE_SPEC = { 'tmpdir' => true, 'workdir' => { 'path' => true } }.freeze
+  HOST_ALLOWED = 'repo.path, storage.volume, storage.root, state, sessions.claude.wrapper, other_teams, limits, ' \
+                 'roles.<id>.tmpdir, and roles.<id>.workdir.path for a project seat'.freeze
+  HOST_NAME = /\.host\.ya?ml\z/i.freeze
+
+  # The host file of a team file <f>: its path with .yaml or .yml replaced by .host.yaml (nil for a name that ends
+  # in neither, which has none).
+  def self.host_path_for(f)
+    h = f.sub(/\.ya?ml\z/i, '.host.yaml')
+    h == f ? nil : h
+  end
+
+  # The host file of the team file <f> as fabrikito reads it: beside the file <f> leads to (tl on #781). A team
+  # file reached through a link is the same team file to the rest of fabrikito (the state record compares by
+  # device and inode), so it reads the same host file, not one beside the link.
+  def self.host_path_of(f)
+    host_path_for((File.realpath(f) rescue f))
+  end
+
+  # A file named <team>.host.yml beside the real team file: the name a host file does not have, which -c and the
+  # team-file lookups still take for a host file's (tl on #781). It is refused rather than passed over in silence.
+  def self.host_yml_of(f)
+    r = (File.realpath(f) rescue f)
+    y = r.sub(/\.ya?ml\z/i, '.host.yml')
+    y == r ? nil : y
+  end
+
+  attr_reader :host_path, :host_set
+
+  def load_host
+    @host_path = nil
+    @host_set = []
+    hp = TeamConfig.host_path_of(@path)
+    y = TeamConfig.host_yml_of(@path)
+    if y && (File.exist?(y) || File.symlink?(y)) && !(hp && File.exist?(hp) && File.identical?(y, hp))
+      die "#{y} is named as no host file is: the host file of #{@path} is #{hp} (.host.yaml, not .host.yml). Rename it, so that it is read"
+    end
+    return unless hp && (File.exist?(hp) || File.symlink?(hp))
+
+    die "#{hp}, the host file of #{@path}, is not a regular file" unless File.file?(hp)
+    begin
+      h = YAML.safe_load(read_utf8(hp), permitted_classes: [], aliases: false)
+    rescue Psych::Exception => e
+      die "#{hp}, the host file of #{@path}, does not parse: #{e.message}"
+    end
+    return if h.nil? # an empty host file sets nothing
+
+    die "#{hp}, the host file of #{@path}: its top level must be a mapping" unless h.is_a?(Hash)
+    @host_path = hp
+    host_walk(h, HOST_SPEC, [])
+  end
+
+  def host_refuse(dotted, why = nil)
+    die "#{@host_path || TeamConfig.host_path_of(@path)}, the host file of #{@path}: key #{dotted} is not one a host file may set" \
+        "#{why ? " (#{why})" : ''}. A host file sets only #{HOST_ALLOWED}"
+  end
+
+  def host_walk(h, spec, keys)
+    h.each do |k, v|
+      k = k.to_s
+      at = keys + [k]
+      s = spec[k]
+      host_refuse(at.join('.')) if s.nil?
+      if s == :roles
+        host_refuse(at.join('.'), 'it must be a mapping of role ids') unless v.is_a?(Hash)
+        v.each do |id, rv|
+          id = id.to_s
+          r = @c['roles'].is_a?(Hash) ? @c['roles'][id] : nil
+          host_refuse("roles.#{id}", "the team file has no role #{id}") unless r.is_a?(Hash)
+          host_refuse("roles.#{id}", 'it must be a mapping') unless rv.is_a?(Hash)
+          rv.each_key do |rk|
+            next unless rk.to_s == 'workdir'
+            type = r['workdir'].is_a?(Hash) ? r['workdir']['type'] : nil
+            host_refuse("roles.#{id}.workdir", "seat #{id} is not a project seat") unless type == 'project'
+          end
+          host_walk(rv, HOST_ROLE_SPEC, ['roles', id])
+        end
+      elsif s == true
+        host_refuse(at.join('.'), 'it has no value') if v.nil?
+        host_put(at, v)
+      else
+        host_refuse(at.join('.'), 'it must be a mapping') unless v.is_a?(Hash)
+        host_walk(v, s, at)
+      end
+    end
+  end
+
+  def host_put(keys, v)
+    node = @c
+    keys[0..-2].each_with_index do |k, i|
+      node[k] = {} if node[k].nil?
+      die "#{@path}: #{keys[0..i].join('.')} must be a mapping, for the host file to set #{keys.join('.')}" unless node[k].is_a?(Hash)
+      node = node[k]
+    end
+    node[keys.last] = v
+    @host_set << [keys.join('.'), v]
+  end
+
+  # check's lines for the host file: its path, then each value it set (nothing when there is no host file).
+  def host_lines
+    return [] unless @host_path
+
+    ["host file : #{log_field(@host_path)}"] +
+      @host_set.map { |k, v| "  #{k}: #{log_field(v.is_a?(String) ? v : JSON.generate(v))}" }
+  end
+
+  def host_set?(dotted)
+    @host_set.any? { |k, _| k == dotted }
   end
 
   def expand(p)
@@ -683,7 +808,8 @@ class TeamConfig
   def files_with_state(dir, folder)
     team_files_under(dir).select do |f|
       other = file_own_state_dir(f)
-      other && same_on_disk?(other, folder)
+      # A team whose host file cannot be read is counted (fail closed): its state folder on this host is not known.
+      other == :unknown || (other && same_on_disk?(other, folder))
     end
   end
 
@@ -704,7 +830,8 @@ class TeamConfig
           next
         end
         if st.directory? then walk.call(f)
-        elsif n.b =~ /\.ya?ml\z/in && File.file?(f) then found << f
+        # A host file (#768) is passed over by its name, whatever it holds: it is no team's file.
+        elsif n.b =~ /\.ya?ml\z/in && n.b !~ /\.host\.ya?ml\z/in && File.file?(f) then found << f
         end
       end
     end
@@ -867,6 +994,18 @@ class TeamConfig
     return nil unless c.is_a?(Hash) && c['team'].is_a?(String) && !c['team'].empty?
 
     s = c['state']
+    # That team's host file (#768) names its state folder on this host, when it names one. One that is there but
+    # cannot be read, or a .host.yml (which that team refuses), gives :unknown: the caller counts the team (sec on
+    # #781), since its state folder here is not known.
+    hp = TeamConfig.host_path_of(f)
+    y = TeamConfig.host_yml_of(f)
+    return :unknown if y && (File.exist?(y) || File.symlink?(y))
+    if hp && (File.exist?(hp) || File.symlink?(hp))
+      hc = File.file?(hp) ? (YAML.safe_load(File.read(hp)) rescue :bad) : :bad
+      return :unknown unless hc.nil? || hc.is_a?(Hash)
+
+      s = hc['state'] if hc.is_a?(Hash) && hc.key?('state')
+    end
     if s.nil? then File.join(INSTALL, '.state', c['team'])
     elsif s.is_a?(String) && s.start_with?('/', '~/') && !s.split('/').include?('..') then (expand(s) rescue nil)
     end
@@ -1516,6 +1655,8 @@ class TeamConfig
   end
 
   def own_state_source
+    return 'state: in the host file' if host_set?('state')
+
     @c.key?('state') ? 'state: in the team file' : 'the default <install>/.state/<team>'
   end
 
@@ -1526,6 +1667,7 @@ class TeamConfig
   # Where state_dir comes from, for `check`.
   def state_source
     return 'TEAM_STATE_DIR in the environment' if ENV.key?('TEAM_STATE_DIR')
+    return 'state: in the host file' if host_set?('state')
     return 'state: in the team file' if @c.key?('state')
 
     'the default <install>/.state/<team>'
@@ -2071,8 +2213,11 @@ class TeamConfig
       File.join(state_dir, 'messages.log'),
       # the record of the team file that started the state folder (#646): what lets a throwaway run in, or not
       state_record_path,
-      # the team file and the prompts it loads into every seat
-      @path,
+      # the team file, its host file (#768: it sets the wrapper and the state folder; denied whether or not it
+      # is there yet, so one made later is not a seat's to write), and the prompts it loads into every seat
+      # The host file both as it is spelled beside the team file given and beside the file that leads to (sec on
+      # #781): the first is the spelling a seat would use through a linked folder.
+      @path, *TeamConfig.host_path_for(@path), *TeamConfig.host_path_of(@path),
       *([prompts_common_path, prompts_project_path] + roles.values.map { |r| r['prompt'] && expand(r['prompt']) }).compact,
       # the launcher itself, and the wrapper it runs claude through
       File.join(INSTALL, 'fabrikito'), File.join(INSTALL, 'factory.sh'), File.join(INSTALL, 'lib', '**'), File.join(INSTALL, 'roles', '**'),
@@ -3423,6 +3568,7 @@ when 'validate'
   # the commands that take one.
   cfg.validate(missing_ok: args.first == '--missing-project-ok')
 when 'ids' then puts cfg.roles.keys
+when 'host_lines' then puts cfg.host_lines
 when 'same_state_files' then puts cfg.same_state_files(args.fetch(0) { die 'same_state_files needs a folder' })
 when 'files_with_state'
   puts cfg.files_with_state(args.fetch(0) { die 'files_with_state needs a folder' }, args.fetch(1) { die 'files_with_state needs a state folder' })
