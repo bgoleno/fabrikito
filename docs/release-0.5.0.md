@@ -26,6 +26,14 @@ U+007F to U+009F) is refused by every command but `run-exclusive` ([#708](../../
 A team that 0.4.0 started from such a path is refused there too, `down` included: stop its seats with
 0.4.0 (`./fabrikito -c <team file> down --yes`) before you upgrade, then move the team file or rename its folder
 ([Which team file](commands.md#which-team-file)).
+The state folder's path is held to the same rule, whether `state:` or `TEAM_STATE_DIR` names it
+([#744](../../../issues/744), below): a team started by an older version with a control character in its
+state folder is refused by every command, `down` included. Stop its seats with 0.4.0 before you upgrade,
+then name a folder without one.
+
+`-c` with a bare name (no `/`) now reads the file of that name in `teams/` ([#767](../../../issues/767),
+below). If the working folder holds a different file of that name, the command is refused, naming both:
+write `-c ./<name>` for the working folder's file.
 
 A team you start with `TEAM_STATE_DIR` naming a folder other than the team file's own needs one flag the
 first time ([#694](../../../issues/694), below). 0.4.0 wrote no record of the team file in a state
@@ -252,6 +260,10 @@ beside the running one. The same holds for a move back to `default`.
 - Two new pages: GitHub's hosted `macos-26` runner image has no `timeout` command, and
   `gh pr checks --json startedAt` gives a queued check the time it was created, which changes when its
   job starts ([#716](../../../issues/716)).
+- A new page: bash 3.2 prints `echo: write error: Broken pipe` from a shell function in a pipeline whose
+  reader exits first (`grep -q`) when an EXIT trap is set ([#776](../../../issues/776)).
+- A new page: git's error for a branch under an existing branch differs with loose and packed refs, and
+  a fetch can pack them ([#785](../../../issues/785)).
 
 **A worktree seat starts only in a worktree of its own** ([#411](../../../issues/411), [#710](../../../issues/710))
 
@@ -286,7 +298,7 @@ beside the running one. The same holds for a move back to `default`.
 - Every command refuses a session name that holds a `#`, since tmux reads it as the start of a format
   when it makes the session, and the seat would run under another name ([#709](../../../issues/709)).
 
-**A team file path with a control character is refused** ([#708](../../../issues/708))
+**A team file or state folder path with a control character is refused** ([#708](../../../issues/708), [#744](../../../issues/744))
 
 - Every command that reads the team file (all but `run-exclusive`) stops on a path that holds a control
   character, before it looks for the file, with the path escaped in the message. It checks the path as
@@ -298,6 +310,18 @@ beside the running one. The same holds for a move back to `default`.
 - The team file's path and the launcher's own folder resolve against the current folder only: an
   exported `CDPATH` no longer sends them to another folder, and a path that starts with a dash is no
   longer read as an option ([#723](../../../issues/723)).
+- The state folder's path is held to the same rule, from `state:` or `TEAM_STATE_DIR`: every command
+  that reads the team file stops before it reaches tmux or writes anything, naming the key or the
+  variable with the value escaped. See the upgrade step above ([#744](../../../issues/744)).
+
+**`-c` takes a team's name** ([#767](../../../issues/767))
+
+- `fabrikito -c myteam attach qa` reads `teams/myteam.yaml` next to `fabrikito`, from any working
+  folder; `-c myteam.yaml` and `-c myteam.yml` name the file there. A name that is also a different
+  file in the working folder is refused, naming both (see the upgrade step above). A missing name fails,
+  listing the teams in `teams/`, and never falls back to `teams/team.yaml` or `TEAM_CONFIG`. `.`, `..`,
+  a link out of `teams/` and a name ending in `.host` are refused. A value with a `/` is a path, as
+  before, and `TEAM_CONFIG` is always a path. See [Which team file](commands.md#which-team-file).
 
 **`up` refuses a state folder from `TEAM_STATE_DIR` that another team file started** ([#694](../../../issues/694))
 
@@ -381,6 +405,12 @@ beside the running one. The same holds for a move back to `default`.
   quotes the same way. A command they print for you to paste (`status`'s notice for another team's
   session, `up`'s bootstrap to run by hand) quotes the value in ASCII so that it still reads back as
   the path. Only the display changes: fabrikito stores and uses the path itself.
+- Every message that names the state folder or a path in it (the message log, a seat's lock, the team's
+  own socket, `pause`'s lines) shows a character that could act on a terminal, such as a bidi mark,
+  escaped ([#744](../../../issues/744)). So do the messages that name the team file's path or the install
+  folder, and `check`'s install line shows the tag escaped. Where a tool's own error would have printed
+  such a path raw before fabrikito's message, it is discarded, and a step that had no message of its own
+  now says which folder it could not make ([#759](../../../issues/759), [#778](../../../issues/778)).
 
 **The default server is found as tmux finds it** ([#605](../../../issues/605))
 
@@ -414,6 +444,33 @@ beside the running one. The same holds for a move back to `default`.
   for a period of work: what persists on a volume of its own, the credentials on a tmpfs only, attaching
   over ssh, starting and ending a period with `pause`, and hardening the host. It was not checked on a
   rented host ([#703](../../../issues/703)).
+- On Linux with `/proc` mounted with `hidepid`, `pause --yes` still refuses when it cannot read its own
+  parent chain, and now names the option as the cause and what to do: run it as a member of the group the
+  `gid=` mount option names, or mount `/proc` without `hidepid`. A run outside the team that holds the run
+  lock is refused as one that may be the team's only when its chain reaches another user's process, such
+  as an `sshd` ([#726](../../../issues/726), [#766](../../../issues/766), [Linux](commands.md#linux)).
+- `up` resumes a worktree seat from its resume record ([#769](../../../issues/769)): it fetches the
+  recorded branch, checks that the recorded head is in it, makes the worktree on that branch at the
+  remote's tip, says so (and how many commits the tip is past the head), and removes the record. A record
+  it cannot use (a link, another role, a branch git reads as another ref, a remote other than the base's,
+  a head not in the branch, a local branch of that name elsewhere) refuses that seat alone: the other
+  seats start, the record is kept, and `up` exits 1 naming the refused seats. A record with no branch, or
+  a worktree that is already there, changes nothing ([Commands](commands.md#the-commands)).
+
+**A host file sets this host's values** ([#768](../../../issues/768), [#782](../../../issues/782))
+
+- A git-ignored file beside the team file, `<team>.host.yaml`, sets this host's values for a fixed list
+  of keys, so one team file runs on more than one host: `repo.path`, `storage.volume`, `storage.root`,
+  `state`, `sessions.claude.wrapper`, `other_teams`, `limits`, a role's `tmpdir`, and a project seat's
+  `workdir.path`. Each value gets the team file's own checks, and `TEAM_STATE_DIR` still wins over its
+  `state:`. `check` prints the host file and each value it sets. A seat may not edit it.
+- Refused, naming the host file and the key: any other key, a role the team file does not have, a file
+  that cannot be read or does not parse, and a `.host.yml`. A host file beside a link to a team file
+  named neither `.yaml` nor `.yml` is refused, since it would not be read.
+- A host file is never a team file: `-c` refuses one, and the lookups of other team files (`check`'s
+  same-state-folder note, the throwaway rule) pass it over. For those lookups, a team whose host file
+  cannot be read or gives a `state:` that is not `/...`, `~` or `~/...` is counted, and the messages say
+  that its state folder on this host is not known, and why. See [The host file](team-file.md#the-host-file).
 
 **The merge train's whole run can be a CI run** ([#733](../../../issues/733))
 
@@ -460,7 +517,8 @@ beside the running one. The same holds for a move back to `default`.
   ([#689](../../../issues/689), [On Linux](testing.md#on-linux)).
 - A second CI job, `e2e-macos`, runs the syntax checks, `test/lint-portable.sh` and the whole end-to-end
   test on a GitHub-hosted macOS runner on every pull request. Its check is not required before a merge.
-  A run takes about two hours, with limits of its own (200 minutes for the test, 210 for the job), and
+  A run takes about two hours, with limits of its own (240 minutes for the test, 250 for the job;
+  the Linux job's are 205 and 215, [#787](../../../issues/787)), and
   its notices give the result line, each area's start and the wait for a runner
   ([#702](../../../issues/702), [#719](../../../issues/719),
   [On a hosted macOS runner](testing.md#on-a-hosted-macos-runner)).
@@ -473,6 +531,13 @@ beside the running one. The same holds for a move back to `default`.
   of its own ([#732](../../../issues/732), [On a hosted macOS runner](testing.md#on-a-hosted-macos-runner)).
 - `CLAUDE.md` names `E2E_AREAS` beside the gate: a run of some areas, posted by a PR's author at each
   head, does not replace the gate's whole run ([#675](../../../issues/675)).
+- A run of some areas (`E2E_AREAS`) also scans `test/e2e.sh` and every area file, each as a case of its
+  own, with two new scripts: `test/e2e-removes.sh` (no `rm`, `rmdir` or `git worktree remove` takes an
+  expansion without quotes) and `test/e2e-pid-names.sh` (no folder or file is named by the pid alone
+  without saying why). So such a line fails the author's narrowed run, not first CI or the merge gate.
+  The pid-name scan fails when its `grep` fails, rather than passing on a scan that never ran
+  ([#760](../../../issues/760), [#763](../../../issues/763),
+  [A run of some areas](testing.md#a-run-of-some-areas)).
 - The tmux guard makes tmux's own check of its folder `tmux-<uid>`, which `-S` skips, and refuses as tmux
   would ([#516](../../../issues/516), [The tmux guard](testing.md#the-tmux-guard)).
 - The refusal of a hard link at the message log and at the gate hook's log and count, and of a team's
