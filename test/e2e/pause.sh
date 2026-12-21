@@ -544,4 +544,138 @@ for b in pzm-one pzm-ahead pzm-five pzm-six pzm-fourteen pzm-sixteen origin/pzm-
 # The remote branches whose names could be read as other refs go too, and the second remote.
 git -C $T/repo push -q origin :refs/heads/origin/pzm-one :refs/heads/pzm-tt/x 2>/dev/null
 git -C $T/repo remote remove pzmfork
+
+echo "--- pause: a paused team moves to another host and comes up there (#770)"
+# The move end to end, as docs/how-it-works.md gives it (Moving a team to another host), between two stand-in
+# hosts: $T/hostA and $T/hostB. Each has an install of the launcher with the team file under its teams/ (so the
+# state folder is the one the files name, with no TEAM_STATE_DIR), a clone of the origin, a state folder (st), a
+# wrapper and a run lock. The team file is the same on both and holds the first host's paths; the second host
+# has a host file beside it (#768). A storage volume is a mount point, which no folder under $T is, so both
+# hosts' worktrees and temp folders are on the test volume, under a storage root for each host (pvA, pvB).
+PVA=$T/hostA; PVB=$T/hostB; PVWA=$VOL/$ROOT/pvA; PVWB=$VOL/$ROOT/pvB
+PVR=$(cd $T && pwd -P)
+# pv_host <host's folder>: the launcher, a clone of the origin and a wrapper there. The wrapper writes down the
+# environment a seat starts in, then runs the run's own wrapper.
+pv_host() {
+  mkdir -p "$1/fab/teams" "$1/lock" && cp "$SRC/fabrikito" "$1/fab/fabrikito"
+  for pvp in lib roles plugin; do ln -s "$SRC/$pvp" "$1/fab/$pvp"; done
+  git clone -q "$T/local/origin.git" "$1/repo" 2>/dev/null
+  printf '#!/bin/bash\n# wrapper stand-in (pause, #770): what a seat of this host starts with.\nenv > %s/env-$TEAM_ROLE\nexec %s/bin/wrap "$@"\n' "$1" "$T" > "$1/wrap"
+  chmod +x "$1/wrap"
+}
+# pvr <hostA|hostB> <command...>: that host's launcher for the team, with TMUX, TMUX_TMPDIR and TEAM_STATE_DIR
+# unset and that host's run lock; sets out and rc.
+pvr() { pvh=$T/$1; shift; out=$(env -u TMUX -u TMUX_TMPDIR -u TEAM_STATE_DIR "FABRIKITO_RUN_LOCK=$pvh/lock/lock" TEAM_VIEW=0 "$pvh/fab/fabrikito" -c "$pvh/fab/teams/pv.yaml" "$@" 2>&1 </dev/null); rc=$?; }
+pv_up() { tmux -S "$PVR/$1/st/tmux/server" has-session -t "=pv-$2" 2>/dev/null; }
+pv_host "$PVA"
+cat > "$PVA/fab/teams/pv.yaml" <<Y
+team: pv
+repo: { path: $PVA/repo, github: local/origin.git, base: origin/main }
+project: { name: B, url: "https://github.com/users/x/projects/9" }
+storage: { volume: $VOL, root: $ROOT/pvA }
+state: $PVA/st
+sessions: { prefix: pv, tmux_server: own, claude: { wrapper: $PVA/wrap } }
+roles:
+  va: { title: VA, workdir: { type: worktree }, prompt_text: "va", tmpdir: "$PVWA/tmp/pv/va" }
+  vb: { title: VB, workdir: { type: worktree }, prompt_text: "vb", tmpdir: "$PVWA/tmp/pv/vb" }
+Y
+pvr hostA up --no-view
+pv_up hostA va && pv_up hostA vb && [ -d "$PVWA/team-va" ] && [ -d "$PVWA/team-vb" ] || { bad "the team to move did not start on its first host (rc=$rc)"; pz_show; }
+# Each seat's note names paths of the first host, as a real note does; each seat's work is on a branch it pushed.
+mkdir -p "$PVA/st/notes"
+for r in va vb; do printf 'Status: working: https://example.invalid/%s\nworktree %s, temp files %s\n' $r "$PVWA/team-$r" "$PVWA/tmp/pv/$r" > "$PVA/st/notes/$r.md"; done
+pv_br() { git -C "$PVWA/team-$1" switch -q --no-track -c $2 && git -C "$PVWA/team-$1" commit -q --allow-empty -m "$2" && git -C "$PVWA/team-$1" push -q origin $2:$2 2>/dev/null; }
+pv_br va pv-one; pv_br vb pv-two
+pv_h1=$(git -C "$PVWA/team-va" rev-parse HEAD); pv_h2=$(git -C "$PVWA/team-vb" rev-parse HEAD)
+# What the docs say to leave behind: the first host's copy of claude (bin/, made by up) and say's records of its seats.
+mkdir -p "$PVA/st/say"; : > "$PVA/st/say/box-va"; : > "$PVA/st/say/paste-vb"
+pvr hostA pause --yes
+[ $rc = 0 ] && ! pv_up hostA va && ! pv_up hostA vb && [ -d "$PVA/st/bin" ] \
+  && grep -qxF "branch: pv-one" "$PVA/st/resume/va" && grep -qxF "head: $pv_h1" "$PVA/st/resume/va" \
+  && grep -qxF "branch: pv-two" "$PVA/st/resume/vb" && grep -qxF "head: $pv_h2" "$PVA/st/resume/vb" \
+  && ok "pause on the first host stops the team and leaves a resume record for each seat's pushed branch (#770)" || { bad "pause of the team to move"; pz_show; }
+# The move. The state folder is carried without bin/, say/box-* and say/paste-*. The host-only files that need
+# not move (watch/, tmux/, team-file, setup/) are carried on purpose: up must not be stopped by them (#714).
+# cp names a socket it meets and whether it copies one differs by platform, so its messages are dropped and the
+# socket of the first host's server, which tmux leaves behind, is made by hand where cp did not carry it.
+mkdir -p "$PVB"; mkdir -m 700 "$PVB/st" "$PVB/st/say"
+for pvf in $(ls -A "$PVA/st"); do
+  case $pvf in bin|say) ;; *) cp -Rp "$PVA/st/$pvf" "$PVB/st/" 2>/dev/null ;; esac
+done
+for pvf in $(ls -A "$PVA/st/say"); do
+  case $pvf in box-*|paste-*) ;; *) cp -Rp "$PVA/st/say/$pvf" "$PVB/st/say/" 2>/dev/null ;; esac
+done
+[ -S "$PVB/st/tmux/server" ] || ruby -rsocket -e 'UNIXServer.new(ARGV[0]).close' "$PVB/st/tmux/server"
+# Both stand-in hosts are this machine, so the carried records hold this host's id. They get another host's, as
+# after a real move (written in place, which keeps each file's mode).
+for pvf in "$PVB/st/watch/server" "$PVB/st/watch/down" "$PVB/st/watch/stops"/* "$PVB/st/resume/va" "$PVB/st/resume/vb"; do
+  [ -f "$pvf" ] || continue
+  pvx=$(sed 's/^host: .*/host: 0000other0000/' "$pvf") && printf '%s\n' "$pvx" > "$pvf"
+done
+# The second host: its own install, clone and wrapper, the same team file, and a host file with this host's
+# paths for everything the team file names on the first.
+pv_host "$PVB"
+cp "$PVA/fab/teams/pv.yaml" "$PVB/fab/teams/pv.yaml"
+cat > "$PVB/fab/teams/pv.host.yaml" <<Y
+repo: { path: $PVB/repo }
+storage: { volume: $VOL, root: $ROOT/pvB }
+state: $PVB/st
+sessions: { claude: { wrapper: $PVB/wrap } }
+roles:
+  va: { tmpdir: "$PVWB/tmp/pv/va" }
+  vb: { tmpdir: "$PVWB/tmp/pv/vb" }
+Y
+# pv_old: every spelling of a path of the first host, one to a line (grep -F takes each line as a text to find):
+# its folder as given and as it really is, its storage root likewise, and each as hex digits, the form
+# TEAM_STATE_HEX and TEAM_CONFIG_HEX hold a path in.
+pv_hex() { printf '%s' "$1" | od -An -v -tx1 | tr -dc '0123456789abcdef'; }
+pv_old=$(for pvf in "$PVA" "$PVR/hostA" "$PVWA" "$(cd "$PVWA" && pwd -P)"; do printf '%s\n' "$pvf"; pv_hex "$pvf"; echo; done)
+# pv_gen: the files up generates on the second host that name a path of the first.
+pv_gen() { grep -r -l -F -- "$pv_old" "$PVB/st/launch" "$PVB/st/settings" "$PVB/st/prompts" 2>/dev/null; }
+# Before up: the carried folder is what the move leaves, and its generated files do name the first host, so
+# finding none after up says up wrote them again.
+[ ! -e "$PVB/st/bin" ] && [ -z "$(ls -A "$PVB/st/say")" ] && cmp -s "$PVA/st/notes/va.md" "$PVB/st/notes/va.md" && [ -f "$PVB/st/resume/va" ] && [ -f "$PVB/st/resume/vb" ] \
+  && [ -S "$PVB/st/tmux/server" ] && [ -f "$PVB/st/watch/server" ] && [ -f "$PVB/st/watch/down" ] && [ "$(cat "$PVB/st/team-file")" = "$PVA/fab/teams/pv.yaml" ] && [ -n "$(pv_gen)" ] \
+  || { bad "the state folder carried to the second host is not what the move case needs"; ls -A "$PVB/st" "$PVB/st/say" "$PVB/st/tmux"; }
+pvr hostB check
+pv_l() { echo "$out" | grep -qxF -- "$1"; }
+[ $rc = 0 ] && pv_l "host file : $PVR/hostB/fab/teams/pv.host.yaml" && pv_l "  repo.path: $PVB/repo" && pv_l "  storage.volume: $VOL" && pv_l "  storage.root: $ROOT/pvB" \
+  && pv_l "  state: $PVB/st" && pv_l "  sessions.claude.wrapper: $PVB/wrap" && pv_l "  roles.va.tmpdir: $PVWB/tmp/pv/va" && pv_l "  roles.vb.tmpdir: $PVWB/tmp/pv/vb" \
+  && pv_l "state     : $PVB/st (state: in the host file)" \
+  && ok "check on the second host reads the host file beside the carried team file and names each path it sets (#770)" || { bad "check on the second host of the move"; pz_show; }
+pvr hostB up --no-view; pv_ur=$rc
+# pv_wt <role> <branch> <head>: the seat's worktree on the second host is on that branch at that head, with no upstream.
+pv_wt() { [ "$(git -C "$PVWB/team-$1" symbolic-ref -q --short HEAD)" = "$2" ] && [ "$(git -C "$PVWB/team-$1" rev-parse HEAD)" = "$3" ] \
+  && ! git -C "$PVWB/team-$1" rev-parse -q --verify "$2@{upstream}" >/dev/null 2>&1; }
+[ $pv_ur = 0 ] && pv_up hostB va && pv_up hostB vb && pv_wt va pv-one $pv_h1 && pv_wt vb pv-two $pv_h2 \
+  && pv_l "  created worktree $PVWB/team-va on branch 'pv-one' at ${pv_h1:0:12}, from its resume record (origin/pv-one)" \
+  && pv_l "  created worktree $PVWB/team-vb on branch 'pv-two' at ${pv_h2:0:12}, from its resume record (origin/pv-two)" \
+  && [ ! -e "$PVB/st/resume/va" ] && [ ! -e "$PVB/st/resume/vb" ] && ! echo "$out" | grep -q '^skip \|REFUSE' \
+  && ok "up on the second host starts each seat of the moved team in a worktree on its branch at its pushed head, from the carried records (#770)" || { bad "up on the second host of the move"; pz_show; }
+cmp -s "$PVA/st/notes/va.md" "$PVB/st/notes/va.md" && cmp -s "$PVA/st/notes/vb.md" "$PVB/st/notes/vb.md" && grep -qF "worktree $PVWA/team-va," "$PVB/st/notes/va.md" \
+  && ok "each seat's note is in the moved state folder as it was written, the first host's paths in it included (#770)" || { bad "the notes of the moved team"; ls -l "$PVB/st/notes"; }
+[ -z "$(pv_gen)" ] && grep -qxF "cd $PVWB/team-va" "$PVB/st/launch/va.sh" && grep -qxF "export TMPDIR=$PVWB/tmp/pv/va" "$PVB/st/launch/va.sh" && grep -qxF "wrapper=$PVB/wrap" "$PVB/st/launch/va.sh" \
+  && grep -qxF "cd $PVWB/team-vb" "$PVB/st/launch/vb.sh" && grep -qxF "export TMPDIR=$PVWB/tmp/pv/vb" "$PVB/st/launch/vb.sh" \
+  && grep -qF "Edit(/$PVB/st/notes/va.md)" "$PVB/st/settings/va.json" && [ -s "$PVB/st/prompts/va.md" ] && [ -s "$PVB/st/prompts/vb.md" ] \
+  && ok "no file under launch, settings and prompts of the moved state folder names a path of the first host after up (#770)" || { bad "the generated files of the moved team name the first host"; pv_gen | head -6; }
+# A seat's wrapper writes its environment down when the seat starts, which up does not wait for.
+pv_n=0; while [ $pv_n -lt 50 ] && ! { [ -s "$PVB/env-va" ] && [ -s "$PVB/env-vb" ]; }; do sleep 0.2; pv_n=$((pv_n+1)); done
+pv_se() { tmux -S "$PVR/hostB/st/tmux/server" show-environment -t "=pv-$1:" 2>/dev/null; }
+pv_eo=$(grep -F -- "$pv_old" "$PVB/env-va" "$PVB/env-vb" 2>&1; pv_se va | grep -F -- "$pv_old"; pv_se vb | grep -F -- "$pv_old")
+[ -z "$pv_eo" ] && grep -qxF "TMPDIR=$PVWB/tmp/pv/va" "$PVB/env-va" && grep -qxF "TMPDIR=$PVWB/tmp/pv/vb" "$PVB/env-vb" && grep -qxF "TEAM_CONFIG=$PVB/fab/teams/pv.yaml" "$PVB/env-va" \
+  && grep -qxF "TEAM_STATE_REAL=$PVR/hostB/st" "$PVB/env-va" && pv_se va | grep -qxF "TEAM_LAUNCH=$PVB/st/launch/va.sh" && pv_se vb | grep -qxF "TEAM_LAUNCH=$PVB/st/launch/vb.sh" \
+  && ok "a seat of the moved team starts with no path of the first host in its environment, and its session's holds none (#770)" || { bad "the environment of the moved team's seats"; echo "$pv_eo" | cut -c1-200 | head -6; }
+pvr hostB status
+[ $pv_ur = 0 ] && [ $rc = 0 ] && echo "$out" | grep -qE "^va +VA +pv-va +up " && echo "$out" | grep -qE "^vb +VB +pv-vb +up " && ! echo "$out" | grep -q 'NOTICE\|ATTENTION' \
+  && [ "$(cat "$PVB/st/team-file")" = "$PVB/fab/teams/pv.yaml" ] && grep -qxF "socket: $PVR/hostB/st/tmux/server" "$PVB/st/watch/server" && ! grep -qF "0000other0000" "$PVB/st/watch/server" \
+  && [ ! -e "$PVB/st/watch/down" ] && ls "$PVB/st/bin"/*/claude >/dev/null 2>&1 \
+  && ok "the first host's own files in the moved folder (team-file, watch, tmux) do not stop up, which writes them for the second host, and status flags nothing (#770)" || { bad "the host-only files of the moved state folder"; pz_show; cat "$PVB/st/team-file" "$PVB/st/watch/server"; }
+pvr hostB down --yes
+[ $rc = 0 ] || { bad "the moved team did not stop on its second host"; pz_show; }
+for r in va vb; do
+  [ ! -d "$PVWA/team-$r" ] || git -C "$PVA/repo" worktree remove --force "$PVWA/team-$r"
+  [ ! -d "$PVWB/team-$r" ] || git -C "$PVB/repo" worktree remove --force "$PVWB/team-$r"
+done
+git -C "$PVB/repo" push -q origin :refs/heads/pv-one :refs/heads/pv-two 2>/dev/null
+rm -rf "$PVWA/tmp" "$PVWB/tmp"; rmdir "$PVWA" "$PVWB"
 e2e_end=pause

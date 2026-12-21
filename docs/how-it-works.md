@@ -287,28 +287,65 @@ Stop the team on the old host with `pause` ([Commands](commands.md#the-commands)
 held by a process on the old host can still be seen from the new one, and two hosts must never run one
 team at once.
 
-- **What moves:** the files the seats and the team write (the table above). Push every task branch
-  before the move: the worktrees do not move, and each seat's work is on its branch.
+The move, end to end:
+
+1. **Handoff, on the old host.** Ask every seat to run the `fabrikito:handoff` skill, for example with
+   `./fabrikito say all "..."`, and wait until each has. It commits and pushes the seat's work on its
+   branch and rewrites its progress note. The worktrees do not move, so a seat's work reaches the new
+   host only on its pushed branch, and its note is all the seat has of its task there.
+2. **`pause`, on the old host.** Run it from your own terminal, outside the team's seats: the `down` it
+   runs would stop a seat that runs it. `./fabrikito pause` is a dry run that names what is not ready.
+   `./fabrikito pause --yes` checks that every seat's note is there and its work is pushed, and that no
+   run of the team's holds the run lock, then runs `down` and writes a resume record for each worktree
+   seat in `resume/`: its branch, head, base and remote ([Commands](commands.md#the-commands)).
+3. **Carry the state folder** to the new host, without `bin/`, `say/box-*` and `say/paste-*`. With
+   `rsync`, from the old host:
+
+   ```sh
+   rsync -a --exclude '/bin/' --exclude '/say/box-*' --exclude '/say/paste-*' \
+     <state folder>/ <new host>:<state folder there>/
+   ```
+
+   The files the seats and the team wrote move as they are (the table above), and nothing rewrites them:
+   the notes and `messages.log` may still name the old host's paths, such as a worktree or a temp folder
+   that is not there on the new host. The other host-only files need not move, and `up` ignores them
+   where they are.
+4. **Clone the repository** on the new host, at the path the host file will give as `repo.path`. Clone
+   it fresh rather than copy the old checkout. A copied checkout carries its worktree registry
+   (`.git/worktrees/`), which still lists the old host's worktrees: `up` stops at a seat that has one
+   there (`already has a worktree elsewhere`), and `migrate` has nothing to move (`registered but
+   missing`). If you copied the checkout, run `git worktree prune` in it before `up`; fabrikito never
+   runs a prune itself.
+5. **Write the host file** beside the team file on the new host, `teams/<team>.host.yaml`
+   ([The host file](team-file.md#the-host-file)). The team file stays as it is, with the old host's
+   paths in it, and the host file gives this host's value for each one that differs: `repo.path`,
+   `storage.volume` and `storage.root`, `state`, each seat's `roles.<id>.tmpdir`, and
+   `sessions.claude.wrapper`. `./fabrikito check` prints the host file and each value it set.
+6. **`up`, on the new host.** `up` writes `launch/`, `settings/` and `prompts/` again with this host's
+   paths, makes this host's copy of claude, and resumes each worktree seat from its record when it makes
+   the seat's worktree: it fetches the record's branch from the base's remote, checks that the recorded
+   head is in it, and makes the worktree on that branch at the remote tip, with no upstream, saying so
+   (and how far the tip is past the recorded head, when it is). Then it removes the record. A seat whose
+   record cannot be used safely is not started, and the others are: `up` names the record, why, and what
+   to do, and exits 1. A worktree that is already there is left as it is, with a notice.
+   [Commands](commands.md) (`up`) gives the details. Each seat starts a new conversation and reads its
+   progress note, as after `/clear`.
+
+What that leaves where:
+
+- **What moves:** the files the seats and the team write (the table above), and each seat's work, on
+  its pushed branch.
 - **What is made again:** everything `up` writes, and each seat's worktree, from the repository.
 - **What cannot move:** each seat's Claude Code conversation. Claude Code keeps it in its own config
   folder (the project transcripts), not in the state folder, and it does not move: a seat on the new
-  host starts a new conversation and resumes from its progress note, as after `/clear`. Have every seat
-  rewrite its note before the team stops (the `fabrikito:handoff` skill does that).
+  host starts a new conversation and resumes from its progress note, as after `/clear`. That note may
+  name a path of the old host; the seat's worktree and temp folder on the new host are the ones its
+  prompt and its environment give.
 - **What to leave out:** `bin/` (each copy is about 310 MB, [Updating Claude Code](updating-claude-code.md),
   and a copy from a host of the same platform can stop a seat from starting, as the table says), and
-  `say/box-*` and `say/paste-*` (they describe the old seats' input boxes). The other host-only files
-  need not move, and `up` ignores them where they are.
+  `say/box-*` and `say/paste-*` (they describe the old seats' input boxes).
 
-`pause` checks that every seat's note is there and its work is pushed, and that no run of the team's holds
-the run lock, then runs `down` and writes a resume record for each worktree seat in `resume/`: its
-branch, head, base and remote. Run it from your own terminal, outside the team's seats: the `down` it runs
-would stop a seat that runs it. A record left for a role the team file no longer has is harmless and can
-stay. On the new host, `up` resumes each worktree seat from its record when it makes the seat's worktree: it
-fetches the record's branch from the base's remote, checks that the recorded head is in it, and makes the worktree
-on that branch at the remote tip, with no upstream, saying so (and how far the tip is past the recorded head,
-when it is). Then it removes the record. A seat whose record cannot be used safely is not started, and the
-others are: `up` names the record, why, and what to do, and exits 1. A worktree that is already there is
-left as it is, with a notice. [Commands](commands.md) (`up`) gives the details.
+A resume record left for a role the team file no longer has is harmless and can stay.
 
 ## The plugin skills
 
