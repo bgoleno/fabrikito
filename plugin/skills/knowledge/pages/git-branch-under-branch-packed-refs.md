@@ -23,8 +23,10 @@ which also prints `Preparing worktree (new branch 'tt/x')` on stderr first and l
 Refs can be packed without a command of your own. With no maintenance settings in the git config,
 `git maintenance run --auto` packed every loose ref of a repository once it held 16 loose branches, and
 left 15 alone. A `git fetch` runs that maintenance, whether or not it brings in anything: in a clone
-with 202 loose branches, one fetch packed them all, and in a clone with 15 it left them loose. A fresh `git clone` keeps the checked-out branch loose, and a
-`git branch` after it writes a loose ref.
+with 202 loose branches, one fetch packed them all. In a clone with 15, a fetch that brought in nothing
+left them loose, and one that brought in a commit packed them; that fetch had also written a loose
+`refs/remotes/origin/main`. A fresh `git clone` keeps the checked-out branch loose, and a `git branch`
+after it writes a loose ref.
 
 ## How to see it
 
