@@ -33,7 +33,15 @@ logged w2 NOT-DELIVERED $'cr\r and a literal \\n, \\t and \\\\' 'cr\r and a lite
 # Other controls are escaped so tail cannot be driven by a message (this one would retitle the
 # terminal); UTF-8 is left as it is. w2 is down, so nothing reaches a pane.
 logged w2 NOT-DELIVERED $'title \e]0;x\a, del \x7f, utf-8 é ✓' 'title \x1B]0;x\x07, del \x7F, utf-8 é ✓' "a message with ESC, BEL and DEL"
-logged all delivered $'to all,\nfrom em' 'to all,\nfrom em' "a multi-line say all"
+# A say all writes one line per seat but the sender (#289): w1 gets it, and w2, down, is NOT-DELIVERED with
+# the reason in a sixth field. Each message field is escaped, and printf %b of it gives back the message.
+n=$(wc -l < $T/state/messages.log)
+TEAM_ROLE=em $S -c $T/team.yaml say all $'to all,\nfrom em' >/dev/null 2>&1; sleep 1
+line=$(tail -n +$((n + 1)) $T/state/messages.log)
+[ "$(printf '%s\n' "$line" | cut -f2-5)" = "em	all:w1	delivered	to all,\nfrom em
+em	all:w2	NOT-DELIVERED	to all,\nfrom em" ] && [ "$(printf '%s\n' "$line" | sed -n 2p | cut -f6-)" = "w2 is down (tt-w2)" ] \
+  && [ -z "$(printf '%s\n' "$line" | sed -n 1p | cut -f6-)" ] && [ "$(printf '%b' "$(printf '%s\n' "$line" | sed -n 1p | cut -f5)")" = $'to all,\nfrom em' ] \
+  && ok "log: a multi-line say all is one line per seat, escaped and reversible (#289)" || { bad "log: a multi-line say all"; printf '%s\n' "$line" | od -c | head -8; }
 # C1 controls (CSI, OSC, ST) and bidi overrides are escaped by code point, as their UTF-8 bytes.
 logged w2 NOT-DELIVERED $'csi \xc2\x9b31m osc \xc2\x9d0;x\xc2\x9c rlo \xe2\x80\xae isolate \xe2\x81\xa6.' 'csi \xC2\x9B31m osc \xC2\x9D0;x\xC2\x9C rlo \xE2\x80\xAE isolate \xE2\x81\xA6.' "a message with C1 controls and bidi overrides"
 # U+2028 and U+2029, the line and paragraph separators, are escaped the same way (#396): a reader that takes
@@ -459,10 +467,14 @@ secsay "a say from sec to w1" sec w1 "SENTINEL-227-say again" delivered
 # A second role that holds the triage folder (#492): its says are held back too, the marker naming it.
 secsay "a say to a second triage role (#492)" em sec2 "to sec2 SENTINEL-227-say-492" NOT-DELIVERED '[body not logged: sec2]'
 secsay "a say from a second triage role (#492)" sec2 em "from sec2 SENTINEL-227-say-492" delivered '[body not logged: sec2]'
-# say all from a seat other than sec is logged in full, as today: the text is that seat's, and the line names all.
+# say all from a seat other than sec is logged in full, as before: the text is that seat's, and a say to all is
+# not one to a security seat, so each seat's line keeps it, sec's and sec2's included (#289).
 n=$(wc -l < $SECLOG)
 TEAM_STATE_DIR=$T/secstate TEAM_ROLE=em $S -c $T/team-sec.yaml say all "plain broadcast SENTINEL-227-other" >/dev/null 2>&1
-[ "$(tail -n +$((n + 1)) $SECLOG | cut -f2,3,5)" = "em	all	plain broadcast SENTINEL-227-other" ] && ok "say log: a say all from another seat is logged in full" || { bad "say log: say all from another seat"; tail -n +$((n + 1)) $SECLOG; }
+[ "$(tail -n +$((n + 1)) $SECLOG | cut -f2,3,5)" = "em	all:w1	plain broadcast SENTINEL-227-other
+em	all:w2	plain broadcast SENTINEL-227-other
+em	all:sec	plain broadcast SENTINEL-227-other
+em	all:sec2	plain broadcast SENTINEL-227-other" ] && ok "say log: a say all from another seat is logged in full, on each seat's line" || { bad "say log: say all from another seat"; tail -n +$((n + 1)) $SECLOG; }
 # say between two other seats: in full.
 n=$(wc -l < $SECLOG)
 TEAM_STATE_DIR=$T/secstate TEAM_ROLE=em $S -c $T/team-sec.yaml say w2 "plain SENTINEL-227-w2" >/dev/null 2>&1
