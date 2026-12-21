@@ -28,6 +28,13 @@ together in one iTerm tab. Read `README.md` for the overview, `docs/` for use, a
 - `test/e2e-entry.sh`: checks what `test/e2e.sh` refuses at entry (a volume, temp or checkout path with
   whitespace, a glob character, a colon or shell syntax) and that its git commands act on its own throwaway
   repositories only. Recording stand-ins, so it can run alone; one e2e case runs it.
+- `test/e2e-removes.sh`: checks that no `rm`, `rmdir` or `git worktree remove` in the e2e files it is given
+  takes an expansion without quotes (#760). It reads the files and runs nothing of them. `test/e2e-entry.sh`
+  runs it on `test/e2e.sh` and every area file; a run narrowed by `E2E_AREAS` runs it as one case of its own.
+- `test/e2e-pid-names.sh`: checks that no line of the e2e files it is given names a folder or file by the pid
+  alone (`-$$`, `_$$`, `.$$`) unless it ends with `# pid-name-ok: <reason>` (#701, #760). It reads the files
+  only. The exclusive area runs it on `test/e2e.sh` and every area file; a narrowed run runs it as one case
+  of its own.
 - `test/guard/tmux`: the tmux guard (#307), first on the PATH of an e2e run and of `test/live-env.sh run`: it
   passes a tmux call on only to a socket inside the run's own folders (`TMUX_GUARD_ROOTS`), by `-S`, and
   fails any other, naming it. `test/e2e-tmux-guard.sh` checks it with a stand-in as the real tmux.
@@ -64,8 +71,9 @@ together in one iTerm tab. Read `README.md` for the overview, `docs/` for use, a
 - A run of some e2e areas: `E2E_AREAS="<areas>"` before that last command runs only the areas it names and the
   areas they need, and its result line says so (`docs/testing.md`, A run of some areas). The author of a pull
   request posts such a run at each head, for the areas whose files the change edits or that read a file it
-  edits (`docs/gate.md`, On a pull request). It does not replace the gate: the merge gate runs the whole e2e,
-  with the command above as it is.
+  edits (`docs/gate.md`, On a pull request). It does not replace the gate: the merge gate's whole run is the whole e2e
+  with the command above as it is, or the CI whole run on the stack's top commit pushed to a `stack/` branch
+  that `docs/gate.md` (Before a merge) describes.
 - Do not run the e2e test, or any experiment, against the user's real tmux server: unset `TMUX` and use
   `TMUX_TMPDIR`, as the test does. Never kill or restart seats of a running team without being asked.
 - Commit or push only when asked. The repository is public: write issue, PR, comment and commit text for a
