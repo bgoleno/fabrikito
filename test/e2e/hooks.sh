@@ -257,7 +257,7 @@ trrun $TRD/a "$TRMSG"
   && ok "log hook trace (#303): a message logged leaves no trace file, and the hook prints nothing" || { bad "log hook trace (#303): a logged message (rc=$rc, log +$tlog)"; ls -la $TRD/a; }
 # Path 2: what is at the log is not a regular file with one link.
 : > $TRD/b/messages.log; ln $TRD/b/messages.log $T/trst-b-hard
-trrun $TRD/b "$TRMSG"; rm -f $T/trst-b-hard
+trrun $TRD/b "$TRMSG"; rm -f "$T/trst-b-hard"
 traced "a hard link at the log: not-regular-file, with its type and link count" $TRD/b not-regular-file '^file, 2 links$'
 # Path 3: the open raises. A symlink at the log (O_NOFOLLOW), a log the owner cannot write, and the log's
 # folder made read-only with the trace already there (a log not there yet cannot be made).
@@ -300,7 +300,7 @@ traced "ruby ended by TERM during the uds: lookup: signal, SIGTERM, one line" $T
 # writer) and beside a ruby that fails (the shell's): nothing written through, exit 0, nothing printed.
 printf 'sentinel 303\n' > $T/trst-k-target; ln -s $T/trst-k-target $TRD/k/messages-trace.log
 : > $TRD/k/messages.log; ln $TRD/k/messages.log $T/trst-k-hard
-o1=$(printf '%s' "$TRMSG" | $SRC/lib/log_message.sh --tmux-socket=$T/no-such-sock-303 $TRD/k/messages.log w9 2>&1); r1=$?; rm -f $T/trst-k-hard
+o1=$(printf '%s' "$TRMSG" | $SRC/lib/log_message.sh --tmux-socket=$T/no-such-sock-303 $TRD/k/messages.log w9 2>&1); r1=$?; rm -f "$T/trst-k-hard"
 o2=$(printf '%s' "$TRMSG" | PATH=$T/trruby-fail:$PATH $SRC/lib/log_message.sh --tmux-socket=$T/no-such-sock-303 $TRD/k/messages.log w9 2>&1); r2=$?
 [ $r1 = 0 ] && [ $r2 = 0 ] && [ -z "$o1$o2" ] && [ "$(cat $T/trst-k-target)" = 'sentinel 303' ] && [ -L $TRD/k/messages-trace.log ] && [ ! -s $TRD/k/messages.log ] \
   && ok "log hook trace (#303): a symlink at the trace is not written through, by ruby or by the shell; exit 0, nothing printed" || { bad "log hook trace (#303): a symlink at the trace ($r1 $r2)"; echo "$o1$o2"; cat $T/trst-k-target; }
@@ -320,5 +320,5 @@ tlast=$(tail -n 1 $TRS 2>/dev/null | cut -f1); st=$(trst)
   && echo "$st" | grep -qF "messages-trace.log" && ok "status (#303): two trace lines give one notice, with their count, the time of the last and the file" || { bad "status (#303): the trace notice"; echo "$st"; cat $TRS; }
 mv $TRS $T/trst-status; ln -s $T/trst-status $TRS
 [ -z "$(trst)" ] && ok "status (#303): a symlink at the trace is not read through: no notice" || { bad "status (#303): read through a symlink"; trst; }
-rm -f $TRS $T/trst-status
+rm -f "$TRS" "$T/trst-status"
 e2e_end=hooks # the last line: test/e2e.sh checks that the file ran to here
