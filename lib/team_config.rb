@@ -2252,6 +2252,8 @@ class TeamConfig
       # what fabrikito regenerates for each start (settings, launchers, prompts) and the message log
       *(GENERATED_DIRS + HOOK_DIRS).map { |d| File.join(state_dir, d, '**') },
       File.join(state_dir, 'messages.log'),
+      # and the trace of the lines the log hook could not write (#303), which status reports
+      File.join(state_dir, 'messages-trace.log'),
       # the record of the team file that started the state folder (#646): what lets a throwaway run in, or not
       state_record_path,
       # the team file, its host file (#768: it sets the wrapper and the state folder; denied whether or not it

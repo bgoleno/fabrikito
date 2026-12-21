@@ -28,6 +28,17 @@
 # goes into messages.log and nowhere else. The script never touches the message or the tool result:
 # it prints nothing and exits 0 whatever happens, so a log it cannot write costs a line, not the
 # message. The hook's own timeout (5s) is a backstop; the uds: lookup gives up after 2s by itself.
+#
+# A line the hook does not write leaves a trace (#303): one line in messages-trace.log, beside the log,
+# of four tab-separated fields: the time, the sender role, why, and a detail cut to 200 characters. Why is
+# one of no-folder (the log's folder is not a directory: the trace, which goes in that folder, is then
+# dropped too), not-regular-file (what is at the log is not a regular file with one link), error (opening
+# or writing raised: the class, and for a system error its message, which names the log's path),
+# not-sendmessage (the input names another tool), signal (ruby was ended by a signal), and ruby-failed
+# (ruby exited with a status other than 0 without writing either line, or did not start: its status and
+# the first line of its error output). Never the message, the recipient or the tool response: a message
+# to or from a security seat keeps its body out of every file (#227). The trace is written under the
+# log's guards, and one that cannot be written is dropped: the hook still prints nothing and exits 0.
 set -u
 # --tmux-socket=<path> first: the team's own server (sessions.tmux_server: own, #320), named by the settings
 # fabrikito writes, so the lookup does not depend on TMUX in the seat's environment.
@@ -49,7 +60,8 @@ elif . "${0%/*}/platform.sh" 2>/dev/null && . "${0%/*}/tmux_socket.sh" 2>/dev/nu
   [ -z "$sdir" ] || tmux_socket_dir_ready "$sdir" 2>/dev/null || sock=
 fi
 # The source is ASCII (escapes, not characters): outside a UTF-8 locale ruby reads -e as US-ASCII.
-ruby --disable-gems -rjson -e '
+# Its output goes nowhere; its error output and then its status are kept in err for the trace (#303).
+err=$(exec 2>&1; ruby --disable-gems -rjson -e '
   $tmux_sock, log, from, *pairs = ARGV
   # Every link resolved, as the launcher names it (real_path in fabrikito): the same path for one socket.
   $tmux_sock = (File.realpath($tmux_sock) rescue (File.join(File.realpath(File.dirname($tmux_sock)), File.basename($tmux_sock)) rescue $tmux_sock)) unless $tmux_sock.empty?
@@ -142,20 +154,37 @@ ruby --disable-gems -rjson -e '
   # regular file with one link: a hard link passes the other two (tl and sec on #206). A refused
   # open raises, which costs the line, as any other failure here does. A log this creates is for the
   # owner only (0600, whatever the umask), as the one say creates is: it holds every message.
+  # Returns nil when the line was written, else why not, as the trace names it (#303).
   def append(log, fields)
-    return unless File.directory?(File.dirname(log))
+    return ["no-folder", ""] unless File.directory?(File.dirname(log))
     File.open(log, File::WRONLY | File::APPEND | File::CREAT | File::NOFOLLOW | File::NONBLOCK, 0o600) do |f|
       st = f.stat
-      f.write(fields.join("\t") + "\n") if st.file? && st.nlink == 1
+      return ["not-regular-file", "#{st.ftype}, #{st.nlink} links"] unless st.file? && st.nlink == 1
+      f.write(fields.join("\t") + "\n")
     end
+    nil
   end
 
+  # The trace of a line not written (#303), beside the log and under the same guards. The detail is cut
+  # before it is escaped, so an escape is never cut in two. A trace that cannot be written is dropped.
+  def trace(log, stamp, from, why, detail)
+    append(File.join(File.dirname(log), "messages-trace.log"), [stamp, field(from), why, field(detail.to_s[0, 200])])
+  rescue StandardError
+    nil
+  end
+
+  # The rest runs inside this begin, so whatever stops it is traced (the rescues at the end).
+  begin
   j = (JSON.parse(lone_surrogates_replaced(STDIN.read)) rescue nil)
   unless j.is_a?(Hash)
-    append(log, [stamp, field(from), "?", "UNREADABLE", "<hook input could not be read>"])
+    why = append(log, [stamp, field(from), "?", "UNREADABLE", "<hook input could not be read>"])
+    trace(log, stamp, from, *why) if why
     exit 0
   end
-  exit 0 unless j["tool_name"] == "SendMessage"
+  unless j["tool_name"] == "SendMessage"
+    trace(log, stamp, from, "not-sendmessage", "tool_name #{j.key?("tool_name") ? text(j["tool_name"]) : "(none)"}")
+    exit 0
+  end
   inp = j["tool_input"].is_a?(Hash) ? j["tool_input"] : {}
   to = text(inp["to"])
   outcome =
@@ -191,6 +220,35 @@ ruby --disable-gems -rjson -e '
   # message by its from address is the usual way to answer sec. Its body is not written either. A named
   # recipient that is not on the roster is still logged in full, as before.
   msg = "[body not logged: unresolved address]" if rcpt == to && to.start_with?("uds:") && !watch && !held
-  append(log, [stamp, field(from), field(rcpt), outcome, msg])
-' -- "$sock" "$log" "$from" "$@" </dev/stdin >/dev/null 2>&1
+  why = append(log, [stamp, field(from), field(rcpt), outcome, msg])
+  trace(log, stamp, from, *why) if why
+  # Whatever else stops the line is traced by its class (#303): a system error with its message too, which
+  # names a path and the error; any other message could quote the input, so it is left out. A signal ruby
+  # turns into an exception (INT, TERM, HUP and others) is traced as one, and the hook exits as usual.
+  rescue SystemExit
+    raise
+  rescue SignalException => e
+    trace(log, stamp, from, "signal", "SIG#{Signal.signame(e.signo)}")
+  rescue Exception => e
+    trace(log, stamp, from, "error", e.is_a?(SystemCallError) ? "#{e.class}: #{e.message}" : e.class.name)
+  end
+' -- "$sock" "$log" "$from" "$@" </dev/stdin >/dev/null; printf "\n%s" "$?")
+# ruby's status and error output, kept for the trace (#303): ruby that did not exit 0 wrote neither the
+# line nor its own trace. A signal that ends it (KILL) is not reported by this shell, so nothing is printed.
+rc=${err##*$'\n'} err=${err%$'\n'*}
+[ "$rc" = 0 ] && exit 0
+. "${0%/*}/platform.sh" 2>/dev/null || exit 0
+case $log in */*) tf=${log%/*}/messages-trace.log ;; *) tf=messages-trace.log ;; esac
+# Each field as plain text: every byte outside printable ASCII (a tab, a newline, an escape) becomes ?, so the
+# trace line stays one line of four fields and holds nothing that acts on a terminal.
+plain() { printf '%s' "$1" | LC_ALL=C tr -c ' -~' '?' | LC_ALL=C cut -c1-200; }
+if [ "$rc" -gt 128 ] && sig=$(kill -l $((rc - 128)) 2>/dev/null); then why=signal detail="SIG${sig#SIG}, ruby status $rc"
+else why=ruby-failed detail="status $rc"; fi
+[ -z "$err" ] || detail="$detail: ${err%%$'\n'*}"
+# The log's guards in shell (as say's log_unsafe): no symlink, no FIFO, and a regular file with one link if
+# it is there. The check and the append are two steps, as in say: the gap is documented there.
+[ -d "${tf%/*}" ] || [ "$tf" = messages-trace.log ] || exit 0
+[ ! -L "$tf" ] && [ ! -p "$tf" ] || exit 0
+[ ! -e "$tf" ] || { [ -f "$tf" ] && [ "$(fs_links "$tf")" = 1 ]; } || exit 0
+(umask 077; printf '%s\t%s\t%s\t%s\n' "$(date +%Y-%m-%dT%H:%M:%S)" "$(plain "$from")" "$why" "$(plain "$detail")" >> "$tf") 2>/dev/null
 exit 0

@@ -2259,6 +2259,19 @@ cmd_status() {
     echo "watcher: not running"
   fi
   watch_notice
+  trace_notice
+}
+
+# One notice when the SendMessage hook left lines in its trace (#303): lines it did not write to the message
+# log, each with why (docs/messaging.md, The message log). It gives their count and the time of the last, and
+# where the file is. Only a regular file is read, not through a link, and never a FIFO (a read would wait on
+# it). A seat can write the file in other ways than its Edit tool, so what is printed from it is escaped.
+trace_notice() {
+  local t="$STATE/messages-trace.log" n last
+  [ -f "$t" ] && [ ! -L "$t" ] && [ -s "$t" ] || return 0
+  n=$(wc -l < "$t" 2>/dev/null | tr -d ' ') && [ -n "$n" ] || return 0
+  last=$(tail -n 1 "$t" 2>/dev/null | cut -f1)
+  echo "NOTICE message log: $n line(s) in the trace of the SendMessage hook, each a call it did not log and why, the last at $(log_field "$last"): see $(log_field "$t") (docs/messaging.md, The message log)"
 }
 
 # One notice per seat whose input box refused SAY_NOTICE_COUNT or more sends (#212), for the owner or the

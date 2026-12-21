@@ -324,7 +324,33 @@ Each `SendMessage` from a seat appends one line in the same format, written by `
   the log without a trace.
 
 The hook prints nothing and always exits 0, so a log it cannot write costs that line, never the message
-or the tool result. Looking up the seat behind a `uds:` address (with `ps` and `tmux`) gives up after
+or the tool result. A call the hook does not log leaves a trace instead ([#303](../../../issues/303)): one
+line in `messages-trace.log`, beside `messages.log`, of four tab-separated fields: the time, the sender,
+why, and a detail of at most 200 characters. Why is one of:
+
+- `no-folder`: the log's folder is not a directory. The trace goes in that folder, so this one is never
+  written; it is named for completeness;
+- `not-regular-file`: what is at `messages.log` is not a regular file with one link (the detail gives its
+  type and link count);
+- `error`: opening or writing the log raised. The detail is the error's class, and for a system error its
+  message, which names the path (`Errno::EACCES: Permission denied @ rb_sysopen - <path>`). A symlink
+  at the log is one of these (`Errno::ELOOP`). Any other error's message is left out, as it could quote
+  the hook input;
+- `not-sendmessage`: the hook input names another tool, or none (`tool_name Bash`, `tool_name (none)`);
+- `signal`: ruby was ended by a signal (`SIGTERM`, or `SIGKILL, ruby status 137` when the shell saw it);
+- `ruby-failed`: ruby exited with another status, or did not start. The detail is the status and the
+  first line of its error output, each byte outside printable ASCII written as `?`.
+
+The trace never holds the message, the recipient or the tool response, so nothing of a message to or
+from a security seat reaches it. It is written under the log's guards (no symlink, no FIFO, a regular
+file with one link, created `0600`), and every seat has an `Edit` deny on it as on the log. A trace that
+cannot be written is dropped, and the hook still prints nothing. When the trace has lines, `status`
+prints one `NOTICE message log` line with their count, the time of the last and the file's path. Read
+the file to see why; once the cause is understood, move the file aside to clear the notice. A line
+there means a message went unlogged, or a call reached the hook that should not have: file an issue
+with the line.
+
+Looking up the seat behind a `uds:` address (with `ps` and `tmux`) gives up after
 2 seconds, killing what it started, and the address is then written as given. The message is written to
 `messages.log` only, which holds every native message in full, private reports to the EM among them,
 except a message to or from a security seat (below): every seat but `em` has a `Read` deny on it (see

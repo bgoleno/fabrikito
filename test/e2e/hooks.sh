@@ -59,16 +59,18 @@ smlog() { local n payload rs=${4:-}
     j = { "hook_event_name" => ENV["EV"], "tool_name" => "SendMessage", "tool_input" => { "to" => u.("TO"), "message" => u.("M") } }
     ENV["EV"] == "PostToolUseFailure" ? j["error"] = "boom" : j["tool_response"] = JSON.parse(ENV["RS"])
     print JSON.generate(j)')
-  n=$(wc -l < $LG)
+  n=$(wc -l < $LG); tn=$(cat $T/lstate/messages-trace.log 2>/dev/null | wc -l)
   out=$(printf '%s' "$payload" | $SRC/lib/log_message.sh $LG w9 tt-em=em tt-w1=w1 tt-w2=w2 2>&1); rc=$?
+  tn=$(( $(cat $T/lstate/messages-trace.log 2>/dev/null | wc -l) - tn ))
   line=$(tail -n +$((n + 1)) $LG); [ "$(wc -l < $LG)" -eq $((n + 1)) ] || line="<$(( $(wc -l < $LG) - n )) lines>"; }
 # hlogged <to> <message> <recipient> <outcome> <escaped> <what> [event] [response]: one line, in say's
 # format, with say's escaping, reversible with printf %b, and nothing printed (the tool result stands).
+# A message logged leaves no line in the trace beside the log (#303).
 hlogged() { smlog "$1" "$2" "${7:-}" "${8:-}"
-  if [ $rc = 0 ] && [ -z "$out" ] && [ "$(printf '%s\n' "$line" | cut -f2-4)" = "w9	$3	$4" ] && [ "$(printf '%s\n' "$line" | cut -f5-)" = "$5" ] \
+  if [ $rc = 0 ] && [ -z "$out" ] && [ "$tn" = 0 ] && [ "$(printf '%s\n' "$line" | cut -f2-4)" = "w9	$3	$4" ] && [ "$(printf '%s\n' "$line" | cut -f5-)" = "$5" ] \
     && { [ "$5" = '[body not logged: unresolved address]' ] && ! printf '%s' "$line" | grep -qF "$2" || [ "$(printf '%b' "$(printf '%s\n' "$line" | cut -f5-)")" = "$2" ]; } && printf '%s\n' "$line" | cut -f1 | grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}$'; then
     ok "SendMessage log: $6"
-  else bad "SendMessage log: $6 (rc=$rc)"; echo "$out"; printf '%s\n' "$line" | od -c | head -4; fi; }
+  else bad "SendMessage log: $6 (rc=$rc, trace +$tn)"; echo "$out"; printf '%s\n' "$line" | od -c | head -4; fi; }
 hlogged tt-w2 'hello w2' w2 sent 'hello w2' "a message to a roster session is logged with its role id, sent"
 hlogged 'tt-w1 [3fa9c1]' 'with a ref' w1 sent 'with a ref' "a session name with its [ref] is logged as the role id"
 hlogged other-team-fs1 'off roster' other-team-fs1 sent 'off roster' "a recipient that is not on the roster is logged as given"
@@ -225,4 +227,98 @@ trchk "with two triage roles, a message to a role that holds none (the control) 
 trchk "with no --triage argument, a message to a role the team file named is logged in full, and sec alone is held back" w9 "" tt-sec2 "old settings CONTROL-492-g" "w9	sec2	sent	old settings CONTROL-492-g"
 trchk "with no --triage argument, a message to sec is logged without its body, as before" w9 "" tt-sec "old settings SENTINEL-492-h" "w9	sec	sent	[body not logged: sec]"
 trchk "with --triage= naming no role (sec has triage: false), a message to sec is logged in full" w9 --triage= tt-sec "none held CONTROL-492-i" "w9	sec	sent	none held CONTROL-492-i"
+echo "--- the trace of a call the log hook did not log (#303)"
+# Each case has a state folder of its own under $T/trst, so one case's log or trace cannot pass for another's.
+# The message holds SENTINEL-303, which must never be in a trace. --tmux-socket names a socket that is not
+# there, so no lookup calls ruby or tmux before the hook's own ruby (the stand-ins below replace ruby).
+TRMSG='{"hook_event_name":"PostToolUse","tool_name":"SendMessage","tool_input":{"to":"tt-w2","message":"text SENTINEL-303-body"},"tool_response":{"success":true}}'
+# trrun <folder> <hook input> [VAR=value ...]: runs the hook as w9 with the log <folder>/messages.log, its stdout
+# and stderr kept apart; sets rc, tout, terr, tlog (lines the log gained) and tline (what the trace gained: the
+# line, or <n lines>). Never on a FIFO: cat would wait on it.
+trrun() { local f=$1 in=$2 n0 t0 t1; shift 2
+  n0=$(cat $f/messages.log 2>/dev/null | wc -l); t0=$(cat $f/messages-trace.log 2>/dev/null | wc -l)
+  printf '%s' "$in" | env "$@" $SRC/lib/log_message.sh --tmux-socket=$T/no-such-sock-303 $f/messages.log w9 tt-w2=w2 >$T/trout 2>$T/trerr; rc=$?
+  tout=$(cat $T/trout); terr=$(cat $T/trerr); tlog=$(( $(cat $f/messages.log 2>/dev/null | wc -l) - n0 ))
+  t1=$(cat $f/messages-trace.log 2>/dev/null | wc -l)
+  tline=$(tail -n +$((t0 + 1)) $f/messages-trace.log 2>/dev/null); [ "$t1" -eq $((t0 + 1)) ] || tline="<$((t1 - t0)) lines>"; }
+# traced <what> <folder> <why> <detail ERE>: the hook exited 0 and printed nothing, on stdout or stderr; the log
+# gained no line; the trace gained one of four fields, a time, w9, <why> and a detail matching <detail ERE>; the
+# trace holds no message text; and it is a regular file with no group or other permission.
+traced() {
+  if [ $rc = 0 ] && [ -z "$tout" ] && [ -z "$terr" ] && [ "$tlog" = 0 ] && [ "$(printf '%s\n' "$tline" | awk -F'\t' '{ print NF }')" = 4 ] \
+    && printf '%s\n' "$tline" | cut -f1 | grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}$' && [ "$(printf '%s\n' "$tline" | cut -f2-3)" = "w9	$3" ] \
+    && printf '%s\n' "$tline" | cut -f4 | grep -qE "$4" && ! grep -qF SENTINEL-303 $2/messages-trace.log && [ ! -L $2/messages-trace.log ] && [ "$(fs_mode $2/messages-trace.log)" = 600 ]; then
+    ok "log hook trace (#303): $1"
+  else bad "log hook trace (#303): $1 (rc=$rc, log +$tlog)"; printf 'stdout [%s] stderr [%s]\n' "$tout" "$terr"; printf '%s\n' "$tline" | od -c | head -6; fi; }
+TRD=$T/trst; mkdir -p $TRD/a $TRD/b $TRD/c $TRD/d $TRD/e $TRD/f $TRD/g $TRD/h $TRD/i $TRD/j $TRD/k $TRD/l
+# The control: a message logged leaves no trace file at all, and nothing printed.
+trrun $TRD/a "$TRMSG"
+[ $rc = 0 ] && [ -z "$tout" ] && [ -z "$terr" ] && [ "$tlog" = 1 ] && [ ! -e $TRD/a/messages-trace.log ] \
+  && ok "log hook trace (#303): a message logged leaves no trace file, and the hook prints nothing" || { bad "log hook trace (#303): a logged message (rc=$rc, log +$tlog)"; ls -la $TRD/a; }
+# Path 2: what is at the log is not a regular file with one link.
+: > $TRD/b/messages.log; ln $TRD/b/messages.log $T/trst-b-hard
+trrun $TRD/b "$TRMSG"; rm -f $T/trst-b-hard
+traced "a hard link at the log: not-regular-file, with its type and link count" $TRD/b not-regular-file '^file, 2 links$'
+# Path 3: the open raises. A symlink at the log (O_NOFOLLOW), a log the owner cannot write, and the log's
+# folder made read-only with the trace already there (a log not there yet cannot be made).
+printf 'sentinel 303\n' > $T/trst-c-target; ln -s $T/trst-c-target $TRD/c/messages.log
+trrun $TRD/c "$TRMSG"
+traced "a symlink at the log: error, Errno::ELOOP, the link not written through" $TRD/c error '^Errno::ELOOP: .*messages\.log$'
+[ "$(cat $T/trst-c-target)" = 'sentinel 303' ] || bad "log hook trace (#303): the file behind the symlink was written"
+: > $TRD/d/messages.log; chmod 400 $TRD/d/messages.log
+if [ -w $TRD/d/messages.log ]; then skip "log hook trace (#303): a log the owner cannot write: error, Errno::EACCES" "this user writes a file of mode 0400 (root)"
+else trrun $TRD/d "$TRMSG"; traced "a log the owner cannot write: error, Errno::EACCES" $TRD/d error '^Errno::EACCES: .*messages\.log$'; fi
+chmod 600 $TRD/d/messages.log
+(umask 077; : > $TRD/e/messages-trace.log); chmod 500 $TRD/e
+trrun $TRD/e "$TRMSG"; chmod 700 $TRD/e
+if [ ! -e $TRD/e/messages.log ]; then traced "the log's folder read-only, the trace already there: error, Errno::EACCES" $TRD/e error '^Errno::EACCES: .*messages\.log$'
+else skip "log hook trace (#303): the log's folder read-only: error, Errno::EACCES" "this user writes into a folder of mode 0500 (root)"; fi
+# Path 4: the input names another tool, or none.
+trrun $TRD/f '{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"echo SENTINEL-303-cmd"}}'
+traced "input for another tool: not-sendmessage, naming the tool" $TRD/f not-sendmessage '^tool_name Bash$'
+trrun $TRD/f '{"hook_event_name":"PostToolUse","tool_input":{"to":"tt-w2","message":"SENTINEL-303-notool"}}'
+traced "input with no tool_name: not-sendmessage, (none)" $TRD/f not-sendmessage '^tool_name \(none\)$'
+# Path 5: ruby ends, or does not start. A stand-in ruby first on PATH: killed (KILL, which the shell does not
+# report, and INT, which ruby itself would take), or failing with an error output whose first line holds a tab
+# and an ESC, and whose second line holds the message text: only the first is kept, as plain text.
+mkdir -p $T/trruby-kill $T/trruby-int $T/trruby-fail
+printf '#!/bin/sh\nkill -KILL $$\n' > $T/trruby-kill/ruby; printf '#!/bin/sh\nkill -INT $$\n' > $T/trruby-int/ruby
+printf '#!/bin/sh\nprintf "boom\\t\\033[31mred\\nSENTINEL-303-err\\n" >&2\nexit 3\n' > $T/trruby-fail/ruby
+chmod +x $T/trruby-kill/ruby $T/trruby-int/ruby $T/trruby-fail/ruby
+trrun $TRD/g "$TRMSG" "PATH=$T/trruby-kill:$PATH"
+traced "ruby killed (KILL): signal, SIGKILL and its status" $TRD/g signal '^SIGKILL, ruby status 137$'
+trrun $TRD/h "$TRMSG" "PATH=$T/trruby-int:$PATH"
+traced "ruby ended by INT: signal, SIGINT and its status" $TRD/h signal '^SIGINT, ruby status 130$'
+trrun $TRD/i "$TRMSG" "PATH=$T/trruby-fail:$PATH"
+traced "ruby failed: ruby-failed, its status and the first line of its error output as plain text" $TRD/i ruby-failed '^status 3: boom\?\?\[31mred$'
+# A signal ruby takes as an exception is traced by ruby itself, once: a stand-in ps (the uds: lookup) sends
+# TERM to the ruby that started it.
+mkdir -p $T/trps && printf '#!/bin/sh\nkill -TERM $PPID\nexec sleep 5\n' > $T/trps/ps && chmod +x $T/trps/ps
+trrun $TRD/j '{"hook_event_name":"PostToolUse","tool_name":"SendMessage","tool_input":{"to":"uds:/tmp/cc-socks/999999996.sock","message":"SENTINEL-303-term"},"tool_response":{"success":true}}' "PATH=$T/trps:$PATH"
+traced "ruby ended by TERM during the uds: lookup: signal, SIGTERM, one line" $TRD/j signal '^SIGTERM$'
+# A trace that cannot be written is dropped: a symlink at the trace, beside a hard link at the log (ruby's
+# writer) and beside a ruby that fails (the shell's): nothing written through, exit 0, nothing printed.
+printf 'sentinel 303\n' > $T/trst-k-target; ln -s $T/trst-k-target $TRD/k/messages-trace.log
+: > $TRD/k/messages.log; ln $TRD/k/messages.log $T/trst-k-hard
+o1=$(printf '%s' "$TRMSG" | $SRC/lib/log_message.sh --tmux-socket=$T/no-such-sock-303 $TRD/k/messages.log w9 2>&1); r1=$?; rm -f $T/trst-k-hard
+o2=$(printf '%s' "$TRMSG" | PATH=$T/trruby-fail:$PATH $SRC/lib/log_message.sh --tmux-socket=$T/no-such-sock-303 $TRD/k/messages.log w9 2>&1); r2=$?
+[ $r1 = 0 ] && [ $r2 = 0 ] && [ -z "$o1$o2" ] && [ "$(cat $T/trst-k-target)" = 'sentinel 303' ] && [ -L $TRD/k/messages-trace.log ] && [ ! -s $TRD/k/messages.log ] \
+  && ok "log hook trace (#303): a symlink at the trace is not written through, by ruby or by the shell; exit 0, nothing printed" || { bad "log hook trace (#303): a symlink at the trace ($r1 $r2)"; echo "$o1$o2"; cat $T/trst-k-target; }
+# Path 1: the log's folder is missing. The trace would go in that folder too, so there is none: nothing is made.
+o1=$(printf '%s' "$TRMSG" | $SRC/lib/log_message.sh --tmux-socket=$T/no-such-sock-303 $TRD/l/no-such-dir/messages.log w9 2>&1); r1=$?
+[ $r1 = 0 ] && [ -z "$o1" ] && [ ! -e $TRD/l/no-such-dir ] && [ -z "$(ls -A $TRD/l)" ] \
+  && ok "log hook trace (#303): the log's folder missing: nothing made, no trace (it would be in that folder), exit 0, nothing printed" || { bad "log hook trace (#303): missing folder ($r1)"; echo "$o1"; ls -la $TRD/l; }
+# status: one NOTICE when the trace has lines, with their count, the time of the last and the file; none
+# without them, and none for a trace that is a symlink (not read through it). Made by the hook itself, on
+# the main team's state folder, then removed, so no later area sees it.
+TRS=$T/state/messages-trace.log
+trst() { $S -c $T/team.yaml status 2>&1 | grep '^NOTICE message log'; }
+[ ! -e $TRS ] && [ -z "$(trst)" ] && ok "status (#303): no trace, no notice about it" || { bad "status (#303): a notice with no trace"; trst; }
+for i in 1 2; do printf '{"tool_name":"Bash","tool_input":{"command":"ls"}}' | $SRC/lib/log_message.sh $T/state/messages.log em >/dev/null 2>&1; done
+tlast=$(tail -n 1 $TRS 2>/dev/null | cut -f1); st=$(trst)
+[ "$(wc -l < $TRS 2>/dev/null | tr -d ' ')" = 2 ] && [ "$(printf '%s\n' "$st" | grep -c .)" = 1 ] && echo "$st" | grep -qF "2 line(s)" && echo "$st" | grep -qF "the last at $tlast:" \
+  && echo "$st" | grep -qF "messages-trace.log" && ok "status (#303): two trace lines give one notice, with their count, the time of the last and the file" || { bad "status (#303): the trace notice"; echo "$st"; cat $TRS; }
+mv $TRS $T/trst-status; ln -s $T/trst-status $TRS
+[ -z "$(trst)" ] && ok "status (#303): a symlink at the trace is not read through: no notice" || { bad "status (#303): read through a symlink"; trst; }
+rm -f $TRS $T/trst-status
 e2e_end=hooks # the last line: test/e2e.sh checks that the file ran to here
