@@ -58,12 +58,20 @@ Roles without the switch never run it. The example gives it to the engineers and
   `~/.claude/settings.json` had switched them all off. A seat without a gate gets the same key
   unless your own settings switch all hooks off when `up` writes its settings, so a settings file
   in its folder cannot switch its session-start note and message log off either.
-- The stop gate does not take the [run-exclusive](#one-heavy-run-at-a-time) lock yet
-  ([#236](../../../issues/236)). A wait for it would count against `repo.gate_timeout` and come back as a
-  failing gate, sending the seat back for a failure that is not real. The same holds for a gate command
-  that takes the lock itself, as this repository's `test/e2e.sh` does
-  ([#309](../../../issues/309)): while another heavy run holds the lock, such a gate waits inside its
-  time limit.
+- The stop gate runs under the [run-exclusive](#one-heavy-run-at-a-time) lock, and never waits for it
+  ([#236](../../../issues/236)):
+  - **Lock free:** the hook takes it (`run-exclusive --try`), runs the gate, and lets it go when the gate
+    ends, however it ends: a pass, a failure, or a kill by `repo.gate_timeout`. A gate command that takes
+    the lock itself, as this repository's `test/e2e.sh` does ([#309](../../../issues/309)), runs at once
+    inside it, as any nested run does.
+  - **Lock held**, or another run waiting for it: no gate runs. The seat is sent back at once, told who
+    holds the lock and since when, and to stop again when that run is done. The stop does not count toward
+    `repo.gate_max_blocks`. A wait would count against `repo.gate_timeout` and come back as a failing
+    gate, sending the seat back for a failure that is not real. A seat that stops on purpose while
+    another run holds the lock is sent back each time until Claude Code's own limit of 8 continuations
+    ends the loop.
+  - The hook's log then holds only the line that says who holds the lock, in place of the last gate's
+    output.
 
 ## On a pull request
 
@@ -194,6 +202,16 @@ does not wait a second time.
 - **It waits, and never fails for a busy lock.** It prints who holds the lock (role, team file, pid,
   folder), since when and the command, then a reminder every 5 minutes, and "got the lock" when its
   turn comes. Ctrl-C while waiting exits 130 without running anything.
+- **`--try` does not wait** ([#236](../../../issues/236)): `fabrikito run-exclusive --try -- <command>` takes the
+  lock only if it can at once, and is for a caller whose wait would count against a time limit (the
+  [stop gate](#how-it-behaves)).
+  - **Lock free:** the command runs as above, with the same holder record and nesting, and the same release.
+  - **Lock not free:** nothing runs and it exits 75 (`EX_TEMPFAIL`, "try again later"), with one line on
+    stderr naming the holder and since when. It counts as not free while another run holds it, or while a
+    run is waiting in the queue, so it never passes a waiting run. On the default lock it needs the
+    old-name lock too, on the same terms.
+  - **Telling 75 apart:** a command can exit 75 itself. A caller that must tell the two apart has the
+    command mark that it started, as `lib/stop_gate.sh` does.
 - **The command** is an argument list, not a shell string (write a pipeline as `bash -c '...'`). It
   runs in the caller's process group, so a pager or a prompt works at a terminal and Ctrl-C reaches it.
   The exit status is the command's, or 128 plus the signal that ended it. It needs no team file, so it
