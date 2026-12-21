@@ -60,7 +60,7 @@ before=$(runs); gate s11 $T/g $T/gl-gate.sh
 # Lock held by another run: the hook returns at once, runs no gate, says who holds it and since when, and
 # leaves the count as it was, in a turn it already sent back too. The gate's limit is 30s: a hook that
 # waited for the lock would end on it and say "timed out".
-rm -f $T/gl-up $T/gl-go
+rm -f "$T/gl-up" "$T/gl-go"
 TEAM_ROLE=gl-holder ruby $SRC/lib/run_exclusive.rb -- sh -c 'touch "$0"; until [ -e "$1" ]; do sleep 0.1; done' $T/gl-up $T/gl-go 2>/dev/null &
 glh=$!
 gl_until "[ -e $T/gl-up ]"
@@ -73,7 +73,7 @@ before=$(runs); bounces_before=$bounces; ACTIVE=true gate s12; r1=$rc; e1=$err; 
 # Its holder killed mid-run (SIGKILL: nothing of it cleans up): the system lets the lock go, and the next
 # stop runs the gate.
 kill -KILL $glh; wait $glh 2>/dev/null
-touch $T/g-pass; before=$(runs); gate s12; rm -f $T/g-pass
+touch $T/g-pass; before=$(runs); gate s12; rm -f "$T/g-pass"
 [ $rc = 0 ] && [ "$(runs)" = $((before + 1)) ] && [ "$(gl_probe)" = free ] \
   && ok "lock held by a run killed mid-run: the next stop takes the lock, runs the gate, and lets the lock go" || { bad "the stop gate after the holder was killed (rc=$rc, gate runs $before -> $(runs))"; echo "$err"; }
 # A gate that exits 75 itself (the code a busy lock gives) is a failing gate like any other: it ran.

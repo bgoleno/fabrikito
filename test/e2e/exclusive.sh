@@ -873,7 +873,7 @@ out=$(TEAM_ROLE=ty rx_bound $S run-exclusive --try -- sh -c 'echo ran >> "$0"' $
 held=$(sed -n 's/.*"pid":\([0-9]*\).*/\1/p' "$FABRIKITO_RUN_LOCK.holder" 2>/dev/null)
 touch $rx/go; rx_wait $h; hrc=$?
 [ $rc = 75 ] && [ ! -e $rx/try.ran ] && [ "$held" = "$h" ] && [ ! -e "$FABRIKITO_RUN_LOCK.queue" ] && [ $hrc = 0 ] \
-  && echo "$out" | grep -qF "run-exclusive: busy: the lock ($FABRIKITO_RUN_LOCK) is not free now: held by tx" && echo "$out" | grep -q "held by tx[^(]* (pid $h, in .*), holding since [0-9-]*T[0-9:]*: $rx/hold T. The command was not run" \
+  && echo "$out" | grep -qF "run-exclusive: busy: the lock ($FABRIKITO_RUN_LOCK) is not free now: held by tx" && echo "$out" | grep -q "held by tx[^(]* (pid $h, in .*), holding since [0-9-]*T[0-9:]*: $rx/hold T .*\. The command was not run$" \
   && ok "run-exclusive --try: with the lock held it runs nothing, exits 75 at once naming the holder and since when, and takes no place in the queue" || { bad "run-exclusive --try with the lock held (rc=$rc, holder record pid: $held, holder $h rc $hrc)"; echo "$out"; }
 # Nested: the outer run holds the lock, so only the nesting check lets the inner --try run.
 inner=$(rx_bound $S run-exclusive -- sh -c '"$0" run-exclusive --try -- echo inner' $S 2>&1)
