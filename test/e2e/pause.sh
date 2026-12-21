@@ -520,7 +520,7 @@ else
   skip "up refuses a resume record it cannot read, and goes on with the other seats (#769)" "a file of mode 000 is readable here (a run as root)"
 fi
 # git words this refusal by how its refs are stored (#784), so the case matches text both forms hold.
-pzm_tt_err="cannot lock ref"
+pzm_tt_err="'refs/heads/pzm-tt' exists; cannot create 'refs/heads/pzm-tt/x'"
 ! pzm_up rs22 && [ ! -e "$(pzm_wt rs22)" ] && pzm_rf rs22 "git worktree add of branch pzm-tt/x failed" && pzm_rf rs22 "$pzm_tt_err" && [ -f $PZMS/resume/rs22 ] \
   && ok "up refuses a seat whose branch git cannot make (a local branch named as its folder), and goes on with the other seats (#769)" || { bad "up with a branch git worktree add refuses"; pzm_show 22; }
 pzm_up rs23 && pzm_br rs23 pzm-tt3 $pzm_c1 && echo "$out" | grep -qF "rs23: the local branch pzm-tt3 tracked refs/heads/main: up unset that, as a resumed branch has no upstream" \
