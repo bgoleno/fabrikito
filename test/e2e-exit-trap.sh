@@ -225,6 +225,27 @@ killed_own_once; check "second TERM: the server is still stopped, once, through 
 [ -n "$top" ] && [ ! -e "$top" ]; check "second TERM: the scratch folder is still removed" $?
 finish
 
+echo "--- a TERM inside the live area: its servers and its live-env environments do not outlive the run (#345)"
+# The live area starts tmux servers on sockets of its own under the scratch folder ($T/skf/tmux-<uid>/default,
+# $T/tmux/sw-a/s, and others), and live-env.sh environments under /tmp, each written down in $T/live-envs as
+# it is made. A run stopped there must stop each such server by its own socket, while the socket is there, and
+# bring each environment down with live-env.sh down, which removes its folder. The fixture makes the sockets
+# (files only) and the record, as the live area would, then a TERM ends the run.
+nested 'xt_socket "$xt_sock"; xt_mark "at the start"
+mkdir -p -m 700 "$T/skf/tmux-$(id -u)" "$T/tmux/sw-a"; xt_socket "$T/skf/tmux-$(id -u)/default"; xt_socket "$T/tmux/sw-a/s"
+printf "%s\n" /tmp/sf-live.xt345a /tmp/sf-live.xt345b > "$T/live-envs"
+kill -TERM $$
+xt_mark "after the TERM"'
+[ "$marks" = "at the start: kept" ] && [ "$rc" != 0 ] && [ "$(aborted)" = 1 ]; check "live area: the TERM runs the cleanup once, in the run's own shell (exit $rc)" $?
+xt_k() { [ "$(grep -cxF "tmux	tmpdir=$t/tmux	dir=yes	TMUX=unset	sock=yes	-S $1 kill-server" "$LOG")" = 1 ]; }
+xt_k "$own" && xt_k "$t/skf/tmux-$uid/default" && xt_k "$t/tmux/sw-a/s"
+check "live area: each server is stopped once, through its own socket (-S), while the socket is there" $?
+[ "$(grep -c '^tmux	' "$LOG")" = 3 ]; check "live area: no other tmux call is made" $?
+[ "$(grep -c '^live-env	' "$LOG")" = 2 ] && grep -qxF "live-env	down /tmp/sf-live.xt345a" "$LOG" && grep -qxF "live-env	down /tmp/sf-live.xt345b" "$LOG"
+check "live area: each live-env environment written down is brought down with live-env.sh down, once" $?
+[ -n "$top" ] && [ ! -e "$top" ]; check "live area: the scratch folder is removed" $?
+finish
+
 # The tmux guard in a run (#307). A call the guard refuses must show three things: a status that is not 0,
 # the guard's message naming the call, and no line from the stand-in, which is all a real tmux would get.
 # refused_tries <n>: the fixture's last n tmux calls all failed at the guard, each named in its message
