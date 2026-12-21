@@ -124,9 +124,10 @@ Options:
     the branch `up` made for it while it is still at that tip; the record is kept, and the next `up` makes
     both again ([#779](../../../issues/779)).
   - A local branch of that name is used when it is at the remote tip and checked out in no worktree, and
-    is left as it is if the setup then fails. If it tracks a branch (one cut without `--no-track` tracks the
-    base), or has a push remote of its own (`branch.<name>.pushRemote`), `up` unsets each and says so, so
-    that a bare `git push` from the seat goes nowhere it did not name.
+    is left as it is, its settings included, if the setup then fails. If it tracks a branch (one cut without
+    `--no-track` tracks the base), or has a push remote of its own (`branch.<name>.pushRemote`), `up` unsets
+    each once the setup is done and says so, so that a bare `git push` from the seat goes nowhere it did not
+    name.
   - A record with an empty `branch` (a seat paused detached in the base) changes nothing: the worktree is
     made from the base, as with no record.
   - A worktree that is there is never altered: a record for its seat gives a notice, and is kept. The notice

@@ -1306,8 +1306,10 @@ ensure_worktree() {
     # there only at that same tip and checked out nowhere (resume_fetch), so -B moves nothing.
     # git can still refuse the branch (a local branch named as a folder of it, one another worktree is rebasing):
     # the add runs in a condition, so that refuses this seat alone rather than ending up under set -e (tl on #774).
-    # A branch up makes here (-b, no local one was there) is deleted by setup_failed if the setup then fails, so
-    # that a failed start leaves no branch behind (tl on #774, #779); one that was there (-B) is left as it is.
+    # A branch up makes here (-b, no local one was there) is deleted by setup_failed if the setup then fails, while it
+    # is still at the tip up made it at (tl on #774, #779); one that was there (-B) is left as it is. A failed add is
+    # not a failed setup, and deletes nothing: git can make the branch and then fail on the path (a file there), and
+    # that branch, at the tip and checked out nowhere, is the local branch the next up takes (sec on #783).
     if [ -z "$RS_LOCAL" ]; then t=-b BOOT_BRANCH=$RS_BRANCH BOOT_TIP=$RS_TIP; else t=-B; fi
     if ! n=$(git -C "$REPO" worktree add --no-track "$t" "$RS_BRANCH" -- "$dir" "$RS_TIP" 2>&1 >/dev/null); then
       trap - INT TERM HUP
@@ -1316,23 +1318,6 @@ ensure_worktree() {
       resume_refused "$id"; return 0
     fi
     echo "  created worktree $(log_field "$dir") on branch '$(log_field "$RS_BRANCH")' at ${RS_TIP:0:12}, from its resume record ($(log_field "$RS_REMOTE/$RS_BRANCH"))"
-    # --no-track sets no upstream, but keeps one the local branch had (-B): a bare git push from the seat would go
-    # there, the base for a branch cut without --no-track (tl on #774).
-    if n=$(git -C "$dir" config --get "branch.$RS_BRANCH.merge" 2>/dev/null); then
-      if git -C "$dir" branch --unset-upstream >/dev/null 2>&1; then
-        echo "  $id: the local branch $(log_field "$RS_BRANCH") tracked $(log_field "$n"): up unset that, as a resumed branch has no upstream"
-      else
-        echo "  warning: $id: the local branch $(log_field "$RS_BRANCH") tracks $(log_field "$n"), and up could not unset that: run git -C $(log_field "$dir") branch --unset-upstream before the seat pushes" >&2
-      fi
-    fi
-    # --unset-upstream leaves branch.<b>.pushRemote, where a bare git push still goes (sec on #774, #779).
-    if n=$(git -C "$dir" config --get "branch.$RS_BRANCH.pushRemote" 2>/dev/null); then
-      if git -C "$dir" config --unset-all "branch.$RS_BRANCH.pushRemote" >/dev/null 2>&1; then
-        echo "  $id: the local branch $(log_field "$RS_BRANCH") pushed to $(log_field "$n") (branch.$(log_field "$RS_BRANCH").pushRemote): up unset that, as a resumed branch pushes only where the seat names"
-      else
-        echo "  warning: $id: the local branch $(log_field "$RS_BRANCH") pushes to $(log_field "$n"), and up could not unset that: run git -C $(log_field "$dir") config --unset-all branch.$(log_field "$RS_BRANCH").pushRemote before the seat pushes" >&2
-      fi
-    fi
     if [ "$RS_TIP" != "$RS_HEAD" ]; then
       n=$(git -C "$REPO" rev-list --count "$RS_HEAD..$RS_TIP")
       echo "  $id: $(log_field "$RS_REMOTE/$RS_BRANCH") is $n commit(s) ahead of the head its resume record names (${RS_HEAD:0:12}): the seat starts at the remote tip, ${RS_TIP:0:12}"
@@ -1350,6 +1335,28 @@ ensure_worktree() {
     BOOT_DIR="" BOOT_NEW=""
   fi
   BOOT_BRANCH="" BOOT_TIP=""
+  if [ "$RS_ACT" = use ]; then
+    # Only once the setup is done, so that a local branch that was there (-B) is left as it was, its settings too,
+    # when the setup fails (tl on #783, #779). The bootstrap runs with the branch's settings; the seat, which is what
+    # pushes, starts only after this.
+    # --no-track sets no upstream, but keeps one the local branch had (-B): a bare git push from the seat would go
+    # there, the base for a branch cut without --no-track (tl on #774).
+    if n=$(git -C "$dir" config --get "branch.$RS_BRANCH.merge" 2>/dev/null); then
+      if git -C "$dir" branch --unset-upstream >/dev/null 2>&1; then
+        echo "  $id: the local branch $(log_field "$RS_BRANCH") tracked $(log_field "$n"): up unset that, as a resumed branch has no upstream"
+      else
+        echo "  warning: $id: the local branch $(log_field "$RS_BRANCH") tracks $(log_field "$n"), and up could not unset that: run git -C $(log_field "$dir") branch --unset-upstream before the seat pushes" >&2
+      fi
+    fi
+    # --unset-upstream leaves branch.<b>.pushRemote, where a bare git push still goes (sec on #774, #779).
+    if n=$(git -C "$dir" config --get "branch.$RS_BRANCH.pushRemote" 2>/dev/null); then
+      if git -C "$dir" config --unset-all "branch.$RS_BRANCH.pushRemote" >/dev/null 2>&1; then
+        echo "  $id: the local branch $(log_field "$RS_BRANCH") pushed to $(log_field "$n") (branch.$(log_field "$RS_BRANCH").pushRemote): up unset that, as a resumed branch pushes only where the seat names"
+      else
+        echo "  warning: $id: the local branch $(log_field "$RS_BRANCH") pushes to $(log_field "$n"), and up could not unset that: run git -C $(log_field "$dir") config --unset-all branch.$(log_field "$RS_BRANCH").pushRemote before the seat pushes" >&2
+      fi
+    fi
+  fi
   # Once the worktree is made and set up, the record has done its work: kept, a later up after a migrate would put
   # the seat back on an old branch. A setup that fails stops up above, with the record kept.
   if [ "$RS_ACT" = use ] && pause_rm_record "$id"; then echo "  removed $id's resume record $(log_field "$RS_FILE")"; fi
@@ -1635,8 +1642,9 @@ setup_failed() {
     if ! git -C "$REPO" worktree remove --force "$BOOT_DIR" >/dev/null 2>&1; then
       echo "  warning: could not remove $(log_field "$BOOT_DIR"); remove it before the next up" >&2
     elif [ -n "$BOOT_BRANCH" ]; then
-      # Only while it is at the tip up made it at (update-ref checks that): a commit on it is work, and stays.
-      if git -C "$REPO" update-ref -d "refs/heads/$BOOT_BRANCH" "$BOOT_TIP" >/dev/null 2>&1; then
+      # Only while it is at the tip up made it at (update-ref checks that): a commit on it is work, and stays. An
+      # empty old value would delete it at any tip, so without a tip nothing is deleted (sec on #783).
+      if [ -n "$BOOT_TIP" ] && git -C "$REPO" update-ref -d "refs/heads/$BOOT_BRANCH" "$BOOT_TIP" >/dev/null 2>&1; then
         echo "  removed the branch $(log_field "$BOOT_BRANCH"), which up made for $BOOT_ID; its resume record is kept"
       else
         echo "  warning: could not remove the branch $(log_field "$BOOT_BRANCH"), which up made for $BOOT_ID at ${BOOT_TIP:0:12}: look at it (git -C $(log_field "$REPO") log -1 $(log_field "$BOOT_BRANCH")), and delete it before the next up" >&2
