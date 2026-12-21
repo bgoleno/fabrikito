@@ -56,11 +56,14 @@ with the old one, until it is handed over with the command the refusal prints
    git -C <install> worktree add --detach <releases>/fabrikito-<release> <release>
    ```
 
-2. Copy the team file and the project's prompts into it. Both are git-ignored, so the checkout starts
-   without them:
+2. Copy the team file, its host file if it has one, and the project's prompts into it. All are
+   git-ignored, so the checkout starts without them. The host file ([#768](../../../issues/768)) is read
+   from beside the team file: left behind, the release would run on the team file's own `state:` and
+   `repo.path`, which can be another state folder, and start a second set of seats beside the first:
 
    ```
    cp <install>/teams/<team>.yaml <releases>/fabrikito-<release>/teams/
+   [ ! -e <install>/teams/<team>.host.yaml ] || cp <install>/teams/<team>.host.yaml <releases>/fabrikito-<release>/teams/
    mkdir -p <releases>/fabrikito-<release>/projects
    cp -pR <install>/projects/<name> <releases>/fabrikito-<release>/projects/
    ```

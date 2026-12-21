@@ -217,7 +217,7 @@ team_path_clean() {
 # whether it is a real team's or a throwaway one (config_in_teams), so a name whose file in teams/ is a link that
 # leads out of teams/ is refused: such a file is named by its path, and then counts as outside teams/ for what
 # it reaches. A name ending in .host (myteam.host, myteam.host.yaml) is refused: teams/<team>.host.yaml is the
-# per-host file planned beside a team file (#704), never a team, and the list of teams leaves such files out.
+# per-host file beside a team file (#768), never a team, and the list of teams leaves such files out.
 # Only -c is read this way: TEAM_CONFIG is always a path.
 if [ -n "$config_named" ]; then
   # cfg_inside <file in teams/>: whether it is in teams/ by its real path, so a link that leads out is not (the
@@ -1651,6 +1651,8 @@ cmd_check() {
   fi
   install_line
   echo "team file : $(log_field "$CONFIG")"
+  # The host file beside the team file (#768), and each value it set: nothing when there is none.
+  cfg host_lines
   echo "team      : $TEAM (tmux prefix '$PREFIX')"
   echo "repo      : $GITHUB at $(log_field "$REPO") (origin must contain '$GITHUB', base $BASE)"
   docs_repos=$(cfg get repo.docs_repos)

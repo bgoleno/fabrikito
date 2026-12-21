@@ -1,0 +1,32 @@
+# A host file (#768): this host's values for the team file beside it. Its name is the team file's with .yaml (or
+# .yml) replaced by .host.yaml, so teams/myteam.yaml has teams/myteam.host.yaml. Keep it git-ignored, as
+# teams/* is: it names this host's paths, and the team file stays the same on every host.
+#
+# Each key it sets replaces the team file's value, for every command, hook and generated file, and gets the same
+# checks. TEAM_STATE_DIR still wins over its state:. `check` prints the host file and each value it set. It may set
+# only the keys below; any other key, a role the team file does not have, or a text that does not parse stops
+# every command, naming this file and the key. It is never a team file: -c refuses it, and the lookups of team
+# files under teams/ pass it over by its name.
+#
+# This example sets nothing (every line is a comment), so teams/example.yaml reads the same with it or without it.
+# Copy it beside your team file, as <team>.host.yaml, and set what differs on this host:
+#
+# repo:
+#   path: /path/to/this/hosts/checkout        # the project's main checkout on this host
+# storage:
+#   volume: /Volumes/YourDrive                # where the worktrees live on this host
+#   root: Projects/myproject-worktrees
+# state: ~/factory-state/myteam               # the team's state folder on this host
+# sessions:
+#   claude:
+#     wrapper: /path/to/a/wrapper             # the launcher that runs claude on this host
+# other_teams:                                # replaces the team file's whole list
+#   - { state: ~/factory-state/otherteam }
+# limits:                                     # replaces the team file's whole limits block
+#   host: { reserve: 4G }
+# roles:
+#   qa:
+#     tmpdir: /Volumes/YourDrive/tmp/myteam/qa
+#   docs:                                     # a project seat only
+#     workdir:
+#       path: /path/to/the/docs/checkout
