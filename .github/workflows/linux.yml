@@ -31,7 +31,7 @@ jobs:
     runs-on: ubuntu-24.04
     # A backstop only: the e2e step below stops the e2e itself at E2E_MINUTES and says so (#689), and this
     # limit is that plus 10 minutes for the steps before it (about 2) and the e2e's own cleanup.
-    timeout-minutes: 150
+    timeout-minutes: 215
     defaults:
       run:
         shell: bash
@@ -84,12 +84,13 @@ jobs:
         # run's own state folder, and RUNNER_TEMP is under the runner's home. It runs after a failed lint too,
         # so one run shows both; the job fails all the same.
         #
-        # The time limit (#689). A whole job took 70 to 73 minutes on a typical runner (#686's green run,
-        # 1h9m45s; another PR's, 1h12m56s) and 85 on the slowest green one seen (#688's, 1h25m18s). A runner
-        # about 40% slower took every area about 40% longer and was cancelled at 90 minutes inside its last
-        # area with no failing case (#686 at 53f247a). 140 minutes for the e2e is that slowest green run 1.4
-        # times over (about 119) with about 20 minutes left for the suite to grow, and about twice a typical
-        # run.
+        # The time limit (#689, raised by #787). In the last 72 green runs (2026-12-18 to 12-21) the e2e step
+        # took 95 minutes at the median and 131.3 at the slowest (run 50687146671, at 6354620). A runner
+        # about 40% slower took every area about 40% longer and reached the old 140-minute limit in its
+        # cleanup, after every area had run, with no failing case (run 50704170458, #783 at d862ae2), where
+        # a green run a few hours earlier had taken 98 (run 50696148135). 205 minutes for the e2e
+        # is that slowest green run 1.4 times over (about 184) with about 20 minutes left for the suite to
+        # grow, as #689 set it. The first limit, 140, rested on 85 minutes for the slowest green run then.
         #
         # The e2e runs under timeout(1), not the job's limit, so a run that reaches it is told apart from a
         # failing case: the step prints an error, shown with the PR's checks, naming the limit, the area it
@@ -98,7 +99,7 @@ jobs:
         # minutes later. A run that hits the limit fails the check all the same.
         if: ${{ !cancelled() }}
         env:
-          E2E_MINUTES: 140
+          E2E_MINUTES: 205
         run: |
           export TMPDIR=/tmp/fab-e2e-tmp
           mkdir -p "$TMPDIR"
