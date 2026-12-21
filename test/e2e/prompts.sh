@@ -324,6 +324,40 @@ if [ "$T/uni-$mc_e" -ef "$T/uni-$mc_ec" ]; then
 else
   skip "a project seat at repo.path in the other Unicode form gets the main-checkout text" "this disk tells NFC from NFD"
 fi
+echo "--- rule 6 lets a seat clean its own temp folder, the one roles.<id>.tmpdir names (#244)"
+# The owner's decision: a seat may always clean its own temp folder. Rule 6 names the folder the team file
+# gives the seat, which no other role's or team's overlaps (#300), and allows rm -rf on a path in it named in
+# full, never the folder itself or a pattern. A seat without the key is told nothing more: the $TMPDIR it
+# inherits may be a folder others share. The words stay on rule 6's one line, so no prompt grows by a line.
+tf_tw=$VOL/$ROOT/tmp/tm7/tw tf_tat=$VOL/$ROOT/tmp/tm7/tat
+tf_clean() { printf '; in your own temp folder, `%s`, `rm -rf` is allowed too, on a path in it that you name in full (never the folder itself, nor by a pattern).' "$1"; }
+sed -n '1,/^roles:$/p' $T/mc.yaml > $T/mt.yaml
+cat >> $T/mt.yaml <<Y
+  tw: { title: Tw, workdir: { type: worktree }, tmpdir: $tf_tw, prompt_text: "p" }
+  tat: { title: Tat, workdir: { type: project, path: $T/repo }, tmpdir: $tf_tat, prompt_text: "p" }
+  tno: { title: Tno, workdir: { type: worktree }, prompt_text: "p" }
+Y
+tfr() { TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb "$1" render "$2" 2>&1; }
+tf_bad=; p=$(tfr $T/mt.yaml tw | tr '\n' ' ' | tr -s ' ')
+case "$p" in *"No \`rm -rf\`, \`git reset --hard\` or \`git clean\` outside your own worktree$(tf_clean "$tf_tw")"*) ;; *) tf_bad="$tf_bad tw(rule6)";; esac
+case "$p" in *"$tf_tat"*) tf_bad="$tf_bad tw(names tat's folder)";; esac
+p=$(tfr $T/mt.yaml tat | tr '\n' ' ' | tr -s ' ')
+case "$p" in *"${mc_rule439%.}$(tf_clean "$tf_tat")"*) ;; *) tf_bad="$tf_bad tat(rule6)";; esac
+case "$p" in *"$tf_tw"*) tf_bad="$tf_bad tat(names tw's folder)";; esac
+[ -z "$tf_bad" ] && ok "a seat with roles.<id>.tmpdir may rm -rf a path in that folder named in full, a worktree seat and a main-checkout seat alike, and is told no other seat's folder" \
+  || { bad "rule 6 on a seat's own temp folder:$tf_bad"; tfr $T/mt.yaml tw | grep -o 'Destructive operations.\{0,400\}' | head -1; }
+# A seat without the key keeps rule 6 as it was, and the $TMPDIR it was started with is named nowhere.
+mkdir -p $T/tf-inherited; p=$(TMPDIR=$T/tf-inherited tfr $T/mt.yaml tno | tr '\n' ' ' | tr -s ' ')
+tf_bad=
+case "$p" in *"$mc_old_rule"*) ;; *) tf_bad="$tf_bad rule6";; esac
+case "$p" in *"temp folder"*|*"$T/tf-inherited"*|*"$tf_tw"*|*"$tf_tat"*) tf_bad="$tf_bad widened";; esac
+[ -z "$tf_bad" ] && ok "a seat without roles.<id>.tmpdir keeps rule 6 as it was, and no temp folder, its inherited TMPDIR included, is named for it to clean" \
+  || bad "rule 6 on a seat without a temp folder:$tf_bad"
+# The same seat with and without the key: the prompt has the same number of lines.
+grep -v '^  tw:' $T/mt.yaml > $T/mt2.yaml; printf '  tw: { title: Tw, workdir: { type: worktree }, prompt_text: "p" }\n' >> $T/mt2.yaml
+tf_n1=$(tfr $T/mt.yaml tw | wc -l | tr -d ' '); tf_n2=$(tfr $T/mt2.yaml tw | wc -l | tr -d ' ')
+[ "$tf_n1" -gt 0 ] && [ "$tf_n1" = "$tf_n2" ] && ok "rule 6's words on a seat's own temp folder add no line to its prompt ($tf_n1 lines with and without)" \
+  || bad "rule 6's temp folder words change the prompt's length ($tf_n1 with, $tf_n2 without)"
 echo "--- before a task, a seat cites the base's merge gate instead of a whole run of its own (#419)"
 # The owner's decision: the base was gated by the merge that made it, so a seat starting a task cites
 # that run and runs the quick checks, instead of queueing a whole e2e on the host's lock. The prompt's
