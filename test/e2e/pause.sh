@@ -416,7 +416,7 @@ pzm_c1=$(pzm_c $pzm_b "pzm one"); pzm_a1=$(pzm_c $pzm_b "pzm ahead 1"); pzm_a2=$
 pzm_x=$(pzm_c $pzm_b "pzm stray"); pzm_c5=$(pzm_c $pzm_b "pzm five")
 for pzm_p in "$pzm_c1:pzm-one" "$pzm_a2:pzm-ahead" "$pzm_c5:pzm-five" "$pzm_c1:pzm-six" "$pzm_c1:pzm-fourteen" "$pzm_c1:pzm-sixteen" \
   "$pzm_c1:origin/pzm-one" "$pzm_c1:pzm-tt/x" "$pzm_c1:pzm-tt3" "$pzm_c1:refs/heads/pzm-nb" "$pzm_c1:pzm-tt4" "$pzm_c1:pzm-new27" \
-  "$pzm_c1:pzm-tt28"; do
+  "$pzm_c1:pzm-tt28" "$pzm_c1:pzm-new29"; do
   git -C $T/repo push -q origin "${pzm_p%%:*}:refs/heads/${pzm_p#*:}" 2>/dev/null
 done
 # A first up, of a seat with no record, so that the state folder has its team file's record (#646) before the
@@ -560,7 +560,7 @@ rm -f "$PZMS/resume" && mv $PZMS/resume-real $PZMS/resume
 pzmr $S -c $T/pzm.yaml down --yes
 # A base on a remote other than origin: up checks only origin's URL against repo.github, so it resumes no seat on
 # a branch then, even from the base's own remote (sec on #774, #779). The clone's second remote has the same branches.
-pzm_xr="rs26 rs27 rs28"
+pzm_xr="rs26 rs27 rs28 rs29"
 git -C $T/repo fetch -q pzmfork main
 pzm_yaml pzmfork/main "" "$pzm_roles $pzm_xr"
 pzm_rec rs26 rs26 pzm-sixteen $pzm_c1 pzmfork none pzmfork/main
@@ -582,10 +582,21 @@ pzmr $S -c $T/pzm.yaml up --no-view rs28
 [ $rc -ne 0 ] && ! pzm_up rs28 && [ ! -e "$(pzm_wt rs28)" ] && echo "$out" | grep -qF "repo.bootstrap failed (exit 3)" && [ -f $PZMS/resume/rs28 ] \
   && [ "$(git -C $T/repo rev-parse -q --verify refs/heads/pzm-tt28)" = "$pzm_c1" ] && ! echo "$out" | grep -qF "removed the branch" \
   && ok "up leaves a local branch that was there before as it was when a resumed seat's setup fails (#779)" || { bad "up with a failed setup on a branch that was there"; pzm_show 28; }
+# A setup that commits on the branch up made, then fails: the branch is no longer at the tip up made it at, so the
+# commit is work and stays, and up says so (sec on #783).
+pzm_yaml origin/main ', bootstrap: "git -c user.name=pzm -c user.email=pzm@example.invalid commit -q --allow-empty -m pzm-moved; exit 3"' "$pzm_roles $pzm_xr"
+pzm_rec rs29 rs29 pzm-new29 $pzm_c1
+pzmr $S -c $T/pzm.yaml up --no-view rs29
+pzm_t29=$(git -C $T/repo rev-parse -q --verify refs/heads/pzm-new29)
+[ $rc -ne 0 ] && ! pzm_up rs29 && [ ! -e "$(pzm_wt rs29)" ] && echo "$out" | grep -qF "repo.bootstrap failed (exit 3)" && [ -f $PZMS/resume/rs29 ] \
+  && [ -n "$pzm_t29" ] && [ "$pzm_t29" != "$pzm_c1" ] && [ "$(git -C $T/repo rev-parse "$pzm_t29^")" = "$pzm_c1" ] \
+  && echo "$out" | grep -qF "warning: could not remove the branch pzm-new29, which up made for rs29 at ${pzm_c1:0:12}" \
+  && ! echo "$out" | grep -qF "removed the branch" \
+  && ok "up keeps the branch it made when the failed setup moved it, and warns (#779)" || { bad "up with a failed setup that moved the branch it made"; pzm_show 29; }
 pzmr $S -c $T/pzm.yaml down --yes
 for r in $pzm_roles $pzm_xr; do [ ! -d "$(pzm_wt $r)" ] || git -C $T/repo worktree remove --force "$(pzm_wt $r)"; done
 git -C "$T/repo" worktree remove --force "$T/pzm-co"
-for b in pzm-one pzm-ahead pzm-five pzm-six pzm-fourteen pzm-sixteen origin/pzm-one pzm-tt pzm-tt/x pzm-tt3 pzm-tt4 pzm-new27 pzm-tt28; do
+for b in pzm-one pzm-ahead pzm-five pzm-six pzm-fourteen pzm-sixteen origin/pzm-one pzm-tt pzm-tt/x pzm-tt3 pzm-tt4 pzm-new27 pzm-tt28 pzm-new29; do
   git -C $T/repo branch -q -D $b 2>/dev/null || true
 done
 # The refs a branch under refs/ would leave (code before #779 made the local one), the remote branches whose names
