@@ -399,7 +399,8 @@ git -C $T/repo worktree remove --force "$VOL/$ROOT/team-pu" 2>/dev/null
 # with a seat per case, so that one up shows each, and that every other seat starts beside a refusal.
 pzm_roles="rs0 rs1 rs2 rs3 rs4 rs5 rs6 rs7 rs8 rs9 rs10 rs11 rs12 rs13 rs14 rs15 rs16 rs17 rs18 rs19 rs20 rs21 rs22 rs23 rs24 rs25"
 # pzm_yaml <base> <more repo keys> <roles>: the team file, at one path (the state folder records it, #646). The
-# seats rs26 to rs28 are added with another base or a bootstrap that fails, once the first up is done (#779).
+# seats rs26 to rs31 are added for their own runs, some with another base or a bootstrap that fails, once the first
+# up is done (#779, #791).
 pzm_yaml() {
   { printf 'team: pzm\nrepo: { path: %s/repo, github: local/origin.git, base: %s%s }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { prefix: pzm, tmux_server: own, claude: { wrapper: %s/bin/wrap } }\nroles:\n' $T "$1" "$2" $VOL $ROOT $T
     for r in $3; do printf '  %s: { title: %s, workdir: { type: worktree }, prompt_text: "%s" }\n' $r $r $r; done; } > $T/pzm.yaml
@@ -575,9 +576,32 @@ pzmr $S -c $T/pzm.yaml up --no-view rs3
   && ok "up refuses a seat whose resume folder is a link (#769)" || { bad "up with a resume folder that is a link"; pzm_show 3; }
 rm -f "$PZMS/resume" && mv $PZMS/resume-real $PZMS/resume
 pzmr $S -c $T/pzm.yaml down --yes
+pzm_xr="rs26 rs27 rs28 rs29 rs30 rs31"
+pzm_yaml origin/main "" "$pzm_roles $pzm_xr"
+# A branch under refs/ in another letter case: a case-insensitive volume reads refs/heads/Refs/heads/x and
+# refs/heads/refs/heads/x as one ref, so git would make a branch that the second names (sec on #783, #779). Its remote
+# branch is there. Such a volume keeps origin's refs/heads/refs/ and refs/heads/Refs/ as one folder, so pzm-nb's
+# remote branch goes first, for git to list this one by the name it was pushed as.
+git -C $T/repo push -q origin :refs/heads/refs/heads/pzm-nb 2>/dev/null
+for b in refs/heads/refs/heads/pzm-nb refs/remotes/origin/refs/heads/pzm-nb; do git -C $T/repo update-ref -d $b 2>/dev/null || true; done
+git -C $T/repo push -q origin "$pzm_c1:refs/heads/Refs/heads/pzm-nc"
+pzm_rec rs30 rs30 Refs/heads/pzm-nc $pzm_c1
+pzmr $S -c $T/pzm.yaml up --no-view rs30
+[ $rc -ne 0 ] && ! pzm_up rs30 && [ ! -e "$(pzm_wt rs30)" ] && pzm_rf rs30 "its branch Refs/heads/pzm-nc starts with refs/ in some letter case" && [ -f $PZMS/resume/rs30 ] \
+  && ! git -C $T/repo rev-parse -q --verify refs/heads/Refs/heads/pzm-nc >/dev/null && ! git -C $T/repo rev-parse -q --verify refs/heads/refs/heads/pzm-nc >/dev/null \
+  && ok "up refuses a resume record whose branch starts with refs/ in another letter case, and makes no branch of it (#779)" || { bad "up with a branch under Refs/ in a resume record"; pzm_show 30; }
+# A branch that differs from a local branch only in letter case: a case-insensitive volume keeps the two as one ref,
+# so the seat's commits would move the other branch. up refuses it on any volume, so the case runs on any (#791).
+git -C $T/repo push -q origin "$pzm_c1:refs/heads/Pzm-twin"
+git -C $T/repo branch pzm-twin $pzm_c1
+pzm_rec rs31 rs31 Pzm-twin $pzm_c1
+pzmr $S -c $T/pzm.yaml up --no-view rs31
+[ $rc -ne 0 ] && ! pzm_up rs31 && [ ! -e "$(pzm_wt rs31)" ] && pzm_rf rs31 "its branch Pzm-twin differs only in letter case from the local branch pzm-twin" && [ -f $PZMS/resume/rs31 ] \
+  && [ "$(git -C $T/repo for-each-ref --format='%(refname) %(objectname)' refs/heads/pzm-twin refs/heads/Pzm-twin)" = "refs/heads/pzm-twin $pzm_c1" ] \
+  && ok "up refuses a resume record whose branch differs from a local branch only in letter case, and leaves that branch (#791)" || { bad "up with a branch that is a local branch's case twin"; pzm_show 31; }
+pzmr $S -c $T/pzm.yaml down --yes
 # A base on a remote other than origin: up checks only origin's URL against repo.github, so it resumes no seat on
 # a branch then, even from the base's own remote (sec on #774, #779). The clone's second remote has the same branches.
-pzm_xr="rs26 rs27 rs28 rs29"
 git -C $T/repo fetch -q pzmfork main
 pzm_yaml pzmfork/main "" "$pzm_roles $pzm_xr"
 pzm_rec rs26 rs26 pzm-sixteen $pzm_c1 pzmfork none pzmfork/main
@@ -615,12 +639,14 @@ pzm_t29=$(git -C $T/repo rev-parse -q --verify refs/heads/pzm-new29)
 pzmr $S -c $T/pzm.yaml down --yes
 for r in $pzm_roles $pzm_xr; do [ ! -d "$(pzm_wt $r)" ] || git -C $T/repo worktree remove --force "$(pzm_wt $r)"; done
 git -C "$T/repo" worktree remove --force "$T/pzm-co"
-for b in pzm-one pzm-ahead pzm-five pzm-six pzm-fourteen pzm-sixteen origin/pzm-one pzm-tt pzm-tt/x pzm-tt3 pzm-tt4 pzm-new27 pzm-tt28 pzm-new29; do
+for b in pzm-one pzm-ahead pzm-five pzm-six pzm-fourteen pzm-sixteen origin/pzm-one pzm-tt pzm-tt/x pzm-tt3 pzm-tt4 pzm-new27 pzm-tt28 pzm-new29 pzm-twin; do
   git -C $T/repo branch -q -D $b 2>/dev/null || true
 done
-# The refs a branch under refs/ would leave (code before #779 made the local one), the remote branches whose names
-# could be read as other refs, and the second remote.
-for b in refs/heads/refs/heads/pzm-nb refs/remotes/origin/refs/heads/pzm-nb; do git -C $T/repo update-ref -d $b 2>/dev/null || true; done
-git -C $T/repo push -q origin :refs/heads/origin/pzm-one :refs/heads/pzm-tt/x :refs/heads/refs/heads/pzm-nb 2>/dev/null
+# The refs a branch under refs/ (or Refs/) would leave (code before #779 made the local one), the remote branches
+# whose names could be read as other refs, and the second remote. pzm-nb's remote branch went before rs30.
+for b in refs/heads/Refs/heads/pzm-nc refs/remotes/origin/Refs/heads/pzm-nc refs/heads/Pzm-twin refs/remotes/origin/Pzm-twin; do
+  git -C $T/repo update-ref -d $b 2>/dev/null || true
+done
+git -C $T/repo push -q origin :refs/heads/origin/pzm-one :refs/heads/pzm-tt/x :refs/heads/Refs/heads/pzm-nc :refs/heads/Pzm-twin 2>/dev/null
 git -C $T/repo remote remove pzmfork
 e2e_end=pause
