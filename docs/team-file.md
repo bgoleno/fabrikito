@@ -281,7 +281,8 @@ file ([#768](../../../issues/768)), which is git-ignored as every file in `teams
   rule for a throwaway run's state folder, #633) pass a host file over by its name, whatever it holds. For
   those lookups, another team's own state folder is the one its host file names, when it names one; a
   team whose state folder here is not known is counted as having this one: its host file is there but cannot
-  be read or does not parse, or names a `state:` that is no absolute path or one under `~/`, or a `.host.yml`
+  be read or does not parse, or names a `state:` that is not `/...`, `~` or `~/...` (one the team's loader
+  refuses), or a `.host.yml`
   is beside it. `check`'s note and the throwaway refusal then say that its state folder on this host is not
   known, and why, rather than that it is the same ([#782](../../../issues/782)).
 - **A seat may not edit it,** as it may not edit the team file: its settings deny `Edit` on the host

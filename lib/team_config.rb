@@ -1010,7 +1010,7 @@ class TeamConfig
 
   # [the state folder, nil], [nil, nil] for a file that is no team's or names no usable state:, or [:unknown, why].
   # A team's host file (#768) names its state folder on this host, when it names one. One that is there but cannot be
-  # read, does not parse, or names a state: that is no absolute path or one under ~/ (which that team refuses), and
+  # read, does not parse, or names a state: that is not /..., ~ or ~/... (which that team's loader refuses), and
   # a .host.yml (refused too), give :unknown: the caller counts the team (sec on #781 and #782), since its state
   # folder here is not known.
   def file_own_state(f)
@@ -1035,13 +1035,13 @@ class TeamConfig
 
       if hc.is_a?(Hash) && hc.key?('state')
         s = hc['state']
-        unless s.is_a?(String) && s.start_with?('/', '~/') && !s.split('/').include?('..')
-          return [:unknown, "its host file #{hp} names a state: that is no absolute path or one under ~/ (#{s.inspect})"]
+        unless TeamConfig.state_form?(s)
+          return [:unknown, "its host file #{hp} names a state: that is not /..., ~ or ~/... (#{s.inspect})"]
         end
       end
     end
     if s.nil? then [File.join(INSTALL, '.state', c['team']), nil]
-    elsif s.is_a?(String) && s.start_with?('/', '~/') && !s.split('/').include?('..') then [(expand(s) rescue nil), nil]
+    elsif TeamConfig.state_form?(s) then [(expand(s) rescue nil), nil]
     else [nil, nil]
     end
   end
@@ -1711,14 +1711,20 @@ class TeamConfig
   # The `state:` key as an absolute path, or nil without the key. Only its form is checked here
   # (state_dir calls this on every use, other checks included); validate_state_key and
   # validate_state_work hold the refusals that need the rest of the team file.
+  # The form a state: value must have (tl on #789): /..., ~ or ~/..., and no .. in it. The loader (state_key_path)
+  # and the lookup of other team files (file_own_state) both use this one test, so they cannot differ.
+  def self.state_form?(v)
+    v.is_a?(String) && !v.strip.empty? && (v.start_with?('/', '~/') || v == '~') && !v.split('/').include?('..')
+  end
+
   def state_key_path
     return nil unless @c.key?('state')
 
     v = @c['state']
     die "state must be a path (absolute, or starting with ~/): the team's state folder, not #{v.inspect}" unless v.is_a?(String) && !v.strip.empty?
     state_path_clean('state', v)
-    die 'state must be an absolute path (/... or ~/...), not a relative one: a relative path would mean a different folder for every seat' unless v.start_with?('/', '~/') || v == '~'
     die "state must not contain ..: #{v}" if v.split('/').include?('..')
+    die 'state must be an absolute path (/... or ~/...), not a relative one: a relative path would mean a different folder for every seat' unless TeamConfig.state_form?(v)
 
     expand(v)
   end
