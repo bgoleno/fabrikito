@@ -519,7 +519,9 @@ if [ -n "$pzm_nr" ]; then
 else
   skip "up refuses a resume record it cannot read, and goes on with the other seats (#769)" "a file of mode 000 is readable here (a run as root)"
 fi
-! pzm_up rs22 && [ ! -e "$(pzm_wt rs22)" ] && pzm_rf rs22 "git worktree add of branch pzm-tt/x failed" && pzm_rf rs22 "cannot lock ref" && [ -f $PZMS/resume/rs22 ] \
+# git words this refusal by how its refs are stored (#784), so the case matches text both forms hold.
+pzm_tt_err="cannot lock ref"
+! pzm_up rs22 && [ ! -e "$(pzm_wt rs22)" ] && pzm_rf rs22 "git worktree add of branch pzm-tt/x failed" && pzm_rf rs22 "$pzm_tt_err" && [ -f $PZMS/resume/rs22 ] \
   && ok "up refuses a seat whose branch git cannot make (a local branch named as its folder), and goes on with the other seats (#769)" || { bad "up with a branch git worktree add refuses"; pzm_show 22; }
 pzm_up rs23 && pzm_br rs23 pzm-tt3 $pzm_c1 && echo "$out" | grep -qF "rs23: the local branch pzm-tt3 tracked refs/heads/main: up unset that, as a resumed branch has no upstream" \
   && ok "up unsets the upstream of a local branch it uses for a resumed seat, and says so (#769)" || { bad "up with a local branch at the tip that has an upstream"; pzm_show 23; }
@@ -535,6 +537,20 @@ pzm_up rs14 && pzm_br rs14 pzm-fourteen $pzm_c1 && [ ! -e $PZMS/resume/rs14 ] \
   && ok "up uses a local branch of the record's name that is at the remote tip and checked out nowhere (#769)" || { bad "up with a local branch at the remote tip"; pzm_show 14; }
 echo "$out" | grep -qF "up refused 19 seat(s) above for their resume records: rs3 rs4 rs5 rs6 rs7 rs8 rs9 rs10 rs11 rs12 rs15 rs16 rs17 rs18 rs19 rs20 rs21 rs22 rs24" \
   && ok "up ends by naming the seats it refused for their resume records, and exits 1 (#769)" || { bad "up's closing line after resume record refusals"; echo "rc=$rc"; echo "$out" | tail -3; }
+# The same refusal with pzm-tt packed, then loose: git 2.54 says "cannot lock ref 'refs/heads/pzm-tt/x': 'refs/heads/
+# pzm-tt' exists; cannot create ..." only while that ref is a loose file, and leaves out the first part once it is
+# packed (git pack-refs, or git's own maintenance after a fetch), so the run must not depend on which (#784).
+pzm_tt_loose() { [ -f "$(git -C $T/repo rev-parse --path-format=absolute --git-path refs/heads/pzm-tt)" ]; }
+for pzm_lz in packed loose; do
+  if [ $pzm_lz = packed ]; then git -C $T/repo pack-refs --all
+  else git -C $T/repo update-ref -d refs/heads/pzm-tt && git -C $T/repo update-ref refs/heads/pzm-tt $pzm_b; fi
+  pzm_st=packed; ! pzm_tt_loose || pzm_st=loose
+  pzmr $S -c $T/pzm.yaml up --no-view rs22
+  [ $pzm_st = $pzm_lz ] && [ $rc -ne 0 ] && ! pzm_up rs22 && [ ! -e "$(pzm_wt rs22)" ] && pzm_rf rs22 "git worktree add of branch pzm-tt/x failed" \
+    && pzm_rf rs22 "$pzm_tt_err" && [ -f $PZMS/resume/rs22 ] && ! git -C $T/repo rev-parse -q --verify refs/heads/pzm-tt/x >/dev/null \
+    && ok "up refuses a seat whose branch git cannot make, with the local branch in its way $pzm_lz (#784)" \
+    || { bad "up with a branch git worktree add refuses, the ref in its way $pzm_lz"; echo "ref: $pzm_st"; pzm_show 22; }
+done
 # A worktree that is there is not altered: a record naming a branch gives a notice, and is kept.
 pzmr $S -c $T/pzm.yaml down --yes
 pzm_rec rs1 rs1 pzm-ahead $pzm_a1
