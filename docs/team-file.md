@@ -254,6 +254,8 @@ file ([#768](../../../issues/768)), which is git-ignored as every file in `teams
   has `teams/myteam.host.yaml`. It is found beside the file the team file's path leads to, so `-c myteam`
   reaches it, and a team file reached through a link reads the host file beside the file the link leads to,
   not one beside the link. A host file named `.host.yml` is refused, naming the `.host.yaml` name it must have.
+  A team file whose own name ends in neither `.yaml` nor `.yml`, reached through a link, has no host file: a
+  host file beside the link is refused, naming it, since it would not be read ([#782](../../../issues/782)).
 - **What it may set,** and nothing else:
   - `repo.path`, `storage.volume`, `storage.root`, `state`;
   - `sessions.claude.wrapper`;
@@ -271,14 +273,18 @@ file ([#768](../../../issues/768)), which is git-ignored as every file in `teams
   - a key outside the list (`team:` among them);
   - a role the team file does not have;
   - a `workdir.path` for a seat that is not a project seat;
-  - a text that does not parse.
+  - a file that cannot be read, or a text that does not parse, each named with the step that failed.
 
   An empty host file sets nothing.
 - **It is never a team file.** `-c` refuses one, by its path or by a name ending in `.host`. The lookups
   of team files under `teams/` (`check`'s note on another team file with the same state folder, and the
   rule for a throwaway run's state folder, #633) pass a host file over by its name, whatever it holds. For
   those lookups, another team's own state folder is the one its host file names, when it names one; a
-  team whose host file is there but cannot be read is counted, since its state folder here is not known.
+  team whose state folder here is not known is counted as having this one: its host file is there but cannot
+  be read or does not parse, or names a `state:` that is not `/...`, `~` or `~/...` (one the team's loader
+  refuses), or a `.host.yml`
+  is beside it. `check`'s note and the throwaway refusal then say that its state folder on this host is not
+  known, and why, rather than that it is the same ([#782](../../../issues/782)).
 - **A seat may not edit it,** as it may not edit the team file: its settings deny `Edit` on the host
   file, whether or not there is one yet ([Safety](safety.md)).
 

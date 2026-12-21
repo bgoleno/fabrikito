@@ -529,11 +529,20 @@ class TeamConfig
     if y && (File.exist?(y) || File.symlink?(y)) && !(hp && File.exist?(hp) && File.identical?(y, hp))
       die "#{y} is named as no host file is: the host file of #{@path} is #{hp} (.host.yaml, not .host.yml). Rename it, so that it is read"
     end
+    # A team file reached through a link whose own name ends in neither .yaml nor .yml has no host file (#782):
+    # a host file beside the link is never read for it, so it is refused rather than passed over in silence.
+    beside = TeamConfig.host_path_for(@path)
+    if hp.nil? && beside && (File.exist?(beside) || File.symlink?(beside))
+      die "#{beside} is beside #{@path}, which leads to #{(File.realpath(@path) rescue @path)}, a team file named neither .yaml nor " \
+          '.yml: it has no host file, so that one would not be read. Name the team file <name>.yaml, or move that host file away'
+    end
     return unless hp && (File.exist?(hp) || File.symlink?(hp))
 
     die "#{hp}, the host file of #{@path}, is not a regular file" unless File.file?(hp)
     begin
       h = YAML.safe_load(read_utf8(hp), permitted_classes: [], aliases: false)
+    rescue SystemCallError => e
+      die "#{hp}, the host file of #{@path}, could not be read (#{e.message})"
     rescue Psych::Exception => e
       die "#{hp}, the host file of #{@path}, does not parse: #{e.message}"
     end
@@ -990,24 +999,50 @@ class TeamConfig
   # alone. A file that does not parse, or whose state: is not a usable path, gives nil: its own check says what
   # is wrong with it.
   def file_own_state_dir(f)
+    file_own_state(f)[0]
+  end
+
+  # Why another team file's state folder on this host is not known (#782), or nil when it is known or that file is
+  # no team's: what check's note and the throwaway refusal say for a team the lookup counted for this reason.
+  def file_state_unknown(f)
+    file_own_state(f)[1]
+  end
+
+  # [the state folder, nil], [nil, nil] for a file that is no team's or names no usable state:, or [:unknown, why].
+  # A team's host file (#768) names its state folder on this host, when it names one. One that is there but cannot be
+  # read, does not parse, or names a state: that is not /..., ~ or ~/... (which that team's loader refuses), and
+  # a .host.yml (refused too), give :unknown: the caller counts the team (sec on #781 and #782), since its state
+  # folder here is not known.
+  def file_own_state(f)
     c = (YAML.safe_load(File.read(f)) rescue nil)
-    return nil unless c.is_a?(Hash) && c['team'].is_a?(String) && !c['team'].empty?
+    return [nil, nil] unless c.is_a?(Hash) && c['team'].is_a?(String) && !c['team'].empty?
 
     s = c['state']
-    # That team's host file (#768) names its state folder on this host, when it names one. One that is there but
-    # cannot be read, or a .host.yml (which that team refuses), gives :unknown: the caller counts the team (sec on
-    # #781), since its state folder here is not known.
     hp = TeamConfig.host_path_of(f)
     y = TeamConfig.host_yml_of(f)
-    return :unknown if y && (File.exist?(y) || File.symlink?(y))
+    return [:unknown, "#{y} is beside it, a name no host file has (.host.yml)"] if y && (File.exist?(y) || File.symlink?(y))
     if hp && (File.exist?(hp) || File.symlink?(hp))
-      hc = File.file?(hp) ? (YAML.safe_load(File.read(hp)) rescue :bad) : :bad
-      return :unknown unless hc.nil? || hc.is_a?(Hash)
+      return [:unknown, "its host file #{hp} is not a regular file"] unless File.file?(hp)
 
-      s = hc['state'] if hc.is_a?(Hash) && hc.key?('state')
+      hc = begin
+        YAML.safe_load(File.read(hp))
+      rescue SystemCallError => e
+        return [:unknown, "its host file #{hp} could not be read (#{e.message})"]
+      rescue StandardError, Psych::Exception
+        return [:unknown, "its host file #{hp} does not parse"]
+      end
+      return [:unknown, "its host file #{hp} is not a mapping"] unless hc.nil? || hc.is_a?(Hash)
+
+      if hc.is_a?(Hash) && hc.key?('state')
+        s = hc['state']
+        unless TeamConfig.state_form?(s)
+          return [:unknown, "its host file #{hp} names a state: that is not /..., ~ or ~/... (#{s.inspect})"]
+        end
+      end
     end
-    if s.nil? then File.join(INSTALL, '.state', c['team'])
-    elsif s.is_a?(String) && s.start_with?('/', '~/') && !s.split('/').include?('..') then (expand(s) rescue nil)
+    if s.nil? then [File.join(INSTALL, '.state', c['team']), nil]
+    elsif TeamConfig.state_form?(s) then [(expand(s) rescue nil), nil]
+    else [nil, nil]
     end
   end
 
@@ -1676,14 +1711,20 @@ class TeamConfig
   # The `state:` key as an absolute path, or nil without the key. Only its form is checked here
   # (state_dir calls this on every use, other checks included); validate_state_key and
   # validate_state_work hold the refusals that need the rest of the team file.
+  # The form a state: value must have (tl on #789): /..., ~ or ~/..., and no .. in it. The loader (state_key_path)
+  # and the lookup of other team files (file_own_state) both use this one test, so they cannot differ.
+  def self.state_form?(v)
+    v.is_a?(String) && !v.strip.empty? && (v.start_with?('/', '~/') || v == '~') && !v.split('/').include?('..')
+  end
+
   def state_key_path
     return nil unless @c.key?('state')
 
     v = @c['state']
     die "state must be a path (absolute, or starting with ~/): the team's state folder, not #{v.inspect}" unless v.is_a?(String) && !v.strip.empty?
     state_path_clean('state', v)
-    die 'state must be an absolute path (/... or ~/...), not a relative one: a relative path would mean a different folder for every seat' unless v.start_with?('/', '~/') || v == '~'
     die "state must not contain ..: #{v}" if v.split('/').include?('..')
+    die 'state must be an absolute path (/... or ~/...), not a relative one: a relative path would mean a different folder for every seat' unless TeamConfig.state_form?(v)
 
     expand(v)
   end
@@ -3568,6 +3609,7 @@ when 'validate'
   # the commands that take one.
   cfg.validate(missing_ok: args.first == '--missing-project-ok')
 when 'ids' then puts cfg.roles.keys
+when 'state_unknown' then w = cfg.file_state_unknown(args.fetch(0) { die 'state_unknown needs a team file' }); puts w if w
 when 'host_lines' then puts cfg.host_lines
 when 'same_state_files' then puts cfg.same_state_files(args.fetch(0) { die 'same_state_files needs a folder' })
 when 'files_with_state'
