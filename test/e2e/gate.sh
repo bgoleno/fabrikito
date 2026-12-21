@@ -38,6 +38,49 @@ $SRC/lib/stop_gate.sh $T/gstate w9 $T/g $T/gate.sh 30 2 </dev/null >/dev/null 2>
 printf '#!/bin/sh\nsleep 60 &\necho $! > %s/bgpid\nsleep 60\n' $T > $T/slow.sh; chmod +x $T/slow.sh
 t0=$(date +%s); gate s3 $T/g $T/slow.sh 2; t1=$(date +%s); sleep 1
 [ $rc = 2 ] && echo "$err" | grep -q "timed out after 2s" && ! echo "$err" | grep -q "Terminated" && [ $((t1 - t0)) -lt 15 ] && ! kill -0 "$(cat $T/bgpid)" 2>/dev/null && ok "a gate past its timeout is killed with its children, and the stop is sent back" || { bad "gate timeout (rc=$rc, $((t1 - t0))s)"; echo "$err"; }
+echo "--- the stop gate takes the host's run lock, and never waits for it (#236)"
+# The run's own lock, which test/e2e.sh names in FABRIKITO_RUN_LOCK, never the host's. gl_probe prints free or
+# busy: a flock that does not wait, on a file of its own, let go at once. gl_until waits up to 30s for a
+# condition (a limit for a case gone wrong, not a timing check).
+gl=$FABRIKITO_RUN_LOCK
+printf 'begin\n  f = File.open(ARGV[0], File::RDWR)\nrescue Errno::ENOENT\n  puts "free"; exit\nend\nputs(f.flock(File::LOCK_EX | File::LOCK_NB) ? "free" : "busy")\n' > $T/gl-probe.rb
+gl_probe() { ruby $T/gl-probe.rb "$gl"; }
+gl_until() { local i=0; until eval "$1"; do i=$((i + 1)); [ $i -ge 150 ] && return 1; sleep 0.2; done; }
+# A gate killed by its time limit held the lock while it ran, and lets it go with no holder record left.
+printf '#!/bin/sh\nruby %s/gl-probe.rb "$FABRIKITO_RUN_LOCK" > %s/gl-slow\nsleep 60 &\nsleep 60\n' $T $T > $T/gl-slow.sh; chmod +x $T/gl-slow.sh
+gate s10 $T/g $T/gl-slow.sh 2
+[ $rc = 2 ] && echo "$err" | grep -q "timed out after 2s" && [ "$(cat $T/gl-slow 2>/dev/null)" = busy ] && [ "$(gl_probe)" = free ] && [ ! -e "$gl.holder" ] \
+  && ok "a gate killed by its timeout held the run lock while it ran, and leaves it free with no holder record" || { bad "the run lock and a timed-out gate (rc=$rc, during: $(cat $T/gl-slow 2>/dev/null), after: $(gl_probe))"; echo "$err"; ls -A "$(dirname "$gl")"; }
+# Lock free: the gate runs holding it, named to the gate as its holder's, so a run-exclusive inside the gate
+# runs at once; the lock is free again after.
+printf '#!/bin/sh\nruby %s/gl-probe.rb "$FABRIKITO_RUN_LOCK" > %s/gl-during\necho "${FABRIKITO_RUN_EXCLUSIVE_HELD%%:*}" >> %s/gl-during\necho ran >> %s/gate-runs\nexit 0\n' $T $T $T $T > $T/gl-gate.sh; chmod +x $T/gl-gate.sh
+before=$(runs); gate s11 $T/g $T/gl-gate.sh
+[ $rc = 0 ] && [ "$(runs)" = $((before + 1)) ] && [ "$(sed -n 1p $T/gl-during)" = busy ] && [ "$(sed -n 2p $T/gl-during)" = "$gl" ] && [ "$(gl_probe)" = free ] && [ ! -e "$gl.holder" ] \
+  && ok "lock free: the stop gate runs the gate holding the run lock, and lets it go after" || { bad "the stop gate with the lock free (rc=$rc, gate runs $before -> $(runs), during: $(tr '\n' ' ' < $T/gl-during 2>/dev/null), after: $(gl_probe))"; echo "$err"; }
+# Lock held by another run: the hook returns at once, runs no gate, says who holds it and since when, and
+# leaves the count as it was, in a turn it already sent back too. The gate's limit is 30s: a hook that
+# waited for the lock would end on it and say "timed out".
+rm -f $T/gl-up $T/gl-go
+TEAM_ROLE=gl-holder ruby $SRC/lib/run_exclusive.rb -- sh -c 'touch "$0"; until [ -e "$1" ]; do sleep 0.1; done' $T/gl-up $T/gl-go 2>/dev/null &
+glh=$!
+gl_until "[ -e $T/gl-up ]"
+echo "s12 1" > $T/gstate/gate/w9.count; cp $T/gstate/gate/w9.count $T/gl-count-before
+before=$(runs); bounces_before=$bounces; ACTIVE=true gate s12; r1=$rc; e1=$err; gate s12; r2=$rc
+[ $r1 = 2 ] && [ $r2 = 2 ] && [ "$(runs)" = "$before" ] && [ $bounces = $((bounces_before + 2)) ] && cmp -s $T/gl-count-before $T/gstate/gate/w9.count \
+  && echo "$e1" | grep -qF "The stop gate did not run: another heavy run holds the host's run lock" && echo "$e1" | grep -q "held by gl-holder[^(]* (pid $glh, in .*), holding since [0-9-]*T[0-9:]*" \
+  && echo "$e1" | grep -qF "Stop again when it is done. This stop does not count toward the 2 tries" && ! echo "$e1" | grep -q -e "gate failed" -e "timed out" -e "last time" \
+  && ok "lock held: the stop gate runs no gate, sends the seat back at once naming the holder and since when, and leaves the count as it was" || { bad "the stop gate with the lock held (rc $r1/$r2, gate runs $before -> $(runs), count: $(cat $T/gstate/gate/w9.count))"; echo "$e1"; }
+# Its holder killed mid-run (SIGKILL: nothing of it cleans up): the system lets the lock go, and the next
+# stop runs the gate.
+kill -KILL $glh; wait $glh 2>/dev/null
+touch $T/g-pass; before=$(runs); gate s12; rm -f $T/g-pass
+[ $rc = 0 ] && [ "$(runs)" = $((before + 1)) ] && [ "$(gl_probe)" = free ] \
+  && ok "lock held by a run killed mid-run: the next stop takes the lock, runs the gate, and lets the lock go" || { bad "the stop gate after the holder was killed (rc=$rc, gate runs $before -> $(runs))"; echo "$err"; }
+# A gate that exits 75 itself (the code a busy lock gives) is a failing gate like any other: it ran.
+printf '#!/bin/sh\necho ran >> %s/gate-runs\necho "gate says 75"\nexit 75\n' $T > $T/gl-75.sh; chmod +x $T/gl-75.sh
+before=$(runs); gate s13 $T/g $T/gl-75.sh
+[ $rc = 2 ] && [ "$(runs)" = $((before + 1)) ] && echo "$err" | grep -qF "gate failed (exit 75): $T/gl-75.sh" && ! echo "$err" | grep -qF "did not run" && [ "$(cat $T/gstate/gate/w9.count)" = "s13 1" ] \
+  && ok "a gate that exits 75 itself counts as a failing gate, not as a busy lock" || { bad "a gate exiting 75 (rc=$rc, count: $(cat $T/gstate/gate/w9.count))"; echo "$err"; }
 # The hook's git calls never run a repository's fsmonitor program (#104), with the tree clean or
 # dirty. The repo has a tracked file, because git asks fsmonitor only when the index has entries.
 mkdir -p $T/gf && echo a > $T/gf/f && git -C $T/gf init -q && git -C $T/gf add f && git -C $T/gf commit -q -m init

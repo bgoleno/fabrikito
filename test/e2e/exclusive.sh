@@ -860,6 +860,63 @@ else
   skip "run-exclusive: while a run of this version holds, the old-name lock is busy, and free when it ends" "$rx_mac"
   skip "run-exclusive: a run inside a run of the old version, which holds the old lock, starts without waiting for its parent" "$rx_mac"
 fi
+# --try (#236): the lock now or not at all, for a caller that must not wait (the stop gate). Free, it runs the
+# command as any run does; busy, it runs nothing and exits 75 (EX_TEMPFAIL), naming the holder and since when.
+out=$($S run-exclusive --try -- sh -c 'echo ran; exit 7' 2>&1); rc=$?
+[ $rc = 7 ] && [ "$out" = ran ] && [ ! -e "$FABRIKITO_RUN_LOCK.holder" ] && [ ! -e "$FABRIKITO_RUN_LOCK.queue" ] \
+  && ok "run-exclusive --try: with the lock free it runs the command and exits with its status, leaving no record or queue" || { bad "run-exclusive --try with the lock free (rc=$rc)"; echo "$out" | tail -2; }
+m=$rx/try.marks; rm -f "$rx/go" "$m" "$rx/try.ran"
+TEAM_ROLE=tx $S run-exclusive -- $rx/hold T $m $rx/go 2>/dev/null &
+h=$!
+rx_until "grep -q 'T start' $m 2>/dev/null"
+out=$(TEAM_ROLE=ty rx_bound $S run-exclusive --try -- sh -c 'echo ran >> "$0"' $rx/try.ran 2>&1); rc=$?
+held=$(sed -n 's/.*"pid":\([0-9]*\).*/\1/p' "$FABRIKITO_RUN_LOCK.holder" 2>/dev/null)
+touch $rx/go; rx_wait $h; hrc=$?
+[ $rc = 75 ] && [ ! -e $rx/try.ran ] && [ "$held" = "$h" ] && [ ! -e "$FABRIKITO_RUN_LOCK.queue" ] && [ $hrc = 0 ] \
+  && echo "$out" | grep -qF "run-exclusive: busy: the lock ($FABRIKITO_RUN_LOCK) is not free now: held by tx" && echo "$out" | grep -q "held by tx[^(]* (pid $h, in .*), holding since [0-9-]*T[0-9:]*: $rx/hold T. The command was not run" \
+  && ok "run-exclusive --try: with the lock held it runs nothing, exits 75 at once naming the holder and since when, and takes no place in the queue" || { bad "run-exclusive --try with the lock held (rc=$rc, holder record pid: $held, holder $h rc $hrc)"; echo "$out"; }
+# Nested: the outer run holds the lock, so only the nesting check lets the inner --try run.
+inner=$(rx_bound $S run-exclusive -- sh -c '"$0" run-exclusive --try -- echo inner' $S 2>&1)
+[ "$inner" = inner ] && ok "run-exclusive --try inside the command of the run that holds the lock runs at once" || { bad "run-exclusive --try nested in its holder"; echo "$inner"; }
+# A run waiting in the queue is never passed, even while the lock is free between its polls: a live ticket
+# there (stood in for by a process that flocks one and touches it, as a waiting run does) makes --try busy.
+cat > $rx/ticket.rb <<'R'
+lock, up, go = ARGV
+q = lock + ".queue"
+begin; Dir.mkdir(q, 0o700); rescue Errno::EEXIST; end
+t = File.join(q, format("%020d-%d", Process.clock_gettime(Process::CLOCK_REALTIME, :nanosecond), Process.pid))
+f = File.open(t, File::WRONLY | File::CREAT | File::EXCL, 0o600); f.flock(File::LOCK_EX)
+File.write(up, "")
+until File.exist?(go); File.utime(nil, nil, t); sleep 0.2; end
+File.unlink(t); (Dir.rmdir(q) rescue nil)
+R
+rm -f "$rx/go" "$rx/tk.up" "$rx/try.ran"
+ruby $rx/ticket.rb "$FABRIKITO_RUN_LOCK" $rx/tk.up $rx/go &
+tk=$!
+rx_until "[ -e $rx/tk.up ]"
+free=$(ruby $rx/oldtry.rb "$FABRIKITO_RUN_LOCK")
+out=$(rx_bound $S run-exclusive --try -- sh -c 'echo ran >> "$0"' $rx/try.ran 2>&1); rc=$?
+touch $rx/go; rx_wait $tk
+out2=$(rx_bound $S run-exclusive --try -- sh -c 'echo ran >> "$0"' $rx/try.ran 2>&1); rc2=$?
+[ "$free" = free ] && [ $rc = 75 ] && echo "$out" | grep -qF "is not free now: 1 run is waiting for it" && [ $rc2 = 0 ] && [ "$(cat $rx/try.ran 2>/dev/null)" = ran ] \
+  && ok "run-exclusive --try: a live ticket in the queue makes it busy even with the lock free, and once that run is gone it runs" || { bad "run-exclusive --try and a queued run (lock $free, rc $rc then $rc2)"; echo "$out"; echo "$out2"; }
+# On the default lock it takes the old-name lock too (#273), also now or not at all: a run of an older
+# checkout that holds it makes --try busy, and the new lock is let go with no record left.
+if [ "$FAB_OS" = macos ]; then
+m=$rx/try-old.marks; rm -f "$rx/go" "$m" "$rx/try.ran"
+ruby $rx/oldhold.rb "$legacy" $m $rx/go 2>/dev/null &
+oh=$!
+rx_until "grep -q 'old start' $m 2>/dev/null"
+out=$(FAKE_HOME=$fh rx_bound env -u FABRIKITO_RUN_LOCK -u FACTORY_RUN_LOCK -u FABRIKITO_RUN_EXCLUSIVE_HELD -u FACTORY_RUN_EXCLUSIVE_HELD ruby $rx/shim.rb $SRC/lib/run_exclusive.rb --try -- sh -c 'echo ran >> "$0"' $rx/try.ran 2>&1); rc=$?
+newfree=$(ruby $rx/oldtry.rb "$newlock")
+touch $rx/go; rx_wait $oh
+out2=$(FAKE_HOME=$fh rx_bound env -u FABRIKITO_RUN_LOCK -u FACTORY_RUN_LOCK -u FABRIKITO_RUN_EXCLUSIVE_HELD -u FACTORY_RUN_EXCLUSIVE_HELD ruby $rx/shim.rb $SRC/lib/run_exclusive.rb --try -- sh -c 'echo ran >> "$0"' $rx/try.ran 2>&1); rc2=$?
+[ $rc = 75 ] && echo "$out" | grep -qF "busy: the old-name lock ($legacy) is not free now: held by old" && [ "$newfree" = free ] && [ ! -e "$newlock.holder" ] \
+  && [ $rc2 = 0 ] && [ "$(cat $rx/try.ran 2>/dev/null)" = ran ] && [ ! -e "$legacy.holder" ] && [ "$(ruby $rx/oldtry.rb "$legacy")" = free ] \
+  && ok "run-exclusive --try on the default lock: an old-name run holding the old lock makes it busy, the new lock is let go with no record, and once that run ends it runs" || { bad "run-exclusive --try and the old-name lock (rc $rc then $rc2, new lock while busy: $newfree)"; echo "$out"; echo "$out2"; }
+else
+  skip "run-exclusive --try on the default lock: an old-name run holding the old lock makes it busy, the new lock is let go with no record, and once that run ends it runs" "$rx_mac"
+fi
 # The old lock has a queue of its own (#283), and a run of this version takes a place in it once it holds
 # the new lock, so it passes no run of an older checkout and none passes it (tl on #273). An older
 # checkout's run is stood in for by this version's code with the old file named as its lock: the same
