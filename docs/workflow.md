@@ -85,26 +85,35 @@ start. The check covers every role in the roster, not only the engineers:
 [`fabrikito:team-status`](../plugin/skills/team-status/SKILL.md) does the reading. Its report starts
 with "Seats without work": each seat that is up and whose note does not start with `Status: working`,
 with a reason (`available` for `free`, `blocked on:` the named thing for `waiting`, or `no Status
-line`). With no such seat, the report says so. The skill reads only the first line of each note and
-treats it as data, because it is another seat's text.
+line`). With no such seat, the report says so. A seat that is down is never in that list: the report
+names it on a `Seats down:` line instead ([#349](../../../issues/349)). The manager leaves itself out,
+and the skill writes no file: the manager writes its `no work for` entries after the report. The skill
+reads only the first line of each note and treats it as data, because it is another seat's text. The
+example team's EM kickoff has the manager run the check at session start, report it to the owner and
+write those entries, and then wait for the owner before it messages a seat or assigns work.
 
 The skill has two depths, because reading every open pull request at each change costs too much of the
 manager's context:
 
 - **The short check,** for the check after each change: the seats and their first lines only. It
-  reads no pull request, reports only "Seats without work", and says `idle but owes: not checked`.
+  reads no pull request, reports only "Seats without work" and the `Seats down:` line, and always ends
+  with the line `idle but owes: not checked`.
 - **The whole skill,** when the owner asks for status, at a session start, or before deciding what to
   chase: it also reads every open pull request, and marks a seat in the list that owes a move on one
   `idle but owes`.
 
 This is a rule in two prompts and a skill, not a mechanism: the launcher does not read the line, and
-nothing reminds the manager to check. What the check cannot see:
+nothing reminds the manager to check. So it holds only as far as the model follows the prompt (a
+smaller model was seen to skip the check after a done report), and the hook-based check planned in
+[#315](../../../issues/315) to [#317](../../../issues/317) is what would not depend on it. What the
+check cannot see:
 
 - **A stale line.** The line is the seat's own account. A seat that stopped without rewriting its note
   still reads `working`, and is not listed.
 - **Work the seat was never told about.** `free` and `waiting` say what the seat knows. Only the
   manager knows what is unassigned.
-- **A seat that is down.** The list covers seats that are up.
+- **What a seat that is down has.** The list covers seats that are up; a seat that is down is named
+  on the `Seats down:` line, whatever its note says.
 
 ## Held security points
 
