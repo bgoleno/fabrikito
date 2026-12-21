@@ -421,7 +421,10 @@ gd=$($T/ginst/fabrikito -c $T/ginst/teams/team.yaml check 2>&1 | grep "^install 
 # character it refuses): the install line shows it escaped, as it shows the folder (#778). A second commit
 # with a tag of its own, so that describe names that tag and no other.
 gi_rlo=$'\342\200\256'; gi_k="check: the install line shows a format character in the tag's name escaped (#778)"
-if gq add -A && gq commit -q -m next && gq tag "v9${gi_rlo}8"; then
+if ! gq add -A || ! gq commit -q -m next; then
+  # Not a skip (#790): a setup that cannot make the commit to tag says nothing about what git takes as a tag.
+  bad "check: install line with U+202E in the tag's name: the commit to tag could not be made"
+elif gq tag "v9${gi_rlo}8"; then
   gu=$($T/ginst/fabrikito -c $T/ginst/teams/team.yaml check 2>&1 | grep "^install ")
   [ "$gu" = "install   : $T/ginst at v9\\xE2\\x80\\xAE8" ] && ok "$gi_k" || { bad "check: install line with U+202E in the tag's name"; echo "$gu" | LC_ALL=C cat -v; }
 else

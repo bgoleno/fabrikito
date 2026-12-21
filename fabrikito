@@ -739,12 +739,21 @@ watch_notice() {
 # set again here as the user's tmux config may turn it off), so down never stops a server itself; its pid goes to
 # <socket folder>/server.pid, for status and for whatever later stops a server that hangs (#310). Written
 # through a new file and a rename, so a file planted at the name is replaced, not written through.
+# Status 1 when the file could not be written, and nothing printed: up gives the message, with the path
+# escaped (#790).
 own_server_started() {
-  local pid
+  local pid f="$OWN_SOCK_DIR/server.pid"
   tmux_call set-option -s exit-empty on 2>/dev/null || true
   pid=$(tmux_call display-message -p '#{pid}' 2>/dev/null) && [ -n "$pid" ] || return 0
-  printf '%s\n' "$pid" > "$OWN_SOCK_DIR/server.pid.$$" && mv -f "$OWN_SOCK_DIR/server.pid.$$" "$OWN_SOCK_DIR/server.pid" || rm -f "$OWN_SOCK_DIR/server.pid.$$"
+  out_to "$f.$$" printf '%s\n' "$pid" && mv -f "$f.$$" "$f" 2>/dev/null && return 0
+  rm -f "$f.$$" 2>/dev/null
+  return 1
 }
+# out_to <file> <command...>: the command's output to the file, with status 1 and nothing printed when the
+# file cannot be opened. The caller gives the message, with the path escaped: the shell's own error for a
+# redirect names the path as it is, control and format characters included (#790). What the command itself
+# prints to stderr is kept: only the shell's is discarded, by way of file descriptor 6.
+out_to() { local f=$1; shift; { "$@" >"$f" 2>&6 6>&-; } 6>&2 2>/dev/null; }
 # tmux_call for a call that may start the team's own server (up's new-session), with the variables that make
 # a shell a seat's left out: a server takes its global environment from the client that starts it, and every
 # pane of every seat inherits that. So a team started from inside another seat would hand that seat's
@@ -1890,21 +1899,28 @@ cmd_up() {
     while IFS= read -r a; do args_q="$args_q $(printf '%q' "$a")"; done < <(cfg claude_args "$r")
 
     # Rewritten on every start and left read-only. The old file is removed by its exact path.
+    # Each step that fails stops up with a message of its own, which die shows with the path escaped: the
+    # shell's error for a redirect, and rm's or chmod's own, name the path as it is (#790).
     settings="$STATE/settings/$r.json"
-    rm -f "$settings"
-    cfg settings "$r" >"$settings" || die "could not write $settings"
-    chmod 0444 "$settings"
+    rm -f "$settings" 2>/dev/null || die "could not remove the old file $settings"
+    out_to "$settings" cfg settings "$r" || die "could not write the settings file $settings"
+    chmod 0444 "$settings" 2>/dev/null || die "could not make the settings file $settings read-only"
 
     # The prompt, the kickoff and the launch script are removed by their exact paths too, before
     # each is written: > follows a link at the file, so up would write wherever a link a seat put
     # there points (#194, sec on #174). rm -f removes the link itself, never what it points at.
     # Each is made for the owner only, whatever the umask up runs under (0002 on Ubuntu, #377): in a
     # subshell, so the umask the seats inherit is left alone.
-    rm -f "$STATE/prompts/$r.md" "$STATE/prompts/$r.kickoff" "$STATE/launch/$r.sh"
-    (umask 077; TEAM_SCRIPT=$SELF TEAM_LOG=$LOG cfg render "$r" >"$STATE/prompts/$r.md")
-    (umask 077; TEAM_SCRIPT=$SELF TEAM_LOG=$LOG cfg kickoff "$r" >"$STATE/prompts/$r.kickoff")
+    for a in "$STATE/prompts/$r.md" "$STATE/prompts/$r.kickoff" "$STATE/launch/$r.sh"; do
+      rm -f "$a" 2>/dev/null || die "could not remove the old file $a"
+    done
+    (umask 077; TEAM_SCRIPT=$SELF TEAM_LOG=$LOG out_to "$STATE/prompts/$r.md" cfg render "$r") || die "could not write the prompt $STATE/prompts/$r.md"
+    (umask 077; TEAM_SCRIPT=$SELF TEAM_LOG=$LOG out_to "$STATE/prompts/$r.kickoff" cfg kickoff "$r") || die "could not write the kickoff $STATE/prompts/$r.kickoff"
     launch="$STATE/launch/$r.sh"
-    (umask 077; : >"$launch")
+    (umask 077; out_to "$launch" :) || die "could not write the launch script $launch"
+    # Opened here, on a descriptor, and not on the group below: an open that fails then has fabrikito's
+    # message, and "|| die" on the group itself would switch set -e off for the commands in it.
+    { exec 5>"$launch"; } 2>/dev/null || die "could not write the launch script $launch"
     {
       echo '#!/usr/bin/env bash'
       printf 'cd %q\n' "$dir"
@@ -1945,8 +1961,9 @@ cmd_up() {
       printf '"${run[@]}"%s --settings %q -n %q \\\n' "$args_q" "$settings" "$sess"
       printf '  --append-system-prompt "$(cat %q)" \\\n' "$STATE/prompts/$r.md"
       printf '  "$(cat %q)"\n' "$STATE/prompts/$r.kickoff"
-    } >"$launch"
-    chmod 700 "$launch"
+    } >&5
+    exec 5>&-
+    chmod 700 "$launch" 2>/dev/null || die "could not make the launch script $launch runnable"
 
     # The record of a setup that never finished stops counting here, whatever led to this start: once
     # a seat has worked in the tree, files in it are no longer that setup's leftovers (setup_refusal).
@@ -1968,16 +1985,21 @@ cmd_up() {
     tmux_call_fresh new-session -d -s "$sess" -c "$dir" -x 220 -y 50 \
       -e "TEAM_ROLE=$r" -e "TEAM_CONFIG=$CONFIG" -e "TEAM_SCRIPT=$SELF" ${TEAM_STATE_DIR+-e "TEAM_STATE_DIR=$STATE"} \
       -e "TEAM_STATE_REAL=$sreal" -e "TEAM_STATE_HEX=$shex" -e "TEAM_CONFIG_HEX=$fhex" -e "TEAM_GITHUB=$GITHUB" -e "TEAM_LAUNCH=$launch"
-    [ -z "$OWN_SOCK_DIR" ] || own_server_started
+    # A pid file that could not be written stops up (#790), but only once this seat is started: its session
+    # is made, and one left at a shell would be skipped by the next up as a seat that exists.
+    local pidw=""
+    [ -z "$OWN_SOCK_DIR" ] || own_server_started || pidw="could not write the tmux server's pid file $OWN_SOCK_DIR/server.pid"
     # The line is typed only into the session of exactly this name (seat_t, #709).
     if ! tg=$(seat_t "$r"); then
       echo "ATTENTION $r: tmux has no session named exactly $(log_field "$sess") after making it, so nothing was typed into one; see $SELF_Q status" >&2
+      [ -z "$pidw" ] || die "$pidw"
       continue
     fi
     apply_title "$r"
     tmux_call send-keys -t "$tg" "bash -c 'exec \"\$TEAM_LAUNCH\"'" Enter
     echo "start  $r: $(title "$r") -> tmux session $sess ($(log_field "$dir"))"
     started=$((started + 1))
+    [ -z "$pidw" ] || die "$pidw"
     sleep 1
   done
   # A seat started in a folder Claude Code has not seen stops at a trust dialog (and the first
@@ -2333,7 +2355,10 @@ ensure_claude_copy() {
   tmp="$dir/.claude.partial.$$"
   # Owner-only whatever the umask (0002 on Ubuntu): an explicit mode, and chmod for a folder that was
   # there (cmd_up checked that it is a real folder, not a link).
-  mkdir -p -m 700 "$dir" 2>/dev/null && chmod go-rwx "$dir" 2>/dev/null || die "could not copy claude to $dir (cannot create the folder)"
+  # Two steps, each with its own message (#790): a folder that was made, or was there, and whose mode could
+  # not be changed is not one that could not be created.
+  mkdir -p -m 700 "$dir" 2>/dev/null || die "could not copy claude to $dir (cannot create the folder)"
+  chmod go-rwx "$dir" 2>/dev/null || die "could not copy claude to $dir (the folder is there, but group and other permission could not be taken off it)"
   # A link at the temp name (it is predictable: the pid) is removed first; clone_copy refuses one too.
   rm -f "$tmp"
   how=$(clone_copy "$CLAUDE_SRC" "$tmp") || { rm -f "$tmp"; die "could not copy $CLAUDE_SRC to $dir (no space, or no permission?)"; }
@@ -2361,8 +2386,8 @@ ensure_claude_copy() {
     return 0
   fi
   [ "$mv_rc" = 0 ] || die "could not copy claude to $CLAUDE_COPY$mv_err"
-  rm -f "$dir/.how"
-  (umask 077; echo "$how" >"$dir/.how")
+  rm -f "$dir/.how" 2>/dev/null || die "could not remove the old file $dir/.how"
+  (umask 077; out_to "$dir/.how" echo "$how") || die "could not write $dir/.how, which says how claude was copied"
   echo "  copied claude $CLAUDE_VERSION to $(log_field "$CLAUDE_COPY") ($how)"
 }
 

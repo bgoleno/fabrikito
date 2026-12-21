@@ -897,6 +897,79 @@ for c in "mkdir settings" "chmod settings" "mkdir notes" "chmod notes"; do
       || { bad "up where the permission of $ow778w, in a state folder with U+202E in its name, cannot be changed (rc=$rc)"; ow_vis; }
   fi
 done
+# The claude copy's folder, and what up writes into the state folder for a seat (#790): each step that fails
+# stops up with a message of fabrikito's own that names the step and the path escaped, and neither the shell's
+# error for a redirect nor a tool's own (rm, chmod), which name the path as it is. In the state folder of the
+# cases above, which has U+202E in its name and where up has started nothing yet. The failures are real ones
+# where a folder's mode or a folder at a file's name brings one about. For the rest, the stand-in chmod above,
+# and a stand-in rm that puts a folder at the path OW790_DIR names once it has removed it: what is written
+# there next fails, as it would had the name been taken between the two steps.
+printf '#!/bin/sh\nhit=\nfor a; do [ -n "${OW790_DIR:-}" ] && [ "$a" = "$OW790_DIR" ] && hit=1; done\n%s "$@"; rc=$?\n[ -z "$hit" ] || %s "$OW790_DIR"\nexit $rc\n' "$(command -v rm)" "$(command -v mkdir)" > $T/ow778bin/rm; chmod 755 $T/ow778bin/rm
+ow790cv=$(basename "$(ls -d $T/ow1/bin/claude-* | head -1)"); ow790s="$OWT/ow778${ow_rlo}x/tmux/server"
+# ow790u <OW778_FAIL> <OW790_DIR> [<role>]: up there with the stand-ins first on PATH.
+ow790u() { owr "$ow778" "PATH=$T/ow778bin:$T/owtmux:$PATH" "OW778_FAIL=$1" "OW790_DIR=$2" $S -c $T/t744u.yaml up --no-view ${3:+"$3"}; }
+# ow790_is <the case> <the message, up to the path> <the path under the state folder> [<what follows the path>]:
+# the last up stopped with that message, showed no byte of U+202E, no error of the shell or of a tool, and
+# started no seat.
+ow790_is() {
+  [ $rc -ne 0 ] && echo "$out" | grep -qF "error: $2 $ow778s/$3${4:-}" && ow_noraw "$ow_rlo" && ! echo "$out" | grep -q -i -E "permission denied|is a directory|line [0-9]+:" \
+    && ! ow_up "$ow790s" o75-oa && ok "$1 (#790)" || { bad "not so: $1 (rc=$rc)"; ow_vis; }
+}
+ow790u "mkdir $ow778/bin/$ow790cv" ""
+ow790_is "up where the claude copy's folder cannot be made says that creating it failed, with its path escaped" "could not copy claude to" "bin/$ow790cv" " (cannot create the folder)"
+[ ! -e "$ow778/bin/$ow790cv" ] || bad "the claude copy's folder is there after the mkdir that was to fail"
+ow790u "chmod $ow778/bin/$ow790cv" ""
+ow790_is "up where the claude copy's folder is there and its permission cannot be changed says that, and not that it could not be created" "could not copy claude to" "bin/$ow790cv" " (the folder is there, but group and other permission could not be taken off it)"
+# .how, beside the copy: a folder at its name (rm refuses it), then a name taken after the old file is removed.
+mkdir "$ow778/bin/$ow790cv/.how"; ow790u "" ""
+ow790_is "up where the old note of how claude was copied cannot be removed says so, with its path escaped" "could not remove the old file" "bin/$ow790cv/.how"
+rmdir "$ow778/bin/$ow790cv/.how"; rm -f "$ow778/bin/$ow790cv/claude"
+ow790u "" "$ow778/bin/$ow790cv/.how"
+ow790_is "up where the note of how claude was copied cannot be written says so, with its path escaped" "could not write" "bin/$ow790cv/.how" ", which says how claude was copied"
+# The copy made there has no .how: removed, so that the next up makes one with it.
+rmdir "$ow778/bin/$ow790cv/.how"; rm -f "$ow778/bin/$ow790cv/claude"
+# A seat's settings, prompt and launch script, each in a folder that takes no new file.
+for c in "settings oa.json the settings file" "prompts oa.md the prompt" "launch oa.sh the launch script"; do
+  ow790d=${c%% *}; c=${c#* }; ow790f=${c%% *}; ow790w=${c#* }
+  ow790k="up where a seat's ${ow790w#the } cannot be written says so, with its path escaped"
+  chmod 500 "$ow778/$ow790d"
+  if [ -w "$ow778/$ow790d" ]; then skip "$ow790k (#790)" "this user writes in a folder without the write permission"
+  else ow790u "" ""; ow790_is "$ow790k" "could not write $ow790w" "$ow790d/$ow790f"; fi
+  chmod 700 "$ow778/$ow790d"
+done
+# The kickoff is in the prompt's folder and written after it, so no mode fails its write alone: the stand-in rm.
+ow790u "" "$ow778/prompts/oa.kickoff"
+ow790_is "up where a seat's kickoff cannot be written says so, with its path escaped" "could not write the kickoff" "prompts/oa.kickoff"
+rmdir "$ow778/prompts/oa.kickoff"
+# The old file of each, which up removes first: a folder at its name.
+for c in settings/oa.json prompts/oa.md prompts/oa.kickoff launch/oa.sh; do
+  rm -f "$ow778/$c"; mkdir "$ow778/$c"; ow790u "" ""
+  ow790_is "up where what is at $c cannot be removed says so, with its path escaped" "could not remove the old file" "$c"
+  rmdir "$ow778/$c"
+done
+# The mode of the two that get one after they are written.
+ow790u "chmod $ow778/settings/oa.json" ""
+ow790_is "up where a seat's settings file cannot be made read-only says so, with its path escaped" "could not make the settings file" "settings/oa.json" " read-only"
+ow790u "chmod $ow778/launch/oa.sh" ""
+ow790_is "up where a seat's launch script cannot be made runnable says so, with its path escaped" "could not make the launch script" "launch/oa.sh" " runnable"
+# After those, an up with nothing in its way starts a seat there, with each file as up leaves it.
+ow790u "" "" oa
+[ $rc = 0 ] && ow_up "$ow790s" o75-oa && [ "$(fs_mode "$ow778/settings/oa.json")" = 444 ] && [ "$(fs_mode "$ow778/launch/oa.sh")" = 700 ] && [ "$(fs_mode "$ow778/prompts/oa.md")" = 600 ] \
+  && [ -s "$ow778/prompts/oa.md" ] && [ -s "$ow778/prompts/oa.kickoff" ] && [ -s "$ow778/bin/$ow790cv/.how" ] && [ "$(cat "$ow778/tmux/server.pid" 2>/dev/null)" = "$(tmux -S "$ow790s" display-message -p '#{pid}' 2>/dev/null)" ] \
+  && ok "up in the state folder of those refusals starts a seat, with its settings, prompt, kickoff, launch script and the server's pid written (#790)" || { bad "up after the refused writes of #790 (rc=$rc)"; ow_vis; ls -l "$ow778/settings" "$ow778/launch" "$ow778/prompts" 2>&1 | LC_ALL=C cat -v; }
+# The server's pid file: the socket folder takes no new file once the server runs. The seat whose session was
+# made is started all the same (a session left at a shell would be skipped by the next up as one that exists),
+# then up stops, and starts no later seat.
+ow790k="up where the server's pid file cannot be written starts the seat whose session it made, then stops with a message that shows the path escaped"
+chmod 500 "$ow778/tmux"
+if [ -w "$ow778/tmux" ]; then skip "$ow790k (#790)" "this user writes in a folder without the write permission"
+else
+  owr "$ow778" $S -c $T/t744u.yaml up --no-view ob
+  [ $rc -ne 0 ] && echo "$out" | grep -qF "error: could not write the tmux server's pid file $ow778s/tmux/server.pid" && ow_noraw "$ow_rlo" && ! echo "$out" | grep -q -i -E "permission denied|line [0-9]+:" \
+    && echo "$out" | grep -q "^start  ob:" && ow_up "$ow790s" o75-ob && [ -z "$(ls "$ow778/tmux" | grep '^server\.pid\.')" ] && ok "$ow790k (#790)" || { bad "up where the socket folder takes no pid file (rc=$rc)"; ow_vis; }
+fi
+chmod 700 "$ow778/tmux"
+owr "$ow778" $S -c $T/t744u.yaml down --yes; ow_wgone "$ow778"
 # up's line for a team file in teams/ whose state folder comes from the environment (#759): it names the team
 # file, here one whose name holds U+202E. up stops at its first look at the folder (a link where it would make
 # settings/), after that line and before it starts anything; --state-from-env as the folder has no record.
