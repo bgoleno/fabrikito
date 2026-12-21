@@ -1165,7 +1165,7 @@ owr3 $T/owinst/fabrikito -c $T/owinst/teams/mv.yaml status; mvst=$rc; mvsto=$out
   || { bad "a state folder carried from another host (check rc=$mvck, up rc=$mvup, status rc=$mvst)"; printf '%s\n' "$mvupo" | tail -3; cat $T/owmv/team-file 2>&1; }
 owr3 $T/owinst/fabrikito -c $T/owinst/teams/mv.yaml down --yes
 
-# A team in teams/ whose host file cannot be read is counted by the throwaway rule (#633), since its state folder on
+# A team in teams/ whose host file does not parse is counted by the throwaway rule (#633), since its state folder on
 # this host is not known; the refusal says so, and does not say TEAM_STATE_DIR names that team's folder (#782).
 o82=$T/owinst82; mkdir -p "$o82/teams" $T/ow782r; cp $SRC/fabrikito "$o82/fabrikito"; for p in lib roles plugin; do ln -s $SRC/$p "$o82/$p"; done
 ow_yaml "$o82/teams/r.yaml" o782r o82 own; printf 'state: [\n' > "$o82/teams/r.host.yaml"
@@ -1173,8 +1173,8 @@ ow_yaml $T/t782q.yaml o782q o83 own
 owr $T/ow782r TEAM_ROLE=live-test "$o82/fabrikito" -c $T/t782q.yaml say --default-socket ob hi-782
 [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "TEAM_STATE_DIR may name the state folder of the team file $o82/teams/r.yaml in $o82/teams/" \
   && echo "$out" | grep -qF "its state folder on this host is not known" && ! echo "$out" | grep -qF "TEAM_STATE_DIR names the state folder of the team file" && [ -z "$(ls -A $T/ow782r)" ] \
-  && ok "a throwaway say is refused where a real team's host file cannot be read, saying that team's state folder here is not known (#782)" \
-  || { bad "the throwaway refusal for a real team whose host file cannot be read (rc=$rc)"; ow_tail; }
+  && ok "a throwaway say is refused where a real team's host file does not parse, saying that team's state folder here is not known (#782)" \
+  || { bad "the throwaway refusal for a real team whose host file does not parse (rc=$rc)"; ow_tail; }
 rm -rf "$o82" "$T/ow782r"; rm -f "$T/t782q.yaml"
 
 # No server is left behind by this area.

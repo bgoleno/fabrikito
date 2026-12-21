@@ -1358,7 +1358,7 @@ o=$($S -c "$he/l/m.yaml" check 2>&1); rc=$?
 hi=$T/he782inst; mkdir -p "$hi/teams"; cp "$SRC/fabrikito" "$hi/fabrikito"; for p in lib roles plugin; do ln -s "$SRC/$p" "$hi/$p"; done
 sed "s#^team: te#team: tb#; s#prefix: te#prefix: tb#" "$he/e.yaml" > "$hi/teams/b.yaml"; echo "state: $T/he782-b" >> "$hi/teams/b.yaml"
 sed "s#^team: te#team: tu#; s#prefix: te#prefix: tu#" "$he/e.yaml" > "$hi/teams/u.yaml"; echo "state: $T/he782-u" >> "$hi/teams/u.yaml"
-for hv in 'state: [' 'state: rel782/x' 'state: "~"'; do
+for hv in 'state: [' 'state: rel782/x'; do
   printf '%s\n' "$hv" > "$hi/teams/u.host.yaml"
   o=$(ruby $SRC/lib/team_config.rb "$hi/teams/b.yaml" files_with_state "$hi/teams" "$T/he782-b" 2>&1)
   c=$(env -u TEAM_STATE_DIR "$hi/fabrikito" -c "$hi/teams/b.yaml" check 2>&1)
@@ -1367,5 +1367,13 @@ for hv in 'state: [' 'state: rel782/x' 'state: "~"'; do
     && ok "another team whose host file says '$hv' is counted for the state folder, and check says its folder here is not known" \
     || { bad "another team whose host file says '$hv': lookup '$o'"; printf '%s\n' "$c" | grep -F u.yaml | head -2; }
 done
+# A host file's state: "~" is the home folder, as the loader takes it (tl on #789): that team is counted for the
+# home folder alone, and its state folder is not unknown.
+printf 'state: "~"\n' > "$hi/teams/u.host.yaml"
+o=$(ruby $SRC/lib/team_config.rb "$hi/teams/b.yaml" files_with_state "$hi/teams" "$T/he782-b" 2>&1)
+oh=$(ruby $SRC/lib/team_config.rb "$hi/teams/b.yaml" files_with_state "$hi/teams" "$HOME" 2>&1)
+ou=$(ruby $SRC/lib/team_config.rb "$hi/teams/b.yaml" state_unknown "$hi/teams/u.yaml" 2>&1)
+! printf '%s\n' "$o" | grep -qxF "$hi/teams/u.yaml" && printf '%s\n' "$oh" | grep -qxF "$hi/teams/u.yaml" && [ -z "$ou" ] \
+  && ok "another team whose host file says state: ~ has the home folder as its state folder in that lookup, as the loader takes it" || { bad "another team whose host file says state: ~: '$o' '$oh' '$ou'"; }
 rm -rf "$he" "$hi"
 e2e_end=config # the last line: test/e2e.sh checks that the file ran to here
