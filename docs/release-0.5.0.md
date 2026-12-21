@@ -31,8 +31,8 @@ The state folder's path is held to the same rule, whether `state:` or `TEAM_STAT
 state folder is refused by every command, `down` included. Stop its seats with 0.4.0 before you upgrade,
 then name a folder without one.
 
-`-c` with a bare name (no `/`) now reads the file of that name in `teams/` ([#767](../../../issues/767),
-below). If the working folder holds a different file of that name, the command is refused, naming both:
+`-c` with a bare name (no `/`) now reads that team's file in `teams/` when there is one, and otherwise
+the working folder's file, as before ([#767](../../../issues/767), below). If the working folder holds a different file of that name, the command is refused, naming both:
 write `-c ./<name>` for the working folder's file.
 
 A team you start with `TEAM_STATE_DIR` naming a folder other than the team file's own needs one flag the
@@ -408,9 +408,12 @@ beside the running one. The same holds for a move back to `default`.
 - Every message that names the state folder or a path in it (the message log, a seat's lock, the team's
   own socket, `pause`'s lines) shows a character that could act on a terminal, such as a bidi mark,
   escaped ([#744](../../../issues/744)). So do the messages that name the team file's path or the install
-  folder, and `check`'s install line shows the tag escaped. Where a tool's own error would have printed
-  such a path raw before fabrikito's message, it is discarded, and a step that had no message of its own
-  now says which folder it could not make ([#759](../../../issues/759), [#778](../../../issues/778)).
+  folder, and `check`'s install line shows the tag escaped. At the sites #759 lists (up's state folder and
+  its folders, the message log, a seat's lock, `pause`'s record), a tool's own error that would have
+  printed such a path raw is discarded. `say`, `flush` and up's triage folder, which had no message of
+  their own, now say which folder they could not make. Where `up` and `pause` said the permission change
+  failed when the folder could not be made, they now say so ([#759](../../../issues/759),
+  [#778](../../../issues/778)).
 
 **The default server is found as tmux finds it** ([#605](../../../issues/605))
 
@@ -464,12 +467,14 @@ beside the running one. The same holds for a move back to `default`.
   `state`, `sessions.claude.wrapper`, `other_teams`, `limits`, a role's `tmpdir`, and a project seat's
   `workdir.path`. Each value gets the team file's own checks, and `TEAM_STATE_DIR` still wins over its
   `state:`. `check` prints the host file and each value it sets. A seat may not edit it.
-- Refused, naming the host file and the key: any other key, a role the team file does not have, a file
-  that cannot be read or does not parse, and a `.host.yml`. A host file beside a link to a team file
+- Refused, naming the host file and the key: any other key, a role the team file does not have, a
+  `workdir.path` for a seat that is not a project seat, a file that cannot be read or does not parse, and
+  a `.host.yml`. A host file beside a link to a team file
   named neither `.yaml` nor `.yml` is refused, since it would not be read.
 - A host file is never a team file: `-c` refuses one, and the lookups of other team files (`check`'s
   same-state-folder note, the throwaway rule) pass it over. For those lookups, a team whose host file
-  cannot be read or gives a `state:` that is not `/...`, `~` or `~/...` is counted, and the messages say
+  cannot be read or gives a `state:` that is not `/...`, `~` or `~/...`, or that has a `.host.yml` beside
+  it, is counted, and the messages say
   that its state folder on this host is not known, and why. See [The host file](team-file.md#the-host-file).
 
 **The merge train's whole run can be a CI run** ([#733](../../../issues/733))
