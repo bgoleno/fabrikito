@@ -10,6 +10,21 @@ macOS or Ubuntu 24.04 LTS, `tmux`, `claude` (Claude Code), `git` 2.36 or later (
 with it; Ubuntu's `ruby` package on Linux). Optional: a wrapper program that runs claude (see
 `sessions.claude.wrapper`). A C compiler is needed only for `test/e2e.sh`.
 
+**Memory** ([#667](../../../issues/667)):
+
+- **8 GB of RAM is the minimum for fabrikito itself:** its test suite, and a team's sessions. With the
+  default memory limits ([section 3 of the design](design-resources.md#3-the-limits-and-the-team-file)), the
+  host keeps 25% of its RAM in reserve, and a seat's job may take 2.5 GB, with 1.0 GB more for the seat's
+  `claude`. On 8 GB one team's limit is 6.0 GB, room for a job of that size and its `claude`.
+- **A team needs that plus what its project's own builds and tests take,** which depends on the project.
+  `check` says when the host falls short. Its team-limit warning says a team's limit is under a job of the
+  default size and its `claude`; with the defaults, a single team gets it on a host under about 4.7 GB. Its
+  sum warning says the teams' limits add up to more than RAM minus the reserve.
+- **fabrikito's own suite still runs below 8 GB.** It refuses no host for its size, and neither do `check`
+  and `up`. Four config cases accept the warning `check` rightly gives on such a host. The suite runs this
+  way on its hosted macOS runner, which has 7 GB
+  ([On a hosted macOS runner](testing.md#on-a-hosted-macos-runner)).
+
 `check` prints a `host` line: the platform, then the version of bash, ruby, tmux, git, perl and claude,
 each with the oldest version tested on that platform in brackets. It warns about a tool that is older
 than that or missing, and refuses nothing for it: an older one may work, but no test runs it. (git older
