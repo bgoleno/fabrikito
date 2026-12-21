@@ -205,5 +205,40 @@ else
   skip "with no shasum, a repeat of a refused text is still refused as a repeat" "Linux only: macOS has shasum, which the layer uses there" # portable-ok: a stand-in and a case for the layer's fallback when shasum is missing
 fi
 $S -c $T/tx.yaml down --yes >/dev/null 2>&1
+# say all tries every seat (#289): ba1's box holds text, ba2 and ba3 are ready, ba4 is down (never started).
+# The ready ones get the message; ba1 and ba4 are each named with the reason, as a say to that seat alone
+# names it; the exit is 1; and the log has one line per seat but the sender, in roster order, whose
+# recipient is all:<role>, each NOT-DELIVERED line ending in the reason. A team and a state folder of its own.
+roles=""
+for r in em ba1 ba2 ba3 ba4; do roles="$roles  $r: { title: Seat $r, workdir: { type: project, path: $T/proj }, prompt_text: \"$r prompt\" }
+"; done
+cat > $T/ta.yaml <<Y
+team: ta
+repo: { path: $T/repo, github: local/origin.git }
+project: { name: TestBoard, url: "https://github.com/users/x/projects/9" }
+storage: { volume: $VOL, root: $ROOT }
+sessions: { prefix: ta, claude: { wrapper: $T/bin/wrap } }
+roles:
+$roles
+Y
+echo prefill > $T/fake-ba1-mode.txt
+TEAM_STATE_DIR=$T/state-ta
+TEAM_VIEW=0 $S -c $T/ta.yaml up --no-view ba1 ba2 ba3 >/dev/null 2>&1; sleep 2
+TAL=$T/state-ta/messages.log; touch $TAL; n=$(wc -l < $TAL)
+out=$(TEAM_ROLE=em $S -c $T/ta.yaml say all "SAYALL-289 to every seat" 2>&1); rc=$?; sleep 1
+ta_got() { keytext $T/keys-$1.log 2>/dev/null | grep -qF "[from em] SAYALL-289 to every seat"; }
+[ $rc = 1 ] && ta_got ba2 && ta_got ba3 && ! ta_got ba1 && ! ta_got ba4 \
+  && echo "$out" | grep -qF "not delivered: the input box of ba1 is not empty" && echo "$out" | grep -qxF "not delivered: ba4 is down (ta-ba4)" \
+  && ok "say all delivers to the ready seats, names a seat whose box holds text and a seat that is down with their reasons, and exits 1 (#289)" \
+  || { bad "say all with a seat that is not ready and a seat that is down (rc=$rc)"; echo "$out"; }
+tal=$(tail -n +$((n + 1)) $TAL)
+[ "$(printf '%s\n' "$tal" | wc -l | tr -d ' ')" = 4 ] && [ "$(printf '%s\n' "$tal" | cut -f2-5)" = "em	all:ba1	NOT-DELIVERED	SAYALL-289 to every seat
+em	all:ba2	delivered	SAYALL-289 to every seat
+em	all:ba3	delivered	SAYALL-289 to every seat
+em	all:ba4	NOT-DELIVERED	SAYALL-289 to every seat" ] \
+  && printf '%s\n' "$tal" | sed -n 1p | cut -f6- | grep -q '^the input box of ba1 is not empty' && [ "$(printf '%s\n' "$tal" | sed -n 4p | cut -f6-)" = "ba4 is down (ta-ba4)" ] \
+  && [ -z "$(printf '%s\n' "$tal" | sed -n 2,3p | cut -f6-)" ] \
+  && ok "say all logs one line per seat, all:<role>, delivered or NOT-DELIVERED with the reason (#289)" || { bad "say all's log lines per seat"; printf '%s\n' "$tal"; }
+$S -c $T/ta.yaml down --yes >/dev/null 2>&1
 TEAM_STATE_DIR=$T/state
 e2e_end=boxtext # the last line: test/e2e.sh checks that the file ran to here
