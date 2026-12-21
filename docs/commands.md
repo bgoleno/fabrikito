@@ -137,7 +137,10 @@ Options:
       read;
     - it names another role, or gives a key twice;
     - its `branch` is no branch name `git check-ref-format --branch` gives back as it is (or starts with
-      `-` or `refs/`), or is a name git already reads as another ref (`origin/main`, a tag);
+      `-`, or with `refs/` in any letter case), or is a name git already reads as another ref (`origin/main`,
+      a tag);
+    - its `branch` differs from a local branch only in letter case (`Main` beside `main`), which a
+      case-insensitive volume keeps as one ref;
     - its `head` is not a full hex commit id;
     - its `remote` is not `origin`, or `repo.base` is not a branch of `origin`. `pause` records the remote of
       `repo.base`, and `origin` is the one remote whose URL `up` checks against `repo.github`, so with a base
