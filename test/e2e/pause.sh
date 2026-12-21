@@ -433,9 +433,10 @@ git -C $T/repo remote add pzmfork "$(git -C $T/repo remote get-url origin)"
 git -C $T/repo branch pzm-tt $pzm_b
 git -C $T/repo branch pzm-tt3 $pzm_c1 && git -C $T/repo branch -q --set-upstream-to=origin/main pzm-tt3
 # One at the tip that pushes to the second remote, with no upstream (#779); one at the tip that a seat whose setup
-# fails is to use, and must keep.
+# fails is to use, and must keep as it was, its upstream and push remote included (tl on #783).
 git -C $T/repo branch pzm-tt4 $pzm_c1 && git -C $T/repo config branch.pzm-tt4.pushRemote pzmfork
-git -C $T/repo branch pzm-tt28 $pzm_c1
+git -C $T/repo branch pzm-tt28 $pzm_c1 && git -C $T/repo branch -q --set-upstream-to=origin/main pzm-tt28 \
+  && git -C $T/repo config branch.pzm-tt28.pushRemote pzmfork
 # pzm_rec <role> <role line> <branch> <head> [remote] [forced] [base]: a record as pause writes it.
 mkdir -p -m 700 $PZMS/resume
 pzm_rec() { printf 'role: %s\nbranch: %s\nhead: %s\nbase: %s\nremote: %s\nforced: %s\nhost: h\npaused: 2026-01-01T00:00:00Z\n' \
@@ -581,6 +582,8 @@ pzmr $S -c $T/pzm.yaml up --no-view rs27
 pzmr $S -c $T/pzm.yaml up --no-view rs28
 [ $rc -ne 0 ] && ! pzm_up rs28 && [ ! -e "$(pzm_wt rs28)" ] && echo "$out" | grep -qF "repo.bootstrap failed (exit 3)" && [ -f $PZMS/resume/rs28 ] \
   && [ "$(git -C $T/repo rev-parse -q --verify refs/heads/pzm-tt28)" = "$pzm_c1" ] && ! echo "$out" | grep -qF "removed the branch" \
+  && [ "$(git -C $T/repo config --get branch.pzm-tt28.merge)" = refs/heads/main ] && [ "$(git -C $T/repo config --get branch.pzm-tt28.remote)" = origin ] \
+  && [ "$(git -C $T/repo config --get branch.pzm-tt28.pushRemote)" = pzmfork ] && ! echo "$out" | grep -qF "up unset that" \
   && ok "up leaves a local branch that was there before as it was when a resumed seat's setup fails (#779)" || { bad "up with a failed setup on a branch that was there"; pzm_show 28; }
 # A setup that commits on the branch up made, then fails: the branch is no longer at the tip up made it at, so the
 # commit is work and stays, and up says so (sec on #783).
