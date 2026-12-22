@@ -520,8 +520,8 @@ emk=$(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml kickoff em 2>&1)
 sk_has "$(grep -F 'at session start, check every role' $SRC/roles/em.md)" 'at session start, check every role' \
   && sk_has "$emk" 'Then do the check of every seat that your role prompt asks for at session start (/fabrikito:team-status)' \
   && sk_has "$emk" 'write `no work for <role id>: <why>` in your note for each seat without work' \
-  && sk_has "$emk" 'do not message teammates or assign work until they give you something to do' \
-  && ok "the example EM kickoff runs the session-start check em.md asks for, then waits for the owner before it messages or assigns (#349)" \
+  && sk_has "$emk" 'do not message teammates, assign work or start other work until they give you something to do' \
+  && ok "the example EM kickoff runs the session-start check em.md asks for, then waits for the owner before it messages, assigns or starts other work (#349)" \
   || bad "the example EM kickoff and em.md disagree about a check at session start (#349)"
 ts=$(skflat team-status)
 sk_has "$ts" 'it writes no file (your own progress note included)' \
