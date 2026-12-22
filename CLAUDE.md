@@ -72,8 +72,8 @@ together in one iTerm tab. Read `README.md` for the overview, `docs/` for use, a
   areas they need, and its result line says so (`docs/testing.md`, A run of some areas). The author of a pull
   request posts such a run at each head, for the areas whose files the change edits or that read a file it
   edits (`docs/gate.md`, On a pull request). It does not replace the gate: the merge gate's whole run is the whole e2e
-  with the command above as it is, or the CI whole run on the stack's top commit pushed to a `stack/` branch
-  that `docs/gate.md` (Before a merge) describes.
+  with the command above as it is, or the CI whole runs (both jobs must pass) on the stack's top commit pushed
+  to a `stack/` branch that `docs/gate.md` (Before a merge) describes.
 - Do not run the e2e test, or any experiment, against the user's real tmux server: unset `TMUX` and use
   `TMUX_TMPDIR`, as the test does. Never kill or restart seats of a running team without being asked.
 - Commit or push only when asked. The repository is public: write issue, PR, comment and commit text for a
