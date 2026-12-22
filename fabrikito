@@ -2056,9 +2056,10 @@ cmd_up() {
     # A pid file that could not be written stops up (#790), but only once this seat is started: its session
     # is made, and one left at a shell would be skipped by the next up as a seat that exists. That stop also
     # skips what up does after its loop (the check for a seat held at a startup dialog, and watch_ensure), so
-    # the message says to run up again, which does both and starts the seats this run did not reach (#807).
+    # the message says to run up again, which does both and starts the seats this run did not reach (#807). The same
+# command: up with no roles starts every seat that is not running, and without --no-view opens the view (tl on #814).
     local pidw=""
-    [ -z "$OWN_SOCK_DIR" ] || own_server_started || pidw="could not write the tmux server's pid file $OWN_SOCK_DIR/server.pid. Make that folder writable, then run up again ($SELF_Q -c $CONFIG_Q up): it starts the seats this run did not reach, and does what this run left undone, the check that each started seat is at its input box and the watcher of the team's tmux server"
+    [ -z "$OWN_SOCK_DIR" ] || own_server_started || pidw="could not write the tmux server's pid file $OWN_SOCK_DIR/server.pid. Make that folder writable, then run the same up command again: it starts the seats this run did not reach, and does what this run left undone, the check that each started seat is at its input box and the watcher of the team's tmux server"
     # The line is typed only into the session of exactly this name (seat_t, #709).
     if ! tg=$(seat_t "$r"); then
       echo "ATTENTION $r: tmux has no session named exactly $(log_field "$sess") after making it, so nothing was typed into one; see $SELF_Q status" >&2
