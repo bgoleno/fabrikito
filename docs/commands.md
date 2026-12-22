@@ -281,8 +281,8 @@ key.
   ([Throwaway teams](#throwaway-teams)), so such a file is named by its path, and then counts as
   outside `teams/`.
 - **A name ending in `.host`** (`-c myteam.host`, `-c myteam.host.yaml`) is refused, and the list of
-  teams leaves such files out: `teams/<team>.host.yaml` is the per-host file planned beside a team file
-  ([#704](../../../issues/704)), never a team.
+  teams leaves such files out: `teams/<team>.host.yaml` is a team's host file, which keeps one host's
+  paths beside the team file ([The host file](team-file.md#the-host-file)), never a team.
 - **A value with a `/` in it** is a path, read as before, relative to the working folder.
 
 What fabrikito prints or suggests afterwards (`check`'s and `status`'s lines, `ATTENTION` lines, the
