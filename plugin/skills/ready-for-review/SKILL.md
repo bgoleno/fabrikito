@@ -1,6 +1,6 @@
 ---
 name: ready-for-review
-description: "For an engineer whose change is done, or who has a new head to send back to review: run the gate, bring the branch up to date with the base, push by explicit branch, open or update the PR (closing keyword, template, what was not verified), and notify the reviewers. Argument: <issue>."
+description: "For an engineer, or a writer on an assigned documentation issue, whose change is done, or who has a new head to send back to review: run the gate, bring the branch up to date with the base, push by explicit branch, open or update the PR (closing keyword, template, what was not verified), and notify the reviewers. Argument: <issue>."
 argument-hint: <issue number or URL>
 ---
 
@@ -23,8 +23,9 @@ them. Where the two differ, the role prompt wins.
   fix: that is reviewed where `sec` and the EM decide, never in a public PR.
 
 ## Steps
-0. **Check that you implement assigned issues.** Every seat loads this skill. If your role prompt
-   does not make you an engineer who implements assigned issues, stop and say so.
+0. **Check that you take assigned issues.** Every seat loads this skill. If your role prompt does
+   not make you an engineer who implements assigned issues, or a writer who takes assigned
+   documentation issues, stop and say so.
 1. **See where you are.**
    - Your working directory must be your own worktree, and the branch your task branch: not the
      base, not detached, and the one your progress note names for this issue.
@@ -148,7 +149,8 @@ In your session: the PR URL, the head you pushed, the gate command and result li
 and who you notified.
 
 ## Stop and ask when
-- Your role prompt does not make you an engineer who implements assigned issues.
+- Your role prompt does not make you an engineer who implements assigned issues, or a writer who
+  takes assigned documentation issues.
 - You are not in your own worktree on your task branch, or the branch or base name fails the check.
 - The gate fails and the cause is not in your change.
 - A merge conflict whose other side you cannot read.

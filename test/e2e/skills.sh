@@ -257,6 +257,19 @@ sk_has "$(sk_flat $SRC/docs/plugin.md)" 'the pace a seat tests at, in its **Test
   && ok "docs/gate.md and docs/workflow.md describe the generated Testing section, and docs/plugin.md lists it among the rules a skill points to" || bad "the docs do not describe the generated Testing section"
 sk_has "$(sk_flat $SRC/plugin/skills/assign/SKILL.md)" "always when it touches a file on \`fabrikito:merge-train\`'s list of security-sensitive changes" \
   && ok "assign: a change to a file on merge-train's security-sensitive list gets the security reviewer at assignment" || bad "assign: the Reviewers line does not point at merge-train's list"
+# The writer lists start-task and ready-for-review (roles/writer.md), so neither stops it at step 0 (#352):
+# the description, step 0 and the stop list each name a writer who takes assigned documentation issues
+# beside the engineer.
+sw_bad=
+for k in start-task ready-for-review; do
+  f=$SRC/plugin/skills/$k/SKILL.md; fl=$(sk_flat $f)
+  s0=$(printf '%s' "$fl" | sed -e 's/.* 0\. \*\*Check that you take assigned issues\.\*\*//' -e 's/ 1\. \*\*.*//')
+  [ "$s0" != "$fl" ] && sk_has "$s0" 'an engineer who implements assigned issues, or a writer who takes assigned documentation issues' || sw_bad="$sw_bad $k(step 0)"
+  sk_desc=$(sed -n '/^description:/p' $f); sk_has "$sk_desc" 'a writer' && sk_has "$sk_desc" 'an assigned documentation issue' || sw_bad="$sw_bad $k(description)"
+  sk_has "$fl" '- Your role prompt does not make you an engineer who implements assigned issues, or a writer who takes assigned documentation issues.' || sw_bad="$sw_bad $k(stop list)"
+done
+[ -z "$sw_bad" ] && ok "start-task and ready-for-review serve a writer who takes assigned documentation issues: their description, step 0 and stop list say so (#352)" \
+  || bad "start-task or ready-for-review would stop a writer:$sw_bad (#352)"
 
 # A renamed file is judged by its old path too (#556): `gh pr diff --name-only` gives only the new one, so a
 # rename could move a file out of a path rule (the security-sensitive list, the knowledge pages, the files of the
