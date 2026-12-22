@@ -1266,15 +1266,20 @@ class TeamConfig
   # roles.<id>.tmpdir as the prompt's other paths are written, and never an inherited $TMPDIR, which
   # nothing proves is the seat's alone. roles.<id>.tmpdir is (validate_tmpdir_overlap, #300): no other
   # role's temp folder, the state folder, the repository or a working directory is, holds or sits inside
-  # it. The allowance is a path in it named in full, so neither the folder itself nor a glob, which could
-  # reach past it or empty the seat's scratchpads (CLAUDE_CODE_TMPDIR is a folder in it). It adds no
-  # line: the text stays in rule 6's sentence. A seat without the key gets rule 6 as it was.
+  # it. That holds for this team's folders only: two team files are never compared (tl on #809). The
+  # allowance is a path in it named in full, never a glob, which could reach past it. The path has no ..
+  # and is no link nor goes through one: rm -rf <link>/ removes the folder the link leads to, and a path
+  # through a link or .. ends outside (sec on #809). Neither the folder itself nor <tmpdir>/claude itself
+  # (CLAUDE_CODE_TMPDIR, where Claude Code keeps the seat's live scratchpads and task output) may go,
+  # though what is in that folder may: the owner's choice on #244. It adds no line: the text stays in rule
+  # 6's sentence. A seat without the key gets rule 6 as it was.
   def own_tmpdir_scope(id)
     t = tmpdir(id)
     return '' unless t
 
-    "; in your own temp folder, `#{t}`, `rm -rf` is allowed too, on a path in it that you name in full " \
-      '(never the folder itself, nor by a pattern)'
+    "; in your own temp folder, `#{t}`, `rm -rf` is allowed too, on a path in it that you name in full, " \
+      "with no `..`, that is no link and goes through none (never the folder itself or `#{t}/claude` itself, " \
+      'nor by a pattern)'
   end
 
   # A project seat whose folder is repo.path or inside it, compared as written (expanded) and as real

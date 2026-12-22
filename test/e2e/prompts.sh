@@ -326,11 +326,13 @@ else
 fi
 echo "--- rule 6 lets a seat clean its own temp folder, the one roles.<id>.tmpdir names (#244)"
 # The owner's decision: a seat may always clean its own temp folder. Rule 6 names the folder the team file
-# gives the seat, which no other role's or team's overlaps (#300), and allows rm -rf on a path in it named in
-# full, never the folder itself or a pattern. A seat without the key is told nothing more: the $TMPDIR it
-# inherits may be a folder others share. The words stay on rule 6's one line, so no prompt grows by a line.
+# gives the seat, which no other role's of the team overlaps (#300), and allows rm -rf on a path in it named in
+# full, with no .. and through no link (rm follows a link with a trailing slash, and a path through one or
+# through .. ends outside: sec on #809), never the folder itself, its claude folder itself (Claude Code's,
+# whose contents are the seat's to clean) or a pattern. A seat without the key is told nothing more: the
+# $TMPDIR it inherits may be a folder others share. The words stay on rule 6's one line, so no prompt grows.
 tf_tw=$VOL/$ROOT/tmp/tm7/tw tf_tat=$VOL/$ROOT/tmp/tm7/tat
-tf_clean() { printf '; in your own temp folder, `%s`, `rm -rf` is allowed too, on a path in it that you name in full (never the folder itself, nor by a pattern).' "$1"; }
+tf_clean() { printf '; in your own temp folder, `%s`, `rm -rf` is allowed too, on a path in it that you name in full, with no `..`, that is no link and goes through none (never the folder itself or `%s/claude` itself, nor by a pattern).' "$1" "$1"; }
 sed -n '1,/^roles:$/p' $T/mc.yaml > $T/mt.yaml
 cat >> $T/mt.yaml <<Y
   tw: { title: Tw, workdir: { type: worktree }, tmpdir: $tf_tw, prompt_text: "p" }
@@ -346,6 +348,14 @@ case "$p" in *"${mc_rule439%.}$(tf_clean "$tf_tat")"*) ;; *) tf_bad="$tf_bad tat
 case "$p" in *"$tf_tw"*) tf_bad="$tf_bad tat(names tw's folder)";; esac
 [ -z "$tf_bad" ] && ok "a seat with roles.<id>.tmpdir may rm -rf a path in that folder named in full, a worktree seat and a main-checkout seat alike, and is told no other seat's folder" \
   || { bad "rule 6 on a seat's own temp folder:$tf_bad"; tfr $T/mt.yaml tw | grep -o 'Destructive operations.\{0,400\}' | head -1; }
+tf_bad=
+for r in tw tat; do
+  tf_d=$tf_tw; [ $r = tat ] && tf_d=$tf_tat; p=$(tfr $T/mt.yaml $r | tr '\n' ' ' | tr -s ' ')
+  case "$p" in *"in your own temp folder, \`$tf_d\`, \`rm -rf\` is allowed too, on a path in it that you name in full, with no \`..\`, that is no link and goes through none ("*) ;; *) tf_bad="$tf_bad $r(link)";; esac
+  case "$p" in *"(never the folder itself or \`$tf_d/claude\` itself, nor by a pattern)"*) ;; *) tf_bad="$tf_bad $r(claude)";; esac
+done
+[ -z "$tf_bad" ] && ok "rule 6 lets a seat's rm -rf in its temp folder take no path with .., none that is or goes through a link, and not the folder's claude folder itself" \
+  || bad "rule 6 on a seat's own temp folder lets a path leave it or take its claude folder:$tf_bad"
 # A seat without the key keeps rule 6 as it was, and the $TMPDIR it was started with is named nowhere.
 mkdir -p $T/tf-inherited; p=$(TMPDIR=$T/tf-inherited tfr $T/mt.yaml tno | tr '\n' ' ' | tr -s ' ')
 tf_bad=
