@@ -165,10 +165,15 @@ not authenticated ([#29](../../../issues/29)). When it cannot tell, `say` refuse
 `ps` cannot read its process or one of its ancestors, when its walk up them stops at 100 processes
 before pid 1 ([#130](../../../issues/130)), when tmux cannot list its panes, when it runs
 inside a seat of another team on the same tmux server (any session `up` started, which sets
-`TEAM_ROLE`), or when a tmux server other than the one `say` addresses is among its ancestors. The last
-is a pane of another server, whose seats `say` cannot see ([#115](../../../issues/115)). It refuses a seat of
-any team on any other server, and the owner's own pane on such a server too. From a terminal outside tmux
-the owner is still `[from owner]` (`TEAM_ROLE=owner` is refused). A background job that outlives the
+`TEAM_ROLE`), or when it runs in a pane of a tmux server other than the one `say` addresses, whose seats `say`
+cannot see from there ([#115](../../../issues/115)). A pane of such a server is taken for the owner's when that
+server hosts no team seat ([#322](../../../issues/322)): your own tmux, with the team on
+`sessions.tmux_server: own`. `say` asks that server, through the socket `TMUX` names in the pane, for its
+sessions. It sends as `[from owner]` when none of them sets `TEAM_ROLE` (`up` sets it for every seat), and
+refuses when one does, which is a seat of some team. It also refuses when it cannot tell: `TMUX` names no
+socket, that socket's server cannot be read or is not the one the pane belongs to, or there is more than one
+other server among its ancestors (tmux inside tmux). From a terminal outside tmux the owner is always
+`[from owner]` (`TEAM_ROLE=owner` is refused). A background job that outlives the
 command that started it, or a command a seat runs in a new tmux session on the server `say` addresses, is
 not caught and is labelled `[from owner]` (the comment above `caller_seat` in `fabrikito` lists every such
 way). A seat cannot `say` to itself. A `TEAM_ROLE` that is set must be one of the team's role ids, or
