@@ -99,7 +99,7 @@ touch "$T/gl-go2"; wait $gls 2>/dev/null
   && ok "lock held by a run whose role, team file, folder and command carry text: the seat is told its pid and since when, and none of that text" || { bad "another run's text in the stop gate's send-back (rc=$r1)"; echo "$e1"; }
 # A ruby that cannot be started (none on PATH): the gate never ran, so the stop is not a pass (tl on #812).
 mkdir -p $T/noruby
-for t in bash sh env git perl mkdir mktemp rm tail sed head stat dirname sleep cat uname tr wc grep awk date id ls; do
+for t in bash sh env git perl mkdir mktemp rm tail sed head stat dirname sleep cat uname tr wc grep awk date id ls; do # portable-ok: the tools the hook calls, uname among them for lib/platform.sh, linked by name into a PATH without ruby
   p=$(command -v $t) && ln -sf "$p" $T/noruby/$t
 done
 touch $T/g-pass; before=$(runs)
