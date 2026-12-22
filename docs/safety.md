@@ -79,9 +79,11 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
 - an `Edit` allow on everything in the seat's own temp folder, `roles.<id>.tmpdir`
   ([#252](../../../issues/252)), for a role that has one: the folder is outside the seat's working
   directory, so a `Write` there would otherwise prompt in a mode other than bypass. It covers that one
-  folder, in both spellings (as configured and with links resolved), with any glob character in the path
-  escaped, so it matches no other folder. It never covers another role's or another team's temp folder,
-  and a seat without `tmpdir` gets none. It is an allow, the weakest list, so a deny above it still wins.
+  folder, in both spellings (as configured and with links resolved; the configured one only while a
+  folder of the path below the volume is a link), with any glob character in the path escaped, so it
+  matches no other folder. It never covers another role's temp folder, and a seat without `tmpdir` gets
+  none. Two team files are never compared, so it covers another team's temp folder only if that one is
+  nested inside this seat's, or the two team files share a `team:` value; nothing checks either. It is an allow, the weakest list, so a deny above it still wins.
   See [Temp files](team-file.md#temp-files);
 - a `Read` deny on the message log, `.state/<team>/messages.log` (both spellings, when a symlink makes
   them differ), and on the `say/` folder next to it (what `say` keeps of a message it has pasted and not
