@@ -856,7 +856,15 @@ state_of_its_own() {
   real_f=$(cfg files_with_state "$HERE/teams" "$st") || return 1
   real_f=${real_f%%$'\n'*}
   if [ -n "$real_f" ]; then
+    # A team counted because its state folder on this host is not known (its host file, #782) is named as such:
+    # TEAM_STATE_DIR may name its folder, not does.
+    local unk
+    unk=$(cfg state_unknown "$real_f") || unk="its state folder could not be read"
+    if [ -n "$unk" ]; then
+      OWN_STATE_WHY="TEAM_STATE_DIR may name the state folder of the team file $(log_field "$real_f") in $(log_field "$HERE/teams")/, a real team's: its state folder on this host is not known ($(log_field "$unk")), so it is counted as this one, and this could reach that team's server. Fix that team's host file"
+    else
     OWN_STATE_WHY="TEAM_STATE_DIR names the state folder of the team file $(log_field "$real_f") in $(log_field "$HERE/teams")/, a real team's, so this would reach that team's server"
+    fi
     return 1
   fi
   if [ -n "$SEAT_CONFIG" ] && [ "$(real_path "$SEAT_CONFIG")" != "$(real_path "$CONFIG")" ] \
@@ -1106,9 +1114,11 @@ other_worktrees_named() {
 # to make that seat's worktree (#769, tl's design on #704): the seat then starts on the record's branch rather than
 # detached in the base. The folder may have been carried from another host, so the record is input: resume_read
 # takes a readable regular file only, in a real folder, refuses one that names another role, a branch git would not
-# take as a branch name (or would read as another: '@', @{-1}, a leading -, or a name such as origin/main that is
-# already another ref), a head that is not a full hex id, and a remote other than the base's: that is the one pause
-# records, and the one whose URL up checks against repo.github (tl and sec on #774). Each value reaches git as an argument of its own (after -- where git takes one), and
+# take as a branch name (or would read as another: '@', @{-1}, a leading -, a name under refs/, or a name such as
+# origin/main that is already another ref), a head that is not a full hex id, and a remote other than origin. The
+# base's remote is the one pause records, and origin is the one remote whose URL up checks against repo.github
+# (ensure_worktree), so a record is taken only when the base is on origin (tl and sec on #774, #779). Each value
+# reaches git as an argument of its own (after -- where git takes one), and
 # is shown through log_field. It sets RS_ACT: none (no record, or an empty branch: one paused detached in the
 # base, made from the base as without a record), use, or refuse (RS_WHY says why, and what to do). The RS_* values
 # are the record's. Always status 0: up runs under set -e, and a function called in a condition runs without it.
@@ -1149,12 +1159,28 @@ resume_read() {
   done <"$RS_FILE"
   if [ "$RS_ROLE" != "$id" ]; then rs_refuse "it names role $(log_field "$RS_ROLE"), not $id: remove it, or put back the record pause wrote for $id"; return 0; fi
   [ -n "$RS_BRANCH" ] || return 0
+  # git takes refs/heads/x as a branch name, and makes refs/heads/refs/heads/x of it (sec on #774): pause records a
+  # branch by its short name, so a name under refs/ is no record of pause's. In any letter case: a case-insensitive
+  # volume (macOS's default) reads refs/heads/Refs/heads/x as refs/heads/refs/heads/x (sec on #783).
+  case $RS_BRANCH in [Rr][Ee][Ff][Ss]/*)
+    rs_refuse "its branch $(log_field "$RS_BRANCH") starts with refs/ in some letter case, which git would make a branch under refs/heads/refs/ of (pause records a branch by its short name): correct its branch: line, or remove the record to start the seat from the base"; return 0 ;;
+  esac
   # check-ref-format --branch reads @{-N} as the branch checked out N switches ago, and prints that: a name is
   # taken only when git prints it back as it is. '@' alone is HEAD where git takes a branch name.
   out=""
   case $RS_BRANCH in -* | @) ;; *) out=$(git -C "$REPO" check-ref-format --branch "$RS_BRANCH" 2>/dev/null) || out="" ;; esac
   if [ "$out" != "$RS_BRANCH" ]; then
     rs_refuse "its branch $(log_field "$RS_BRANCH") is no branch name git takes (git check-ref-format --branch, and no leading -): correct its branch: line, or remove the record to start the seat from the base"; return 0
+  fi
+  # A local branch whose name differs only in letter case is the same ref file on a case-insensitive volume: up would
+  # take it as this branch (-B), or shadow it if it is packed (-b), and the seat's commits would move it (#791). The
+  # worktree-list check compares names exactly, so it is refused here, on any volume. check-ref-format passed above,
+  # so the name has no backslash or newline; ENVIRON keeps awk from reading escapes in it. awk reads to the end, so
+  # that git gets no SIGPIPE, which pipefail would turn into an empty answer.
+  out=$(git -C "$REPO" for-each-ref --format='%(refname:lstrip=2)' refs/heads/ 2>/dev/null \
+    | RS_B=$RS_BRANCH awk 'BEGIN { b = ENVIRON["RS_B"]; lb = tolower(b) } !f && $0 != b && tolower($0) == lb { print; f = 1 }') || out=""
+  if [ -n "$out" ]; then
+    rs_refuse "its branch $(log_field "$RS_BRANCH") differs only in letter case from the local branch $(log_field "$out"), which a case-insensitive volume keeps as the same ref, so the seat's commits could move it: rename one of the two, or remove the record to start the seat from the base"; return 0
   fi
   # check-ref-format takes origin/main, FETCH_HEAD or refs/remotes/...: a local branch of such a name would leave the
   # name meaning two refs in this clone. Only a name git reads as no ref, or as that local branch, is taken.
@@ -1168,6 +1194,10 @@ resume_read() {
   br=$(base_remote)
   if [ -z "$br" ]; then
     rs_refuse "this team file's base, $(log_field "$BASE"), is no remote-tracking branch, so up resumes no seat on a branch: remove the record to start the seat from the base"; return 0
+  fi
+  # up checks origin's URL against repo.github, and no other remote's: a seat's branch is fetched from origin alone.
+  if [ "$br" != origin ]; then
+    rs_refuse "this team file's base, $(log_field "$BASE"), is on the remote $(log_field "$br"), not origin, the one remote whose URL up checks against repo.github, so up resumes no seat on a branch: remove the record to start the seat from the base"; return 0
   fi
   if [ "$RS_REMOTE" != "$br" ]; then
     rs_refuse "its remote $(log_field "$RS_REMOTE") is not $(log_field "$br"), the remote of this team file's base ($(log_field "$BASE")), which is the one pause records: correct its remote: line, or remove the record to start the seat from the base"; return 0
@@ -1295,23 +1325,18 @@ ensure_worktree() {
     # there only at that same tip and checked out nowhere (resume_fetch), so -B moves nothing.
     # git can still refuse the branch (a local branch named as a folder of it, one another worktree is rebasing):
     # the add runs in a condition, so that refuses this seat alone rather than ending up under set -e (tl on #774).
-    t=-b; [ -z "$RS_LOCAL" ] || t=-B
+    # A branch up makes here (-b, no local one was there) is deleted by setup_failed if the setup then fails, while it
+    # is still at the tip up made it at (tl on #774, #779); one that was there (-B) is left as it is. A failed add is
+    # not a failed setup, and deletes nothing: git can make the branch and then fail on the path (a file there), and
+    # that branch, at the tip and checked out nowhere, is the local branch the next up takes (sec on #783).
+    if [ -z "$RS_LOCAL" ]; then t=-b BOOT_BRANCH=$RS_BRANCH BOOT_TIP=$RS_TIP; else t=-B; fi
     if ! n=$(git -C "$REPO" worktree add --no-track "$t" "$RS_BRANCH" -- "$dir" "$RS_TIP" 2>&1 >/dev/null); then
       trap - INT TERM HUP
-      BOOT_DIR="" BOOT_NEW=""
+      BOOT_DIR="" BOOT_NEW="" BOOT_BRANCH="" BOOT_TIP=""
       rs_refuse "git worktree add of branch $(log_field "$RS_BRANCH") failed ($(log_field "$(printf '%s\n' "$n" | tail -n 1)")): look at this clone's branches (git -C $(log_field "$REPO") branch --list), rename or delete the one in the way, then run up $id again, or remove the record to start the seat from the base"
       resume_refused "$id"; return 0
     fi
     echo "  created worktree $(log_field "$dir") on branch '$(log_field "$RS_BRANCH")' at ${RS_TIP:0:12}, from its resume record ($(log_field "$RS_REMOTE/$RS_BRANCH"))"
-    # --no-track sets no upstream, but keeps one the local branch had (-B): a bare git push from the seat would go
-    # there, the base for a branch cut without --no-track (tl on #774).
-    if n=$(git -C "$dir" config --get "branch.$RS_BRANCH.merge" 2>/dev/null); then
-      if git -C "$dir" branch --unset-upstream >/dev/null 2>&1; then
-        echo "  $id: the local branch $(log_field "$RS_BRANCH") tracked $(log_field "$n"): up unset that, as a resumed branch has no upstream"
-      else
-        echo "  warning: $id: the local branch $(log_field "$RS_BRANCH") tracks $(log_field "$n"), and up could not unset that: run git -C $(log_field "$dir") branch --unset-upstream before the seat pushes" >&2
-      fi
-    fi
     if [ "$RS_TIP" != "$RS_HEAD" ]; then
       n=$(git -C "$REPO" rev-list --count "$RS_HEAD..$RS_TIP")
       echo "  $id: $(log_field "$RS_REMOTE/$RS_BRANCH") is $n commit(s) ahead of the head its resume record names (${RS_HEAD:0:12}): the seat starts at the remote tip, ${RS_TIP:0:12}"
@@ -1327,6 +1352,29 @@ ensure_worktree() {
   else
     trap - INT TERM HUP
     BOOT_DIR="" BOOT_NEW=""
+  fi
+  BOOT_BRANCH="" BOOT_TIP=""
+  if [ "$RS_ACT" = use ]; then
+    # Only once the setup is done, so that a local branch that was there (-B) is left as it was, its settings too,
+    # when the setup fails (tl on #783, #779). The bootstrap runs with the branch's settings; the seat, which is what
+    # pushes, starts only after this.
+    # --no-track sets no upstream, but keeps one the local branch had (-B): a bare git push from the seat would go
+    # there, the base for a branch cut without --no-track (tl on #774).
+    if n=$(git -C "$dir" config --get "branch.$RS_BRANCH.merge" 2>/dev/null); then
+      if git -C "$dir" branch --unset-upstream >/dev/null 2>&1; then
+        echo "  $id: the local branch $(log_field "$RS_BRANCH") tracked $(log_field "$n"): up unset that, as a resumed branch has no upstream"
+      else
+        echo "  warning: $id: the local branch $(log_field "$RS_BRANCH") tracks $(log_field "$n"), and up could not unset that: run git -C $(log_field "$dir") branch --unset-upstream before the seat pushes" >&2
+      fi
+    fi
+    # --unset-upstream leaves branch.<b>.pushRemote, where a bare git push still goes (sec on #774, #779).
+    if n=$(git -C "$dir" config --get "branch.$RS_BRANCH.pushRemote" 2>/dev/null); then
+      if git -C "$dir" config --unset-all "branch.$RS_BRANCH.pushRemote" >/dev/null 2>&1; then
+        echo "  $id: the local branch $(log_field "$RS_BRANCH") pushed to $(log_field "$n") (branch.$(log_field "$RS_BRANCH").pushRemote): up unset that, as a resumed branch pushes only where the seat names"
+      else
+        echo "  warning: $id: the local branch $(log_field "$RS_BRANCH") pushes to $(log_field "$n"), and up could not unset that: run git -C $(log_field "$dir") config --unset-all branch.$(log_field "$RS_BRANCH").pushRemote before the seat pushes" >&2
+      fi
+    fi
   fi
   # Once the worktree is made and set up, the record has done its work: kept, a later up after a migrate would put
   # the seat back on an old branch. A setup that fails stops up above, with the record kept.
@@ -1344,6 +1392,9 @@ ensure_worktree() {
 # For a new worktree that holds from before git worktree add (ensure_worktree installs the trap there,
 # #198); a KILL, which no trap catches, is covered by the missing mark.
 BOOT_DIR="" BOOT_PID="" BOOT_NEW="" BOOT_ID=""
+# The branch ensure_worktree made for a resumed seat with -b, and the tip it made it at, which setup_failed deletes
+# with the new worktree; empty otherwise (#779).
+BOOT_BRANCH="" BOOT_TIP=""
 setup_wanted() { [ -n "$BOOTSTRAP" ] || [ -n "$COPY_PATHS" ]; }
 setup_mark() { echo "$STATE/setup/$1"; }
 setup_done() { [ "$(cat "$(setup_mark "$1")" 2>/dev/null)" = "$(cd "$2" && pwd -P)" ]; }
@@ -1607,7 +1658,17 @@ boot_interrupted() {
 setup_failed() {
   trap - INT TERM HUP
   if [ "$BOOT_NEW" = new ]; then
-    git -C "$REPO" worktree remove --force "$BOOT_DIR" >/dev/null 2>&1 || echo "  warning: could not remove $(log_field "$BOOT_DIR"); remove it before the next up" >&2
+    if ! git -C "$REPO" worktree remove --force "$BOOT_DIR" >/dev/null 2>&1; then
+      echo "  warning: could not remove $(log_field "$BOOT_DIR"); remove it before the next up" >&2
+    elif [ -n "$BOOT_BRANCH" ]; then
+      # Only while it is at the tip up made it at (update-ref checks that): a commit on it is work, and stays. An
+      # empty old value would delete it at any tip, so without a tip nothing is deleted (sec on #783).
+      if [ -n "$BOOT_TIP" ] && git -C "$REPO" update-ref -d "refs/heads/$BOOT_BRANCH" "$BOOT_TIP" >/dev/null 2>&1; then
+        echo "  removed the branch $(log_field "$BOOT_BRANCH"), which up made for $BOOT_ID; its resume record is kept"
+      else
+        echo "  warning: could not remove the branch $(log_field "$BOOT_BRANCH"), which up made for $BOOT_ID at ${BOOT_TIP:0:12}: look at it (git -C $(log_field "$REPO") log -1 $(log_field "$BOOT_BRANCH")), and delete it before the next up" >&2
+      fi
+    fi
     [ -z "$BOOT_ID" ] || rm -f "$(setup_pending "$BOOT_ID")"
     die "$1; the new worktree was removed, so the next up sets it up again"
   fi
@@ -1710,10 +1771,17 @@ cmd_check() {
   # for both): one state folder is one team's records and, in own mode, one tmux server (#320).
   # The list is read before the loop, so a list that could not be made is seen: a subfolder of teams/ that cannot
   # be listed stops the lookup (#646), and check then says that the comparison was not made.
-  local same_f same
+  local same_f same same_unk
   if same=$(cfg same_state_files "$HERE/teams"); then
     while IFS= read -r same_f; do
-      [ -z "$same_f" ] || echo "ATTENTION $(log_field "$same_f") resolves to the same state folder as this team file ($(log_field "$(cfg get state.own_dir)")): the two would share one team's records and, with sessions.tmux_server: own, one tmux server. Give one of them another team: or state:."
+      [ -n "$same_f" ] || continue
+      # A team counted because its state folder on this host is not known (its host file, #782) is named as such.
+      same_unk=$(cfg state_unknown "$same_f") || same_unk="its state folder could not be read"
+      if [ -n "$same_unk" ]; then
+        echo "ATTENTION the state folder of $(log_field "$same_f") on this host is not known ($(log_field "$same_unk")), so whether it is this team file's ($(log_field "$(cfg get state.own_dir)")) cannot be told: it is counted as the same. Fix that team's host file."
+        continue
+      fi
+      echo "ATTENTION $(log_field "$same_f") resolves to the same state folder as this team file ($(log_field "$(cfg get state.own_dir)")): the two would share one team's records and, with sessions.tmux_server: own, one tmux server. Give one of them another team: or state:."
     done <<EOF
 $same
 EOF

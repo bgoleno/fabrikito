@@ -323,11 +323,13 @@ The move, end to end:
    `sessions.claude.wrapper`. `./fabrikito check` prints the host file and each value it set.
 6. **`up`, on the new host.** `up` writes `launch/`, `settings/` and `prompts/` again with this host's
    paths, makes this host's copy of claude, and resumes each worktree seat from its record when it makes
-   the seat's worktree: it fetches the record's branch from the base's remote, checks that the recorded
-   head is in it, and makes the worktree on that branch at the remote tip, with no upstream, saying so
-   (and how far the tip is past the recorded head, when it is). Then it removes the record. A seat whose
-   record cannot be used safely is not started, and the others are: `up` names the record, why, and what
-   to do, and exits 1. A worktree that is already there is left as it is, with a notice.
+   the seat's worktree: it fetches the record's branch from `origin`, the base's remote (a base on
+   another remote resumes no seat on a branch, since `origin` is the remote whose URL `up` checks), checks
+   that the recorded head is in it, and makes the worktree on that branch at the remote tip, with no
+   upstream, saying so (and how far the tip is past the recorded head, when it is). Then it removes the
+   record. A seat whose record cannot be used safely is not started, and the others are: `up` names the
+   record, why, and what to do, and exits 1. A worktree that is already there is left as it is, with a
+   notice.
    [Commands](commands.md) (`up`) gives the details. Each seat starts a new conversation and reads its
    progress note, as after `/clear`.
 

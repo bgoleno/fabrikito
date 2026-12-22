@@ -187,8 +187,9 @@ e2e_end='"$first"
 finish
 
 # tmux connects through a link at any of the three places below the scratch folder, so each one is a case:
-# the socket there leads to another server's (a socket file elsewhere in the scratch folder, with short
-# names, so that no socket path is longer than the run's own).
+# the socket there leads to another server's (a socket file in this test's own folder, outside the run's, with
+# short names, so that no socket path is longer than the run's own). Not in the scratch folder: every socket
+# there is the run's own, which the cleanup stops (#345).
 linked() { # linked <what is a link> <fixture lines that make it one>
   echo "--- $1 is a link to another server's"
   nested "$2"'; xt_mark "at the start"
@@ -198,9 +199,9 @@ linked() { # linked <what is a link> <fixture lines that make it one>
   [ -n "$top" ] && [ ! -e "$top" ]; check "linked $1: the scratch folder is still removed" $?
   finish
 }
-linked "socket" 'xt_socket "$T/os"; ln -s "$T/os" "$xt_sock"'
-linked "tmux-<uid>" 'rmdir "${xt_sock%/*}"; mkdir -m 700 "$T/od"; xt_socket "$T/od/default"; ln -s "$T/od" "${xt_sock%/*}"'
-linked "tmux/" 'rmdir "${xt_sock%/*}" "$T/tmux"; mkdir -p -m 700 "$T/ot/tmux-$(id -u)"; xt_socket "$T/ot/tmux-$(id -u)/default"; ln -s "$T/ot" "$T/tmux"'
+linked "socket" 'xt_socket "$xt_x/os"; ln -s "$xt_x/os" "$xt_sock"'
+linked "tmux-<uid>" 'rmdir "${xt_sock%/*}"; mkdir -m 700 "$xt_x/od"; xt_socket "$xt_x/od/default"; ln -s "$xt_x/od" "${xt_sock%/*}"'
+linked "tmux/" 'rmdir "${xt_sock%/*}" "$T/tmux"; mkdir -p -m 700 "$xt_x/ot/tmux-$(id -u)"; xt_socket "$xt_x/ot/tmux-$(id -u)/default"; ln -s "$xt_x/ot" "$T/tmux"'
 
 # A signal must not end the cleanup of the run's own shell before it starts (tl on #318). Neither case
 # depends on timing: the fixture puts a wrapper around a function of the file under test, which sends the
@@ -223,6 +224,27 @@ xt_mark "after the TERM"'
 [ "$marks" = "at the start: kept" ] && [ "$rc" = 143 ] && [ "$(aborted)" = 1 ]; check "second TERM: the cleanup still runs to its end, one ABORTED line, exit 143 (exit $rc)" $?
 killed_own_once; check "second TERM: the server is still stopped, once, through its socket" $?
 [ -n "$top" ] && [ ! -e "$top" ]; check "second TERM: the scratch folder is still removed" $?
+finish
+
+echo "--- a TERM inside the live area: its servers and its live-env environments do not outlive the run (#345)"
+# The live area starts tmux servers on sockets of its own under the scratch folder ($T/skf/tmux-<uid>/default,
+# $T/tmux/sw-a/s, and others), and live-env.sh environments under /tmp, each written down in $T/live-envs as
+# it is made. A run stopped there must stop each such server by its own socket, while the socket is there, and
+# bring each environment down with live-env.sh down, which removes its folder. The fixture makes the sockets
+# (files only) and the record, as the live area would, then a TERM ends the run.
+nested 'xt_socket "$xt_sock"; xt_mark "at the start"
+mkdir -p -m 700 "$T/skf/tmux-$(id -u)" "$T/tmux/sw-a"; xt_socket "$T/skf/tmux-$(id -u)/default"; xt_socket "$T/tmux/sw-a/s"
+printf "%s\n" /tmp/sf-live.xt345a /tmp/sf-live.xt345b > "$T/live-envs"
+kill -TERM $$
+xt_mark "after the TERM"'
+[ "$marks" = "at the start: kept" ] && [ "$rc" != 0 ] && [ "$(aborted)" = 1 ]; check "live area: the TERM runs the cleanup once, in the run's own shell (exit $rc)" $?
+xt_k() { [ "$(grep -cxF "tmux	tmpdir=$t/tmux	dir=yes	TMUX=unset	sock=yes	-S $1 kill-server" "$LOG")" = 1 ]; }
+xt_k "$own" && xt_k "$t/skf/tmux-$uid/default" && xt_k "$t/tmux/sw-a/s"
+check "live area: each server is stopped once, through its own socket (-S), while the socket is there" $?
+[ "$(grep -c '^tmux	' "$LOG")" = 3 ]; check "live area: no other tmux call is made" $?
+[ "$(grep -c '^live-env	' "$LOG")" = 2 ] && grep -qxF "live-env	down /tmp/sf-live.xt345a" "$LOG" && grep -qxF "live-env	down /tmp/sf-live.xt345b" "$LOG"
+check "live area: each live-env environment written down is brought down with live-env.sh down, once" $?
+[ -n "$top" ] && [ ! -e "$top" ]; check "live area: the scratch folder is removed" $?
 finish
 
 # The tmux guard in a run (#307). A call the guard refuses must show three things: a status that is not 0,

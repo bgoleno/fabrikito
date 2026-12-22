@@ -131,14 +131,15 @@ push to a `stack/` branch ([#732](../../../issues/732)), and by
 hand (`gh workflow run linux.yml --ref <branch>`). Its check, `gate`, is required before a merge to
 `main`.
 
-The job gives the end-to-end test a time limit of 140 minutes (`E2E_MINUTES` in the workflow file), about
-twice a typical run, with the measurements it rests on in a comment beside it ([#689](../../../issues/689)).
+The job gives the end-to-end test a time limit of 205 minutes (`E2E_MINUTES` in the workflow file): the
+slowest green run on record 1.4 times over, for a slow runner, with room for the suite to grow. The
+measurements it rests on are in a comment beside it ([#689](../../../issues/689), [#787](../../../issues/787)).
 A run that reaches the limit fails the check, but
 it is not a failing case. The job then shows an error, `e2e stopped before its RESULT line`, among the
 check's annotations and in its summary. The error names the limit, the area the run was in, and how many
 `FAIL` lines it had printed until then. The same error, with the exit status in place of the limit, shows
 a run that ended some other way before its `RESULT` line. A check that failed with a `RESULT` line and no
-such error failed on its cases: look for its `FAIL` lines. The job as a whole has a limit too, 150 minutes
+such error failed on its cases: look for its `FAIL` lines. The job as a whole has a limit too, 215 minutes
 (`timeout-minutes`): only a backstop, 10 minutes past the test's.
 
 That job is the reference setup for a Linux run: its mounts, its `TMPDIR` (with a comment that says
@@ -163,8 +164,9 @@ long it waited for a runner says the event gives no time to compare with.
 Such a runner has no volume but its boot disk, so the job makes the test volume: a blank APFS disk image,
 attached at `/Volumes/fab-e2e`. With Homebrew it installs tmux, and GNU `timeout` for the time limit. It
 puts `/usr/bin` and `/bin` first on `PATH`, so the launcher runs on the system ruby. The time limit is
-this job's own: 200 minutes for the end-to-end test (`E2E_MINUTES`), with the measurements it rests on in
-a comment beside it, and 210 for the job as a whole (`timeout-minutes`). It works as the Linux job's does
+this job's own: 240 minutes for the end-to-end test (`E2E_MINUTES`), found the same way as the Linux
+job's, with the measurements it rests on in a comment beside it, and 250 for the job as a whole
+(`timeout-minutes`). It works as the Linux job's does
 and shows the same error ([On Linux](#on-linux)).
 The job also shows three notices among the check's annotations: the result line with the minutes the run
 took, the second each area started at, and how long the job waited for a runner.
@@ -442,6 +444,19 @@ runs a bare `tmux kill-server`: that finds its server through `TMUX_TMPDIR`, and
 tmux falls back to the default server. Only the shell that started the run cleans up. bash 3.2 runs the
 exit trap in a child too, when an unset variable ends a command in a pipeline
 (`echo "$out" | grep -q "$unset"`), and such a child now removes nothing and stops nothing.
+
+The run's other servers go the same way ([#345](../../../issues/345)):
+- **Every tmux socket under the scratch folder** is the run's own. Before the folder is removed, each such
+  server is stopped by its socket (`-S`), skipping a socket or a folder that is a link. That covers the
+  teams on a server of their own (`<state>/tmux/server`) and the servers the `live` area starts on sockets of
+  its own. It happens both at the end and when the run stops early.
+- **The `live` area's `test/live-env.sh` environments** live under `/tmp`, outside the scratch folder. The
+  area writes each one down in `<scratch>/live-envs` as it makes it, with `TERM` and `INT` held off until it
+  has. A run stopped anywhere in the area brings each listed environment down with `test/live-env.sh down`,
+  which stops its server by its socket and removes its folder. `down` refuses a folder that `new` did not
+  make.
+- **The guard stays in force throughout:** the cleanup reaches no socket outside the run's folders and the
+  environments it lists.
 
 `test/e2e-exit-trap.sh` checks this, and the run includes it as one case. It runs `test/e2e.sh` from a
 scratch tree where the areas are stubs, with a stand-in `tmux` that records each call and runs nothing. It

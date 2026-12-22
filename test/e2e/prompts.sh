@@ -525,6 +525,51 @@ echo "$flat" | grep -qF 'Start every message to the owner with `[HH:MM]`, read f
   && echo "$flat" | grep -qF 'and `[YYYY-MM-DD HH:MM]` once the date has changed since your last (past midnight, or a day or more on).' \
   && ok "em's rendered prompt starts every message to the owner with a clock-read [HH:MM], and the date once it has changed" \
   || bad "em's rendered prompt lacks the clock-read timestamp rule for messages to the owner (#486)"
+echo "--- em checks every seat for work, and every seat keeps a Status line in its note (#342)"
+# #313 (PR #341) added both rules. em renders near its line cap and later work edits the same lines, so a cut
+# could drop either one. A search of the whole prompt would stay green after a cut (the shared part also says
+# `Status: working:`, merge and verdict), so each case reads only the bullet that carries its rule, in the
+# part of the prompt it renders into, and checks its fixed strings: each string is one part of the rule, and
+# the text around them may be reworded or reordered (tl2's design on #342). The session-start trigger is
+# #349's to settle and add.
+# b342 <text> <string>: each `- ` bullet of the text that holds the string, its wrapped lines joined onto one
+b342() {
+  printf '%s\n' "$1" | awk -v n="$2" '
+    function out() { if (b != "" && index(b, n)) print b; b = "" }
+    /^- / { out(); b = $0; next }
+    /^  / && b != "" { sub(/^ +/, ""); b = b " " $0; next }
+    { out() }
+    END { out() }'
+}
+# m342 <bullets> <string>...: passes when one of the bullets holds every string; otherwise prints the first
+# string missing from the first bullet (nothing when there is no bullet)
+m342() {
+  local bl=$1 b s first=; shift
+  while IFS= read -r b; do
+    [ -n "$b" ] || continue
+    for s in "$@"; do case "$b" in *"$s"*) ;; *) [ -n "$first" ] || first=$s; continue 2;; esac; done
+    return 0
+  done <<B342
+$bl
+B342
+  printf '%s' "$first"; return 1
+}
+p=$(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml render em 2>&1); role=${p#*'# Role: Engineering Manager'}
+if [ "$role" = "$p" ]; then bad "em's role prompt (no '# Role: Engineering Manager' heading) has no bullet that checks every role for work (#342)"
+else
+  bl=$(b342 "$role" 'every role in the')
+  if miss=$(m342 "$bl" 'assignment' 'done report' 'verdict' 'merge' 'every role in the roster' 'not only engineers' \
+    '`Status: working`' '`no work for <role id>: <why>`' '`waiting` seat' 'still blocks'); then
+    ok "em's role prompt has a bullet that checks every role in the roster for work after an assignment, done report, verdict and merge, and a waiting seat's blocker (#342)"
+  else bad "em's role prompt has no bullet that checks every role for work: ${miss:-no bullet holds 'every role in the'}${miss:+ is missing} (#342)"; fi
+fi
+for r in $(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml ids); do
+  p=$(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml render "$r" 2>&1); hw=${p#*'## How we work'}; hw2=${hw%%'# Role:'*}
+  if [ "$hw" = "$p" ] || [ "$hw2" = "$hw" ]; then bad "seat $r's shared rules (no '## How we work' then '# Role:') lack the Status line of the progress note (#342)"; continue; fi
+  if miss=$(m342 "$(b342 "$hw2" 'progress note')" 'first line' '`Status: working: ' '`Status: waiting: ' '`Status: free`'); then
+    ok "seat $r's shared rules make the progress note's first line a Status line: working, waiting or free (#342)"
+  else bad "seat $r's shared rules lack the Status line of the progress note: ${miss:-no bullet holds 'progress note'}${miss:+ is missing} (#342)"; fi
+done
 # review.knowledge (#507): every seat's prompt names the roles that review a PR changing the knowledge pages, in
 # their roster rows, so a listed seat knows it reviews them and the EM knows to name them. The mark adds no line:
 # em stays within the #117 budget with the key set. Without the key, no prompt mentions the folder.
