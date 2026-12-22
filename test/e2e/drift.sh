@@ -111,8 +111,9 @@ printf '%s\n' "$dr_o" | grep -q "^NOTICE da: session dr-da is another team's" &&
   && ok "status from another state folder says the sessions are another team's and nothing about what they were started with" || { bad "the notice for another team's session (rc=$dr_rc)"; printf '%s\n' "$dr_o" | grep '^NOTICE' | cut -c1-300; }
 # A running seat with no record (started by a release that wrote none, or the record removed), or with one that
 # cannot be read: the notice says a change cannot be seen. The record is read only as a regular file with one
-# name: a link is not followed (this one leads to a copy of the record), and a FIFO does not hold the read (the
-# alarm ends a status that would wait on it).
+# name: a link is not followed (this one leads to a copy of the record), and a FIFO is refused by its lstat,
+# before any open, so no read waits on it: that is what the fifo case checks. The alarm ends the launcher only,
+# not a child that holds the output, so it does not bound a hang.
 cp $drs/started/da $drd/da.rec; cp $drd/da.rec $drd/da.rec.first
 for dr_k in none link hardlink fifo folder text; do
   rmdir "$drs/started/da" 2>/dev/null; rm -f "$drs/started/da"

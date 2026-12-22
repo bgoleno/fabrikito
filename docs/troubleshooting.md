@@ -153,7 +153,9 @@ The team file, its host file or a prompt file it names is not what it was when `
 line names which. The seat still runs with the roster, prompt and permission rules of its start, and nothing
 restarts it. When you want the seat to run with the files as they are now, stop and start it with the two
 commands the line gives: `down --yes <role>`, then `up <role>`. If the change was not meant, put the file
-back as it was and the line goes away. A line that says `up` left no record, or that the record cannot be
+back as it was and the line goes away. After an update of the launcher the line can name every seat: a team
+file that names the launcher's `roles/*.md` as its prompts, as `teams/example.yaml` does, has those files
+compared too. A line that says `up` left no record, or that the record cannot be
 read, means a change could not be seen for that seat (an earlier release started it, or the record in
 `<state>/started/` was removed or replaced): a restart of the seat writes a new record. See
 [Commands](commands.md).

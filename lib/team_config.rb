@@ -903,9 +903,9 @@ class TeamConfig
   # a SHA-256 of each file they are made from that the team file names: the team file, its host file,
   # prompts.common, prompts.project and the role's own prompt file. status and check compare the record of each
   # running seat with the files now there (start_drift) and name a seat that differs. The record holds digests
-  # only, no path and no text of a file. It covers the files' bytes, so a change to a comment is a change too;
-  # it does not cover the launcher's own files (roles/, its default common prompt), the environment or the
-  # user's own Claude settings. A seat cannot edit its record: <state>/started is one of GENERATED_DIRS.
+  # only, no path and no text of a file. It covers the files' bytes (a changed comment counts), wherever the
+  # team file names them, the launcher's roles/*.md included; not the launcher's code (fabrikito, lib/), the
+  # environment or the user's Claude settings. A seat cannot edit its record: <state>/started is in GENERATED_DIRS.
   START_KINDS = %w[team host common project prompt].freeze
   START_NAMES = { 'team' => 'the team file', 'host' => 'its host file', 'common' => 'prompts.common',
                   'project' => 'prompts.project', 'prompt' => 'its prompt file' }.freeze
