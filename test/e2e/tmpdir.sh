@@ -117,16 +117,18 @@ TEAM_STATE_DIR=$T/state-tu $S -c $T/td-un.yaml down --yes w2 >/dev/null 2>&1
 out=$($S -c $T/td-un.yaml check 2>&1); rc=$?
 [ $rc -eq 0 ] && echo "$out" | grep -qF "not mounted" && echo "$out" | grep -qxF "  w1    $T/td-unmounted/tmp/ta/w1" && [ -z "$(ls -A $T/td-unmounted)" ] && ok "check on an unmounted volume shows the folder, says not mounted and creates nothing" || { bad "check with the volume not mounted (rc=$rc)"; echo "$out" | tail -2; }
 # A symlink on the volume that leads off it. /tmp is on another volume than any TEST_VOLUME that is a
-# real mount. A check of the path as written passes this; a mkdir -p would write through the link.
+# real mount. A check of the path as written passes this; a mkdir -p would write through the link. Since
+# #251 the walk of the path refuses the link itself, before the volume is asked, so the refusal names it.
 TOFF=sf-e2e-off-$e2e_vname
+TLNK="$TD/lnk is not a real folder (a symlink, or not a folder) on the path of temp folder $TD/lnk/$TOFF/ta/w1"
 mkdir -p "$TD" && ln -s /tmp "$TD/lnk"
 td_team ta "$TD/lnk/$TOFF/ta/w1"
 out=$($S -c $T/td-ta.yaml check 2>&1); rc=$?
-[ $rc -ne 0 ] && echo "$out" | grep -qF "not on the storage volume" && ok "check refuses a tmpdir that a symlink leads off the volume" || { bad "check with a symlink off the volume (rc=$rc)"; echo "$out" | tail -2; }
+[ $rc -ne 0 ] && echo "$out" | grep -qF "$TLNK" && ok "check refuses a tmpdir that a symlink leads off the volume" || { bad "check with a symlink off the volume (rc=$rc)"; echo "$out" | tail -2; }
 # td-ta's own state folder: state-tu is td-un's, and up refuses another team file in a TEAM_STATE_DIR whose
 # record names another (#694). These ups are refused for the temp folder, as before.
 out=$(TEAM_STATE_DIR=$T/state-ta $S -c $T/td-ta.yaml up --no-view 2>&1); rc=$?
-[ $rc -ne 0 ] && echo "$out" | grep -qF "not on the storage volume" && [ ! -e /tmp/$TOFF ] && ! tmux has-session -t '=ta-w1' 2>/dev/null && ok "up refuses a tmpdir that a symlink leads off the volume, and writes nothing through it" || { bad "up with a symlink off the volume (rc=$rc)"; echo "$out" | tail -2; rm -rf "/tmp/$TOFF"; }
+[ $rc -ne 0 ] && echo "$out" | grep -qF "$TLNK" && [ ! -e /tmp/$TOFF ] && ! tmux has-session -t '=ta-w1' 2>/dev/null && ok "up refuses a tmpdir that a symlink leads off the volume, and writes nothing through it" || { bad "up with a symlink off the volume (rc=$rc)"; echo "$out" | tail -2; rm -rf "/tmp/$TOFF"; }
 rm "$TD/lnk"
 # A link at the folder or at its claude/, even one that stays on the volume: mkdir -p and chmod follow it.
 TL=$TD/ta/w1; rm -rf "$TL"; mkdir -p "$TD/keep" "$TD/ta"; chmod 755 "$TD/keep"
