@@ -576,7 +576,7 @@ pzmr $S -c $T/pzm.yaml up --no-view rs3
   && ok "up refuses a seat whose resume folder is a link (#769)" || { bad "up with a resume folder that is a link"; pzm_show 3; }
 rm -f "$PZMS/resume" && mv $PZMS/resume-real $PZMS/resume
 pzmr $S -c $T/pzm.yaml down --yes
-pzm_xr="rs26 rs27 rs28 rs29 rs30 rs31"
+pzm_xr="rs26 rs27 rs28 rs29 rs30 rs31 rs32 rs33 rs34 rs35 rs36 rs37"
 pzm_yaml origin/main "" "$pzm_roles $pzm_xr"
 # A branch under refs/ in another letter case: a case-insensitive volume reads refs/heads/Refs/heads/x and
 # refs/heads/refs/heads/x as one ref, so git would make a branch that the second names (sec on #783, #779). Its remote
@@ -596,9 +596,77 @@ git -C $T/repo push -q origin "$pzm_c1:refs/heads/Pzm-twin"
 git -C $T/repo branch pzm-twin $pzm_c1
 pzm_rec rs31 rs31 Pzm-twin $pzm_c1
 pzmr $S -c $T/pzm.yaml up --no-view rs31
-[ $rc -ne 0 ] && ! pzm_up rs31 && [ ! -e "$(pzm_wt rs31)" ] && pzm_rf rs31 "its branch Pzm-twin differs only in letter case from the local branch pzm-twin" && [ -f $PZMS/resume/rs31 ] \
+[ $rc -ne 0 ] && ! pzm_up rs31 && [ ! -e "$(pzm_wt rs31)" ] && pzm_rf rs31 "its branch Pzm-twin differs only in letter case or Unicode form from the local branch pzm-twin" && [ -f $PZMS/resume/rs31 ] \
   && [ "$(git -C $T/repo for-each-ref --format='%(refname) %(objectname)' refs/heads/pzm-twin refs/heads/Pzm-twin)" = "refs/heads/pzm-twin $pzm_c1" ] \
   && ok "up refuses a resume record whose branch differs from a local branch only in letter case, and leaves that branch (#791)" || { bad "up with a branch that is a local branch's case twin"; pzm_show 31; }
+# The same outside ASCII, under LC_ALL=C, where awk's tolower folds no such letter (#793): a record's branch that a
+# case-insensitive volume may keep as the same ref as a local branch is refused whatever the locale, whichever of the
+# two names holds the character, and whether the volume folds them by letter case or by Unicode normalization. Names
+# are compared, not the volume asked, so these run on any volume. rs32: a capital and a small letter; rs33: an ASCII
+# record beside a local branch whose letter case folding takes to it; rs34: one letter decomposed in the record and
+# precomposed in the local branch (git on macOS precomposes a name it is given, so the local one is the precomposed
+# one). Each remote branch is there, as for a seat paused on it, and its remote-tracking branch is not.
+pzm_r32=$'pzm-\xc3\x8432' pzm_l32=$'pzm-\xc3\xa432' pzm_r33=pzm-k33 pzm_l33=$'pzm-\xe2\x84\xaa33' pzm_r34=$'pzm-a\xcc\x8834' pzm_l34=$'pzm-\xc3\xa434'
+# pzm_tw_mk <role> <record's branch> <local branch>. The push makes a remote-tracking branch, of either name where git
+# precomposes it.
+pzm_tw_mk() {
+  git -C $T/repo push -q origin "$pzm_c1:refs/heads/$2"
+  git -C $T/repo update-ref -d "refs/remotes/origin/$2" 2>/dev/null; git -C $T/repo update-ref -d "refs/remotes/origin/$3" 2>/dev/null
+  git -C $T/repo branch "$3" $pzm_c1
+  pzm_rec $1 $1 "$2" $pzm_c1
+}
+pzm_tw_mk rs32 "$pzm_r32" "$pzm_l32"; pzm_tw_mk rs33 "$pzm_r33" "$pzm_l33"; pzm_tw_mk rs34 "$pzm_r34" "$pzm_l34"
+# rs37: a record's branch that is not valid UTF-8 has no such form, so it is refused.
+pzm_rec rs37 rs37 $'pzm-\xff37' $pzm_c1
+# rs36 (#806): origin holds a branch and its case twin (both in its packed-refs, as a case-insensitive volume holds
+# only one loose), the record names the twin, and the clone has no local branch or remote-tracking branch of either:
+# fetching the twin would make origin/<the other> of it there. The remote's heads are compared before the fetch.
+pzm_o=$(git -C $T/repo remote get-url origin)
+git -C $T/repo push -q origin "$pzm_c1:refs/heads/pzm-r36" && git -C "$pzm_o" pack-refs --all
+git -C $T/repo push -q origin "$pzm_c1:refs/heads/Pzm-r36" && git -C "$pzm_o" pack-refs --all
+for b in refs/remotes/origin/Pzm-r36 refs/remotes/origin/pzm-r36; do git -C $T/repo update-ref -d $b 2>/dev/null || true; done
+pzm_rec rs36 rs36 Pzm-r36 $pzm_c1
+pzmr LC_ALL=C $S -c $T/pzm.yaml up --no-view rs32 rs33 rs34 rs36 rs37
+pzm_tw() { # <role> <record's branch> <local branch>: refused, the record kept, the local branch as it was and no other made
+  ! pzm_up $1 && [ ! -e "$(pzm_wt $1)" ] && pzm_rf $1 "its branch $2 differs only in letter case or Unicode form from the local branch $3" && [ -f $PZMS/resume/$1 ] \
+    && [ "$(git -C $T/repo for-each-ref --format='%(objectname)' "refs/heads/$3")" = "$pzm_c1" ] \
+    && ! git -C $T/repo for-each-ref --format='%(refname)' refs/heads/ | grep -qxF "refs/heads/$2"
+}
+[ $rc -ne 0 ] && pzm_tw rs32 "$pzm_r32" "$pzm_l32" \
+  && ok "up refuses, under LC_ALL=C, a resume record whose branch differs from a local branch only in a letter's case outside ASCII (#793)" || { bad "up with a non-ASCII case twin under LC_ALL=C"; pzm_show 32; }
+pzm_tw rs33 "$pzm_r33" "$pzm_l33" \
+  && ok "up refuses, under LC_ALL=C, an ASCII record branch beside a local branch whose non-ASCII letter folds to its own (#793)" || { bad "up with an ASCII record branch and a non-ASCII local twin"; pzm_show 33; }
+pzm_tw rs34 "$pzm_r34" "$pzm_l34" \
+  && ok "up refuses, under LC_ALL=C, a resume record whose branch differs from a local branch only in Unicode normalization (#793)" || { bad "up with a normalization twin"; pzm_show 34; }
+! pzm_up rs37 && [ ! -e "$(pzm_wt rs37)" ] && pzm_rf rs37 'its branch pzm-\xFF37 is not valid UTF-8' && [ -f $PZMS/resume/rs37 ] \
+  && ok "up refuses a resume record whose branch is not valid UTF-8, which no twin check can fold (#793)" || { bad "up with a branch that is not valid UTF-8"; pzm_show 37; }
+! pzm_up rs36 && [ ! -e "$(pzm_wt rs36)" ] && pzm_rf rs36 "its branch Pzm-r36 differs only in letter case or Unicode form from origin's branch pzm-r36" && [ -f $PZMS/resume/rs36 ] \
+  && [ -z "$(git -C $T/repo for-each-ref --format='%(refname)' refs/remotes/origin/ | grep -ixF refs/remotes/origin/pzm-r36)" ] \
+  && ok "up refuses a resume record whose branch is a case twin of another of the remote's branches, before it fetches (#806)" || { bad "up with a remote case twin"; pzm_show 36; }
+# rs35 (#806): the same, with the other branch the base and its remote-tracking branch loose in the clone, as after a
+# fetch: on a case-insensitive volume the forced fetch of the twin wrote that file, moving origin/<base> to the twin's
+# tip. The clone's main is a local branch (a twin up refuses already), so this team's base is a branch of its own.
+git -C $T/repo push -q origin "$pzm_b:refs/heads/pzm-b35" && git -C "$pzm_o" pack-refs --all
+git -C $T/repo push -q origin "$pzm_c1:refs/heads/Pzm-b35" && git -C "$pzm_o" pack-refs --all
+for b in refs/remotes/origin/Pzm-b35 refs/remotes/origin/pzm-b35; do git -C $T/repo update-ref -d $b 2>/dev/null || true; done
+git -C $T/repo update-ref refs/remotes/origin/pzm-b35 $pzm_b
+pzm_t35=$(git -C $T/repo for-each-ref --format='%(refname) %(objectname)' refs/remotes/origin/)
+pzm_lz35=""; [ -f "$(git -C $T/repo rev-parse --path-format=absolute --git-path refs/remotes/origin/pzm-b35)" ] && pzm_lz35=loose
+pzm_yaml origin/pzm-b35 "" "$pzm_roles $pzm_xr"
+pzm_rec rs35 rs35 Pzm-b35 $pzm_c1 origin none origin/pzm-b35
+pzmr LC_ALL=C $S -c $T/pzm.yaml up --no-view rs35
+[ $rc -ne 0 ] && [ -n "$pzm_lz35" ] && ! pzm_up rs35 && [ ! -e "$(pzm_wt rs35)" ] && [ -f $PZMS/resume/rs35 ] \
+  && pzm_rf rs35 "its branch Pzm-b35 differs only in letter case or Unicode form from the remote-tracking branch origin/pzm-b35" \
+  && [ "$(git -C $T/repo for-each-ref --format='%(refname) %(objectname)' refs/remotes/origin/)" = "$pzm_t35" ] \
+  && ok "up refuses a resume record whose branch is a case twin of the base on the remote, and origin/<base> is as it was (#806)" \
+  || { bad "up with a record naming the base's remote case twin"; echo "origin/pzm-b35: ${pzm_lz35:-not loose}, now $(git -C $T/repo rev-parse -q --verify refs/remotes/origin/pzm-b35)"; pzm_show 35; }
+pzm_yaml origin/main "" "$pzm_roles $pzm_xr"
+# This block's refs: each twin first, so that a case-insensitive volume removes no ref of the other's name with it.
+for b in "$pzm_l32" "$pzm_l33" "$pzm_l34"; do git -C $T/repo branch -q -D "$b" 2>/dev/null || true; done
+for b in "$pzm_r32" "$pzm_r33" "$pzm_r34" "$pzm_l34" Pzm-r36 Pzm-b35 pzm-r36 pzm-b35; do
+  git -C $T/repo push -q origin ":refs/heads/$b" 2>/dev/null || true
+  git -C $T/repo update-ref -d "refs/remotes/origin/$b" 2>/dev/null || true
+done
 pzmr $S -c $T/pzm.yaml down --yes
 # A base on a remote other than origin: up checks only origin's URL against repo.github, so it resumes no seat on
 # a branch then, even from the base's own remote (sec on #774, #779). The clone's second remote has the same branches.
