@@ -469,10 +469,8 @@ mkdir -p $T/exw/teams $T/exw/state; sed -e "s#/path/to/your/checkout#$T/repo#g" 
 exc="env TEAM_STATE_DIR=$T/exw/state ruby $SRC/lib/team_config.rb $T/exw/teams/t.yaml"; nw=$($exc render dw 2>&1 | wc -l | tr -d ' ')
 # No warning, but one on a host under 8 GB, the smallest supported (#667): with under about 4.7 GB of RAM,
 # check rightly warns that the auto team limit (RAM minus the 25% reserve) is under a job of the default
-# size and its claude (2.5 GB + 1.0 GB). That one is expected there, worked out as the limits cases below do.
-exw_want=$(ruby -e 'r = Integer(ARGV[0][/\A[0-9]+/]); f = r - (r * 0.25).round
-  g = f >= 1 << 30 ? format("%.1f GB", f / 1073741824.0) : "#{(f / 1048576.0).round} MB"
-  puts "warning: memory: the team\x27s limit, #{g} (auto: #{g} / 1 team), is under the job limit plus the allowance for claude (2.5 GB + 1.0 GB): a job of the default size is stopped by the team\x27s limit before its own" if f < (5 << 29) + (1 << 30)' "$(ruby $SRC/lib/platform.rb ram)")
+# size and its claude (2.5 GB + 1.0 GB). That one is expected there (small_host_warn, in lib.sh).
+exw_want=$(small_host_warn)
 $exc validate >/dev/null 2>&1 && [ "$($exc role dw title)" = "Technical Writer" ] && [ "${nw:-0}" -gt 0 ] && [ "$nw" -lt 200 ] && [ "$($exc warnings 2>&1)" = "$exw_want" ] \
   && $exc render dw 2>&1 | grep -qF 'Documentation repositories you may also change: owner/name-docs, owner/handbook.' \
   && ok "the commented writer seat in the example team file, uncommented, validates, has no warning but the memory one of a host under about 4.7 GB, and renders a prompt under 200 lines ($nw) with its docs repos" || { bad "the commented writer seat in teams/example.yaml (render $nw lines)"; $exc validate 2>&1 | tail -2; $exc warnings 2>&1 | tail -2; }
@@ -1048,9 +1046,10 @@ lim_warn="warning: memory: the team's limit, $(lim_gb $lim_free) (auto: $(lim_gb
 # lim_only <check's output> <want>: its memory warnings are exactly <want>, none when it is empty. On a host
 # under 8 GB, the smallest supported (#667), check rightly gives a warning that a case expects none of on a
 # larger one, and the case expects that warning there. lim_small is the one a single team with the default
-# limits gets: lim_warn under about 4.7 GB of RAM, none above.
+# limits gets (small_host_warn, in lib.sh, which the warnings area uses too): lim_warn under about 4.7 GB of
+# RAM, none above.
 lim_only() { [ "$(printf '%s\n' "$1" | grep '^warning: memory')" = "$2" ]; }
-lim_small=; [ $lim_need -gt $lim_free ] && lim_small=$lim_warn
+lim_small=$(small_host_warn)
 mkdir -p $T/lim/one
 mk; out=$(lim_check $T/lim/one/tv $T/v.yaml); rc=$?
 [ $rc = 0 ] && [ "$lim_src" = "$lim_want_src" ] &&

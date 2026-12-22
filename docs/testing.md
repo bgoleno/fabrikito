@@ -121,12 +121,14 @@ env -u TMUX TEST_VOLUME=/mnt/fab-e2e test/e2e.sh
 ```
 
 The smallest host the suite is supported on has 8 GB of RAM, as for running a team
-([Requirements](commands.md#requirements), [#667](../../../issues/667)). Below that it still runs, and its
-memory limit cases still pass: they work out what `check` prints from the RAM the platform layer reads. On
-a host where `check` rightly warns, they expect the warning. That is a host where one team's limit is under
-a job of the default size and its `claude` (under about 4.7 GB), or under the 5 GB that one case sets as the
-team's limit (under about 6.7 GB). This was run at 4 GB, 7.7 GB and 16 GB in a Linux container with a
-faked `/proc/meminfo`; the hosted macOS runner has 7 GB ([On a hosted macOS runner](#on-a-hosted-macos-runner)).
+([Requirements](commands.md#requirements), [#667](../../../issues/667)). Below that it still runs, and the
+cases that run `check` still pass: they work out what it prints from the RAM the platform layer reads. On a
+host where `check` rightly warns, a case that expects no warning expects that one (`small_host_warn` in
+`test/e2e/lib.sh` for the warning one team gets). That is a host where one team's limit is under a job of
+the default size and its `claude` (under about 4.7 GB), or under the 5 GB that one case sets as the team's
+limit (under about 6.7 GB). The config area was run at 4 GB, 7.7 GB and 16 GB in a Linux container with a
+faked `/proc/meminfo`, and the whole suite at 4 GB on macOS with the RAM the platform layer reads faked; the
+hosted macOS runner has 7 GB ([On a hosted macOS runner](#on-a-hosted-macos-runner)).
 No run has been made below 4 GB.
 
 The run takes the host's run lock as it does on macOS ([One heavy run at a time](gate.md#one-heavy-run-at-a-time)).
