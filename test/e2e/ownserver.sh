@@ -928,19 +928,29 @@ ow790u "" "$ow778/bin/$ow790cv/.how"
 ow790_is "up where the note of how claude was copied cannot be written says so, with its path escaped" "could not write" "bin/$ow790cv/.how" ", which says how claude was copied"
 # The copy made there has no .how: removed, so that the next up makes one with it.
 rmdir "$ow778/bin/$ow790cv/.how"; rm -f "$ow778/bin/$ow790cv/claude"
-# A seat's settings, prompt and launch script, each in a folder that takes no new file.
+# A seat's settings, prompt and launch script, each in a folder that takes no new file. The prompt's message
+# names both steps, as it cannot tell a render that failed from a write that did (#807).
 for c in "settings oa.json the settings file" "prompts oa.md the prompt" "launch oa.sh the launch script"; do
   ow790d=${c%% *}; c=${c#* }; ow790f=${c%% *}; ow790w=${c#* }
   ow790k="up where a seat's ${ow790w#the } cannot be written says so, with its path escaped"
+  ow790m="could not write $ow790w"; [ "$ow790d" != prompts ] || ow790m="could not render or write $ow790w"
   chmod 500 "$ow778/$ow790d"
   if [ -w "$ow778/$ow790d" ]; then skip "$ow790k (#790)" "this user writes in a folder without the write permission"
-  else ow790u "" ""; ow790_is "$ow790k" "could not write $ow790w" "$ow790d/$ow790f"; fi
+  else ow790u "" ""; ow790_is "$ow790k" "$ow790m" "$ow790d/$ow790f"; fi
   chmod 700 "$ow778/$ow790d"
 done
 # The kickoff is in the prompt's folder and written after it, so no mode fails its write alone: the stand-in rm.
 ow790u "" "$ow778/prompts/oa.kickoff"
 ow790_is "up where a seat's kickoff cannot be written says so, with its path escaped" "could not write the kickoff" "prompts/oa.kickoff"
 rmdir "$ow778/prompts/oa.kickoff"
+# A prompt that cannot be rendered (#807): a stand-in ruby first on PATH fails the render call alone, with a
+# message of its own, and runs the real ruby for every other call. up's message names the render as well as
+# the write, after ruby's own.
+mkdir -p $T/ow807bin
+printf '#!/bin/sh\nfor a; do [ "$a" = render ] && { echo "ow807: the render failed" >&2; exit 1; }; done\nexec %s "$@"\n' "$(command -v ruby)" > $T/ow807bin/ruby; chmod 755 $T/ow807bin/ruby
+owr "$ow778" "PATH=$T/ow807bin:$T/ow778bin:$T/owtmux:$PATH" "OW778_FAIL=" "OW790_DIR=" $S -c $T/t744u.yaml up --no-view
+echo "$out" | grep -qF "ow807: the render failed" || bad "the stand-in ruby did not fail the render (rc=$rc)"
+ow790_is "up where a seat's prompt cannot be rendered says it could not render or write it, with its path escaped" "could not render or write the prompt" "prompts/oa.md"
 # The old file of each, which up removes first: a folder at its name.
 for c in settings/oa.json prompts/oa.md prompts/oa.kickoff launch/oa.sh; do
   rm -f "$ow778/$c"; mkdir "$ow778/$c"; ow790u "" ""
@@ -960,12 +970,13 @@ ow790u "" "" oa
 # The server's pid file: the socket folder takes no new file once the server runs. The seat whose session was
 # made is started all the same (a session left at a shell would be skipped by the next up as one that exists),
 # then up stops, and starts no later seat.
-ow790k="up where the server's pid file cannot be written starts the seat whose session it made, then stops with a message that shows the path escaped"
+ow790k="up where the server's pid file cannot be written starts the seat whose session it made, then stops with a message that shows the path escaped and says to run up again"
 chmod 500 "$ow778/tmux"
 if [ -w "$ow778/tmux" ]; then skip "$ow790k (#790)" "this user writes in a folder without the write permission"
 else
   owr "$ow778" $S -c $T/t744u.yaml up --no-view ob
   [ $rc -ne 0 ] && echo "$out" | grep -qF "error: could not write the tmux server's pid file $ow778s/tmux/server.pid" && ow_noraw "$ow_rlo" && ! echo "$out" | grep -q -i -E "permission denied|line [0-9]+:" \
+    && echo "$out" | grep -qF ". Make that folder writable, then run up again (" && echo "$out" | grep -qF "): it starts the seats this run did not reach, and does what this run left undone" \
     && echo "$out" | grep -q "^start  ob:" && ow_up "$ow790s" o75-ob && [ -z "$(ls "$ow778/tmux" | grep '^server\.pid\.')" ] && ok "$ow790k (#790)" || { bad "up where the socket folder takes no pid file (rc=$rc)"; ow_vis; }
 fi
 chmod 700 "$ow778/tmux"
