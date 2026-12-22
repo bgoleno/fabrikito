@@ -120,9 +120,14 @@ Options:
     (`git worktree add --no-track -b <branch> <dir> <tip>`). It prints the branch and the tip, says how many
     commits the tip is past the recorded head when it is, and removes the record once the worktree is set
     up. It also names a record whose `forced` is not `none`, and one whose `base` is not the team file's.
-  - A local branch of that name is used when it is at the remote tip and checked out in no worktree. If it
-    tracks a branch (one cut without `--no-track` tracks the base), `up` unsets that and says so, so that a
-    bare `git push` from the seat goes nowhere it did not name.
+    If `repo.copy` or `repo.bootstrap` then fails, the new worktree is removed, as for any seat, and so is
+    the branch `up` made for it while it is still at that tip; the record is kept, and the next `up` makes
+    both again ([#779](../../../issues/779)).
+  - A local branch of that name is used when it is at the remote tip and checked out in no worktree, and
+    is left as it is, its settings included, if the setup then fails. If it tracks a branch (one cut without
+    `--no-track` tracks the base), or has a push remote of its own (`branch.<name>.pushRemote`), `up` unsets
+    each once the setup is done and says so, so that a bare `git push` from the seat goes nowhere it did not
+    name.
   - A record with an empty `branch` (a seat paused detached in the base) changes nothing: the worktree is
     made from the base, as with no record.
   - A worktree that is there is never altered: a record for its seat gives a notice, and is kept. The notice
@@ -132,10 +137,14 @@ Options:
       read;
     - it names another role, or gives a key twice;
     - its `branch` is no branch name `git check-ref-format --branch` gives back as it is (or starts with
-      `-`), or is a name git already reads as another ref (`origin/main`, a tag);
+      `-`, or with `refs/` in any letter case), or is a name git already reads as another ref (`origin/main`,
+      a tag);
+    - its `branch` differs from a local branch only in letter case (`Main` beside `main`), which a
+      case-insensitive volume keeps as one ref;
     - its `head` is not a full hex commit id;
-    - its `remote` is not the remote of `repo.base`, which is the one `pause` records and the one whose URL
-      `up` checks against `repo.github`, or `repo.base` is no remote-tracking branch;
+    - its `remote` is not `origin`, or `repo.base` is not a branch of `origin`. `pause` records the remote of
+      `repo.base`, and `origin` is the one remote whose URL `up` checks against `repo.github`, so with a base
+      on another remote (`upstream/main`) or no remote-tracking branch, `up` resumes no seat on a branch;
     - the remote branch is gone or cannot be fetched, or the recorded head is not in it;
     - this clone has a local branch of that name at another commit, or checked out in another worktree, or
       `git worktree add` cannot make the branch (a local branch named as one of its folders, `x` for
