@@ -57,25 +57,56 @@ printf '#!/bin/sh\nruby %s/gl-probe.rb "$FABRIKITO_RUN_LOCK" > %s/gl-during\nech
 before=$(runs); gate s11 $T/g $T/gl-gate.sh
 [ $rc = 0 ] && [ "$(runs)" = $((before + 1)) ] && [ "$(sed -n 1p $T/gl-during)" = busy ] && [ "$(sed -n 2p $T/gl-during)" = "$gl" ] && [ "$(gl_probe)" = free ] && [ ! -e "$gl.holder" ] \
   && ok "lock free: the stop gate runs the gate holding the run lock, and lets it go after" || { bad "the stop gate with the lock free (rc=$rc, gate runs $before -> $(runs), during: $(tr '\n' ' ' < $T/gl-during 2>/dev/null), after: $(gl_probe))"; echo "$err"; }
-# Lock held by another run: the hook returns at once, runs no gate, says who holds it and since when, and
-# leaves the count as it was, in a turn it already sent back too. The gate's limit is 30s: a hook that
-# waited for the lock would end on it and say "timed out".
+# Lock held by another run: the hook returns at once and runs no gate. It names the holder by what it can check
+# (its pid, its role when that is a role id, and since when), says the run is not the seat's to stop, and points
+# to run-exclusive --holders for the rest. The gate's limit is 30s: a hook that waited for the lock would end on
+# it and say "timed out". The holder records its shell's pid, so the case can end that shell itself.
 rm -f "$T/gl-up" "$T/gl-go"
-TEAM_ROLE=gl-holder ruby $SRC/lib/run_exclusive.rb -- sh -c 'touch "$0"; until [ -e "$1" ]; do sleep 0.1; done' $T/gl-up $T/gl-go 2>/dev/null &
+TEAM_ROLE=glholder ruby $SRC/lib/run_exclusive.rb -- sh -c 'echo $$ > "$0"; until [ -e "$1" ]; do sleep 0.1; done' $T/gl-up $T/gl-go 2>/dev/null &
 glh=$!
-gl_until "[ -e $T/gl-up ]"
+gl_until "[ -s $T/gl-up ]"
 echo "s12 1" > $T/gstate/gate/w9.count; cp $T/gstate/gate/w9.count $T/gl-count-before
-before=$(runs); bounces_before=$bounces; ACTIVE=true gate s12; r1=$rc; e1=$err; gate s12; r2=$rc
-[ $r1 = 2 ] && [ $r2 = 2 ] && [ "$(runs)" = "$before" ] && [ $bounces = $((bounces_before + 2)) ] && cmp -s $T/gl-count-before $T/gstate/gate/w9.count \
-  && echo "$e1" | grep -qF "The stop gate did not run: another heavy run holds the host's run lock" && echo "$e1" | grep -q "held by gl-holder[^(]* (pid $glh, in .*), holding since [0-9-]*T[0-9:]*" \
+before=$(runs); bounces_before=$bounces; ACTIVE=true gate s12; r1=$rc; e1=$err; cmp -s $T/gl-count-before $T/gstate/gate/w9.count; c1=$?
+gate s12; r2=$rc; [ ! -e $T/gstate/gate/w9.count ]; c2=$?
+[ $r1 = 2 ] && [ $r2 = 2 ] && [ "$(runs)" = "$before" ] && [ $bounces = $((bounces_before + 2)) ] \
+  && echo "$e1" | grep -qF "The stop gate did not run: the host's run lock is busy (another heavy run holds it, or waits for it)" \
+  && echo "$e1" | grep -q "^Held by pid $glh (role glholder), since [0-9]\{4\}-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]\.$" \
+  && echo "$e1" | grep -qF "That run is not yours to stop or kill." && echo "$e1" | grep -qF "run-exclusive --holders" \
   && echo "$e1" | grep -qF "Stop again when it is done. This stop does not count toward the 2 tries" && ! echo "$e1" | grep -q -e "gate failed" -e "timed out" -e "last time" \
-  && ok "lock held: the stop gate runs no gate, sends the seat back at once naming the holder and since when, and leaves the count as it was" || { bad "the stop gate with the lock held (rc $r1/$r2, gate runs $before -> $(runs), count: $(cat $T/gstate/gate/w9.count))"; echo "$e1"; }
-# Its holder killed mid-run (SIGKILL: nothing of it cleans up): the system lets the lock go, and the next
-# stop runs the gate.
+  && ok "lock held: the stop gate runs no gate, and sends the seat back at once naming the holder's pid, role and since when" || { bad "the stop gate with the lock held (rc $r1/$r2, gate runs $before -> $(runs))"; echo "$e1"; }
+[ $c1 = 0 ] && [ $c2 = 0 ] && ok "lock held: a busy stop leaves the count of a turn already sent back, and resets it at the start of a turn" || bad "the count across busy stops (active stop kept it: $c1, new turn reset it: $c2)"
+# A busy stop at the start of a turn, after a turn that ended at the limit, then the next stop of that turn with
+# the lock free: the gate runs, and the stop is not let through on the old turn's count (tl on #812). The lock is
+# freed by its holder's death (SIGKILL: nothing of it cleans up), so this is also the holder killed mid-run: the
+# gate runs holding the lock. The holder's shell is then ended through its go file.
+echo "s12 2" > $T/gstate/gate/w9.count
+gate s12; r1=$rc
 kill -KILL $glh; wait $glh 2>/dev/null
-touch $T/g-pass; before=$(runs); gate s12; rm -f "$T/g-pass"
-[ $rc = 0 ] && [ "$(runs)" = $((before + 1)) ] && [ "$(gl_probe)" = free ] \
-  && ok "lock held by a run killed mid-run: the next stop takes the lock, runs the gate, and lets the lock go" || { bad "the stop gate after the holder was killed (rc=$rc, gate runs $before -> $(runs))"; echo "$err"; }
+touch "$T/gl-go"; glsh=$(cat $T/gl-up); gl_until "! kill -0 $glsh 2>/dev/null"; shgone=$?
+rm -f "$T/gl-during"; before=$(runs); ACTIVE=true gate s12 $T/g $T/gl-gate.sh
+[ $r1 = 2 ] && [ $rc = 0 ] && [ "$(runs)" = $((before + 1)) ] && [ "$(sed -n 1p $T/gl-during 2>/dev/null)" = busy ] && [ "$(gl_probe)" = free ] \
+  && ok "a busy stop at the start of a turn, then a stop with the lock freed by its holder's kill: the gate runs holding the lock, not let through on the last turn's count" || { bad "the stop after a busy one and a killed holder (rc $r1/$rc, gate runs $before -> $(runs), during: $(sed -n 1p $T/gl-during 2>/dev/null))"; echo "$err"; }
+[ $shgone = 0 ] && ok "the held-lock cases leave no process of theirs running" || bad "the held-lock cases left their holder's shell (pid $glsh) running"
+# Another run's text never reaches the seat (sec on #812): a holder whose role, team file, folder and command
+# each carry a sentinel. The seat is told the holder's pid and since when, and no sentinel.
+mkdir -p "$T/zsentz-dir"; rm -f "$T/gl-up2" "$T/gl-go2"
+(cd "$T/zsentz-dir" && exec env "TEAM_ROLE=Zsentz role" TEAM_CONFIG=$T/zsentz-team.yaml ruby $SRC/lib/run_exclusive.rb -- sh -c 'echo $$ > "$0"; until [ -e "$1" ]; do sleep 0.1; done' $T/gl-up2 $T/gl-go2 zsentz-cmd) 2>/dev/null &
+gls=$!
+gl_until "[ -s $T/gl-up2 ]"
+before=$(runs); gate s15; r1=$rc; e1=$err
+touch "$T/gl-go2"; wait $gls 2>/dev/null
+[ $r1 = 2 ] && [ "$(runs)" = "$before" ] && echo "$e1" | grep -q "^Held by pid $gls, since [0-9]\{4\}-[0-9-]*T[0-9:]*\.$" && ! echo "$e1" | grep -q -i zsentz \
+  && ok "lock held by a run whose role, team file, folder and command carry text: the seat is told its pid and since when, and none of that text" || { bad "another run's text in the stop gate's send-back (rc=$r1)"; echo "$e1"; }
+# A ruby that cannot be started (none on PATH): the gate never ran, so the stop is not a pass (tl on #812).
+mkdir -p $T/noruby
+for t in bash sh env git perl mkdir mktemp rm tail sed head stat dirname sleep cat uname tr wc grep awk date id ls; do
+  p=$(command -v $t) && ln -sf "$p" $T/noruby/$t
+done
+touch $T/g-pass; before=$(runs)
+printf '{"session_id":"s16","stop_hook_active":false}' | PATH=$T/noruby $SRC/lib/stop_gate.sh $T/gstate w9 $T/g $T/gate.sh 30 2 >$T/gout 2>$T/gerr; rc=$?; err=$(cat $T/gerr)
+rm -f "$T/g-pass"
+[ $rc = 2 ] && [ "$(runs)" = "$before" ] && echo "$err" | grep -qF "gate failed (exit 127)" \
+  && ok "a ruby that cannot be started: the stop gate does not take the stop for a pass" || { bad "the stop gate without ruby (rc=$rc, gate runs $before -> $(runs))"; echo "$err"; }
 # A gate that exits 75 itself (the code a busy lock gives) is a failing gate like any other: it ran.
 printf '#!/bin/sh\necho ran >> %s/gate-runs\necho "gate says 75"\nexit 75\n' $T > $T/gl-75.sh; chmod +x $T/gl-75.sh
 before=$(runs); gate s13 $T/g $T/gl-75.sh
