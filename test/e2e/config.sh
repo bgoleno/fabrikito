@@ -1108,7 +1108,8 @@ mk "" "limits: { team: { memory: 5G } }"; out=$(lim_check $T/lim/one/tv $T/v.yam
 # share and of how many teams (the owner's ruling on #414; tl on #422). Enough teams are found beside
 # this one to bring the share under 3.5 GB on this host.
 lim_n=$(ruby -e 'puts Integer(ARGV[0]) / (3584 << 20) + 1' "$lim_free"); mkdir -p $T/lim/many
-for i in $(seq 2 $lim_n); do mkdir -p $T/lim/many/o$i/settings $T/lim/many/o$i/launch $T/lim/many/o$i/prompts; done
+# A loop that counts, not seq: on macOS `seq 2 1` prints 2 and 1, so one team would find two beside it (sec on #799).
+i=2; while [ $i -le $lim_n ]; do mkdir -p $T/lim/many/o$i/settings $T/lim/many/o$i/launch $T/lim/many/o$i/prompts; i=$((i + 1)); done
 # Under about 4.7 GB of RAM one team is enough, and check says "1 team" (#667).
 lim_tn="$lim_n teams"; [ $lim_n = 1 ] && lim_tn="1 team"
 mk; out=$(lim_check $T/lim/many/tv $T/v.yaml); rc=$?

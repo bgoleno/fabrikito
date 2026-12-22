@@ -21,8 +21,8 @@ with it; Ubuntu's `ruby` package on Linux). Optional: a wrapper program that run
   default size and its `claude`; with the defaults, a single team gets it on a host under about 4.7 GB. Its
   sum warning says the teams' limits add up to more than RAM minus the reserve.
 - **fabrikito's own suite still runs below 8 GB.** It refuses no host for its size, and neither do `check`
-  and `up`. Four config cases accept the warning `check` rightly gives on such a host. The suite runs this
-  way on its hosted macOS runner, which has 7 GB
+  and `up`. Four config cases accept the warning `check` rightly gives on a host under about 6.7 GB. It
+  runs on its hosted macOS runner, which has 7 GB, where no such warning applies
   ([On a hosted macOS runner](testing.md#on-a-hosted-macos-runner)).
 
 `check` prints a `host` line: the platform, then the version of bash, ruby, tmux, git, perl and claude,
