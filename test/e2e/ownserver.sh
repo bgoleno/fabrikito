@@ -976,7 +976,8 @@ if [ -w "$ow778/tmux" ]; then skip "$ow790k (#790)" "this user writes in a folde
 else
   owr "$ow778" $S -c $T/t744u.yaml up --no-view ob
   [ $rc -ne 0 ] && echo "$out" | grep -qF "error: could not write the tmux server's pid file $ow778s/tmux/server.pid" && ow_noraw "$ow_rlo" && ! echo "$out" | grep -q -i -E "permission denied|line [0-9]+:" \
-    && echo "$out" | grep -qF ". Make that folder writable, then run up again (" && echo "$out" | grep -qF "): it starts the seats this run did not reach, and does what this run left undone" \
+    && echo "$out" | grep -qF ". Make that folder writable, then run the same up command again: it starts the seats this run did not reach, and does what this run left undone" \
+    && ! echo "$out" | grep -qF " up again (" \
     && echo "$out" | grep -q "^start  ob:" && ow_up "$ow790s" o75-ob && [ -z "$(ls "$ow778/tmux" | grep '^server\.pid\.')" ] && ok "$ow790k (#790)" || { bad "up where the socket folder takes no pid file (rc=$rc)"; ow_vis; }
 fi
 chmod 700 "$ow778/tmux"
