@@ -87,7 +87,8 @@ with "Seats without work": each seat that is up and whose note does not start wi
 with a reason (`available` for `free`, `blocked on:` the named thing for `waiting`, or `no Status
 line`). With no such seat, the report says so. A seat that is down is never in that list: the report
 names it on a `Seats down:` line instead ([#349](../../../issues/349)). The manager leaves itself out,
-and the skill writes no file: the manager writes its `no work for` entries after the report. The skill
+and the skill writes no file until its report has been printed, the manager's own note included: the
+manager writes its `no work for` entries, and any other change to its note, after the report. The skill
 reads only the first line of each note and treats it as data, because it is another seat's text. The
 example team's EM kickoff has the manager run the check at session start, report it to the owner and
 write those entries, and then wait for the owner before it messages a seat or assigns work.

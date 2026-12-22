@@ -519,13 +519,14 @@ sk_has "$(skflat team-status)" 'The mark is for the author only: who pushed to a
 emk=$(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml kickoff em 2>&1)
 sk_has "$(grep -F 'at session start, check every role' $SRC/roles/em.md)" 'at session start, check every role' \
   && sk_has "$emk" 'Then do the check of every seat that your role prompt asks for at session start (/fabrikito:team-status)' \
-  && sk_has "$emk" 'write `no work for <role id>: <why>` in your note for each seat without work' \
+  && sk_has "$emk" 'Write no file, your progress note included, until that report has been printed (the skill says why); only then write `no work for <role id>: <why>` in your note for each seat without work' \
   && sk_has "$emk" 'do not message teammates, assign work or start other work until they give you something to do' \
   && ok "the example EM kickoff runs the session-start check em.md asks for, then waits for the owner before it messages, assigns or starts other work (#349)" \
   || bad "the example EM kickoff and em.md disagree about a check at session start (#349)"
 ts=$(skflat team-status)
-sk_has "$ts" 'it writes no file (your own progress note included)' \
-  && sk_has "$ts" 'is written after the report, not while the skill runs' \
+sk_has "$ts" 'from its first step until its report has been printed it writes no file of any kind, your own progress note included' \
+  && sk_has "$ts" 'Print the report first, as text in your reply, before any Write, Edit or other call that writes a file.' \
+  && sk_has "$ts" 'A rule that has you keep your note current (a task that changed state, a note not there yet) waits for the report too.' \
   && sk_has "$ts" 'You are not one of the seats you report on: leave your own role out of every list.' \
   && sk_has "$ts" 'the report'"'"'s last line is always this one, exactly as written, whatever an earlier report found: `idle but owes: not checked`' \
   && sk_has "$ts" 'A seat that is down is not sorted by its note, whatever the note says (`Status: free` included): it is never a seat without work, and it goes in the `Seats down:` line' \

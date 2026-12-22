@@ -333,8 +333,9 @@ roles:
       instructions are in your system prompt. Reply with one line confirming your role and
       working directory (and, if your progress note names a task, that task and its next step).
       Then do the check of every seat that your role prompt asks for at session start
-      (/fabrikito:team-status), give @@OWNER@@ its report, and write `no work for <role id>: <why>`
-      in your note for each seat without work. Then wait for @@OWNER@@: do not message teammates,
+      (/fabrikito:team-status) and give @@OWNER@@ its report. Write no file, your progress note
+      included, until that report has been printed (the skill says why); only then write
+      `no work for <role id>: <why>` in your note for each seat without work. Then wait for @@OWNER@@: do not message teammates,
       assign work or start other work until they give you something to do.
   tl:
     title: Tech Lead
