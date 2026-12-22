@@ -35,13 +35,14 @@ logged w2 NOT-DELIVERED $'cr\r and a literal \\n, \\t and \\\\' 'cr\r and a lite
 logged w2 NOT-DELIVERED $'title \e]0;x\a, del \x7f, utf-8 é ✓' 'title \x1B]0;x\x07, del \x7F, utf-8 é ✓' "a message with ESC, BEL and DEL"
 # A say all writes one line per seat but the sender (#289): w1 gets it, and w2, down, is NOT-DELIVERED with
 # the reason in a sixth field. Each message field is escaped, and printf %b of it gives back the message.
+# w2 down is the only seat that does not get it, so the exit status 1 is the down seat's alone (tl on #800).
 n=$(wc -l < $T/state/messages.log)
-TEAM_ROLE=em $S -c $T/team.yaml say all $'to all,\nfrom em' >/dev/null 2>&1; sleep 1
+TEAM_ROLE=em $S -c $T/team.yaml say all $'to all,\nfrom em' >/dev/null 2>&1; rc=$?; sleep 1
 line=$(tail -n +$((n + 1)) $T/state/messages.log)
-[ "$(printf '%s\n' "$line" | cut -f2-5)" = "em	all:w1	delivered	to all,\nfrom em
+[ "$rc" = 1 ] && [ "$(printf '%s\n' "$line" | cut -f2-5)" = "em	all:w1	delivered	to all,\nfrom em
 em	all:w2	NOT-DELIVERED	to all,\nfrom em" ] && [ "$(printf '%s\n' "$line" | sed -n 2p | cut -f6-)" = "w2 is down (tt-w2)" ] \
   && [ -z "$(printf '%s\n' "$line" | sed -n 1p | cut -f6-)" ] && [ "$(printf '%b' "$(printf '%s\n' "$line" | sed -n 1p | cut -f5)")" = $'to all,\nfrom em' ] \
-  && ok "log: a multi-line say all is one line per seat, escaped and reversible (#289)" || { bad "log: a multi-line say all"; printf '%s\n' "$line" | od -c | head -8; }
+  && ok "log: a multi-line say all is one line per seat, escaped and reversible, and a down seat alone makes it exit 1 (#289)" || { bad "log: a multi-line say all (rc=$rc)"; printf '%s\n' "$line" | od -c | head -8; }
 # C1 controls (CSI, OSC, ST) and bidi overrides are escaped by code point, as their UTF-8 bytes.
 logged w2 NOT-DELIVERED $'csi \xc2\x9b31m osc \xc2\x9d0;x\xc2\x9c rlo \xe2\x80\xae isolate \xe2\x81\xa6.' 'csi \xC2\x9B31m osc \xC2\x9D0;x\xC2\x9C rlo \xE2\x80\xAE isolate \xE2\x81\xA6.' "a message with C1 controls and bidi overrides"
 # U+2028 and U+2029, the line and paragraph separators, are escaped the same way (#396): a reader that takes
