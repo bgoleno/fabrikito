@@ -239,6 +239,19 @@ em	all:ba4	NOT-DELIVERED	SAYALL-289 to every seat" ] \
   && printf '%s\n' "$tal" | sed -n 1p | cut -f6- | grep -q '^the input box of ba1 is not empty' && [ "$(printf '%s\n' "$tal" | sed -n 4p | cut -f6-)" = "ba4 is down (sy-ba4)" ] \
   && [ -z "$(printf '%s\n' "$tal" | sed -n 2,3p | cut -f6-)" ] \
   && ok "say all logs one line per seat, all:<role>, delivered or NOT-DELIVERED with the reason (#289)" || { bad "say all's log lines per seat"; printf '%s\n' "$tal"; }
+# Each line in one write (sec on #800): another append to the log while say all runs (here a ruby appender,
+# as the SendMessage hook writes, one whole line a write) lands between say's lines, never inside one. A line
+# written in parts, with a ruby run for the reason's escaping between them, was split every time.
+n=$(wc -l < $TAL); touch $T/sayall-go
+ruby -e 'f = File.open(ARGV[0], "a"); while File.exist?(ARGV[1]); f.syswrite("APPENDER\n"); sleep 0.001; end' $TAL $T/sayall-go &
+apid=$!; sleep 0.3
+out=$(TEAM_ROLE=em $S -c $T/sy.yaml say all "SAYALL-289 beside another writer" 2>&1); rc=$?
+rm -f "$T/sayall-go"; wait $apid
+tal=$(tail -n +$((n + 1)) $TAL | grep -v -x APPENDER)
+[ $rc = 1 ] && [ "$(printf '%s\n' "$tal" | wc -l | tr -d ' ')" = 4 ] && [ "$(tail -n +$((n + 1)) $TAL | grep -c -x APPENDER)" -gt 0 ] \
+  && [ "$(printf '%s\n' "$tal" | sed -n 4p | cut -f2-)" = "em	all:ba4	NOT-DELIVERED	SAYALL-289 beside another writer	ba4 is down (sy-ba4)" ] \
+  && [ -z "$(printf '%s\n' "$tal" | grep -v -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}	em	all:ba[1-4]	(delivered|NOT-DELIVERED)	SAYALL-289 beside another writer(	[^	]+)?$')" ] \
+  && ok "say all writes each log line whole while another writer appends to the log (sec on #800)" || { bad "say all's log lines beside another writer (rc=$rc)"; tail -n +$((n + 1)) $TAL | grep -v -x APPENDER; }
 $S -c $T/sy.yaml down --yes >/dev/null 2>&1
 TEAM_STATE_DIR=$T/state
 e2e_end=boxtext # the last line: test/e2e.sh checks that the file ran to here

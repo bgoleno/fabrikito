@@ -475,6 +475,15 @@ TEAM_STATE_DIR=$T/secstate TEAM_ROLE=em $S -c $T/team-sec.yaml say all "plain br
 em	all:w2	plain broadcast SENTINEL-227-other
 em	all:sec	plain broadcast SENTINEL-227-other
 em	all:sec2	plain broadcast SENTINEL-227-other" ] && ok "say log: a say all from another seat is logged in full, on each seat's line" || { bad "say log: say all from another seat"; tail -n +$((n + 1)) $SECLOG; }
+# say all from a seat that holds the triage folder: no line of it has the body, each per-seat line has the
+# marker naming the sender (tl on #800: the sender rule holds on every all:<role> line).
+n=$(wc -l < $SECLOG)
+TEAM_STATE_DIR=$T/secstate TEAM_ROLE=sec2 $S -c $T/team-sec.yaml say all "broadcast from sec2 SENTINEL-227-say-all" >/dev/null 2>&1
+[ "$(tail -n +$((n + 1)) $SECLOG | cut -f2,3,5)" = "sec2	all:em	[body not logged: sec2]
+sec2	all:w1	[body not logged: sec2]
+sec2	all:w2	[body not logged: sec2]
+sec2	all:sec	[body not logged: sec2]" ] && ! grep -qF SENTINEL-227-say-all $SECLOG \
+  && ok "say log: a say all from a triage role has no body on any seat's line, each line marked with the sender (#289)" || { bad "say log: say all from a triage role"; tail -n +$((n + 1)) $SECLOG; }
 # say between two other seats: in full.
 n=$(wc -l < $SECLOG)
 TEAM_STATE_DIR=$T/secstate TEAM_ROLE=em $S -c $T/team-sec.yaml say w2 "plain SENTINEL-227-w2" >/dev/null 2>&1

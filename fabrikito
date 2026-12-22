@@ -3108,7 +3108,7 @@ sender_refusal() {
 cmd_say() {
   # Before anything else, tmux, caller_seat and the log included (#105).
   if [ "${1:-}" = --default-socket ]; then shift; else refuse_default_tmux say "type into seats"; fi
-  local to=${1:-} from=${TEAM_ROLE:-} why="" label r rc=0 lrc=0 lerr="" held out="" body text sst swhy chunk heldout="" i
+  local to=${1:-} from=${TEAM_ROLE:-} why="" label r rc=0 lrc=0 lerr="" held out="" body text sst swhy chunk heldout="" i lines lfrom ldate
   local -a seats=() sstats=() swhys=()
   [ -n "$to" ] && [ $# -ge 2 ] || die "usage: say <role|all> <message...>"
   [ "$to" = all ] || check_role "$to"
@@ -3234,13 +3234,19 @@ cmd_say() {
     # The shell's own message for a log that cannot be opened names the log's path, so it is caught
     # and shown escaped, as the note below shows the path (#744).
     if [ ${#seats[@]} -gt 0 ]; then
-      # The lines of one say all go in one append. The body is the same on each: a say to all is not
+      # The lines of one say all go in one write, as lib/log_message.sh writes each of its lines: every
+      # field is escaped (each a ruby run) and every line built first, then one printf appends them all.
+      # A line written in parts would let another append (the SendMessage hook, another say) land
+      # inside it between two writes (sec on #800). The body is the same on each: a say to all is not
       # one to a security seat, so all:sec keeps it, as the say all line did.
-      lerr=$( { i=0; while [ $i -lt ${#seats[@]} ]; do
-          printf '%s\t%s\t%s\t%s\t%s' "$(date '+%Y-%m-%dT%H:%M:%S')" "$(log_field "$from")" "all:${seats[$i]}" "${sstats[$i]}" "$body"
-          if [ -n "${swhys[$i]}" ]; then printf '\t%s\n' "$(log_field "${swhys[$i]}")"; else printf '\n'; fi
-          i=$((i + 1))
-        done >>"$LOG"; } 2>&1 ) || lrc=$?
+      lines="" lfrom=$(log_field "$from") ldate=$(date '+%Y-%m-%dT%H:%M:%S') i=0
+      while [ $i -lt ${#seats[@]} ]; do
+        lines="$lines$ldate"$'\t'"$lfrom"$'\t'"all:${seats[$i]}"$'\t'"${sstats[$i]}"$'\t'"$body"
+        [ -z "${swhys[$i]}" ] || lines="$lines"$'\t'"$(log_field "${swhys[$i]}")"
+        lines="$lines"$'\n'
+        i=$((i + 1))
+      done
+      lerr=$( { printf '%s' "$lines" >>"$LOG"; } 2>&1 ) || lrc=$?
     else
       lerr=$( { printf '%s\t%s\t%s\t%s\t%s\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "$(log_field "$from")" "$to" \
         "$([ "$rc" -eq 0 ] && echo delivered || echo NOT-DELIVERED)" "$body" >>"$LOG"; } 2>&1 ) || lrc=$?
