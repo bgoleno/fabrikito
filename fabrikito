@@ -739,12 +739,21 @@ watch_notice() {
 # set again here as the user's tmux config may turn it off), so down never stops a server itself; its pid goes to
 # <socket folder>/server.pid, for status and for whatever later stops a server that hangs (#310). Written
 # through a new file and a rename, so a file planted at the name is replaced, not written through.
+# Status 1 when the file could not be written, and nothing printed: up gives the message, with the path
+# escaped (#790).
 own_server_started() {
-  local pid
+  local pid f="$OWN_SOCK_DIR/server.pid"
   tmux_call set-option -s exit-empty on 2>/dev/null || true
   pid=$(tmux_call display-message -p '#{pid}' 2>/dev/null) && [ -n "$pid" ] || return 0
-  printf '%s\n' "$pid" > "$OWN_SOCK_DIR/server.pid.$$" && mv -f "$OWN_SOCK_DIR/server.pid.$$" "$OWN_SOCK_DIR/server.pid" || rm -f "$OWN_SOCK_DIR/server.pid.$$"
+  out_to "$f.$$" printf '%s\n' "$pid" && mv -f "$f.$$" "$f" 2>/dev/null && return 0
+  rm -f "$f.$$" 2>/dev/null
+  return 1
 }
+# out_to <file> <command...>: the command's output to the file, with status 1 and nothing printed when the
+# file cannot be opened. The caller gives the message, with the path escaped: the shell's own error for a
+# redirect names the path as it is, control and format characters included (#790). What the command itself
+# prints to stderr is kept: only the shell's is discarded, by way of file descriptor 6.
+out_to() { local f=$1; shift; { "$@" >"$f" 2>&6 6>&-; } 6>&2 2>/dev/null; }
 # tmux_call for a call that may start the team's own server (up's new-session), with the variables that make
 # a shell a seat's left out: a server takes its global environment from the client that starts it, and every
 # pane of every seat inherits that. So a team started from inside another seat would hand that seat's
@@ -1114,9 +1123,11 @@ other_worktrees_named() {
 # to make that seat's worktree (#769, tl's design on #704): the seat then starts on the record's branch rather than
 # detached in the base. The folder may have been carried from another host, so the record is input: resume_read
 # takes a readable regular file only, in a real folder, refuses one that names another role, a branch git would not
-# take as a branch name (or would read as another: '@', @{-1}, a leading -, or a name such as origin/main that is
-# already another ref), a head that is not a full hex id, and a remote other than the base's: that is the one pause
-# records, and the one whose URL up checks against repo.github (tl and sec on #774). Each value reaches git as an argument of its own (after -- where git takes one), and
+# take as a branch name (or would read as another: '@', @{-1}, a leading -, a name under refs/, or a name such as
+# origin/main that is already another ref), a head that is not a full hex id, and a remote other than origin. The
+# base's remote is the one pause records, and origin is the one remote whose URL up checks against repo.github
+# (ensure_worktree), so a record is taken only when the base is on origin (tl and sec on #774, #779). Each value
+# reaches git as an argument of its own (after -- where git takes one), and
 # is shown through log_field. It sets RS_ACT: none (no record, or an empty branch: one paused detached in the
 # base, made from the base as without a record), use, or refuse (RS_WHY says why, and what to do). The RS_* values
 # are the record's. Always status 0: up runs under set -e, and a function called in a condition runs without it.
@@ -1157,12 +1168,28 @@ resume_read() {
   done <"$RS_FILE"
   if [ "$RS_ROLE" != "$id" ]; then rs_refuse "it names role $(log_field "$RS_ROLE"), not $id: remove it, or put back the record pause wrote for $id"; return 0; fi
   [ -n "$RS_BRANCH" ] || return 0
+  # git takes refs/heads/x as a branch name, and makes refs/heads/refs/heads/x of it (sec on #774): pause records a
+  # branch by its short name, so a name under refs/ is no record of pause's. In any letter case: a case-insensitive
+  # volume (macOS's default) reads refs/heads/Refs/heads/x as refs/heads/refs/heads/x (sec on #783).
+  case $RS_BRANCH in [Rr][Ee][Ff][Ss]/*)
+    rs_refuse "its branch $(log_field "$RS_BRANCH") starts with refs/ in some letter case, which git would make a branch under refs/heads/refs/ of (pause records a branch by its short name): correct its branch: line, or remove the record to start the seat from the base"; return 0 ;;
+  esac
   # check-ref-format --branch reads @{-N} as the branch checked out N switches ago, and prints that: a name is
   # taken only when git prints it back as it is. '@' alone is HEAD where git takes a branch name.
   out=""
   case $RS_BRANCH in -* | @) ;; *) out=$(git -C "$REPO" check-ref-format --branch "$RS_BRANCH" 2>/dev/null) || out="" ;; esac
   if [ "$out" != "$RS_BRANCH" ]; then
     rs_refuse "its branch $(log_field "$RS_BRANCH") is no branch name git takes (git check-ref-format --branch, and no leading -): correct its branch: line, or remove the record to start the seat from the base"; return 0
+  fi
+  # A local branch whose name differs only in letter case is the same ref file on a case-insensitive volume: up would
+  # take it as this branch (-B), or shadow it if it is packed (-b), and the seat's commits would move it (#791). The
+  # worktree-list check compares names exactly, so it is refused here, on any volume. check-ref-format passed above,
+  # so the name has no backslash or newline; ENVIRON keeps awk from reading escapes in it. awk reads to the end, so
+  # that git gets no SIGPIPE, which pipefail would turn into an empty answer.
+  out=$(git -C "$REPO" for-each-ref --format='%(refname:lstrip=2)' refs/heads/ 2>/dev/null \
+    | RS_B=$RS_BRANCH awk 'BEGIN { b = ENVIRON["RS_B"]; lb = tolower(b) } !f && $0 != b && tolower($0) == lb { print; f = 1 }') || out=""
+  if [ -n "$out" ]; then
+    rs_refuse "its branch $(log_field "$RS_BRANCH") differs only in letter case from the local branch $(log_field "$out"), which a case-insensitive volume keeps as the same ref, so the seat's commits could move it: rename one of the two, or remove the record to start the seat from the base"; return 0
   fi
   # check-ref-format takes origin/main, FETCH_HEAD or refs/remotes/...: a local branch of such a name would leave the
   # name meaning two refs in this clone. Only a name git reads as no ref, or as that local branch, is taken.
@@ -1176,6 +1203,10 @@ resume_read() {
   br=$(base_remote)
   if [ -z "$br" ]; then
     rs_refuse "this team file's base, $(log_field "$BASE"), is no remote-tracking branch, so up resumes no seat on a branch: remove the record to start the seat from the base"; return 0
+  fi
+  # up checks origin's URL against repo.github, and no other remote's: a seat's branch is fetched from origin alone.
+  if [ "$br" != origin ]; then
+    rs_refuse "this team file's base, $(log_field "$BASE"), is on the remote $(log_field "$br"), not origin, the one remote whose URL up checks against repo.github, so up resumes no seat on a branch: remove the record to start the seat from the base"; return 0
   fi
   if [ "$RS_REMOTE" != "$br" ]; then
     rs_refuse "its remote $(log_field "$RS_REMOTE") is not $(log_field "$br"), the remote of this team file's base ($(log_field "$BASE")), which is the one pause records: correct its remote: line, or remove the record to start the seat from the base"; return 0
@@ -1303,23 +1334,18 @@ ensure_worktree() {
     # there only at that same tip and checked out nowhere (resume_fetch), so -B moves nothing.
     # git can still refuse the branch (a local branch named as a folder of it, one another worktree is rebasing):
     # the add runs in a condition, so that refuses this seat alone rather than ending up under set -e (tl on #774).
-    t=-b; [ -z "$RS_LOCAL" ] || t=-B
+    # A branch up makes here (-b, no local one was there) is deleted by setup_failed if the setup then fails, while it
+    # is still at the tip up made it at (tl on #774, #779); one that was there (-B) is left as it is. A failed add is
+    # not a failed setup, and deletes nothing: git can make the branch and then fail on the path (a file there), and
+    # that branch, at the tip and checked out nowhere, is the local branch the next up takes (sec on #783).
+    if [ -z "$RS_LOCAL" ]; then t=-b BOOT_BRANCH=$RS_BRANCH BOOT_TIP=$RS_TIP; else t=-B; fi
     if ! n=$(git -C "$REPO" worktree add --no-track "$t" "$RS_BRANCH" -- "$dir" "$RS_TIP" 2>&1 >/dev/null); then
       trap - INT TERM HUP
-      BOOT_DIR="" BOOT_NEW=""
+      BOOT_DIR="" BOOT_NEW="" BOOT_BRANCH="" BOOT_TIP=""
       rs_refuse "git worktree add of branch $(log_field "$RS_BRANCH") failed ($(log_field "$(printf '%s\n' "$n" | tail -n 1)")): look at this clone's branches (git -C $(log_field "$REPO") branch --list), rename or delete the one in the way, then run up $id again, or remove the record to start the seat from the base"
       resume_refused "$id"; return 0
     fi
     echo "  created worktree $(log_field "$dir") on branch '$(log_field "$RS_BRANCH")' at ${RS_TIP:0:12}, from its resume record ($(log_field "$RS_REMOTE/$RS_BRANCH"))"
-    # --no-track sets no upstream, but keeps one the local branch had (-B): a bare git push from the seat would go
-    # there, the base for a branch cut without --no-track (tl on #774).
-    if n=$(git -C "$dir" config --get "branch.$RS_BRANCH.merge" 2>/dev/null); then
-      if git -C "$dir" branch --unset-upstream >/dev/null 2>&1; then
-        echo "  $id: the local branch $(log_field "$RS_BRANCH") tracked $(log_field "$n"): up unset that, as a resumed branch has no upstream"
-      else
-        echo "  warning: $id: the local branch $(log_field "$RS_BRANCH") tracks $(log_field "$n"), and up could not unset that: run git -C $(log_field "$dir") branch --unset-upstream before the seat pushes" >&2
-      fi
-    fi
     if [ "$RS_TIP" != "$RS_HEAD" ]; then
       n=$(git -C "$REPO" rev-list --count "$RS_HEAD..$RS_TIP")
       echo "  $id: $(log_field "$RS_REMOTE/$RS_BRANCH") is $n commit(s) ahead of the head its resume record names (${RS_HEAD:0:12}): the seat starts at the remote tip, ${RS_TIP:0:12}"
@@ -1335,6 +1361,29 @@ ensure_worktree() {
   else
     trap - INT TERM HUP
     BOOT_DIR="" BOOT_NEW=""
+  fi
+  BOOT_BRANCH="" BOOT_TIP=""
+  if [ "$RS_ACT" = use ]; then
+    # Only once the setup is done, so that a local branch that was there (-B) is left as it was, its settings too,
+    # when the setup fails (tl on #783, #779). The bootstrap runs with the branch's settings; the seat, which is what
+    # pushes, starts only after this.
+    # --no-track sets no upstream, but keeps one the local branch had (-B): a bare git push from the seat would go
+    # there, the base for a branch cut without --no-track (tl on #774).
+    if n=$(git -C "$dir" config --get "branch.$RS_BRANCH.merge" 2>/dev/null); then
+      if git -C "$dir" branch --unset-upstream >/dev/null 2>&1; then
+        echo "  $id: the local branch $(log_field "$RS_BRANCH") tracked $(log_field "$n"): up unset that, as a resumed branch has no upstream"
+      else
+        echo "  warning: $id: the local branch $(log_field "$RS_BRANCH") tracks $(log_field "$n"), and up could not unset that: run git -C $(log_field "$dir") branch --unset-upstream before the seat pushes" >&2
+      fi
+    fi
+    # --unset-upstream leaves branch.<b>.pushRemote, where a bare git push still goes (sec on #774, #779).
+    if n=$(git -C "$dir" config --get "branch.$RS_BRANCH.pushRemote" 2>/dev/null); then
+      if git -C "$dir" config --unset-all "branch.$RS_BRANCH.pushRemote" >/dev/null 2>&1; then
+        echo "  $id: the local branch $(log_field "$RS_BRANCH") pushed to $(log_field "$n") (branch.$(log_field "$RS_BRANCH").pushRemote): up unset that, as a resumed branch pushes only where the seat names"
+      else
+        echo "  warning: $id: the local branch $(log_field "$RS_BRANCH") pushes to $(log_field "$n"), and up could not unset that: run git -C $(log_field "$dir") config --unset-all branch.$(log_field "$RS_BRANCH").pushRemote before the seat pushes" >&2
+      fi
+    fi
   fi
   # Once the worktree is made and set up, the record has done its work: kept, a later up after a migrate would put
   # the seat back on an old branch. A setup that fails stops up above, with the record kept.
@@ -1352,6 +1401,9 @@ ensure_worktree() {
 # For a new worktree that holds from before git worktree add (ensure_worktree installs the trap there,
 # #198); a KILL, which no trap catches, is covered by the missing mark.
 BOOT_DIR="" BOOT_PID="" BOOT_NEW="" BOOT_ID=""
+# The branch ensure_worktree made for a resumed seat with -b, and the tip it made it at, which setup_failed deletes
+# with the new worktree; empty otherwise (#779).
+BOOT_BRANCH="" BOOT_TIP=""
 setup_wanted() { [ -n "$BOOTSTRAP" ] || [ -n "$COPY_PATHS" ]; }
 setup_mark() { echo "$STATE/setup/$1"; }
 setup_done() { [ "$(cat "$(setup_mark "$1")" 2>/dev/null)" = "$(cd "$2" && pwd -P)" ]; }
@@ -1615,7 +1667,17 @@ boot_interrupted() {
 setup_failed() {
   trap - INT TERM HUP
   if [ "$BOOT_NEW" = new ]; then
-    git -C "$REPO" worktree remove --force "$BOOT_DIR" >/dev/null 2>&1 || echo "  warning: could not remove $(log_field "$BOOT_DIR"); remove it before the next up" >&2
+    if ! git -C "$REPO" worktree remove --force "$BOOT_DIR" >/dev/null 2>&1; then
+      echo "  warning: could not remove $(log_field "$BOOT_DIR"); remove it before the next up" >&2
+    elif [ -n "$BOOT_BRANCH" ]; then
+      # Only while it is at the tip up made it at (update-ref checks that): a commit on it is work, and stays. An
+      # empty old value would delete it at any tip, so without a tip nothing is deleted (sec on #783).
+      if [ -n "$BOOT_TIP" ] && git -C "$REPO" update-ref -d "refs/heads/$BOOT_BRANCH" "$BOOT_TIP" >/dev/null 2>&1; then
+        echo "  removed the branch $(log_field "$BOOT_BRANCH"), which up made for $BOOT_ID; its resume record is kept"
+      else
+        echo "  warning: could not remove the branch $(log_field "$BOOT_BRANCH"), which up made for $BOOT_ID at ${BOOT_TIP:0:12}: look at it (git -C $(log_field "$REPO") log -1 $(log_field "$BOOT_BRANCH")), and delete it before the next up" >&2
+      fi
+    fi
     [ -z "$BOOT_ID" ] || rm -f "$(setup_pending "$BOOT_ID")"
     die "$1; the new worktree was removed, so the next up sets it up again"
   fi
@@ -1905,21 +1967,28 @@ cmd_up() {
     while IFS= read -r a; do args_q="$args_q $(printf '%q' "$a")"; done < <(cfg claude_args "$r")
 
     # Rewritten on every start and left read-only. The old file is removed by its exact path.
+    # Each step that fails stops up with a message of its own, which die shows with the path escaped: the
+    # shell's error for a redirect, and rm's or chmod's own, name the path as it is (#790).
     settings="$STATE/settings/$r.json"
-    rm -f "$settings"
-    cfg settings "$r" >"$settings" || die "could not write $settings"
-    chmod 0444 "$settings"
+    rm -f "$settings" 2>/dev/null || die "could not remove the old file $settings"
+    out_to "$settings" cfg settings "$r" || die "could not write the settings file $settings"
+    chmod 0444 "$settings" 2>/dev/null || die "could not make the settings file $settings read-only"
 
     # The prompt, the kickoff and the launch script are removed by their exact paths too, before
     # each is written: > follows a link at the file, so up would write wherever a link a seat put
     # there points (#194, sec on #174). rm -f removes the link itself, never what it points at.
     # Each is made for the owner only, whatever the umask up runs under (0002 on Ubuntu, #377): in a
     # subshell, so the umask the seats inherit is left alone.
-    rm -f "$STATE/prompts/$r.md" "$STATE/prompts/$r.kickoff" "$STATE/launch/$r.sh"
-    (umask 077; TEAM_SCRIPT=$SELF TEAM_LOG=$LOG cfg render "$r" >"$STATE/prompts/$r.md")
-    (umask 077; TEAM_SCRIPT=$SELF TEAM_LOG=$LOG cfg kickoff "$r" >"$STATE/prompts/$r.kickoff")
+    for a in "$STATE/prompts/$r.md" "$STATE/prompts/$r.kickoff" "$STATE/launch/$r.sh"; do
+      rm -f "$a" 2>/dev/null || die "could not remove the old file $a"
+    done
+    (umask 077; TEAM_SCRIPT=$SELF TEAM_LOG=$LOG out_to "$STATE/prompts/$r.md" cfg render "$r") || die "could not write the prompt $STATE/prompts/$r.md"
+    (umask 077; TEAM_SCRIPT=$SELF TEAM_LOG=$LOG out_to "$STATE/prompts/$r.kickoff" cfg kickoff "$r") || die "could not write the kickoff $STATE/prompts/$r.kickoff"
     launch="$STATE/launch/$r.sh"
-    (umask 077; : >"$launch")
+    (umask 077; out_to "$launch" :) || die "could not write the launch script $launch"
+    # Opened here, on a descriptor, and not on the group below: an open that fails then has fabrikito's
+    # message, and "|| die" on the group itself would switch set -e off for the commands in it.
+    { exec 5>"$launch"; } 2>/dev/null || die "could not write the launch script $launch"
     {
       echo '#!/usr/bin/env bash'
       printf 'cd %q\n' "$dir"
@@ -1960,8 +2029,9 @@ cmd_up() {
       printf '"${run[@]}"%s --settings %q -n %q \\\n' "$args_q" "$settings" "$sess"
       printf '  --append-system-prompt "$(cat %q)" \\\n' "$STATE/prompts/$r.md"
       printf '  "$(cat %q)"\n' "$STATE/prompts/$r.kickoff"
-    } >"$launch"
-    chmod 700 "$launch"
+    } >&5
+    exec 5>&-
+    chmod 700 "$launch" 2>/dev/null || die "could not make the launch script $launch runnable"
 
     # The record of a setup that never finished stops counting here, whatever led to this start: once
     # a seat has worked in the tree, files in it are no longer that setup's leftovers (setup_refusal).
@@ -1983,16 +2053,21 @@ cmd_up() {
     tmux_call_fresh new-session -d -s "$sess" -c "$dir" -x 220 -y 50 \
       -e "TEAM_ROLE=$r" -e "TEAM_CONFIG=$CONFIG" -e "TEAM_SCRIPT=$SELF" ${TEAM_STATE_DIR+-e "TEAM_STATE_DIR=$STATE"} \
       -e "TEAM_STATE_REAL=$sreal" -e "TEAM_STATE_HEX=$shex" -e "TEAM_CONFIG_HEX=$fhex" -e "TEAM_GITHUB=$GITHUB" -e "TEAM_LAUNCH=$launch"
-    [ -z "$OWN_SOCK_DIR" ] || own_server_started
+    # A pid file that could not be written stops up (#790), but only once this seat is started: its session
+    # is made, and one left at a shell would be skipped by the next up as a seat that exists.
+    local pidw=""
+    [ -z "$OWN_SOCK_DIR" ] || own_server_started || pidw="could not write the tmux server's pid file $OWN_SOCK_DIR/server.pid"
     # The line is typed only into the session of exactly this name (seat_t, #709).
     if ! tg=$(seat_t "$r"); then
       echo "ATTENTION $r: tmux has no session named exactly $(log_field "$sess") after making it, so nothing was typed into one; see $SELF_Q status" >&2
+      [ -z "$pidw" ] || die "$pidw"
       continue
     fi
     apply_title "$r"
     tmux_call send-keys -t "$tg" "bash -c 'exec \"\$TEAM_LAUNCH\"'" Enter
     echo "start  $r: $(title "$r") -> tmux session $sess ($(log_field "$dir"))"
     started=$((started + 1))
+    [ -z "$pidw" ] || die "$pidw"
     sleep 1
   done
   # A seat started in a folder Claude Code has not seen stops at a trust dialog (and the first
@@ -2348,7 +2423,10 @@ ensure_claude_copy() {
   tmp="$dir/.claude.partial.$$"
   # Owner-only whatever the umask (0002 on Ubuntu): an explicit mode, and chmod for a folder that was
   # there (cmd_up checked that it is a real folder, not a link).
-  mkdir -p -m 700 "$dir" 2>/dev/null && chmod go-rwx "$dir" 2>/dev/null || die "could not copy claude to $dir (cannot create the folder)"
+  # Two steps, each with its own message (#790): a folder that was made, or was there, and whose mode could
+  # not be changed is not one that could not be created.
+  mkdir -p -m 700 "$dir" 2>/dev/null || die "could not copy claude to $dir (cannot create the folder)"
+  chmod go-rwx "$dir" 2>/dev/null || die "could not copy claude to $dir (the folder is there, but group and other permission could not be taken off it)"
   # A link at the temp name (it is predictable: the pid) is removed first; clone_copy refuses one too.
   rm -f "$tmp"
   how=$(clone_copy "$CLAUDE_SRC" "$tmp") || { rm -f "$tmp"; die "could not copy $CLAUDE_SRC to $dir (no space, or no permission?)"; }
@@ -2376,8 +2454,8 @@ ensure_claude_copy() {
     return 0
   fi
   [ "$mv_rc" = 0 ] || die "could not copy claude to $CLAUDE_COPY$mv_err"
-  rm -f "$dir/.how"
-  (umask 077; echo "$how" >"$dir/.how")
+  rm -f "$dir/.how" 2>/dev/null || die "could not remove the old file $dir/.how"
+  (umask 077; out_to "$dir/.how" echo "$how") || die "could not write $dir/.how, which says how claude was copied"
   echo "  copied claude $CLAUDE_VERSION to $(log_field "$CLAUDE_COPY") ($how)"
 }
 
