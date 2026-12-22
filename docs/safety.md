@@ -79,7 +79,7 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
 - an `Edit` allow on everything in the seat's own temp folder, `roles.<id>.tmpdir`
   ([#252](../../../issues/252)), for a role that has one: the folder is outside the seat's working
   directory, so a `Write` there would otherwise prompt in a mode other than bypass. It covers that one
-  folder, in both spellings (as configured and with links resolved; the configured one only while a
+  folder, in both spellings (as configured and with links resolved; only as configured while a
   folder of the path below the volume is a link), with any glob character in the path escaped, so it
   matches no other folder. It never covers another role's temp folder, and a seat without `tmpdir` gets
   none. Two team files are never compared, so it covers another team's temp folder only if that one is
