@@ -147,6 +147,17 @@ restarted or the watcher was not running. A team that `down` stopped gets no not
 `status` says that `down` stopped the seats and, once that server has ended too, that it has since ended. See
 [The watcher of the tmux server](how-it-works.md#the-watcher-of-the-tmux-server).
 
+### `status` or `check` says a seat "was started with files that have changed since"
+
+The team file, its host file or a prompt file it names is not what it was when `up` started that seat. The
+line names which. The seat still runs with the roster, prompt and permission rules of its start, and nothing
+restarts it. When you want the seat to run with the files as they are now, stop and start it with the two
+commands the line gives: `down --yes <role>`, then `up <role>`. If the change was not meant, put the file
+back as it was and the line goes away. A line that says `up` left no record, or that the record cannot be
+read, means a change could not be seen for that seat (an earlier release started it, or the record in
+`<state>/started/` was removed or replaced): a restart of the seat writes a new record. See
+[Commands](commands.md).
+
 ### `up` warns "no watcher of the team's tmux server is running"
 
 The watcher of the team's last run was still running when `up` started, and had not ended after `up` waited

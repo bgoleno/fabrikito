@@ -25,6 +25,7 @@
 require 'yaml'
 require 'json'
 require 'pathname'
+require 'digest'
 # platform.rb and from_label.rb are required by a path relative to this file's folder, made the working folder for that
 # require only (#465). On macOS, Ruby 2.6's File.expand_path drops U+200C (and the other characters #442
 # names) from an absolute path, and require_relative, require and load all expand the path they get: an
@@ -301,10 +302,11 @@ ARG_NO_VALUE = %w[--allow-dangerously-skip-permissions --ax-screen-reader --bg -
 
 # Folders fabrikito owns under the state folder: settings, launch and prompts are rewritten for every
 # start; bin holds the copies of claude the seats run, made by up when missing (#50); setup holds the
-# mark up writes once a new worktree's repo.copy and repo.bootstrap have finished (#10). Seats may not
+# mark up writes once a new worktree's repo.copy and repo.bootstrap have finished (#10); started holds, for
+# each seat, the record of the files it was started with (#331: write_start_record). Seats may not
 # edit them (see protected_paths), so a folder added here is protected without further changes.
 # Files seats are meant to write (such as progress notes) belong in a folder that is not listed.
-GENERATED_DIRS = %w[settings launch prompts bin setup].freeze
+GENERATED_DIRS = %w[settings launch prompts bin setup started].freeze
 
 # Folders under the state folder that hooks write, and seats must not: the gate's failure counter
 # lives in gate/, so a seat that could edit it could switch its own gate off. Protected like
@@ -893,6 +895,129 @@ class TeamConfig
     ensure
       (File.unlink(tmp) rescue nil) if made
     end
+  end
+
+  # --- What a seat was started with (#331) ---
+  #
+  # A seat's roster, prompt and permission rules are fixed when it starts. up records, for each seat it starts,
+  # a SHA-256 of each file they are made from that the team file names: the team file, its host file,
+  # prompts.common, prompts.project and the role's own prompt file. status and check compare the record of each
+  # running seat with the files now there (start_drift) and name a seat that differs. The record holds digests
+  # only, no path and no text of a file. It covers the files' bytes, so a change to a comment is a change too;
+  # it does not cover the launcher's own files (roles/, its default common prompt), the environment or the
+  # user's own Claude settings. A seat cannot edit its record: <state>/started is one of GENERATED_DIRS.
+  START_KINDS = %w[team host common project prompt].freeze
+  START_NAMES = { 'team' => 'the team file', 'host' => 'its host file', 'common' => 'prompts.common',
+                  'project' => 'prompts.project', 'prompt' => 'its prompt file' }.freeze
+  # One line for each kind, in the order of START_KINDS: the digest, or - where there is no such file.
+  START_RECORD_RE = /\A#{START_KINDS.map { |k| "#{k} ([0-9a-f]{64}|-)\n" }.join}\z/.freeze
+  START_RECORD_MAX = 512
+
+  def start_record_path(id)
+    role(id)
+    File.join(state_dir, 'started', id)
+  end
+
+  # The files of each kind for a seat, as the loader and render name them; nil where the team file names none.
+  # Another role's prompt file is not one of this seat's.
+  def start_files(id)
+    r = role(id)
+    { 'team' => @path, 'host' => TeamConfig.host_path_of(@path), 'common' => prompts_common_path,
+      'project' => prompts_project_path, 'prompt' => (r['prompt_text'] || r['prompt'].nil? ? nil : expand(r['prompt'])) }
+  end
+
+  # - for no file (none named, or nothing or no regular file at the path: a host file is there or not), ? for
+  # one that cannot be read, which equals no recorded digest.
+  def start_digest(path)
+    return '-' unless path && File.file?(path)
+
+    Digest::SHA256.file(path).hexdigest
+  rescue SystemCallError
+    '?'
+  end
+
+  def start_digests(id)
+    f = start_files(id)
+    START_KINDS.map { |k| [k, start_digest(f[k])] }
+  end
+
+  # Written as the state record is (write_state_record): a new file made with O_EXCL and O_NOFOLLOW, then a
+  # rename, so a link or a FIFO at the name is replaced and never written through. A failure stops up before
+  # the seat starts: a seat with no record could not be named later.
+  def write_start_record(id)
+    rec = start_record_path(id)
+    ds = start_digests(id)
+    unread = ds.find { |_, d| d == '?' }
+    die "#{start_files(id)[unread[0]]} could not be read, so the record of the files #{id} was started with could not be made" if unread
+    st = begin
+      File.lstat(rec)
+    rescue SystemCallError
+      nil
+    end
+    die "#{rec} is a folder, and the record of the files #{id} was started with goes there. Move it away, then run up again." if st && st.directory?
+    tmp = "#{rec}.#{Process.pid}"
+    made = false
+    begin
+      File.open(tmp, File::WRONLY | File::CREAT | File::EXCL | File::NOFOLLOW, 0o600) do |f|
+        made = true
+        f.write(ds.map { |k, d| "#{k} #{d}\n" }.join)
+      end
+      File.rename(tmp, rec)
+      made = false
+    rescue SystemCallError => e
+      die "the record of the files #{id} was started with could not be written to #{rec} (#{e.message})"
+    ensure
+      (File.unlink(tmp) rescue nil) if made
+    end
+  end
+
+  # ['none'], ['unreadable', why] or ['ok', { kind => digest }]. Read as the state record is
+  # (state_record_verdict): only as a regular file with one name, so a link is never followed and a FIFO
+  # cannot hold the read.
+  def start_record_read(id)
+    rec = start_record_path(id)
+    st = begin
+      File.lstat(rec)
+    rescue Errno::ENOENT, Errno::ENOTDIR
+      return ['none']
+    rescue SystemCallError => e
+      return ['unreadable', e.message]
+    end
+    return ['unreadable', 'it is not a regular file with one name'] unless st.file? && st.nlink == 1
+
+    text = nil
+    begin
+      File.open(rec, File::RDONLY | File::NONBLOCK | File::NOFOLLOW) do |f|
+        fs = f.stat
+        return ['unreadable', 'it is not a regular file with one name'] unless fs.file? && fs.nlink == 1 && fs.dev == st.dev && fs.ino == st.ino
+
+        text = f.read(START_RECORD_MAX + 1) || ''.b
+      end
+    rescue SystemCallError => e
+      return ['unreadable', e.message]
+    end
+    m = text.bytesize <= START_RECORD_MAX && START_RECORD_RE.match(text.force_encoding(Encoding::BINARY))
+    return ['unreadable', 'it is not a record up wrote'] unless m
+
+    ['ok', START_KINDS.zip(m.captures).to_h]
+  end
+
+  # For status and check: one line for each of the seats named that needs a notice, <id> TAB <kind> TAB
+  # <detail>, and none for a seat whose files are as its record has them. Kinds: changed (detail: what
+  # differs, by START_NAMES), none (no record) and unreadable (detail: why). The caller names running seats
+  # of this team only; a seat that is down is not compared.
+  def start_drift(ids)
+    ids.map do |id|
+      v = start_record_read(id)
+      case v[0]
+      when 'none' then "#{id}\tnone\t"
+      when 'unreadable' then "#{id}\tunreadable\t#{log_field(v[1])}"
+      else
+        now = start_digests(id).to_h
+        diff = START_KINDS.reject { |k| v[1][k] == now[k] }
+        diff.empty? ? nil : "#{id}\tchanged\t#{diff.map { |k| START_NAMES[k] }.join(', ')}"
+      end
+    end.compact
   end
 
   # Takes a state folder that was nobody's for this team file (#646): what a throwaway run does with the first
@@ -3617,6 +3742,11 @@ when 'files_with_state'
 when 'state_record' then puts cfg.state_record_verdict
 when 'write_state_record' then cfg.write_state_record
 when 'claim_state_record' then cfg.claim_state_record
+when 'write_start_record' then cfg.write_start_record(args.fetch(0) { die 'write_start_record needs a role id' })
+when 'start_drift'
+  # puts of an empty list would print an empty line.
+  lines = cfg.start_drift(args)
+  puts lines unless lines.empty?
 when 'get'
   key = args.fetch(0) { die 'get needs a key' }
   case key
