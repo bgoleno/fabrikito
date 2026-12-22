@@ -162,7 +162,9 @@ exec 3>&2 2>/dev/null
 (umask 077; : >>"$log")
 # run_exclusive.rb runs in the gate's process group, as the command it starts does, so the time limit's TERM
 # and KILL reach both, and the lock is let go however the gate ends (the system drops a flock with its holder).
-perl -e 'setpgrp(0, 0); exec @ARGV' ruby "$here/run_exclusive.rb" --try -- bash -c ': >"$0" && exec bash -c "$1"' "$mark/started" "$gate" </dev/null >"$log" 2>&1 3>&- &
+# perl falls off the end of its script, with 0, when its exec fails: "or exit 127" makes a ruby that cannot be
+# started a failure (tl on #812). Only a gate that started can pass, below.
+perl -e 'setpgrp(0, 0); exec @ARGV or exit 127' ruby "$here/run_exclusive.rb" --try -- bash -c ': >"$0" && exec bash -c "$1"' "$mark/started" "$gate" </dev/null >"$log" 2>&1 3>&- &
 pid=$!
 timed_out=0
 ticks=0
@@ -187,18 +189,40 @@ started=0
 [ -e "$mark/started" ] && started=1
 rm -rf "$mark"
 
-# The lock was busy: no gate ran, so nothing counts (#236). run_exclusive.rb's line names the holder.
+# The lock was busy: no gate ran, so nothing counts (#236), and the seat is sent back at once. A turn starts
+# from zero here as at a gate's run (tl on #812): the count left by the last turn is removed, or the next stop
+# of this turn would read it. In a turn already sent back, the count stays as it was.
+# The holder line is another run's, from anywhere on the host: its role, team file, folder and command are that
+# run's own text. Only what can be checked by pattern reaches the seat (sec on #812): each holder's pid, its role
+# when that is a role id, and the time its record gives, in that record's form. --holders shows the rest.
 if [ "$timed_out" = 0 ] && [ "$rc" = 75 ] && [ "$started" = 0 ]; then
+  [ -n "$session" ] && [ "$active" != true ] && rm -f "$count"
+  held=$(ruby -e '
+    l = (File.foreach(ARGV[0]).find { |x| x.start_with?("run-exclusive: busy: ") } rescue nil).to_s.scrub
+    l = l.sub(/\A.*? is not free now: /m, "")
+    q = l[/\A(\d{1,6}) runs? (?:is|are) waiting for it/, 1]
+    hs = l.split(/held by |; and by /).drop(1).map do |h|
+      pid = h[/ \(pid (\d{1,10}), in /, 1]
+      next nil unless pid
+      role = h[/\A([a-z][a-z0-9]{0,39})(?: of | \(pid )/, 1]
+      since = h[/, holding since (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)/, 1]
+      "pid #{pid}#{role ? " (role #{role})" : ""}#{since ? ", since #{since}" : ""}"
+    end.compact
+    out = []
+    out << "Held by #{hs.join("; and by ")}." unless hs.empty?
+    out << "#{q} run#{q == "1" ? " is" : "s are"} waiting for it." if q
+    print out.empty? ? "Who holds it could not be read." : out.join(" ")' "$log" 2>/dev/null) || held="Who holds it could not be read."
   {
-    echo "The stop gate did not run: another heavy run holds the host's run lock (lib/run_exclusive.rb), and the gate does not wait for it."
-    sed -n 's/^run-exclusive: busy: //p' "$log" | head -n 2
+    echo "The stop gate did not run: the host's run lock is busy (another heavy run holds it, or waits for it), and the gate does not wait for it (lib/run_exclusive.rb)."
+    echo "$held"
+    echo "That run is not yours to stop or kill. run-exclusive --holders (fabrikito run-exclusive --holders) lists who holds the lock. To wait for it instead, run the gate yourself under fabrikito run-exclusive, which waits its turn."
     echo "Stop again when it is done. This stop does not count toward the $max tries."
     on_purpose
   } >&2
   exit 2
 fi
 
-if [ "$timed_out" = 0 ] && [ "$rc" = 0 ]; then
+if [ "$timed_out" = 0 ] && [ "$rc" = 0 ] && [ "$started" = 1 ]; then
   [ -n "$session" ] && rm -f "$count"
   exit 0
 fi
@@ -211,6 +235,7 @@ n=$((n + 1))
   else
     echo "gate failed (exit $rc): $gate"
   fi
+  [ "$started" = 1 ] || [ "$timed_out" = 1 ] || echo "(The gate's command did not start: lib/run_exclusive.rb or ruby could not run it. The log says why.)"
   [ "$status_rc" = 0 ] || echo "(git status failed in $workdir (exit $status_rc), so the tree was gated as if it had uncommitted changes.)"
   [ -z "$unreadable" ] || echo "($unreadable. So the tree was gated as if it had uncommitted changes.)"
   echo "Last lines of its output (all of it is in $log):"

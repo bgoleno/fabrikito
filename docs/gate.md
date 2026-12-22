@@ -63,15 +63,23 @@ Roles without the switch never run it. The example gives it to the engineers and
   - **Lock free:** the hook takes it (`run-exclusive --try`), runs the gate, and lets it go when the gate
     ends, however it ends: a pass, a failure, or a kill by `repo.gate_timeout`. A gate command that takes
     the lock itself, as this repository's `test/e2e.sh` does ([#309](../../../issues/309)), runs at once
-    inside it, as any nested run does.
-  - **Lock held**, or another run waiting for it: no gate runs. The seat is sent back at once, told who
-    holds the lock and since when, and to stop again when that run is done. The stop does not count toward
-    `repo.gate_max_blocks`. A wait would count against `repo.gate_timeout` and come back as a failing
-    gate, sending the seat back for a failure that is not real. A seat that stops on purpose while
-    another run holds the lock is sent back each time until Claude Code's own limit of 8 continuations
-    ends the loop.
+    inside it, as any nested run does. A gate that outlasts the TERM at its time limit gets KILL, and its
+    holder record is then left behind, naming a dead pid, which every reader takes as no holder.
+  - **Lock held**, or another run waiting for it: no gate runs. The seat is sent back at once, and told
+    three things: the holder's pid, its role when that is a role id, and since when. It is also told that
+    the run is not its to stop, and to stop again when that run is done, or to run the gate itself under
+    `fabrikito run-exclusive`, which waits its turn.
+  - **Only checked text reaches the seat:** the holder can be any run on the host. Its team file, folder
+    and command are its own text, so they reach no seat. `fabrikito run-exclusive --holders` shows them.
+  - **The count:** the stop does not count toward `repo.gate_max_blocks`. As at a gate's run, the first
+    stop of a turn starts the count from zero. A wait would count against `repo.gate_timeout` and come back
+    as a failing gate, sending the seat back for a failure that is not real.
+  - **On a busy host the stop gate seldom runs.** A seat that stops on purpose while another run holds the
+    lock is sent back each time, until Claude Code's own limit of 8 continuations ends the loop. So on a
+    host where heavy runs hold or queue for the lock most of the time, a stop seldom runs the gate.
   - The hook's log then holds only the line that says who holds the lock, in place of the last gate's
     output.
+  - A gate whose command never started (a `ruby` that cannot be run) is a failing gate, never a pass.
 
 ## On a pull request
 
