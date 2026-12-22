@@ -272,9 +272,11 @@ reads `<log_field failed>`. The escaping is reversible: `printf '%b' "<field>"` 
 the original text.
 
 A `say all` tries every seat but the sender, a seat that is down included, and appends one line per seat
-it tried, in the team file's order, in one write ([#289](../../../issues/289)). The fields are as above,
-with `all:<role>` as the recipient (`all:w1`). A `NOT-DELIVERED` line has a sixth field: the reason `say`
-printed for that seat, after "not delivered: " (`w2 is down (tt-w2)`), escaped as the message is, with
+it tried, in the team file's order ([#289](../../../issues/289)). It writes each line on its own, so
+another append to the log lands between two lines, never inside one, except in a line over 1 KB: bash 3.2
+writes that in 1 KB pieces, and another append can land between them ([#803](../../../issues/803)). The
+fields are as above, with `all:<role>` as the recipient (`all:w1`). A `NOT-DELIVERED` line has a sixth
+field: the reason `say` printed for that seat, after "not delivered: " (`w2 is down (tt-w2)`), escaped as the message is, with
 `; ` between two reasons. A `delivered` line has five fields. A `say all` that is refused before any seat
 is tried (an empty message, a refused sender, a label line in the message) appends one line, with the
 recipient `all`, as a say to one seat does. `say all` exits with status 1 when any seat did not get

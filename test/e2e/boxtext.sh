@@ -239,9 +239,11 @@ em	all:ba4	NOT-DELIVERED	SAYALL-289 to every seat" ] \
   && printf '%s\n' "$tal" | sed -n 1p | cut -f6- | grep -q '^the input box of ba1 is not empty' && [ "$(printf '%s\n' "$tal" | sed -n 4p | cut -f6-)" = "ba4 is down (sy-ba4)" ] \
   && [ -z "$(printf '%s\n' "$tal" | sed -n 2,3p | cut -f6-)" ] \
   && ok "say all logs one line per seat, all:<role>, delivered or NOT-DELIVERED with the reason (#289)" || { bad "say all's log lines per seat"; printf '%s\n' "$tal"; }
-# Each line in one write (sec on #800): another append to the log while say all runs (here a ruby appender,
+# Each line whole (sec on #800): another append to the log while say all runs (here a ruby appender,
 # as the SendMessage hook writes, one whole line a write) lands between say's lines, never inside one. A line
-# written in parts, with a ruby run for the reason's escaping between them, was split every time.
+# written in parts, with a ruby run for the reason's escaping between them, was split every time. bash 3.2
+# writes one line a write, and a line over 1 KB in 1 KB pieces: the lines here are shorter, and a longer one
+# can still be split (#803).
 n=$(wc -l < $TAL); touch $T/sayall-go
 ruby -e 'f = File.open(ARGV[0], "a"); while File.exist?(ARGV[1]); f.syswrite("APPENDER\n"); sleep 0.001; end' $TAL $T/sayall-go &
 apid=$!; sleep 0.3
