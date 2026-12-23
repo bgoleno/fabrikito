@@ -1149,15 +1149,15 @@ RS_ACT="" RS_WHY="" RS_FILE="" RS_ROLE="" RS_BRANCH="" RS_HEAD="" RS_BASE="" RS_
 UP_REFUSED=""
 rs_refuse() { RS_ACT=refuse; RS_WHY=$1; }
 # rs_twin_of <prefix>: reads ref names on stdin and prints the first, without <prefix>, that differs from RS_BRANCH only
-# in letter case or Unicode form (Platform.name_twin). Status 3: RS_BRANCH is not valid UTF-8; another non-zero: the
-# compare or the command feeding it failed (pipefail).
+# in letter case, Unicode form or a code point HFS+ ignores (Platform.name_twin). Status 3: RS_BRANCH is not valid
+# UTF-8; another non-zero: the compare or the command feeding it failed (pipefail).
 rs_twin_of() { ruby --disable-gems "$HERE/lib/platform.rb" name-twin "$RS_BRANCH" "$1"; }
 # rs_twin_why <status> <twin> <what> <so> <where>: refuses for rs_twin_of's answer (status 1), or returns 0 when there
 # was no twin. <what> names the twin's kind before its name, <so> what taking the branch would do, <where> what failed.
 rs_twin_why() {
   case $1 in
     0) [ -n "$2" ] || return 0
-      rs_refuse "its branch $(log_field "$RS_BRANCH") differs only in letter case or Unicode form from $3$(log_field "$2"), which a case-insensitive volume can keep as the same ref, so $4, or remove the record to start the seat from the base" ;;
+      rs_refuse "its branch $(log_field "$RS_BRANCH") differs only in letter case, Unicode form or a character HFS+ ignores from $3$(log_field "$2"), which a case-insensitive volume can keep as the same ref, so $4, or remove the record to start the seat from the base" ;;
     3) rs_refuse "its branch $(log_field "$RS_BRANCH") is not valid UTF-8, so up cannot tell which branches a case-insensitive volume would keep as the same ref: correct its branch: line, or remove the record to start the seat from the base" ;;
     *) rs_refuse "up could not compare its branch $(log_field "$RS_BRANCH") with $5 (status $1), so a twin a case-insensitive volume would keep as the same ref cannot be ruled out: look at that, then run up again" ;;
   esac
@@ -1168,6 +1168,16 @@ rs_twin() {
   local out rc=0
   out=$(git -C "$REPO" for-each-ref --format='%(refname)' "$1" | rs_twin_of "$1") || rc=$?
   rs_twin_why "$rc" "$out" "$2" "$3" "the names under $1 (git -C $(log_field "$REPO") for-each-ref $1)"
+}
+# rs_twins <when>: rs_twin for the local branches and the remote-tracking branches under origin/, before the fetch
+# (<when> empty) or after it (<when> "after"). A twin that is only a stale remote-tracking branch, of a branch the remote
+# no longer has, goes with git fetch --prune (tl on #820, #823).
+rs_twins() {
+  local track="fetching it would move that one"
+  [ -z "$1" ] || track="the fetch up just made can have moved it, as a case-insensitive volume keeps the two as one file"
+  rs_twin refs/heads/ "the local branch " "the seat's commits could move it: rename one of the two" || return 1
+  rs_twin refs/remotes/origin/ "the remote-tracking branch origin/" \
+    "$track: rename one of the two on the remote, or, if that one is a stale remote-tracking branch of a branch the remote no longer has, remove it with git -C $(log_field "$REPO") fetch --prune origin"
 }
 resume_read() {
   local id=$1 d="$STATE/resume" line k v seen=" " out br
@@ -1215,16 +1225,15 @@ resume_read() {
   if [ "$out" != "$RS_BRANCH" ]; then
     rs_refuse "its branch $(log_field "$RS_BRANCH") is no branch name git takes (git check-ref-format --branch, and no leading -): correct its branch: line, or remove the record to start the seat from the base"; return 0
   fi
-  # A local branch whose name differs only in letter case or Unicode form is the same ref file on a case-insensitive
-  # volume: up would take it as this branch (-B), or shadow it if it is packed (-b), and the seat's commits would move
-  # it (#791). A remote-tracking branch of such a name is the same file as refs/remotes/origin/<branch>, which
-  # resume_fetch's forced fetch writes, and that would move it: origin/<base> among them (#806). The worktree-list
-  # check compares names exactly, so these are refused here, on any volume. The names are compared by
-  # Platform.name_twin (lib/platform.rb), which reads no locale: awk's tolower folded no letter outside ASCII under
-  # LC_ALL=C (#793). A failure to compare refuses, as the twin cannot then be ruled out.
-  rs_twin refs/heads/ "the local branch " "the seat's commits could move it: rename one of the two" || return 0
-  rs_twin refs/remotes/origin/ "the remote-tracking branch origin/" \
-    "fetching it would move that one: rename one of the two on the remote" || return 0
+  # A local branch whose name differs only in letter case, Unicode form or a code point HFS+ ignores is the same ref
+  # file on a case-insensitive volume: up would take it as this branch (-B), or shadow it if it is packed (-b), and the
+  # seat's commits would move it (#791). A remote-tracking branch of such a name is the same file as
+  # refs/remotes/origin/<branch>, which resume_fetch's forced fetch writes, and that would move it: origin/<base> among
+  # them (#806). The worktree-list check compares names exactly, so these are refused here, on any volume. The names
+  # are compared by Platform.name_twin (lib/platform.rb), which reads no locale: awk's tolower folded no letter outside
+  # ASCII under LC_ALL=C (#793). A failure to compare refuses, as the twin cannot then be ruled out. resume_fetch
+  # compares again after its fetch (#823).
+  rs_twins || return 0
   # check-ref-format takes origin/main, FETCH_HEAD or refs/remotes/...: a local branch of such a name would leave the
   # name meaning two refs in this clone. Only a name git reads as no ref, or as that local branch, is taken.
   out=$(git -C "$REPO" rev-parse --verify -q --symbolic-full-name "$RS_BRANCH" 2>/dev/null) || out=""
@@ -1274,6 +1283,10 @@ resume_fetch() {
     fi
     return 0
   fi
+  # The clone's refs again, after the fetch (#823): a twin made in this clone since resume_read compared them (a local
+  # branch, or a remote-tracking branch another fetch wrote) would be moved by worktree add's -B, or shadowed by its -b.
+  # This narrows the window to the time from here to worktree add; nothing locks the clone's refs.
+  rs_twins after || return 0
   if ! RS_TIP=$(git -C "$REPO" rev-parse --verify --quiet "$rt^{commit}"); then
     rs_refuse "$rb was fetched, but git cannot read it as a commit: look at it with git -C $(log_field "$REPO") log -1 $rb, then run up $id again"; return 0
   fi

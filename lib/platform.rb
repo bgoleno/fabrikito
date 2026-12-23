@@ -170,17 +170,25 @@ module Platform
     s.chars.chunk(&:valid_encoding?).map { |ok, cs| ok ? cs.join.unicode_normalize(:nfc).downcase : cs.join }.join
   end
 
-  # A git ref name as a case-insensitive volume may compare it (#793): canonical decomposition, Unicode case
-  # folding (downcase(:fold), which folds letters outside ASCII and takes a few to ASCII ones), then decomposition
-  # again, since folding can give a character that decomposes. A volume folds by letter case (APFS, exFAT) or by
-  # normalization (APFS) or both, so this errs toward taking two names as one. No locale is read, unlike awk's
-  # tolower, which folds no letter outside ASCII under LC_ALL=C and normalizes in no locale. nil for a name that is
-  # not valid UTF-8, which has no such form. fold above stays as it is: the overlap checks compare paths with it.
+  # The code points HFS+ leaves out of a name when it compares names: the ones git's next_hfs_char (utf8.c) skips,
+  # which spelled's comment in lib/team_config.rb lists too. Two names that differ only by these are one file on
+  # HFS+ (#823). APFS keeps them (checked on #820).
+  HFS_IGNORED = /[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/.freeze
+
+  # A git ref name as a case-insensitive volume may compare it (#793, #823): canonical decomposition, the code points
+  # HFS+ ignores left out, upper case, Unicode case folding (downcase(:fold), which folds letters outside ASCII and
+  # takes a few to ASCII ones), then decomposition again, since folding can give a character that decomposes. The
+  # upper-case step is for a volume that compares through an up-case table: it takes dotless i (U+0131) to I, so to
+  # i, where folding alone keeps it apart (in Ruby 2.6's tables U+0131 is the one code point whose fold differs from
+  # its upper case's fold). A volume folds by letter case (APFS, exFAT, HFS+) or by normalization (APFS) or both, so
+  # this errs toward taking two names as one. No locale is read, unlike awk's tolower, which folds no letter outside
+  # ASCII under LC_ALL=C and normalizes in no locale. nil for a name that is not valid UTF-8, which has no such form.
+  # fold above stays as it is: the overlap checks compare paths with it.
   def name_fold(name)
     s = name.to_s.dup.force_encoding(Encoding::UTF_8)
     return nil unless s.valid_encoding?
 
-    s.unicode_normalize(:nfd).downcase(:fold).unicode_normalize(:nfd)
+    s.unicode_normalize(:nfd).gsub(HFS_IGNORED, '').upcase.downcase(:fold).unicode_normalize(:nfd)
   end
 
   # The first of <names> that is not <name> byte for byte and has its name_fold, or nil. A name of <names> that is
