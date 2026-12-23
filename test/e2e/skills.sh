@@ -385,6 +385,18 @@ sk_has "$vb" 'On any line that mentions a held point, in this report or a later 
 sk_has "$st" 'On any line of a verdict of yours that mentions a held point, in that verdict or a later one (one that says the hold was cleared too), link the marker itself, never the verdict or clearance that cleared it: `fabrikito:merge-train` checks a link on such a line against the comment it names' \
   && ok "security-triage tells sec to link the marker itself on any line that mentions a held point" \
   || bad "security-triage does not say to link the marker itself on a held-point line"
+echo "--- sec's own verdict links its marker on a held point: line, and a wrong-PR marker waits for the right PR's (#207)"
+# A marker that no report or clearance names is checked only within one run: one deleted between runs stops
+# nothing. Reviewers and QA name theirs on a held point: line; sec's own marker needs the same line in sec's
+# verdict. A marker posted on the wrong PR is cleared only once the right PR holds the point, or the point
+# has no open PR and is tracked where step 8 records it, so the point is never left with no hold.
+sk_has "$st" 'Your own verdict on that PR that holds the point gives only that marker'"'"'s URL, on a line of its own, `held point: <marker URL>`, with no class, file, line or severity, as the other reviewers'"'"' verdicts do (`fabrikito:review-pr` step 7)' \
+  && sk_has "$st" 'A later verdict of yours that still has the point gives the same line and posts no new marker' \
+  && ok "security-triage: sec's own verdict that holds a point links sec's marker on a held point: line, as other reviewers' do" \
+  || bad "security-triage: sec's own verdict is not told to link its marker on a held point: line"
+sk_has "$st" 'A marker on the wrong PR is cleared only once the right PR has its own exact marker for the point, matched to it as any other, or, when the point belongs to no open PR (its code is already on the base), once it is tracked where step 8 records it' \
+  && ok "security-triage: a marker on the wrong PR is cleared only once the right PR holds the point, or the point is tracked where step 8 records it" \
+  || bad "security-triage: a marker on the wrong PR can be cleared before the right PR holds the point"
 for sk in review-pr verify-behavior security-triage; do
   sk_has "$(skflat $sk)" 'only on a line without the words "held point", "sent to sec" or "marker"' \
     && ok "skill $sk says to link any other comment only on a line without the held-point words" \
