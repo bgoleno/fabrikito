@@ -299,9 +299,9 @@ permissions:
 # tmpdir: the folder for this seat's temp files, for example /Volumes/YourDrive/tmp/example/fs1. The
 # launch script sets TMPDIR to it and CLAUDE_CODE_TMPDIR to <tmpdir>/claude (where Claude's
 # scratchpads and task output go), whatever the tmux server's environment holds. It must be inside
-# storage.volume and name the team and the role as folders, because two teams on one host share role
-# names. `up` makes it owner-only, and refuses when the volume is not mounted; a symlink that leads
-# off the volume is refused by `check` and `up`. Without the key, the seat inherits its temp settings
+# storage.volume and end in /<team>/<role> (#251), because two teams on one host share role names.
+# `up` makes it owner-only, and refuses when the volume is not mounted; a symlink, or a name that is
+# no folder, anywhere on its path below the volume is refused by `check` and `up`. Without the key, the seat inherits its temp settings
 # from whatever started it, and `check` shows (inherit). See docs/team-file.md, "Temp files".
 #   workdir.type: project   an existing folder: path: ...
 #   workdir.type: worktree  a git worktree under storage (optional: name: folder-name, unique in the file;

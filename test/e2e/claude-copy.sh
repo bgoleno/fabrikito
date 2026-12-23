@@ -54,6 +54,24 @@ echo "$e7o" | grep -qF "skip   x:" && ! echo "$e7o" | grep -qF ATTENTION \
   && ok "a second up with that state folder: no restart notice" || { bad "a second up with an escaped state folder path"; echo "$e7o" | LC_ALL=C cat -v | tail -3; }
 e7s down --yes >/dev/null 2>&1
 rm -rf "$T/st497"
+echo "--- under LC_ALL=C, a running seat whose state folder path holds U+00E9 is not REPLACED (#365, guard for #497)"
+# Outside a UTF-8 locale lsof prints U+00E9 (e acute), which it shows as it is under one, as \xc3\xa9: the case
+# above holds characters lsof escapes in any locale, this one a character it escapes only in the C locale, as
+# cron, launchd and env -i give. status and the second up run under LC_ALL=C. The state folder sits alone in its
+# own parent, as #497's does. status shows U+00E9 as it is (log_field escapes no printable character), so the EXE
+# column is the copy's whole path. On Linux exe_of_pid reads /proc, not lsof, so there the case holds without
+# the escape.
+e365=$T/st365/$(printf 'st\303\251'); mkdir -p "$e365"; e365r=$(cd "$e365" && pwd -P)
+e365s() { LC_ALL=C TEAM_STATE_DIR="$e365" TEAM_VIEW=0 $S -c $T/tc.yaml "$@"; }
+e365s up --no-view >/dev/null 2>&1
+e365o=; for e365i in $(seq 1 50); do e365o=$(e365s status 2>&1); echo "$e365o" | grep -E '^x ' | grep -qE "/bin/claude-|REPLACED" && break; sleep 0.2; done
+e365u=$(e365s up --no-view 2>&1)
+echo "$e365o" | grep -E '^x ' | LC_ALL=C grep -qF "$e365r/bin/$CK/claude" && ! echo "$e365o" | grep -E '^x ' | grep -qF REPLACED \
+  && echo "$e365u" | grep -qF "skip   x:" && ! echo "$e365u" | grep -qF ATTENTION \
+  && ok "under LC_ALL=C, status shows a running seat's claude copy under a state folder holding U+00E9, not REPLACED, and a second up skips it with no restart notice" \
+  || { bad "under LC_ALL=C, status shows a running seat's claude copy under a state folder holding U+00E9, not REPLACED, and a second up skips it with no restart notice"; echo "status:"; echo "$e365o" | LC_ALL=C cat -v | tail -3; echo "second up:"; echo "$e365u" | LC_ALL=C cat -v | tail -3; }
+e365s down --yes >/dev/null 2>&1
+rm -rf "$T/st365"
 echo "--- check, status and up show a path that holds a tab or U+202E escaped (#561)"
 # A tab and U+202E in the state folder and in a seat's folder would act on the terminal that reads the output. They
 # are shown as log_field escapes them (\t, \xE2\x80\xAE), for display only: the seat still runs from those folders.
