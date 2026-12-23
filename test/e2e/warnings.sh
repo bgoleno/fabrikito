@@ -202,15 +202,35 @@ echo "$out" | grep -qF "warning: $tni/sub/b.yaml has the same team: (tn8) as $tn
   && ok "a host file that moves the other team's temp folders: the warning names the shared team: and no temp folder (#827)" \
   || { bad "a host file that moves the other team's temp folders: the warning names the shared team: and no temp folder (#827)"; tnshow "$out"; }
 # The same state folder (the same team: and no state:): check's ATTENTION line already names the file, and this
-# warning does not repeat it.
+# warning does not repeat the name. With the host file above still moving b's temp folder away, nothing else is shared.
 tnf tn8 > "$tni/sub/b.yaml"; out=$(tnc)
 echo "$out" | grep -qF "ATTENTION $tni/sub/b.yaml resolves to the same state folder as this team file" && ! echo "$out" | grep -qF "warning: $tni/sub/b.yaml" \
-  && ok "a team file with the same state folder gets only check's ATTENTION line, not a second warning (#827)" \
-  || { bad "a team file with the same state folder gets only check's ATTENTION line, not a second warning (#827)"; tnshow "$out"; }
-rm -f "$tni/sub/b.host.yaml"; tnf tn9 > "$tni/sub/b.yaml"; out=$(tnc); rc=$?
+  && ok "a team file with the same state folder and its own temp folders gets only check's ATTENTION line, not a second warning (#827)" \
+  || { bad "a team file with the same state folder and its own temp folders gets only check's ATTENTION line, not a second warning (#827)"; tnshow "$out"; }
+# The commonest duplicate, a copy of the file (no host file): the ATTENTION line for the state folder, and this warning
+# for the temp folder alone, without the name again (tl and sec2 on #847).
+rm -f "$tni/sub/b.host.yaml"; out=$(tnc)
+echo "$out" | grep -qF "ATTENTION $tni/sub/b.yaml resolves to the same state folder as this team file" \
+  && echo "$out" | grep -qF "warning: $tni/sub/b.yaml (team tn8) shares temp folders with $tni/a.yaml. Roles of both use one temp folder: em ($VOL/$ROOT-t827/tn8/em)." \
+  && ! echo "$out" | grep -qF "warning: $tni/sub/b.yaml has the same team:" \
+  && ok "a copy of the team file: check's ATTENTION line for the state folder, and a warning for the shared temp folder without the name again (#827)" \
+  || { bad "a copy of the team file: check's ATTENTION line for the state folder, and a warning for the shared temp folder without the name again (#827)"; tnshow "$out"; }
+tnf tn9 > "$tni/sub/b.yaml"; out=$(tnc); rc=$?
 [ $rc -eq 0 ] && ! echo "$out" | grep -qF "$tni/sub/b.yaml" \
   && ok "no warning for a team file with another team: and its own temp folders (#827)" \
   || { bad "no warning for a team file with another team: and its own temp folders (#827) (rc=$rc)"; tnshow "$out"; }
+# Another team: whose role reaches this team's temp folder through a link (the /<team>/<role> rule holds for each
+# file's own path): warned, naming the roles, and a role key with a control character and a bidi override is printed
+# escaped, as every other field (sec2 on #847). The link's target is this team's folder on the volume, made for the
+# case and removed after it.
+mkdir -p "$VOL/$ROOT-t827/tn8" "$tn/l9" && ln -s "$VOL/$ROOT-t827/tn8" "$tn/l9/tn9"
+tnf tn9 | sed 's/^  em: /  "w\\e[31m\\u202e9": /' > "$tni/sub/b.yaml"; printf 'roles:\n  "w\\e[31m\\u202e9": { tmpdir: %s }\n' "$tn/l9/tn9/em" > "$tni/sub/b.host.yaml"
+out=$(tnc)
+echo "$out" | grep -qF "warning: $tni/sub/b.yaml (team tn9) shares temp folders with $tni/a.yaml. Roles of both use one temp folder: em and w\\x1B[31m\\xE2\\x80\\xAE9 there ($VOL/$ROOT-t827/tn8/em)." \
+  && ! echo "$out" | LC_ALL=C grep -q "$(printf '\033')" \
+  && ok "a team file of another name whose role uses this team's temp folder through a link is warned about, its role key escaped (#827)" \
+  || { bad "a team file of another name whose role uses this team's temp folder through a link is warned about, its role key escaped (#827)"; tnshow "$out" | LC_ALL=C cat -v; }
+rm -f "$tni/sub/b.host.yaml" "$tn/l9/tn9"; rmdir "$VOL/$ROOT-t827/tn8" "$VOL/$ROOT-t827"; tnf tn9 > "$tni/sub/b.yaml"
 # A file that does not parse is one check could not compare, never one without the name (sec2 on #827).
 printf 'team: tn8\nroles: [\n' > "$tni/c.yaml"; out=$(tnc); rc=$?
 [ $rc -eq 0 ] && echo "$out" | grep -qF "warning: check could not compare $tni/c.yaml with $tni/a.yaml (it does not parse as YAML), so whether the two share a team: or temp folders is not known." \
