@@ -2191,13 +2191,16 @@ class TeamConfig
   RELEASE_GLOBS = %w[*/fabrikito */factory.sh */lib/** */roles/** */plugin/** */teams/** */projects/**].freeze
 
   # The folder as an absolute path, or nil without the key. A value that is no absolute path stops here, so that no
-  # command writes rules from it, validate or not.
+  # command writes rules from it, validate or not. The form is state:'s (state_form?: /..., ~ or ~/..., no ..), so a
+  # ~user form, which spelled would end in a backtrace for a user that is not there, is refused too (tl on #852).
   def releases_dir
     return nil unless @c.key?('releases')
 
     v = @c['releases']
     die 'releases must be the path of the folder that holds the release checkouts, such as /path/to/releases' unless v.is_a?(String) && !v.strip.empty?
-    die "releases: #{log_field(v)} is not an absolute path: name the folder that holds the release checkouts, such as /path/to/releases" unless v.start_with?('/', '~')
+    unless TeamConfig.state_form?(v)
+      die "releases: #{log_field(v)} is not an absolute path (/..., ~ or ~/..., with no ..): name the folder that holds the release checkouts, such as /path/to/releases"
+    end
     expand(v)
   end
 
@@ -2207,61 +2210,72 @@ class TeamConfig
   end
 
   # Whether some spelling of path is dir, or inside it, by some spelling of dir: folded, as the refusals fold
-  # (path_overlap?), so it errs toward refusing, and toward no .state deny for a team that runs from the folder.
+  # (path_overlap?), so it serves the refusals only, where it errs toward refusing.
   def releases_hold?(dir, path)
     fold = ->(x) { Platform.fold(x) }
     outer = two_spellings(dir).map { |o| fold.call(o) }
     two_spellings(path).any? { |i| f = fold.call(i); outer.any? { |o| folded_within?(f, o) } }
   end
 
-  # The Edit denies under the folder, both spellings ([] without the key).
+  # The Edit denies under the folder, both spellings ([] without the key). Whether the launcher runs from a checkout
+  # in the folder means one deny fewer, so it asks the disk (inside_on_disk?, real paths), never folded spellings: on
+  # a case-sensitive disk <x>/Rel/<checkout> is not in releases: <x>/rel (tl on #852, the rule of #388).
   def release_rules
     @release_rules ||= begin
       r = releases_dir
       if r.nil? then []
       else
-        globs = RELEASE_GLOBS + (releases_hold?(r, INSTALL) ? [] : ['*/.state/**'])
+        globs = RELEASE_GLOBS + (inside_on_disk?(real_path(INSTALL), real_path(r)) ? [] : ['*/.state/**'])
         two_spellings(r).flat_map { |b| globs.map { |g| "Edit(/#{glob_escape(b)}/#{g})" } }
       end
     end
   end
 
   # The refusals for releases:. A glob under a folder covers every folder in it, so a wrong one would be broad:
-  # releases: ~/Projects would deny lib/ in every project there, this team's own included. So the folder may be
-  # neither / nor the storage volume, and may not be or hold, by either spelling, repo.path, a seat's working
-  # folder, the state folder or a seat's temp folder. It must be there, except for the commands that stop, list or
-  # message a running team (missing_ok), as a project seat's folder must.
+  # releases: ~/Projects would deny lib/ in every project there, this team's own included. So the folder may not be
+  # /, nor be or hold, by either spelling, the storage volume; nor be, hold or sit inside repo.path, a seat's working
+  # folder, the state folder or a seat's temp folder (inside one, its checkouts would be that work, tl on #852); and
+  # it must be there. The commands that stop, list or message a running team
+  # (missing_ok) check only the value's form (releases_dir), as they pass over a missing project folder and two
+  # roles on one folder (tl on #699): a team already running can still be stopped (sec2 on #852).
   def validate_releases(missing_ok)
     r = releases_dir or return
     validate_utf8_real_path('releases', r)
+    return if missing_ok
+
     die 'releases: / is the filesystem root: its Edit denies would cover the code of every folder on this host' if two_spellings(r).include?('/')
-    if releases_hold?(r, volume) && releases_hold?(volume, r)
-      die "releases: #{log_field(r)} is the storage volume (storage.volume): its Edit denies would cover the code of every folder on it"
+    if releases_hold?(r, volume)
+      die "releases: #{log_field(r)} is or holds the storage volume (storage.volume): its Edit denies would cover the code of every folder on it"
     end
     places = [['repo.path', repo_path]] + roles.keys.map { |id| ["seat #{id}'s working folder", workdir(id)] }
     places << ['the state folder', state_dir]
     places += roles.keys.select { |id| tmpdir(id) }.map { |id| ["seat #{id}'s temp folder", tmpdir(id)] }
     places.each do |what, dir|
-      next unless releases_hold?(r, dir)
+      next unless releases_hold?(r, dir) || releases_hold?(dir, r)
 
-      die "releases: #{log_field(r)} is or holds #{what} (#{log_field(dir)}): its Edit denies would cover that work. " \
+      die "releases: #{log_field(r)} is, holds or sits inside #{what} (#{log_field(dir)}): its Edit denies would cover that work. " \
           'Name the folder that holds only the release checkouts'
     end
-    return if missing_ok || File.directory?(r)
+    return if File.directory?(r)
 
     die "releases: #{log_field(r)} #{File.exist?(r) ? 'is not a folder' : 'is not there'}: name the folder that holds the release checkouts"
   end
 
-  # [checkouts, others, error]: the folder's children that are fabrikito checkouts (a regular file fabrikito and
-  # lib/team_config.rb, as validate_state_work_place tells one), the rest, and why the folder could not be listed. A
-  # lone .DS_Store file is passed over, as empty_dir? passes it over.
+  # [checkouts, others, links, error]: the folder's children that are fabrikito checkouts (a regular file fabrikito
+  # and lib/team_config.rb, as validate_state_work_place tells one), the rest, the links that lead out of the folder
+  # with where each leads, and why the folder could not be listed. A link is never counted (tl on #852): the denies
+  # name it as spelled through the folder, so a link to a checkout elsewhere leaves that checkout's own path open,
+  # and one to a checkout in the folder is that checkout. A lone .DS_Store file is passed over, as empty_dir? does.
   def release_children
     @release_children ||= begin
       r = releases_dir
+      rr = real_path(r)
       paths = Dir.children(r).sort.map { |n| File.join(r, n) }.reject { |c| File.basename(c) == '.DS_Store' && File.lstat(c).file? }
-      paths.partition { |c| File.file?(File.join(c, 'fabrikito')) && File.file?(File.join(c, 'lib', 'team_config.rb')) } + [nil]
+      links, plain = paths.partition { |c| File.symlink?(c) }
+      out = links.map { |c| [c, real_path_or_bytes(c)] }.reject { |_, t| t.dup.force_encoding(Encoding::UTF_8).valid_encoding? && inside_on_disk?(t, rr) }
+      plain.partition { |c| File.file?(File.join(c, 'fabrikito')) && File.file?(File.join(c, 'lib', 'team_config.rb')) } + [out, nil]
     rescue SystemCallError => e
-      [[], [], e.class.name.split('::').last]
+      [[], [], [], e.class.name.split('::').last]
     end
   end
 
@@ -2272,17 +2286,23 @@ class TeamConfig
     "#{log_field(r)} (#{n} checkout#{n == 1 ? '' : 's'})"
   end
 
-  # check's warnings for the key: each child of the folder that is not a fabrikito checkout, or that the folder could
-  # not be listed. The denies cover whatever a child holds at those paths: the folder is for release checkouts only.
+  # check's warnings for the key: each child of the folder that is not a fabrikito checkout, each link that leads out
+  # of it, or that the folder could not be listed. The denies cover whatever a child holds at those paths, as spelled
+  # through the folder: the folder is for release checkouts only, each one itself.
   def release_warnings
     r = releases_dir or return []
-    _, others, err = release_children
+    _, others, links, err = release_children
     return ["warning: releases: #{log_field(r)} could not be listed (#{err}), so whether it holds anything but release checkouts is not known."] if err
 
-    others.map do |c|
+    plain = others.map do |c|
       "warning: releases: #{log_field(c)} is not a fabrikito checkout (no regular file fabrikito and lib/team_config.rb in it). " \
         "The folder is for release checkouts only: the Edit denies under #{log_field(r)} cover the code paths of whatever it holds."
     end
+    away = links.map do |c, t|
+      "warning: releases: #{log_field(c)} is a link to #{log_field(t)}, outside the folder: the Edit denies name it as spelled through " \
+        'the folder, not where it leads, so a checkout there is not covered by its own path. Put the checkout itself in the folder.'
+    end
+    plain + away
   end
 
   # The Read deny on messages.log for a seat other than LOG_READER, in both spellings.

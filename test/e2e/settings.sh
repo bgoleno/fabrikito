@@ -1564,6 +1564,10 @@ cp -R $SRC/fabrikito $SRC/lib $SRC/roles $SRC/plugin $L195/rel/fab-a/ || bad "r1
 : > $L195/rel/fab-b/fabrikito; : > $L195/rel/fab-b/lib/team_config.rb; : > $L195/rel/fab-b/lib/x
 # A state link left in fab-a, as the older way of docs/pinned-release.md makes one: the notes' other spelling.
 ln -s $L195/st/state $L195/rel/fab-a/.state/tr
+# Two links in the folder: lnk-out to a checkout outside it, whose own path no deny names, so check warns and does not
+# count it; lnk-in to fab-b, which is that checkout, counted once and not warned about.
+mkdir -p $L195/outco/lib && : > $L195/outco/fabrikito && : > $L195/outco/lib/team_config.rb
+ln -s $L195/outco $L195/rel/lnk-out && ln -s $L195/rel/fab-b $L195/rel/lnk-in
 git clone -q $T/local/origin.git $L195/repo 2>/dev/null || bad "r195: the clone at $L195/repo"
 # mk195 <top-level lines>: the team file $L195/r.yaml.
 mk195() {
@@ -1616,10 +1620,11 @@ n195=$RL195/st/state/notes/em.md
   || { bad "releases: the denies on em's note"; cov195 $L195/in-em.json $L195/rel/fab-a/.state/tr/notes/em.md; cov195 $L195/out-em.json $n195; }
 cin=$(chk195 $L195/rel/fab-a); cinrc=$?
 [ $cinrc = 0 ] && echo "$cin" | grep -qxF "releases  : $L195/rel (2 checkouts)" \
-  && echo "$cin" | grep -qF "warning: releases: $L195/rel/junk is not a fabrikito checkout" && [ "$(echo "$cin" | grep -c '^warning: releases: ')" = 1 ] \
+  && echo "$cin" | grep -qF "warning: releases: $L195/rel/junk is not a fabrikito checkout" && [ "$(echo "$cin" | grep -c '^warning: releases: ')" = 2 ] \
+  && echo "$cin" | grep -qF "warning: releases: $L195/rel/lnk-out is a link to $RL195/outco, outside the folder" && ! echo "$cin" | grep -qF "$L195/rel/lnk-in" \
   && echo "$cin" | sed -n '/^\[em\]/,/^\[w\]/p' | grep -qF ", Edit deny on $(want195 | wc -l | tr -d ' ') release-checkout paths" \
   && ! echo "$cin" | grep -qF 'covers its own progress note' \
-  && ok "releases: check from the copy in the folder names the folder and its 2 checkouts, warns about the folder there that is no checkout, counts em's denies, and warns of no deny on a note" \
+  && ok "releases: check from the copy in the folder names the folder and its 2 checkouts (no link counted), warns about the folder there that is no checkout and the link that leads out, counts em's denies, and warns of no deny on a note" \
   || { bad "releases: check from the copy in the folder (rc=$cinrc)"; echo "$cin" | grep -E 'releases|release-checkout|progress note|^error' | head -5; }
 cout=$(chk195 $SRC); coutrc=$?
 [ $coutrc = 0 ] && echo "$cout" | grep -qxF "releases  : $L195/rel (2 checkouts)" \
@@ -1662,23 +1667,51 @@ rej195() {
 ln -s $L195/repo $L195/replink
 rej195 "a value that is not a path" "releases must be the path of the folder that holds the release checkouts" "releases: [a, b]"
 rej195 "a relative path" "releases: rel195 is not an absolute path" "releases: rel195"
+rej195 "a path with .. in it" "releases: $L195/rel/../rel is not an absolute path" "releases: $L195/rel/../rel"
+# A ~user form is refused as state: refuses it, before any lookup of that user, which would end in a backtrace.
+mk195 "releases: ~nosuchuser195/rel"
+tuo=$(chk195 $SRC); tuorc=$?
+[ $tuorc != 0 ] && echo "$tuo" | grep -qF "releases: ~nosuchuser195/rel is not an absolute path" && ! echo "$tuo" | grep -qE 'Error|from .*\.rb:[0-9]' \
+  && ok "releases: check refuses a ~user form with one line, no backtrace" || { bad "releases: the ~user form (rc=$tuorc)"; echo "$tuo" | tail -3; }
 rej195 "the filesystem root" "releases: / is the filesystem root" "releases: /"
-rej195 "the storage volume" "releases: $VOL is the storage volume (storage.volume)" "releases: $VOL"
+rej195 "the storage volume" "releases: $VOL is or holds the storage volume (storage.volume)" "releases: $VOL"
+if [ "$(dirname "$VOL")" != / ]; then
+  rej195 "a folder that holds the storage volume" "releases: $(dirname "$VOL") is or holds the storage volume (storage.volume)" "releases: $(dirname "$VOL")"
+else skip "releases: check refuses a folder that holds the storage volume" "the volume $VOL sits in /, which the root's own refusal covers"; fi
 rej195 "a folder that is not there" "releases: $L195/nope is not there" "releases: $L195/nope"
-rej195 "repo.path" "releases: $L195/repo is or holds repo.path" "releases: $L195/repo"
-rej195 "a folder that holds repo.path" "releases: $L195 is or holds repo.path" "releases: $L195"
-rej195 "a link to repo.path" "releases: $L195/replink is or holds repo.path" "releases: $L195/replink"
-rej195 "a seat's working folder" "releases: $L195/proj is or holds seat em's working folder" "releases: $L195/proj"
-rej195 "a folder that holds a worktree seat's folder" "releases: $VOL/$ROOT is or holds seat w's working folder" "releases: $VOL/$ROOT"
-rej195 "a folder that holds the state folder" "releases: $L195/st is or holds the state folder" "releases: $L195/st"
-rej195 "a folder that holds a seat's temp folder" "releases: $VOL/$ROOT-t195 is or holds seat w's temp folder" "releases: $VOL/$ROOT-t195"
+rej195 "repo.path" "releases: $L195/repo is, holds or sits inside repo.path" "releases: $L195/repo"
+rej195 "a folder that holds repo.path" "releases: $L195 is, holds or sits inside repo.path" "releases: $L195"
+rej195 "a link to repo.path" "releases: $L195/replink is, holds or sits inside repo.path" "releases: $L195/replink"
+rej195 "a seat's working folder" "releases: $L195/proj is, holds or sits inside seat em's working folder" "releases: $L195/proj"
+rej195 "a folder inside a seat's working folder" "releases: $L195/proj/rel is, holds or sits inside seat em's working folder" "releases: $L195/proj/rel"
+rej195 "a folder that holds a worktree seat's folder" "releases: $VOL/$ROOT is, holds or sits inside seat w's working folder" "releases: $VOL/$ROOT"
+rej195 "a folder that holds the state folder" "releases: $L195/st is, holds or sits inside the state folder" "releases: $L195/st"
+rej195 "a folder that holds a seat's temp folder" "releases: $VOL/$ROOT-t195 is, holds or sits inside seat w's temp folder" "releases: $VOL/$ROOT-t195"
 mk195 "releases: $L195/rel"
 so=$(TEAM_STATE_DIR=$L195/rel/fab-a/.state/tr $S -c $L195/r.yaml check 2>&1); sorc=$?
-[ $sorc != 0 ] && echo "$so" | grep -qF "releases: $L195/rel is or holds the state folder ($L195/rel/fab-a/.state/tr)" \
+[ $sorc != 0 ] && echo "$so" | grep -qF "releases: $L195/rel is, holds or sits inside the state folder ($L195/rel/fab-a/.state/tr)" \
   && ok "releases: check refuses a folder that holds the state folder as it is spelled, through a link in a checkout there" \
   || { bad "releases: the state folder spelled through a link in the folder (rc=$sorc)"; echo "$so" | tail -2; }
 mk195 "releases: $L195/repo"
 uo=$(TEAM_STATE_DIR=$L195/st/state $S -c $L195/r.yaml up --no-view em 2>&1); urc=$?
-[ $urc != 0 ] && echo "$uo" | grep -qF "releases: $L195/repo is or holds repo.path" && ! tmux has-session -t '=tr-em:' 2>/dev/null \
+[ $urc != 0 ] && echo "$uo" | grep -qF "releases: $L195/repo is, holds or sits inside repo.path" && ! tmux has-session -t '=tr-em:' 2>/dev/null \
   && ok "releases: up refuses the same, starting nothing" || { bad "releases: up's refusal (rc=$urc)"; echo "$uo" | tail -2; }
+# The commands that stop, list or message a running team check only the value's form (--missing-project-ok), so a team
+# already running can still be stopped.
+mvo=$(TEAM_STATE_DIR=$L195/st/state ruby $SRC/lib/team_config.rb $L195/r.yaml validate --missing-project-ok 2>&1); mvrc=$?
+mk195 "releases: rel195"
+mfo=$(TEAM_STATE_DIR=$L195/st/state ruby $SRC/lib/team_config.rb $L195/r.yaml validate --missing-project-ok 2>&1); mfrc=$?
+[ $mvrc = 0 ] && [ $mfrc != 0 ] && echo "$mfo" | grep -qF "releases: rel195 is not an absolute path" \
+  && ok "releases: down, status and say pass over the folder refusals (here, repo.path as the folder) and still refuse a value that is no absolute path" \
+  || { bad "releases: --missing-project-ok (rc=$mvrc, form rc=$mfrc)"; echo "$mvo$mfo" | tail -2; }
+# Whether the launcher runs from a checkout in the folder asks the disk: on a case-sensitive disk a copy under Rel/ is
+# not in releases: rel/, so its team keeps the .state deny.
+mkdir -p $L195/cs/rel $L195/cs/Rel
+if [ "$(ls $L195/cs | wc -l | tr -d ' ')" = 2 ]; then
+  mkdir -p $L195/cs/Rel/fab && cp -R $SRC/fabrikito $SRC/lib $SRC/roles $SRC/plugin $L195/cs/Rel/fab/
+  mk195 "releases: $L195/cs/rel"
+  set195 $L195/cs/Rel/fab em | grep -qF "\"Edit(/$L195/cs/rel/*/.state/**)\"" \
+    && ok "releases: on a case-sensitive disk a team running from a folder whose name differs from the releases folder's only in case keeps the .state deny" \
+    || { bad "releases: the .state deny on a case-sensitive disk"; set195 $L195/cs/Rel/fab em | grep -F '/cs/rel/' | head -3; }
+else skip "releases: on a case-sensitive disk a team running from a folder whose name differs from the releases folder's only in case keeps the .state deny" "this disk is case-insensitive: Rel and rel are one folder"; fi
 e2e_end=settings # the last line: test/e2e.sh checks that the file ran to here

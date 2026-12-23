@@ -108,10 +108,12 @@ the reference for each key, and the file to copy.
   releases](pinned-release.md), [#195](../../../issues/195)). Every seat gets an `Edit` deny, by glob under
   the folder in both spellings, on each checkout's code (`fabrikito`, `factory.sh`, `lib/`, `roles/`,
   `plugin/`), team files (`teams/`) and prompts (`projects/`), and, when the team does not run from a
-  checkout there, on its `.state/` ([Safety](safety.md)). An absolute path to a folder that is there; it
-  may not be `/` or the storage volume, nor be or hold the repository, a seat's working folder, the state
-  folder or a seat's temp folder. `check` prints it with the number of checkouts in it, and warns about
-  anything there that is not one. Without it, nothing changes.
+  checkout there, on its `.state/` ([Safety](safety.md)). An absolute path (`/...`, `~` or `~/...`, with no
+  `..`) to a folder that is there; it may not be `/`, nor be or hold the storage volume, nor be, hold or sit
+  inside the repository, a seat's working folder, the state folder or a seat's temp folder. `check` prints
+  it with the number of checkouts in it, and warns about anything there that is not one and about each
+  link that leads out of it. One folder per team file: keep every release checkout in it. Without it,
+  nothing changes.
 - `limits` (optional): memory limits for the host's reserve, the team, each seat and each job, the age
   at which a detached job is to be stopped, variables for each job, and the watch interval
   ([design, section 3](design-resources.md#3-the-limits-and-the-team-file)). Nothing is enforced yet:

@@ -188,9 +188,10 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   are globs under the folder (`<releases>/*/lib/**`), in both spellings, so a checkout added later is
   covered by the rules already written. A team that does not run from a checkout there is denied each
   checkout's `.state/` too; a team that does is not, since its own notes may be reached through a state
-  link there. `check` refuses a folder that is `/`, the storage volume, or is or holds the repository, a
-  seat's working folder, the state folder or a seat's temp folder, and warns about anything in it that is
-  not a fabrikito checkout. An accident guard like the others: `git worktree remove` or `prune`, and a
+  link there. `check` refuses a folder that is `/`, is or holds the storage volume, or is, holds or sits
+  inside the repository, a seat's working folder, the state folder or a seat's temp folder, and warns about
+  anything in it that is not a fabrikito checkout and about each link that leads out of it, whose target
+  the denies do not name. An accident guard like the others: `git worktree remove` or `prune`, and a
   command that writes another way, are not stopped.
 
 `permission_mode` (in `sessions.claude`, or per role) picks the mode; the example uses `auto`.
