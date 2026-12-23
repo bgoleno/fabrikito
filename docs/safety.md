@@ -9,7 +9,8 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
 - an `Edit` deny on the files that would change a seat's next start or its live rules: the generated
   settings, launchers and prompts, the message log and its trace (`messages-trace.log`, [#303](../../../issues/303)) and the gate's state, the team file, its
   host file (`<team>.host.yaml`, [#768](../../../issues/768), whether or not there is one yet) and its prompts, the launcher (`fabrikito`, `lib/`, `roles/`, `plugin/`), any plugin given with `--plugin-dir`
-  in `args`, and the claude `wrapper` (its whole `.app` bundle, if it is in one), the main checkout's `.mcp.json`, `.claude/settings.json`,
+  in `args`, and the claude `wrapper` (its whole `.app` bundle, if it is in one), the owner's notifier (`notify.command`'s program, and the
+  record of it under `<state>/notify/`, [#830](../../../issues/830)), the main checkout's `.mcp.json`, `.claude/settings.json`,
   `.claude/settings.local.json`, `.claude/CLAUDE.md`, and `.claude/hooks/`, `rules/`, `skills/`,
   `agents/` and `commands/` (not the root `CLAUDE.md`, which is project work), its `.git/hooks/`,
   `.git/config`, `.git/config.worktree`, each `.git/worktrees/*/config.worktree`, `commondir` and `gitdir`,
@@ -408,6 +409,14 @@ with the key and never its value ([#591](../../../issues/591)):
 
 That list is not every way a settings file changes a seat (`env` alone can change what the seat's own commands run,
 through `PATH` for one), so a file they do not name still needs the review.
+
+## The owner's notifier
+
+`notify:` in the team file ([#830](../../../issues/830)) names a program that runs as your user, unattended, whenever a seat with `may_merge: true` runs `fabrikito notify`. What fabrikito checks, and what it leaves to you:
+
+- **The program is checked, its arguments are not.** `check`, `up` and every send refuse a program that is not an absolute path to a regular executable file, or whose real path is inside a folder a seat writes. The arguments after it are passed as they are: none should name a file seats can write, such as a config file in a worktree, or a seat could change what the notifier does.
+- **Every seat can read the team file, and arguments show in `ps`.** A credential (a token, a private topic) goes in a wrapper script that reads it from the keychain, never in the argv.
+- **What runs is what `up` recorded.** A changed `notify:` takes effect only at the next `up` of a role with `may_merge: true` run from outside every seat. The record is under the state folder, with an `Edit` deny for every seat. Seats run as your user, so this guards against accidents and relayed text, not against a process that sets out to change it.
 
 ## Second security seat
 

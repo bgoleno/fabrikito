@@ -188,6 +188,24 @@ the reference for each key, and the file to copy.
   that a skill may not be installed; naming one installs nothing. The example team lists commonly
   useful ones from the superpowers plugin and Claude Code's bundled skills.
 - `testing` (optional): the pace the team tests at, and overrides of its single keys. See [Testing](#testing).
+- `notify` (optional, [#830](../../../issues/830)): the owner's notifier, the command `fabrikito notify` runs to
+  tell the owner that a PR needs them or was merged ([Commands](commands.md), `notify`). Part A of the merge
+  policy ([#828](../../../issues/828)).
+  ```yaml
+  notify:
+    command: [/usr/local/bin/notify-owner, --topic, team]   # the program, then its arguments: no shell
+    timeout: 20                                               # seconds, 1 to 120; 20 when absent
+  ```
+  - `command` is a list of strings, none empty, with no NUL or newline. The message is added as one more
+    argument, the last.
+  - **Where the program may be:** `check` and `up` refuse a program that is not an absolute path to a
+    regular executable file, or whose real path is inside a seat's working folder, the worktree folder, the
+    main checkout, the state folder or a seat's temp folder: a seat writes there, so it could change what
+    runs as the owner's notifier. A link from elsewhere into one of those is refused too. Every seat gets an
+    `Edit` deny on the program, in both spellings.
+  - **What is used:** what `up` recorded when it last started a role with `may_merge: true` from outside
+    every seat, never the team file as it is now. A changed `notify:` takes effect at the next such `up`.
+  - `check` shows `notify    : <program> (<timeout>s)`, or `notify    : none`. The host file may not set it.
 
 ## Testing
 
