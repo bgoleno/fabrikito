@@ -218,6 +218,13 @@ permissions:
 # other_teams:
 #   - { state: /path/to/other/team/state, observers: [qa2] }
 
+# Release checkouts (#195; docs/pinned-release.md): the folder that holds one fabrikito checkout per
+# release. Every seat is denied editing each checkout's fabrikito, factory.sh, lib/, roles/, plugin/,
+# teams/ and projects/ there, by glob, so a checkout added later is covered too; a team that does not run
+# from one of them is also denied each checkout's .state/. An absolute path to a folder that is there and
+# holds release checkouts only. Set it in every team file on the host, the pinned team's own included.
+# releases: /path/to/releases
+
 # Memory limits (#422; docs/design-resources.md, section 3). Every key is optional, and the values
 # below are the defaults. Nothing is enforced yet: `check` reads, validates and shows them.
 # Sizes take M or G (2500M, 2.5G) or a percentage of the host's RAM (40%); `auto` where shown.

@@ -104,6 +104,14 @@ the reference for each key, and the file to copy.
   `observers` allowed to read its log and notes. That log does not hold the body of a message to or from
   `sec` (#227), but it can still carry private security reports sent to the EM, so an observer treats it
   under rule 5 and sends `sec` and the EM only a pointer: see [Safety](safety.md).
+- `releases` (optional): the folder that holds one fabrikito checkout per release ([Pinned
+  releases](pinned-release.md), [#195](../../../issues/195)). Every seat gets an `Edit` deny, by glob under
+  the folder in both spellings, on each checkout's code (`fabrikito`, `factory.sh`, `lib/`, `roles/`,
+  `plugin/`), team files (`teams/`) and prompts (`projects/`), and, when the team does not run from a
+  checkout there, on its `.state/` ([Safety](safety.md)). An absolute path to a folder that is there; it
+  may not be `/` or the storage volume, nor be or hold the repository, a seat's working folder, the state
+  folder or a seat's temp folder. `check` prints it with the number of checkouts in it, and warns about
+  anything there that is not one. Without it, nothing changes.
 - `limits` (optional): memory limits for the host's reserve, the team, each seat and each job, the age
   at which a detached job is to be stopped, variables for each job, and the watch interval
   ([design, section 3](design-resources.md#3-the-limits-and-the-team-file)). Nothing is enforced yet:
@@ -257,7 +265,7 @@ file ([#768](../../../issues/768)), which is git-ignored as every file in `teams
   A team file whose own name ends in neither `.yaml` nor `.yml`, reached through a link, has no host file: a
   host file beside the link is refused, naming it, since it would not be read ([#782](../../../issues/782)).
 - **What it may set,** and nothing else:
-  - `repo.path`, `storage.volume`, `storage.root`, `state`;
+  - `repo.path`, `storage.volume`, `storage.root`, `state`, `releases`;
   - `sessions.claude.wrapper`;
   - `other_teams` and `limits`, each replacing the team file's whole value;
   - `roles.<id>.tmpdir`, and `roles.<id>.workdir.path` for a `project` seat.

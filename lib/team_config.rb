@@ -136,7 +136,7 @@ Encoding.default_external = Encoding::UTF_8
 $VERBOSE = verbose
 
 TOP_KEYS = %w[team owner repo project storage state sessions display prompts kickoff permissions roles other_teams limits review
-              testing].freeze
+              testing releases].freeze
 # testing (#735, step 2 of #639): the pace a team tests at, a preset its pace names. Each preset sets the same
 # four keys; they differ only in what the author runs at each head. Every preset keeps the red run, one whole run
 # on the stacked merge gate and citing it before a task (the owner's decisions on #639: lean keeps the red run,
@@ -490,10 +490,12 @@ class TeamConfig
   # the host file and the key. It may not set team: or anything else that says which team this is.
   HOST_SPEC = {
     'repo' => { 'path' => true }, 'storage' => { 'volume' => true, 'root' => true }, 'state' => true,
-    'sessions' => { 'claude' => { 'wrapper' => true } }, 'other_teams' => true, 'limits' => true, 'roles' => :roles
+    'sessions' => { 'claude' => { 'wrapper' => true } }, 'other_teams' => true, 'limits' => true, 'roles' => :roles,
+    # a path on one host, as state: is (#195)
+    'releases' => true
   }.freeze
   HOST_ROLE_SPEC = { 'tmpdir' => true, 'workdir' => { 'path' => true } }.freeze
-  HOST_ALLOWED = 'repo.path, storage.volume, storage.root, state, sessions.claude.wrapper, other_teams, limits, ' \
+  HOST_ALLOWED = 'repo.path, storage.volume, storage.root, state, sessions.claude.wrapper, other_teams, limits, releases, ' \
                  'roles.<id>.tmpdir, and roles.<id>.workdir.path for a project seat'.freeze
   HOST_NAME = /\.host\.ya?ml\z/i.freeze
 
@@ -2178,6 +2180,111 @@ class TeamConfig
     owns.reject { |o| disk_overlap?(o, state_dir) }
   end
 
+  # ---- The release checkouts (#195, with #221) ----
+  # releases: names the folder that holds one fabrikito checkout per release (docs/pinned-release.md). Every seat gets
+  # an Edit deny on each checkout's code, team files and prompts there: what a pinned team runs, and starts from at its
+  # next start. The denies are globs under the folder, never a list of checkouts, so a checkout a rolling upgrade adds
+  # while seats run is covered by the rules already written (tl's design on #195). A team that does not run from a
+  # checkout there also gets a deny on each checkout's .state, which covers a pinned team's state reached through a
+  # link there; a team that runs from one gets none, as its own notes may be reached that way (#219, #264). Like every
+  # Edit deny, an accident guard: git, and a shell command that writes another way, are not stopped.
+  RELEASE_GLOBS = %w[*/fabrikito */factory.sh */lib/** */roles/** */plugin/** */teams/** */projects/**].freeze
+
+  # The folder as an absolute path, or nil without the key. A value that is no absolute path stops here, so that no
+  # command writes rules from it, validate or not.
+  def releases_dir
+    return nil unless @c.key?('releases')
+
+    v = @c['releases']
+    die 'releases must be the path of the folder that holds the release checkouts, such as /path/to/releases' unless v.is_a?(String) && !v.strip.empty?
+    die "releases: #{log_field(v)} is not an absolute path: name the folder that holds the release checkouts, such as /path/to/releases" unless v.start_with?('/', '~')
+    expand(v)
+  end
+
+  # A path as written and its real path, the two spellings every rule under a folder is written in.
+  def two_spellings(path)
+    [spelled(path), real_path(path)].uniq
+  end
+
+  # Whether some spelling of path is dir, or inside it, by some spelling of dir: folded, as the refusals fold
+  # (path_overlap?), so it errs toward refusing, and toward no .state deny for a team that runs from the folder.
+  def releases_hold?(dir, path)
+    fold = ->(x) { Platform.fold(x) }
+    outer = two_spellings(dir).map { |o| fold.call(o) }
+    two_spellings(path).any? { |i| f = fold.call(i); outer.any? { |o| folded_within?(f, o) } }
+  end
+
+  # The Edit denies under the folder, both spellings ([] without the key).
+  def release_rules
+    @release_rules ||= begin
+      r = releases_dir
+      if r.nil? then []
+      else
+        globs = RELEASE_GLOBS + (releases_hold?(r, INSTALL) ? [] : ['*/.state/**'])
+        two_spellings(r).flat_map { |b| globs.map { |g| "Edit(/#{glob_escape(b)}/#{g})" } }
+      end
+    end
+  end
+
+  # The refusals for releases:. A glob under a folder covers every folder in it, so a wrong one would be broad:
+  # releases: ~/Projects would deny lib/ in every project there, this team's own included. So the folder may be
+  # neither / nor the storage volume, and may not be or hold, by either spelling, repo.path, a seat's working
+  # folder, the state folder or a seat's temp folder. It must be there, except for the commands that stop, list or
+  # message a running team (missing_ok), as a project seat's folder must.
+  def validate_releases(missing_ok)
+    r = releases_dir or return
+    validate_utf8_real_path('releases', r)
+    die 'releases: / is the filesystem root: its Edit denies would cover the code of every folder on this host' if two_spellings(r).include?('/')
+    if releases_hold?(r, volume) && releases_hold?(volume, r)
+      die "releases: #{log_field(r)} is the storage volume (storage.volume): its Edit denies would cover the code of every folder on it"
+    end
+    places = [['repo.path', repo_path]] + roles.keys.map { |id| ["seat #{id}'s working folder", workdir(id)] }
+    places << ['the state folder', state_dir]
+    places += roles.keys.select { |id| tmpdir(id) }.map { |id| ["seat #{id}'s temp folder", tmpdir(id)] }
+    places.each do |what, dir|
+      next unless releases_hold?(r, dir)
+
+      die "releases: #{log_field(r)} is or holds #{what} (#{log_field(dir)}): its Edit denies would cover that work. " \
+          'Name the folder that holds only the release checkouts'
+    end
+    return if missing_ok || File.directory?(r)
+
+    die "releases: #{log_field(r)} #{File.exist?(r) ? 'is not a folder' : 'is not there'}: name the folder that holds the release checkouts"
+  end
+
+  # [checkouts, others, error]: the folder's children that are fabrikito checkouts (a regular file fabrikito and
+  # lib/team_config.rb, as validate_state_work_place tells one), the rest, and why the folder could not be listed. A
+  # lone .DS_Store file is passed over, as empty_dir? passes it over.
+  def release_children
+    @release_children ||= begin
+      r = releases_dir
+      paths = Dir.children(r).sort.map { |n| File.join(r, n) }.reject { |c| File.basename(c) == '.DS_Store' && File.lstat(c).file? }
+      paths.partition { |c| File.file?(File.join(c, 'fabrikito')) && File.file?(File.join(c, 'lib', 'team_config.rb')) } + [nil]
+    rescue SystemCallError => e
+      [[], [], e.class.name.split('::').last]
+    end
+  end
+
+  # check's line for the key: the folder and how many checkouts it holds ('' without the key).
+  def releases_summary
+    r = releases_dir or return ''
+    n = release_children[0].size
+    "#{log_field(r)} (#{n} checkout#{n == 1 ? '' : 's'})"
+  end
+
+  # check's warnings for the key: each child of the folder that is not a fabrikito checkout, or that the folder could
+  # not be listed. The denies cover whatever a child holds at those paths: the folder is for release checkouts only.
+  def release_warnings
+    r = releases_dir or return []
+    _, others, err = release_children
+    return ["warning: releases: #{log_field(r)} could not be listed (#{err}), so whether it holds anything but release checkouts is not known."] if err
+
+    others.map do |c|
+      "warning: releases: #{log_field(c)} is not a fabrikito checkout (no regular file fabrikito and lib/team_config.rb in it). " \
+        "The folder is for release checkouts only: the Edit denies under #{log_field(r)} cover the code paths of whatever it holds."
+    end
+  end
+
   # The Read deny on messages.log for a seat other than LOG_READER, in both spellings.
   def log_read_rules(id)
     return [] if id == LOG_READER
@@ -2567,7 +2674,7 @@ class TeamConfig
     others = (roles.keys - [id]).flat_map { |r| note_rules(r) }
     tri = triage_rules(id)
     deny = protected_paths(id).map { |p| "Edit(/#{p})" } + others + log_read_rules(id) + memory_rules(id) + tri['deny'] +
-           other_team_rules(id) + tmux_kill_rules + own_state_rules
+           other_team_rules(id) + tmux_kill_rules + own_state_rules + release_rules
     add.call({ 'deny' => deny, 'ask' => base_push_rules, 'allow' => own + tri['allow'] + tmpdir_rules(id) }, 'fabrikito')
     out
   end
@@ -2749,8 +2856,10 @@ class TeamConfig
       kills = merged['deny'] & tmux_kill_rules
       added = merged['deny'].count do |r|
         added_rules.include?(r) && !notes.include?(r) && !logs.include?(r) && !mem.include?(r) && !tri['deny'].include?(r) && !others.include?(r) &&
-          !kills.include?(r) && !own_state_rules.include?(r)
+          !kills.include?(r) && !own_state_rules.include?(r) && !release_rules.include?(r)
       end
+      rel = (merged['deny'] & release_rules).size
+      rels = rel.positive? ? ", Edit deny on #{rel} release-checkout paths" : ''
       asks = merged['ask'].count { |r| added_rules.include?(r) }
       sigs = kills & TMUX_SIGNAL_RULES
       kill = if kills.empty? then ''
@@ -2776,7 +2885,7 @@ class TeamConfig
                   (watched.empty? ? '' : " (observer of #{watched.join(', ')}: may read its log and notes)")
               end
       ownst = own_state_rules.empty? ? '' : ", Read and Edit deny on the team file's own state folder (#{own_state_folders.map { |p| log_field(p) }.join(', ')}), which is not the one in use"
-      out << "    added: Edit deny on #{added} protected paths#{asks.positive? ? ", ask on #{asks} push-to-#{base_branch} patterns" : ''}#{kill}#{note}#{tmp}#{memo}#{log}#{triage}#{teams}#{ownst}"
+      out << "    added: Edit deny on #{added} protected paths#{asks.positive? ? ", ask on #{asks} push-to-#{base_branch} patterns" : ''}#{kill}#{note}#{tmp}#{memo}#{log}#{triage}#{teams}#{ownst}#{rels}"
       out << '    note : allow rules have no effect in bypassPermissions' if mode.start_with?('bypassPermissions') && !(merged['allow'] - added_rules).empty?
       out << '    note : ask rules are refused in dontAsk mode, not asked' if mode == 'dontAsk' && !merged['ask'].empty?
     end
@@ -3239,7 +3348,7 @@ class TeamConfig
 
   # What `check` warns about. Warnings do not stop a start.
   def warnings
-    held_message_warnings + merge_warnings + triage_warnings + state_warnings + note_deny_warnings + memory_warnings + limit_warnings +
+    held_message_warnings + merge_warnings + triage_warnings + state_warnings + note_deny_warnings + release_warnings + memory_warnings + limit_warnings +
       git_dir_warnings +
       project_settings_warnings + workdir_warnings
   end
@@ -3597,6 +3706,7 @@ class TeamConfig
     end
     validate_state_work
     validate_tmpdir_overlap
+    validate_releases(missing_ok)
     # Not for the commands that stop, list or message a running team (missing_ok): a team already running in
     # such folders can still be stopped and reached, and check and up refuse it (tl on #699).
     validate_workdir_same unless missing_ok
@@ -3701,6 +3811,7 @@ when 'get'
   when 'prompts.warning' then puts cfg.prompts_warning
   when 'repo.bootstrap' then puts(cfg.bootstrap || '')
   when 'repo.copy' then puts cfg.copy_paths
+  when 'releases.summary' then puts cfg.releases_summary
   when 'repo.gate_summary'
     puts(cfg.gate ? "#{cfg.gate} (timeout #{cfg.gate_timeout}s; a seat may stop after #{cfg.gate_max_blocks} failed gates in a row)" : 'none')
   else die "unknown key '#{key}'"

@@ -91,21 +91,47 @@ with the old one, until it is handed over with the command the refusal prints
 From then on, run every command for this team with that checkout's `fabrikito` and team file:
 `<releases>/fabrikito-<release>/fabrikito -c <releases>/fabrikito-<release>/teams/<team>.yaml <command>`.
 
-A seat protects only the checkout it runs from. A release checkout is a worktree of your main checkout,
-so another team on this machine, one working on fabrikito above all, could edit it, or remove
-or prune it with git, and change the code the pinned team runs at its next start. Add a deny for the
-releases folder to every other team file's `permissions`. For a releases folder at `/path/to/releases`,
-that is `deny: ["Edit(//path/to/releases/**)"]` (an absolute path takes `//` in a rule). Or keep it
-where those teams never work.
+A seat protects the checkout it runs from by its paths, and no other. A release checkout is a worktree
+of your main checkout, so another team on this machine, one working on fabrikito above all, could edit
+it and change the code the pinned team runs at its next start; and the pinned team's own seats could
+edit a sibling checkout, the one a rolling upgrade restarts them into among them
+([#195](../../../issues/195), [#221](../../../issues/221)). Name the releases folder in every team file on
+this machine, the pinned team's own included, or in each one's host file, since it is a path on one host:
 
-The releases-folder deny goes in the other teams' files only, never in the pinned team's own. A seat's
-prompt names its progress note by its real path, so with `state:` outside the releases folder the note
-is not under the deny. Reached through a state link inside the releases folder, a note's other spelling,
-`<releases>/fabrikito-<release>/.state/<team>/notes/<role>.md`, is covered by it: in the pinned team's
-file the deny covers that path, and a deny wins over the allow the seat's settings give its note
-([#219](../../../issues/219), [#264](../../../issues/264)). If a deny does cover a seat's real note path, `check`
-warns, naming the seat and the rule. Give each pinned team a releases folder of its own: two pinned teams
-sharing one would each deny it in the other's file, and so block each other's notes.
+```yaml
+releases: /path/to/releases
+```
+
+Every seat of those teams then gets an `Edit` deny on every checkout in the folder, written as globs under
+it (`/path/to/releases/*/lib/**`), in both spellings of the folder:
+
+- each checkout's `fabrikito`, `factory.sh`, `lib/`, `roles/` and `plugin/`: what a pinned team runs;
+- its `teams/` and `projects/`: the team file and prompts a pinned team starts from at its next `up`
+  (you copy them in from a terminal, which a deny does not stop);
+- for a team that does not run from a checkout in the folder, its `.state/` too, which covers a pinned
+  team's state reached through a link there.
+
+A checkout added to the folder later, as a rolling upgrade adds one, is covered by the rules already
+written, with no edit to a team file and no restart. A team that runs from a checkout in the folder gets
+no `.state/` deny: its own progress notes may be reached through a state link there, and a deny wins over
+the allow the seat's settings give its note ([#219](../../../issues/219), [#264](../../../issues/264)). So
+two pinned teams can share one releases folder. If a deny does cover a seat's real note path, `check`
+warns, naming the seat and the rule.
+
+`check` prints the folder and the number of checkouts in it (`releases  : <folder> (<n> checkouts)`), the
+number of these denies in each seat's line, and a warning for anything in the folder that is not a
+fabrikito checkout: the folder is for release checkouts only. `check` and `up` refuse a folder that is not
+an absolute path or is not there, `/`, the storage volume, and one that is or holds, by either spelling,
+the team's repository, a seat's working folder, the state folder or a seat's temp folder. A team that
+keeps its state in its release checkout (no `state:`, the older link way) names its state folder with
+`state:` before it sets `releases:`.
+
+What the denies do not cover:
+
+- git: `git worktree remove` or `prune` from another team's seat removes a checkout, and git writes
+  into a checkout as into any worktree;
+- a command that writes another way, as for every `Edit` deny ([Safety](safety.md));
+- a checkout outside the folder.
 
 The shared `<state>` folder, which holds the pinned team's notes, log and records, needs the same care
 in both directions, and fabrikito finds neither direction itself. It finds another team's state only
