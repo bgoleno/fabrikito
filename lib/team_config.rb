@@ -32,7 +32,7 @@ require 'pathname'
 # folder as getcwd returns it, which keeps every character. Dir.chdir changes the process's folder for the
 # block (it warns when nested and is not thread-safe): this file is run only as a script, never required
 # from inside another chdir block, and no thread is started before this line.
-Dir.chdir(__dir__) { require './platform'; require './from_label' }
+Dir.chdir(__dir__) { require './platform'; require './from_label'; require './notify' }
 
 # A message can hold a value from the team file, the environment or a file fabrikito does not own (a path, a
 # key, a YAML error quoting a line), so it is shown as log_field shows a field (#561): a control, line or bidi
@@ -136,7 +136,7 @@ Encoding.default_external = Encoding::UTF_8
 $VERBOSE = verbose
 
 TOP_KEYS = %w[team owner repo project storage state sessions display prompts kickoff permissions roles other_teams limits review
-              testing].freeze
+              testing notify].freeze
 # testing (#735, step 2 of #639): the pace a team tests at, a preset its pace names. Each preset sets the same
 # four keys; they differ only in what the author runs at each head. Every preset keeps the red run, one whole run
 # on the stacked merge gate and citing it before a task (the owner's decisions on #639: lean keeps the red run,
@@ -304,7 +304,8 @@ ARG_NO_VALUE = %w[--allow-dangerously-skip-permissions --ax-screen-reader --bg -
 # mark up writes once a new worktree's repo.copy and repo.bootstrap have finished (#10). Seats may not
 # edit them (see protected_paths), so a folder added here is protected without further changes.
 # Files seats are meant to write (such as progress notes) belong in a folder that is not listed.
-GENERATED_DIRS = %w[settings launch prompts bin setup].freeze
+# notify holds the owner's notifier as up recorded it, and what fabrikito notify sent and failed to send (#830).
+GENERATED_DIRS = %w[settings launch prompts bin setup notify].freeze
 
 # Folders under the state folder that hooks write, and seats must not: the gate's failure counter
 # lives in gate/, so a seat that could edit it could switch its own gate off. Protected like
@@ -2307,6 +2308,8 @@ class TeamConfig
       # and any plugin the team loads itself with --plugin-dir in args
       *args_plugin_paths(id),
       *wrapper_path,
+      # the program that runs as the owner's notifier (#830): a seat that could change it would change what runs
+      *notify_protected_paths,
       # settings a worktree session reads from the main checkout's root, and the skills, agents and
       # commands it reads from there when its own checkout lacks them. Not all of .claude/: Claude
       # Code makes its own worktrees in .claude/worktrees/, and seats must be able to edit them.
@@ -3603,6 +3606,9 @@ class TeamConfig
     validate_limits
     validate_review
     validate_testing
+    validate_notify
+    # Where the notifier is (#830): for check and up, not the commands that stop, list or message a running team.
+    validate_notify_program unless missing_ok
     prompts_common
     prompts_project
     roles.each_key { |id| render(id) } # unknown @@placeholders and a project label fail here, not at launch
@@ -3643,6 +3649,8 @@ class TeamConfig
   end
 end
 
+TeamConfig.include(NotifyConfig)
+
 path, cmd, *args = ARGV
 die 'usage: team_config.rb <team.yaml> <command> [args]' if path.nil? || cmd.nil?
 cfg = TeamConfig.new(path)
@@ -3653,6 +3661,7 @@ when 'validate'
   # the commands that take one.
   cfg.validate(missing_ok: args.first == '--missing-project-ok')
 when 'ids' then puts cfg.roles.keys
+when /\Anotify_/ then cfg.notify_cli(cmd, args)
 when 'state_unknown' then w = cfg.file_state_unknown(args.fetch(0) { die 'state_unknown needs a team file' }); puts w if w
 when 'host_lines' then puts cfg.host_lines
 when 'same_state_files' then puts cfg.same_state_files(args.fetch(0) { die 'same_state_files needs a folder' })
@@ -3697,6 +3706,7 @@ when 'get'
   when 'hooks.note' then puts cfg.hooks_note.to_s
   when 'prompts.summary' then puts cfg.prompts_summary
   when 'review.summary' then puts cfg.review_summary
+  when 'notify.summary' then puts cfg.notify_summary
   when 'testing.summary' then puts cfg.testing_summary
   when 'prompts.warning' then puts cfg.prompts_warning
   when 'repo.bootstrap' then puts(cfg.bootstrap || '')
@@ -3718,6 +3728,7 @@ when 'role'
   when 'gate' then puts(cfg.gate_on_stop?(id) ? 'on-stop' : '-')
   when 'auto_memory' then puts(cfg.auto_memory?(id) ? '(inherit)' : 'off')
   when 'tmpdir' then puts cfg.tmpdir(id).to_s
+  when 'may_merge' then puts(cfg.may_merge?(id) ? 'true' : 'false')
   else die "unknown role key '#{key}'"
   end
 when 'workdir' then puts cfg.workdir(args.fetch(0) { die 'workdir needs a role id' })
