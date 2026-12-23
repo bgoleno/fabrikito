@@ -428,6 +428,54 @@ PATH=$T/kshim:$PATH TEAM_ROLE=em $S -c $T/tp.yaml say se "session gone $(msg 400
 for i in $(seq 1 100); do case "$(tmux display-message -p -t '=tp-se:' '#{window_width}x#{window_height}' 2>/dev/null)" in 220x50) break ;; esac; sleep 0.1; done; sleep 0.5
 tmux kill-session -t '=tp-se'; kill -TERM $ep; wait $ep; erc=$?
 [ $erc = 143 ] && ok "a say stopped with TERM after its seat's session ended exits 143 (the trap runs to its end)" || { bad "TERM after the session ended (rc=$erc)"; cat $T/se.out; }
+# A say stopped by a signal after its paste (#147). One handler, set before the first paste, puts a grown window back,
+# writes the message log's record with the status INTERRUPTED and the signal as a sixth field, releases the seat's
+# lock and exits with 128 + the signal's number. Each signal is sent while sa's window is grown, during the label's
+# held-up paste (pshim); then TERM once to the big seat sc, which is never grown. A background job of a shell without
+# job control ignores INT, and bash cannot trap a signal ignored when it starts, so each say is started with the
+# three signals' default actions put back, as a terminal's Ctrl-C would find them. The signal is sent once the label's
+# paste has begun (sshim147 marks it, then holds it up): before the first paste no handler is set, nothing has been
+# typed, and the signal ends say as before. sa's window is grown before that paste (its check before the paste refuses).
+mkdir -p $T/sshim147 && printf '#!/bin/sh\nv=$1; [ "$v" = -S ] && v=$3\n[ "$v" = paste-buffer ] && { : > %s/paste147; sleep 3; }\nexec %s "$@"\n' \
+  "$T" "$(command -v tmux)" > $T/sshim147/tmux && chmod +x $T/sshim147/tmux
+sig147() { # <signal> <role>: sets rc147 and l147, the log lines this say added
+  local s=$1 r=$2 p i n
+  n=$(wc -l < "$TPS/messages.log"); rm -f "$T/paste147"
+  PATH=$T/sshim147:$PATH TEAM_ROLE=em perl -e '$SIG{$_} = "DEFAULT" for qw(INT HUP TERM); exec @ARGV' $S -c $T/tp.yaml say "$r" "stopped by $s 147" >$T/sig147.out 2>&1 & p=$!
+  for i in $(seq 1 150); do [ -e "$T/paste147" ] && break; sleep 0.1; done
+  sleep 0.5; kill -"$s" $p; wait $p; rc147=$?; sleep 0.5
+  l147=$(tail -n +$((n + 1)) "$TPS/messages.log")
+  tmux send-keys -t "=tp-$r:" C-u; sleep 0.5
+}
+ld147='[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}'
+for sg147 in TERM:143 INT:130 HUP:129; do
+  s147=${sg147%%:*} w147=${sg147#*:}
+  sig147 "$s147" sa
+  [ "$rc147" = "$w147" ] && [ "$(geo sa)" = "$ga" ] && [ "$(printf '%s\n' "$l147" | wc -l | tr -d ' ')" = 1 ] \
+    && printf '%s\n' "$l147" | grep -qxE "$ld147	em	sa	INTERRUPTED	stopped by $s147 147	stopped by SIG$s147" \
+    && ok "a say stopped with $s147 while sa's window is grown exits $w147, puts the size and window-size back, and logs one INTERRUPTED line naming SIG$s147 (#147)" \
+    || { bad "a say stopped with $s147 while the window is grown (rc=$rc147, $(geo sa), was $ga)"; printf '%s\n' "$l147"; cat $T/sig147.out; }
+done
+sig147 TERM sc
+[ "$rc147" = 143 ] && [ "$(geo sc)" = "$gc" ] && printf '%s\n' "$l147" | grep -qxE "$ld147	em	sc	INTERRUPTED	stopped by TERM 147	stopped by SIGTERM" \
+  && [ "$(printf '%s\n' "$l147" | wc -l | tr -d ' ')" = 1 ] \
+  && ok "a say stopped with TERM after its paste to a seat whose window is never grown logs one INTERRUPTED line and exits 143 (#147)" \
+  || { bad "a say stopped with TERM in a big pane (rc=$rc147, $(geo sc), was $gc)"; printf '%s\n' "$l147"; cat $T/sig147.out; }
+# A say all stopped in its third paste: every seat tried before keeps its line, the seat in progress gets the
+# INTERRUPTED line, and no seat after it is tried. A seat takes at most two pastes, so at least one seat comes before.
+printf '#!/bin/sh\nv=$1; [ "$v" = -S ] && v=$3\nif [ "$v" = paste-buffer ]; then n=$(( $(cat %s/pc147 2>/dev/null || echo 0) + 1 )); echo $n > %s/pc147; [ $n = 3 ] && sleep 3; fi\nexec %s "$@"\n' \
+  "$T" "$T" "$(command -v tmux)" > $T/cshim147 && chmod +x $T/cshim147 && mkdir -p $T/cshim && mv $T/cshim147 $T/cshim/tmux
+rm -f "$T/pc147"; n=$(wc -l < "$TPS/messages.log")
+PATH=$T/cshim:$PATH TEAM_ROLE=em perl -e '$SIG{$_} = "DEFAULT" for qw(INT HUP TERM); exec @ARGV' $S -c $T/tp.yaml say all "all stopped 147" >$T/sig147.out 2>&1 & ap=$!
+for i in $(seq 1 300); do [ "$(cat "$T/pc147" 2>/dev/null)" = 3 ] && break; sleep 0.1; done
+sleep 1; kill -TERM $ap; wait $ap; arc=$?; sleep 0.5
+al=$(tail -n +$((n + 1)) "$TPS/messages.log"); an=$(printf '%s\n' "$al" | wc -l | tr -d ' ')
+[ "$arc" = 143 ] && [ "$an" -ge 2 ] \
+  && [ -z "$(printf '%s\n' "$al" | sed '$d' | grep -v -E "^$ld147	em	all:[a-z0-9]+	(delivered|NOT-DELIVERED)	all stopped 147(	[^	]+)?\$")" ] \
+  && printf '%s\n' "$al" | tail -1 | grep -qxE "$ld147	em	all:[a-z0-9]+	INTERRUPTED	all stopped 147	stopped by SIGTERM" \
+  && ok "a say all stopped with TERM keeps a line for every seat it tried and logs INTERRUPTED for the seat in progress (#147)" \
+  || { bad "a say all stopped with TERM (rc=$arc, $an lines)"; printf '%s\n' "$al" | cut -c1-140; cat $T/sig147.out; }
+for r in $(ruby $SRC/lib/team_config.rb $T/tp.yaml ids); do tmux send-keys -t "=tp-$r:" C-u 2>/dev/null; done
 $S -c $T/tp.yaml down --yes >/dev/null 2>&1
 TEAM_STATE_DIR=$T/state
 e2e_end=delivery # the last line: test/e2e.sh checks that the file ran to here
