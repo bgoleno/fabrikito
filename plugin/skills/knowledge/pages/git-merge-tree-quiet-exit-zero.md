@@ -8,7 +8,7 @@ source: "#819"
 ## The fact
 
 `git merge-tree --write-tree A B` exits 0 for a clean merge and 1 for a merge with conflicts, as its
-manual's EXIT STATUS section says. With `--quiet`, which the manual describes as only letting it "exit
+manual's EXIT STATUS section says. With `--quiet`, which the manual describes as letting it "exit
 early when it finds a conflict", the same conflicted merge can exit 0, as if it were clean.
 
 It was seen when a folder changed on both sides sorts after the conflicted file's folder: a conflict in
@@ -16,9 +16,12 @@ It was seen when a folder changed on both sides sorts after the conflicted file'
 change on both sides in `d/`), with the change on both sides in a top-level file or inside `d/`, or with
 `e/y` changed on one side only, `--quiet` exits 1, as it should.
 
-A reading of git's `merge-ort.c` gives a likely cause: `--quiet` makes the walk over the changed paths
-stop at the first entry not marked clean, and a folder entry is never marked clean, so the walk stops at
-the folder before it reaches the conflict, with no conflict recorded yet.
+A reading of git's `merge-ort.c` gives a likely cause. `process_entries` walks the changed paths in
+reverse order, last path first, so a folder that sorts after the conflicted file is reached first. With
+`--quiet` the walk stops at the first entry not marked clean. A folder changed on both sides is such an
+entry: `process_entry` returns early for a folder without marking it clean, while a folder changed on one
+side only can be resolved whole, and marked clean, before the walk. So the walk stops at that folder with
+no conflict recorded yet, and the merge reports clean.
 
 ## How to see it
 
