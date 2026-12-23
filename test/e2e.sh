@@ -242,6 +242,26 @@ e2e_hist_hint='If your shell profile sets HISTFILE (for bash: .bash_profile, .ba
 e2e_hist=".bash_history .zsh_history .sh_history .history"
 e2e_home_hist() { local f; for f in $e2e_hist; do if [ -f "$HOME/$f" ]; then printf '%s %s %s\n' "$f" "$(grep -c -a -F -- "$e2e_name" "$HOME/$f")" "$(cksum < "$HOME/$f")"; else printf '%s absent\n' "$f"; fi; done; }
 e2e_home0=$(e2e_home_hist); e2e_names0=$(ls -A "$HOME" 2>/dev/null | LC_ALL=C sort); : > "$T/home/start"
+# The user's iTerm2 DynamicProfiles folder (#427). view writes a team's profile there, and iTerm2 loads what
+# the folder holds, so a case that wrote into it would change the terminal of whoever runs this. The home check
+# above leaves Library out, so the folder has a check of its own: the names and checksums of its entries as the
+# run found them, compared at the end (--- the user's home). The cases that write a profile name a throwaway
+# folder, or a throwaway home.
+# e2e_dir_sums <folder>: one line for each entry (its kind, its name, and a file's checksum or a link's
+# target), or "absent".
+e2e_dir_sums() {
+  local n
+  [ -d "$1" ] || { echo absent; return 0; }
+  ls -A "$1" 2>/dev/null | LC_ALL=C sort | while IFS= read -r n; do
+    if [ -L "$1/$n" ]; then printf 'link %s -> %s\n' "$n" "$(readlink "$1/$n")"
+    elif [ -f "$1/$n" ]; then printf 'file %s %s\n' "$n" "$(cksum < "$1/$n")"
+    elif [ -d "$1/$n" ]; then printf 'folder %s\n' "$n"
+    else printf 'other %s\n' "$n"
+    fi
+  done
+}
+e2e_ipd="$HOME/Library/Application Support/iTerm2/DynamicProfiles" # portable-ok: the user's own iTerm2 folder, which the run reads and never writes (#427)
+e2e_ipd0=$(e2e_dir_sums "$e2e_ipd")
 # The tree under test, as the run found it (#701): whether it had a .state. Two runs from one checkout share that
 # tree, and a seat's checkout may be the tree, so no case writes into it; compared at the end (--- the tree under test).
 if [ -e "$SRC/.state" ] || [ -L "$SRC/.state" ]; then e2e_src_state0=yes; else e2e_src_state0=no; fi
@@ -565,6 +585,12 @@ e2e_hnew=$(ls -A "$HOME" 2>/dev/null | LC_ALL=C sort | LC_ALL=C comm -13 <(print
 [ -z "$e2e_hnew" ] && ok "the run made no new entry in the user's home (Library, .claude and .claude.json* aside)" || bad "new entries in the user's home after the run: $(echo $e2e_hnew)"
 e2e_hchg=$(cd "$HOME" && find . -mindepth 1 -maxdepth 1 -newer "$T/home/start" 2>/dev/null | sed 's|^\./||' | LC_ALL=C sort | tr '\n' ' ')
 [ -z "$e2e_hchg" ] || echo "note: entries of the user's home changed during the run, by it or another process: $e2e_hchg"
+# The user's iTerm2 DynamicProfiles folder (#427): the same entries, byte for byte, as at the start. A folder
+# that is not there at both ends is the same too (Linux, or no iTerm2). A change fails the run whoever made
+# it: the run cannot tell its own write from another process's there, so the message names the other causes.
+e2e_ipd1=$(e2e_dir_sums "$e2e_ipd")
+[ "$e2e_ipd1" = "$e2e_ipd0" ] && ok "the user's iTerm2 DynamicProfiles folder holds the same entries, byte for byte, as when the run started (#427)" \
+  || { bad "the user's iTerm2 DynamicProfiles folder changed during the run. If no case wrote there, a team's view or down did, or a profile was edited meanwhile (the lines below name the entries)"; diff <(printf '%s\n' "$e2e_ipd0") <(printf '%s\n' "$e2e_ipd1") | cut -d' ' -f1-3 | head -10; }
 # The tree under test after the run (#701). A .state the run made fails it. One that was there may belong to a
 # team that runs from this checkout, so a change in it is only reported, as for the home above.
 echo "--- the tree under test"

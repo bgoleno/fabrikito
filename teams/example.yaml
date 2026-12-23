@@ -144,6 +144,13 @@ display:
   primary: em                 # role id shown on the left; default is the first role
   window: full                # full: size the window to the usable area of its screen (not the
                               # menu bar or Dock); keep: leave the window size alone
+  scrollback: 1000            # lines each pane of the view keeps in iTerm2. The panes use an iTerm2
+                              # profile of the team's own, fabrikito-<team>, which view writes into
+                              # iTerm2's DynamicProfiles folder and a down of the whole team removes
+                              # (docs/commands.md, Scrollback). inherit: no profile is written and
+                              # the panes use your default iTerm2 profile
+  history: 10000              # lines each seat's tmux pane keeps (tmux's history-limit, set for the
+                              # seat's session only)
 
 prompts:
   common: ../roles/common.md   # prepended to every seat's prompt. Placeholders: @@TEAM@@ @@OWNER@@

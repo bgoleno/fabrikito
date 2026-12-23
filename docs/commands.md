@@ -154,8 +154,12 @@ Options:
     refused seats and exits 1. Fix the record, or remove it to start the seat from the base, then run
     `up <role>`.
 - `view --print` prints the AppleScript that would build the view, for every role in the team file,
-  running or not, and opens nothing.
-- `down` without `--yes` lists the seats it would kill and kills nothing.
+  running or not, and opens nothing. Where the view would use the team's iTerm2 profile
+  ([Scrollback](#scrollback)), it prints that file's path and content first, as comment lines, and
+  writes nothing.
+- `down` without `--yes` lists the seats it would kill and kills nothing. A `down` of the whole team
+  also removes the team's iTerm2 profile, if `view` wrote one ([Scrollback](#scrollback)); without
+  `--yes` it says it would.
 - `pause` stops the whole team so that it can resume on another host ([#704](../../../issues/704);
   [Moving a team to another host](how-it-works.md#moving-a-team-to-another-host)). It takes no roles.
   - Run it from your own terminal, outside the team, and from a folder that is no seat's worktree. The
@@ -425,3 +429,35 @@ screen it is on (`display.window: full`). Each pane is a `tmux attach` to the se
 closing the tab detaches and never stops a seat. Each pane's header reads `<role> | <title> | <session>`:
 the launcher sets tmux's `set-titles-string` on every seat (at start, and again by `view` or `titles`).
 The first run asks macOS for permission to control iTerm.
+
+### Scrollback
+
+iTerm2 keeps each pane's scrollback in memory, and a profile set to unlimited scrollback keeps every
+line a seat prints for as long as the tab is open ([#427](../../../issues/427)). So the view's panes use
+an iTerm2 profile of the team's own, `fabrikito-<team id>`, which keeps `display.scrollback` lines
+(default 1000):
+
+- `view` writes the profile each time it is about to open the view, and so does the view `up` opens.
+  `up --no-view`, `view --print` and `check` write nothing.
+- It is one file, `fabrikito-<team id>.json`, in iTerm2's `DynamicProfiles` folder
+  (`~/Library/Application Support/iTerm2/DynamicProfiles`), which iTerm2 reads again when it changes.
+- The file holds the profile's name, its guid and the two scrollback settings, and nothing else: no
+  command and no text to send. Everything else (font, colours, keys) comes from your default profile.
+  It is written whole each time, as a new file renamed into place, so an edit of yours to it does not
+  last: change `display.scrollback` instead.
+- fabrikito writes no other iTerm2 file and changes no other profile or setting. It never makes the
+  folder: where there is none, the panes use your default profile. It refuses a folder that is a link
+  or is not yours, and a file at the profile's path that is a link; `view` then says so and opens the
+  panes with your default profile.
+- A `down --yes` of the whole team (no role named) removes the file, by its exact path. It removes only
+  a profile that `view` recorded writing (the path, in the state folder's `iterm-profile`), and only
+  while that path is still this team's profile path; otherwise it says which path it left alone.
+  Another team's profile is never touched.
+- No seat may edit the file: each seat's settings deny `Edit` on it ([Safety](safety.md)).
+- `display.scrollback: inherit` turns this off: no file is written, and the panes use your default
+  profile. `check` then warns when that profile keeps unlimited scrollback. It reads iTerm2's
+  preferences for that and never writes them.
+
+The seat's own tmux pane keeps `display.history` lines (default 10000): `up` sets tmux's
+`history-limit` for each seat's session, never as a global option, so no other session on the server
+changes.

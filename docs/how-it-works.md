@@ -279,6 +279,12 @@ the id itself. A host whose id cannot be read writes records with none, and read
 own, as before 0.5.0. The machine in a copy's folder name is what `uname -m` says, so a Mac with Apple
 silicon that runs fabrikito under Rosetta says `x86_64` and keeps a second copy beside its `arm64` one.
 
+On macOS the folder can also hold `iterm-profile` ([#427](../../../issues/427)): the path of the iTerm2
+profile `view` wrote for the team, which a `down` of the whole team removes
+([Scrollback](commands.md#scrollback)). It is this host's only, and names a path in this host's home
+folder: leave it out of a copy. A `down` that finds a path there that is not this team's profile path
+on its own host removes nothing and says so.
+
 ## Moving a team to another host
 
 A team can stop on one host and start again on another, a Mac or a Linux host, with the same team file.

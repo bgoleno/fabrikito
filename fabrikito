@@ -1946,6 +1946,8 @@ cmd_up() {
   # Project settings that set where requests go, a credential or a command (#591): the main checkout once, before
   # any seat starts, then each seat below once its folder is there (a worktree is made just before). A warning only.
   cfg project_settings
+  # The lines of history each seat's pane keeps (display.history, #427): read once, set for each session below.
+  SEAT_HISTORY=$(cfg get display.history) || SEAT_HISTORY=""
   # Roles start in the order given (file order by default).
   for r in $roles; do
     sess=$(session "$r")
@@ -2063,6 +2065,8 @@ cmd_up() {
       [ -z "$pidw" ] || die "$pidw"
       continue
     fi
+    # Before the launch line is typed: where the limit needs a new pane, that pane is the one the seat runs in.
+    seat_history "$r" "$tg" "$dir"
     apply_title "$r"
     tmux_call send-keys -t "$tg" "bash -c 'exec \"\$TEAM_LAUNCH\"'" Enter
     echo "start  $r: $(title "$r") -> tmux session $sess ($(log_field "$dir"))"
@@ -2102,6 +2106,31 @@ cmd_up() {
 # Make tmux set the terminal title for this seat while a client is attached, so a pane header (iTerm
 # shows it) says which seat it is: "<role> | <title> | <session>". A session option, so it holds
 # wherever the seat is attached. '#' starts a tmux format, hence the doubling.
+# seat_history <role> <target> <folder>: the lines of history the seat's pane keeps (display.history, #427).
+# tmux keeps a pane's history in memory, and a seat prints for days, so each seat's session has a limit of its
+# own. It is set on the session, never with -g: a global option would change every other session of a server
+# the team may not own (the user's default one). A pane takes its limit when it is made, and tmux differs on
+# whether the option reaches the pane a session was made with (3.8 gives it to that pane, 3.4 does not), so
+# the pane's own #{history_limit} is read back; where it is not the limit, the session gets a new pane, made
+# now that the option is set, in the same folder and with the session's environment, and the first pane, a
+# shell nothing has been typed into yet, is closed. A failure warns and never stops the seat: a seat with
+# tmux's default history is better than no seat.
+seat_history() {
+  local r=$1 tg=$2 dir=$3 have first
+  [ -n "$SEAT_HISTORY" ] || return 0
+  if tmux_call set-option -t "$tg" history-limit "$SEAT_HISTORY" 2>/dev/null; then
+    have=$(tmux_call display-message -p -t "$tg" '#{history_limit}' 2>/dev/null) || have=""
+    [ "$have" != "$SEAT_HISTORY" ] || return 0
+    if first=$(tmux_call display-message -p -t "$tg" '#{pane_id}' 2>/dev/null) && [ -n "$first" ] \
+      && tmux_call split-window -d -t "$tg" -c "$dir" 2>/dev/null; then
+      tmux_call kill-pane -t "$first" 2>/dev/null || true
+      have=$(tmux_call display-message -p -t "$tg" '#{history_limit}' 2>/dev/null) || have=""
+      [ "$have" != "$SEAT_HISTORY" ] || return 0
+    fi
+  fi
+  echo "warning: $r: could not set the pane's history to $SEAT_HISTORY lines (display.history); it keeps tmux's own limit${have:+ ($have lines)}" >&2
+}
+
 apply_title() {
   local r=$1 sess str tg
   sess=$(session "$r")
@@ -2136,31 +2165,35 @@ cmd_titles() {
 #          row is one pane across the full width
 # Splits are created first and the attach commands typed afterwards, so a pane is not resized
 # while its tmux client is starting. iTerm keeps same-direction splits at equal sizes.
+# Every pane is opened with the team's own iTerm2 profile when cmd_view names one (VIEW_PROFILE, #427), and
+# with the user's default profile otherwise. The name is the profile writer's (lib/iterm_profile.rb): fabrikito-
+# and the team's id, which holds lower-case letters, digits and - only, so it is a whole AppleScript string.
 view_script() {
-  local first=$1 n r rows i a b
+  local first=$1 n r rows i a b p='default profile'
+  [ -z "${VIEW_PROFILE:-}" ] || p="profile \"$VIEW_PROFILE\""
   shift
   n=$#
   rows=$(((n + 1) / 2))
   echo 'tell application "iTerm2"'
   echo '  if (count of windows) = 0 then'
-  echo '    set w to (create window with default profile)'
+  echo "    set w to (create window with $p)"
   echo '  else'
   echo '    set w to current window'
-  echo '    tell w to create tab with default profile'
+  echo "    tell w to create tab with $p"
   echo '  end if'
   echo '  tell w'
   echo '    set s0 to current session of current tab'
   if [ "$n" -gt 0 ]; then
-    echo '    tell s0 to set r1 to (split vertically with default profile)'
+    echo "    tell s0 to set r1 to (split vertically with $p)"
     r=2
     while [ "$r" -le "$rows" ]; do
-      echo "    tell r$((r - 1)) to set r$r to (split horizontally with default profile)"
+      echo "    tell r$((r - 1)) to set r$r to (split horizontally with $p)"
       r=$((r + 1))
     done
     r=1
     i=1
     while [ "$i" -le "$n" ]; do
-      [ $((i + 1)) -le "$n" ] && echo "    tell r$r to set c$r to (split vertically with default profile)"
+      [ $((i + 1)) -le "$n" ] && echo "    tell r$r to set c$r to (split vertically with $p)"
       i=$((i + 2))
       r=$((r + 1))
     done
@@ -2199,6 +2232,88 @@ attach_cmd() {
   c="tmux -S '${s//\'/$q}' attach -t '=$(session "$1"):'"
   c=${c//\\/\\\\}
   printf '%s' "${c//\"/\\\"}"
+}
+
+# The team's iTerm2 profile (#427): one file in iTerm2's DynamicProfiles folder, with bounded scrollback, which
+# the view's panes use so that a pane does not keep every line its seat prints for as long as it is open.
+# lib/iterm_profile.rb is its one writer, and says what the file holds and how it is written.
+iterm_profile_rb() { ruby "$HERE/lib/iterm_profile.rb" "$@"; }
+# What view recorded writing: the profile's path, in the state folder. A full down removes that file (below).
+VIEW_PROFILE_REC=$STATE/iterm-profile
+# view_profile <print>: sets VIEW_PROFILE to the profile the view's panes name, or leaves it empty for the
+# user's default profile. There is a profile only on macOS, with display.iterm true and display.scrollback a
+# number of lines (not inherit), and where iTerm2 has made its DynamicProfiles folder: where one of those does
+# not hold, nothing is written and nothing is said. With <print> 1 (view --print) it prints the file's path and
+# content as comment lines and writes nothing. Otherwise it writes the file, whole: only view does, never up
+# without a view and never check. The folder is the user's live iTerm2 configuration, so the writer refuses one
+# it cannot vouch for (a link, another user's); view then says so and opens the panes with the default profile,
+# as it does when the file cannot be written: a view with long scrollback is better than none.
+view_profile() {
+  local print=$1 lines dir shown="" rc=0 name path out
+  VIEW_PROFILE=""
+  [ "$FAB_OS" = macos ] && [ "$VIEW_ITERM" = true ] || return 0
+  lines=$(cfg get display.scrollback) || return 0
+  [ "$lines" != inherit ] || return 0
+  dir=$(cfg get display.profile_dir) || return 0
+  [ -n "$dir" ] || return 0
+  # show checks the folder and the file as write does, and writes nothing. Exit 3: no folder, so no iTerm2
+  # that would read a profile.
+  shown=$(iterm_profile_rb show "$dir" "$TEAM" "$lines" 2>&1) || rc=$?
+  [ "$rc" != 3 ] || return 0
+  if [ "$rc" != 0 ]; then
+    echo "warning: the team's iTerm2 profile is not used, so the view's panes keep the scrollback of your default profile: $(log_field "$shown") (the folder is $(log_field "$dir"))" >&2
+    return 0
+  fi
+  name=$(printf '%s\n' "$shown" | sed -n 1p)
+  path=$(printf '%s\n' "$shown" | sed -n 2p)
+  if [ "$print" = 1 ]; then
+    # Comment lines of AppleScript, so the output is still a script. The path is one of the user's own, shown
+    # as it is: this is what view would write, to read or to compare.
+    echo "-- the panes use the iTerm2 profile $name (display.scrollback: $lines lines), which view writes before it runs this script:"
+    echo "-- file: $path"
+    echo "-- content: $(printf '%s\n' "$shown" | sed -n 3p)"
+    VIEW_PROFILE=$name
+    return 0
+  fi
+  # The record first: a view that ends between the two leaves a record of a file that is not there, which
+  # down removes without harm, and never a profile that nothing records.
+  if [ "$(cat "$VIEW_PROFILE_REC" 2>/dev/null)" != "$path" ] && ! write_whole "$VIEW_PROFILE_REC" "$path"; then
+    echo "warning: the team's iTerm2 profile is not written, so the view's panes keep the scrollback of your default profile: could not record its path in $(log_field "$VIEW_PROFILE_REC"), and down removes only a profile that is recorded there" >&2
+    return 0
+  fi
+  out=$(iterm_profile_rb write "$dir" "$TEAM" "$lines" 2>&1) || rc=$?
+  if [ "$rc" != 0 ]; then
+    echo "warning: the team's iTerm2 profile was not written, so the view's panes keep the scrollback of your default profile: $(log_field "$out") (the file is $(log_field "$path"))" >&2
+    return 0
+  fi
+  VIEW_PROFILE=$name
+}
+# view_profile_remove <yes>: at a down of the whole team, the team's iTerm2 profile, by its exact path. Only a
+# file view recorded writing, and only while the record is this team's profile path as this command works it
+# out: the record is a file in the state folder, and a path in it that is anything else (the home folder
+# changed since the view, or something else wrote the record) is not a path to remove a file at. Then nothing
+# is removed and down says so. The writer removes the file, with the checks a write has (never through a link).
+view_profile_remove() {
+  local yes=$1 was want out rc=0
+  [ -f "$VIEW_PROFILE_REC" ] && [ ! -L "$VIEW_PROFILE_REC" ] || return 0
+  was=$(cat "$VIEW_PROFILE_REC" 2>/dev/null) || return 0
+  want=$(cfg get display.profile_path 2>/dev/null) || want=""
+  if [ -z "$want" ] || [ "$was" != "$want" ]; then
+    echo "warning: the iTerm2 profile recorded in $(log_field "$VIEW_PROFILE_REC") is $(log_field "$was"), which is not this team's profile path${want:+ ($(log_field "$want"))}: not removed. If it is this team's, remove that one file by hand." >&2
+    return 0
+  fi
+  if [ "$yes" != 1 ]; then
+    echo "would remove the team's iTerm2 profile $(log_field "$want"); rerun with --yes"
+    return 0
+  fi
+  # The folder is the path's: the profile's file name holds no /.
+  out=$(iterm_profile_rb remove "${want%/*}" "$TEAM" 2>&1) || rc=$?
+  case $rc in
+    0) rm -f "$VIEW_PROFILE_REC"; echo "removed the team's iTerm2 profile $(log_field "$want")" ;;
+    # No folder any more: no file either, so the record goes.
+    3) rm -f "$VIEW_PROFILE_REC" ;;
+    *) echo "warning: the team's iTerm2 profile $(log_field "$want") was not removed: $(log_field "$out")" >&2 ;;
+  esac
 }
 
 # What up and view say on Linux, where there is no iTerm view (docs/design-linux.md, section 4).
@@ -2264,10 +2379,13 @@ cmd_view() {
   # The server every attach command names: the one this command's own tmux calls reach (attach_cmd).
   VIEW_SOCK=$(tmux_socket)
   if [ $print -eq 1 ]; then
+    view_profile 1
     view_script "$@"
     return 0
   fi
   command -v osascript >/dev/null || die "osascript not found (the iTerm view is macOS only)" # portable-ok: the view is macOS only, and this is its own check
+  # The team's profile is written here and nowhere else (#427): by a view that is about to open its panes.
+  view_profile 0
   wid=$(run_osa -e "$(view_script "$@")") || { echo "$wid" >&2; return 1; }
   echo "opened an iTerm tab with $# seat(s): $ordered"
   if [ "$VIEW_WINDOW" = full ]; then
@@ -3709,6 +3827,9 @@ cmd_down() {
       echo "would kill $(log_field "$lo_s") (role $(log_field "$lo_r"), started with the team file $(log_field "$(unhex "$lo_fx")"), a seat this team file no longer names); rerun with --yes"
     fi
   done <<<"$lo"
+  # The team's iTerm2 profile (#427), at a down of the whole team only: a down that names roles leaves a team
+  # whose view may be open. It never stops down: the seats are stopped, and the mark below is still to be made.
+  [ -n "$named" ] || view_profile_remove "$yes" || true
   if [ $marked = 1 ]; then
     trap - EXIT HUP INT PIPE TERM
     down_mark_end

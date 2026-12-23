@@ -317,6 +317,29 @@ for p in "$T/repo/.mcp.json" "$T/repo/.claude/settings.json" "$T/state/settings/
 done
 [ "$T" != "$RT" ] && [ -z "$missing" ] && ok "a protected path reached through a symlink is denied by both spellings" || { bad "configured spellings missing:$missing"; }
 rules $T/state/settings/w1.json deny | grep -E "^Edit\(/($RT|$T)/repo/\.claude/(\*\*|worktrees)" && bad "a deny covers <repo>/.claude/worktrees" || ok "no deny covers <repo>/.claude/worktrees (Claude Code's own worktrees stay editable)"
+# The team's iTerm2 profile (#427): the view writes it into the user's DynamicProfiles folder, and iTerm2 loads
+# what that folder holds, a command to run and text to send among it. So every seat has an Edit deny on the
+# profile's file, in both spellings, whether or not the folder is there yet. The home is a throwaway one, so the
+# folder is under $T (through the link) and the two spellings differ; lib/platform.rb gives the folder for a
+# home, so no path of the user's is spelled here.
+mkdir -p $T/hp
+hpd=$(ruby "$SRC/lib/platform.rb" iterm-profiles-dir "$T/hp" 2>/dev/null); hpr=$(ruby "$SRC/lib/platform.rb" iterm-profiles-dir "$RT/hp" 2>/dev/null)
+missing=""
+for r in em w1 w2; do
+  HOME=$T/hp ruby $SRC/lib/team_config.rb $T/team.yaml settings $r > $T/hp/$r.json 2>$T/hp/$r.err || missing="$missing $r:settings"
+  if [ "$FAB_OS" = macos ]; then
+    for p in "$hpd" "$hpr"; do
+      case $p in "$T"/hp/*|"$RT"/hp/*) rules $T/hp/$r.json deny | grep -qxF "Edit(/$p/fabrikito-tt.json)" || missing="$missing $r:$p" ;; *) missing="$missing $r:no-folder" ;; esac
+    done
+  else
+    rules $T/hp/$r.json deny | grep -qF "fabrikito-tt.json" && missing="$missing $r:has-one"
+  fi
+done
+if [ "$FAB_OS" = macos ]; then
+  [ -z "$missing" ] && [ "$hpd" != "$hpr" ] && [ ! -e $T/hp/Library ] && ok "every seat has an Edit deny on the team's iTerm2 profile, in both spellings, and settings makes no folder for it (#427)" || { bad "the Edit deny on the team's iTerm2 profile:$missing"; rules $T/hp/w1.json deny | grep -F "fabrikito-" | head -3; }
+else
+  [ -z "$missing" ] && [ -z "$(ls -A $T/hp | grep -v '\.json$' | grep -v '\.err$')" ] && ok "on Linux no seat has a deny for an iTerm2 profile: there is none (#427)" || bad "an iTerm2 profile deny on Linux:$missing"
+fi
 # The main checkout's shared git hooks and config, which git runs or reads in every worktree and in the
 # owner's own checkout (#590): an Edit deny on each for every seat, in both spellings. The * in
 # worktrees/*/ is a glob over each linked worktree's folder, so it is not escaped. The rest of .git/

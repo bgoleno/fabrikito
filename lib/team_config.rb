@@ -32,7 +32,7 @@ require 'pathname'
 # folder as getcwd returns it, which keeps every character. Dir.chdir changes the process's folder for the
 # block (it warns when nested and is not thread-safe): this file is run only as a script, never required
 # from inside another chdir block, and no thread is started before this line.
-Dir.chdir(__dir__) { require './platform'; require './from_label' }
+Dir.chdir(__dir__) { require './platform'; require './from_label'; require './iterm_profile' }
 
 # A message can hold a value from the team file, the environment or a file fabrikito does not own (a path, a
 # key, a YAML error quoting a line), so it is shown as log_field shows a field (#561): a control, line or bidi
@@ -160,7 +160,13 @@ TESTING_DEFAULT_PACE = 'balanced'
 # would be another key here, with its folder in REVIEW_FOLDERS.
 REVIEW_KEYS = %w[knowledge].freeze
 REVIEW_FOLDERS = { 'knowledge' => 'plugin/skills/knowledge/' }.freeze
-DISPLAY_KEYS = %w[iterm primary window].freeze
+DISPLAY_KEYS = %w[iterm primary window scrollback history].freeze
+# display.scrollback and display.history (#427): the lines each pane of the view keeps in iTerm2, and the lines
+# each seat's tmux pane keeps. Both are memory for as long as the team runs, so both are bounded by default.
+# The top value is the largest the profile's writer takes (lib/iterm_profile.rb).
+SCROLLBACK_DEFAULT = 1000
+HISTORY_DEFAULT = 10_000
+LINES_MAX = 999_999_999
 PROJECT_KEYS = %w[name url].freeze
 EFFORTS = %w[low medium high xhigh max].freeze
 REPO_KEYS = %w[path github base gate gate_timeout gate_max_blocks bootstrap copy docs_repos].freeze
@@ -789,6 +795,46 @@ class TeamConfig
 
   def view_window
     (display['window'] || 'full').to_s
+  end
+
+  # display.scrollback (#427): the lines of scrollback each pane of the view keeps, through the team's own
+  # iTerm2 profile, or 'inherit': the panes use the user's default profile and no profile is written.
+  def view_scrollback
+    display.key?('scrollback') ? display['scrollback'] : SCROLLBACK_DEFAULT
+  end
+
+  # display.history (#427): the lines of history each seat's tmux pane keeps (tmux's history-limit, which up
+  # sets on the seat's session and never on the server).
+  def view_history
+    display.key?('history') ? display['history'] : HISTORY_DEFAULT
+  end
+
+  def lines?(v)
+    v.is_a?(Integer) && v >= 0 && v <= LINES_MAX
+  end
+
+  # iTerm2's DynamicProfiles folder of this user and the team's profile in it (#427), or nil on Linux. They
+  # follow the home folder only, not display.iterm or display.scrollback: the file is denied to every seat
+  # whether or not this team file has the view write it today, and `down` finds it after the key changed.
+  def iterm_profile_dir
+    Platform.iterm_profiles_dir(home_utf8)
+  end
+
+  def iterm_profile_path
+    d = iterm_profile_dir
+    d && File.join(d, ItermProfile.file_name(@c['team'].to_s))
+  end
+
+  # What check warns about the view (#427): with display.scrollback: inherit the panes use the user's default
+  # iTerm2 profile, and where that keeps unlimited scrollback each pane grows for as long as it is open.
+  # iTerm2's preferences are read only in that case, and never written.
+  def view_warnings
+    return [] unless Platform.os == :macos && view_iterm == true && view_scrollback == 'inherit'
+    return [] unless Platform.iterm_default_unlimited(Platform.iterm_prefs(home_utf8))
+
+    ["warning: display.scrollback is 'inherit' and iTerm2's default profile keeps unlimited scrollback: each pane of the view " \
+     'keeps every line its seat prints, in memory, for as long as it is open. Set display.scrollback to a number of lines ' \
+     "(the default is #{SCROLLBACK_DEFAULT}), or turn unlimited scrollback off in that profile"]
   end
 
   def owner
@@ -2267,6 +2313,9 @@ class TeamConfig
       # and any plugin the team loads itself with --plugin-dir in args
       *args_plugin_paths(id),
       *wrapper_path,
+      # the team's iTerm2 profile (#427), which `view` writes and iTerm2 loads: a profile can carry a command
+      # to run and text to send when a pane opens. Denied whether or not the file or its folder is there.
+      *iterm_profile_path,
       # settings a worktree session reads from the main checkout's root, and the skills, agents and
       # commands it reads from there when its own checkout lacks them. Not all of .claude/: Claude
       # Code makes its own worktrees in .claude/worktrees/, and seats must be able to edit them.
@@ -3201,7 +3250,7 @@ class TeamConfig
   def warnings
     held_message_warnings + merge_warnings + triage_warnings + state_warnings + note_deny_warnings + memory_warnings + limit_warnings +
       git_dir_warnings +
-      project_settings_warnings + workdir_warnings
+      project_settings_warnings + workdir_warnings + view_warnings
   end
 
   # Two project roles on one folder (#411): allowed, as a project folder is not made or set up by up, but
@@ -3446,6 +3495,8 @@ class TeamConfig
     die "sessions.tmux_server must be 'own' or 'default'" unless TMUX_SERVERS.include?(tmux_server)
     die 'display.iterm must be true or false' unless [true, false].include?(view_iterm)
     die "display.window must be 'full' or 'keep'" unless %w[full keep].include?(view_window)
+    die "display.scrollback must be a whole number of lines (0 to #{LINES_MAX}) or 'inherit'" unless view_scrollback == 'inherit' || lines?(view_scrollback)
+    die "display.history must be a whole number of lines (0 to #{LINES_MAX})" unless lines?(view_history)
     die "display.primary '#{view_primary}' is not a role id (roles: #{roles.keys.join(' ')})" unless roles.key?(view_primary)
     bad = claude.keys - CLAUDE_KEYS
     die "unknown key(s) under 'sessions.claude': #{bad.join(', ')}" unless bad.empty?
@@ -3635,6 +3686,11 @@ when 'get'
   when 'display.iterm' then puts cfg.view_iterm
   when 'display.primary' then puts cfg.view_primary
   when 'display.window' then puts cfg.view_window
+  when 'display.scrollback' then puts cfg.view_scrollback
+  when 'display.history' then puts cfg.view_history
+  # The team's iTerm2 profile (#427): its folder and its file, each an empty line on Linux.
+  when 'display.profile_dir' then puts cfg.iterm_profile_dir.to_s
+  when 'display.profile_path' then puts cfg.iterm_profile_path.to_s
   when 'sessions.plugin' then puts(cfg.plugin? ? real_path(PLUGIN_DIR) : '')
   when 'sessions.wrapper' then puts(cfg.claude['wrapper'] ? cfg.expand(cfg.claude['wrapper']) : '')
   when 'state.dir' then puts cfg.state_dir
