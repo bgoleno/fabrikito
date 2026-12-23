@@ -1439,7 +1439,12 @@ BOOT_DIR="" BOOT_PID="" BOOT_NEW="" BOOT_ID=""
 BOOT_BRANCH="" BOOT_TIP=""
 setup_wanted() { [ -n "$BOOTSTRAP" ] || [ -n "$COPY_PATHS" ]; }
 setup_mark() { echo "$STATE/setup/$1"; }
-setup_done() { [ "$(cat "$(setup_mark "$1")" 2>/dev/null)" = "$(cd "$2" && pwd -P)" ]; }
+# File $1's content when it is a regular file and not a link; nothing, with status 1, otherwise (#209). The marks
+# and notes up keeps in the state folder are fabrikito's own: a FIFO at one would hold up or check in the read
+# until something wrote to it, and a link would make them decide from another file's content, so neither is read.
+# An accident guard, as say_state_get is: a file swapped in between the test and the read is not caught.
+plain_file_get() { [ -f "$1" ] && [ ! -L "$1" ] && cat "$1" 2>/dev/null; }
+setup_done() { [ "$(plain_file_get "$(setup_mark "$1")")" = "$(cd "$2" && pwd -P)" ]; }
 # A setup that has begun and not finished: the worktree's real path and the full commit it began at,
 # written before the copy and the bootstrap and removed with the mark's writing, or with the new
 # worktree when its setup fails. It is dropped too at the start of any seat (cmd_up), but only by an
@@ -1482,7 +1487,7 @@ setup_refusal() {
     echo "its HEAD (${head:-none}) is not contained in $BASE"
     return 0
   fi
-  [ "$(cat "$(setup_pending "$id")" 2>/dev/null)" != "$real_dir"$'\n'"$head" ] || return 1
+  [ "$(plain_file_get "$(setup_pending "$id")")" != "$real_dir"$'\n'"$head" ] || return 1
   if ! st=$(git -C "$dir" status --porcelain --untracked-files=all --ignore-submodules=none 2>/dev/null) || [ -n "$st" ]; then
     echo "it has changed or new files"
     return 0
@@ -1797,7 +1802,7 @@ cmd_check() {
     for r in $ROLES; do
       if alive "$r" && [ "$(seat_exe "$r")" = "$real" ]; then users="$users $r"; fi
     done
-    echo "            $(log_field "$d") ($(log_field "$(cat "$d/.how" 2>/dev/null || echo '?')")):${users:- no running seat}"
+    echo "            $(log_field "$d") ($(log_field "$(plain_file_get "$d/.how" || echo '?')")):${users:- no running seat}"
   done
   # Paths are shown as log_field shows a field (#561): a control or bidi character in the state folder, a seat's
   # folder or the claude path would act on the terminal. What is used is the path itself.
