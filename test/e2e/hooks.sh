@@ -379,8 +379,15 @@ tsok && [ "$(tsf 1)" = idle ] && tsnow 2 && ok "turn state: a session start afte
 tsput "$(printf 'working\t1000\t0f3c-cc33\t1000')"; tsr start '{"source":"compact"}'
 tsok && [ "$(tsf 1)" = working ] && [ "$(tsf 2)" = 1000 ] && [ "$(tsf 3)" = 0f3c-cc33 ] && tsnow 4 \
   && ok "turn state: a session start after a compaction (which can come in the middle of a turn) keeps the state and its start" || { bad "turn state: compact (rc=$rc)"; echo "$out"; cat "$TSR"; }
-rm -f "$TSR"; tsr start '{"source":"resume"}'
-tsok && [ ! -e "$TSR" ] && ok "turn state: a resume or compaction with no record makes none" || { bad "turn state: resume with no record (rc=$rc)"; cat "$TSR"; }
+rm -f "$TSR"; tsr start '{"source":"compact"}'
+tsok && [ ! -e "$TSR" ] && ok "turn state: a compaction with no record makes none" || { bad "turn state: compact with no record (rc=$rc)"; cat "$TSR"; }
+tsr start '{"source":"resume"}'
+tsok && [ "$(tsf 1)" = idle ] && tsnow 2 && ok "turn state: a resume with no record (up removed it: a seat started with --resume) is idle since now" || { bad "turn state: resume with no record (rc=$rc)"; cat "$TSR" 2>&1; }
+# Tool output cut in the middle of a surrogate pair holds a lone \u escape, which Ruby 2.6's json refuses: the
+# event still counts.
+tsput "$(printf 'idle\t1000\t\t1000')"
+tsr tool '{"tool_name":"Bash","tool_response":{"stdout":"cut \ud83d here, and \udc00 there"}}'
+tsok && [ "$(tsf 1)" = working ] && tsnow 2 && ok "turn state: an input with a lone surrogate escape is read, and counts" || { bad "turn state: a lone surrogate escape (rc=$rc)"; cat "$TSR"; }
 # A prompt id of another form is not kept: the record holds only what the recorder can vouch for.
 tsr prompt '{"prompt_id":"../../x\tworking\t1"}'
 tsok && [ "$(tsf 1)" = working ] && [ -z "$(tsf 3)" ] && [ "$(awk -F'\t' '{ print NF }' "$TSR")" = 4 ] && [ "$(wc -l < "$TSR" | tr -d ' ')" = 1 ] \
@@ -402,7 +409,8 @@ tsr prompt '{"prompt_id":"0f3c-ee55"}'; tsok && [ "$(tsf 1)" = idle ] && [ "$(cu
 rm -f "$TSR" "$T/ts-hard"; mkdir "$TSR"
 tsr stop '{}'; tsok && [ -d "$TSR" ] && [ -z "$(ls -A "$TSR")" ] && ok "turn state: a folder at the record is left alone" || { bad "turn state: a folder at the record (rc=$rc)"; ls -la "$TSR"; }
 rmdir "$TSR"; mkfifo "$TSR"; ts1=$(date +%s)
-tsr stop '{}'; ts2=$(date +%s)
+# Under a time limit of its own, so a recorder that waited on the FIFO fails this case instead of holding the run.
+out=$(printf '{}' | perl -e 'alarm 10; exec @ARGV' $SRC/lib/turn_state.sh $TS w9 stop 2>&1); rc=$?; ts2=$(date +%s)
 tsok && [ -p "$TSR" ] && [ $((ts2 - ts1)) -lt 5 ] && ok "turn state: a FIFO at the record is neither opened for a wait nor replaced ($((ts2 - ts1))s)" || { bad "turn state: a FIFO at the record (rc=$rc, $((ts2 - ts1))s)"; ls -la $TS/turns; }
 rm -f "$TSR"; rmdir "$TS/turns"; mkdir -p $T/ts-elsewhere; ln -s $T/ts-elsewhere $TS/turns
 tsr stop '{}'; tsok && [ -L $TS/turns ] && [ -z "$(ls -A $T/ts-elsewhere)" ] && ok "turn state: a folder that is a link is not written in" || { bad "turn state: a linked folder (rc=$rc)"; ls -la $T/ts-elsewhere; }

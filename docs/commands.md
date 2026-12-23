@@ -258,20 +258,26 @@ Options:
     `d`.
   - `no event 16m`: the seat read `working`, but its main conversation has fired no event for more than
     15 minutes, longer than a foreground command may run by default (Claude Code's Bash tool stops one at
-    10 minutes; a user setting can raise that limit, and a longer command then shows here too). An
-    interrupted turn (Escape) fires no event at all, and nor does a `claude` that died, so either shows
-    this way once the 15 minutes pass, and as `working` before.
+    10 minutes). An interrupted turn (Escape) fires no event at all, and nor does a `claude` that died, so
+    either shows this way once the 15 minutes pass, and as `working` before. So does a turn that waits
+    longer than that on one call of the main conversation: a command under a raised time limit, a
+    foreground subagent (whose own events are not the seat's), a long MCP call, or a permission dialog
+    or question nobody answers.
   - `?`: no record (a seat started before this release, until it is restarted, or one whose hooks are
     off: `check` names those), or a record `status` will not read: a link, anything but a regular file
-    with one name, or times from the future. `-`: the seat is down.
+    with one name, or times from the future. `-`: the seat is down. A seat just started reads `idle` once
+    its session has started.
   - What it misses. A seat whose turn ended while a subagent it started still runs reads `idle`: the
-    subagent's events are not the seat's. When the stop gate sends a seat back to work, the seat reads
-    `idle` for the few seconds until its next tool call. A turn spent waiting on one long command reads
-    `working`, with its last event as old as the command.
+    subagent's events are not the seat's. A gated seat reads `idle` while its stop gate runs (up to
+    `repo.gate_timeout`), and if the gate sends it back to work, until its next tool call; its `working`
+    age then counts from that call, not from the start of the turn. A turn spent waiting on one long
+    command reads `working`, with its last event as old as the command, until the 15 minutes pass.
   - Each seat's hook (`lib/turn_state.sh`, [The hooks](how-it-works.md#the-hooks)) writes
     `<state>/turns/<role>` at each `SessionStart`, prompt, tool call and stop of its main conversation:
     one line, written whole and renamed into place, never through a link or a file with a second name.
-    A seat's settings deny `Edit` on the folder, and `up` removes a seat's record when it starts it.
+    A seat's settings deny `Edit` on the folder, and `up` removes a seat's record when it starts it (and
+    refuses, before any seat starts, a folder at that name). A hook stopped at its 5-second limit can
+    leave a temporary file (`.<role>.*.tmp`) in the folder, which `status` does not read.
     `status` shows only the state and ages it computes, nothing of the file as text. Reading the column
     types into no pane and makes no tmux call.
 - `up` starts no seat in an existing worktree where a process is already at work: a seat of the same

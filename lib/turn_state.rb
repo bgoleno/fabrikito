@@ -21,7 +21,8 @@
 # - UserPromptSubmit fires for a say delivery and a SendMessage delivery, and also during a running turn with that
 #   turn's prompt id: a prompt with the id the record already has keeps the turn's start.
 # - Stop can fire twice for one prompt, when the stop gate sends the seat back to work: a tool call of the main
-#   conversation after a stop makes the seat working again. Until that call the record says idle, a few seconds.
+#   conversation after a stop makes the seat working again, with its age counted from that call. Stop handlers run
+#   side by side, so the record says idle while the gate runs and until that call.
 # - An interrupted turn (Escape) fires no event at all, Stop included, and a claude that died fires nothing
 #   either: so the record can say working when the seat is not. status shows a seat that reads working with no
 #   event for more than STALE as "no event <age>" instead.
@@ -121,10 +122,12 @@ module TurnState
     working = cur && cur[:state] == 'working'
     case event
     when 'start'
-      # startup and /clear begin a session with no turn. resume and compact keep what is there: a compaction can
-      # come in the middle of a turn. Anything else, or no source, changes nothing.
-      return { state: 'idle', since: now, prompt_id: '', last: now } if %w[startup clear].include?(input['source'])
-      return nil unless cur && %w[resume compact].include?(input['source'])
+      # startup and /clear begin a session with no turn, and so does a resume with no record (up removed it: a seat
+      # started with --resume or --continue). Otherwise resume and compact keep what is there: a compaction can come
+      # in the middle of a turn. Anything else, or no source, changes nothing.
+      src = input['source']
+      return { state: 'idle', since: now, prompt_id: '', last: now } if %w[startup clear].include?(src) || (src == 'resume' && !cur)
+      return nil unless cur && %w[resume compact].include?(src)
 
       cur.merge(last: now)
     when 'prompt'
@@ -135,19 +138,27 @@ module TurnState
     when 'tool'
       return cur.merge(last: now) if working
 
-      # The prompt id is kept through a stop, so a message that arrives after the stop gate sent the seat back
-      # keeps the turn's start (the prompt event then carries the same id).
+      # Working again after a stop (the stop gate sent the seat back), counted from now: the record keeps no older
+      # start. The prompt id is kept through the stop, so a message that arrives during the resumed turn, with that
+      # turn's id, does not start the count again.
       { state: 'working', since: now, prompt_id: cur ? cur[:prompt_id] : '', last: now }
     when 'stop'
       { state: 'idle', since: now, prompt_id: cur ? cur[:prompt_id] : '', last: now }
     end
   end
 
+  # Ruby 2.6's json refuses a \u escape of half a surrogate pair, which tool output cut in the middle of one can
+  # hold, and the whole event would be lost: each such escape becomes U+FFFD first, as lib/log_message.sh does.
+  def lone_surrogates_replaced(raw)
+    raw.to_s.b.gsub(/\\u[dD][89abAB]\h\h\\u[dD][c-fC-F]\h\h|\\u[dD][89a-fA-F]\h\h|\\./mn) { |m| m.bytesize == 6 ? '\\ufffd' : m }
+       .force_encoding('UTF-8')
+  end
+
   def record(state_dir, role, event, text)
     return unless EVENTS.include?(event) && role =~ ROLE_RE && !state_dir.to_s.empty?
 
     input = begin
-      JSON.parse(text)
+      JSON.parse(lone_surrogates_replaced(text))
     rescue JSON::ParserError, EncodingError
       nil
     end

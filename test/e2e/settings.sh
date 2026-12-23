@@ -1151,6 +1151,11 @@ $S -c $T/team.yaml down --yes em >/dev/null; TEAM_VIEW=0 $S -c $T/team.yaml up -
 [ ! -e $T/state/turns/em ] && [ -f $T/state/turns/w1 ] && tmux has-session -t '=tt-em:' 2>/dev/null \
   && ok "up removes the turn record of the seat it starts, and no other seat's (#315)" || { bad "up and the turn records (#315)"; ls -la $T/state/turns; }
 rm -f "$T/state/turns/em" "$T/state/turns/w1"; rmdir "$T/state/turns" 2>/dev/null
+# A folder at the record of a seat up is to start is refused before any seat starts (rm -f cannot remove it).
+mkdir -p "$T/state/turns/w2"; tsu=$(TEAM_VIEW=0 $S -c $T/team.yaml up --no-view w2 2>&1); tsurc=$?
+[ $tsurc != 0 ] && echo "$tsu" | grep -qF "$T/state/turns/w2 is not a file (a folder, or something else): up removes a seat's turn record when it starts the seat" \
+  && ! tmux has-session -t '=tt-w2:' 2>/dev/null && ok "up refuses a folder at the turn record of a seat it would start, before any seat starts (#315)" || { bad "up and a folder at a turn record (#315, rc=$tsurc)"; echo "$tsu" | tail -2; }
+rmdir "$T/state/turns/w2" "$T/state/turns" 2>/dev/null
 [ "$(cat $T/state/notes/em.md 2>&1)" = "Task: survive a restart" ] && ok "a seat's progress note survives down and up" || { bad "progress note after down/up"; ls -la $T/state/notes 2>&1; }
 echo "--- state: key (#264)"
 # The team file names the state folder: check, up, say and the prompts agree, with no link and no

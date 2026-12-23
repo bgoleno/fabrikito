@@ -1938,6 +1938,16 @@ cmd_up() {
     dirname "$CLAUDE_COPY"
     for a in $hdirs; do echo "$STATE/$a"; done
     printf '%s\n' "$ndir" "$tdir")
+  # The turn record of each seat this up starts (#315), which it removes just before that seat starts: here,
+  # before any seat starts, anything at it that rm -f cannot take away (a folder) is refused, so the refusal does
+  # not come between two seats. A link or a file is removed there, by name.
+  for r in $roles; do
+    if alive "$r"; then continue; fi
+    t="$STATE/turns/$r"
+    if [ -e "$t" ] && [ ! -L "$t" ] && [ ! -f "$t" ]; then
+      die "$t is not a file (a folder, or something else): up removes a seat's turn record when it starts the seat. Remove it, then run up again"
+    fi
+  done
   # State files are for the owner only, whatever umask up runs under: the state folder holds every seat's
   # prompt, settings and notes and the message log. mkdir -m sets the mode only on a folder it creates,
   # so chmod takes group and other permission off one that was there too. It takes nothing else: the
