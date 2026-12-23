@@ -710,7 +710,13 @@ nx=$(rr_up w33); rc=$?
 rr_end w33; rm -f "$T/l209-mark" "$T/l209-pend"
 # check lists each claude copy in the state folder with how it was made, from the .how beside it: a FIFO there
 # held check, and through a link it showed another file's content. Either is shown as a missing note is, `?`.
-c209=$T/state-rr/bin/claude-e2e209; mkdir -p $c209 && : > $c209/claude && mkfifo $c209/.how
+# A regular note is shown as before: no other case checks that line.
+c209=$T/state-rr/bin/claude-e2e209; mkdir -p $c209 && : > $c209/claude && echo e2e209-how-regular > $c209/.how
+ck=$(TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml check 2>&1)
+echo "$ck" | grep -qxF "            $c209 (e2e209-how-regular): no running seat" \
+  && ok "check shows how a claude copy was made from a regular .how beside it, as before (#209)" \
+  || { bad "check shows how a claude copy was made from a regular .how beside it, as before (#209)"; echo "$ck" | grep -F "$c209"; }
+rm -f "$c209/.how"; mkfifo $c209/.how
 r209 $c209/.how 60 env TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml check
 [ -z "$r209_late" ] && echo "$r209_out" | grep -qxF "            $c209 (?): no running seat" \
   && ok "check with a FIFO at a claude copy's .how finishes, and shows ? for how the copy was made (#209)" \
