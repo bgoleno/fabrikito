@@ -47,12 +47,15 @@ the reference for each key, and the file to copy.
   `enforce`. With `warn`, `up` makes a team key in `<state>/key/` before any seat starts, and a full `down`
   removes it; this version does nothing more, so no message is tagged or checked yet. `check` shows the mode
   on its `messages` line when it is not `off`, and `status` says whether a key exists and since when.
-  `check` and `up` refuse `enforce`, a value that is no mode (YAML reads a bare `on` or `yes` as `true`,
-  which is refused; a bare `off` is `off`), and a key folder or file that is a link or not the user's own
-  with owner-only access; `down` and `status` still run. With `off`, nothing of the team's own changes:
-  no key, and the same rules, prompts and `check` output as before. The one difference is the `Read` deny
-  on each other team's key that every team's seats get. [Safety](safety.md) says what the key proves and
-  what it does not.
+  Every command refuses a value that is no mode (YAML reads a bare `on` or `yes` as `true`, which is
+  refused; a bare `off` is `off`). `check` and `up` also refuse `enforce`, and a key folder or file that is
+  a link or not the user's own with owner-only access; `down` and `status` still run with those. With
+  seats of the team running and no key, `up` makes none and refuses: a seat started with `off` has no deny
+  on a key, so run a full `down`, then `up`. With `off` and no key folder, nothing of the team's own
+  changes: no key, and the same rules, prompts and `check` output as before. The one difference is the
+  `Read` deny on each other team's key that every team's seats get. A key folder left from an earlier run
+  while the mode is `off` still gets this team's denies, until a full `down` removes it.
+  [Safety](safety.md) says what the key proves and what it does not.
 - `sessions`: tmux name prefix, an optional claude `wrapper`, `args`, and an optional default `model`,
   `effort` and `permission_mode`. Unset means the flag is omitted and the seat inherits
   `~/.claude/settings.json`. `check` and `up` refuse a prompt in `args` (`-p`, `--print`, `--prefill`,

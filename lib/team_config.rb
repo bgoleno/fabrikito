@@ -1869,6 +1869,17 @@ class TeamConfig
     File.join(key_dir, KEY_FILE)
   end
 
+  # Whether anything is at the key folder's path, a link included. One that cannot be examined counts as there, so
+  # the deny it decides is written (key_rules).
+  def key_folder?
+    File.lstat(key_dir)
+    true
+  rescue Errno::ENOENT, Errno::ENOTDIR
+    false
+  rescue SystemCallError
+    true
+  end
+
   # Why the team key's folder or file may not be used, or nil when it may or is not there (#332, #194): check and
   # up refuse it, and up makes, replaces and reads nothing there. lstat, so a link is seen as a link and never
   # followed. The folder must be a real folder of this user's with no group or other permission; the file a
@@ -1892,22 +1903,38 @@ class TeamConfig
     nil
   end
 
-  # Makes the team key (#332): up calls it with the mode not off, before any seat starts. replace: true, when no
-  # seat of the team is running, puts a new key in place whether or not one is there, so a key left from an
-  # earlier run (a crash, a server that stopped without down) never verifies a tag made in that run. replace:
-  # false, with seats running, makes one only when none is there, and keeps the one those seats use.
-  # The key is KEY_BYTES from SecureRandom (the system's secure random source). It is written to a new file made
-  # with O_CREAT, O_EXCL and O_NOFOLLOW and mode 600, so it is owner-only from its creation (a umask only takes
-  # bits away) and nothing already at that name is written to or through. Then it is renamed into place (replace),
-  # or linked into place, which fails when a key is there, so of two such runs one key stays; the new name is then
-  # removed. No reader sees a partial key or a wider mode. Two runs that both replace end with one key, the last
-  # renamed. The folder is made with mode 700 and never chmoded (a chmod follows a link): one that is there and not
-  # owner-only is refused. The key is never printed, logged or passed on: what this returns names the file.
+  # Makes or keeps the team key (#332): up calls it with the mode not off, before any seat starts.
+  # - replace: true, when no seat of the team is running, puts a new key in place whether or not one is there, so a
+  #   key left from an earlier run (a crash, a server that stopped without down) never verifies a tag made in that run.
+  # - replace: false, with seats running, keeps the key those seats use and never makes one (tl and sec on #332). A
+  #   seat that runs while there is no key may have been started with the mode off, so with no deny on a key, and it
+  #   keeps its settings until it restarts: up refuses, and says to run a full down first.
+  # A new key is KEY_BYTES from SecureRandom (the system's secure random source). It is written to a new file made
+  # with O_CREAT, O_EXCL and O_NOFOLLOW and mode 600, so it is owner-only from its creation (a umask only takes bits
+  # away) and nothing already at that name is written to or through, then fsynced and renamed into place. No reader
+  # sees a partial key or a wider mode, and two runs that both replace end with one key, the last renamed. Before the
+  # rename the folder is looked at again: if it is no longer the folder that was checked (a link, or another folder
+  # put in its place), nothing is renamed and the new file is removed (sec on #332). The folder is made with mode 700
+  # and never chmoded (a chmod follows a link): one that is there and not owner-only is refused. The key is never
+  # printed, logged or passed on: what this returns names the file.
   def key_make(replace:)
     fail_with = lambda do |why|
       die "the team key cannot be made: #{why}. Remove #{key_dir} and what is in it, then run up again"
     end
     p = key_problem and fail_with.call(p)
+    unless replace
+      # key_problem has refused a key that is a link or not a regular file, so one that lstat finds is the key.
+      kept = begin
+        File.lstat(key_path).file?
+      rescue SystemCallError
+        false
+      end
+      return 'kept' if kept
+
+      die 'there is no team key and seats of the team are running: one started without a key may have no deny on ' \
+          'it (a seat started with message_check off has none), so up makes the key only when no seat of the team ' \
+          'runs. Run a full down (down --yes), then up'
+    end
     begin
       Dir.mkdir(key_dir, 0o700)
     rescue Errno::EEXIST
@@ -1917,28 +1944,24 @@ class TeamConfig
     end
     # Again after the mkdir: another run may have made the folder, or something else may be there now.
     p = key_problem and fail_with.call(p)
-    return 'kept' if !replace && File.exist?(key_path)
 
     tmp = File.join(key_dir, ".#{KEY_FILE}.#{SecureRandom.hex(8)}.tmp")
     made = false
     begin
+      before = File.lstat(key_dir)
       File.open(tmp, File::WRONLY | File::CREAT | File::EXCL | File::NOFOLLOW, 0o600) do |f|
         made = true
         f.write(SecureRandom.random_bytes(KEY_BYTES))
         f.flush
         f.fsync
       end
-      if replace
-        File.rename(tmp, key_path)
-        made = false
-        return 'made'
+      now = File.lstat(key_dir)
+      unless now.directory? && !now.symlink? && now.dev == before.dev && now.ino == before.ino
+        die "the team key's folder #{key_dir} changed while the key was written, so no key was put in place. Run up again"
       end
-      begin
-        File.link(tmp, key_path)
-        'made'
-      rescue Errno::EEXIST
-        'kept'
-      end
+      File.rename(tmp, key_path)
+      made = false
+      'made'
     rescue SystemCallError => e
       die "the team key could not be written to #{key_path} (#{e.message})"
     ensure
@@ -1950,17 +1973,30 @@ class TeamConfig
   # left after the team went back to off goes too. It removes only by known names inside a real folder: the key
   # file and the temporary files key_make makes, each unlinked (a link is removed, never followed), then the folder
   # if that empties it. A folder that is a link or no folder is left alone, and nothing is removed through it.
-  # Returns the lines down prints; none when there is no key folder.
-  def key_remove
+  # Returns the lines down prints; none when there is no key folder. dry: true (down without --yes) removes nothing
+  # and says what the run with --yes would do, by the same tests (tl on #332).
+  def key_remove(dry: false)
     d = key_dir
     st = begin
       File.lstat(d)
     rescue Errno::ENOENT
       return []
     rescue SystemCallError => e
-      return ["left the team key's folder #{log_field(d)} alone: it could not be examined (#{log_field(e.message)})"]
+      return ["#{dry ? 'would leave' : 'left'} the team key's folder #{log_field(d)} alone: it could not be examined (#{log_field(e.message)})"]
     end
-    return ["left #{log_field(d)} alone: it is a symlink or not a folder, so nothing was removed through it (check and up refuse it)"] if st.symlink? || !st.directory?
+    if st.symlink? || !st.directory?
+      return ["would leave #{log_field(d)} alone: it is a symlink or not a folder, so nothing would be removed through it"] if dry
+
+      return ["left #{log_field(d)} alone: it is a symlink or not a folder, so nothing was removed through it"]
+    end
+    if dry
+      there = begin
+        File.lstat(key_path)
+      rescue SystemCallError
+        nil
+      end
+      return there ? ["would remove the team key #{log_field(key_path)}; rerun with --yes"] : []
+    end
 
     out = []
     tmp_re = /\A\.#{Regexp.escape(KEY_FILE)}\.[0-9a-f]+\.tmp\z/
@@ -1987,11 +2023,16 @@ class TeamConfig
   # and no key folder, so an off team's status is what it was.
   def key_status
     p = key_problem
-    return "key       : #{log_field(p)}: check and up refuse it" if p
+    if p
+      return "key       : #{log_field(p)}: check and up refuse it" if key_on?
+
+      return "key       : #{log_field(p)}: up uses no key while message_check is off"
+    end
 
     st = (File.lstat(key_path) rescue nil)
     if st.nil?
-      return File.exist?(key_dir) || key_on? ? "key       : none#{key_on? ? ' (up makes it)' : ''}" : nil
+      # Only warn makes a key (check and up refuse enforce), and only with no seat of the team running.
+      return File.exist?(key_dir) || key_on? ? "key       : none#{message_check == 'warn' ? ' (up makes it when no seat of the team runs)' : ''}" : nil
     end
 
     made = "made #{st.mtime.strftime('%Y-%m-%d %H:%M:%S')} (#{log_field(key_path)})"
@@ -2010,10 +2051,13 @@ class TeamConfig
   end
 
   # The team key's rules for this team's seats (#332): Read and Edit deny on its folder and all in it, in both
-  # spellings, as the triage folder's are built. None with the mode off, so an off team's own rules are the
-  # base's (tl on #332). No seat is excepted: nothing in this version reads the key but the launcher.
+  # spellings, as the triage folder's are built. With the mode not off; and with it off while a key folder is
+  # there, left from an earlier run (the mode set back to off while seats ran): a seat started then is denied it
+  # too, since up in warn keeps the key while seats run (key_make). With the mode off and no key folder, none, so
+  # an off team's own rules are the base's (tl on #332). No seat is excepted: nothing in this version reads the
+  # key but the launcher.
   def key_rules
-    return [] unless key_on?
+    return [] unless key_on? || key_folder?
 
     [spelled(key_dir), real_path(key_dir)].uniq.flat_map do |p|
       e = glob_escape(p)
@@ -3937,13 +3981,14 @@ when 'role'
   else die "unknown role key '#{key}'"
   end
 # The team key (#332): `key make [--replace]` (up, with the mode not off; --replace when no seat of the team runs),
-# `key remove` (a full down that leaves nothing running) and `key status` (status). None prints the key.
+# `key remove [--dry-run]` (a full down that leaves nothing running; --dry-run for down without --yes) and
+# `key status` (status). None prints the key.
 when 'key'
   case args[0]
   when 'make'
     how = cfg.key_make(replace: args[1] == '--replace')
     puts(how == 'made' ? "key       : a new team key, #{log_field(cfg.key_path)}" : "key       : kept the team key the running seats use, #{log_field(cfg.key_path)}")
-  when 'remove' then puts cfg.key_remove
+  when 'remove' then puts cfg.key_remove(dry: args[1] == '--dry-run')
   when 'status' then s = cfg.key_status; puts s if s
   else die 'key needs make, remove or status'
   end

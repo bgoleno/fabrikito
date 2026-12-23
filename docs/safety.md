@@ -111,8 +111,11 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   bytes from the system's secure random source, in `<state>/key/team.key`, a file of mode 600 in a folder of
   mode 700. It is written to a new owner-only file and renamed into place, so no reader sees part of a key or
   a wider mode. With no seat of the team running, `up` replaces any key left from an earlier run (a crash, or
-  a server that stopped without `down`); with seats running, it keeps the one they use. A full `down --yes`
-  that leaves nothing of the team running removes it, whatever the mode, and so does `pause`. `check` and
+  a server that stopped without `down`); with seats running, it keeps the one they use, and with no key it
+  makes none and refuses, since a running seat may have been started with `off` and has no deny on a key: run
+  a full `down`, then `up`. A full `down --yes` that leaves nothing of the team running removes it, whatever
+  the mode, also when it runs in a seat of the team and its own session's end stops it, and so does `pause`.
+  While the mode is `off`, a key folder left from an earlier run still gets this team's denies. `check` and
   `up` refuse a key folder that is a link, is not this user's or is not owner-only, and a key file that is a
   link, is not this user's regular file, has a second hard link or has group or other permission; `down`
   removes nothing through a linked folder. Every seat of this team gets a `Read` and an `Edit` deny on
