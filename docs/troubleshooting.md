@@ -86,6 +86,12 @@ example. Stop the seat, then run `./fabrikito migrate <role>`, which removes tha
 or untracked files, a branch checked out, or commits that are not in the base, and any worktree a
 running process works in: move that work by hand first. See [The commands](commands.md#the-commands).
 
+When the message goes on "registered but not on disk", no worktree with that name is there: the
+repository only still lists one, as a checkout copied from another host lists that host's worktrees.
+`migrate` has nothing to move then. If the path is on a volume that is not mounted, mount it and run
+`up` again. Otherwise run `git -C <the project's checkout> worktree prune`, which drops the listing of
+each worktree that is not on disk, then run `up` again.
+
 ### `up` stops: "cannot list the worktrees ... (needs git 2.36 or later)"
 
 The launcher reads worktree paths with `git worktree list -z`, which git 2.36 added. Update git. See
