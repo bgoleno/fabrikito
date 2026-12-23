@@ -663,8 +663,10 @@ git -C $T/repo branch -q -D origin/main; rr_end w22; rr_end w23
 # them decide from another file's content. r209 <fifo> <seconds> <command...> runs the command, with its output
 # in r209_out and its status in r209_rc, and gives it that long. A command still running then is held in a read
 # of the FIFO: r209_late is set, and the FIFO is opened for reading and writing and closed again, which ends that
-# read (such an open never waits for the other end, so it cannot hold the test when nothing reads), until the
-# command has finished. Stopping the command's shell instead would leave its reader held for the rest of the run.
+# read (such an open never waits for the other end, so it cannot hold the test when nothing reads), for up to 60
+# seconds. Stopping the command's shell instead would leave its reader held for the rest of the run. A command
+# still running after those 60 seconds is held by something else: r209_late is `stuck`, and its shell and that
+# shell's own children are stopped, so the case fails and the run goes on (a process further down may be left).
 r209() {
   local fifo=$1 secs=$2 pid i; shift 2; r209_late=
   "$@" > $T/r209.out 2>&1 & pid=$!
@@ -673,6 +675,7 @@ r209() {
     r209_late=1
     for i in $(seq 1 600); do kill -0 $pid 2>/dev/null || break; [ ! -p "$fifo" ] || : <> "$fifo"; sleep 0.1; done
   fi
+  if kill -0 $pid 2>/dev/null; then r209_late=stuck; pkill -P $pid 2>/dev/null; kill $pid 2>/dev/null; fi
   wait $pid; r209_rc=$?; r209_out=$(cat $T/r209.out)
 }
 r209_real() { (cd "$VOL/$ROOT/team-$1" && pwd -P); } # the worktree's real path, as up writes it in a mark
@@ -727,6 +730,15 @@ ck=$(TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml check 2>&1)
   && ok "check does not follow a link at a claude copy's .how: the link's target is not shown, and the note shows ? (#209)" \
   || { bad "check does not follow a link at a claude copy's .how: the link's target is not shown, and the note shows ? (#209)"; echo "$ck" | grep -F -e "$c209" -e e2e209; }
 rm -f "$c209/.how" "$c209/claude" "$T/l209-how"; rmdir "$c209"
+# A link at a copy's folder itself, to a folder with a regular .how: up makes no such link, and through it check
+# showed the other folder's note. It is still listed, with ? for its note.
+l209d=$T/l209-dir; c209l=$T/state-rr/bin/claude-e2e209l
+mkdir -p $l209d && : > $l209d/claude && echo e2e209-dir-link-target > $l209d/.how && ln -s $l209d $c209l
+ck=$(TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml check 2>&1)
+! echo "$ck" | grep -qF e2e209-dir-link-target && echo "$ck" | grep -qxF "            $c209l (?): no running seat" \
+  && ok "check does not read .how through a link at a claude copy's folder: the other folder's note is not shown, and the note shows ? (#209)" \
+  || { bad "check does not read .how through a link at a claude copy's folder: the other folder's note is not shown, and the note shows ? (#209)"; echo "$ck" | grep -F -e "$c209l" -e e2e209; }
+rm -f "$c209l" "$l209d/.how" "$l209d/claude"; rmdir "$l209d"
 # up starts no seat in an existing worktree where a process is already at work. `alive` asks only the tmux
 # server up reaches, so a seat of the same team on another server looks down, and up would start a second
 # session in its worktree. One lsof call answers for every role this up would start, before anything is
