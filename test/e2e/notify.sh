@@ -1,0 +1,158 @@
+# Sourced by test/e2e.sh, in its shell and in the order of AREAS there (#70); not run alone.
+# The owner's notifier (#830, part A of the merge policy #828): the notify key, the record up keeps of it, and
+# fabrikito notify. A stand-in notifier, in this file, records each argv it is given, one argument per line; what
+# it does next is read from a file the cases write (ok, fail or hang).
+echo "--- the owner's notifier: notify: and fabrikito notify (#830)"
+NT=$T/nt; mkdir -p $NT/bin $NT/proj
+NTST=$T/ntst
+nt_h1=0123456789abcdef0123456789abcdef01234567
+cat > $NT/bin/notifier <<NTEOF
+#!/bin/sh
+{ echo "--- \$#"; for a; do printf '[%s]\n' "\$a"; done; } >> $NT/calls
+case \$(cat $NT/mode 2>/dev/null) in
+  fail) echo "stand-in failed"; exit 1 ;;
+  hang) sleep 300 & echo \$! > $NT/child; echo \$\$ > $NT/self; sleep 300 ;;
+esac
+echo "stand-in sent"
+NTEOF
+sed "s#$NT/calls#$NT/calls2#" $NT/bin/notifier > $NT/bin/notifier2
+chmod 755 $NT/bin/notifier $NT/bin/notifier2
+# nt_yaml <file> <notify command, as a YAML list> [<github>]: a team on a server of its own, with em (may_merge) and
+# w1, both stand-in seats in one project folder outside the repository, and that notify: (none when empty).
+nt_yaml() {
+  local nfy=""
+  [ -z "$2" ] || nfy="notify: { command: $2, timeout: 2 }"$'\n'
+  printf 'team: nt\nrepo: { path: %s/repo, github: "%s" }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { prefix: nt, tmux_server: own, claude: { wrapper: %s/bin/wrap } }\n%sroles:\n  em: { title: EM, workdir: { type: project, path: %s/proj }, prompt_text: "em", may_merge: true }\n  w1: { title: W1, workdir: { type: project, path: %s/proj }, prompt_text: "w1" }\n' \
+    $T "${3:-acme/widgets}" $VOL $ROOT $T "$nfy" $NT $NT > "$1"
+}
+nt_yaml $T/nt.yaml "[$NT/bin/notifier, --topic, team]"
+# nt <env assignments...> <fabrikito arguments...>: runs it on this team's state folder, with TMUX, TEAM_ROLE and
+# TEAM_CONFIG unset unless an assignment sets one; sets out and rc.
+nt() { out=$(env -u TMUX -u TMUX_TMPDIR -u TEAM_ROLE -u TEAM_CONFIG TEAM_STATE_DIR=$NTST TEAM_VIEW=0 "$@" 2>&1 </dev/null); rc=$?; }
+# nt_up_detached [<role>...]: up, run where no seat and no tmux server is among its ancestors: its parent exits at
+# once, so it is re-parented to pid 1, as a command started from a plain terminal is outside every seat. (Run from a
+# seat, the e2e's own ancestors hold that seat's tmux server, and up would rightly leave the record alone.) Waits up
+# to 60s; sets out and rc.
+nt_up_detached() {
+  rm -f "$NT/up.rc" "$NT/up.out"
+  ( ( env -u TMUX -u TMUX_TMPDIR -u TEAM_ROLE -u TEAM_CONFIG TEAM_STATE_DIR=$NTST TEAM_VIEW=0 $S -c $T/nt.yaml up --no-view "$@" > "$NT/up.out" 2>&1 </dev/null; echo $? > "$NT/up.rc" ) & )
+  local i; for i in $(seq 1 300); do [ -s "$NT/up.rc" ] && break; sleep 0.2; done
+  rc=$(cat "$NT/up.rc" 2>/dev/null); out=$(cat "$NT/up.out" 2>/dev/null)
+}
+# nt_send <role> <PR> <head> <reason>: fabrikito notify from that role.
+nt_send() { local r=$1; shift; nt TEAM_ROLE=$r $S -c $T/nt.yaml notify "$@"; }
+nt_calls() { cat $NT/calls 2>/dev/null | grep -c '^--- '; }
+nt_log() { cut -f2-5 $NTST/notify/log 2>/dev/null; }
+nt_rec=$NTST/notify/command.json
+
+# The key: check shows it, refuses the host file setting it, and refuses a program where a seat writes.
+nt $S -c $T/nt.yaml check
+[ $rc = 0 ] && echo "$out" | grep -qxF "notify    : $NT/bin/notifier (2s), with an Edit deny on the program in every seat" \
+  && ok "check shows the notifier's program and time limit, and names its Edit deny" || { bad "check's notify line (rc=$rc)"; echo "$out" | grep -i notify; echo "$out" | tail -3; }
+nt_yaml $T/nt-none.yaml ""
+nt $S -c $T/nt-none.yaml check
+[ $rc = 0 ] && echo "$out" | grep -qxF "notify    : none" && ok "check shows notify: none for a team file without the key" || { bad "check without notify (rc=$rc)"; echo "$out" | tail -3; }
+nt_yaml $T/nt-h.yaml ""; printf 'notify: { command: [%s/bin/notifier] }\n' $NT > $T/nt-h.host.yaml
+nt $S -c $T/nt-h.yaml check
+[ $rc != 0 ] && echo "$out" | grep -qF "key notify is not one a host file may set" && ok "a host file may not set notify" || { bad "notify in a host file (rc=$rc)"; echo "$out" | tail -3; }
+printf '#!/bin/sh\n' > $NT/proj/inside; chmod 755 $NT/proj/inside; ln -sf $NT/proj/inside $NT/bin/link-in
+printf '#!/bin/sh\n' > $NT/bin/plain; chmod 644 $NT/bin/plain
+for c in "inside:$NT/proj/inside:is inside the working folder of em" "link:$NT/bin/link-in:(its real path is" "plain:$NT/bin/plain:is not executable" "relative:bin/notifier:is not an absolute path"; do
+  n=${c%%:*}; c=${c#*:}; p=${c%%:*}; w=${c#*:}
+  nt_yaml $T/nt-$n.yaml "[$p]"
+  nt $S -c $T/nt-$n.yaml check
+  [ $rc != 0 ] && echo "$out" | grep -qF "notify.command: " && echo "$out" | grep -qF "$w" \
+    && ok "check refuses a notify program that $w ($n)" || { bad "check with a notify program: $n (rc=$rc)"; echo "$out" | tail -3; }
+done
+
+# up records the notifier for em, from outside every seat, and every seat's settings deny Edit on the program.
+nt_up_detached
+[ "$rc" = 0 ] && [ -f "$nt_rec" ] && ruby -rjson -e 'r = JSON.parse(File.read(ARGV[0])); exit(r["command"] == [ARGV[1], "--topic", "team"] && r["timeout"] == 2 ? 0 : 1)' "$nt_rec" "$NT/bin/notifier" \
+  && [ "$(fs_mode "$nt_rec")" = 600 ] && [ "$(fs_mode "$NTST/notify")" = 700 ] \
+  && ok "up from outside every seat records em's notifier, owner-only, in the state folder" || { bad "up's notifier record (rc=$rc)"; echo "$out" | tail -3; cat "$nt_rec" 2>&1; }
+grep -qF "Edit(/$NT/bin/notifier)" $NTST/settings/w1.json && grep -qF "Edit(/$(cd $NTST && pwd -P)/notify/**)" $NTST/settings/w1.json \
+  && ok "every seat has an Edit deny on the notify program and on the notify record's folder" || bad "the notify denies in w1's settings"
+
+# A send: the message is one argument, exactly as the launcher builds it, after the recorded argv.
+echo ok > $NT/mode; rm -f "$NT/calls"
+nt_send em 12 $nt_h1 gate-change
+[ $rc = 0 ] && [ "$(cat $NT/calls)" = "--- 3
+[--topic]
+[team]
+[acme/widgets PR #12 at 0123456 needs you: the gate changes]" ] && echo "$out" | grep -qF "notify: sent:" \
+  && ok "notify runs the recorded program with the message as one last argument, as the launcher built it" || { bad "a notify send (rc=$rc)"; echo "$out"; cat $NT/calls; }
+nt_send em 12 $nt_h1 gate-change
+[ $rc = 0 ] && [ "$(nt_calls)" = 1 ] && echo "$out" | grep -qF "was sent already" \
+  && ok "a second notify for the same PR, head and reason sends nothing and exits 0" || { bad "a second notify (rc=$rc, calls $(nt_calls))"; echo "$out"; }
+
+# Refusals before any send: a role without may_merge, a reason off the list, and no TEAM_ROLE.
+nt_send w1 12 $nt_h1 check-failed; r1=$rc; o1=$out
+nt_send em 12 $nt_h1 bogus; r2=$rc; o2=$out
+nt $S -c $T/nt.yaml notify 12 $nt_h1 merged; r3=$rc; o3=$out
+[ $r1 != 0 ] && echo "$o1" | grep -qF "does not have may_merge: true" && [ $r2 != 0 ] && echo "$o2" | grep -qF "the reason must be one of" \
+  && [ $r3 != 0 ] && echo "$o3" | grep -qF "TEAM_ROLE is not set" && [ "$(nt_calls)" = 1 ] \
+  && ok "notify refuses a role without may_merge, a reason off the list, and a call with no TEAM_ROLE, sending nothing" || { bad "notify refusals ($r1 $r2 $r3)"; echo "$o1"; echo "$o2"; echo "$o3"; }
+
+# A message refused: a repo.github that would make it start with '-' sends nothing, and the refusal is logged. One
+# with a control character never gets that far: the team file is refused (repo.github must be owner/name).
+nt_yaml $T/nt-dash.yaml "[$NT/bin/notifier, --topic, team]" "-evil/widgets"
+nt TEAM_ROLE=em $S -c $T/nt-dash.yaml notify 20 $nt_h1 merged; r1=$rc; o1=$out
+nt_yaml $T/nt-ctl.yaml "[$NT/bin/notifier, --topic, team]" 'acme/wid\tgets'
+nt TEAM_ROLE=em $S -c $T/nt-ctl.yaml notify 21 $nt_h1 merged; r2=$rc; o2=$out
+[ $r1 != 0 ] && echo "$o1" | grep -qF "starts with '-'" && nt_log | grep -qxF "20	$nt_h1	merged	message-refused" \
+  && [ $r2 != 0 ] && echo "$o2" | grep -qF "repo.github must be owner/name" && [ "$(nt_calls)" = 1 ] \
+  && ok "a message that would start with '-' is not sent and is logged; a repo.github with a control character is refused" || { bad "a refused message ($r1 $r2)"; echo "$o1"; echo "$o2"; nt_log; }
+
+# A notifier that forks a child and sleeps: both are stopped at the time limit (2s), the failure is logged, and
+# status names it.
+echo hang > $NT/mode; rm -f "$NT/child" "$NT/self"
+t0=$(date +%s); nt_send em 13 $nt_h1 owner-question; t1=$(date +%s); sleep 1
+nt_child=$(cat $NT/child 2>/dev/null); nt_self=$(cat $NT/self 2>/dev/null)
+[ $rc != 0 ] && [ $((t1 - t0)) -lt 15 ] && [ -n "$nt_child" ] && ! kill -0 "$nt_child" 2>/dev/null && [ -n "$nt_self" ] && ! kill -0 "$nt_self" 2>/dev/null \
+  && nt_log | grep -qxF "13	$nt_h1	owner-question	timeout" \
+  && ok "a notifier that forks and sleeps is stopped at its time limit with its child, and the timeout is logged" || { bad "notify timeout (rc=$rc, $((t1 - t0))s)"; echo "$out"; nt_log; }
+[ -n "$nt_child" ] && kill "$nt_child" 2>/dev/null; [ -n "$nt_self" ] && kill "$nt_self" 2>/dev/null
+nt $S -c $T/nt.yaml status
+echo "$out" | grep -qF "NOTICE the last notification failed: PR #13, owner-question, at " && echo "$out" | grep -qF "(timeout)" \
+  && ok "status names the notification that timed out" || { bad "status after a timed-out notification"; echo "$out" | tail -3; }
+
+# A notifier that exits 1: logged, named by status until a later send succeeds, and not tried again within the hour.
+echo fail > $NT/mode
+nt_send em 14 $nt_h1 check-failed; r1=$rc
+n=$(nt_calls); nt_send em 14 $nt_h1 check-failed; r2=$rc; o2=$out
+nt $S -c $T/nt.yaml status; s1=$out
+[ $r1 = 1 ] && nt_log | grep -qxF "14	$nt_h1	check-failed	1" && [ $r2 != 0 ] && echo "$o2" | grep -qF "at most once an hour" && [ "$(nt_calls)" = "$n" ] \
+  && echo "$s1" | grep -qF "NOTICE the last notification failed: PR #14, check-failed" \
+  && ok "a notifier that exits 1 is logged, named by status, and not tried again within the hour" || { bad "a failing notifier ($r1 $r2)"; echo "$o2"; nt_log; echo "$s1" | tail -2; }
+echo ok > $NT/mode
+nt_send em 15 $nt_h1 merged; r1=$rc
+nt $S -c $T/nt.yaml status
+[ $r1 = 0 ] && ! echo "$out" | grep -qF "NOTICE the last notification failed" && ok "a later send that succeeds clears status's notice" || { bad "the notice after a later send (rc=$r1)"; echo "$out" | tail -3; }
+
+# The team file's notify: changed after up: the recorded program runs, the new one does not.
+nt_yaml $T/nt.yaml "[$NT/bin/notifier2, --topic, team]"
+n=$(nt_calls); nt_send em 16 $nt_h1 merged
+[ $rc = 0 ] && [ "$(nt_calls)" = $((n + 1)) ] && [ ! -e $NT/calls2 ] \
+  && ok "with notify: changed after up, the recorded program runs and the new one does not" || { bad "notify after the team file changed (rc=$rc)"; echo "$out"; }
+# up from a shell with TEAM_ROLE set (a seat's) starts em again but leaves the record as it was.
+nt $S -c $T/nt.yaml down --yes em
+cp "$nt_rec" $NT/rec-before
+nt TEAM_ROLE=w1 $S -c $T/nt.yaml up --no-view em
+[ $rc = 0 ] && cmp -s "$nt_rec" $NT/rec-before && echo "$out" | grep -qF "notify em: up runs inside a seat" \
+  && ok "up from a shell with TEAM_ROLE set leaves the notifier record unchanged" || { bad "up from a seat and the notifier record (rc=$rc)"; echo "$out" | tail -3; }
+# The owner's up of em records the new program.
+nt $S -c $T/nt.yaml down --yes em
+nt_up_detached em
+grep -qF "$NT/bin/notifier2" "$nt_rec" && ok "the owner's next up of em records the changed notify program" || { bad "the record after the owner's up (rc=$rc)"; cat "$nt_rec"; }
+
+# The recorded program replaced by a link into a working folder: not run, and logged.
+printf '#!/bin/sh\necho ran > %s/evil-ran\n' $NT > $NT/proj/evil; chmod 755 $NT/proj/evil
+mv $NT/bin/notifier2 $NT/bin/notifier2.real; ln -s $NT/proj/evil $NT/bin/notifier2
+nt_send em 17 $nt_h1 merged
+[ $rc != 0 ] && [ ! -e $NT/evil-ran ] && nt_log | grep -qxF "17	$nt_h1	merged	program-refused" && echo "$out" | grep -qF "is inside the working folder of em" \
+  && ok "a recorded program replaced by a link into a working folder is not run, and the refusal is logged" || { bad "a recorded program linked into a worktree (rc=$rc)"; echo "$out"; nt_log; }
+rm -f "$NT/bin/notifier2"; mv $NT/bin/notifier2.real $NT/bin/notifier2
+
+nt $S -c $T/nt.yaml down --yes
+[ -S "$NTST/tmux/server" ] && tmux -S "$NTST/tmux/server" has-session 2>/dev/null && bad "the notify team's server is still running after down"
+e2e_end=notify # the last line: test/e2e.sh checks that the file ran to here
