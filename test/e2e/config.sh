@@ -657,6 +657,70 @@ nx=$(rr_up w23); rc=$?
 [ $rc -eq 0 ] && [ "$(git -C "$VOL/$ROOT/team-w23" rev-parse HEAD 2>/dev/null)" = "$(git -C $T/repo rev-parse refs/remotes/origin/main)" ] &&
   ok "a new worktree starts at the remote base, not at a local branch named like it" || { bad "new worktree with a local branch named like the base (rc=$rc)"; echo "$nx" | tail -4; }
 git -C $T/repo branch -q -D origin/main; rr_end w22; rr_end w23
+# A state file is read only when it is a regular file, not a link (#209): up's setup mark (setup/<role>) and
+# its record of a setup begun (setup/<role>.pending), and the note beside a claude copy that check shows
+# (bin/claude-*/.how). A FIFO there held up or check in the read until something wrote to it, and a link made
+# them decide from another file's content. r209 <fifo> <seconds> <command...> runs the command, with its output
+# in r209_out and its status in r209_rc, and gives it that long. A command still running then is held in a read
+# of the FIFO: r209_late is set, and the FIFO is opened for reading and writing and closed again, which ends that
+# read (such an open never waits for the other end, so it cannot hold the test when nothing reads), until the
+# command has finished. Stopping the command's shell instead would leave its reader held for the rest of the run.
+r209() {
+  local fifo=$1 secs=$2 pid i; shift 2; r209_late=
+  "$@" > $T/r209.out 2>&1 & pid=$!
+  for i in $(seq 1 $((secs * 10))); do kill -0 $pid 2>/dev/null || break; sleep 0.1; done
+  if kill -0 $pid 2>/dev/null; then
+    r209_late=1
+    for i in $(seq 1 600); do kill -0 $pid 2>/dev/null || break; [ ! -p "$fifo" ] || : <> "$fifo"; sleep 0.1; done
+  fi
+  wait $pid; r209_rc=$?; r209_out=$(cat $T/r209.out)
+}
+r209_real() { (cd "$VOL/$ROOT/team-$1" && pwd -P); } # the worktree's real path, as up writes it in a mark
+for r in w30 w31 w32 w33; do echo "  $r: { title: R, workdir: { type: worktree }, prompt_text: \"p\" }" >> $T/v.yaml; done
+mkdir -p $T/state-rr/setup
+rr_wt w30; mkfifo $T/state-rr/setup/w30; r209 $T/state-rr/setup/w30 90 rr_up w30
+[ -z "$r209_late" ] && [ $r209_rc -eq 0 ] && echo "$r209_out" | grep -F "w30: " | grep -qF "is not marked set up (a start was stopped" && [ "$(grep -c '^w30 ' $T/boot.log)" = 1 ] \
+  && [ -f $T/state-rr/setup/w30 ] && [ "$(cat $T/state-rr/setup/w30)" = "$(r209_real w30)" ] && tmux has-session -t '=tv-w30' 2>/dev/null \
+  && ok "up with a FIFO at a seat's setup mark finishes, takes the worktree as not set up, sets it up and starts the seat (#209)" \
+  || { bad "up with a FIFO at a seat's setup mark finishes, takes the worktree as not set up, sets it up and starts the seat (#209) (rc=$r209_rc, held in the read: ${r209_late:-no})"; echo "$r209_out" | tail -4; grep "^w30 " $T/boot.log; }
+rr_end w30
+rr_wt w31; mkfifo $T/state-rr/setup/w31.pending; r209 $T/state-rr/setup/w31.pending 90 rr_up w31
+[ -z "$r209_late" ] && [ $r209_rc -eq 0 ] && echo "$r209_out" | grep -F "w31: " | grep -qF "is not marked set up (a start was stopped" && [ "$(grep -c '^w31 ' $T/boot.log)" = 1 ] \
+  && [ ! -e $T/state-rr/setup/w31.pending ] && tmux has-session -t '=tv-w31' 2>/dev/null \
+  && ok "up with a FIFO at a seat's record of a setup begun finishes, takes it as no record, sets the clean worktree up and starts the seat (#209)" \
+  || { bad "up with a FIFO at a seat's record of a setup begun finishes, takes it as no record, sets the clean worktree up and starts the seat (#209) (rc=$r209_rc, held in the read: ${r209_late:-no})"; echo "$r209_out" | tail -4; grep "^w31 " $T/boot.log; }
+rr_end w31
+# A link at the mark to a file that names the worktree: followed, up took the worktree as set up and skipped the
+# setup. It is no mark, so up sets the worktree up, and writes its own mark in the link's place, not through it.
+rr_wt w32; r209_real w32 > $T/l209-mark; ln -s $T/l209-mark $T/state-rr/setup/w32; nx=$(rr_up w32); rc=$?
+[ $rc -eq 0 ] && echo "$nx" | grep -F "w32: " | grep -qF "is not marked set up (a start was stopped" && [ "$(grep -c '^w32 ' $T/boot.log)" = 1 ] \
+  && [ ! -L $T/state-rr/setup/w32 ] && [ "$(cat $T/state-rr/setup/w32)" = "$(r209_real w32)" ] && [ "$(cat $T/l209-mark)" = "$(r209_real w32)" ] && tmux has-session -t '=tv-w32' 2>/dev/null \
+  && ok "a link at a seat's setup mark to a file naming the worktree is not taken as the mark: up sets the worktree up, and writes its mark in the link's place (#209)" \
+  || { bad "a link at a seat's setup mark to a file naming the worktree is not taken as the mark: up sets the worktree up, and writes its mark in the link's place (#209) (rc=$rc)"; echo "$nx" | tail -4; grep "^w32 " $T/boot.log; ls -la $T/state-rr/setup/w32; }
+rr_end w32
+# A link at the record of a setup begun, to a file that names the worktree and its HEAD: followed, up took the
+# new file in the tree for what that setup left, and ran the setup over it. It is no record, so up leaves the
+# changed tree as it is, says so with the command to run by hand, and starts the seat.
+rr_wt w33; echo new > "$VOL/$ROOT/team-w33/new-file.txt"
+printf '%s\n%s\n' "$(r209_real w33)" "$(git -C "$VOL/$ROOT/team-w33" rev-parse --verify -q HEAD)" > $T/l209-pend; ln -s $T/l209-pend $T/state-rr/setup/w33.pending
+nx=$(rr_up w33); rc=$?
+[ $rc -eq 0 ] && ! rr_ran w33 && rr_said w33 "$nx" && echo "$nx" | grep -qF "changed or new files" && [ -f $T/l209-pend ] && tmux has-session -t '=tv-w33' 2>/dev/null \
+  && ok "a link at a seat's record of a setup begun is not taken as the record: up leaves the changed worktree as it is and starts the seat (#209)" \
+  || { bad "a link at a seat's record of a setup begun is not taken as the record: up leaves the changed worktree as it is and starts the seat (#209) (rc=$rc)"; echo "$nx" | tail -4; grep "^w33 " $T/boot.log; }
+rr_end w33; rm -f "$T/l209-mark" "$T/l209-pend"
+# check lists each claude copy in the state folder with how it was made, from the .how beside it: a FIFO there
+# held check, and through a link it showed another file's content. Either is shown as a missing note is, `?`.
+c209=$T/state-rr/bin/claude-e2e209; mkdir -p $c209 && : > $c209/claude && mkfifo $c209/.how
+r209 $c209/.how 60 env TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml check
+[ -z "$r209_late" ] && echo "$r209_out" | grep -qxF "            $c209 (?): no running seat" \
+  && ok "check with a FIFO at a claude copy's .how finishes, and shows ? for how the copy was made (#209)" \
+  || { bad "check with a FIFO at a claude copy's .how finishes, and shows ? for how the copy was made (#209) (rc=$r209_rc, held in the read: ${r209_late:-no})"; echo "$r209_out" | grep -F "$c209"; }
+rm -f "$c209/.how"; echo e2e209-link-target > $T/l209-how; ln -s $T/l209-how $c209/.how
+ck=$(TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml check 2>&1)
+! echo "$ck" | grep -qF e2e209-link-target && echo "$ck" | grep -qxF "            $c209 (?): no running seat" \
+  && ok "check does not follow a link at a claude copy's .how: the link's target is not shown, and the note shows ? (#209)" \
+  || { bad "check does not follow a link at a claude copy's .how: the link's target is not shown, and the note shows ? (#209)"; echo "$ck" | grep -F -e "$c209" -e e2e209; }
+rm -f "$c209/.how" "$c209/claude" "$T/l209-how"; rmdir "$c209"
 # up starts no seat in an existing worktree where a process is already at work. `alive` asks only the tmux
 # server up reaches, so a seat of the same team on another server looks down, and up would start a second
 # session in its worktree. One lsof call answers for every role this up would start, before anything is
