@@ -176,4 +176,54 @@ p5has "$p5o" "$p5/seat/.claude/settings.local.json" s1 env.ANTHROPIC_BASE_URL &&
 p5o=$(p5c up --no-view s1)
 ! printf '%s\n' "$p5o" | grep -qF "$p5/seat/.claude" && ok "up does not name the settings of a seat it skips" || { bad "up does not name the settings of a seat it skips"; printf '%s\n' "$p5o" | grep -F ".claude/settings"; }
 p5c down --yes >/dev/null
+# check warns about another team file under teams/ with this file's team:, or with roles whose temp folders are this
+# team's (#827): each seat's Edit allow on its temp folder would reach the other team's files (#241). An install of
+# its own (fabrikito copied; lib, roles and plugin linked) whose teams/ holds the files; check runs on a.yaml there,
+# with a state folder of its own. tnf <team> [<line>] prints a team file whose one role, em, has the temp folder
+# $VOL/$ROOT-t827/<team>/em (nothing makes it: check only reads), with <line> added at the top level.
+tn=$T/tn827; tni=$tn/i/teams; mkdir -p "$tni/sub" "$tn/st"; cp $SRC/fabrikito "$tn/i/fabrikito"; for p in lib roles plugin; do ln -s $SRC/$p "$tn/i/$p"; done
+tnf() {
+  local top; top=$(rule deny "$guard"); [ -z "${2:-}" ] || top="$top
+$2"
+  mk "permission_mode: auto" "$top" ", tmpdir: $VOL/$ROOT-t827/$1/em"; sed "s/^team: tv\$/team: $1/" $T/v.yaml
+}
+tnc() { TEAM_STATE_DIR=$tn/st TEAM_VIEW=0 "$tn/i/fabrikito" -c "$tni/a.yaml" check 2>&1; }
+tnshow() { echo "$1" | grep -E "^(warning: |ATTENTION )" | grep -F -e tn827 -e "could not"; }
+tnf tn8 > "$tni/a.yaml"; tnf tn8 "state: $tn/sb" > "$tni/sub/b.yaml"
+out=$(tnc); rc=$?
+[ $rc -eq 0 ] && echo "$out" | grep -qF "warning: $tni/sub/b.yaml has the same team: (tn8) as $tni/a.yaml. Team names must differ among your team files" \
+  && echo "$out" | grep -F "warning: $tni/sub/b.yaml has the same team:" | grep -qF "Roles of both use one temp folder: em ($VOL/$ROOT-t827/tn8/em). Each seat's Edit allow on its temp folder" \
+  && ! echo "$out" | grep -qF "ATTENTION $tni/sub/b.yaml" \
+  && ok "check warns about a team file in a subfolder of teams/ with the same team:, naming both files and the temp folder they share, and passes (#827)" \
+  || { bad "check warns about a team file in a subfolder of teams/ with the same team:, naming both files and the temp folder they share, and passes (#827) (rc=$rc)"; tnshow "$out"; }
+# A host file that moves the other team's temp folder: they share the name, and no temp folder.
+printf 'roles:\n  em: { tmpdir: %s }\n' "$VOL/$ROOT-t827b/tn8/em" > "$tni/sub/b.host.yaml"; out=$(tnc)
+echo "$out" | grep -qF "warning: $tni/sub/b.yaml has the same team: (tn8) as $tni/a.yaml." && ! echo "$out" | grep -qF "Roles of both use one temp folder" \
+  && ok "a host file that moves the other team's temp folders: the warning names the shared team: and no temp folder (#827)" \
+  || { bad "a host file that moves the other team's temp folders: the warning names the shared team: and no temp folder (#827)"; tnshow "$out"; }
+# The same state folder (the same team: and no state:): check's ATTENTION line already names the file, and this
+# warning does not repeat it.
+tnf tn8 > "$tni/sub/b.yaml"; out=$(tnc)
+echo "$out" | grep -qF "ATTENTION $tni/sub/b.yaml resolves to the same state folder as this team file" && ! echo "$out" | grep -qF "warning: $tni/sub/b.yaml" \
+  && ok "a team file with the same state folder gets only check's ATTENTION line, not a second warning (#827)" \
+  || { bad "a team file with the same state folder gets only check's ATTENTION line, not a second warning (#827)"; tnshow "$out"; }
+rm -f "$tni/sub/b.host.yaml"; tnf tn9 > "$tni/sub/b.yaml"; out=$(tnc); rc=$?
+[ $rc -eq 0 ] && ! echo "$out" | grep -qF "$tni/sub/b.yaml" \
+  && ok "no warning for a team file with another team: and its own temp folders (#827)" \
+  || { bad "no warning for a team file with another team: and its own temp folders (#827) (rc=$rc)"; tnshow "$out"; }
+# A file that does not parse is one check could not compare, never one without the name (sec2 on #827).
+printf 'team: tn8\nroles: [\n' > "$tni/c.yaml"; out=$(tnc); rc=$?
+[ $rc -eq 0 ] && echo "$out" | grep -qF "warning: check could not compare $tni/c.yaml with $tni/a.yaml (it does not parse as YAML), so whether the two share a team: or temp folders is not known." \
+  && ok "a team file under teams/ that does not parse: check says it could not compare it, and passes (#827)" \
+  || { bad "a team file under teams/ that does not parse: check says it could not compare it, and passes (#827) (rc=$rc)"; tnshow "$out"; }
+rm -f "$tni/c.yaml"
+# A subfolder check may not list: the comparison is said not to have been made (root lists it anyway).
+if [ "$(id -u)" = 0 ]; then
+  skip "a subfolder of teams/ check may not list: it says the comparison of team names was not made (#827)" "run as root, who lists a folder of mode 000"
+else
+  chmod 000 "$tni/sub"; out=$(tnc); chmod 755 "$tni/sub"
+  echo "$out" | grep -qF "warning: whether another team file in $tni/ has this team file's team: or its temp folders could not be checked" \
+    && ok "a subfolder of teams/ check may not list: it says the comparison of team names was not made (#827)" \
+    || { bad "a subfolder of teams/ check may not list: it says the comparison of team names was not made (#827)"; tnshow "$out"; }
+fi
 e2e_end=warnings # the last line: test/e2e.sh checks that the file ran to here
