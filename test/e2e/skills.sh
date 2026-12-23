@@ -417,6 +417,21 @@ sk_has "$st" 'name the correct one'"'"'s id in your clearance, never the wrong o
 sk_has "$mt5" 'report it by its id, with the comment that names it, and say that its text is not an exact marker line' \
   && ok "merge-train step 5 reports a comment that a clearance or held point: line names and that is not an exact marker line, by its id (#697)" \
   || bad "merge-train step 5 does not say which named comment is not an exact marker line"
+echo "--- security-triage: a point about an open PR is marked on it at once, before it is rated (#170)"
+# A hold stops merge-train only once its marker is on the PR. A point sec finds anywhere (its own review of
+# the PR, another PR, an alert, a report) is marked at once, before the rating, after step 2's check of who
+# wrote the PR; step 1's hold names that one exception, and the marker bullet comes first in step 6.
+ma_bad=""
+sk_has "$st" '**A point about an open PR: mark the PR at once,** before you rate it and whatever the rating turns out to be, wherever you found the point: in your own review of that PR, in another PR, an alert or a report.' || ma_bad="$ma_bad step6(no mark-at-once bullet)"
+sk_has "$st" "First run step 2's check of who wrote that PR and who pushed to its branch; if it fails, post nothing there and tell the EM." || ma_bad="$ma_bad step6(no author check first)"
+sk_has "$st" 'Tell the PR'"'"'s author only that a point about the PR is held until you rate it. The PR gets nothing more.' || ma_bad="$ma_bad step6(PR gets more than the marker)"
+sk_has "$st" 'rated low or ruled out, clear the marker as **A point held on a PR** below says' || ma_bad="$ma_bad step6(no clearance after a low rating)"
+sk_has "$st" "except the marker step 6's first bullet has you post at once on an open PR it is about" || ma_bad="$ma_bad step1(no exception for the marker)"
+ma_mark=$(sk_line $ST '**A point about an open PR: mark the PR at once,**'); ma_out=$(sk_line $ST '**Ruled out:**')
+[ -n "$ma_mark" ] && [ -n "$ma_out" ] && [ "$ma_mark" -lt "$ma_out" ] || ma_bad="$ma_bad step6(the marker bullet is not before the ratings: ${ma_mark:-?} ${ma_out:-?})"
+[ -z "$ma_bad" ] \
+  && ok "security-triage: a point about an open PR, found anywhere, is marked on that PR at once, before the rating, and nothing more is posted" \
+  || bad "security-triage: the marker at once:$ma_bad"
 echo "--- security-triage: sec's own wrong-form marker is reported to the EM, and a clearance is posted from a file (#700)"
 # The recovery step asks a poster to send sec and the EM both URLs; for sec's own marker that would have sec
 # telling itself, so it says to tell the EM. The clearance line names ids and a head, so it is not a fixed
