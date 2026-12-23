@@ -3292,12 +3292,12 @@ cmd_say() {
   umask 077
   mkdir -p "$STATE" 2>/dev/null || die "could not make the state folder $STATE"   # mkdir's own error names it unescaped (#759)
   throwaway_claim
-  # The log is appended to with >>, which follows a link (#194, sec on #174): a seat could put one at
-  # messages.log after up, and every say's line would then be written wherever it points (and a FIFO
-  # there would hang say). So say refuses before it delivers anything (fail closed), writes no line,
-  # and the note at the end says so. The check is not atomic with the append, so it is made again
-  # just before it. Anything else that cannot be appended to (a folder, a file without write
-  # permission) fails the append itself, after the delivery, as before (#128).
+  # A seat could put a link at messages.log after up (#194, sec on #174), and every say's line would then be
+  # written wherever it points (and a FIFO there would hang say). So say refuses before it delivers anything
+  # (fail closed), writes no line, and the note at the end says so. It checks again just before the append,
+  # and the append itself (log_append, #803) refuses one put there after that check. Anything else that
+  # cannot be appended to (a folder, a file without write permission) fails the append itself, after the
+  # delivery, as before (#128).
   if log_unsafe && [ -z "$why" ]; then
     why="$(log_field "$LOG") is a symlink, a FIFO or a hard link, and say does not write through one: report it to the EM (only a seat could have put it there). Do not delete this file: it may be the real one, with a second name made elsewhere. Remove the other name, or move this file aside"
   fi
@@ -3358,28 +3358,27 @@ cmd_say() {
     if triage_role "$to"; then body="[body not logged: $to]"
     elif triage_role "$from"; then body="[body not logged: $(log_field "$from")]"
     else body=$(log_field "$*"); fi
-    # The shell's own message for a log that cannot be opened names the log's path, so it is caught
-    # and shown escaped, as the note below shows the path (#744).
+    # Every field is escaped (each a ruby run) and the whole record built first, then log_append writes it in
+    # one write, so another append (the SendMessage hook, another say) lands before or after it, never inside
+    # it: not between two parts of a line (sec on #800), nor inside a line over 1 KB, which bash 3.2's printf
+    # wrote in 1 KB pieces (#803). A say all that tried the seats is one record of one line per seat.
+    lfrom=$(log_field "$from") ldate=$(date '+%Y-%m-%dT%H:%M:%S')
     if [ ${#seats[@]} -gt 0 ]; then
-      # Every field is escaped (each a ruby run) and every line built first, then one printf appends them
-      # all, so no ruby run falls between two parts of a line. A line written in parts would let another
-      # append (the SendMessage hook, another say) land inside it (sec on #800). One printf is not one
-      # write: bash 3.2's stdout is line-buffered with a 1024-byte buffer, so it writes each line on its
-      # own, and a line over 1 KB in 1 KB pieces, which another append can still split (#803).
       # The body is the same on each: a say to all is not one to a security seat, so all:sec keeps
       # it, as the say all line did.
-      lines="" lfrom=$(log_field "$from") ldate=$(date '+%Y-%m-%dT%H:%M:%S') i=0
+      lines="" i=0
       while [ $i -lt ${#seats[@]} ]; do
         lines="$lines$ldate"$'\t'"$lfrom"$'\t'"all:${seats[$i]}"$'\t'"${sstats[$i]}"$'\t'"$body"
         [ -z "${swhys[$i]}" ] || lines="$lines"$'\t'"$(log_field "${swhys[$i]}")"
         lines="$lines"$'\n'
         i=$((i + 1))
       done
-      lerr=$( { printf '%s' "$lines" >>"$LOG"; } 2>&1 ) || lrc=$?
     else
-      lerr=$( { printf '%s\t%s\t%s\t%s\t%s\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "$(log_field "$from")" "$to" \
-        "$([ "$rc" -eq 0 ] && echo delivered || echo NOT-DELIVERED)" "$body" >>"$LOG"; } 2>&1 ) || lrc=$?
+      lines="$ldate"$'\t'"$lfrom"$'\t'"$to"$'\t'"$([ "$rc" -eq 0 ] && echo delivered || echo NOT-DELIVERED)"$'\t'"$body"$'\n'
     fi
+    # Why the append failed names the log's path, so it is caught and shown escaped, as the note below
+    # shows the path (#744).
+    lerr=$(printf '%s' "$lines" | log_append "$LOG" 2>&1) || lrc=$?
     [ -z "$lerr" ] || printf '%s\n' "$(log_field "$lerr")" >&2
   fi
   # Read in full before writing, so that nothing is written to the terminal when nothing was held.
@@ -3406,6 +3405,29 @@ log_unsafe() {
   # A link count that cannot be read while the file is still there is taken as a second name; a file
   # gone since the -f test is not one (it is made anew).
   [ -L "$f" ] || [ -p "$f" ] || { [ -f "$f" ] && [ "$(fs_links "$f" || { [ -e "$f" ] && echo 2; } || echo 1)" -gt 1 ]; }
+}
+
+# log_append <file>: appends what it reads on stdin to <file> in one write (#803), as lib/log_message.sh
+# appends the SendMessage hook's line, so that neither splits the other's record. bash's >> is no such
+# write: bash 3.2's printf writes a line over 1 KB in 1 KB pieces, and another append can land between
+# two. The open is the hook's: append mode, never through a symlink (NOFOLLOW), no waiting on a FIFO
+# (NONBLOCK), created for the owner only, and what was opened must be a regular file with one link, so
+# the check log_unsafe makes before is made again on the file that is written (#194, #206). The record
+# comes on stdin, not as an argument, which an argument's size limit (128 KB on Linux) would cap. Status 0
+# when all of it was written in that one write; else 1, and why on stderr, naming the file.
+log_append() {
+  ruby --disable-gems -e '
+    f = ARGV[0]; s = STDIN.binmode.read
+    begin
+      File.open(f, File::WRONLY | File::APPEND | File::CREAT | File::NOFOLLOW | File::NONBLOCK, 0o600) do |io|
+        st = io.stat
+        abort "#{f} is not a regular file with one link (#{st.ftype}, #{st.nlink} links)" unless st.file? && st.nlink == 1
+        n = io.syswrite(s)
+        abort "#{f}: #{n} of #{s.bytesize} bytes written" unless n == s.bytesize
+      end
+    rescue SystemCallError, IOError => e
+      abort "#{e.class}: #{e.message}"
+    end' -- "$1"
 }
 
 # send_one, with what it prints held for cmd_say to show after the log line (#128).
