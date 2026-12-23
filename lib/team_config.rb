@@ -829,7 +829,9 @@ class TeamConfig
       next if other.nil?
 
       shared = mine.flat_map { |id, t| temps.select { |_, u| same_on_disk?(t, u) }.map { |oid, _| [id, oid, t] } }
-      both = shared.map { |id, oid, t| "#{id == oid ? id : "#{id} and #{oid} there"} (#{log_field(t)})" }.join(', ')
+      # The other file's role keys are its YAML's, never checked as this file's are: shown as log_field shows a
+      # field (sec2 on #847), as every other part of the line.
+      both = shared.map { |id, oid, t| "#{id == oid ? log_field(id) : "#{log_field(id)} and #{log_field(oid)} there"} (#{log_field(t)})" }.join(', ')
       temp = shared.empty? ? '' : " Roles of both use one temp folder: #{both}. Each seat's Edit allow on its temp " \
                                   "folder, and its leave to remove files there, reach the other team's files (#241)."
       st = file_own_state_dir(f)
