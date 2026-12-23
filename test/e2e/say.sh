@@ -632,4 +632,51 @@ if [ $rc = 0 ] && [ "$(tail -c +$((k0 + 1)) $T/keys-w1.log | keytext)" = "[from 
   ok "say delivers a label inside a line, after \"> \", in backticks, and a word like [fromage] byte for byte, as before (#514)"
 else bad "say with a label inside a line (#514) (rc=$rc)"; tail -c +$((k0 + 1)) $T/keys-w1.log | od -c | head -8; printf '%s\n' "$line" | cut -c1-200
   tmux send-keys -t '=tt-w1:' Enter; sleep 1; fi
+# A label whose paste reaches the box late (#211). Under load the label once came into the box after say had
+# looked for it, so say refused, the label stayed there, and every later say to that seat was refused as a box
+# that holds text. Here w1's stand-in is stopped (SIGSTOP) while say pastes: the pane keeps showing the empty
+# box, the paste waits unread in the terminal, and the label is drawn only when the stand-in runs again. The
+# stand-in is found as say finds claude, by the pane's tty. Every path runs kill -CONT, so w1 never stays stopped.
+lt_pid() { ps -t "$(tmux display-message -p -t '=tt-w1:' '#{pane_tty}' | sed 's#^/dev/##')" -o pid=,comm= |
+  awk '{ p = $1; sub(/^[ \t]*[0-9]+[ \t]+/, ""); if ($0 ~ /(^|\/)claude$/) { print p; exit } }'; }
+lpid=$(lt_pid)
+# Late by about 2 s: say waits for the label, delivers the message whole, and the next say is delivered too.
+# The 2 s count from the label's paste, not from the start of say, which on a loaded host can itself take
+# that long: say writes its paste record just before the paste, so the stand-in runs again 2 s after the
+# record holds this message (at most 20 s of looking, should say refuse before its paste).
+k0=$(wc -c < $T/keys-w1.log | tr -d ' '); n=$(wc -l < $T/state/messages.log)
+lrc=x; lrc2=x
+if [ -n "$lpid" ] && kill -STOP "$lpid"; then
+  { i=0; until grep -qF "LATE211 two seconds" "$T/state/say/paste-w1" 2>/dev/null || [ $i -ge 200 ]; do sleep 0.1; i=$((i + 1)); done
+    sleep 2; kill -CONT "$lpid"; } & lcp=$!
+  lout=$(TEAM_ROLE=em $S -c $T/team.yaml say w1 "LATE211 two seconds" 2>&1); lrc=$?
+  wait $lcp; kill -CONT "$lpid" 2>/dev/null; sleep 1
+  lout2=$(TEAM_ROLE=em $S -c $T/team.yaml say w1 "LATE211 next" 2>&1); lrc2=$?; sleep 1
+fi
+line=$(tail -n +$((n + 1)) $T/state/messages.log)
+[ "$lrc" = 0 ] && [ "$lrc2" = 0 ] && [ "$(tail -c +$((k0 + 1)) $T/keys-w1.log | keytext)" = "[from em] LATE211 two seconds"$'\r'"[from em] LATE211 next"$'\r' ] \
+  && [ "$(printf '%s\n' "$line" | cut -f3-5)" = "w1	delivered	LATE211 two seconds
+w1	delivered	LATE211 next" ] && [ ! -e $T/state/say/paste-w1 ] \
+  && ok "say waits for a label whose paste reaches the box about 2 s late, delivers the message whole, and the next say to that seat is delivered (#211)" \
+  || { bad "say with a label late by about 2 s (#211) (pid=$lpid rc=$lrc rc2=$lrc2)"; echo "$lout" | tail -2; echo "$lout2" | tail -2
+       tail -c +$((k0 + 1)) $T/keys-w1.log | od -c | head -6; tmux send-keys -t '=tt-w1:' C-u; sleep 1; rm -f "$T/state/say/paste-w1" "$T/state/say/box-w1"; }
+# Later than say waits: say refuses with the reason it gave before, sends no key to clear the box, and keeps its
+# record of the paste, so when the label comes in flush submits it and the next say is delivered.
+k0=$(wc -c < $T/keys-w1.log | tr -d ' ')
+lrc=x; frc=x; lrc2=x
+if [ -n "$lpid" ] && kill -STOP "$lpid"; then
+  lout=$(TEAM_ROLE=em $S -c $T/team.yaml say w1 "LATE211 past the wait" 2>&1); lrc=$?
+  kill -CONT "$lpid"; sleep 1
+  lbox=$(tmux capture-pane -p -t '=tt-w1:' | grep -c -E '\[from em\] *$') # the box's line: the label alone
+  [ -s $T/state/say/paste-w1 ] && lrec=1 || lrec=0
+  lk=$(tail -c +$((k0 + 1)) $T/keys-w1.log | keytext)
+  fout=$(TEAM_ROLE=em $S -c $T/team.yaml flush w1 2>&1); frc=$?; sleep 1
+  lout2=$(TEAM_ROLE=em $S -c $T/team.yaml say w1 "LATE211 after the flush" 2>&1); lrc2=$?; sleep 1
+fi
+kill -CONT "$lpid" 2>/dev/null
+[ "$lrc" = 1 ] && echo "$lout" | grep -qF "the box is empty after the label's paste" && [ "$lbox" = 1 ] && [ "$lrec" = 1 ] && [ "$lk" = "[from em] " ] \
+  && [ "$frc" = 0 ] && [ "$lrc2" = 0 ] && [ "$(tail -c +$((k0 + 1)) $T/keys-w1.log | keytext)" = "[from em] "$'\r'"[from em] LATE211 after the flush"$'\r' ] \
+  && ok "a label that reaches the box after say stops waiting is refused with no key sent to clear it, its paste record is kept, flush submits it, and the next say is delivered (#211)" \
+  || { bad "say with a label later than its wait (#211) (rc=$lrc box=$lbox rec=$lrec flush=$frc rc2=$lrc2)"; echo "$lout" | tail -2; echo "$fout" | tail -2
+       tail -c +$((k0 + 1)) $T/keys-w1.log | od -c | head -6; tmux send-keys -t '=tt-w1:' C-u; sleep 1; rm -f "$T/state/say/paste-w1" "$T/state/say/box-w1"; }
 e2e_end=say # the last line: test/e2e.sh checks that the file ran to here

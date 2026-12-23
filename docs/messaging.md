@@ -94,7 +94,11 @@ the text stays in the box, where it goes out with the next Enter; `say` says so,
 screen no longer ends with the box, dim text was drawn next to the message, the box shows fewer rows
 than it can and not just the message (as when someone typed after it), too little of the message's
 end is visible (under 40 characters, as with short last lines in a narrow pane), or the box does not
-end with the message.
+end with the message. A label can reach the box late, on a loaded machine: while the box is still empty
+after the label's paste, `say` looks again every half second, for about 5 seconds in all, and goes on as
+soon as the box holds just the label ([#211](../../../issues/211)). If the box is still empty then,
+`say` refuses and sends no key to clear it; a label that comes in after that is one `flush` submits
+(below).
 
 **A box that holds text ([#212](../../../issues/212)).** A box that is not empty blocks every later
 message to that seat, and senders used to retry in a loop. Now:

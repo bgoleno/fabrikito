@@ -3034,11 +3034,23 @@ deliver_one() {
   # The body goes in only once the box holds just the label (box_has_label, tl on #175), so it cannot
   # go out without it. A small window is grown for this check as for the others. Still open: the label
   # cleared in the moment between this check and the body's paste.
-  sleep 0.5 9>&-
-  st=$(box_state "$to"); ok=1; why=$(box_has_label "$to" "$st" "$label") || ok=0
-  if [ "$ok" = 0 ] && size_may_matter "$st" && grow_window "$to"; then
+  # The label can reach the box late (#211): under load, it was drawn after the one look 0.5 s after its
+  # paste, so say refused, and the label stayed in the box, where every later say took it for text someone
+  # left. So while the box is still empty, say looks again every 0.5 s, 10 looks in all (about 5 s). Any
+  # other reading ends the wait at once, as before: text other than the label (someone typing), dim text, a
+  # dialog. Still empty after the last look, say refuses as before and keeps its paste record, so a label
+  # that comes in later is one flush submits. say sends no key to clear the box: a dialog that came up in
+  # the meantime would take it (tl on #211).
+  local look=0
+  while :; do
+    sleep 0.5 9>&-
     st=$(box_state "$to"); ok=1; why=$(box_has_label "$to" "$st" "$label") || ok=0
-  fi
+    if [ "$ok" = 0 ] && size_may_matter "$st" && grow_window "$to"; then
+      st=$(box_state "$to"); ok=1; why=$(box_has_label "$to" "$st" "$label") || ok=0
+    fi
+    look=$((look + 1))
+    [ "$ok" = 0 ] && [ "${st%%	*}" = empty ] && [ "$look" -lt 10 ] || break
+  done
   if [ "$ok" = 0 ]; then
     echo "not delivered: the input box of $to does not show just the message's label after its paste${why:+ ($why)}, so the message was not pasted; text left in input box, if any: it goes out with the next Enter" >&2
     return 1
