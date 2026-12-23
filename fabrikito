@@ -3258,11 +3258,13 @@ sender_refusal() {
   echo "TEAM_ROLE '$(log_field "$1")' is not a role id of this team (roles: $ROLES); set it to your role id"
 }
 
-# Whether this shell is inside a seat (#830): TEAM_ROLE or TEAM_CONFIG set at all, or say's walk up this process's
-# ancestors (caller_seat, #41) finds a seat or cannot tell. up from inside a seat leaves the notifier record as it
-# is. Part B of the merge policy (#828) uses this same test, so it is the one place to change.
+# Whether this shell is inside a seat (#830): TEAM_ROLE or TEAM_CONFIG set when fabrikito started (team_shell),
+# or say's walk up this process's ancestors (caller_seat, #41) finds a seat or cannot tell. up from inside a seat
+# leaves the notifier record as it is. Part B of the merge policy (#828) uses this same test, so it is the one
+# place to change.
 in_seat() {
-  [ -n "${TEAM_ROLE+x}" ] || [ -n "${TEAM_CONFIG+x}" ] && return 0
+  # team_shell, not TEAM_CONFIG itself: fabrikito exports TEAM_CONFIG for the seats it starts, before this runs.
+  [ -z "$team_shell" ] || return 0
   local r
   r=$(caller_seat) || return 0
   [ -n "$r" ]
