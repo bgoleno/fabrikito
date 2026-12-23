@@ -251,9 +251,9 @@ authenticated (#29): it keeps the kickoff from looking like owner input, nothing
 `.state/<team>/messages.log` records every `say` with its delivery outcome, and every `SendMessage` a seat
 sends (#39), through a hook in each seat's generated settings.
 
-Each `say` (`say all` included) appends exactly one line of five tab-separated fields: the local time
+Each `say` to one seat appends exactly one line of five tab-separated fields: the local time
 (`2026-10-30T14:05:09`), the sender (`TEAM_ROLE`, which is a role id or `live-test`; the seat `say` ran inside; `owner`; or `?` when `TEAM_ROLE` is unset and
-`say` refused because it could not tell whether it ran inside a seat), the recipient (a role id or `all`),
+`say` refused because it could not tell whether it ran inside a seat), the recipient (a role id, or `all` for a refused `say all`, below),
 `delivered` or `NOT-DELIVERED`, and the message as typed, without its `[from <role>]` label. The
 sender and the message are escaped so the record stays on one line and holds no terminal control
 codes: a backslash is written `\\`, a newline `\n`, a carriage return `\r`, a tab `\t`. Every other C0
@@ -271,6 +271,17 @@ U+0891, U+08E2, U+110BD, U+110CD). A message that is
 not valid UTF-8 has every byte from 0x80 up written as `\xHH`. If the escaping itself fails, the field
 reads `<log_field failed>`. The escaping is reversible: `printf '%b' "<field>"` in bash gives back
 the original text.
+
+A `say all` tries every seat but the sender, a seat that is down included, and appends one line per seat
+it tried, in the team file's order ([#289](../../../issues/289)). It writes each line on its own, so
+another append to the log lands between two lines, never inside one, except in a line over 1 KB: bash 3.2
+writes that in 1 KB pieces, and another append can land between them ([#803](../../../issues/803)). The
+fields are as above, with `all:<role>` as the recipient (`all:w1`). A `NOT-DELIVERED` line has a sixth
+field: the reason `say` printed for that seat, after "not delivered: " (`w2 is down (tt-w2)`), escaped as the message is, with
+`; ` between two reasons. A `delivered` line has five fields. A `say all` that is refused before any seat
+is tried (an empty message, a refused sender, a label line in the message) appends one line, with the
+recipient `all`, as a say to one seat does. `say all` exits with status 1 when any seat did not get
+the message, and names each such seat with its reason.
 
 `say` writes this line before it prints anything about the delivery, such as why a message was not
 delivered (#128). A write to a terminal or a pipe can fail (with EINTR under heavy load, into a closed
@@ -345,7 +356,7 @@ to a security seat, so its text is replaced by `[body not logged: unresolved add
 usual. A security point can sit in such a message before it is rated, and
 the log is read by more seats than the security seats and the EM (an observer's team, anyone who copies it). The
 delivery checks read only the outcome, so they work as before. A `say all` from another seat is a message
-to every seat, the security seats among them, and is logged in full, as the text is that seat's; send a private point to
+to every seat, the security seats among them, and is logged in full, on each seat's line (`all:sec` too), as the text is that seat's; send a private point to
 a security seat by name. A seat started with settings written before 0.4.0 has no list in its hook, which then treats
 `sec` alone as a security seat, as before; `up` writes the list. A seat keeps the list it started with
 until it restarts: after a security seat is added with `triage: true`, each seat that was already
