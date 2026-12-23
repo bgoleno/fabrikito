@@ -1815,6 +1815,10 @@ cmd_check() {
   # Paths are shown as log_field shows a field (#561): a control or bidi character in the state folder, a seat's
   # folder or the claude path would act on the terminal. What is used is the path itself.
   echo "state     : $(log_field "$STATE") ($(cfg get state.source))"
+  # message_check (#332): a line only when it is not off, so an off team's check is what it was.
+  local msgc
+  msgc=$(cfg get message_check.summary)
+  [ -z "$msgc" ] || echo "messages  : $msgc"
   if [ "$TMUX_SERVER" = own ]; then
     echo "tmux      : its own server, socket $(log_field "$TMUX_SOCK") ($(sock_len) bytes, at most $(sock_path_max)) (sessions.tmux_server: own)"
     own_sock_refuse "start the team"
@@ -1979,6 +1983,16 @@ cmd_up() {
   if [ -n "$OWN_SOCK_DIR" ]; then
     own_sock_refuse "start seats"
     [ -d "$OWN_SOCK_DIR" ] || mkdir -m 700 "$OWN_SOCK_DIR" 2>/dev/null || die "could not make the socket folder $OWN_SOCK_DIR"
+  fi
+  # The team key (#332), with message_check not off, made before any seat starts. With no seat of the team running
+  # (none of its roles, and no session this team file no longer names), a new key replaces any left from an earlier
+  # run; with seats running, the key they use is kept (and made only if there is none). validate has refused a key
+  # folder or file up must not use. The key itself is never printed: the line names the file.
+  if [ "$(cfg get message_check)" != off ]; then
+    a=--replace
+    for r in $ROLES; do alive "$r" && a=""; done
+    [ -z "$(leftover_sessions)" ] || a=""
+    cfg key make ${a:+"$a"} || exit 1
   fi
   ensure_claude_copy
   # What every session is given to say whose it is (foreign_session): the state folder exists by
@@ -2382,6 +2396,8 @@ cmd_status() {
   else
     echo "watcher: not running"
   fi
+  # The team key (#332): whether one exists and since when, never what it is; nothing with message_check off and no key.
+  cfg key status
   watch_notice
   trace_notice
 }
@@ -3807,6 +3823,19 @@ cmd_down() {
       echo "would kill $(log_field "$lo_s") (role $(log_field "$lo_r"), started with the team file $(log_field "$(unhex "$lo_fx")"), a seat this team file no longer names); rerun with --yes"
     fi
   done <<<"$lo"
+  # A full down removes the team key (#332), whatever message_check says, so a key left after the team went back to
+  # off goes too: once nothing of the team is left running (no seat, no leftover session), and never through a
+  # linked folder (key_remove). A down that names roles, or leaves a seat running, keeps it.
+  if [ -z "$named" ]; then
+    if [ $yes -eq 1 ]; then
+      a=0
+      for r in $ROLES; do alive "$r" && a=1; done
+      [ -z "$(leftover_sessions)" ] || a=1
+      [ $a = 1 ] || cfg key remove
+    elif [ -e "$(cfg get key.path)" ]; then
+      echo "would remove the team key $(log_field "$(cfg get key.path)"); rerun with --yes"
+    fi
+  fi
   if [ $marked = 1 ]; then
     trap - EXIT HUP INT PIPE TERM
     down_mark_end

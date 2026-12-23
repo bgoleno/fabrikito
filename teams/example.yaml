@@ -218,6 +218,14 @@ permissions:
 # other_teams:
 #   - { state: /path/to/other/team/state, observers: [qa2] }
 
+# Optional: the message check (#311, #332): off (the default, and when absent), warn or enforce. With warn,
+# `up` makes a team key (32 random bytes in <state>/key/team.key, mode 600 in a folder of mode 700) before any
+# seat starts, a full `down` removes it, and every seat is denied reading or writing it. This version does
+# nothing more: no message is tagged or checked yet. `check` and `up` refuse enforce until a message can be
+# checked. A bare on or yes reads as true, which is refused; a bare off reads as off. docs/safety.md says
+# what the key proves and what it does not.
+# message_check: warn
+
 # Memory limits (#422; docs/design-resources.md, section 3). Every key is optional, and the values
 # below are the defaults. Nothing is enforced yet: `check` reads, validates and shows them.
 # Sizes take M or G (2500M, 2.5G) or a percentage of the host's RAM (40%); `auto` where shown.
