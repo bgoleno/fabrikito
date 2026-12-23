@@ -3050,7 +3050,9 @@ say_label_line() {
 # - the environment of one of its sessions cannot be read.
 # A session that sets TEAM_ROLE is a seat (up sets it for every seat), of whichever team: then it refuses. The
 # server is asked only through the socket TMUX names, with -S, and only to list sessions and show their
-# environment: nothing is written there.
+# environment: nothing is written there. Both calls go through tmux_call, as every tmux call of the launcher does,
+# with TMUX_SOCK set to that socket for the call alone (bash restores a variable set before a function's name when
+# the function returns); its checks of the team's own socket folder still run first, and a failed one refuses.
 other_server_holds_no_seat() {
   local srv=$1 r osock ses opid line sid name env
   local adv="set TEAM_ROLE to your role id, or run say from a terminal outside tmux"
@@ -3058,13 +3060,13 @@ other_server_holds_no_seat() {
   [ $# -eq 1 ] || { echo "this runs inside panes of more than one other tmux server (pids $*) than the one say addresses (pid $srv), so say cannot tell whether a team's seat runs there; $adv"; return 1; }
   r=$1; osock=${TMUX:-}; osock=${osock%%,*}
   [ -n "$osock" ] || { echo "this runs inside a pane of another tmux server (pid $r) than the one say addresses (pid $srv), and TMUX names no socket for it, so say cannot tell whether a team's seat runs there; $adv"; return 1; }
-  ses=$(command tmux -S "$osock" list-sessions -F '#{pid} #{session_id} #{session_name}' 2>/dev/null) && [ -n "$ses" ] ||
+  ses=$(TMUX_SOCK=$osock tmux_call list-sessions -F '#{pid} #{session_id} #{session_name}' 2>/dev/null) && [ -n "$ses" ] ||
     { echo "this runs inside a pane of another tmux server (pid $r) than the one say addresses (pid $srv), and say could not list the sessions of the server at the socket TMUX names ($(log_field "$osock")), so it cannot tell whether a team's seat runs there; $adv"; return 1; }
   opid=${ses%%$'\n'*}; opid=${opid%% *}
   [ "$opid" = "$r" ] || { echo "the tmux server at the socket TMUX names ($(log_field "$osock"), pid $(log_field "$opid")) is not the one this runs in (pid $r), so say cannot tell whether a team's seat runs there; $adv"; return 1; }
   while IFS= read -r line; do
     line=${line#* }; sid=${line%% *}; name=${line#* }
-    env="" && session_id_ok "$sid" && env=$(command tmux -S "$osock" show-environment -t "$sid" 2>/dev/null) ||
+    env="" && session_id_ok "$sid" && env=$(TMUX_SOCK=$osock tmux_call show-environment -t "$sid" 2>/dev/null) ||
       { echo "say could not read the environment of session '$(log_field "$name")' on the tmux server this runs in (pid $r), so it cannot tell whether that session is a team's seat; $adv"; return 1; }
     case $'\n'$env in *$'\nTEAM_ROLE='*)
       echo "this runs inside a pane of another tmux server (pid $r) than the one say addresses (pid $srv), where a team's seat runs (session '$(log_field "$name")' sets TEAM_ROLE); $adv"; return 1 ;;
