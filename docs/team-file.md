@@ -354,10 +354,18 @@ roles:
 - `CLAUDE_CODE_TMPDIR=<tmpdir>/claude`. Claude's scratchpads and task output go under it. Setting `TMPDIR`
   alone leaves them on the internal disk.
 
-The folder must be inside `storage.volume` and name both the team and the role as folders. Two teams on
-one host share role names, so a folder without the team can collide, and every command refuses it when
-it loads the team file. `check` shows each role's folder and also refuses, while the volume is mounted, a
-path that a symlink or another mount leads off the volume.
+The folder must be inside `storage.volume` and end in `/<team>/<role>`, the team's name and then the role
+id, as the last two folders (`/Volumes/YourDrive/tmp/example/fs1` for role `fs1` of team `example`). Two
+teams on one host share role names, so a folder without the team can collide; with the two names anywhere
+in the path, team `a`'s role `b` and team `b`'s role `a` could both name `.../a/b`. Every command refuses
+another layout when it loads the team file, giving the form it wants and the path it got
+([#251](../../../issues/251)). `check` shows each role's folder. While the volume is mounted it also refuses a path
+that another mount leads off the volume, and a path where any folder below the volume (the temp folder, its
+`claude/` or a folder above them) is a symlink, wherever it points and even when it points nowhere, or is
+no folder at all, such as a plain file. The refusal names that name. A link there would make the seat's
+folder wherever it leads, another team's included, while `check` shows the path as written
+([#251](../../../issues/251)). Links at or above the volume itself are not checked. A path with a space or
+a glob character (`*`, `?`, `[`) is accepted as written.
 
 Loading also refuses a `tmpdir` that is, holds or sits inside another role's `tmpdir` (two roles naming
 one folder included), the team's state folder, the repository or any seat's working directory, or that is
@@ -367,8 +375,10 @@ included: run `check` with the new version before a restart ([#300](../../../iss
 
 `up` makes the folder and its `claude/`, owner-only, before it starts anything, for each seat it is about
 to start. It refuses if the volume is not mounted, the same as for a worktree, and creates nothing: `mkdir`
-under an unmounted `/Volumes` path (or `/mnt/<name>` on Linux) would land on the internal disk. It also refuses a symlink at either
-folder. A running seat keeps what it started with and picks up a change at its next start.
+under an unmounted `/Volumes` path (or `/mnt/<name>` on Linux) would land on the internal disk. It also
+refuses a symlink or a name that is no folder anywhere on the path below the volume, as `check` does, and
+checks again just before it makes the folder, since a link can appear after `check`. A running seat keeps
+what it started with and picks up a change at its next start.
 
 Owner-only (mode 700) guards against other OS users, and only on a volume that honours ownership. It
 keeps out nobody on a volume mounted `noowners` (Finder's "ignore ownership on this volume"), and every
@@ -379,9 +389,17 @@ a permission mode that prompts its `Edit` and `Write` tools ask first.
 
 In a permission mode that prompts, a `Write` outside a seat's working directory would wait for a human, so
 the generated settings give each seat an `Edit` allow on everything in its own `tmpdir`
-([#252](../../../issues/252)), in both spellings of the path (as configured and with links resolved). No
-seat gets one on another role's or another team's folder, and a seat without `tmpdir` gets none. It is an
-allow, the weakest list: a deny rule above it still wins. `check` shows it on the seat's `added:` line.
+([#252](../../../issues/252)), in both spellings of the path (as configured and with links resolved), with
+any glob character in the path escaped, so the rule covers that one folder. While a folder of the path below
+the volume is a symlink, the allow is the path as configured only: resolved, it would name the link's
+target, which `check` and `up` refuse anyway. No seat gets one on another role's or another team's folder,
+and a seat without `tmpdir` gets none. It is an allow, the weakest list: a deny rule above it still wins.
+`check` shows it on the seat's `added:` line.
+
+The denies on other teams' state folders ([Safety](safety.md)) do not cover temp folders: no seat is
+denied another team's temp folder. Keep private material, an unfixed security finding above all, in the
+triage folder, never in a temp folder. Nothing clears temp files on the volume. They stay after a seat
+stops, so the volume's encryption and backup matter for them as much as for the worktrees.
 
 A role with no `tmpdir` behaves as before: the seat takes `TMPDIR` and `CLAUDE_CODE_TMPDIR` from whatever
 started it, and `check` shows `(inherit)`. There is no default folder, because the choice is explicit per role.
