@@ -1375,7 +1375,8 @@ class TeamConfig
   def workdir_vars(id)
     w = workdir(id)
     unless in_main_checkout?(id)
-      return { 'WORKDIR_RULE' => "Do not work in it. Your working directory is `#{w}`.", 'DESTRUCTIVE_SCOPE' => 'outside your own worktree' }
+      return { 'WORKDIR_RULE' => "Do not work in it. Your working directory is `#{w}`.",
+               'DESTRUCTIVE_SCOPE' => "outside your own worktree#{own_tmpdir_scope(id)}" }
     end
     { 'WORKDIR_RULE' => "Your working directory, `#{w}`, is in this main checkout, which the owner uses too: change only " \
                         'what your task needs there; never run `rm -rf` in it except on paths you created yourself, nor ' \
@@ -1383,7 +1384,27 @@ class TeamConfig
       'DESTRUCTIVE_SCOPE' => 'outside your own folder. In the main checkout, which your folder is in, no `rm -rf` except on ' \
                              'paths you created yourself, and nothing that discards uncommitted changes or switches the ' \
                              'branch (such as `git checkout -- .`, `git restore`, `git stash`, `git switch`, ' \
-                             '`git reset --hard` or `git clean`)' }
+                             "`git reset --hard` or `git clean`)#{own_tmpdir_scope(id)}" }
+  end
+
+  # The owner's decision on #244: a seat may always clean its own temp folder. Rule 6 names that folder,
+  # roles.<id>.tmpdir as the prompt's other paths are written, and never an inherited $TMPDIR, which
+  # nothing proves is the seat's alone. roles.<id>.tmpdir is (validate_tmpdir_overlap, #300): no other
+  # role's temp folder, the state folder, the repository or a working directory is, holds or sits inside
+  # it. That holds for this team's folders only: two team files are never compared (tl on #809). The
+  # allowance is a path in it named in full, never a glob, which could reach past it. The path has no ..
+  # and is no link nor goes through one: rm -rf <link>/ removes the folder the link leads to, and a path
+  # through a link or .. ends outside (sec on #809). Neither the folder itself nor <tmpdir>/claude itself
+  # (CLAUDE_CODE_TMPDIR, where Claude Code keeps the seat's live scratchpads and task output) may go,
+  # though what is in that folder may: the owner's choice on #244. It adds no line: the text stays in rule
+  # 6's sentence. A seat without the key gets rule 6 as it was.
+  def own_tmpdir_scope(id)
+    t = tmpdir(id)
+    return '' unless t
+
+    "; in your own temp folder, `#{t}`, `rm -rf` is allowed too, on a path in it that you name in full, " \
+      "with no `..`, that is no link and goes through none (never the folder itself or `#{t}/claude` itself, " \
+      'nor by a pattern)'
   end
 
   # A project seat whose folder is repo.path or inside it, compared as written (expanded) and as real
@@ -2377,6 +2398,8 @@ class TeamConfig
       # what fabrikito regenerates for each start (settings, launchers, prompts) and the message log
       *(GENERATED_DIRS + HOOK_DIRS).map { |d| File.join(state_dir, d, '**') },
       File.join(state_dir, 'messages.log'),
+      # and the trace of the lines the log hook could not write (#303), which status reports
+      File.join(state_dir, 'messages-trace.log'),
       # the record of the team file that started the state folder (#646): what lets a throwaway run in, or not
       state_record_path,
       # the team file, its host file (#768: it sets the wrapper and the state folder; denied whether or not it
@@ -3437,6 +3460,10 @@ class TeamConfig
              "approval dialog in the receiver's pane and are dropped when it expires (dialogExpiry, 5 minutes by default). " \
              'Messages between seats of the same class are delivered.'
       out << '  Give every seat a permission_mode of the same class, or set crossSessionInbound (docs/messaging.md: Which messages are held).'
+      # check reads no crossSessionInbound (#330): it is read from managed settings, the --settings file and user
+      # settings, and a stricter project or local value applies too, so the warning says what it assumes.
+      out << '  This assumes no crossSessionInbound is set: check does not read that setting, and where it is set, ' \
+             'it decides for every pair of seats.'
     end
     if by[nil] && (by['bypass'] || by['prompting'])
       out << "note: check cannot see the permission mode of #{by[nil].join(', ')} (inherited from settings), so it " \

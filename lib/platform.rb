@@ -12,6 +12,8 @@
 #   ruby lib/platform.rb mount-points               this host's mount points, one a line
 #   ruby lib/platform.rb mount-entry <path>         "<type> <option,...>" of the mount point <path> (exit 1: none)
 #   ruby lib/platform.rb ram                        "<bytes> <source>" of this host's RAM (exit 1: cannot be read)
+#   ruby lib/platform.rb name-twin <name> [<prefix>]  the first name on stdin that is a twin of <name>
+#                                                   (Platform.name_twin; exit 3: <name> is not valid UTF-8)
 # and, for the e2e's unit cases only (the decisions above always read this host's own table and
 # platform; these take a file or a platform so each platform's answer can be checked on either):
 #   ruby lib/platform.rb parse-mountinfo <file>     the mount points of a mountinfo file, decoded
@@ -166,6 +168,28 @@ module Platform
     return s.unicode_normalize(:nfc).downcase if s.valid_encoding?
 
     s.chars.chunk(&:valid_encoding?).map { |ok, cs| ok ? cs.join.unicode_normalize(:nfc).downcase : cs.join }.join
+  end
+
+  # A git ref name as a case-insensitive volume may compare it (#793): canonical decomposition, Unicode case
+  # folding (downcase(:fold), which folds letters outside ASCII and takes a few to ASCII ones), then decomposition
+  # again, since folding can give a character that decomposes. A volume folds by letter case (APFS, exFAT) or by
+  # normalization (APFS) or both, so this errs toward taking two names as one. No locale is read, unlike awk's
+  # tolower, which folds no letter outside ASCII under LC_ALL=C and normalizes in no locale. nil for a name that is
+  # not valid UTF-8, which has no such form. fold above stays as it is: the overlap checks compare paths with it.
+  def name_fold(name)
+    s = name.to_s.dup.force_encoding(Encoding::UTF_8)
+    return nil unless s.valid_encoding?
+
+    s.unicode_normalize(:nfd).downcase(:fold).unicode_normalize(:nfd)
+  end
+
+  # The first of <names> that is not <name> byte for byte and has its name_fold, or nil. A name of <names> that is
+  # not valid UTF-8 is compared byte for byte, so it is never a twin. ArgumentError when <name> is not valid UTF-8:
+  # what it may be a twin of cannot be told, so the caller refuses it.
+  def name_twin(name, names)
+    f = name_fold(name) or raise ArgumentError, 'not valid UTF-8'
+    b = name.b
+    names.find { |n| n.b != b && name_fold(n) == f }
   end
 
   # An example of a storage volume on this platform, for messages: a removable drive's mount point.
@@ -418,7 +442,8 @@ if $PROGRAM_NAME == __FILE__
   usage = lambda do
     warn 'usage: ruby lib/platform.rb os | mounted <path> | mount-points | mount-entry <path> | ram | parse-mountinfo <file> | parse-meminfo <file> | ' \
          'parse-mount-entry <file> <path> [os] | lock-dir <home> [os] | removable-root <path> [os] | fold <path> | ' \
-         'parse-acl <file> <os> <owner>[,<user>...] [folder|parent|file] | acl-group <file> <os> | host-id'
+         'parse-acl <file> <os> <owner>[,<user>...] [folder|parent|file] | acl-group <file> <os> | host-id | ' \
+         'name-twin <name> [<prefix>]'
     exit 64
   end
   on = lambda do |name|
@@ -461,6 +486,25 @@ if $PROGRAM_NAME == __FILE__
     r ? puts(r) : exit(1)
   # An argument comes in the locale's encoding, which is ASCII where LANG is unset (CI): a path is UTF-8.
   when 'fold' then a ? puts(Platform.fold(a.dup.force_encoding(Encoding::UTF_8))) : usage.call
+  # name-twin <name> [<prefix>]: the names on stdin, one a line (git prints a ref name on one line: it holds no
+  # control character), taken only from the lines that start with <prefix> and without it. Prints the first that is
+  # a twin of <name> (name_twin), and exits 3 when <name> is not valid UTF-8. All of stdin is read, so that the git
+  # command writing it gets no SIGPIPE.
+  when 'name-twin'
+    usage.call unless a
+    names = []
+    $stdin.binmode.each_line do |l|
+      l = l.chomp("\n")
+      next if b && !l.start_with?(b)
+
+      names << (b ? l.byteslice(b.bytesize..-1) : l)
+    end
+    begin
+      t = Platform.name_twin(a.b, names)
+    rescue ArgumentError
+      exit 3
+    end
+    $stdout.write(t, "\n") if t
   when 'parse-acl'
     usage.call unless a && b && c && %w[folder parent file].include?(d || 'folder')
     ents = Platform.parse_acl(File.binread(a), on.call(b), c.split(','), (d || 'folder').to_sym)

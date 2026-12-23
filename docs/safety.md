@@ -8,7 +8,7 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
 
 - an `Edit` deny on the files that would change a seat's next start or its live rules: the generated
   settings, launchers and prompts, the record of the files each seat was started with
-  ([#331](../../../issues/331)), the message log and the gate's state, the team file, its
+  ([#331](../../../issues/331)), the message log and its trace (`messages-trace.log`, [#303](../../../issues/303)) and the gate's state, the team file, its
   host file (`<team>.host.yaml`, [#768](../../../issues/768), whether or not there is one yet) and its prompts, the launcher (`fabrikito`, `lib/`, `roles/`, `plugin/`), any plugin given with `--plugin-dir`
   in `args`, and the claude `wrapper` (its whole `.app` bundle, if it is in one), the main checkout's `.mcp.json`, `.claude/settings.json`,
   `.claude/settings.local.json`, `.claude/CLAUDE.md`, and `.claude/hooks/`, `rules/`, `skills/`,

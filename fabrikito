@@ -1135,6 +1135,27 @@ RS_ACT="" RS_WHY="" RS_FILE="" RS_ROLE="" RS_BRANCH="" RS_HEAD="" RS_BASE="" RS_
 # The seats up did not start because their record was refused, in start order: cmd_up names them at its end.
 UP_REFUSED=""
 rs_refuse() { RS_ACT=refuse; RS_WHY=$1; }
+# rs_twin_of <prefix>: reads ref names on stdin and prints the first, without <prefix>, that differs from RS_BRANCH only
+# in letter case or Unicode form (Platform.name_twin). Status 3: RS_BRANCH is not valid UTF-8; another non-zero: the
+# compare or the command feeding it failed (pipefail).
+rs_twin_of() { ruby --disable-gems "$HERE/lib/platform.rb" name-twin "$RS_BRANCH" "$1"; }
+# rs_twin_why <status> <twin> <what> <so> <where>: refuses for rs_twin_of's answer (status 1), or returns 0 when there
+# was no twin. <what> names the twin's kind before its name, <so> what taking the branch would do, <where> what failed.
+rs_twin_why() {
+  case $1 in
+    0) [ -n "$2" ] || return 0
+      rs_refuse "its branch $(log_field "$RS_BRANCH") differs only in letter case or Unicode form from $3$(log_field "$2"), which a case-insensitive volume can keep as the same ref, so $4, or remove the record to start the seat from the base" ;;
+    3) rs_refuse "its branch $(log_field "$RS_BRANCH") is not valid UTF-8, so up cannot tell which branches a case-insensitive volume would keep as the same ref: correct its branch: line, or remove the record to start the seat from the base" ;;
+    *) rs_refuse "up could not compare its branch $(log_field "$RS_BRANCH") with $5 (status $1), so a twin a case-insensitive volume would keep as the same ref cannot be ruled out: look at that, then run up again" ;;
+  esac
+  return 1
+}
+# rs_twin <namespace> <what> <so>: rs_twin_why for the refs of this clone under <namespace>.
+rs_twin() {
+  local out rc=0
+  out=$(git -C "$REPO" for-each-ref --format='%(refname)' "$1" | rs_twin_of "$1") || rc=$?
+  rs_twin_why "$rc" "$out" "$2" "$3" "the names under $1 (git -C $(log_field "$REPO") for-each-ref $1)"
+}
 resume_read() {
   local id=$1 d="$STATE/resume" line k v seen=" " out br
   # RS_FILE is set on a line of its own: ownserver's scan of this source reads a line with a WHY= and $STATE on
@@ -1181,16 +1202,16 @@ resume_read() {
   if [ "$out" != "$RS_BRANCH" ]; then
     rs_refuse "its branch $(log_field "$RS_BRANCH") is no branch name git takes (git check-ref-format --branch, and no leading -): correct its branch: line, or remove the record to start the seat from the base"; return 0
   fi
-  # A local branch whose name differs only in letter case is the same ref file on a case-insensitive volume: up would
-  # take it as this branch (-B), or shadow it if it is packed (-b), and the seat's commits would move it (#791). The
-  # worktree-list check compares names exactly, so it is refused here, on any volume. check-ref-format passed above,
-  # so the name has no backslash or newline; ENVIRON keeps awk from reading escapes in it. awk reads to the end, so
-  # that git gets no SIGPIPE, which pipefail would turn into an empty answer.
-  out=$(git -C "$REPO" for-each-ref --format='%(refname:lstrip=2)' refs/heads/ 2>/dev/null \
-    | RS_B=$RS_BRANCH awk 'BEGIN { b = ENVIRON["RS_B"]; lb = tolower(b) } !f && $0 != b && tolower($0) == lb { print; f = 1 }') || out=""
-  if [ -n "$out" ]; then
-    rs_refuse "its branch $(log_field "$RS_BRANCH") differs only in letter case from the local branch $(log_field "$out"), which a case-insensitive volume keeps as the same ref, so the seat's commits could move it: rename one of the two, or remove the record to start the seat from the base"; return 0
-  fi
+  # A local branch whose name differs only in letter case or Unicode form is the same ref file on a case-insensitive
+  # volume: up would take it as this branch (-B), or shadow it if it is packed (-b), and the seat's commits would move
+  # it (#791). A remote-tracking branch of such a name is the same file as refs/remotes/origin/<branch>, which
+  # resume_fetch's forced fetch writes, and that would move it: origin/<base> among them (#806). The worktree-list
+  # check compares names exactly, so these are refused here, on any volume. The names are compared by
+  # Platform.name_twin (lib/platform.rb), which reads no locale: awk's tolower folded no letter outside ASCII under
+  # LC_ALL=C (#793). A failure to compare refuses, as the twin cannot then be ruled out.
+  rs_twin refs/heads/ "the local branch " "the seat's commits could move it: rename one of the two" || return 0
+  rs_twin refs/remotes/origin/ "the remote-tracking branch origin/" \
+    "fetching it would move that one: rename one of the two on the remote" || return 0
   # check-ref-format takes origin/main, FETCH_HEAD or refs/remotes/...: a local branch of such a name would leave the
   # name meaning two refs in this clone. Only a name git reads as no ref, or as that local branch, is taken.
   out=$(git -C "$REPO" rev-parse --verify -q --symbolic-full-name "$RS_BRANCH" 2>/dev/null) || out=""
@@ -1217,8 +1238,20 @@ resume_read() {
 # that the recorded head is in it and that the local branch of that name, if this clone has one, is at its tip
 # and checked out nowhere. Sets RS_TIP, and RS_LOCAL when that local branch is there, or refuses (RS_ACT, RS_WHY).
 resume_fetch() {
-  local id=$1 rt="refs/remotes/$RS_REMOTE/$RS_BRANCH" rb lc p wt="" rc=0
+  local id=$1 rt="refs/remotes/$RS_REMOTE/$RS_BRANCH" rb lc p wt="" rc=0 heads out
   rb=$(log_field "$RS_REMOTE/$RS_BRANCH")
+  # The remote's heads, before the fetch (#806): one whose name differs from the branch only in letter case or Unicode
+  # form has its remote-tracking branch in the same file on a case-insensitive volume, so the forced fetch below would
+  # move it (origin/<base> among them), whether or not this clone has that ref yet. resume_read compared the refs this
+  # clone has. ls-remote prints "<id><tab><ref>"; bash's read splits at the tab whatever the name's bytes.
+  if ! heads=$(git -C "$REPO" ls-remote --heads -- "$RS_REMOTE" 2>/dev/null); then
+    rs_refuse "could not list the branches of $(log_field "$RS_REMOTE") (git ls-remote failed), so up cannot tell whether one is a twin of $(log_field "$RS_BRANCH"): check the remote and the network, then run up $id again"; return 0
+  fi
+  out=$(printf '%s\n' "$heads" | while IFS=$'\t' read -r p lc; do printf '%s\n' "$lc"; done | rs_twin_of refs/heads/) || rc=$?
+  rs_twin_why "$rc" "$out" "$(log_field "$RS_REMOTE")'s branch " \
+    "fetching it would move $(log_field "$RS_REMOTE")/$(log_field "$out"): rename one of the two on the remote" \
+    "the branches git ls-remote lists" || return 0
+  rc=0 p="" lc=""
   if ! git -C "$REPO" fetch --quiet --no-tags -- "$RS_REMOTE" "+refs/heads/$RS_BRANCH:$rt" 2>/dev/null; then
     git -C "$REPO" ls-remote --exit-code --heads -- "$RS_REMOTE" "refs/heads/$RS_BRANCH" >/dev/null 2>&1 || rc=$?
     if [ "$rc" = 2 ]; then
@@ -1997,7 +2030,7 @@ cmd_up() {
     for a in "$STATE/prompts/$r.md" "$STATE/prompts/$r.kickoff" "$STATE/launch/$r.sh"; do
       rm -f "$a" 2>/dev/null || die "could not remove the old file $a"
     done
-    (umask 077; TEAM_SCRIPT=$SELF TEAM_LOG=$LOG out_to "$STATE/prompts/$r.md" cfg render "$r") || die "could not write the prompt $STATE/prompts/$r.md"
+    (umask 077; TEAM_SCRIPT=$SELF TEAM_LOG=$LOG out_to "$STATE/prompts/$r.md" cfg render "$r") || die "could not render or write the prompt $STATE/prompts/$r.md"
     (umask 077; TEAM_SCRIPT=$SELF TEAM_LOG=$LOG out_to "$STATE/prompts/$r.kickoff" cfg kickoff "$r") || die "could not write the kickoff $STATE/prompts/$r.kickoff"
     launch="$STATE/launch/$r.sh"
     (umask 077; out_to "$launch" :) || die "could not write the launch script $launch"
@@ -2069,9 +2102,12 @@ cmd_up() {
       -e "TEAM_ROLE=$r" -e "TEAM_CONFIG=$CONFIG" -e "TEAM_SCRIPT=$SELF" ${TEAM_STATE_DIR+-e "TEAM_STATE_DIR=$STATE"} \
       -e "TEAM_STATE_REAL=$sreal" -e "TEAM_STATE_HEX=$shex" -e "TEAM_CONFIG_HEX=$fhex" -e "TEAM_GITHUB=$GITHUB" -e "TEAM_LAUNCH=$launch"
     # A pid file that could not be written stops up (#790), but only once this seat is started: its session
-    # is made, and one left at a shell would be skipped by the next up as a seat that exists.
+    # is made, and one left at a shell would be skipped by the next up as a seat that exists. That stop also
+    # skips what up does after its loop (the check for a seat held at a startup dialog, and watch_ensure), so
+    # the message says to run up again, which does both and starts the seats this run did not reach (#807). The same
+# command: up with no roles starts every seat that is not running, and without --no-view opens the view (tl on #814).
     local pidw=""
-    [ -z "$OWN_SOCK_DIR" ] || own_server_started || pidw="could not write the tmux server's pid file $OWN_SOCK_DIR/server.pid"
+    [ -z "$OWN_SOCK_DIR" ] || own_server_started || pidw="could not write the tmux server's pid file $OWN_SOCK_DIR/server.pid. Make that folder writable, then run the same up command again: it starts the seats this run did not reach, and does what this run left undone, the check that each started seat is at its input box and the watcher of the team's tmux server"
     # The line is typed only into the session of exactly this name (seat_t, #709).
     if ! tg=$(seat_t "$r"); then
       echo "ATTENTION $r: tmux has no session named exactly $(log_field "$sess") after making it, so nothing was typed into one; see $SELF_Q status" >&2
@@ -2352,6 +2388,19 @@ cmd_status() {
     echo "watcher: not running"
   fi
   watch_notice
+  trace_notice
+}
+
+# One notice when the SendMessage hook left lines in its trace (#303): lines it did not write to the message
+# log, each with why (docs/messaging.md, The message log). It gives their count and the time of the last, and
+# where the file is. Only a regular file is read, not through a link, and never a FIFO (a read would wait on
+# it). A seat can write the file in other ways than its Edit tool, so what is printed from it is escaped.
+trace_notice() {
+  local t="$STATE/messages-trace.log" n last
+  [ -f "$t" ] && [ ! -L "$t" ] && [ -s "$t" ] || return 0
+  n=$(wc -l < "$t" 2>/dev/null | tr -d ' ') && [ -n "$n" ] || return 0
+  last=$(tail -n 1 "$t" 2>/dev/null | cut -f1)
+  echo "NOTICE message log: $n line(s) in the trace of the SendMessage hook, each a call it did not log and why, the last at $(log_field "$last"): see $(log_field "$t") (docs/messaging.md, The message log)"
 }
 
 # drift_notices <role>...: one notice for each of these seats whose files changed since up started it (#331).
@@ -3228,7 +3277,8 @@ sender_refusal() {
 cmd_say() {
   # Before anything else, tmux, caller_seat and the log included (#105).
   if [ "${1:-}" = --default-socket ]; then shift; else refuse_default_tmux say "type into seats"; fi
-  local to=${1:-} from=${TEAM_ROLE:-} why="" label r rc=0 lrc=0 lerr="" held out="" body text
+  local to=${1:-} from=${TEAM_ROLE:-} why="" label r rc=0 lrc=0 lerr="" held out="" body text sst swhy chunk heldout="" i lines lfrom ldate
+  local -a seats=() sstats=() swhys=()
   [ -n "$to" ] && [ $# -ge 2 ] || die "usage: say <role|all> <message...>"
   [ "$to" = all ] || check_role "$to"
   # A live test in own mode, and any throwaway run: nothing is written where the state folder or a session
@@ -3312,17 +3362,33 @@ cmd_say() {
   if [ -n "$why" ]; then
     rc=1
   elif [ "$to" = all ]; then
+    # Every seat but the sender is tried, a down one included: send_one names it ("<role> is down"), as a
+    # say to that seat alone does, and the exit is 1 (#289). What send_one held for each seat is read from
+    # the held file as it goes (fd 8 moves on), so that each seat's log line can give its own reasons; all
+    # of it is still shown after the log, in the order it was printed.
     for r in $ROLES; do
       [ "$r" = "$from" ] && continue
-      alive "$r" || continue
-      say_send "$r" "$label" "$text" || rc=1
+      sst=delivered; say_send "$r" "$label" "$text" || { sst=NOT-DELIVERED; rc=1; }
+      chunk=""; [ -z "$held" ] || chunk=$(cat <&8)
+      [ -z "$chunk" ] || heldout="$heldout$chunk"$'\n'
+      swhy=""
+      if [ "$sst" = NOT-DELIVERED ]; then
+        if [ -z "$held" ]; then swhy="(the reason was printed to the terminal only: say could not hold it)"
+        else
+          swhy=$(printf '%s\n' "$chunk" | sed -n 's/^not delivered: //p' | awk 'NR > 1 { printf "; " } { printf "%s", $0 }')
+          [ -n "$swhy" ] || swhy="?"
+        fi
+      fi
+      seats[${#seats[@]}]=$r; sstats[${#sstats[@]}]=$sst; swhys[${#swhys[@]}]=$swhy
     done
   else
     say_send "$to" "$label" "$text" || rc=1
   fi
   # The log records what happened, not what was attempted: a refused delivery says so. One line
-  # per say (all included), in the format docs/messaging.md documents under "The message log". $to is a
-  # role id or all; $from comes from TEAM_ROLE, which nothing validates, so it is escaped too.
+  # per say, in the format docs/messaging.md documents under "The message log"; a say all that tried
+  # the seats writes one line per seat instead, its recipient all:<role>, and a NOT-DELIVERED one has a
+  # sixth field, the reasons send_one gave (#289). $to is a role id or all; $from comes from TEAM_ROLE,
+  # which nothing validates, so it is escaped too.
   # A failed append must not lose the terminal message in turn, so it is noted, not fatal, here.
   if log_unsafe; then
     lrc=1
@@ -3336,12 +3402,31 @@ cmd_say() {
     else body=$(log_field "$*"); fi
     # The shell's own message for a log that cannot be opened names the log's path, so it is caught
     # and shown escaped, as the note below shows the path (#744).
-    lerr=$( { printf '%s\t%s\t%s\t%s\t%s\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "$(log_field "$from")" "$to" \
-      "$([ "$rc" -eq 0 ] && echo delivered || echo NOT-DELIVERED)" "$body" >>"$LOG"; } 2>&1 ) || lrc=$?
+    if [ ${#seats[@]} -gt 0 ]; then
+      # Every field is escaped (each a ruby run) and every line built first, then one printf appends them
+      # all, so no ruby run falls between two parts of a line. A line written in parts would let another
+      # append (the SendMessage hook, another say) land inside it (sec on #800). One printf is not one
+      # write: bash 3.2's stdout is line-buffered with a 1024-byte buffer, so it writes each line on its
+      # own, and a line over 1 KB in 1 KB pieces, which another append can still split (#803).
+      # The body is the same on each: a say to all is not one to a security seat, so all:sec keeps
+      # it, as the say all line did.
+      lines="" lfrom=$(log_field "$from") ldate=$(date '+%Y-%m-%dT%H:%M:%S') i=0
+      while [ $i -lt ${#seats[@]} ]; do
+        lines="$lines$ldate"$'\t'"$lfrom"$'\t'"all:${seats[$i]}"$'\t'"${sstats[$i]}"$'\t'"$body"
+        [ -z "${swhys[$i]}" ] || lines="$lines"$'\t'"$(log_field "${swhys[$i]}")"
+        lines="$lines"$'\n'
+        i=$((i + 1))
+      done
+      lerr=$( { printf '%s' "$lines" >>"$LOG"; } 2>&1 ) || lrc=$?
+    else
+      lerr=$( { printf '%s\t%s\t%s\t%s\t%s\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "$(log_field "$from")" "$to" \
+        "$([ "$rc" -eq 0 ] && echo delivered || echo NOT-DELIVERED)" "$body" >>"$LOG"; } 2>&1 ) || lrc=$?
+    fi
     [ -z "$lerr" ] || printf '%s\n' "$(log_field "$lerr")" >&2
   fi
   # Read in full before writing, so that nothing is written to the terminal when nothing was held.
   [ -z "$held" ] || { out=$(cat <&8); exec 7>&- 8<&-; }
+  [ -z "$heldout" ] || out="${heldout%$'\n'}${out:+$'\n'$out}"
   if [ -n "$why" ]; then echo "not delivered: $why" >&2; fi
   if [ -n "$out" ]; then printf '%s\n' "$out" >&2; fi
   # The note says whether the message went out, so that a caller seeing exit 1 does not send a
