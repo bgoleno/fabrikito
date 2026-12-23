@@ -1121,6 +1121,22 @@ require_worktree_list() {
     die "cannot list the worktrees of $REPO with 'git worktree list --porcelain -z' (needs git 2.36 or later)"
 }
 
+# wt_presence <path>: whether a registered worktree's path is there (#822), as "here", "gone" (no such file,
+# or a part of the path is no folder: ENOENT, ENOTDIR) or "unread <errno>" when it cannot be looked up from
+# here (tl on #833): EACCES from a folder above it this user cannot enter, EPERM from macOS's privacy rules
+# for a program started from tmux (#213), or any other error. [ -d ] is false for all three, and only "gone"
+# is one that git worktree prune may be advised for: prune drops every worktree git cannot see.
+wt_presence() {
+  ruby --disable-gems -e '
+    begin
+      File.stat(ARGV[0]); print "here"
+    rescue Errno::ENOENT, Errno::ENOTDIR
+      print "gone"
+    rescue SystemCallError => e
+      print "unread ", e.class.name.split("::").last
+    end' -- "$1" || printf 'unread ruby-failed'
+}
+
 # Registered worktrees of the repo with this folder name that are not at the expected path, each
 # ended by a NUL (worktree_paths). The name is taken with ${p##*/}, not basename: $(basename ...)
 # would drop a newline that ends the path.
@@ -1315,7 +1331,7 @@ resume_notice() {
 # may hold a seat's unfinished work. A seat with a resume record that names a branch starts on that branch instead
 # (resume_read), and one whose record is refused is not made: its role goes in UP_REFUSED.
 ensure_worktree() {
-  local id=$1 dir url legacy p why byhand copy t n
+  local id=$1 dir url legacy here unread p why byhand copy t n
   dir=$(workdir "$id")
   # A link at the seat's own path is refused whatever it leads to, even nowhere yet (#710): the main
   # checkout, another seat's worktree, a worktree no role names. A worktree is made there by up, as a folder.
@@ -1354,10 +1370,25 @@ ensure_worktree() {
     return 0
   fi
   require_worktree_list
-  legacy=""
-  while IFS= read -r -d '' p; do legacy="$legacy${legacy:+, }$(log_field "$p")"; done < <(other_worktrees_named "$(cfg role "$id" worktree_name)" "$dir")
+  legacy="" here=0 unread=""
+  while IFS= read -r -d '' p; do
+    legacy="$legacy${legacy:+, }$(log_field "$p")"
+    case $(wt_presence "$p") in
+      here) here=1 ;;
+      gone) ;;
+      *) unread="$unread${unread:+, }$(log_field "$p")" ;;
+    esac
+  done < <(other_worktrees_named "$(cfg role "$id" worktree_name)" "$dir")
   if [ -n "$legacy" ]; then
-    die "'$id' already has a worktree elsewhere ($legacy). Stop the seat and run: $SELF_Q -c $CONFIG_Q migrate $id"
+    # With one of them on disk, migrate is the step: it removes that one, and names git worktree prune for any
+    # that is not there. With none on disk (#822), as on a checkout copied from another host, which keeps that
+    # host's worktrees registered, migrate has nothing to move, so up names prune itself, to be checked with
+    # -n first, and prunes nothing: the path may be on a volume that is not mounted. A path up cannot look up
+    # (tl on #833: a folder above it this user cannot enter, or macOS's privacy rules, #213) may hold a
+    # worktree that is there, which prune would drop as it drops every worktree git cannot see: no prune then.
+    [ "$here" = 0 ] || die "'$id' already has a worktree elsewhere ($legacy). Stop the seat and run: $SELF_Q -c $CONFIG_Q migrate $id"
+    [ -z "$unread" ] || die "'$id' already has a worktree elsewhere ($legacy), and up cannot tell whether it is on disk: it cannot look up $unread from here (a folder above it that this user cannot enter, or one macOS keeps from programs started from tmux). Look at that path from a shell that can read it. Do not run git worktree prune for it: prune drops the listing of every worktree git cannot see, one that is there included"
+    die "'$id' already has a worktree elsewhere ($legacy), registered but not on disk, as on a checkout copied from another host: migrate has nothing to move there. If that path is on a volume that is not mounted, mount it, then run the same up command again. Otherwise list what prune would drop: git -C $(shell_q "$REPO") worktree prune -n -v. If it names only worktrees that are gone, run: git -C $(shell_q "$REPO") worktree prune, then the same up command again"
   fi
   require_volume
   url=$(git -C "$REPO" remote get-url origin)

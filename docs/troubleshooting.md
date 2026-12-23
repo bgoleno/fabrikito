@@ -86,6 +86,21 @@ example. Stop the seat, then run `./fabrikito migrate <role>`, which removes tha
 or untracked files, a branch checked out, or commits that are not in the base, and any worktree a
 running process works in: move that work by hand first. See [The commands](commands.md#the-commands).
 
+When the message goes on "registered but not on disk", no worktree with that name is there: the
+repository only still lists one, as a checkout copied from another host lists that host's worktrees.
+`migrate` has nothing to move then. If the path is on a volume that is not mounted, mount it and run
+the same `up` command again. Otherwise first list what prune would drop, with
+`git -C <the project's checkout> worktree prune -n -v`: it drops the listing of every worktree git cannot
+see. If it names only worktrees that are gone, run `git -C <the project's checkout> worktree prune`, then
+the same `up` command again.
+
+When the message goes on "up cannot tell whether it is on disk", `up` could not look the path up: a
+folder above it cannot be entered by this user, or macOS keeps it from programs started from tmux (see
+[A seat gets "Operation not permitted"](#a-seat-gets-operation-not-permitted-on-downloads-or-a-removable-volume)).
+The worktree may still be there. Look at the path from a shell that
+can read it, and do not run `git worktree prune` for it: prune would drop the listing of a worktree that
+is there.
+
 ### `up` stops: "cannot list the worktrees ... (needs git 2.36 or later)"
 
 The launcher reads worktree paths with `git worktree list -z`, which git 2.36 added. Update git. See
