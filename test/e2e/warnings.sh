@@ -2,12 +2,15 @@
 # check's warnings: held seat-to-seat messages (#36), merging (#58).
 echo "--- check warnings: held seat-to-seat messages (#36) and merging (#58)"
 # held <what> <expect: yes|no|note> : runs check on v.yaml and looks for the held-message lines.
+# The warning's line on crossSessionInbound (#330): with the warning, check says it assumes the setting is not set
+# and does not read it; without the warning, the line is not there either.
+held_cxi="  This assumes no crossSessionInbound is set: check does not read that setting, and where it is set, it decides for every pair of seats."
 held() {
   local out; out=$($S -c $T/v.yaml check 2>&1) || { bad "$1: check failed"; echo "$out" | tail -2; return; }
   case $2 in
-    yes) echo "$out" | grep -qF "warning: seat-to-seat messages will be held. Prompting for permissions: $3. Bypassing them: $4." && echo "$out" | grep -qF "from a bypass seat to a prompting seat, and from a prompting seat to a bypass seat" && ok "$1: warns, naming each class and both directions" || { bad "$1: held warning"; echo "$out" | grep -A2 -E "^(warning|note)"; } ;;
-    no) echo "$out" | grep -qE "^(warning: seat-to-seat|note: check cannot see)" && { bad "$1: unexpected held warning"; echo "$out" | grep -A2 -E "^(warning|note)"; } || ok "$1: no held-message warning" ;;
-    note) echo "$out" | grep -qF "note: check cannot see the permission mode of $3 (inherited from settings)" && ! echo "$out" | grep -qF "warning: seat-to-seat" && ok "$1: notes the seats whose mode check cannot see, without a warning" || { bad "$1: inherit note"; echo "$out" | grep -A2 -E "^(warning|note)"; } ;;
+    yes) echo "$out" | grep -qF "warning: seat-to-seat messages will be held. Prompting for permissions: $3. Bypassing them: $4." && echo "$out" | grep -qF "from a bypass seat to a prompting seat, and from a prompting seat to a bypass seat" && echo "$out" | grep -qxF "$held_cxi" && ok "$1: warns, naming each class and both directions" || { bad "$1: held warning"; echo "$out" | grep -A2 -E "^(warning|note)"; } ;;
+    no) echo "$out" | grep -qE "^(warning: seat-to-seat|note: check cannot see)|crossSessionInbound is set" && { bad "$1: unexpected held warning"; echo "$out" | grep -A2 -E "^(warning|note)"; } || ok "$1: no held-message warning" ;;
+    note) echo "$out" | grep -qF "note: check cannot see the permission mode of $3 (inherited from settings)" && ! echo "$out" | grep -qF "warning: seat-to-seat" && ! echo "$out" | grep -qF "crossSessionInbound is set" && ok "$1: notes the seats whose mode check cannot see, without a warning" || { bad "$1: inherit note"; echo "$out" | grep -A2 -E "^(warning|note)"; } ;;
   esac
 }
 w9() { echo "  w9: { title: N, workdir: { type: project, path: $T/proj }, prompt_text: \"p\"${1:+, $1} }" >> $T/v.yaml; }
@@ -35,15 +38,19 @@ held "one seat inheriting beside one with a mode" note "em"
 # (#422) counts the teams beside the state folder, and $T, the root of the run's $T/state, has the states
 # earlier cases made, enough to bring the share under the job limit plus the allowance and warn about it.
 mkdir -p $T/wn1/state $T/wn2/state
+# On a host under about 4.7 GB of RAM, below the 8 GB supported (#667), a team alone in its root gets one
+# warning, and rightly: its auto memory limit is under a job of the default size and its claude. Both
+# cases expect exactly that one there (small_host_warn, in lib.sh), and none on a larger host.
+wn_small=$(small_host_warn)
 mo=$(TEAM_STATE_DIR=$T/wn1/state ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml warnings 2>&1)
-[ -z "$mo" ] && ok "the example team as shipped has no warnings" || { bad "example team warnings"; echo "$mo"; }
+[ "$mo" = "$wn_small" ] && ok "the example team as shipped has no warnings, but the memory one of a host under about 4.7 GB" || { bad "example team warnings"; echo "$mo"; }
 # w9 holds the triage folder: with no holder, check warns about that (#616), and this case expects no warning at all.
 mk "permission_mode: auto" "$(rule deny "$guard")"; w9 "triage: true"
 # check's host block warns on Linux when the locale's character set is not UTF-8 (lib/host.sh): a warning
 # about the host, not the team file, which a Linux run with no locale or LC_ALL=C prints (#611). It is left
 # out here, and only it, so the case gives the same result under any locale.
 wn2=$(TEAM_STATE_DIR=$T/wn2/state $S -c $T/v.yaml check 2>&1 | grep -F "warning: " | grep -vF "warning: the locale's character set is ")
-[ -z "$wn2" ] && ok "a team-wide deny on the merge patterns: no merge warning" || { bad "team-wide merge deny: unexpected warning"; echo "$wn2"; }
+[ "$wn2" = "$wn_small" ] && ok "a team-wide deny on the merge patterns: no merge warning" || { bad "team-wide merge deny: unexpected warning"; echo "$wn2"; }
 mk "permission_mode: auto" "" ", permissions: { ask: [$guard] }"; w9
 mw=$($S -c $T/v.yaml check 2>&1)
 echo "$mw" | grep -qF "warning: w9 could merge a PR without being asked: no deny or ask rule matches $all." && ! echo "$mw" | grep -q "warning: em could merge" && ok "a role added without a merge deny or ask is named, with every missing pattern" || { bad "merge warning for w9"; echo "$mw" | grep warning; }

@@ -18,12 +18,21 @@
 # settings); a passing gate or a clean tree resets it. Run by hand with no hook input, the script
 # runs the gate and reports, but leaves the count alone. Claude Code also ends the loop by itself
 # after 8 continuations in a row with no tool call in between (CLAUDE_CODE_STOP_HOOK_BLOCK_CAP).
+#
+# The gate runs under the host's run lock (#214), taken with run_exclusive.rb --try (#236): one heavy run at a
+# time on the host, and a gate that runs another run-exclusive inside it is not held up by its own hook. The
+# hook never waits for the lock, as a wait would count against <timeout s> and read as a failing gate. While
+# another run holds it, no gate runs: the seat is sent back, told who holds it and to stop again when it is
+# done, and the count is left as it was.
 set -u
 state=$1 role=$2 workdir=$3 gate=$4 limit=$5 max=$6
 # The platform layer (#376), for the hard-link guard below (fs_links). Without it that guard cannot be
 # run, so the hook then fails closed, as for a file it will not write through.
 layer=""
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd) && . "$here/platform.sh" 2>/dev/null || layer=missing
+# The run lock's library (#236), beside it too. Without it the gate cannot take the lock, so the hook fails
+# closed as without the layer.
+[ -n "$layer" ] || [ -f "$here/run_exclusive.rb" ] || layer=lock
 input=$(ruby -rjson -e 'j = (JSON.parse(STDIN.read) rescue {}); j = {} unless j.is_a?(Hash)
   print j["session_id"].to_s.gsub(/[^A-Za-z0-9._-]/, ""), " ", j["stop_hook_active"] == true' 2>/dev/null)
 session=${input% *}
@@ -68,7 +77,9 @@ fi
 # already sent back, the stop goes through with a stopReason instead, as without its count the hook
 # cannot end that loop itself. Not atomic with the writes below; only a seat could make the link.
 unsafe=""
-if [ -n "$layer" ]; then
+if [ "$layer" = lock ]; then
+  unsafe=lib/run_exclusive.rb
+elif [ -n "$layer" ]; then
   unsafe=lib/platform.sh
 elif [ -L "$dir" ] || { [ -e "$dir" ] && [ ! -d "$dir" ]; }; then
   unsafe=$dir
@@ -84,7 +95,7 @@ else
 fi
 if [ -n "$unsafe" ]; then
   if [ -n "$layer" ]; then
-    why="The stop gate did not run: it could not load lib/platform.sh beside it, which its checks need. Report it to the EM."
+    why="The stop gate did not run: it could not load $unsafe beside it, which it needs. Report it to the EM."
   else
     why="The stop gate did not run: $unsafe is a symlink, a hard link, or not a regular file or folder, and the hook does not write or read its state through one (#194). Report it to the EM: only a seat could have put it there. Do not delete this file: it may be the real one, with a second name made elsewhere. Remove the other name, or move this file aside."
   fi
@@ -126,6 +137,21 @@ let_through() {
 }
 # At the limit in this turn the stop goes through anyway, so the gate is not run again for it.
 [ "$n" -ge "$max" ] && let_through
+# On every send-back, not only the last: this is the one place a gated seat is told how to stop on
+# purpose (it moved here from the shared prompt, #117). stderr is what Claude reads; the stopReason
+# of a let-through is shown to the user only.
+on_purpose() {
+  echo "If you are stopping on purpose (waiting for an answer or a review, or with a test red on purpose)," \
+    "say so in your report: the gate lets you stop after it has failed $max times in a row in one turn."
+}
+# The gate's command marks in this folder that it started (#236): run_exclusive.rb --try exits 75 when the
+# lock is busy, and a gate can exit 75 itself. Made in gate/, which is the owner's only and checked above,
+# under a name nobody can guess, so a seat cannot plant the mark.
+if ! mark=$(mktemp -d "$dir/run.XXXXXX" 2>/dev/null); then
+  echo "The stop gate did not run: it could not make a folder in $dir. Report it to the EM." >&2
+  on_purpose >&2
+  exit 2
+fi
 
 # macOS has no timeout(1). The gate runs in a process group of its own (perl's setpgrp), so on
 # timeout the whole group is killed, with everything it started in the background. A program that
@@ -134,7 +160,11 @@ let_through() {
 # and Claude would read it as part of the gate's message.
 exec 3>&2 2>/dev/null
 (umask 077; : >>"$log")
-perl -e 'setpgrp(0, 0); exec @ARGV' bash -c "$gate" </dev/null >"$log" 2>&1 3>&- &
+# run_exclusive.rb runs in the gate's process group, as the command it starts does, so the time limit's TERM
+# and KILL reach both, and the lock is let go however the gate ends (the system drops a flock with its holder).
+# perl falls off the end of its script, with 0, when its exec fails: "or exit 127" makes a ruby that cannot be
+# started a failure (tl on #812). Only a gate that started can pass, below.
+perl -e 'setpgrp(0, 0); exec @ARGV or exit 127' ruby "$here/run_exclusive.rb" --try -- bash -c ': >"$0" && exec bash -c "$1"' "$mark/started" "$gate" </dev/null >"$log" 2>&1 3>&- &
 pid=$!
 timed_out=0
 ticks=0
@@ -155,8 +185,44 @@ done
 rc=0
 wait "$pid" || rc=$?
 exec 2>&3 3>&-
+started=0
+[ -e "$mark/started" ] && started=1
+rm -rf "$mark"
 
-if [ "$timed_out" = 0 ] && [ "$rc" = 0 ]; then
+# The lock was busy: no gate ran, so nothing counts (#236), and the seat is sent back at once. A turn starts
+# from zero here as at a gate's run (tl on #812): the count left by the last turn is removed, or the next stop
+# of this turn would read it. In a turn already sent back, the count stays as it was.
+# The holder line is another run's, from anywhere on the host: its role, team file, folder and command are that
+# run's own text. Only what can be checked by pattern reaches the seat (sec on #812): each holder's pid, its role
+# when that is a role id, and the time its record gives, in that record's form. --holders shows the rest.
+if [ "$timed_out" = 0 ] && [ "$rc" = 75 ] && [ "$started" = 0 ]; then
+  [ -n "$session" ] && [ "$active" != true ] && rm -f "$count"
+  held=$(ruby -e '
+    l = (File.foreach(ARGV[0]).find { |x| x.start_with?("run-exclusive: busy: ") } rescue nil).to_s.scrub
+    l = l.sub(/\A.*? is not free now: /m, "")
+    q = l[/\A(\d{1,6}) runs? (?:is|are) waiting for it/, 1]
+    hs = l.split(/held by |; and by /).drop(1).map do |h|
+      pid = h[/ \(pid (\d{1,10}), in /, 1]
+      next nil unless pid
+      role = h[/\A([a-z][a-z0-9]{0,39})(?: of | \(pid )/, 1]
+      since = h[/, holding since (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)/, 1]
+      "pid #{pid}#{role ? " (role #{role})" : ""}#{since ? ", since #{since}" : ""}"
+    end.compact
+    out = []
+    out << "Held by #{hs.join("; and by ")}." unless hs.empty?
+    out << "#{q} run#{q == "1" ? " is" : "s are"} waiting for it." if q
+    print out.empty? ? "Who holds it could not be read." : out.join(" ")' "$log" 2>/dev/null) || held="Who holds it could not be read."
+  {
+    echo "The stop gate did not run: the host's run lock is busy (another heavy run holds it, or waits for it), and the gate does not wait for it (lib/run_exclusive.rb)."
+    echo "$held"
+    echo "That run is not yours to stop or kill. run-exclusive --holders (fabrikito run-exclusive --holders) lists who holds the lock. To wait for it instead, run the gate yourself under fabrikito run-exclusive, which waits its turn."
+    echo "Stop again when it is done. This stop does not count toward the $max tries."
+    on_purpose
+  } >&2
+  exit 2
+fi
+
+if [ "$timed_out" = 0 ] && [ "$rc" = 0 ] && [ "$started" = 1 ]; then
   [ -n "$session" ] && rm -f "$count"
   exit 0
 fi
@@ -169,17 +235,14 @@ n=$((n + 1))
   else
     echo "gate failed (exit $rc): $gate"
   fi
+  [ "$started" = 1 ] || [ "$timed_out" = 1 ] || echo "(The gate's command did not start: lib/run_exclusive.rb or ruby could not run it. The log says why.)"
   [ "$status_rc" = 0 ] || echo "(git status failed in $workdir (exit $status_rc), so the tree was gated as if it had uncommitted changes.)"
   [ -z "$unreadable" ] || echo "($unreadable. So the tree was gated as if it had uncommitted changes.)"
   echo "Last lines of its output (all of it is in $log):"
   tail -n 60 "$log"
   echo
   echo "Fix the cause. Run $gate in $workdir yourself (not lib/stop_gate.sh) and report the command and its output."
-  # On every send-back, not only the last: this is the one place a gated seat is told how to stop on
-  # purpose (it moved here from the shared prompt, #117). stderr is what Claude reads; the stopReason
-  # of a let-through is shown to the user only.
-  echo "If you are stopping on purpose (waiting for an answer or a review, or with a test red on purpose)," \
-    "say so in your report: the gate lets you stop after it has failed $max times in a row in one turn."
+  on_purpose
   [ "$n" -eq "$max" ] && echo "This is the last time the gate sends you back in this turn."
 } >&2
 exit 2
