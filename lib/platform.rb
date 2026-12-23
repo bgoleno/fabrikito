@@ -197,6 +197,13 @@ module Platform
     on == :macos ? '/Volumes/MyDrive' : '/mnt/data'
   end
 
+  # The folder of Claude Code's file-based managed settings: managed-settings.json and the managed-settings.d
+  # folder beside it (https://code.claude.com/docs/en/managed-settings, "Where each mechanism stores the policy").
+  # check reads crossSessionInbound there (#826).
+  def managed_settings_dir(on = os)
+    on == :macos ? '/Library/Application Support/ClaudeCode' : '/etc/claude-code'
+  end
+
   # The folder of the host's run lock (lib/run_exclusive.rb) under a home folder.
   def lock_dir(home, on = os)
     if on == :macos

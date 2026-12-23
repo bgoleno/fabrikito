@@ -2662,10 +2662,11 @@ class TeamConfig
   end
 
   # The user's own settings file when it switches every hook off, else nil (hooks on, or the file
-  # is missing or unreadable).
+  # is missing or unreadable). Read as check reads it for crossSessionInbound (#826): a FIFO there would
+  # otherwise hold check, and every seat's settings, in the read.
   def user_hooks_off
     path = File.join(claude_config_paths[0], 'settings.json')
-    j = JSON.parse(File.read(path)) rescue nil
+    j, = settings_file(path)
     j.is_a?(Hash) && j['disableAllHooks'] == true ? path : nil
   end
 
@@ -3337,27 +3338,152 @@ class TeamConfig
      'Name a security seat with roles.<id>.triage: true.']
   end
 
-  # Under the default inbound rule a message between the two classes is held in either direction:
-  # a prompting receiver holds a message from a bypass sender, and a bypass receiver holds one from
-  # any sender that is not bypassing (same page as #message_class). A held message waits at an
-  # approval dialog in the receiver's pane and is dropped when the dialog expires.
+  # crossSessionInbound (#826): what Claude Code does with a message arriving from another of the user's sessions.
+  # Its values, from the least strict.
+  INBOUND_LADDER = %w[accept hold refuse].freeze
+
+  # The crossSessionInbound of one settings file: nil when nothing is there or the file has no such key, else
+  # [path, value] with value one of INBOUND_LADDER or :unrecognized (any other value: another case, not a string),
+  # or [path, :unread, why] when the file was not read (#settings_file). Nothing else of the file is kept.
+  def inbound_in(path)
+    data, why = settings_file(path)
+    return [path, :unread, why] if why
+    return if data.nil? || !data.key?('crossSessionInbound')
+
+    v = data['crossSessionInbound']
+    [path, INBOUND_LADDER.include?(v) ? v : :unrecognized]
+  end
+
+  # Managed settings as files, the same for every seat: managed-settings.json, then each *.json in managed-settings.d
+  # in alphabetical order, hidden files left out, a later file's value replacing an earlier one
+  # (https://code.claude.com/docs/en/managed-settings, "Split a file-based policy across teams"). A file or a
+  # folder there that cannot be read is what is returned: the value cannot be known then. Server-managed settings
+  # and a macOS configuration profile are not read; check says so (#inbound_read_line).
+  def managed_inbound
+    @managed_inbound ||= begin
+      dir = Platform.managed_settings_dir
+      drop = File.join(dir, 'managed-settings.d')
+      names = begin
+        Dir.children(drop).reject { |n| n.start_with?('.') || !n.end_with?('.json') }.sort
+      rescue Errno::ENOENT, Errno::ENOTDIR
+        []
+      rescue SystemCallError
+        nil
+      end
+      found = [inbound_in(File.join(dir, 'managed-settings.json'))]
+      found += names ? names.map { |n| inbound_in(File.join(drop, n)) } : [[drop, :unread, 'could not be read']]
+      found.compact!
+      [found.find { |f| f[1] == :unread } || found.last]
+    end
+    @managed_inbound[0]
+  end
+
+  # What Claude Code does with a message to seat id, by crossSessionInbound (#826), following
+  # https://code.claude.com/docs/en/settings-reference#crosssessioninbound: managed settings, the --settings file
+  # and user settings are read in that order and the first value found applies. A project or local hold or refuse
+  # applies over it when stricter (accept < hold < refuse), and with no value in force too; a project or local
+  # accept never applies. An unrecognized value holds messages while it is in a user, project, local or --settings
+  # file, unless a refuse applies, and one in managed settings counts as refuse. The --settings file is the one
+  # fabrikito writes, read from what it writes: it sets none today. User settings are those of the config folder
+  # the seats use; project and local settings are those of the seat's own folder, as they are now.
+  # Returns [kind, path, why]: kind nil (no value in force: the modes decide), a value of INBOUND_LADDER,
+  # :hold_unrecognized or :refuse_unrecognized with the file that holds the value, or :unknown with a file that
+  # could not be read and why. A file check cannot read never gives the default.
+  def inbound(id)
+    @user_inbound ||= [inbound_in(File.join(claude_config_paths[0], 'settings.json'))]
+    own = settings(id)['crossSessionInbound']
+    flag = own.nil? ? nil : [File.join(state_dir, 'settings', "#{id}.json"), INBOUND_LADDER.include?(own) ? own : :unrecognized]
+    trusted = [managed_inbound, flag, @user_inbound[0]]
+    local = PROJECT_SETTINGS_FILES.map { |n| inbound_in(File.join(workdir(id), '.claude', n)) }
+    unread = (trusted + local).compact.find { |f| f[1] == :unread }
+    return [:unknown, unread[0], unread[2]] if unread
+
+    rank = ->(v) { v.nil? ? 0 : INBOUND_LADDER.index(v) }
+    base = nil
+    out = [nil, nil, nil]
+    at = trusted.index { |f| f }
+    if at && trusted[at][1] != :unrecognized
+      base = trusted[at][1]
+      out = [base, trusted[at][0], nil]
+    elsif at&.zero?
+      base = 'refuse'
+      out = [:refuse_unrecognized, trusted[0][0], nil]
+    end
+    local.compact.each do |path, v|
+      next if v == :unrecognized || rank.call(v) <= rank.call(base)
+
+      base = v
+      out = [v, path, nil]
+    end
+    odd = ([flag, @user_inbound[0]] + local).compact.find { |f| f[1] == :unrecognized }
+    odd && base != 'refuse' ? [:hold_unrecognized, odd[0], nil] : out
+  end
+
+  # The line for the seats whose messages crossSessionInbound decides (#826).
+  def inbound_line(kind, path, why, seats)
+    f = log_field(path)
+    case kind
+    when 'accept'
+      "warning: messages to #{seats} are never held: crossSessionInbound is accept in #{f}. Every local Claude " \
+        "session's messages reach them, other teams' and background sessions included, and the prompt's rule on " \
+        'from-name is the only filter left (docs/messaging.md: Which messages are held).'
+    when 'hold'
+      "warning: messages to #{seats} are held whatever the modes: crossSessionInbound is hold in #{f}. Each one waits " \
+        "as a notice in the receiver's session and is not delivered."
+    when 'refuse'
+      "warning: messages to #{seats} are refused: crossSessionInbound is refuse in #{f}. Claude Code drops each one."
+    when :hold_unrecognized
+      "warning: messages to #{seats} are held whatever the modes: #{f} has an unrecognized crossSessionInbound value, " \
+        'and Claude Code holds messages while it is there.'
+    when :refuse_unrecognized
+      "warning: messages to #{seats} are refused: #{f} has an unrecognized crossSessionInbound value, which Claude " \
+        'Code takes as refuse.'
+    else
+      "warning: check could not tell whether messages to #{seats} are held: #{f} #{why}."
+    end
+  end
+
+  # What check read, after every line about held messages (#826): it never implies there is no managed value.
+  def inbound_read_line
+    "  check reads crossSessionInbound from the files as they are now: managed settings in " \
+      "#{log_field(Platform.managed_settings_dir)} (managed-settings.json, managed-settings.d), " \
+      "#{log_field(File.join(claude_config_paths[0], 'settings.json'))}, and each seat's .claude/settings.json and " \
+      '.claude/settings.local.json; the --settings file fabrikito writes sets none. It does not read server-managed ' \
+      'settings or a macOS configuration profile: where one delivers policy, that decides in place of the managed files.'
+  end
+
+  # With no crossSessionInbound in force for a seat (#inbound), a message between the two classes is held in either
+  # direction: a prompting receiver holds a message from a bypass sender, and a bypass receiver holds one from any
+  # sender that is not bypassing (same page as #message_class). A held message waits at an approval dialog in the
+  # receiver's pane and is dropped when the dialog expires. A seat with a value in force gets the line for it.
   def held_message_warnings
     by = roles.keys.group_by { |id| message_class(id) }
     list = ->(ids) { ids.map { |id| "#{id} (#{mode_label(id)})" }.join(', ') }
+    decided = roles.keys.map { |id| [id, inbound(id)] }
+    free = decided.select { |_, d| d[0].nil? }.map(&:first)
+    held_to = free.select do |r|
+      (c = message_class(r)) && roles.keys.any? { |s| s != r && message_class(s) && message_class(s) != c }
+    end
     out = []
-    if by['bypass'] && by['prompting']
-      out << "warning: seat-to-seat messages will be held. Prompting for permissions: #{list.call(by['prompting'])}. " \
-             "Bypassing them: #{list.call(by['bypass'])}."
+    unless held_to.empty?
+      out << if free.size == roles.size
+               "warning: seat-to-seat messages will be held. Prompting for permissions: #{list.call(by['prompting'])}. " \
+                 "Bypassing them: #{list.call(by['bypass'])}."
+             else
+               "warning: seat-to-seat messages to #{held_to.join(', ')} will be held when they come from a seat of the " \
+                 "other class, as no crossSessionInbound is in force for #{held_to.size == 1 ? 'it' : 'them'}. " \
+                 "Prompting for permissions: #{list.call(by['prompting'])}. Bypassing them: #{list.call(by['bypass'])}."
+             end
       out << '  Messages from a bypass seat to a prompting seat, and from a prompting seat to a bypass seat, wait at an ' \
              "approval dialog in the receiver's pane and are dropped when it expires (dialogExpiry, 5 minutes by default). " \
              'Messages between seats of the same class are delivered.'
       out << '  Give every seat a permission_mode of the same class, or set crossSessionInbound (docs/messaging.md: Which messages are held).'
-      # check reads no crossSessionInbound (#330): it is read from managed settings, the --settings file and user
-      # settings, and a stricter project or local value applies too, so the warning says what it assumes.
-      out << '  This assumes no crossSessionInbound is set: check does not read that setting, and where it is set, ' \
-             'it decides for every pair of seats.'
     end
-    if by[nil] && (by['bypass'] || by['prompting'])
+    decided.reject { |_, d| d[0].nil? }.group_by { |_, d| d }.each do |(kind, path, why), seats|
+      out << inbound_line(kind, path, why, seats.map(&:first).join(', '))
+    end
+    out << inbound_read_line unless out.empty?
+    if by[nil] && (by['bypass'] || by['prompting']) && !free.empty?
       out << "note: check cannot see the permission mode of #{by[nil].join(', ')} (inherited from settings), so it " \
              'cannot tell whether messages between those seats and the others are held.'
     end
@@ -3397,32 +3523,48 @@ class TeamConfig
     end.compact
   end
 
-  # The warning for one settings file, or nil. A path that is not there is nothing to name (a dangling link included:
-  # Claude Code finds no file either). One that is not a plain file (a FIFO, which a read would wait on) is named
-  # without being opened. The file's text is never printed, nor a parse error, which can quote it.
-  def project_settings_warning(path, who)
-    return unless File.exist?(path)
-
-    head = "warning: #{log_field(path)} (#{who})"
-    review = "Claude Code applies a project's settings in a seat once its folder is trusted: review the file before answering a seat's trust dialog (docs/safety.md)."
-    return "#{head} is not a plain file, so fabrikito did not read it. #{review}" unless File.file?(path)
+  # One settings file, read for check and up (#591, #826): nil when nothing is at the path (a dangling link included:
+  # Claude Code finds no file either), [data] with the file's JSON object, or [nil, why] when it was not read or is
+  # no JSON object, why saying which. One that is not a plain file (a FIFO, which a read would wait on) is not
+  # opened. The file's text is never returned, nor a parse error, which can quote it (sec2 on #826).
+  def settings_file(path)
+    # A path whose folder cannot be searched is not "nothing there": Claude Code may not find it either, but check
+    # cannot tell (#826).
+    begin
+      File.stat(path)
+    rescue Errno::ENOENT, Errno::ENOTDIR
+      return
+    rescue SystemCallError
+      return [nil, 'could not be read']
+    end
+    return [nil, 'is not a plain file, so fabrikito did not read it'] unless File.file?(path)
 
     # Opened without waiting, and asked again what it is once open: a FIFO put at the path after the test above
     # would otherwise hold check at the open.
     text = begin
       File.open(path, File::RDONLY | File::NONBLOCK) { |io| io.stat.file? ? io.read(PROJECT_SETTINGS_MAX + 1).to_s : :other }
     rescue SystemCallError, IOError
-      return "#{head} could not be read. #{review}"
+      return [nil, 'could not be read']
     end
-    return "#{head} is not a plain file, so fabrikito did not read it. #{review}" if text == :other
-    return "#{head} is larger than #{PROJECT_SETTINGS_MAX} bytes, so fabrikito did not read it. #{review}" if text.bytesize > PROJECT_SETTINGS_MAX
+    return [nil, 'is not a plain file, so fabrikito did not read it'] if text == :other
+    return [nil, "is larger than #{PROJECT_SETTINGS_MAX} bytes, so fabrikito did not read it"] if text.bytesize > PROJECT_SETTINGS_MAX
 
     data = begin
       JSON.parse(text.dup.force_encoding(Encoding::UTF_8))
     rescue JSON::ParserError, EncodingError, ArgumentError
       nil
     end
-    return "#{head} could not be read as JSON. #{review}" unless data.is_a?(Hash)
+    data.is_a?(Hash) ? [data] : [nil, 'could not be read as JSON']
+  end
+
+  # The warning for one settings file, or nil (#591): nothing at the path is nothing to name.
+  def project_settings_warning(path, who)
+    data, why = settings_file(path)
+    return if data.nil? && why.nil?
+
+    head = "warning: #{log_field(path)} (#{who})"
+    review = "Claude Code applies a project's settings in a seat once its folder is trusted: review the file before answering a seat's trust dialog (docs/safety.md)."
+    return "#{head} #{why}. #{review}" if why
 
     # A key that is not valid UTF-8 (JSON's \udc80, or a raw byte) can be none of the names above, and matching it
     # would raise: it is passed over (sec on #627).
