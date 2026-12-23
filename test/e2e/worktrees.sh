@@ -58,6 +58,29 @@ mig=$($S -c $T/team.yaml migrate w1 2>&1)
   ok "migrate handles a worktree with a newline in its path under its full path (refused), and lists it escaped on one line" || { bad "worktree with a newline in its path"; echo "$mig"; }
 git -C $T/repo worktree remove --force "$NW" 2>/dev/null
 rmdir "$T/nl/a/team-w1" 2>/dev/null
+# A registered worktree that migrate cannot look up (#851): its parent folder cannot be entered (mode 000), so
+# [ -d ] is false although the worktree is there, and git worktree prune would drop its listing. migrate says it
+# cannot tell and advises no prune; a worktree that is really gone keeps today's advice. git prints the physical
+# path ($T may sit under a symlink), so MP851 is used in what is matched. root enters any folder, so the first
+# case is skipped where the parent is still enterable.
+MP851=$(cd "$T" && pwd -P)
+git -C $T/repo worktree add -q --detach "$T/locked851/team-w1" origin/main && chmod 000 "$T/locked851"
+if [ -x "$T/locked851" ]; then
+  chmod 755 "$T/locked851"; skip "migrate names no prune for a registered worktree it cannot look up from here (#851)" "the parent folder is still enterable at mode 000 (root)"
+else
+  mig=$($S -c $T/team.yaml migrate w1 2>&1); chmod 755 "$T/locked851"
+  echo "$mig" | grep -qF "skip   w1: cannot tell whether $MP851/locked851/team-w1 is there: migrate cannot look it up from here" && echo "$mig" | grep -qF "Do not run git worktree prune for it" &&
+    ! echo "$mig" | grep -qF "registered but missing" && ! echo "$mig" | grep -qF "worktree prune)" && echo "$mig" | grep -qF "removed 0 worktree(s)" &&
+    [ -d "$T/locked851/team-w1" ] && git -C $T/repo worktree list --porcelain | grep -qxF "worktree $MP851/locked851/team-w1" &&
+    ok "migrate names no prune for a registered worktree it cannot look up from here (#851)" || { bad "migrate with a registered worktree under a folder it cannot enter (#851)"; echo "$mig" | head -4; }
+fi
+git -C $T/repo worktree remove --force "$T/locked851/team-w1" 2>/dev/null
+git -C $T/repo worktree add -q --detach "$T/gone851/team-w1" origin/main && rm -r "$T/gone851/team-w1"
+mig=$($S -c $T/team.yaml migrate w1 2>&1)
+echo "$mig" | grep -qxF "skip   w1: $MP851/gone851/team-w1 is registered but missing (run: git -C $T/repo worktree prune)" && ! echo "$mig" | grep -qF "cannot tell whether" && echo "$mig" | grep -qF "removed 0 worktree(s)" &&
+  ok "migrate still advises git worktree prune for a registered worktree that is gone (#851: unchanged)" || { bad "migrate with a registered worktree that is gone (#851)"; echo "$mig" | head -4; }
+# Only this one listing is dropped: a prune would drop every listing git cannot see, not only the case's.
+git -C $T/repo worktree remove --force "$T/gone851/team-w1" 2>/dev/null
 # A git that cannot list with -z must stop migrate and up (#134, tl's review). The list is read
 # through a process substitution, whose exit status bash drops, so without the check it reads as "no
 # other worktrees": migrate reports "removed 0" and up skips #121's legacy refusal. The stand-in fails
