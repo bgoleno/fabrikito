@@ -1056,15 +1056,28 @@ require_volume() {
 
 # A role's temp folder $1 (roles.<id>.tmpdir). team_config.rb checked the path as written; this proves,
 # with the volume mounted, where it leads: a symlink in the path, or another volume mounted under it,
-# would put the seat's temp files on another disk. A link at the folder or at its claude/ is refused
-# wherever it points, because mkdir -p and chmod follow it, and a seat can put one there (as in #168,
-# hardening: the check is not atomic with the mkdir).
+# would put the seat's temp files on another disk. A link anywhere below the volume, at the folder, at its
+# claude/ or in any folder above them, is refused wherever it points (a dangling one too), and so is a
+# name there that is no folder: mkdir -p and chmod follow a link, so the seat's folder would be wherever it
+# leads, another team's included, while check shows the path as written (#251). A seat can put a link
+# there (as in #168, hardening: the check is not atomic with the mkdir), so up checks again just before it
+# makes the folder. Links at or above the volume itself stay the owner's: the volume is the boundary here.
 tmpdir_on_volume() {
-  local t=$1 d on
-  for d in "$t" "$t/claude"; do
+  local t=$1 d on rest part
+  # team_config.rb refused a folder outside the volume; this walk counts on it, so it says so if not.
+  case $t in "${VOLUME%/}"/?*) ;; *) die "temp folder $(log_field "$t") is not inside the storage volume $(log_field "$VOLUME")" ;; esac
+  d=${VOLUME%/} rest=${t#"${VOLUME%/}"/}/claude
+  # Folder by folder, by parameter expansion: no word splitting or globbing of a name with a space or a *.
+  while [ -n "$rest" ]; do
+    part=${rest%%/*}
+    if [ "$part" = "$rest" ]; then rest=""; else rest=${rest#*/}; fi
+    [ -n "$part" ] || continue
+    d=$d/$part
     if [ -L "$d" ] || { [ -e "$d" ] && [ ! -d "$d" ]; }; then
-      die "$d is not a real folder (a symlink, or not a folder): remove it, then run again"
+      die "$(log_field "$d") is not a real folder (a symlink, or not a folder) on the path of temp folder $(log_field "$t"): remove it, then run again"
     fi
+    # Nothing deeper exists below a name that is not there.
+    [ -e "$d" ] || break
   done
   on=$(mount_of "$(deepest_real_dir "$t")")
   [ "$on" = "$VOLUME" ] || die "temp folder $t is on '$on', not on the storage volume $VOLUME"
