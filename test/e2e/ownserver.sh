@@ -337,11 +337,12 @@ ow_one "$s2" && grep -F hello-from-oa-320 $T/ow2/messages.log | cut -f2-3 | grep
 # TMUX names O's socket, as tmux sets it in every pane. say reads O's sessions through that socket: with no team
 # seat there it sends as owner; with one, or when it cannot read them, it refuses.
 owo=$OWT/owo/s; mkdir -p -m 700 $OWT/owo
-tmux -S "$owo" new-session -d -s owo-base "sleep 600"
+env -u TEAM_ROLE tmux -S "$owo" new-session -d -s owo-base "sleep 600"
 # ow322 <name> [<env argument>...]: say ob hello-<name>-322 with TEAM_ROLE unset, in a new session on O, given
-# those env arguments; waits up to 30s for it to end, and sets rc and out.
+# those env arguments, with OW322_PRE (a folder and a colon) put first on its PATH when set; waits up to 30s for it
+# to end, and sets rc and out.
 ow322() { local n=$1 i; shift; rm -f "$T/ow322.rc" "$T/ow322.out"
-  tmux -S "$owo" new-session -d -s "ow322-$n" "env -u TEAM_ROLE $* PATH='$PATH' TMUX_GUARD_ROOTS='$T_TOP' TEAM_STATE_DIR='$T/ow2' TEAM_VIEW=0 '$S' -c '$T/ow2.yaml' say ob 'hello-$n-322' > '$T/ow322.out' 2>&1; echo \$? > '$T/ow322.rc'"
+  tmux -S "$owo" new-session -d -s "ow322-$n" "env -u TEAM_ROLE $* PATH='${OW322_PRE:-}$PATH' TMUX_GUARD_ROOTS='$T_TOP' TEAM_STATE_DIR='$T/ow2' TEAM_VIEW=0 '$S' -c '$T/ow2.yaml' say ob 'hello-$n-322' > '$T/ow322.out' 2>&1; echo \$? > '$T/ow322.rc'"
   for i in $(seq 1 150); do [ -s "$T/ow322.rc" ] && break; sleep 0.2; done
   rc=$(cat "$T/ow322.rc" 2>/dev/null); out=$(cat "$T/ow322.out" 2>/dev/null); }
 # ow322_log <name>: the sender, receiver and outcome logged for that message.
@@ -366,6 +367,20 @@ ow322 nosock "TMUX=$OWT/owo/none,1,0"
 ow322 wrongsock "TMUX=$s2,1,0"
 [ "$rc" != 0 ] && [ "$(ow322_log wrongsock)" = "?	ob	NOT-DELIVERED" ] && echo "$out" | grep -qF "is not the one this runs in" \
   && ok "say from a pane of another tmux server, with TMUX naming a different server, is refused" || { bad "say with TMUX naming another server (rc=$rc)"; echo "$out"; }
+# TEAM_ROLE in O's global environment (tl on #841): a server a seat starts copies the seat's environment, TEAM_ROLE
+# included, into its global environment, which show-environment -t does not show. say reads that too, and refuses.
+tmux -S "$owo" set-environment -g TEAM_ROLE xx
+ow322 global
+tmux -S "$owo" set-environment -gu TEAM_ROLE
+[ "$rc" != 0 ] && [ "$(ow322_log global)" = "?	ob	NOT-DELIVERED" ] && echo "$out" | grep -qF "whose global environment sets TEAM_ROLE" \
+  && ok "say from a pane of another tmux server whose global environment sets TEAM_ROLE (one a seat started) is refused" || { bad "say from a server with TEAM_ROLE in its global environment (rc=$rc)"; echo "$out"; }
+# A session on O whose environment cannot be read: a stand-in tmux first on PATH fails show-environment -t on O's
+# socket alone, and runs the tmux it found on PATH (the guard) for every other call.
+mkdir -p $T/ow322bin
+printf '#!/bin/sh\nif [ "$1" = -S ] && [ "$2" = "%s" ]; then for a; do [ "$a" = -t ] && exit 1; done; fi\nexec %s "$@"\n' "$owo" "$(command -v tmux)" > $T/ow322bin/tmux; chmod 755 $T/ow322bin/tmux
+OW322_PRE=$T/ow322bin: ow322 noenv
+[ "$rc" != 0 ] && [ "$(ow322_log noenv)" = "?	ob	NOT-DELIVERED" ] && echo "$out" | grep -qF "say could not read the environment of session '" && echo "$out" | grep -qF "' on the tmux server this runs in" \
+  && ok "say from a pane of another tmux server whose sessions' environment cannot be read is refused" || { bad "say with a session environment that cannot be read (rc=$rc)"; echo "$out"; }
 [ -S "$owo" ] && tmux -S "$owo" kill-server 2>/dev/null
 
 # A state path with a space and a quote: the team starts there, and the view's command reaches its server.
