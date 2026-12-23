@@ -2139,9 +2139,6 @@ cmd_up() {
   fi
 }
 
-# Make tmux set the terminal title for this seat while a client is attached, so a pane header (iTerm
-# shows it) says which seat it is: "<role> | <title> | <session>". A session option, so it holds
-# wherever the seat is attached. '#' starts a tmux format, hence the doubling.
 # seat_history <role> <target> <folder>: the lines of history the seat's pane keeps (display.history, #427).
 # tmux keeps a pane's history in memory, and a seat prints for days, so each seat's session has a limit of its
 # own. It is set on the session, never with -g: a global option would change every other session of a server
@@ -2167,6 +2164,9 @@ seat_history() {
   echo "warning: $r: could not set the pane's history to $SEAT_HISTORY lines (display.history); it keeps tmux's own limit${have:+ ($have lines)}" >&2
 }
 
+# Make tmux set the terminal title for this seat while a client is attached, so a pane header (iTerm
+# shows it) says which seat it is: "<role> | <title> | <session>". A session option, so it holds
+# wherever the seat is attached. '#' starts a tmux format, hence the doubling.
 apply_title() {
   local r=$1 sess str tg
   sess=$(session "$r")

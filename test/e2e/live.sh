@@ -381,6 +381,7 @@ tmux -S $SWB new-session -d -s swc -x 80 -y 20 "env -u TMUX tmux -S '$SWA' attac
 i=0; while [ "$(tmux -S $SWA list-clients -F '#{client_session}' 2>/dev/null)" != swa ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
 swt() { env TMUX="$SWBT" tmux -S "$SWA" "$@"; }
 swnot() { o=$(env TMUX="$SWBT" tmux -S "$SWB" "$@" 2>&1 </dev/null); echo "$o" | grep -q "can't find"; }
+sw_panes() { tmux -S "$1" list-panes -t "=$2:" 2>/dev/null | wc -l | tr -d ' '; } # sw_panes <socket> <session>: its count of panes
 sw_probe() {
   case $1 in
     has-session) swt has-session -t '=swa' ;;
@@ -403,6 +404,13 @@ sw_probe() {
     list-panes) l=$(swt list-panes -a -F '#{session_name}') && echo "$l" | grep -qx swa && ! echo "$l" | grep -qx swb ;;
     kill-session) tmux -S $SWA new-session -d -s swk && tmux -S $SWB new-session -d -s swk && swt kill-session -t '=swk' \
       && ! tmux -S $SWA has-session -t '=swk' 2>/dev/null && tmux -S $SWB has-session -t '=swk' && tmux -S $SWB kill-session -t '=swk' ;;
+    # split-window and kill-pane (#427, a seat's history): a session of the same name on both servers, so a
+    # call that reached B would find its target there too, and the count of panes says which server it acted on.
+    split-window) tmux -S $SWA new-session -d -s swsp -x 80 -y 20 && tmux -S $SWB new-session -d -s swsp -x 80 -y 20 && swt split-window -d -t '=swsp:' \
+      && [ "$(sw_panes $SWA swsp)" = 2 ] && [ "$(sw_panes $SWB swsp)" = 1 ] && tmux -S $SWA kill-session -t '=swsp' && tmux -S $SWB kill-session -t '=swsp' ;;
+    kill-pane) tmux -S $SWA new-session -d -s swkp -x 80 -y 20 && tmux -S $SWA split-window -d -t '=swkp:' \
+      && tmux -S $SWB new-session -d -s swkp -x 80 -y 20 && tmux -S $SWB split-window -d -t '=swkp:' && swt kill-pane -t '=swkp:' \
+      && [ "$(sw_panes $SWA swkp)" = 1 ] && [ "$(sw_panes $SWB swkp)" = 2 ] && tmux -S $SWA kill-session -t '=swkp' && tmux -S $SWB kill-session -t '=swkp' ;;
     switch-client) [ "$(tmux -S $SWA list-clients -F '#{client_session}')" = swa ] && swt switch-client -t '=swa2' </dev/null \
       && sleep 0.3 && [ "$(tmux -S $SWA list-clients -F '#{client_session}')" = swa2 ] ;;
     attach|attach-session) o=$(swt attach -t '=swa' 2>&1 </dev/null); ! echo "$o" | grep -q "can't find" && swnot attach -t '=swa' ;;
