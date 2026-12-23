@@ -2750,9 +2750,11 @@ GROWN_WIN="" GROWN_W="" GROWN_H="" GROWN_OPT="" LOCK_WHY=""
 
 # Grows seat $1's window if it is under SAY_MIN_COLS x SAY_MIN_ROWS and not grown yet, recording
 # what to put back, and waits for Claude Code to redraw at the new size. True only when it grew the
-# window now, so the caller knows a check is worth running again. The traps put it back on every
-# exit but SIGKILL; docs/messaging.md names the recovery for that, under `say`. Bash runs a trap once the command it is
-# waiting for returns, and every tmux call here returns at once.
+# window now, so the caller knows a check is worth running again. It is put back on every exit but
+# SIGKILL: by send_one after the delivery, by this EXIT trap when say ends early, and by say's handler for
+# HUP, INT and TERM (say_interrupted, #147), which cmd_say sets before the first paste; docs/messaging.md
+# names the recovery for SIGKILL, under `say`. Bash runs a trap once the command it is waiting for returns,
+# and every tmux call here returns at once.
 grow_window() {
   local win w h opt i tg
   [ -z "$GROWN_WIN" ] || return 1
@@ -2770,9 +2772,6 @@ EOF
   opt=$(tmux_call show-options -w -v -t "$win" window-size 2>/dev/null) || opt=""
   GROWN_WIN=$win GROWN_W=$w GROWN_H=$h GROWN_OPT=$opt
   trap 'shrink_window' EXIT
-  trap 'shrink_window; exit 129' HUP
-  trap 'shrink_window; exit 130' INT
-  trap 'shrink_window; exit 143' TERM
   [ "$w" -ge "$SAY_COLS" ] || w=$SAY_COLS
   [ "$h" -ge "$SAY_ROWS" ] || h=$SAY_ROWS
   tmux_call resize-window -t "$win" -x "$w" -y "$h" 2>/dev/null || return 1
@@ -2802,7 +2801,61 @@ shrink_window() {
     tmux_call set-option -w -u -t "$GROWN_WIN" window-size 2>/dev/null || true
   fi
   GROWN_WIN=""
-  trap - EXIT HUP INT TERM
+  # Only grow_window's EXIT trap: HUP, INT and TERM stay with say's handler for the rest of say (#147).
+  trap - EXIT
+}
+
+# say's handler for HUP, INT and TERM (#147, sec on #132): <signal name> <exit status>. cmd_say sets it once,
+# before the first paste, and clears it once the message log's record is written, so a say stopped at any point
+# after the paste still leaves its record. It puts a grown window back, writes the record with the status
+# INTERRUPTED and "stopped by SIG<name>" as a sixth field, releases the seat's lock and exits 128 + the signal's
+# number. For a say all, each seat tried before keeps its own line and the seat in progress gets the INTERRUPTED one.
+# The message may or may not have reached that seat: the signal can land before the Enter or after it. It reads
+# what cmd_say put in the SAY_SIG_ variables, never cmd_say's own locals by name, which send_one and deliver_one
+# shadow (to, body), but for the seats array of a say all, which nothing else names. Further signals are
+# ignored while it records, so a second Ctrl-C does not cut the record, and every step may fail (set -e applies
+# in a trap's action) without stopping the rest.
+SAY_SIG_TO="" SAY_SIG_FROM="" SAY_SIG_MSG="" SAY_SIG_CUR="" SAY_LOGGED=""
+say_interrupted() {
+  # rec: written (this handler wrote the record), failed (it could not), or kept (cmd_say had begun its own).
+  local sig=$1 code=$2 lines="" lb lf ld i=0 last="" rec=written
+  trap '' HUP INT TERM
+  shrink_window || true
+  if [ -n "$SAY_LOGGED" ]; then
+    rec=kept
+  elif log_unsafe; then
+    rec=failed
+  else
+    SAY_LOGGED=1
+    if triage_role "$SAY_SIG_TO"; then lb="[body not logged: $SAY_SIG_TO]"
+    elif triage_role "$SAY_SIG_FROM"; then lb="[body not logged: $(log_field "$SAY_SIG_FROM")]"
+    else lb=$(log_field "$SAY_SIG_MSG"); fi
+    lf=$(log_field "$SAY_SIG_FROM") ld=$(date '+%Y-%m-%dT%H:%M:%S')
+    if [ "$SAY_SIG_TO" = all ]; then
+      while [ $i -lt ${#seats[@]} ]; do
+        lines="$lines$ld"$'\t'"$lf"$'\t'"all:${seats[$i]}"$'\t'"${sstats[$i]}"$'\t'"$lb"
+        [ -z "${swhys[$i]}" ] || lines="$lines"$'\t'"$(log_field "${swhys[$i]}")"
+        lines="$lines"$'\n'
+        i=$((i + 1))
+      done
+      # The seat in progress, unless the signal came between its line's entry and the next seat.
+      [ ${#seats[@]} -eq 0 ] || last=${seats[$((${#seats[@]} - 1))]}
+      if [ -n "$SAY_SIG_CUR" ] && [ "$SAY_SIG_CUR" != "$last" ]; then
+        lines="$lines$ld"$'\t'"$lf"$'\t'"all:$SAY_SIG_CUR"$'\t'"INTERRUPTED"$'\t'"$lb"$'\t'"stopped by SIG$sig"$'\n'
+      fi
+      # Stopped before the first seat was tried: one line for the say all, as a refused one has.
+      [ -n "$lines" ] || lines="$ld"$'\t'"$lf"$'\t'"all"$'\t'"INTERRUPTED"$'\t'"$lb"$'\t'"stopped by SIG$sig"$'\n'
+    else
+      lines="$ld"$'\t'"$lf"$'\t'"$SAY_SIG_TO"$'\t'"INTERRUPTED"$'\t'"$lb"$'\t'"stopped by SIG$sig"$'\n'
+    fi
+    { printf '%s' "$lines" >>"$LOG"; } 2>/dev/null || rec=failed
+  fi
+  seat_unlock 2>/dev/null || true
+  case $rec in
+    written) echo "say: stopped by SIG$sig before it finished; its record is in the message log, INTERRUPTED for the seat it was typing to (the message may or may not have reached that seat)" >&2 || true ;;
+    failed) echo "say: stopped by SIG$sig before it finished, and its record could not be written to $(log_field "$LOG") (the message may or may not have reached the seat)" >&2 || true ;;
+  esac
+  exit "$code"
 }
 
 # One say at a time types into a seat (#84): two pastes would mix in one box, and one say's
@@ -3330,6 +3383,13 @@ cmd_say() {
   if [ -n "$held" ]; then
     if { exec 7>"$held" 8<"$held"; } 2>/dev/null; then rm -f "$held"; else rm -f "$held"; held=""; fi
   fi
+  # From here to the record, HUP, INT and TERM go to say_interrupted (#147): what it needs is set first.
+  if [ -z "$why" ]; then
+    SAY_SIG_TO=$to SAY_SIG_FROM=$from SAY_SIG_MSG=$* SAY_SIG_CUR="" SAY_LOGGED=""
+    trap 'say_interrupted HUP 129' HUP
+    trap 'say_interrupted INT 130' INT
+    trap 'say_interrupted TERM 143' TERM
+  fi
   if [ -n "$why" ]; then
     rc=1
   elif [ "$to" = all ]; then
@@ -3339,6 +3399,7 @@ cmd_say() {
     # of it is still shown after the log, in the order it was printed.
     for r in $ROLES; do
       [ "$r" = "$from" ] && continue
+      SAY_SIG_CUR=$r
       sst=delivered; say_send "$r" "$label" "$text" || { sst=NOT-DELIVERED; rc=1; }
       chunk=""; [ -z "$held" ] || chunk=$(cat <&8)
       [ -z "$chunk" ] || heldout="$heldout$chunk"$'\n'
@@ -3351,6 +3412,7 @@ cmd_say() {
         fi
       fi
       seats[${#seats[@]}]=$r; sstats[${#sstats[@]}]=$sst; swhys[${#swhys[@]}]=$swhy
+      SAY_SIG_CUR=""
     done
   else
     say_send "$to" "$label" "$text" || rc=1
@@ -3361,6 +3423,8 @@ cmd_say() {
   # sixth field, the reasons send_one gave (#289). $to is a role id or all; $from comes from TEAM_ROLE,
   # which nothing validates, so it is escaped too.
   # A failed append must not lose the terminal message in turn, so it is noted, not fatal, here.
+  # From here the record is this one: a signal now leaves it to this write (say_interrupted writes none).
+  SAY_LOGGED=1
   if log_unsafe; then
     lrc=1
   else
@@ -3397,6 +3461,8 @@ cmd_say() {
   fi
   # Read in full before writing, so that nothing is written to the terminal when nothing was held.
   [ -z "$held" ] || { out=$(cat <&8); exec 7>&- 8<&-; }
+  # The record is written: a signal from here ends say as it would without the handler (#147).
+  trap - HUP INT TERM
   [ -z "$heldout" ] || out="${heldout%$'\n'}${out:+$'\n'$out}"
   if [ -n "$why" ]; then echo "not delivered: $why" >&2; fi
   if [ -n "$out" ]; then printf '%s\n' "$out" >&2; fi

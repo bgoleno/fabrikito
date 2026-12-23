@@ -145,8 +145,9 @@ live), run that check again there, and go on only if it passes; then it puts bac
 the window's `window-size` option it found. A window is grown at most once per message, and a window of
 110x12 or more is never resized. So the view flashes only for a `say` that would otherwise be refused:
 while the window is grown, the seat's pane shows a clipped part of the bigger window and Claude Code
-redraws twice, for about a second. The traps put the window back however `say` ends, except SIGKILL;
-a `say` killed that way can leave the window at 220x50 with `window-size` set to `manual`, and
+redraws twice, for about a second. The window is put back however `say` ends, except SIGKILL: a `say`
+stopped by HUP, INT or TERM puts it back and writes its record ([below](#the-message-log), #147). A `say`
+killed by SIGKILL can leave the window at 220x50 with `window-size` set to `manual`, and
 `tmux set-option -w -u -t '=<session>:' window-size` puts it back to following the iTerm pane.
 A message taller than the box (up to 800 characters and 3 lines, not counting its label; a longer
 paste shows as a `[Pasted text #N]` placeholder) scrolls it, so only the message's end is visible. `say` then sends it only when
@@ -254,7 +255,7 @@ sends (#39), through a hook in each seat's generated settings.
 Each `say` to one seat appends exactly one line of five tab-separated fields: the local time
 (`2026-10-30T14:05:09`), the sender (`TEAM_ROLE`, which is a role id or `live-test`; the seat `say` ran inside; `owner`; or `?` when `TEAM_ROLE` is unset and
 `say` refused because it could not tell whether it ran inside a seat), the recipient (a role id, or `all` for a refused `say all`, below),
-`delivered` or `NOT-DELIVERED`, and the message as typed, without its `[from <role>]` label. The
+`delivered`, `NOT-DELIVERED` or `INTERRUPTED` (below), and the message as typed, without its `[from <role>]` label. The
 sender and the message are escaped so the record stays on one line and holds no terminal control
 codes: a backslash is written `\\`, a newline `\n`, a carriage return `\r`, a tab `\t`. Every other C0
 control (below U+0020), DEL, C1 control (U+0080 to U+009F), line or paragraph separator (U+2028,
@@ -289,6 +290,17 @@ stderr, or into a pipe whose reader has gone), and the failure ends `say`; writt
 kept all the same. If the line itself cannot be appended, `say` still prints its reason, then says the
 record could not be written and whether the message was delivered (so that a delivered message is not
 sent again), and exits with status 1.
+
+A `say` stopped by HUP, INT (Ctrl-C) or TERM once it has begun to type still writes its record
+([#147](../../../issues/147)). It puts a grown window back, appends the line with the status
+`INTERRUPTED` and a sixth field naming the signal (`stopped by SIGTERM`), releases the seat's lock, prints
+that it was stopped, and exits with status 128 plus the signal's number (129, 130, 143). The message may or
+may not have reached the seat: the signal can come before the Enter or after it, so look at the seat
+before sending it again. A `say all` stopped that way keeps a line for each seat it tried before, and
+gives the seat it was typing to the `INTERRUPTED` line; the seats after it are not tried. A second signal
+while it writes the record is ignored, so the record is not cut. A signal once the record is written ends
+`say` at once, the record already there. SIGKILL, which nothing can catch, can end `say` at any point and
+leave no record.
 
 One refused attempt is recorded nowhere ([#646](../../../issues/646)): a `say` or `flush` from a
 throwaway run with `sessions.tmux_server: own` ([Throwaway teams](commands.md#throwaway-teams)), or as
