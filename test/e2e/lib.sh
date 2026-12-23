@@ -91,4 +91,15 @@ exec "$REAL" "$@"
 GNUSTATEOF
   chmod +x "$1/stat"
 }
+# small_host_warn: the memory warning check rightly gives one team with the default limits on this host, or
+# nothing. Under about 4.7 GB of RAM, the auto team limit (RAM minus the 25% reserve) is under a job of the
+# default size and its claude (2.5 GB + 1.0 GB), and check says so (#490). 8 GB is the smallest host
+# supported (#667), but the suite runs below it: a case that expects no warning from a team alone in its
+# state root expects this one. Worked out from the rule the docs give (docs/design-resources.md, section 3),
+# not from the code it checks, and from RAM as the platform layer reads it.
+small_host_warn() {
+  ruby -e 'r = Integer(ARGV[0][/\A[0-9]+/]); f = r - (r * 0.25).round
+    g = f >= 1 << 30 ? format("%.1f GB", f / 1073741824.0) : "#{(f / 1048576.0).round} MB"
+    puts "warning: memory: the team\x27s limit, #{g} (auto: #{g} / 1 team), is under the job limit plus the allowance for claude (2.5 GB + 1.0 GB): a job of the default size is stopped by the team\x27s limit before its own" if f < (5 << 29) + (1 << 30)' "$(ruby $SRC/lib/platform.rb ram)"
+}
 e2e_end=lib # the last line: test/e2e.sh checks that the file ran to here

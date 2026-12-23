@@ -158,6 +158,12 @@ volume, but a period should end with every branch on the remote, so the volume i
 4. Unmount the volume (and lock it, if it is encrypted), detach it, then destroy the machine. The tmpfs,
    and the credentials on it, go with the machine's memory.
 
+The next period on a new machine with the same volume, mounted at the same path, needs no more than
+[Starting a period](#starting-a-period). To start the team on a host that does not get this volume
+instead (another provider, or your own Mac), follow
+[Moving a team to another host](how-it-works.md#moving-a-team-to-another-host) after step 3: carry the
+state folder, clone the repository there, write a host file with that host's paths, then `up`.
+
 ## Hardening the host
 
 These are Ubuntu 24.04's standard settings. fabrikito does not set or check any of them.
