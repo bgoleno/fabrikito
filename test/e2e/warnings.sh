@@ -9,7 +9,9 @@ echo "--- check warnings: held seat-to-seat messages (#36) and merging (#58)"
 cxm=/etc/claude-code; [ "$FAB_OS" = macos ] && cxm="/Library/Application Support/ClaudeCode" # portable-ok: Claude Code's documented managed settings folders, written out so the cases check the layer's value
 cxread() { echo "  check reads crossSessionInbound from the files as they are now: managed settings in $cxm (managed-settings.json, managed-settings.d), $T/cxi/$1/settings.json, and each seat's .claude/settings.json and .claude/settings.local.json; the --settings file fabrikito writes sets none. It does not read server-managed settings or a macOS configuration profile: where one delivers policy, that decides in place of the managed files."; }
 held_cxi=$(cxread none)
+# A managed settings folder on the host could decide these cases too (tl on #846): they are skipped there.
 held() {
+  [ -e "$cxm" ] && { skip "$1" "this host has a managed settings folder, $cxm, which could decide it"; return; }
   local out; out=$(CLAUDE_CONFIG_DIR=$T/cxi/none $S -c $T/v.yaml check 2>&1) || { bad "$1: check failed"; echo "$out" | tail -2; return; }
   case $2 in
     yes) echo "$out" | grep -qF "warning: seat-to-seat messages will be held. Prompting for permissions: $3. Bypassing them: $4." && echo "$out" | grep -qF "from a bypass seat to a prompting seat, and from a prompting seat to a bypass seat" && echo "$out" | grep -qxF "$held_cxi" && ok "$1: warns, naming each class and both directions" || { bad "$1: held warning"; echo "$out" | grep -A2 -E "^(warning|note)"; } ;;
@@ -115,7 +117,16 @@ else
     && echo "$out" | grep -qxF "$held_cxi" && ! echo "$out" | grep -qF "never held" \
     && ok "a project accept with no value in user settings does not apply: the modes decide, as without it (#826)" \
     || { bad "a project accept with no value in user settings does not apply: the modes decide, as without it (#826)"; cxshow "$out"; }
-  rm -f "$T/cxi/p8/.claude/settings.json"; rmdir "$T/cxi/p8/.claude" "$T/cxi/p8"
+  # Only some seats decided: w8 refuses, em is left to the modes. The held-message lines speak for em alone, so none
+  # of them says messages to w8 wait at a dialog beside its line saying they are refused (tl on #846).
+  rm -f "$T/cxi/p8/.claude/settings.json"; printf '%s\n' '{"crossSessionInbound": "refuse"}' > "$T/cxi/p8/.claude/settings.local.json"; out=$(cxc none)
+  echo "$out" | grep -qF "warning: seat-to-seat messages to em will be held when they come from a seat of the other class, as no crossSessionInbound is in force for it." \
+    && echo "$out" | grep -qxF "  Each such message waits at an approval dialog in the receiver's pane and is dropped when it expires (dialogExpiry, 5 minutes by default). A message to it from a seat of the same class is delivered." \
+    && echo "$out" | grep -qF "warning: messages to w8 are refused: crossSessionInbound is refuse in $T/cxi/p8/.claude/settings.local.json." \
+    && ! echo "$out" | grep -qF -e "from a prompting seat to a bypass seat" -e "warning: seat-to-seat messages will be held." \
+    && ok "with one seat refusing and one left to the modes, the held-message lines name only the seat the modes decide (#826)" \
+    || { bad "with one seat refusing and one left to the modes, the held-message lines name only the seat the modes decide (#826)"; cxshow "$out"; }
+  rm -f "$T/cxi/p8/.claude/settings.local.json"; rmdir "$T/cxi/p8/.claude" "$T/cxi/p8"
 fi
 # Merging: every role needs a deny or an ask on each merge pattern, unless it may merge.
 # The two cases that expect no warning at all name a state folder alone in its root: the auto team limit
