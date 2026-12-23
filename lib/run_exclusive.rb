@@ -78,8 +78,21 @@ show_slots = args == ["--slots"]
 # `ruby lib/run_exclusive.rb --holders` prints each run that holds a slot of the lock now, and runs nothing
 # (fabrikito pause, #704). See the block after --slots's below.
 show_holders = args == ["--holders"]
+# `ruby lib/run_exclusive.rb --try [--] <command> [args...]` (#236) takes the lock only if it can at once, for a
+# caller that must not wait: the stop gate, whose wait would count against its own time limit. A run that
+# takes it runs the command as any run does: the same holder record, the same nesting, the lock released when
+# it ends. Otherwise it runs nothing and exits with TRY_BUSY, saying on stderr who holds the lock and since
+# when. It never passes a run already waiting in the queue (#283): a live ticket there counts as busy,
+# however free a slot is between that run's polls. try_for below.
+try = args.first == "--try"
+args.shift if try
 args.shift if args.first == "--"
-die("usage: fabrikito run-exclusive -- <command> [args...]", 64) if args.empty?
+die("usage: fabrikito run-exclusive [--try] -- <command> [args...]", 64) if args.empty?
+# 75 is EX_TEMPFAIL of sysexits.h, "a temporary failure; the user is invited to retry": the lock is busy now,
+# and the same call may succeed later. No other way out of this file uses it (64 usage, 1 a refusal, 127 a
+# command that cannot be run, 128 + a signal). A command can exit 75 itself, so a caller that must tell the
+# two apart has the command mark that it started (lib/stop_gate.sh does).
+TRY_BUSY = 75
 
 lock_var = ENV["FABRIKITO_RUN_LOCK"].to_s.empty? ? "FACTORY_RUN_LOCK" : "FABRIKITO_RUN_LOCK"
 lock = ENV[lock_var].to_s
@@ -591,6 +604,53 @@ end
   end
 end
 
+# Tries each slot file in turn, once, without waiting, and returns [the open file with the lock on it, the
+# slot file it holds, whether a slot's name had moved]; [nil, nil, moved] when none was taken.
+def try_slots(files)
+  moved = false
+  files.each do |s|
+    f = open_lock(s)
+    if f.flock(File::LOCK_EX | File::LOCK_NB)
+      # The lock is on the open file, not the name. A waiter can open the file, have its name removed
+      # and made again by another run, then lock the old file once its holder ends: it would hold a
+      # lock nobody else takes, and overlap the run on the new file. So the name must still lead to
+      # the file locked; if not, it tries again, on what the name leads to now (tl on #214).
+      cur = (File.lstat(s) rescue nil)
+      fs = f.stat
+      return [f, s, moved] if cur && cur.file? && !cur.symlink? && cur.dev == fs.dev && cur.ino == fs.ino
+      moved = true
+    end
+    f.close
+  end
+  [nil, nil, moved]
+end
+
+# --try (#236): takes a slot of the lock now or not at all, and returns [the open file with the lock on it,
+# the slot file it holds, the number of runs waiting]; [nil, nil, n] when the lock is busy. A run that waits
+# in the queue (#283) is never passed: while one is there, alive, the lock counts as busy, even between its
+# polls, when a slot is free (every ticket's name sorts before "~", so ahead counts them all). No ticket is
+# taken: this run is not in line, and leaves none behind. A slot whose name moved is tried again, as a
+# waiting run does, a few times only.
+def try_for(lock, files)
+  qdir = "#{lock}.queue"
+  3.times do
+    queued = ahead(qdir, "~")
+    return [nil, nil, queued] if queued > 0
+    f, got, moved = try_slots(files)
+    return [f, got, 0] if got
+    break unless moved
+  end
+  [nil, nil, 0]
+end
+
+# Says why a --try run did not take the lock, and ends it with TRY_BUSY, having run nothing.
+def try_busy(what, lock, files, old_lock, queued)
+  held = files.reverse.map { |s| holder_shown("#{s}.holder", s == lock ? old_lock : nil) }.join("; and by ")
+  line = queued.zero? ? "held by #{held}" : "#{queued} run#{queued == 1 ? " is" : "s are"} waiting for it, and it is held by #{held}"
+  say "busy: #{what} (#{lock}) is not free now: #{line}. The command was not run"
+  exit TRY_BUSY
+end
+
 # Waits for one lock in the order of its queue (#283), and returns the open file with the lock on it,
 # whether this run had to wait, and the file it holds. files: the lock's slot files in the order they
 # are tried (#559), the lock itself alone when there is one slot; the queue is the lock's own, one for
@@ -633,26 +693,7 @@ def wait_for(lock, files, started, old_name, old_lock = nil, on_wait = nil)
     # turn, however free a slot is.
     got = nil
     moved = false
-    if n == 0
-      files.each do |s|
-        f = open_lock(s)
-        if f.flock(File::LOCK_EX | File::LOCK_NB)
-          # The lock is on the open file, not the name. A waiter can open the file, have its name removed
-          # and made again by another run, then lock the old file once its holder ends: it would hold a
-          # lock nobody else takes, and overlap the run on the new file. So the name must still lead to
-          # the file locked; if not, it tries again, on what the name leads to now (tl on #214).
-          cur = (File.lstat(s) rescue nil)
-          fs = f.stat
-          if cur && cur.file? && !cur.symlink? && cur.dev == fs.dev && cur.ino == fs.ino
-            got = s
-            break
-          end
-          moved = true
-        end
-        f.close
-        f = nil
-      end
-    end
+    f, got, moved = try_slots(files) if n == 0
     break if got
     # A slot whose name had moved is tried again at once, on what the name leads to now, as before #559.
     next if moved
@@ -674,7 +715,13 @@ def wait_for(lock, files, started, old_name, old_lock = nil, on_wait = nil)
 end
 
 started = Time.now
-f, waited, mine = wait_for(lock, slot_files, started, false, legacy)
+if try
+  f, mine, queued = try_for(lock, slot_files)
+  try_busy("the lock", lock, slot_files, legacy, queued) unless mine
+  waited = false
+else
+  f, waited, mine = wait_for(lock, slot_files, started, false, legacy)
+end
 holder = "#{mine}.holder"
 # Only slot 1's holder, the lock file itself, takes the old-name lock (tl on #559): at most one run of
 # this version is in the old queue, as before, and an older checkout's run, which knows only the old lock,
@@ -750,8 +797,21 @@ if legacy
     rec["waiting_for_old_lock"] = true
     write_record.call(holder)
   end
-  legacy_f, legacy_waited, = wait_for(legacy, [legacy], started, true, nil, mark_waiting)
-  waited ||= legacy_waited
+  if try
+    # --try (#236) takes the old-name lock as it took the new one, now or not at all, and passes no run in
+    # the old queue either. Busy: the new record goes while the new lock is still held, so it can only be
+    # this run's, and then the new lock is let go. Nothing has run.
+    legacy_f, got_old, queued = try_for(legacy, [legacy])
+    unless got_old
+      recorded.each { |h| File.unlink(h) rescue nil }
+      recorded.clear
+      f.close
+      try_busy("the old-name lock", legacy, [legacy], nil, queued)
+    end
+  else
+    legacy_f, legacy_waited, = wait_for(legacy, [legacy], started, true, nil, mark_waiting)
+    waited ||= legacy_waited
+  end
   # Both locks are held: the new record no longer says this run waits. It is rewritten before the old
   # record is written, so the two are not both on disk with the new one still saying it waits (a waiting
   # run that reads them in between can still pair them: holder_shown leaves that out).

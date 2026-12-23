@@ -120,8 +120,16 @@ mkdir -p "$HOME" "$TMPDIR"
 env -u TMUX TEST_VOLUME=/mnt/fab-e2e test/e2e.sh
 ```
 
-On a host or in a container with less than about 4.7 GB of memory, four config cases fail whatever the
-locale ([#667](../../../issues/667)).
+The smallest host the suite is supported on has 8 GB of RAM, as for running a team
+([Requirements](commands.md#requirements), [#667](../../../issues/667)). Below that it still runs, and the
+cases that run `check` still pass: they work out what it prints from the RAM the platform layer reads. On a
+host where `check` rightly warns, a case that expects no warning expects that one (`small_host_warn` in
+`test/e2e/lib.sh` for the warning one team gets). That is a host where one team's limit is under a job of
+the default size and its `claude` (under about 4.7 GB), or under the 5 GB that one case sets as the team's
+limit (under about 6.7 GB). The config area was run at 4 GB, 7.7 GB and 16 GB in a Linux container with a
+faked `/proc/meminfo`, and the whole suite at 4 GB on macOS with the RAM the platform layer reads faked; the
+hosted macOS runner has 7 GB ([On a hosted macOS runner](#on-a-hosted-macos-runner)).
+No run has been made below 4 GB.
 
 The run takes the host's run lock as it does on macOS ([One heavy run at a time](gate.md#one-heavy-run-at-a-time)).
 
@@ -151,7 +159,9 @@ job's first.
 
 A second GitHub Actions job (`.github/workflows/macos.yml`, [#702](../../../issues/702)) runs the syntax
 checks, `test/lint-portable.sh` and the whole end-to-end test on a GitHub-hosted macOS runner (`macos-26`,
-arm64), on every pull request and every push to a `stack/` branch. Its check, `e2e-macos`, is not
+arm64), on every pull request and every push to a `stack/` branch. The runner has 7 GB of RAM (its
+`Show the tools` step prints `hw.memsize`), under the 8 GB the suite is supported on; the suite passes there
+([#667](../../../issues/667)). Its check, `e2e-macos`, is not
 required before a merge to `main` by GitHub, but the merge train needs its run on the stack's
 `stack/` push to pass before it merges anything ([Before a merge](gate.md#before-a-merge)).
 
