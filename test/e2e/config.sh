@@ -512,9 +512,18 @@ dwm=$(dw352 'more public than the project' '`gh repo view <owner/name> --json vi
   && ok "the writer prompt checks a documentation repository's visibility before writing project material there (#352)" \
   || bad "the writer prompt's visibility bullet lacks: $dwm (#352)"
 dwm=$(dw352 'Hard rules 2 and 8 apply to every listed repository' 'write every git command as `git -C <clone> ...`' \
-  '`git -C <clone> push origin <branch>:<branch>`' 'a command of its own') \
-  && ok "the writer prompt writes every git command in a clone as git -C <clone>, the push a command of its own (#352)" \
+  '`git -C <clone> push origin <branch>:<branch>`' 'a command of its own' 'after reading the branch name' '`git -C <clone> commit -F <file>`') \
+  && ok "the writer prompt writes every git command in a clone as git -C <clone>, the push a command of its own after reading the branch name, the commit with -F (#352)" \
   || bad "the writer prompt's docs-repository bullet lacks: $dwm (#352)"
+# Three rules the shorter writer prompt (#347) must keep, as no other part of the writer's prompt holds them
+# (tl2 on #848): the writer takes assigned issues, which start-task's and ready-for-review's step 0 check (#352);
+# it sends a page stale or wrong outside its issue to the EM, and fixes its own issue's pages; when blocked it
+# tells the EM what it needs and stops.
+dwm=$(dw352 'Meet each assigned issue' "Meet each assigned issue's acceptance criteria exactly") &&
+  dwm=$(dw352 'Keep a change small' 'Report each page you find stale or wrong outside your issue to the EM' 'instead of fixing it in the same PR') &&
+  dwm=$(dw352 'Gate, PR and review request follow' 'If you are blocked, tell the EM exactly what you need and stop') \
+  && ok "the writer prompt takes assigned issues, reports a page stale or wrong outside its issue to the EM, and stops to tell the EM when blocked (#347)" \
+  || bad "the writer prompt lacks: $dwm (#347)"
 # Two roles that resolve to one working folder (#411): a worktree is its seat's own, so check refuses when
 # either is a worktree seat, naming both roles, with the folders compared as real paths. Two project roles
 # on one folder get a note, not a refusal. wd411 <role lines...>: a team file with those roles after em.
