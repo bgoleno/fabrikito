@@ -119,9 +119,12 @@ the shape of it:
 
 - **The marker.** For each point, once, its reporter posts a PR comment whose whole text is one line,
   `<role id>: one point sent to sec and the EM`, and sends `sec` and the EM the point with the
-  marker's URL. For a point `sec` holds privately and sends the PR's author to fix, its marker is
-  `sec: one change sent to the author and the EM`; a low-rated change goes in `sec`'s verdict, with no
-  marker. The same words inside a longer comment are not a marker.
+  marker's URL. For a point `sec` finds about an open PR, wherever it finds it (its own review of that
+  PR, another PR, an alert or a report), `sec` posts `sec: one change sent to the author and the EM` on
+  that PR at once, before rating it, unless a reporter's marker for the point is already there
+  ([#170](../../../issues/170)). Like a reviewer's marker, it says only that a point is being triaged:
+  a point rated low or ruled out is cleared, and one rated medium or higher holds until its fix is
+  reviewed. The same words inside a longer comment are not a marker.
 - **The reference.** The reporter's verdict or QA report names the point only by a line of its own,
   `held point: <marker URL>`, with nothing about the point itself. A later verdict that still has the
   point repeats that line and posts no new marker.

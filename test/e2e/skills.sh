@@ -426,11 +426,18 @@ sk_has "$st" '**A point about an open PR: mark the PR at once,** before you rate
 sk_has "$st" "First run step 2's check of who wrote that PR and who pushed to its branch; if it fails, post nothing there and tell the EM." || ma_bad="$ma_bad step6(no author check first)"
 sk_has "$st" 'Tell the PR'"'"'s author only that a point about the PR is held until you rate it. The PR gets nothing more.' || ma_bad="$ma_bad step6(PR gets more than the marker)"
 sk_has "$st" 'rated low or ruled out, clear the marker as **A point held on a PR** below says' || ma_bad="$ma_bad step6(no clearance after a low rating)"
-sk_has "$st" "except the marker step 6's first bullet has you post at once on an open PR it is about" || ma_bad="$ma_bad step1(no exception for the marker)"
+sk_has "$st" "except the marker step 6's first bullet has you post at once on an open PR it is about, and that bullet's one-line note to the PR's author that a point about it is held." || ma_bad="$ma_bad step1(no exception for the marker and the note to the author)"
+# A point a reviewer or qa reported comes with its own marker: that is the hold, and sec posts no second one,
+# which the "posted by mistake" bullet would call a repeat (tl on #840).
+sk_has "$st" 'This applies only when the PR does not already hold an exact marker for this point: a reporter'"'"'s marker (a reviewer'"'"'s or qa'"'"'s), whose URL the reporter sent you, is the hold, so match it as **A point held on a PR** below says and post none of your own.' || ma_bad="$ma_bad step6(a second marker for a point a reporter marked)"
+# docs/workflow.md tells the same: sec marks at once, before the rating, and a low point is cleared, not left unmarked.
+ma_wf=$(sk_flat $SRC/docs/workflow.md)
+sk_has "$ma_wf" 'posts `sec: one change sent to the author and the EM` on that PR at once, before rating it, unless a reporter'"'"'s marker for the point is already there' \
+  && ! sk_has "$ma_wf" 'a low-rated change goes in `sec`'"'"'s verdict, with no marker' || ma_bad="$ma_bad docs/workflow.md(the marker bullet)"
 ma_mark=$(sk_line $ST '**A point about an open PR: mark the PR at once,**'); ma_out=$(sk_line $ST '**Ruled out:**')
 [ -n "$ma_mark" ] && [ -n "$ma_out" ] && [ "$ma_mark" -lt "$ma_out" ] || ma_bad="$ma_bad step6(the marker bullet is not before the ratings: ${ma_mark:-?} ${ma_out:-?})"
 [ -z "$ma_bad" ] \
-  && ok "security-triage: a point about an open PR, found anywhere, is marked on that PR at once, before the rating, and nothing more is posted" \
+  && ok "security-triage: a point about an open PR, found anywhere and not marked yet, is marked on that PR at once, before the rating, with only a note to its author" \
   || bad "security-triage: the marker at once:$ma_bad"
 echo "--- security-triage: sec's own wrong-form marker is reported to the EM, and a clearance is posted from a file (#700)"
 # The recovery step asks a poster to send sec and the EM both URLs; for sec's own marker that would have sec
