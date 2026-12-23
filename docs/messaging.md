@@ -252,9 +252,10 @@ authenticated (#29): it keeps the kickoff from looking like owner input, nothing
 `.state/<team>/messages.log` records every `say` with its delivery outcome, and every `SendMessage` a seat
 sends (#39), through a hook in each seat's generated settings.
 
-Each `say` to one seat appends exactly one line of five tab-separated fields: the local time
+Each `say` to one seat appends exactly one line of five tab-separated fields (an `INTERRUPTED` line has a
+sixth, below): the local time
 (`2026-10-30T14:05:09`), the sender (`TEAM_ROLE`, which is a role id or `live-test`; the seat `say` ran inside; `owner`; or `?` when `TEAM_ROLE` is unset and
-`say` refused because it could not tell whether it ran inside a seat), the recipient (a role id, or `all` for a refused `say all`, below),
+`say` refused because it could not tell whether it ran inside a seat), the recipient (a role id, or `all` for a refused `say all` or one stopped between seats, below),
 `delivered`, `NOT-DELIVERED` or `INTERRUPTED` (below), and the message as typed, without its `[from <role>]` label. The
 sender and the message are escaped so the record stays on one line and holds no terminal control
 codes: a backslash is written `\\`, a newline `\n`, a carriage return `\r`, a tab `\t`. Every other C0
@@ -281,7 +282,8 @@ fields are as above, with `all:<role>` as the recipient (`all:w1`). A `NOT-DELIV
 field: the reason `say` printed for that seat, after "not delivered: " (`w2 is down (tt-w2)`), escaped as the message is, with
 `; ` between two reasons. A `delivered` line has five fields. A `say all` that is refused before any seat
 is tried (an empty message, a refused sender, a label line in the message) appends one line, with the
-recipient `all`, as a say to one seat does. `say all` exits with status 1 when any seat did not get
+recipient `all`, as a say to one seat does. One stopped by a signal outside a seat's delivery ends with
+such a line too, after the lines of the seats it tried (below). `say all` exits with status 1 when any seat did not get
 the message, and names each such seat with its reason.
 
 `say` writes this line before it prints anything about the delivery, such as why a message was not
@@ -291,16 +293,21 @@ kept all the same. If the line itself cannot be appended, `say` still prints its
 record could not be written and whether the message was delivered (so that a delivered message is not
 sent again), and exits with status 1.
 
-A `say` stopped by HUP, INT (Ctrl-C) or TERM once it has begun to type still writes its record
+A `say` stopped by HUP, INT (Ctrl-C) or TERM once it starts delivering (its checks of the seat, the
+wait for the seat's lock, the pastes and the Enter) still writes its record, and only one
 ([#147](../../../issues/147)). It puts a grown window back, appends the line with the status
 `INTERRUPTED` and a sixth field naming the signal (`stopped by SIGTERM`), releases the seat's lock, prints
-that it was stopped, and exits with status 128 plus the signal's number (129, 130, 143). The message may or
-may not have reached the seat: the signal can come before the Enter or after it, so look at the seat
-before sending it again. A `say all` stopped that way keeps a line for each seat it tried before, and
-gives the seat it was typing to the `INTERRUPTED` line; the seats after it are not tried. A second signal
-while it writes the record is ignored, so the record is not cut. A signal once the record is written ends
-`say` at once, the record already there. SIGKILL, which nothing can catch, can end `say` at any point and
-leave no record.
+what it held to show and that it was stopped, and exits with status 128 plus the signal's number (129,
+130, 143). The message may or may not have reached the seat: the signal can come before the paste,
+during it, or after the Enter, so look at the seat before sending it again. A `say all` stopped that way
+keeps a line for each seat it tried before, and gives the seat it was delivering to the `INTERRUPTED`
+line; the seats after it are not tried. Stopped before its first seat, between two seats or after the
+last, it writes the `INTERRUPTED` line for `all` instead. A second signal while it writes that record is
+ignored, so the record is not cut. A signal while `say` writes its own record (`delivered` or
+`NOT-DELIVERED`, a refusal's included) is held until the record is written and what `say` has to show is
+shown, and then ends `say` with the same status. A signal once the record is written ends `say` at once,
+the record already there. SIGKILL, which nothing can catch, can end `say` at any point and leave no
+record.
 
 One refused attempt is recorded nowhere ([#646](../../../issues/646)): a `say` or `flush` from a
 throwaway run with `sessions.tmux_server: own` ([Throwaway teams](commands.md#throwaway-teams)), or as
