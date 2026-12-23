@@ -44,17 +44,24 @@ fi
 # rated when nothing may be executed, the limits of that rule, filing a process defect, and the reply form.
 sa_p=$(tr '\n' ' ' < "$SA/FABRIKITO-PROCESS.md" | tr -s ' ')
 sa_has() { printf '%s' "$sa_p" | grep -qF -- "$1"; }
-sa_has 'No `confirmed` record is made on this team' && sa_has 'is a lead for `security-triage`' \
+sa_has 'No `confirmed` record is made on this team' \
+  && sa_has 'A verifier result whose decision is `confirmed` is recorded as `needs_validation`, with this rule among its blockers.' \
+  && sa_has 'is a lead for `security-triage`, whatever blocks it: this rule (nothing may be executed here), or a deployment or runtime fact the source cannot settle.' \
   && sa_has 'In `findings.json` the record stays `needs_validation` with no severity, as the schema requires.' \
-  && ok "audit process: rule 4.4 keeps a lead traced in source as needs_validation, and security-triage rates it" || bad "audit process: rule 4.4 on a lead traced in source is missing"
-sa_has 'For each finding that survives validation, `confirmed` or a rule 4.4 lead, run `security-triage` from step' \
-  && ok "audit process: rule 2.3 sends rule 4.4's leads to security-triage" || bad "audit process: rule 2.3 does not name rule 4.4's leads"
+  && ok "audit process: rule 4.4 keeps every surviving lead as needs_validation, whatever blocks it, and security-triage rates it" || bad "audit process: rule 4.4 on needs_validation leads is missing"
+# Every surviving needs_validation record is triaged, not only one that rule 4 alone blocks (sec on #837).
+sa_has 'For each record that survives validation, every `needs_validation` record (rule 4.4) and any `confirmed` record carried from a prior run, run `security-triage` from step' \
+  && ! sa_has 'whose only blocker is' \
+  && ok "audit process: rule 2.3 sends every surviving needs_validation record to security-triage" || bad "audit process: rule 2.3 does not send every surviving needs_validation record to security-triage"
 sa_has '## Limits of this process' && sa_has "Rule 4 is held by the briefs, not by a sandbox, and not by the agents' tools." \
   && sa_has "into every agent's brief: reconnaissance, hunters, critics and verifiers" \
   && ok "audit process: the limits section says the no-execution rule is held by the briefs, and every agent is briefed with it" || bad "audit process: the limits section, or the brief of every agent, is missing"
 sa_has "Filing a defect of this skill's process is outside this rule, as long as it holds no finding content" \
-  && ok "audit process: rule 2.2 lets a process defect with no finding content be filed" || bad "audit process: rule 2.2 says nothing of filing a process defect"
+  && sa_has 'nothing that says where a finding or candidate is, what it is, how many there are or how severe, such as a file, path, line, component or area, attack class, count, severity or excerpt of the target.' \
+  && sa_has "This skill's own files may be named." \
+  && ok "audit process: rule 2.2 lets a process defect be filed when nothing in it says where, what, how many or how severe a finding is" || bad "audit process: rule 2.2 on filing a process defect, or its test of finding content, is missing"
 sa_has 'reply with the JSON object only, starting with `{`, with no code fence and no other text' && sa_has 'That is the only repair.' \
+  && sa_has 'Whitespace and line breaks around the block are not something outside it.' \
   && ok "audit process: briefs ask for bare JSON, and one fenced block is the only reply repaired" || bad "audit process: the reply rules 2.5 and 2.7 are missing"
 # The form rule 4.4 keeps fits the upstream schema: a needs_validation record with no severity passes the
 # validator, and the same record with a severity fails it. A made-up record, never a real finding.
