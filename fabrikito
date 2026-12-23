@@ -1169,12 +1169,13 @@ rs_twin() {
   out=$(git -C "$REPO" for-each-ref --format='%(refname)' "$1" | rs_twin_of "$1") || rc=$?
   rs_twin_why "$rc" "$out" "$2" "$3" "the names under $1 (git -C $(log_field "$REPO") for-each-ref $1)"
 }
-# rs_twins <when>: rs_twin for the local branches and the remote-tracking branches under origin/, before the fetch
-# (<when> empty) or after it (<when> "after"). A twin that is only a stale remote-tracking branch, of a branch the remote
-# no longer has, goes with git fetch --prune (tl on #820, #823).
+# rs_twins [<when>]: rs_twin for the local branches and the remote-tracking branches under origin/, before the fetch
+# (no <when>) or after it (<when> "after"). A twin that is only a stale remote-tracking branch, of a branch the remote
+# no longer has, goes with git fetch --prune (tl on #820, #823). ${1:-}: resume_read calls it with no argument, and the
+# launcher runs under set -u.
 rs_twins() {
   local track="fetching it would move that one"
-  [ -z "$1" ] || track="the fetch up just made can have moved it, as a case-insensitive volume keeps the two as one file"
+  [ -z "${1:-}" ] || track="the fetch up just made can have moved it, as a case-insensitive volume keeps the two as one file"
   rs_twin refs/heads/ "the local branch " "the seat's commits could move it: rename one of the two" || return 1
   rs_twin refs/remotes/origin/ "the remote-tracking branch origin/" \
     "$track: rename one of the two on the remote, or, if that one is a stale remote-tracking branch of a branch the remote no longer has, remove it with git -C $(log_field "$REPO") fetch --prune origin"
