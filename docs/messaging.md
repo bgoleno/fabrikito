@@ -67,7 +67,9 @@ when it runs:
   and with the branch checked out in a seat's worktree.
 
 It does not read server-managed settings or a macOS configuration profile. Where one of those delivers
-policy, it decides in place of the managed files, and `check` can then be wrong; its output says so.
+policy, it decides in place of the managed files, and `check` can then be wrong. Its output says so beside every
+line about held messages; with no such line (every seat in one class and no value in any file it reads), it
+says nothing about the setting.
 `--setting-sources` would change which files Claude Code reads, and `check` refuses it in
 `sessions.claude.args`, but a wrapper that adds it is not seen.
 

@@ -3466,17 +3466,22 @@ class TeamConfig
     end
     out = []
     unless held_to.empty?
-      out << if free.size == roles.size
-               "warning: seat-to-seat messages will be held. Prompting for permissions: #{list.call(by['prompting'])}. " \
-                 "Bypassing them: #{list.call(by['bypass'])}."
-             else
-               "warning: seat-to-seat messages to #{held_to.join(', ')} will be held when they come from a seat of the " \
-                 "other class, as no crossSessionInbound is in force for #{held_to.size == 1 ? 'it' : 'them'}. " \
-                 "Prompting for permissions: #{list.call(by['prompting'])}. Bypassing them: #{list.call(by['bypass'])}."
-             end
-      out << '  Messages from a bypass seat to a prompting seat, and from a prompting seat to a bypass seat, wait at an ' \
-             "approval dialog in the receiver's pane and are dropped when it expires (dialogExpiry, 5 minutes by default). " \
-             'Messages between seats of the same class are delivered.'
+      if free.size == roles.size
+        out << "warning: seat-to-seat messages will be held. Prompting for permissions: #{list.call(by['prompting'])}. " \
+               "Bypassing them: #{list.call(by['bypass'])}."
+        out << '  Messages from a bypass seat to a prompting seat, and from a prompting seat to a bypass seat, wait at an ' \
+               "approval dialog in the receiver's pane and are dropped when it expires (dialogExpiry, 5 minutes by default). " \
+               'Messages between seats of the same class are delivered.'
+      else
+        # Only some seats decided by the modes (tl on #846): the directions named are those into them alone, so no
+        # line here speaks for a seat whose own line follows.
+        out << "warning: seat-to-seat messages to #{held_to.join(', ')} will be held when they come from a seat of the " \
+               "other class, as no crossSessionInbound is in force for #{held_to.size == 1 ? 'it' : 'them'}. " \
+               "Prompting for permissions: #{list.call(by['prompting'])}. Bypassing them: #{list.call(by['bypass'])}."
+        out << "  Each such message waits at an approval dialog in the receiver's pane and is dropped when it expires " \
+               "(dialogExpiry, 5 minutes by default). A message to #{held_to.size == 1 ? 'it' : 'them'} from a seat of " \
+               'the same class is delivered.'
+      end
       out << '  Give every seat a permission_mode of the same class, or set crossSessionInbound (docs/messaging.md: Which messages are held).'
     end
     decided.reject { |_, d| d[0].nil? }.group_by { |_, d| d }.each do |(kind, path, why), seats|
