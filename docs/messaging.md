@@ -170,12 +170,17 @@ inside a seat of another team on the same tmux server (any session `up` started,
 cannot see from there ([#115](../../../issues/115)). A pane of such a server is taken for the owner's when that
 server hosts no team seat ([#322](../../../issues/322)): your own tmux, with the team on
 `sessions.tmux_server: own`. `say` asks that server, through the socket `TMUX` names in the pane, for its
-sessions. It sends as `[from owner]` when none of them sets `TEAM_ROLE` (`up` sets it for every seat), and
-refuses when one does, which is a seat of some team. It also refuses when it cannot tell: `TMUX` names no
+sessions and its global environment. It sends as `[from owner]` when none of them sets `TEAM_ROLE`, and
+refuses when one does: a session that sets it is a seat of some team (`up` sets it for every seat), and a
+server whose global environment sets it was started from a seat, which copies its environment there. It also refuses when it cannot tell: `TMUX` names no
 socket, that socket's server cannot be read or is not the one the pane belongs to, or there is more than one
-other server among its ancestors (tmux inside tmux). From a terminal outside tmux the owner is always
+other server among its ancestors (a server run in the foreground, `tmux -D`, in a pane of another; a nested
+tmux runs its server as a daemon, so its panes have that one server above them, and it is judged by its own
+sessions). From a terminal outside tmux the owner is always
 `[from owner]` (`TEAM_ROLE=owner` is refused). A background job that outlives the
-command that started it, or a command a seat runs in a new tmux session on the server `say` addresses, is
+command that started it, a command a seat runs in a new tmux session on the server `say` addresses, or one
+run in a pane of a tmux server that hosts no team seat (one a seat started itself without `TEAM_ROLE` in its
+environment, or the owner's own) is
 not caught and is labelled `[from owner]` (the comment above `caller_seat` in `fabrikito` lists every such
 way). A seat cannot `say` to itself. A `TEAM_ROLE` that is set must be one of the team's role ids, or
 `live-test`: `say` refuses any other value, and the reserved `owner` and `launcher`, sending no keys and

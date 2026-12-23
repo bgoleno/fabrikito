@@ -3092,14 +3092,17 @@ say_label_line() {
 # it, is the owner's: the owner's own tmux, with the team on a server of its own. Arguments: the pid of the server
 # say addresses, then the pids of the other servers among the ancestors. Status 0 when it is so; otherwise 1, with
 # the reason on stdout. It refuses whenever it cannot tell:
-# - more than one other server is among the ancestors (tmux inside tmux): TMUX names only the innermost one;
+# - more than one other server is among the ancestors, as when a server runs in the foreground (tmux -D) in a
+#   pane of another: TMUX names only the innermost one. A nested tmux does not do this: its server daemonizes, so
+#   it is the one server among a pane's ancestors, and is judged by its own sessions;
 # - TMUX names no socket: that server cannot be asked what it hosts;
 # - that socket's server cannot list its sessions, or is not the ancestor (its pid differs), as when TMUX was set
 #   by hand or left over from another pane;
-# - the environment of one of its sessions cannot be read.
-# A session that sets TEAM_ROLE is a seat (up sets it for every seat), of whichever team: then it refuses. The
-# server is asked only through the socket TMUX names, with -S, and only to list sessions and show their
-# environment: nothing is written there. Both calls go through tmux_call, as every tmux call of the launcher does,
+# - its global environment, or the environment of one of its sessions, cannot be read.
+# A session that sets TEAM_ROLE is a seat (up sets it for every seat), of whichever team, and a server whose global
+# environment sets it was started from a seat, which copied its environment there: either way it refuses. The
+# server is asked only through the socket TMUX names, with -S, and only to list sessions and show the global
+# environment and theirs: nothing is written there. Both calls go through tmux_call, as every tmux call of the launcher does,
 # with TMUX_SOCK set to that socket for the call alone (bash restores a variable set before a function's name when
 # the function returns); its checks of the team's own socket folder still run first, and a failed one refuses.
 other_server_holds_no_seat() {
@@ -3113,6 +3116,13 @@ other_server_holds_no_seat() {
     { echo "this runs inside a pane of another tmux server (pid $r) than the one say addresses (pid $srv), and say could not list the sessions of the server at the socket TMUX names ($(log_field "$osock")), so it cannot tell whether a team's seat runs there; $adv"; return 1; }
   opid=${ses%%$'\n'*}; opid=${opid%% *}
   [ "$opid" = "$r" ] || { echo "the tmux server at the socket TMUX names ($(log_field "$osock"), pid $(log_field "$opid")) is not the one this runs in (pid $r), so say cannot tell whether a team's seat runs there; $adv"; return 1; }
+  # The server's global environment first (tl on #841): a server started from a seat copies the seat's environment,
+  # TEAM_ROLE included, into it, and every pane there inherits it; show-environment -t shows a session's own only.
+  env=$(TMUX_SOCK=$osock tmux_call show-environment -g 2>/dev/null) ||
+    { echo "say could not read the global environment of the tmux server this runs in (pid $r), so it cannot tell whether a team's seat started it; $adv"; return 1; }
+  case $'\n'$env in *$'\nTEAM_ROLE='*)
+    echo "this runs inside a pane of another tmux server (pid $r) than the one say addresses (pid $srv), whose global environment sets TEAM_ROLE: a team's seat started it; $adv"; return 1 ;;
+  esac
   while IFS= read -r line; do
     line=${line#* }; sid=${line%% *}; name=${line#* }
     env="" && session_id_ok "$sid" && env=$(TMUX_SOCK=$osock tmux_call show-environment -t "$sid" 2>/dev/null) ||
@@ -3147,13 +3157,16 @@ other_server_holds_no_seat() {
 #   (test/live-env.sh run does), so this check does not apply to it.
 #
 # This catches mislabelling by accident only, and labels are not authenticated (#29). A process
-# escapes the check whenever, when it runs, none of its ancestors is a tmux server other than the
-# one say addresses and none holds the tty of a seat's pane on that one: a process that leaves the
+# escapes the check whenever, when it runs, no ancestor holds the tty of a seat's pane on the server
+# say addresses and no other tmux server among its ancestors hosts a seat: a process that leaves the
 # session (setsid) and outlives its parent; any background job (`&`, nohup, disown) that outlives
 # the tool call that started it, since its parent exits and it is re-parented to launchd; anything
-# started by launchd or cron; and a command in a new tmux session or window, or a `tmux run-shell`,
+# started by launchd or cron; a command in a new tmux session or window, or a `tmux run-shell`,
 # that a seat starts on the server say addresses, whose ancestor is that server and whose session
-# does not set TEAM_ROLE. All of these are labelled [from owner].
+# does not set TEAM_ROLE; and a command run in a pane of another tmux server that hosts no team seat
+# (#322), whether a seat started that server itself without TEAM_ROLE in its environment (env -u TEAM_ROLE
+# tmux -S <socket> new-session) or it is the owner's own, which a seat can reach as the same user. All of
+# these are labelled [from owner].
 #
 # A pane belongs to a seat when its session has the seat's session name; nothing checks that up
 # started that session (#97). That is deliberate: say delivers to a seat by the same session name,
