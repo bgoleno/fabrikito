@@ -321,4 +321,121 @@ tlast=$(tail -n 1 $TRS 2>/dev/null | cut -f1); st=$(trst)
 mv $TRS $T/trst-status; ln -s $T/trst-status $TRS
 [ -z "$(trst)" ] && ok "status (#303): a symlink at the trace is not read through: no notice" || { bad "status (#303): read through a symlink"; trst; }
 rm -f "$TRS" "$T/trst-status"
+echo "--- turn state hook (lib/turn_state.sh, run directly with hook input on stdin, #315)"
+# tsr <event> <json>: runs the recorder for role w9 with state $TS; sets rc and out (stdout and stderr together,
+# which must stay empty: for SessionStart and UserPromptSubmit, stdout goes into the seat's context). tsf <n>: field
+# n of the record (1 state, 2 since, 3 prompt id, 4 last event). tsput <line>: plants a record, as a run before
+# would leave it, with old times, so a case can tell a time kept from a time moved to now.
+TS=$T/tstate; mkdir -p $TS; TSR=$TS/turns/w9
+tsr() { out=$(printf '%s' "$2" | $SRC/lib/turn_state.sh $TS w9 "$1" 2>&1); rc=$?; }
+tsf() { cut -f"$1" "$TSR" 2>/dev/null; }
+tsput() { mkdir -p -m 700 $TS/turns; printf '%s\n' "$1" > "$TSR"; }
+tsok() { [ $rc = 0 ] && [ -z "$out" ]; }
+tsnow() { [ "$(tsf "$1")" -ge "$ts0" ] 2>/dev/null; }
+ts0=$(date +%s)
+tsr prompt '{"session_id":"s1","prompt_id":"0f3c-aa11","hook_event_name":"UserPromptSubmit"}'
+tsok && [ "$(tsf 1)" = working ] && tsnow 2 && [ "$(tsf 3)" = 0f3c-aa11 ] && tsnow 4 && [ "$(fs_mode $TS/turns)" = 700 ] && [ "$(fs_mode "$TSR")" = 600 ] \
+  && [ "$(awk -F'\t' '{ print NF }' "$TSR")" = 4 ] && [ "$(ls -A $TS/turns)" = w9 ] \
+  && ok "turn state: a prompt with no record makes one, working since now with its prompt id; folder 700, file 600, nothing else in the folder; exit 0, nothing printed" \
+  || { bad "turn state: a prompt with no record (rc=$rc)"; echo "$out"; cat "$TSR"; ls -la $TS/turns; }
+tsput "$(printf 'idle\t1000\t0f3c-aa11\t1000')"
+tsr prompt '{"prompt_id":"0f3c-bb22"}'
+tsok && [ "$(tsf 1)" = working ] && tsnow 2 && [ "$(tsf 3)" = 0f3c-bb22 ] && tsnow 4 \
+  && ok "turn state: a prompt on an idle seat (a say or SendMessage delivery) makes it working since now" || { bad "turn state: a prompt on an idle seat (rc=$rc)"; echo "$out"; cat "$TSR"; }
+tsput "$(printf 'working\t1000\t0f3c-bb22\t1000')"
+tsr prompt '{"prompt_id":"0f3c-bb22"}'
+tsok && [ "$(tsf 1)" = working ] && [ "$(tsf 2)" = 1000 ] && [ "$(tsf 3)" = 0f3c-bb22 ] && tsnow 4 \
+  && ok "turn state: the same prompt id again (a message that arrives during the turn) keeps the turn's start and moves the last event" || { bad "turn state: the same prompt id (rc=$rc)"; echo "$out"; cat "$TSR"; }
+tsr prompt '{"prompt_id":"0f3c-cc33"}'
+tsok && [ "$(tsf 1)" = working ] && tsnow 2 && [ "$(tsf 3)" = 0f3c-cc33 ] \
+  && ok "turn state: a new prompt id while working starts a new turn, since now" || { bad "turn state: a new prompt id (rc=$rc)"; echo "$out"; cat "$TSR"; }
+tsput "$(printf 'working\t1000\t0f3c-cc33\t1000')"
+tsr stop '{"session_id":"s1","stop_hook_active":false}'
+tsok && [ "$(tsf 1)" = idle ] && tsnow 2 && tsnow 4 && ok "turn state: a stop makes the seat idle since now" || { bad "turn state: stop (rc=$rc)"; echo "$out"; cat "$TSR"; }
+tsput "$(printf 'idle\t1000\t0f3c-cc33\t1000')"
+tsr tool '{"tool_name":"Bash","tool_input":{"command":"ls"}}'
+tsok && [ "$(tsf 1)" = working ] && tsnow 2 && tsnow 4 \
+  && ok "turn state: a tool call of the main conversation after a stop (the stop gate sent the seat back) makes it working again" || { bad "turn state: a tool call after a stop (rc=$rc)"; echo "$out"; cat "$TSR"; }
+tsput "$(printf 'working\t1000\t0f3c-cc33\t1000')"
+tsr tool '{"tool_name":"Read","tool_input":{"file_path":"x"}}'
+tsok && [ "$(tsf 1)" = working ] && [ "$(tsf 2)" = 1000 ] && tsnow 4 && ok "turn state: a tool call while working moves only the last event" || { bad "turn state: a tool call while working (rc=$rc)"; echo "$out"; cat "$TSR"; }
+rm -f "$TSR"; tsr tool '{"tool_name":"Bash"}'
+tsok && [ "$(tsf 1)" = working ] && tsnow 2 && ok "turn state: a tool call with no record makes one, working since now" || { bad "turn state: a tool call with no record (rc=$rc)"; echo "$out"; cat "$TSR" 2>&1; }
+# Events of a subagent, or of Claude Code's own agent after a stop, carry agent_id: none of them changes the record.
+tsput "$(printf 'idle\t1000\t0f3c-cc33\t1000')"; cp "$TSR" $T/ts-before; tsx=""
+for ev in prompt tool stop start; do
+  tsr $ev '{"agent_id":"a1b2","agent_type":"general-purpose","prompt_id":"0f3c-dd44","source":"startup","tool_name":"Bash"}'
+  tsok && cmp -s "$TSR" $T/ts-before || tsx="$tsx $ev"
+done
+[ -z "$tsx" ] && ok "turn state: an event with agent_id (a subagent's, or Claude Code's own agent's) changes nothing, for each event" || { bad "turn state: an event with agent_id changed the record:$tsx"; cat "$TSR"; }
+# The input is parsed, not searched: agent_id below the top level (in a tool's response) is not an agent's event.
+tsr tool '{"tool_name":"Agent","tool_response":{"agent_id":"a1b2","content":"done"}}'
+tsok && [ "$(tsf 1)" = working ] && tsnow 2 && ok "turn state: agent_id inside a tool's response does not make the event an agent's" || { bad "turn state: a nested agent_id (rc=$rc)"; echo "$out"; cat "$TSR"; }
+tsput "$(printf 'working\t1000\t0f3c-cc33\t1000')"
+tsr start '{"source":"startup"}'
+tsok && [ "$(tsf 1)" = idle ] && tsnow 2 && ok "turn state: a session start (startup) is idle since now" || { bad "turn state: startup (rc=$rc)"; echo "$out"; cat "$TSR"; }
+tsput "$(printf 'working\t1000\t0f3c-cc33\t1000')"; tsr start '{"source":"clear"}'
+tsok && [ "$(tsf 1)" = idle ] && tsnow 2 && ok "turn state: a session start after /clear is idle since now" || { bad "turn state: clear (rc=$rc)"; echo "$out"; cat "$TSR"; }
+tsput "$(printf 'working\t1000\t0f3c-cc33\t1000')"; tsr start '{"source":"compact"}'
+tsok && [ "$(tsf 1)" = working ] && [ "$(tsf 2)" = 1000 ] && [ "$(tsf 3)" = 0f3c-cc33 ] && tsnow 4 \
+  && ok "turn state: a session start after a compaction (which can come in the middle of a turn) keeps the state and its start" || { bad "turn state: compact (rc=$rc)"; echo "$out"; cat "$TSR"; }
+rm -f "$TSR"; tsr start '{"source":"resume"}'
+tsok && [ ! -e "$TSR" ] && ok "turn state: a resume or compaction with no record makes none" || { bad "turn state: resume with no record (rc=$rc)"; cat "$TSR"; }
+# A prompt id of another form is not kept: the record holds only what the recorder can vouch for.
+tsr prompt '{"prompt_id":"../../x\tworking\t1"}'
+tsok && [ "$(tsf 1)" = working ] && [ -z "$(tsf 3)" ] && [ "$(awk -F'\t' '{ print NF }' "$TSR")" = 4 ] && [ "$(wc -l < "$TSR" | tr -d ' ')" = 1 ] \
+  && ok "turn state: a prompt id that is not hex digits and dashes is stored empty, and the record stays one line of four fields" || { bad "turn state: an odd prompt id (rc=$rc)"; cat "$TSR"; }
+# Input that is not a JSON object, an empty input, and an event name the recorder does not know: no write.
+tsput "$(printf 'working\t1000\t0f3c-cc33\t1000')"; cp "$TSR" $T/ts-before; tsx=""
+for c in 'prompt:not json' 'prompt:' 'tool:[1,2]' 'tool:"text"' 'restart:{"source":"startup"}' ':{"source":"startup"}'; do
+  tsr "${c%%:*}" "${c#*:}"; tsok && cmp -s "$TSR" $T/ts-before || tsx="$tsx [$c]"
+done
+[ -z "$tsx" ] && ok "turn state: input that is not a JSON object, an empty input and an unknown event change nothing; exit 0, nothing printed" || { bad "turn state: bad input changed the record:$tsx"; cat "$TSR"; }
+# Never through a link, a hard link, or anything but a regular file; never in a folder that is a link. Nothing is
+# written, the link's target is unchanged, exit 0, nothing printed (#194, #206).
+rm -f "$TSR"; printf 'sentinel 315\n' > $T/ts-target; ln -s $T/ts-target "$TSR"
+tsr stop '{}'; tsok && [ -L "$TSR" ] && [ "$(cat $T/ts-target)" = 'sentinel 315' ] && [ "$(ls -A $TS/turns)" = w9 ] \
+  && ok "turn state: a symlink at the record is not written through or replaced" || { bad "turn state: a symlink at the record (rc=$rc)"; echo "$out"; ls -la $TS/turns; cat $T/ts-target; }
+rm -f "$TSR"; printf 'idle\t1000\t\t1000\n' > "$TSR"; ln "$TSR" $T/ts-hard
+tsr prompt '{"prompt_id":"0f3c-ee55"}'; tsok && [ "$(tsf 1)" = idle ] && [ "$(cut -f1 $T/ts-hard)" = idle ] && [ "$(fs_links "$TSR")" = 2 ] \
+  && ok "turn state: a record with a second hard link is not written" || { bad "turn state: a hard link (rc=$rc)"; echo "$out"; cat "$TSR"; }
+rm -f "$TSR" "$T/ts-hard"; mkdir "$TSR"
+tsr stop '{}'; tsok && [ -d "$TSR" ] && [ -z "$(ls -A "$TSR")" ] && ok "turn state: a folder at the record is left alone" || { bad "turn state: a folder at the record (rc=$rc)"; ls -la "$TSR"; }
+rmdir "$TSR"; mkfifo "$TSR"; ts1=$(date +%s)
+tsr stop '{}'; ts2=$(date +%s)
+tsok && [ -p "$TSR" ] && [ $((ts2 - ts1)) -lt 5 ] && ok "turn state: a FIFO at the record is neither opened for a wait nor replaced ($((ts2 - ts1))s)" || { bad "turn state: a FIFO at the record (rc=$rc, $((ts2 - ts1))s)"; ls -la $TS/turns; }
+rm -f "$TSR"; rmdir "$TS/turns"; mkdir -p $T/ts-elsewhere; ln -s $T/ts-elsewhere $TS/turns
+tsr stop '{}'; tsok && [ -L $TS/turns ] && [ -z "$(ls -A $T/ts-elsewhere)" ] && ok "turn state: a folder that is a link is not written in" || { bad "turn state: a linked folder (rc=$rc)"; ls -la $T/ts-elsewhere; }
+rm -f "$TS/turns"; printf 'x' > $TS/turns
+tsr stop '{}'; tsok && [ "$(cat $TS/turns)" = x ] && ok "turn state: a file where the folder goes is left alone" || { bad "turn state: a file at the folder (rc=$rc)"; }
+rm -f "$TS/turns"
+# status (#315): a TURN column after STATE, from each seat's record. Only computed values: the state and ages, or ?
+# with no record or one it will not read, and - for a seat that is down. The records are planted for the main team,
+# whose stand-in seats run no hooks, then removed, so no later area sees them.
+TT=$T/state/turns; mkdir -p -m 700 $TT; tsn=$(date +%s)
+tsrow() { $S -c $T/team.yaml status 2>/dev/null | grep -E "^$1 "; }
+tshdr=$($S -c $T/team.yaml status 2>/dev/null | grep -E '^ROLE ')
+tsdown=""; for r in w1 w2; do tmux has-session -t "=tt-$r:" 2>/dev/null || { tsdown=$r; break; }; done
+printf 'working\t%s\tab-12\t%s\n' $((tsn - 150)) $((tsn - 20)) > $TT/em
+tsa=$(tsrow em)
+printf 'working\t%s\tab-12\t%s\n' $((tsn - 4000)) $((tsn - 1000)) > $TT/em; tsb=$(tsrow em)
+printf 'idle\t%s\tab-12\t%s\n' $((tsn - 7300)) $((tsn - 7300)) > $TT/em; tsc=$(tsrow em)
+rm -f "$TT/em"; tsd=$(tsrow em)
+printf 'idle\t%s\t\t%s\n' $((tsn - 60)) $((tsn - 60)) > $T/ts-st-target; ln -s $T/ts-st-target $TT/em; tse=$(tsrow em); rm -f "$TT/em"
+printf 'busy\tsoon\t\033]0;x\007\tnever\n' > $TT/em; tsg=$(tsrow em); rm -f "$TT/em"
+printf 'idle\t%s\t\t%s\n' $((tsn + 9000)) $((tsn + 9000)) > $TT/em; tsh=$(tsrow em); rm -f "$TT/em"
+[ -n "$tsdown" ] && { printf 'idle\t%s\t\t%s\n' $((tsn - 60)) $((tsn - 60)) > $TT/$tsdown; tsf2=$(tsrow $tsdown); rm -f "$TT/$tsdown"; }
+tsx=""
+echo "$tshdr" | grep -qE '^ROLE +SEAT +SESSION +STATE +TURN +WORKDIR +EXE$' || tsx="$tsx [header: $tshdr]"
+echo "$tsa" | grep -qE ' up +working 2m \(last 2[0-9]s\) ' || tsx="$tsx [working: $tsa]"
+echo "$tsb" | grep -qE ' up +no event 1[67]m ' || tsx="$tsx [stale: $tsb]"
+echo "$tsc" | grep -qE ' up +idle 2h ' || tsx="$tsx [idle: $tsc]"
+echo "$tsd" | grep -qE ' up +\? ' || tsx="$tsx [none: $tsd]"
+echo "$tse" | grep -qE ' up +\? ' || tsx="$tsx [link: $tse]"
+echo "$tsg" | grep -qE ' up +\? ' && ! printf '%s' "$tsg" | LC_ALL=C grep -q "$(printf '\033')" || tsx="$tsx [garbage: $tsg]"
+echo "$tsh" | grep -qE ' up +\? ' || tsx="$tsx [future: $tsh]"
+if [ -n "$tsdown" ]; then echo "$tsf2" | grep -qE ' down +- ' || tsx="$tsx [down: $tsf2]"; else tsx="$tsx [no seat of the main team is down to test]"; fi
+[ -z "$tsx" ] && ok "status (#315): a TURN column after STATE: working with its age and the last event's, no event once working has had none for 15 minutes, idle with its age, ? with no record, a link, a record it cannot read or one from the future, - for a seat that is down" \
+  || bad "status (#315): the TURN column:$tsx"
+rmdir "$TT" 2>/dev/null
 e2e_end=hooks # the last line: test/e2e.sh checks that the file ran to here
