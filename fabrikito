@@ -1755,7 +1755,7 @@ install_line() {
 }
 
 cmd_check() {
-  local r on="not mounted" d real users t fs fs_type fs_warn="" fs_note=""
+  local r on="not mounted" d real users how t fs fs_type fs_warn="" fs_note=""
   volume_ok && on="mounted"
   # Linux (docs/design-linux.md, section 3): the volume's file-system type, and two warnings, neither a
   # refusal. A volume that is / is always mounted, so the line says the proof can detect no missing disk.
@@ -1815,7 +1815,9 @@ cmd_check() {
     for r in $ROLES; do
       if alive "$r" && [ "$(seat_exe "$r")" = "$real" ]; then users="$users $r"; fi
     done
-    echo "            $(log_field "$d") ($(log_field "$(plain_file_get "$d/.how" || echo '?')")):${users:- no running seat}"
+    # A link at the copy's folder is none up made: its note is not read through it either, and shows as a missing one.
+    how='?'; [ -L "$d" ] || how=$(plain_file_get "$d/.how") || how='?'
+    echo "            $(log_field "$d") ($(log_field "$how")):${users:- no running seat}"
   done
   # Paths are shown as log_field shows a field (#561): a control or bidi character in the state folder, a seat's
   # folder or the claude path would act on the terminal. What is used is the path itself.
