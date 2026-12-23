@@ -469,11 +469,19 @@ an iTerm2 profile of the team's own, `fabrikito-<team id>`, which keeps `display
   folder: where there is none, the panes use your default profile. It refuses a folder that is a link
   or is not yours, and a file at the profile's path that is a link; `view` then says so and opens the
   panes with your default profile.
-- A `down --yes` of the whole team (no role named) removes the file, by its exact path. It removes only
-  a profile that `view` recorded writing (the path, in the state folder's `iterm-profile`), and only
-  while that path is still this team's profile path; otherwise it says which path it left alone.
-  Another team's profile is never touched.
-- No seat may edit the file: each seat's settings deny `Edit` on it ([Safety](safety.md)).
+- iTerm2 loads a new file of that folder a moment after it appears, so at a team's first view, and at
+  the first one after a `down` of the whole team, it may not know the profile yet. When iTerm2 answers
+  that it has no profile of that name, `view` waits a second and runs its script again, up to five
+  times. Nothing was opened by a run that failed so: the script's first command is the one that names
+  the profile. If iTerm2 still has none, `view` says so and opens the panes with your default profile.
+  Any other failure of the script ends `view` as before, without a second run.
+- A `down --yes` of the whole team (no role named) removes the file, by its exact path, before it
+  stops the first seat: a `down` that one of the team's own seats runs ends when that seat is stopped.
+  It removes only a profile that `view` recorded writing (the path, in the state folder's
+  `iterm-profile`), and only while that path is still this team's profile path; otherwise it says
+  which path it left alone. Another team's profile is never touched.
+- No seat may edit the file, or any other file of that folder: each seat's settings deny `Edit` on the
+  folder and everything in it ([Safety](safety.md)).
 - `display.scrollback: inherit` turns this off: no file is written, and the panes use your default
   profile. `check` then warns when that profile keeps unlimited scrollback. It reads iTerm2's
   preferences for that and never writes them.

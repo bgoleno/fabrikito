@@ -116,6 +116,12 @@ ipw remove $IP/c tt >/dev/null 2>&1; rc2=$?
   && ok "profile writer: the other files of the folder are byte for byte the same after a write and after a removal, and no temporary file is left" || { bad "profile writer: the other files of the folder (rc=$rc, $rc2)"; echo "$ipm"; e2e_dir_sums $IP/c; }
 out=$(ipw remove $IP/c tt 2>&1); rc=$?
 [ $rc -eq 0 ] && [ -z "$out" ] && [ "$(e2e_dir_sums $IP/c; cksum < $IP/c/sub/in)" = "$ipb" ] && ok "profile writer: removing a profile that is not there does nothing, and succeeds" || { bad "profile writer: removing a profile that is not there (rc=$rc)"; echo "$out" | tail -2; }
+# Something already at the name of the writer's new file, which holds its pid: the write fails, and that entry,
+# which the writer did not make, is left as it is (sec on #843). The pid is given here, so the case knows the name.
+mkdir -p $IP/e; printf 'theirs\n' > $IP/e/.fabrikito-tt.json.4242.tmp
+out=$(ruby -e 'load ARGV.shift; def Process.pid; 4242; end; begin; exit ItermProfile.write(*ARGV); rescue SystemCallError => e; warn e.class; exit 1; end' "$SRC/lib/iterm_profile.rb" $IP/e tt 1000 2>&1); rc=$?
+[ $rc -eq 1 ] && echo "$out" | grep -q EEXIST && [ "$(cat $IP/e/.fabrikito-tt.json.4242.tmp 2>/dev/null)" = theirs ] && [ "$(ls -A $IP/e)" = .fabrikito-tt.json.4242.tmp ] \
+  && ok "profile writer: a file already at the name of its new file fails the write, and is left as it is" || { bad "profile writer: a file already at the name of its new file (rc=$rc)"; echo "$out" | tail -2; ls -A $IP/e; }
 # One profile for each team, in one folder.
 ipw write $IP/d tt 1000 >/dev/null 2>&1; rc=$?; ipw write $IP/d uu 1000 >/dev/null 2>&1; rc2=$?
 cp $IP/d/fabrikito-uu.json $IP/uu.json 2>/dev/null
@@ -158,6 +164,11 @@ VP_CASES=(
   "down removes the team's profile, by its exact path: another file of the folder is byte for byte the same"
   "down removes nothing when the state folder's record names another path than this team's profile, and says so"
   "up --no-view writes no profile"
+  "view replaces a FIFO where its record of the profile goes with a file of its own, and does not wait on it"
+  "view runs its script again when iTerm2 does not know the team's profile yet, and the panes then open with that profile"
+  "view opens the panes with the default profile, and says so, when iTerm2 still does not know the team's profile after a bounded number of tries"
+  "view does not run its script again after a failure that does not name the team's profile"
+  "a down of the whole team that a HUP ends at its first kill has removed the team's profile and its record"
 )
 if [ "$FAB_OS" = macos ] && [ -n "$vpd" ]; then
   vp=$(HOME=$VH $S -c $T/team.yaml view --print 2>&1); rc=$?
@@ -211,9 +222,62 @@ if [ "$FAB_OS" = macos ] && [ -n "$vpd" ]; then
     [ $rc -eq 0 ] && [ "$(ls -A "$vpd")" = other.json ] && [ "$(cksum < "$vpd/other.json")" = "$vpo" ] && [ ! -e $T/state-vp/iterm-profile ] && [ -e $IP/d/fabrikito-tv.json ] \
       && ok "${VP_CASES[5]}" || { bad "${VP_CASES[5]} (rc=$rc)"; echo "$out" | tail -3; ls -A "$vpd" $T/state-vp; }
     ipw remove $IP/d tv >/dev/null 2>&1; rm -f "$vpd/other.json"
+    # A second stand-in of these cases' own, which answers as its mode file says and keeps each script it is
+    # given: "first" fails its first call as iTerm2 does for a profile it has not loaded yet (iTerm2 loads a new
+    # file of the folder a moment after it appears), "named" fails every script that names the team's profile,
+    # "other" fails every call with another error, and any other mode answers a window id. vpv <mode> runs view
+    # with it in a process group of its own, which a time limit ends whole (status 124): a view that waited on
+    # something would hold the run, and so would a child of it that outlived it with the case's pipe open.
+    mkdir -p $T/vosa2
+    cat > $T/vosa2/osa.sh <<X
+#!/bin/sh
+m=\$(cat $T/vosa2/mode); n=\$(cat $T/vosa2/\$m.n 2>/dev/null || echo 0); n=\$((n + 1)); echo \$n > $T/vosa2/\$m.n
+printf '%s\n' "\$@" > $T/vosa2/\$m.script.\$n
+case \$m in
+  first) [ \$n -gt 1 ] || { echo "42:95: execution error: iTerm got an error: No profile exists named 'fabrikito-tv' (1)" >&2; exit 1; } ;;
+  named) ! grep -q 'with profile "fabrikito-tv"' $T/vosa2/\$m.script.\$n || { echo "42:95: execution error: iTerm got an error: No profile exists named 'fabrikito-tv' (1)" >&2; exit 1; } ;;
+  other) echo "execution error: Not authorized to send Apple events to iTerm. (-1743)" >&2; exit 1 ;;
+esac
+echo 4242
+X
+    cp $T/vosa2/osa.sh $T/vosa2/osascript; chmod +x $T/vosa2/osascript # portable-ok: a second stand-in osascript, for these cases only, so iTerm is not driven
+    vpv() { echo "$1" > $T/vosa2/mode; mk "" "display: { window: keep }"; HOME=$VH PATH=$T/vosa2:$PATH TEAM_STATE_DIR=$T/state-vp perl -e 'my $p = fork; defined $p or exit 125; if (!$p) { setpgrp(0, 0); exec @ARGV; exit 126 } $SIG{ALRM} = sub { kill "KILL", -$p }; alarm 40; waitpid $p, 0; exit($? & 127 ? 124 : $? >> 8)' $S -c $T/v.yaml view; }
+    vpc() { grep -c "$2" "$T/vosa2/$1" 2>/dev/null; }
+    out=$(vps "" up em --no-view 2>&1); rc=$?
+    # The record of the profile's path is read before it is written: a FIFO there is not opened (sec on #843).
+    vpr=$T/state-vp/iterm-profile
+    mkfifo $vpr; vpt0=$(date +%s)
+    out=$(vpv pass 2>&1); rc=$?; vpt1=$(date +%s)
+    [ $rc -eq 0 ] && [ $((vpt1 - vpt0)) -lt 30 ] && [ -f $vpr ] && [ ! -L $vpr ] && [ "$(cat $vpr)" = "$vpd/fabrikito-tv.json" ] && [ "$(ipf "$vpd/fabrikito-tv.json")" = "Profiles|1|Guid,Name,Scrollback Lines,Unlimited Scrollback|fabrikito-tv|false|1000" ] \
+      && [ "$(vpc pass.script.1 'with profile "fabrikito-tv"')" = 2 ] \
+      && ok "${VP_CASES[8]}" || { bad "${VP_CASES[8]} (rc=$rc, $((vpt1 - vpt0)) s)"; echo "$out" | tail -3; ls -la $T/state-vp | grep iterm; }
+    [ ! -p $vpr ] || rm -f "$vpr"
+    out=$(vpv first 2>&1); rc=$?
+    [ $rc -eq 0 ] && echo "$out" | grep -qF "opened an iTerm tab with 1 seat(s): em" && ! echo "$out" | grep -q "warning" && [ "$(cat $T/vosa2/first.n 2>/dev/null)" = 2 ] \
+      && [ "$(vpc first.script.1 'with profile "fabrikito-tv"')" = 2 ] && [ "$(vpc first.script.2 'with profile "fabrikito-tv"')" = 2 ] && [ "$(vpc first.script.2 'default profile')" = 0 ] \
+      && ok "${VP_CASES[9]}" || { bad "${VP_CASES[9]} (rc=$rc, $(cat $T/vosa2/first.n 2>/dev/null) call(s))"; echo "$out" | tail -3; }
+    out=$(vpv named 2>&1); rc=$?; vpn=$(cat $T/vosa2/named.n 2>/dev/null); vpn=${vpn:-0}
+    [ $rc -eq 0 ] && echo "$out" | grep -qF "opened an iTerm tab with 1 seat(s): em" && echo "$out" | grep "^warning: " | grep -F "fabrikito-tv" | grep -qF "default profile" && [ "$vpn" -ge 3 ] && [ "$vpn" -le 10 ] \
+      && [ "$(vpc named.script.$vpn 'with default profile')" = 2 ] && [ "$(vpc named.script.$vpn 'with profile "')" = 0 ] && [ "$(vpc named.script.$((vpn - 1)) 'with profile "fabrikito-tv"')" = 2 ] && [ -e "$vpd/fabrikito-tv.json" ] \
+      && ok "${VP_CASES[10]}" || { bad "${VP_CASES[10]} (rc=$rc, $vpn call(s))"; echo "$out" | tail -3; }
+    out=$(vpv other 2>&1); rc=$?
+    [ $rc -eq 1 ] && echo "$out" | grep -qF "Not authorized" && ! echo "$out" | grep -q "opened an iTerm tab" && [ "$(cat $T/vosa2/other.n 2>/dev/null)" = 1 ] \
+      && ok "${VP_CASES[11]}" || { bad "${VP_CASES[11]} (rc=$rc, $(cat $T/vosa2/other.n 2>/dev/null) call(s))"; echo "$out" | tail -3; }
+    # A down that one of the team's own seats runs is ended when its own session is killed (a HUP). The stand-in
+    # passes every tmux call on to the run's own tmux and sends that HUP after the kill, as the watcher area's
+    # does. The profile and its record are gone all the same: down removes them before it kills a seat (tl on #843).
+    vpt=$(command -v tmux); mkdir -p $T/vhup
+    printf '#!/bin/sh\n"%s" "$@"; rc=$?\ncase " $* " in *" kill-session "*) kill -HUP $PPID ;; esac\nexit $rc\n' "$vpt" > $T/vhup/tmux; chmod +x $T/vhup/tmux
+    vpb=0; [ -f "$vpd/fabrikito-tv.json" ] && [ -f $vpr ] && tmux has-session -t '=tv-em' 2>/dev/null && vpb=1
+    mk "" "display: { window: keep }"
+    out=$(HOME=$VH PATH=$T/vhup:$PATH TEAM_STATE_DIR=$T/state-vp $S -c $T/v.yaml down --yes 2>&1); rc=$?
+    [ $vpb = 1 ] && [ $rc -eq 129 ] && ! tmux has-session -t '=tv-em' 2>/dev/null && [ ! -e "$vpd/fabrikito-tv.json" ] && [ ! -e $vpr ] && [ -z "$(ls -A "$vpd")" ] \
+      && ok "${VP_CASES[12]}" || { bad "${VP_CASES[12]} (rc=$rc, before: $vpb)"; echo "$out" | tail -3; ls -A "$vpd" $T/state-vp; }
+    # Whatever that left (a seat, or on a failure the profile) goes with a down that nothing ends.
+    vps "" down --yes >/dev/null 2>&1
   else
     bad "${VP_CASES[7]} (rc=$rc), or the throwaway home does not give the throwaway DynamicProfiles folder: view is not run"; echo "$out" | tail -3
-    for x in 3 4 5 6; do bad "${VP_CASES[$x]} (not run)"; done
+    for x in 3 4 5 6 8 9 10 11 12; do bad "${VP_CASES[$x]} (not run)"; done
     TEAM_STATE_DIR=$T/state-vp $S -c $T/v.yaml down --yes >/dev/null 2>&1
   fi
 elif [ "$FAB_OS" = macos ]; then

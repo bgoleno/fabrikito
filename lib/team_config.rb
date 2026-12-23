@@ -814,8 +814,8 @@ class TeamConfig
   end
 
   # iTerm2's DynamicProfiles folder of this user and the team's profile in it (#427), or nil on Linux. They
-  # follow the home folder only, not display.iterm or display.scrollback: the file is denied to every seat
-  # whether or not this team file has the view write it today, and `down` finds it after the key changed.
+  # follow the home folder only, not display.iterm or display.scrollback: the folder is denied to every seat
+  # whether or not this team file has the view write there today, and `down` finds the file after the key changed.
   def iterm_profile_dir
     Platform.iterm_profiles_dir(home_utf8)
   end
@@ -2336,9 +2336,11 @@ class TeamConfig
       # and any plugin the team loads itself with --plugin-dir in args
       *args_plugin_paths(id),
       *wrapper_path,
-      # the team's iTerm2 profile (#427), which `view` writes and iTerm2 loads: a profile can carry a command
-      # to run and text to send when a pane opens. Denied whether or not the file or its folder is there.
-      *iterm_profile_path,
+      # iTerm2's DynamicProfiles folder and everything in it (#427), where `view` writes the team's profile. A
+      # profile can carry a command to run and text to send when a pane opens, iTerm2 loads every file of the
+      # folder, and the view names its profile by name, whichever file holds it: so the folder, not the team's
+      # file alone (sec on #843). Denied whether or not the folder is there. None on Linux.
+      *(iterm_profile_dir && File.join(iterm_profile_dir, '**')),
       # settings a worktree session reads from the main checkout's root, and the skills, agents and
       # commands it reads from there when its own checkout lacks them. Not all of .claude/: Claude
       # Code makes its own worktrees in .claude/worktrees/, and seats must be able to edit them.

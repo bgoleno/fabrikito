@@ -2285,7 +2285,7 @@ VIEW_PROFILE_REC=$STATE/iterm-profile
 # it cannot vouch for (a link, another user's); view then says so and opens the panes with the default profile,
 # as it does when the file cannot be written: a view with long scrollback is better than none.
 view_profile() {
-  local print=$1 lines dir shown="" rc=0 name path out
+  local print=$1 lines dir shown="" rc=0 name path out was=""
   VIEW_PROFILE=""
   [ "$FAB_OS" = macos ] && [ "$VIEW_ITERM" = true ] || return 0
   lines=$(cfg get display.scrollback) || return 0
@@ -2312,8 +2312,11 @@ view_profile() {
     return 0
   fi
   # The record first: a view that ends between the two leaves a record of a file that is not there, which
-  # down removes without harm, and never a profile that nothing records.
-  if [ "$(cat "$VIEW_PROFILE_REC" 2>/dev/null)" != "$path" ] && ! write_whole "$VIEW_PROFILE_REC" "$path"; then
+  # down removes without harm, and never a profile that nothing records. The record is read only where it is a
+  # regular file, as view_profile_remove reads it: a FIFO there would hold view at the read (sec on #843, the
+  # class of #209). Anything else at that path is replaced by the write, which is a rename.
+  if [ -f "$VIEW_PROFILE_REC" ] && [ ! -L "$VIEW_PROFILE_REC" ]; then was=$(cat "$VIEW_PROFILE_REC" 2>/dev/null) || was=""; fi
+  if [ "$was" != "$path" ] && ! write_whole "$VIEW_PROFILE_REC" "$path"; then
     echo "warning: the team's iTerm2 profile is not written, so the view's panes keep the scrollback of your default profile: could not record its path in $(log_field "$VIEW_PROFILE_REC"), and down removes only a profile that is recorded there" >&2
     return 0
   fi
@@ -2371,7 +2374,7 @@ EOF2
 }
 
 cmd_view() {
-  local print=0 default_ok=0 list="" ordered r wid a
+  local print=0 default_ok=0 list="" ordered r wid a tries
   for a in "$@"; do
     case $a in
       --print) print=1 ;;
@@ -2422,7 +2425,28 @@ cmd_view() {
   command -v osascript >/dev/null || die "osascript not found (the iTerm view is macOS only)" # portable-ok: the view is macOS only, and this is its own check
   # The team's profile is written here and nowhere else (#427): by a view that is about to open its panes.
   view_profile 0
-  wid=$(run_osa -e "$(view_script "$@")") || { echo "$wid" >&2; return 1; }
+  # iTerm2 loads a new file of its DynamicProfiles folder a moment after it appears, not at the rename, and the
+  # script's first command (create window, or create tab) fails on a profile name iTerm2 does not know yet,
+  # before anything is opened: so the first view after the profile was written could fail outright (tl on #843).
+  # A run that failed and named the team's profile in what it said is run again, a second apart, five times at
+  # most. Then view says so and opens the panes with the default profile, as it does wherever the profile cannot
+  # be used. Any other failure ends view as before, with no second run: only a run known to have opened nothing
+  # is repeated.
+  tries=0
+  while ! wid=$(run_osa -e "$(view_script "$@")"); do
+    if [ -z "$VIEW_PROFILE" ]; then echo "$wid" >&2; return 1; fi
+    case $wid in
+      *"$VIEW_PROFILE"*) ;;
+      *) echo "$wid" >&2; return 1 ;;
+    esac
+    tries=$((tries + 1))
+    if [ "$tries" -gt 5 ]; then
+      echo "warning: iTerm2 does not know the team's profile ($VIEW_PROFILE) after $tries tries, so the view's panes keep the scrollback of your default profile. The profile's file is written: a later view uses it once iTerm2 has loaded it." >&2
+      VIEW_PROFILE=""
+    else
+      sleep 1
+    fi
+  done
   echo "opened an iTerm tab with $# seat(s): $ordered"
   if [ "$VIEW_WINDOW" = full ]; then
     size_window "$wid" || echo "warning: could not resize the iTerm window" >&2
@@ -3886,6 +3910,11 @@ cmd_down() {
       fi
     fi
   fi
+  # The team's iTerm2 profile (#427), at a down of the whole team only: a down that names roles leaves a team
+  # whose view may be open. Before the kills, not after them: a down that one of the team's own seats runs gets a
+  # HUP when its own session is killed and ends there (tl on #843), so nothing after the kills is sure to run.
+  # The removal depends on no seat. It never stops down: the seats are still to be stopped.
+  [ -n "$named" ] || view_profile_remove "$yes" || true
   # Each seat's session by its id, and only the one named exactly as the seat (seat_t, #709).
   for r in $roles; do
     tg=$(seat_t "$r") || continue
@@ -3912,9 +3941,6 @@ cmd_down() {
       echo "would kill $(log_field "$lo_s") (role $(log_field "$lo_r"), started with the team file $(log_field "$(unhex "$lo_fx")"), a seat this team file no longer names); rerun with --yes"
     fi
   done <<<"$lo"
-  # The team's iTerm2 profile (#427), at a down of the whole team only: a down that names roles leaves a team
-  # whose view may be open. It never stops down: the seats are stopped, and the mark below is still to be made.
-  [ -n "$named" ] || view_profile_remove "$yes" || true
   if [ $marked = 1 ]; then
     trap - EXIT HUP INT PIPE TERM
     down_mark_end

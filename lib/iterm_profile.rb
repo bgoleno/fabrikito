@@ -135,12 +135,18 @@ module ItermProfile
       # A new file of this run's own (EXCL: never one that is there; NOFOLLOW: never through a link), then a
       # rename, which replaces the name itself and follows nothing.
       tmp = ".#{name}.#{Process.pid}.tmp"
+      # Whether this run made the file at that name: when the open fails because something is there already, it
+      # is not this run's, and it is left as it is (sec on #843), so no file this run did not make is removed.
+      made = false
       begin
-        File.open(tmp, File::WRONLY | File::CREAT | File::EXCL | File::NOFOLLOW, 0o600) { |f| f.write(content(team, n), "\n") }
+        File.open(tmp, File::WRONLY | File::CREAT | File::EXCL | File::NOFOLLOW, 0o600) do |f|
+          made = true
+          f.write(content(team, n), "\n")
+        end
         File.rename(tmp, name)
       rescue SystemCallError
         begin
-          File.unlink(tmp)
+          File.unlink(tmp) if made
         rescue SystemCallError
           nil
         end
