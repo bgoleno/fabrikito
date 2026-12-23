@@ -1,6 +1,6 @@
 ---
 name: ready-for-review
-description: "For an engineer, or a writer on an assigned documentation issue, whose change is done, or who has a new head to send back to review: run the gate, bring the branch up to date with the base, push by explicit branch, open or update the PR (closing keyword, template, what was not verified), and notify the reviewers. Argument: <issue>."
+description: "For an engineer, or a writer on an assigned documentation issue, whose change is done or goes back to review: merge in the base, run the gate, push by explicit branch, open or update the PR (closing keyword, template, what was not verified), and notify the reviewers. Argument: <issue>."
 argument-hint: <issue number or URL>
 ---
 
