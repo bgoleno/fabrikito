@@ -69,7 +69,7 @@ done
 nt_up_detached
 [ "$rc" = 0 ] && [ -f "$nt_rec" ] && ruby -rjson -e 'r = JSON.parse(File.read(ARGV[0])); exit(r["command"] == [ARGV[1], "--topic", "team"] && r["timeout"] == 2 ? 0 : 1)' "$nt_rec" "$NT/bin/notifier" \
   && [ "$(fs_mode "$nt_rec")" = 600 ] && [ "$(fs_mode "$NTST/notify")" = 700 ] \
-  && ok "up from outside every seat records em's notifier, owner-only, in the state folder" || { bad "up's notifier record (rc=$rc)"; echo "$out" | tail -3; cat "$nt_rec" 2>&1; }
+  && ok "up from outside every seat records em's notifier, owner-only, in the state folder" || { bad "up's notifier record (rc=$rc)"; echo "$out"; ls -la "$NTST/notify" 2>&1; cat "$nt_rec" 2>&1; }
 grep -qF "Edit(/$NT/bin/notifier)" $NTST/settings/w1.json && grep -qF "Edit(/$(cd $NTST && pwd -P)/notify/**)" $NTST/settings/w1.json \
   && ok "every seat has an Edit deny on the notify program and on the notify record's folder" || bad "the notify denies in w1's settings"
 
