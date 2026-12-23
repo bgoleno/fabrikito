@@ -16,6 +16,7 @@
 #   team_config.rb <team.yaml> permissions_report  each seat's mode and rules, for `check`
 #   team_config.rb <team.yaml> warnings            what `check` warns about (held messages, merging)
 #   team_config.rb <team.yaml> limits_report       the memory limits block of `check` (#422)
+#   team_config.rb <team.yaml> watch_interval      limits.watch.interval in seconds, for the memory watcher (#423)
 #   team_config.rb <team.yaml> matching_rules <id> <command>  the seat's deny/ask rules a command
 #                                                  matches (an approximation, see #rule_matches?)
 #
@@ -2292,6 +2293,8 @@ class TeamConfig
       File.join(state_dir, 'messages.log'),
       # and the trace of the lines the log hook could not write (#303), which status reports
       File.join(state_dir, 'messages-trace.log'),
+      # the memory watcher's log (#423), a record of what it saw and did, as the message log is of messages
+      File.join(state_dir, 'resources.log'),
       # the record of the team file that started the state folder (#646): what lets a throwaway run in, or not
       state_record_path,
       # the team file, its host file (#768: it sets the wrapper and the state folder; denied whether or not it
@@ -3170,6 +3173,11 @@ class TeamConfig
 
   # check's limits block (fabrikito's cmd_check prints it): the host, the teams added up, the team's
   # limit, and a row per seat.
+  # The memory watcher's interval in seconds (limits.watch.interval, #423): up hands it to the watcher it starts.
+  def watch_interval
+    format('%g', duration_seconds(limit('watch', 'interval'), 'limits.watch.interval'))
+  end
+
   def limits_report
     out = []
     out << "limits    : RAM #{fmt_size(host_ram[0])} (#{host_ram[1]}), reserve #{fmt_pc(reserve_percent)} (#{fmt_size(reserve_bytes)}): " \
@@ -3743,6 +3751,7 @@ when 'warnings' then puts cfg.warnings
 # unless it works in the main checkout.
 when 'project_settings' then puts(args.empty? ? cfg.project_settings_warnings([]) : cfg.project_settings_warnings([args[0]], main: false))
 when 'limits_report' then puts cfg.limits_report
+when 'watch_interval' then puts cfg.watch_interval
 # Whether a path is a mount point of this host (#378): the launcher proves storage.volume with it.
 when 'mounted' then exit(Platform.mounted?(args.fetch(0) { die 'mounted needs a path' }) ? 0 : 1)
 when 'matching_rules' then puts cfg.matching_rules(args.fetch(0) { die 'matching_rules needs a role id' }, args.fetch(1) { die 'matching_rules needs a command' })

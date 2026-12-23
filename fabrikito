@@ -360,9 +360,11 @@ check_role() {
 # seat name's spaces twice and one between, and then its second half is the seat's name as printed and the first
 # the session's (tl on #721). The seat's name holds no '#' (lib/team_config.rb refuses one), so the only character
 # the format reads in it is %, doubled for strftime.
-seat_sid() {
-  local sess out id rest h sp
-  sess=$(session "$1")
+seat_sid() { name_sid "$(session "$1")"; }
+# name_sid <session name>: seat_sid's lookup for a session given by name, which the memory watcher's session
+# (memw_sid, #423) shares.
+name_sid() {
+  local sess=$1 out id rest h sp
   out=$(tmux_call -u display-message -p -t "=$sess:" "#{session_id} #{session_name} ${sess//\%/%%}" 2>/dev/null) || return 1
   id=${out%% *}; rest=${out#* }
   session_id_ok "$id" || return 1
@@ -735,6 +737,67 @@ watch_notice() {
   for r in $ROLES; do alive "$r" && { now=running; break; }; done
   watch_rb notice "$WATCH_DIR" "$now" 2>/dev/null || true
 }
+# The memory watcher (#423, lib/resources.rb, docs/design-resources.md section 4): not the watcher of the server
+# above, and kept apart from it by name and by files (its log is <state>/resources.log, outside <state>/watch). It
+# runs in a tmux session of its own on the team's server, <prefix>-watch, which lib/team_config.rb keeps from
+# every role (the role ids watch and fabrikito, and the session name). It is no seat: its session sets no
+# TEAM_ROLE (so it is no leftover seat to down, and say, view and attach, which act on roles, never reach it), and
+# sets TEAM_MEMORY_WATCH=1 with the team's TEAM_STATE_REAL, TEAM_STATE_HEX and TEAM_GITHUB, which make it this
+# team's (memw_ours).
+MEMW_SESS="$PREFIX-watch"
+# memw_ours <session id>: whether that session is this team's memory watcher: TEAM_MEMORY_WATCH=1, no TEAM_ROLE,
+# its repository this team's, and its state folder this team's (by the hex copy when it has one, as
+# leftover_values reads it). Read by the session's id, never by its name (#461).
+memw_ours() {
+  local env line mw="" st="" hx="" gh="" role=0 mine
+  session_id_ok "$1" || return 1
+  env=$(tmux_call -u show-environment -t "$1" 2>/dev/null) || return 1
+  while IFS= read -r line; do
+    case $line in
+      TEAM_MEMORY_WATCH=*) mw=${line#*=} ;;
+      TEAM_STATE_REAL=*) st=${line#*=} ;;
+      TEAM_STATE_HEX=*) hx=${line#*=} ;;
+      TEAM_GITHUB=*) gh=${line#*=} ;;
+      TEAM_ROLE=*) role=1 ;;
+    esac
+  done <<<"$env"
+  [ -z "$hx" ] || st=$(unhex "$hx" 2>/dev/null) || return 1
+  [ "$mw" = 1 ] && [ $role = 0 ] && [ -n "$st" ] && [ "$gh" = "$GITHUB" ] || return 1
+  [ "$st" = "$STATE" ] && return 0
+  mine=$(real_path "$STATE") || mine=""
+  [ -n "$mine" ] && [ "$st" = "$mine" ]
+}
+# memw_sid: the id of this team's memory watcher session (named exactly <prefix>-watch, and memw_ours); nothing,
+# and status 1, when it is not running.
+memw_sid() { local id; id=$(name_sid "$MEMW_SESS") && memw_ours "$id" && printf '%s\n' "$id"; }
+# memw_pid: the pid of the memory watcher's process, the pane's own: its command execs into ruby (memw_ensure).
+memw_pid() { local id; id=$(memw_sid) && tmux_call list-panes -t "$id:" -F '#{pane_pid}' 2>/dev/null | head -1; }
+# memw_ensure: at the end of up, the memory watcher's session when a seat of the team runs and the session does
+# not. The command typed nowhere: tmux runs it with the default shell's -c, as a constant that holds no byte of a
+# path (the paths go in the session's environment as data, as each seat's TEAM_LAUNCH does, #562). That shell execs
+# bash, and bash execs ruby, so the pane's process is the watcher and the session ends with it. The ruby is the one
+# up runs.
+# The limits are the team file's (limits.watch.interval, #422), read here once: they do not change under a
+# running team (docs/design-resources.md section 3).
+memw_ensure() {
+  local r any=0 ruby iv sreal shex fhex
+  for r in $ROLES; do alive "$r" && { any=1; break; }; done
+  [ "$any" = 1 ] || return 0
+  memw_sid >/dev/null && return 0
+  ruby=$(command -v ruby) && iv=$(cfg watch_interval) || { echo "warning: could not start the memory watcher (ruby or the team file's limits.watch.interval could not be read); $SELF_Q -c $CONFIG_Q up starts it again" >&2; return 0; }
+  sreal=$(real_path "$STATE") || sreal=$STATE
+  shex=$(hex_of "$sreal") || shex=""
+  fhex=$(hex_of "$CONFIG") || fhex=""
+  if tmux_call new-session -d -s "$MEMW_SESS" -c "$STATE" -x 200 -y 20 \
+      -e TEAM_MEMORY_WATCH=1 -e "TEAM_CONFIG=$CONFIG" -e "TEAM_CONFIG_HEX=$fhex" -e "TEAM_SCRIPT=$SELF" ${TEAM_STATE_DIR+-e "TEAM_STATE_DIR=$STATE"} \
+      -e "TEAM_STATE_REAL=$sreal" -e "TEAM_STATE_HEX=$shex" -e "TEAM_GITHUB=$GITHUB" \
+      -e "TEAM_WATCH_RUBY=$ruby" -e "TEAM_WATCH_RB=$HERE/lib/resources.rb" -e "TEAM_WATCH_STATE=$STATE" -e "TEAM_WATCH_INTERVAL=$iv" \
+      "exec bash -c 'exec \"\$TEAM_WATCH_RUBY\" --disable-gems \"\$TEAM_WATCH_RB\" watch'" 2>/dev/null; then
+    echo "start  memory watcher -> tmux session $MEMW_SESS (every ${iv}s; its log: $(log_field "$STATE")/resources.log)"
+  else
+    echo "warning: could not start the memory watcher's session $MEMW_SESS; $SELF_Q -c $CONFIG_Q up starts it again" >&2
+  fi
+}
 # After up's new-session in own mode (#320): the server ends with its last session (exit-empty, tmux's default,
 # set again here as the user's tmux config may turn it off), so down never stops a server itself; its pid goes to
 # <socket folder>/server.pid, for status and for whatever later stops a server that hangs (#310). Written
@@ -775,6 +838,9 @@ out_to() { local f=$1; shift; { "$@" >"$f" 2>&6 6>&-; } 6>&2 2>/dev/null; }
 # launcher. Only in own mode: the default server is the user's, started by them.
 tmux_call_fresh() (
   local v ut tt ct cc=${CLAUDECODE:-}
+  # A seat's marker (#423) names that seat alone: a server started from a seat's shell must not hand it to every
+  # pane of this team, on either kind of server. Each seat's launch script exports its own.
+  unset FABRIKITO_SEAT
   if [ -n "$OWN_SOCK_DIR" ]; then
     # ${TMPDIR:-}: under set -u, bash 4 and later stop at an unset TMPDIR (tl on #593); bash 3.2 lets it through.
     ut=${TMPDIR:-}; tt=${TEAM_TMPDIR:-}; ct=${CLAUDE_CODE_TMPDIR:-}
@@ -1992,6 +2058,11 @@ cmd_up() {
   # Project settings that set where requests go, a credential or a command (#591): the main checkout once, before
   # any seat starts, then each seat below once its folder is there (a worktree is made just before). A warning only.
   cfg project_settings
+  # The seat marker (#423): a FABRIKITO_SEAT in the global environment of a server that already runs (one started
+  # from a seat's shell, or set there by hand) would reach every pane started from now on, so it goes before any
+  # seat starts. Each seat's launch script then exports its own. A server up starts itself has none
+  # (tmux_call_fresh). A server that does not answer has nothing to drop.
+  if tmux_call has-session 2>/dev/null; then tmux_call set-environment -g -u FABRIKITO_SEAT 2>/dev/null || true; fi
   # Roles start in the order given (file order by default).
   for r in $roles; do
     sess=$(session "$r")
@@ -2070,6 +2141,9 @@ cmd_up() {
         echo "# seat's CLAUDE_CODE_TMPDIR out of its server even when TMPDIR was changed or unset since (sec on #644)."
         printf 'export TEAM_TMPDIR=%q\n' "$t"
       fi
+      echo "# The seat's marker (#423, docs/design-resources.md section 4, rule 3): <state folder>:<role>. The memory watcher"
+      echo "# counts a process whose parent is launchd as this seat's when its environment holds it."
+      printf 'export FABRIKITO_SEAT=%q\n' "$sreal:$r"
       printf 'claude_bin=%q\n' "$CLAUDE_COPY"
       echo 'if [ -n "$wrapper" ] && [ -x "$wrapper" ]; then run=("$wrapper" "$claude_bin"); else run=("$claude_bin"); fi'
       printf '"${run[@]}"%s --settings %q -n %q \\\n' "$args_q" "$settings" "$sess"
@@ -2131,6 +2205,8 @@ cmd_up() {
   done
   # The watcher of the server the seats run on (#324): started now if none runs, also when no seat started.
   watch_ensure
+  # The memory watcher (#423): started now if a seat runs and its session does not, also when no seat started.
+  memw_ensure
   echo "Attach with: $SELF_Q attach <role>"
   # Show the team: one iTerm tab with every running seat. A failure here never fails `up`.
   if [ "$started" -gt 0 ] && [ "$want_view" = 1 ] && [ "$VIEW_ITERM" = true ] && [ "${TEAM_VIEW:-1}" != 0 ] && [ "$FAB_OS" != macos ]; then
@@ -2381,6 +2457,19 @@ cmd_status() {
     echo "watcher: running, pid $wp (records a stop of the team's tmux server in $(log_field "$WATCH_DIR")/stops)"
   else
     echo "watcher: not running"
+  fi
+  # The memory watcher (#423), a session on the team's server; named so, never only "watcher", which is the line
+  # above. Missing while a seat of the team runs: up starts it again.
+  local mp any=0
+  if mp=$(memw_pid) && [ -n "$mp" ]; then
+    echo "memory watcher: running, pid $mp (session $MEMW_SESS; its log: $(log_field "$STATE")/resources.log)"
+  else
+    for r in $ROLES; do alive "$r" && { any=1; break; }; done
+    if [ $any = 1 ]; then
+      echo "memory watcher: missing: the team is up and its session $MEMW_SESS is not running; $SELF_Q -c $CONFIG_Q up starts it again"
+    else
+      echo "memory watcher: not running (no seat of the team runs)"
+    fi
   fi
   watch_notice
   trace_notice
@@ -3767,6 +3856,9 @@ cmd_down() {
       case " $roles " in *" $r "*) kills=1 ;; *) rest=1 ;; esac
     done
     [ -z "$lo" ] || kills=1
+    # The memory watcher's session (#423) is stopped with the last seat, below: a team whose seats are all down
+    # already and whose watcher still runs has that one session left to stop.
+    memw_sid >/dev/null && kills=1
     [ -z "$named" ] || [ -z "$(leftover_sessions)" ] || rest=1
     if [ $rest = 0 ] && [ $kills = 1 ]; then
       if [ -n "${TEAM_ROLE:-}" ]; then who="role $TEAM_ROLE"; else who="a shell with no TEAM_ROLE (the owner's terminal, or a script)"; fi
@@ -3807,6 +3899,26 @@ cmd_down() {
       echo "would kill $(log_field "$lo_s") (role $(log_field "$lo_r"), started with the team file $(log_field "$(unhex "$lo_fx")"), a seat this team file no longer names); rerun with --yes"
     fi
   done <<<"$lo"
+  # The memory watcher (#423) goes with the team's last seat: once no seat of the team runs, by its session's id
+  # and only while that session is still this team's (memw_sid reads it again here). A down of some seats that
+  # leaves others running leaves it running too. In own mode a session left on the server would keep it up.
+  local mid
+  if mid=$(memw_sid); then
+    # A dry run counts the seats it would stop as stopped.
+    for r in $ROLES; do
+      alive "$r" || continue
+      if [ $yes -eq 0 ]; then case " $roles " in *" $r "*) continue ;; esac; fi
+      mid=""; break
+    done
+    if [ -n "$mid" ]; then
+      if [ $yes -eq 1 ]; then
+        tmux_call kill-session -t "$mid"
+        echo "killed the memory watcher ($MEMW_SESS)"
+      else
+        echo "would kill the memory watcher ($MEMW_SESS) with the last seat; rerun with --yes"
+      fi
+    fi
+  fi
   if [ $marked = 1 ]; then
     trap - EXIT HUP INT PIPE TERM
     down_mark_end
