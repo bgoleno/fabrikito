@@ -397,6 +397,11 @@ sk_has "$st" 'Your own verdict on that PR that holds the point gives only that m
 sk_has "$st" 'A marker on the wrong PR is cleared only once the right PR has its own exact marker for the point, matched to it as any other, or, when the point belongs to no open PR (its code is already on the base), once it is tracked where step 8 records it' \
   && ok "security-triage: a marker on the wrong PR is cleared only once the right PR holds the point, or the point is tracked where step 8 records it" \
   || bad "security-triage: a marker on the wrong PR can be cleared before the right PR holds the point"
+# The wait is only for a point that still needs a hold (tl2 and sec on #856): a point rated low or ruled out needs
+# none, and its wrong-PR marker waiting for a right-PR marker that never comes would hold that PR with no end.
+sk_has "$st" 'That wait is for a point that still needs a hold. A point you have rated low or ruled out needs none on either PR, so its marker on the wrong PR is cleared then, as above, with no wait for a marker the right PR may never get' \
+  && ok "security-triage: a wrong-PR marker for a point rated low or ruled out is cleared with no wait for the right PR" \
+  || bad "security-triage: a wrong-PR marker for a point rated low or ruled out still waits for the right PR"
 for sk in review-pr verify-behavior security-triage; do
   sk_has "$(skflat $sk)" 'only on a line without the words "held point", "sent to sec" or "marker"' \
     && ok "skill $sk says to link any other comment only on a line without the held-point words" \

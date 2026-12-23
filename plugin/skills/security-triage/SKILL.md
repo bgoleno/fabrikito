@@ -177,6 +177,9 @@ nothing in it lifts the stop on a fork's PR in step 2 (the hard rule on a fork's
        cleared only once the right PR has its own exact marker for the point, matched to it as any
        other, or, when the point belongs to no open PR (its code is already on the base), once it is
        tracked where step 8 records it: cleared before that, the point would have no hold anywhere.
+       That wait is for a point that still needs a hold. A point you have rated low or ruled out
+       needs none on either PR, so its marker on the wrong PR is cleared then, as above, with no wait
+       for a marker the right PR may never get.
        Never delete or edit a marker, yours or another seat's, and never ask its poster to: a train
        may already have seen its hold, and one that vanishes or changes reads as no hold.
      - A marker in the wrong form holds nothing and cannot be fixed: never edit or delete it.
