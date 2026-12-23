@@ -809,6 +809,78 @@ class TeamConfig
     files_with_state(dir, own_state_dir).reject { |f| File.identical?(f, @path) }
   end
 
+  # check's warnings about the other team files in <dir> (the launcher's teams/, subfolders included) that this team
+  # should not run beside (#827): one with this file's team:, or one with roles whose temp folders are this team's.
+  # Each seat has an Edit allow on its temp folder and may remove files there, so two seats with one temp folder reach
+  # each other's files (#241). A temp folder ends in /<team>/<role> (#251), so two team files of one name share the
+  # folder of every role they both have, unless a host file moves one; the folders are compared as the disk compares
+  # them (same_on_disk?). A file whose state folder is this file's is named by check's ATTENTION line already
+  # (same_state_files): for it, only shared temp folders are named here (sec2 on #827). A file that cannot be read or
+  # parsed, or whose host file cannot, is named as one that could not be compared, never taken to hold another name.
+  # A folder that cannot be listed stops the command, as for same_state_files, and check says so.
+  def team_name_warnings(dir)
+    mine = roles.keys.map { |id| [id, tmpdir(id)] }.select { |_, t| t }
+    team_files_under(dir).reject { |f| File.identical?(f, @path) }.map do |f|
+      other, temps, why = file_team_tmpdirs(f)
+      if why
+        next "warning: check could not compare #{log_field(f)} with #{log_field(@path)} (#{log_field(why)}), so whether the " \
+             'two share a team: or temp folders is not known.'
+      end
+      next if other.nil?
+
+      shared = mine.flat_map { |id, t| temps.select { |_, u| same_on_disk?(t, u) }.map { |oid, _| [id, oid, t] } }
+      both = shared.map { |id, oid, t| "#{id == oid ? id : "#{id} and #{oid} there"} (#{log_field(t)})" }.join(', ')
+      temp = shared.empty? ? '' : " Roles of both use one temp folder: #{both}. Each seat's Edit allow on its temp " \
+                                  "folder, and its leave to remove files there, reach the other team's files (#241)."
+      st = file_own_state_dir(f)
+      if other == @c['team'] && !(st == :unknown || (st && same_on_disk?(st, own_state_dir)))
+        "warning: #{log_field(f)} has the same team: (#{log_field(other)}) as #{log_field(@path)}. Team names must differ among your " \
+          "team files: a team's temp folders end in /<team>/<role>, and its default state folder is named after it " \
+          "(docs/team-file.md).#{temp} Give one of them another team:, and the temp folders that go with it."
+      elsif !shared.empty?
+        "warning: #{log_field(f)} (team #{log_field(other)}) shares temp folders with #{log_field(@path)}.#{temp}"
+      end
+    end.compact
+  end
+
+  # Another team file's team: and its roles' temp folders on this host, its host file (#768) applied, for
+  # team_name_warnings: [team, {role => folder}, nil], [nil, {}, nil] for a file that names no team, or
+  # [nil, nil, why] when the file or its host file cannot be read or parsed. Nothing of either file's text is kept.
+  def file_team_tmpdirs(f)
+    load = lambda do |p, what|
+      s = File.read(p, mode: 'rb').force_encoding(Encoding::UTF_8)
+      return [nil, "#{what} is not valid UTF-8"] unless s.valid_encoding?
+
+      [YAML.safe_load(s, permitted_classes: [], aliases: false), nil]
+    rescue SystemCallError
+      [nil, "#{what} could not be read"]
+    rescue StandardError, Psych::Exception
+      [nil, "#{what} does not parse as YAML"]
+    end
+    tmp = ->(rs) { (rs.is_a?(Hash) ? rs : {}).select { |_, r| r.is_a?(Hash) && r['tmpdir'].is_a?(String) }.map { |id, r| [id.to_s, r['tmpdir']] }.to_h }
+    c, why = load.call(f, 'it')
+    return [nil, nil, why] if why
+    return [nil, nil, 'its top level is not a mapping'] unless c.is_a?(Hash)
+    return [nil, {}, nil] unless c['team'].is_a?(String) && !c['team'].empty?
+
+    temps = tmp.call(c['roles'])
+    hp = TeamConfig.host_path_of(f)
+    y = TeamConfig.host_yml_of(f)
+    return [nil, nil, "#{y} is beside it, a name no host file has (.host.yml)"] if y && (File.exist?(y) || File.symlink?(y))
+    if hp && (File.exist?(hp) || File.symlink?(hp))
+      return [nil, nil, "its host file #{hp} is not a regular file"] unless File.file?(hp)
+
+      hc, why = load.call(hp, "its host file #{hp}")
+      return [nil, nil, why] if why
+      return [nil, nil, "its host file #{hp} is not a mapping"] unless hc.nil? || hc.is_a?(Hash)
+
+      temps.merge!(tmp.call(hc['roles'])) if hc.is_a?(Hash)
+    end
+    [c['team'], temps.transform_values { |t| spelled(t) }, nil]
+  rescue ArgumentError, EncodingError
+    [nil, nil, 'a temp folder it names cannot be read as a path']
+  end
+
   # The team files in <dir> (the launcher's teams/, where real teams are kept) whose own state folder is
   # <folder>, this file included. In own mode a TEAM_STATE_DIR that is one of them names a real team's state
   # folder, and with it that team's server, so it is no state folder of its own for a throwaway run (#633).
@@ -3656,6 +3728,7 @@ when 'ids' then puts cfg.roles.keys
 when 'state_unknown' then w = cfg.file_state_unknown(args.fetch(0) { die 'state_unknown needs a team file' }); puts w if w
 when 'host_lines' then puts cfg.host_lines
 when 'same_state_files' then puts cfg.same_state_files(args.fetch(0) { die 'same_state_files needs a folder' })
+when 'team_name_warnings' then puts cfg.team_name_warnings(args.fetch(0) { die 'team_name_warnings needs a folder' })
 when 'files_with_state'
   puts cfg.files_with_state(args.fetch(0) { die 'files_with_state needs a folder' }, args.fetch(1) { die 'files_with_state needs a state folder' })
 when 'state_record' then puts cfg.state_record_verdict
