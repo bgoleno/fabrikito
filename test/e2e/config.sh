@@ -1470,7 +1470,7 @@ wait $k3p1; wait $k3p2
 n332t="two up runs of the team started together end with one key file, of 32 bytes and mode 600, and no partial or temporary file (#332)"
 [ "$(ls -A "$k3s/key" 2>/dev/null | wc -l | tr -d ' ')" = 1 ] && [ -f "$k3key" ] && [ "$(fs_size "$k3key")" = 32 ] && [ "$(fs_mode "$k3key")" = 600 ] \
   && ok "$n332t" || { bad "$n332t"; ls -la "$k3s/key" 2>&1 | tail -3; tail -2 "$k3/up1.out" "$k3/up2.out"; }
-[ -n "$k3a" ] && [ -n "$(k3sum)" ] && [ "$(k3sum)" != "$k3a" ] && ok "after a full down, the next up makes a key that differs from the one before (#332)"
+[ -n "$k3a" ] && [ -n "$(k3sum)" ] && [ "$(k3sum)" != "$k3a" ] && ok "after a full down, the next up makes a key that differs from the one before (#332)" || bad "after a full down, the next up makes a key that differs from the one before (#332)"
 # A full down run in a seat of the team ends with a HUP when its own session is killed (tl on #332). A stand-in tmux
 # passes every call on and, after the kill that leaves no seat of the team, sends that HUP to the down that called
 # it, as the watcher area's does (#632). The key goes all the same.
@@ -1479,7 +1479,7 @@ printf '#!/bin/sh\n"%s" "$@"; rc=$?\ncase " $* " in *" kill-session "*)\n  s=; p
 TEAM_ROLE=fs PATH="$k3/hup:$PATH" TEAM_STATE_DIR=$k3s $S -c $T/v.yaml down --yes > "$k3/down.out" 2>&1; rc=$?
 n332h="a full down run in a seat of the team, ended by a HUP when the last seat is killed, still removes the team key and its folder (#332)"
 [ $rc = 129 ] && [ ! -e "$k3s/key" ] && ! tmux has-session -t '=tv-em:' 2>/dev/null && ! tmux has-session -t '=tv-fs:' 2>/dev/null \
-  && ok "$n332h" || { bad "$n332h (rc=$rc)"; ls -la "$k3s/key" 2>&1 | head -3; tail -3 "$k3/down.out"; } || bad "after a full down, the next up makes a key that differs from the one before (#332)"
+  && ok "$n332h" || { bad "$n332h (rc=$rc)"; ls -la "$k3s/key" 2>&1 | head -3; tail -3 "$k3/down.out"; }
 # A key left from an earlier run (here one planted, as a crash would leave it) is replaced by an up with no seat running.
 k3down; mkdir -m 700 "$k3s/key"; (umask 077; printf '%032d' 0 > "$k3key"); k3b=$(k3sum); k3up em
 [ "$(k3sum)" != "$k3b" ] && [ "$(fs_size "$k3key")" = 32 ] && [ "$(fs_mode "$k3key")" = 600 ] && grep -qF "key       : a new team key, $k3key" "$k3/up.out" \

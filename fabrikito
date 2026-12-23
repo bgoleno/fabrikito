@@ -1986,8 +1986,9 @@ cmd_up() {
   fi
   # The team key (#332), with message_check not off, made before any seat starts. With no seat of the team running
   # (none of its roles, and no session this team file no longer names), a new key replaces any left from an earlier
-  # run; with seats running, the key they use is kept (and made only if there is none). validate has refused a key
-  # folder or file up must not use. The key itself is never printed: the line names the file.
+  # run. With seats running, the key they use is kept, and with none there up refuses before any seat starts: a
+  # running seat may have been started with no deny on a key (key_make). validate has refused a key folder or file
+  # up must not use. The key itself is never printed: the line names the file.
   if [ "$(cfg get message_check)" != off ]; then
     a=--replace
     for r in $ROLES; do alive "$r" && a=""; done
