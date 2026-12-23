@@ -467,9 +467,13 @@ REPO_EXTRA='docs_repos: [a/1, a/2, a/3, a/4, a/5, a/6, a/7, a/8, a/9, a/10, a/11
 # beside it, and $T, the root of the run's $T/state, has the states earlier cases made.
 mkdir -p $T/exw/teams $T/exw/state; sed -e "s#/path/to/your/checkout#$T/repo#g" -e 's#^  \# \(dw:\)#  \1#; /^  #   /s/^  #   /    /' -e 's#^  \# docs_repos:#  docs_repos:#' -e "s#\.\./roles#$SRC/roles#" $SRC/teams/example.yaml > $T/exw/teams/t.yaml
 exc="env TEAM_STATE_DIR=$T/exw/state ruby $SRC/lib/team_config.rb $T/exw/teams/t.yaml"; nw=$($exc render dw 2>&1 | wc -l | tr -d ' ')
-$exc validate >/dev/null 2>&1 && [ "$($exc role dw title)" = "Technical Writer" ] && [ "${nw:-0}" -gt 0 ] && [ "$nw" -lt 200 ] && ! $exc warnings 2>&1 | grep -q . \
+# No warning, but one on a host under 8 GB, the smallest supported (#667): with under about 4.7 GB of RAM,
+# check rightly warns that the auto team limit (RAM minus the 25% reserve) is under a job of the default
+# size and its claude (2.5 GB + 1.0 GB). That one is expected there (small_host_warn, in lib.sh).
+exw_want=$(small_host_warn)
+$exc validate >/dev/null 2>&1 && [ "$($exc role dw title)" = "Technical Writer" ] && [ "${nw:-0}" -gt 0 ] && [ "$nw" -lt 200 ] && [ "$($exc warnings 2>&1)" = "$exw_want" ] \
   && $exc render dw 2>&1 | grep -qF 'Documentation repositories you may also change: owner/name-docs, owner/handbook.' \
-  && ok "the commented writer seat in the example team file, uncommented, validates, has no warning, and renders a prompt under 200 lines ($nw) with its docs repos" || { bad "the commented writer seat in teams/example.yaml (render $nw lines)"; $exc validate 2>&1 | tail -2; $exc warnings 2>&1 | tail -2; }
+  && ok "the commented writer seat in the example team file, uncommented, validates, has no warning but the memory one of a host under about 4.7 GB, and renders a prompt under 200 lines ($nw) with its docs repos" || { bad "the commented writer seat in teams/example.yaml (render $nw lines)"; $exc validate 2>&1 | tail -2; $exc warnings 2>&1 | tail -2; }
 for sk in fabrikito:start-task fabrikito:ready-for-review fabrikito:handoff superpowers:verification-before-completion superpowers:receiving-code-review; do
   $exc render dw 2>&1 | grep -qF -- "- \`$sk\`:" && ok "the example writer seat lists skill $sk" || bad "the example writer seat lacks skill $sk"
 done
@@ -1039,6 +1043,13 @@ else
   lim_seat=$lim_need lim_from="auto: job + allowance, more than half the team's limit ($(lim_gb $lim_sh))"
 fi
 lim_warn="warning: memory: the team's limit, $(lim_gb $lim_free) (auto: $(lim_gb $lim_free) / 1 team), is under the job limit plus the allowance for claude (2.5 GB + 1.0 GB): a job of the default size is stopped by the team's limit before its own"
+# lim_only <check's output> <want>: its memory warnings are exactly <want>, none when it is empty. On a host
+# under 8 GB, the smallest supported (#667), check rightly gives a warning that a case expects none of on a
+# larger one, and the case expects that warning there. lim_small is the one a single team with the default
+# limits gets (small_host_warn, in lib.sh, which the warnings area uses too): lim_warn under about 4.7 GB of
+# RAM, none above.
+lim_only() { [ "$(printf '%s\n' "$1" | grep '^warning: memory')" = "$2" ]; }
+lim_small=$(small_host_warn)
 mkdir -p $T/lim/one
 mk; out=$(lim_check $T/lim/one/tv $T/v.yaml); rc=$?
 [ $rc = 0 ] && [ "$lim_src" = "$lim_want_src" ] &&
@@ -1087,24 +1098,29 @@ mk "" "limits: { team: { memory: 3G } }"; out=$(lim_check $T/lim/one/tv $T/v.yam
   echo "$out" | grep -qE "^em +3\.0 GB +2\.5 GB +4h +- +auto: job \+ allowance \(3\.5 GB\), capped at the team's limit$" &&
   ok "limits: check warns when the team's limit is under the job limit plus the allowance, and caps the auto seat limit at the team's" ||
   { bad "limits: a team limit under job + allowance (rc=$rc)"; echo "$out" | grep -E "^em |warning: memory|error"; }
+# A team limit of 5 GB is more than RAM minus the reserve under about 6.7 GB of RAM, where check says so.
+lim_5g=; [ $((5 << 30)) -gt $lim_free ] && lim_5g="warning: memory: the team limits of the 1 team on this host add up to 5.0 GB, more than RAM minus the reserve ($(lim_gb $lim_free)): this team 5.0 GB"
 mk "" "limits: { team: { memory: 5G } }"; out=$(lim_check $T/lim/one/tv $T/v.yaml); rc=$?
-[ $rc = 0 ] && echo "$out" | grep -qE "^em +3\.5 GB +2\.5 GB +4h +- +auto: job \+ allowance, more than half the team's limit \(2\.5 GB\)$" && ! echo "$out" | grep -q "warning: memory" &&
+[ $rc = 0 ] && echo "$out" | grep -qE "^em +3\.5 GB +2\.5 GB +4h +- +auto: job \+ allowance, more than half the team's limit \(2\.5 GB\)$" && lim_only "$out" "$lim_5g" &&
   ok "limits: an auto seat limit that is the job limit plus the allowance says so" || { bad "limits: auto seat as job + allowance (rc=$rc)"; echo "$out" | grep -E "^em |warning: memory|error"; }
 # An auto team limit under the job limit plus the allowance is warned about too, saying it is the auto
 # share and of how many teams (the owner's ruling on #414; tl on #422). Enough teams are found beside
 # this one to bring the share under 3.5 GB on this host.
 lim_n=$(ruby -e 'puts Integer(ARGV[0]) / (3584 << 20) + 1' "$lim_free"); mkdir -p $T/lim/many
-for i in $(seq 2 $lim_n); do mkdir -p $T/lim/many/o$i/settings $T/lim/many/o$i/launch $T/lim/many/o$i/prompts; done
+# A loop that counts, not seq: on macOS `seq 2 1` prints 2 and 1, so one team would find two beside it (sec on #799).
+i=2; while [ $i -le $lim_n ]; do mkdir -p $T/lim/many/o$i/settings $T/lim/many/o$i/launch $T/lim/many/o$i/prompts; i=$((i + 1)); done
+# Under about 4.7 GB of RAM one team is enough, and check says "1 team" (#667).
+lim_tn="$lim_n teams"; [ $lim_n = 1 ] && lim_tn="1 team"
 mk; out=$(lim_check $T/lim/many/tv $T/v.yaml); rc=$?
-[ $rc = 0 ] && echo "$out" | grep -qxF "            team limit: $(lim_gb $((lim_free / lim_n))) (auto: $(lim_gb $lim_free) / $lim_n teams)" &&
+[ $rc = 0 ] && echo "$out" | grep -qxF "            team limit: $(lim_gb $((lim_free / lim_n))) (auto: $(lim_gb $lim_free) / $lim_tn)" &&
   [ $((lim_free / lim_n)) -lt $((3584 << 20)) ] &&
-  echo "$out" | grep -qxF "warning: memory: the team's limit, $(lim_gb $((lim_free / lim_n))) (auto: $(lim_gb $lim_free) / $lim_n teams), is under the job limit plus the allowance for claude (2.5 GB + 1.0 GB): a job of the default size is stopped by the team's limit before its own" &&
+  echo "$out" | grep -qxF "warning: memory: the team's limit, $(lim_gb $((lim_free / lim_n))) (auto: $(lim_gb $lim_free) / $lim_tn), is under the job limit plus the allowance for claude (2.5 GB + 1.0 GB): a job of the default size is stopped by the team's limit before its own" &&
   ok "limits: an auto team limit under the job limit plus the allowance is warned about, naming the share and the teams" ||
   { bad "limits: a low auto team limit (rc=$rc, $lim_n teams)"; echo "$out" | grep -E "team limit|teams added|warning: memory|error"; }
 mk "" "limits: { job: { max_age: 2h, env: { JAVA_TOOL_OPTIONS: \"-Xmx1g\" } } }" ", limits: { memory: 3G, job: { memory: 1500M, env: { GOMAXPROCS: \"2\", ENVIRONMENT: x, MY_TMUX: y } } }"
 out=$(lim_check $T/lim/one/tv $T/v.yaml); rc=$?
 [ $rc = 0 ] && echo "$out" | grep -qE "^em +3\.0 GB +1\.5 GB +2h +ENVIRONMENT, GOMAXPROCS, MY_TMUX +set for this role$" &&
-  ! echo "$out" | grep -q "warning: memory" &&
+  lim_only "$out" "$lim_small" &&
   ok "limits: roles.<id>.limits overrides the seat's memory and job, and check shows the result" ||
   { bad "limits: a role's limits (rc=$rc)"; echo "$out" | grep -E "^em |warning: memory|error"; }
 mk "" "limits: { seat: { memory: 2G } }"; out=$(lim_check $T/lim/one/tv $T/v.yaml); rc=$?

@@ -1056,15 +1056,28 @@ require_volume() {
 
 # A role's temp folder $1 (roles.<id>.tmpdir). team_config.rb checked the path as written; this proves,
 # with the volume mounted, where it leads: a symlink in the path, or another volume mounted under it,
-# would put the seat's temp files on another disk. A link at the folder or at its claude/ is refused
-# wherever it points, because mkdir -p and chmod follow it, and a seat can put one there (as in #168,
-# hardening: the check is not atomic with the mkdir).
+# would put the seat's temp files on another disk. A link anywhere below the volume, at the folder, at its
+# claude/ or in any folder above them, is refused wherever it points (a dangling one too), and so is a
+# name there that is no folder: mkdir -p and chmod follow a link, so the seat's folder would be wherever it
+# leads, another team's included, while check shows the path as written (#251). A seat can put a link
+# there (as in #168, hardening: the check is not atomic with the mkdir), so up checks again just before it
+# makes the folder. Links at or above the volume itself stay the owner's: the volume is the boundary here.
 tmpdir_on_volume() {
-  local t=$1 d on
-  for d in "$t" "$t/claude"; do
+  local t=$1 d on rest part
+  # team_config.rb refused a folder outside the volume; this walk counts on it, so it says so if not.
+  case $t in "${VOLUME%/}"/?*) ;; *) die "temp folder $(log_field "$t") is not inside the storage volume $(log_field "$VOLUME")" ;; esac
+  d=${VOLUME%/} rest=${t#"${VOLUME%/}"/}/claude
+  # Folder by folder, by parameter expansion: no word splitting or globbing of a name with a space or a *.
+  while [ -n "$rest" ]; do
+    part=${rest%%/*}
+    if [ "$part" = "$rest" ]; then rest=""; else rest=${rest#*/}; fi
+    [ -n "$part" ] || continue
+    d=$d/$part
     if [ -L "$d" ] || { [ -e "$d" ] && [ ! -d "$d" ]; }; then
-      die "$d is not a real folder (a symlink, or not a folder): remove it, then run again"
+      die "$(log_field "$d") is not a real folder (a symlink, or not a folder) on the path of temp folder $(log_field "$t"): remove it, then run again"
     fi
+    # Nothing deeper exists below a name that is not there.
+    [ -e "$d" ] || break
   done
   on=$(mount_of "$(deepest_real_dir "$t")")
   [ "$on" = "$VOLUME" ] || die "temp folder $t is on '$on', not on the storage volume $VOLUME"
@@ -2370,6 +2383,19 @@ cmd_status() {
     echo "watcher: not running"
   fi
   watch_notice
+  trace_notice
+}
+
+# One notice when the SendMessage hook left lines in its trace (#303): lines it did not write to the message
+# log, each with why (docs/messaging.md, The message log). It gives their count and the time of the last, and
+# where the file is. Only a regular file is read, not through a link, and never a FIFO (a read would wait on
+# it). A seat can write the file in other ways than its Edit tool, so what is printed from it is escaped.
+trace_notice() {
+  local t="$STATE/messages-trace.log" n last
+  [ -f "$t" ] && [ ! -L "$t" ] && [ -s "$t" ] || return 0
+  n=$(wc -l < "$t" 2>/dev/null | tr -d ' ') && [ -n "$n" ] || return 0
+  last=$(tail -n 1 "$t" 2>/dev/null | cut -f1)
+  echo "NOTICE message log: $n line(s) in the trace of the SendMessage hook, each a call it did not log and why, the last at $(log_field "$last"): see $(log_field "$t") (docs/messaging.md, The message log)"
 }
 
 # One notice per seat whose input box refused SAY_NOTICE_COUNT or more sends (#212), for the owner or the
@@ -3222,7 +3248,8 @@ sender_refusal() {
 cmd_say() {
   # Before anything else, tmux, caller_seat and the log included (#105).
   if [ "${1:-}" = --default-socket ]; then shift; else refuse_default_tmux say "type into seats"; fi
-  local to=${1:-} from=${TEAM_ROLE:-} why="" label r rc=0 lrc=0 lerr="" held out="" body text
+  local to=${1:-} from=${TEAM_ROLE:-} why="" label r rc=0 lrc=0 lerr="" held out="" body text sst swhy chunk heldout="" i lines lfrom ldate
+  local -a seats=() sstats=() swhys=()
   [ -n "$to" ] && [ $# -ge 2 ] || die "usage: say <role|all> <message...>"
   [ "$to" = all ] || check_role "$to"
   # A live test in own mode, and any throwaway run: nothing is written where the state folder or a session
@@ -3306,17 +3333,33 @@ cmd_say() {
   if [ -n "$why" ]; then
     rc=1
   elif [ "$to" = all ]; then
+    # Every seat but the sender is tried, a down one included: send_one names it ("<role> is down"), as a
+    # say to that seat alone does, and the exit is 1 (#289). What send_one held for each seat is read from
+    # the held file as it goes (fd 8 moves on), so that each seat's log line can give its own reasons; all
+    # of it is still shown after the log, in the order it was printed.
     for r in $ROLES; do
       [ "$r" = "$from" ] && continue
-      alive "$r" || continue
-      say_send "$r" "$label" "$text" || rc=1
+      sst=delivered; say_send "$r" "$label" "$text" || { sst=NOT-DELIVERED; rc=1; }
+      chunk=""; [ -z "$held" ] || chunk=$(cat <&8)
+      [ -z "$chunk" ] || heldout="$heldout$chunk"$'\n'
+      swhy=""
+      if [ "$sst" = NOT-DELIVERED ]; then
+        if [ -z "$held" ]; then swhy="(the reason was printed to the terminal only: say could not hold it)"
+        else
+          swhy=$(printf '%s\n' "$chunk" | sed -n 's/^not delivered: //p' | awk 'NR > 1 { printf "; " } { printf "%s", $0 }')
+          [ -n "$swhy" ] || swhy="?"
+        fi
+      fi
+      seats[${#seats[@]}]=$r; sstats[${#sstats[@]}]=$sst; swhys[${#swhys[@]}]=$swhy
     done
   else
     say_send "$to" "$label" "$text" || rc=1
   fi
   # The log records what happened, not what was attempted: a refused delivery says so. One line
-  # per say (all included), in the format docs/messaging.md documents under "The message log". $to is a
-  # role id or all; $from comes from TEAM_ROLE, which nothing validates, so it is escaped too.
+  # per say, in the format docs/messaging.md documents under "The message log"; a say all that tried
+  # the seats writes one line per seat instead, its recipient all:<role>, and a NOT-DELIVERED one has a
+  # sixth field, the reasons send_one gave (#289). $to is a role id or all; $from comes from TEAM_ROLE,
+  # which nothing validates, so it is escaped too.
   # A failed append must not lose the terminal message in turn, so it is noted, not fatal, here.
   if log_unsafe; then
     lrc=1
@@ -3330,12 +3373,31 @@ cmd_say() {
     else body=$(log_field "$*"); fi
     # The shell's own message for a log that cannot be opened names the log's path, so it is caught
     # and shown escaped, as the note below shows the path (#744).
-    lerr=$( { printf '%s\t%s\t%s\t%s\t%s\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "$(log_field "$from")" "$to" \
-      "$([ "$rc" -eq 0 ] && echo delivered || echo NOT-DELIVERED)" "$body" >>"$LOG"; } 2>&1 ) || lrc=$?
+    if [ ${#seats[@]} -gt 0 ]; then
+      # Every field is escaped (each a ruby run) and every line built first, then one printf appends them
+      # all, so no ruby run falls between two parts of a line. A line written in parts would let another
+      # append (the SendMessage hook, another say) land inside it (sec on #800). One printf is not one
+      # write: bash 3.2's stdout is line-buffered with a 1024-byte buffer, so it writes each line on its
+      # own, and a line over 1 KB in 1 KB pieces, which another append can still split (#803).
+      # The body is the same on each: a say to all is not one to a security seat, so all:sec keeps
+      # it, as the say all line did.
+      lines="" lfrom=$(log_field "$from") ldate=$(date '+%Y-%m-%dT%H:%M:%S') i=0
+      while [ $i -lt ${#seats[@]} ]; do
+        lines="$lines$ldate"$'\t'"$lfrom"$'\t'"all:${seats[$i]}"$'\t'"${sstats[$i]}"$'\t'"$body"
+        [ -z "${swhys[$i]}" ] || lines="$lines"$'\t'"$(log_field "${swhys[$i]}")"
+        lines="$lines"$'\n'
+        i=$((i + 1))
+      done
+      lerr=$( { printf '%s' "$lines" >>"$LOG"; } 2>&1 ) || lrc=$?
+    else
+      lerr=$( { printf '%s\t%s\t%s\t%s\t%s\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "$(log_field "$from")" "$to" \
+        "$([ "$rc" -eq 0 ] && echo delivered || echo NOT-DELIVERED)" "$body" >>"$LOG"; } 2>&1 ) || lrc=$?
+    fi
     [ -z "$lerr" ] || printf '%s\n' "$(log_field "$lerr")" >&2
   fi
   # Read in full before writing, so that nothing is written to the terminal when nothing was held.
   [ -z "$held" ] || { out=$(cat <&8); exec 7>&- 8<&-; }
+  [ -z "$heldout" ] || out="${heldout%$'\n'}${out:+$'\n'$out}"
   if [ -n "$why" ]; then echo "not delivered: $why" >&2; fi
   if [ -n "$out" ]; then printf '%s\n' "$out" >&2; fi
   # The note says whether the message went out, so that a caller seeing exit 1 does not send a
