@@ -1392,4 +1392,147 @@ ou=$(ruby $SRC/lib/team_config.rb "$hi/teams/b.yaml" state_unknown "$hi/teams/u.
 ! printf '%s\n' "$o" | grep -qxF "$hi/teams/u.yaml" && printf '%s\n' "$oh" | grep -qxF "$hi/teams/u.yaml" && [ -z "$ou" ] \
   && ok "another team whose host file says state: ~ has the home folder as its state folder in that lookup, as the loader takes it" || { bad "another team whose host file says state: ~: '$o' '$oh' '$ou'"; }
 rm -rf "$he" "$hi"
+echo "--- message_check and the team key (#332)"
+# message_check: off (the default, and when absent), warn or enforce. With it not off, up makes a team key before any
+# seat starts: 32 bytes from SecureRandom in <state>/key/team.key, a file of mode 600 in a folder of mode 700. A full
+# down removes it. This team's seats get a Read and an Edit deny on it, and other teams' seats a Read deny (found,
+# listed, observers, and the team file's own folder for a seat under another state folder). The key is in no
+# environment, command line, prompt, log or output. check and up refuse enforce, a value that is no mode, and a key
+# folder or file up must not use. The state folder of the up cases is $k3s; tv-em and tv-fs are its seats.
+k3=$T/k332; k3s=$k3/st; k3key=$k3s/key/team.key; mkdir -p "$k3"
+k3up() { TEAM_STATE_DIR=$k3s $S -c $T/v.yaml up --no-view "$@" > "$k3/up.out" 2>&1; }
+k3down() { TEAM_STATE_DIR=$k3s $S -c $T/v.yaml down --yes > "$k3/down.out" 2>&1; }
+k3sum() { cksum < "$k3key" 2>/dev/null; }
+k3role() { printf '  fs: { title: F, workdir: { type: project, path: %s }, prompt_text: "p" }\n' "$T/proj" >> $T/v.yaml; }
+n332w="check accepts message_check: warn and says what this version does with it: the team key, and no message tagged or checked (#332)"
+mk "" "message_check: warn"; o=$(TEAM_STATE_DIR=$k3s $S -c $T/v.yaml check 2>&1); rc=$?
+[ $rc = 0 ] && printf '%s\n' "$o" | grep -qF "messages  : warn: up makes a team key ($k3key) and every seat is denied Read and Edit on it" \
+  && printf '%s\n' "$o" | grep -qF "This version tags and checks no message, so warn does nothing more yet" && [ ! -e "$k3s/key" ] \
+  && ok "$n332w" || { bad "$n332w (rc=$rc)"; printf '%s\n' "$o" | grep -F messages; printf '%s\n' "$o" | tail -2; }
+reject "message_check: enforce, until a message can be checked (#332)" "message_check: enforce is not available in this version" "" "message_check: enforce"
+reject "message_check: on, which YAML reads as true, never as warn (#332)" "message_check must be one of off, warn, enforce, not true" "" "message_check: on"
+reject "message_check: a word that is no mode (#332)" 'message_check must be one of off, warn, enforce, not "loud"' "" "message_check: loud"
+mk "" "message_check: enforce"; o=$(TEAM_STATE_DIR=$k3s $S -c $T/v.yaml up --no-view 2>&1); rc=$?
+[ $rc != 0 ] && printf '%s\n' "$o" | grep -qF "message_check: enforce is not available in this version" && ! tmux has-session -t '=tv-em:' 2>/dev/null && [ ! -e "$k3s/key" ] \
+  && ok "up refuses message_check: enforce before it starts a seat or makes a key (#332)" || { bad "up refuses message_check: enforce (rc=$rc)"; printf '%s\n' "$o" | tail -2; }
+o=$(TEAM_STATE_DIR=$k3s $S -c $T/v.yaml status 2>&1); rc=$?; o2=$(TEAM_STATE_DIR=$k3s $S -c $T/v.yaml down --yes 2>&1); rc2=$?
+[ $rc = 0 ] && [ $rc2 = 0 ] && ok "status and down still run on a team file with message_check: enforce (#332)" || { bad "status and down on a team file with message_check: enforce (rc=$rc, $rc2)"; printf '%s\n%s\n' "$o" "$o2" | tail -3; }
+# off changes nothing of this team's own: check's output first (both before any up, which makes the claude copy check
+# names), then one up of em each: its settings, launch script and prompt. The same team file path and state folder for
+# both. That the absent form is the base's own output is shown in the PR, against main, for the example team.
+k3files() { for f in settings/em.json launch/em.sh prompts/em.md; do cat "$k3s/$f"; done > "$k3/files-$1" 2>&1; [ ! -e "$k3s/key" ] || echo "a key folder" >> "$k3/files-$1"; }
+mk ""; TEAM_STATE_DIR=$k3s $S -c $T/v.yaml check > "$k3/check-absent" 2>&1
+mk "" "message_check: off"; TEAM_STATE_DIR=$k3s $S -c $T/v.yaml check > "$k3/check-off" 2>&1
+mk ""; k3up em; k3files absent; k3down
+mk "" "message_check: off"; k3up em; k3files off; k3down
+n332o="with message_check: off, check's output and the seat's settings, launch script and prompt are byte for byte those with the key absent, and no key is made (#332)"
+grep -qF '"Edit(/' "$k3/files-absent" && grep -q '^valid\.$' "$k3/check-absent" && cmp -s "$k3/check-absent" "$k3/check-off" && cmp -s "$k3/files-absent" "$k3/files-off" \
+  && ! grep -qF "a key folder" "$k3/files-off" && ok "$n332o" || { bad "$n332o"; diff "$k3/check-absent" "$k3/check-off" | head -4; diff "$k3/files-absent" "$k3/files-off" | head -4; }
+# warn, under umask 000: the folder and the file still owner-only, made before the seat starts, nothing else in the folder.
+mk "" "message_check: warn"; k3role
+(umask 000; k3up em)
+n332m="up under umask 000 makes the team key before the seat starts: a 32-byte file of mode 600, alone in a folder of mode 700 (#332)"
+kl=$(grep -nxF "key       : a new team key, $k3key" "$k3/up.out" | cut -d: -f1); sl=$(grep -n '^start  em:' "$k3/up.out" | cut -d: -f1)
+[ "$(fs_mode "$k3s/key")" = 700 ] && [ "$(fs_mode "$k3key")" = 600 ] && [ "$(fs_size "$k3key")" = 32 ] && [ "$(ls -A "$k3s/key" | wc -l | tr -d ' ')" = 1 ] \
+  && [ -n "$kl" ] && [ -n "$sl" ] && [ "$kl" -lt "$sl" ] && ok "$n332m" || { bad "$n332m"; ls -la "$k3s/key" 2>&1 | tail -3; tail -4 "$k3/up.out"; }
+k3a=$(k3sum); k3up fs
+n332r="up <role> with a seat of the team running keeps the team key: its checksum is the same before and after (#332)"
+[ -n "$k3a" ] && [ "$(k3sum)" = "$k3a" ] && grep -qF "key       : kept the team key the running seats use, $k3key" "$k3/up.out" && tmux has-session -t '=tv-fs:' 2>/dev/null \
+  && ok "$n332r" || { bad "$n332r"; tail -3 "$k3/up.out"; }
+o=$(TEAM_STATE_DIR=$k3s $S -c $T/v.yaml status 2>&1)
+printf '%s\n' "$o" | grep -F "($k3key)" | grep -qE '^key       : made [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} ' \
+  && ok "status says that the team key exists and when it was made (#332)" || { bad "status says that the team key exists and when it was made (#332)"; printf '%s\n' "$o" | grep '^key' ; }
+# The key's bytes, raw and in hex (either case) and base64 (both alphabets), are nowhere in: each seat's environment (the
+# stand-in's own, by a ! command, and its tmux session's), its pane, launch script, prompt, kickoff and settings, the
+# message log (a say makes it), and the output of check and status. Every file searched must be there and not empty.
+for r in em fs; do tmux send-keys -t "=tv-$r:" "!env > $k3/env-$r" Enter; done
+TEAM_STATE_DIR=$k3s $S -c $T/v.yaml say em "a message for the log (#332)" > /dev/null 2>&1
+i=0; while [ $i -lt 20 ] && { [ ! -s "$k3/env-em" ] || [ ! -s "$k3/env-fs" ]; }; do sleep 0.5; i=$((i + 1)); done
+for r in em fs; do tmux show-environment -t "=tv-$r:" > "$k3/tenv-$r" 2>&1; tmux capture-pane -p -t "=tv-$r:" > "$k3/pane-$r" 2>&1; done
+TEAM_STATE_DIR=$k3s $S -c $T/v.yaml check > "$k3/check-warn" 2>&1; TEAM_STATE_DIR=$k3s $S -c $T/v.yaml status > "$k3/status-warn" 2>&1
+n332n="the team key's bytes, raw, hex and base64, are in no seat's environment, pane, launch script, prompt or settings, nor in the message log or the output of check and status (#332)"
+o=$(ruby -e 'k = File.binread(ARGV.shift); h = k.unpack1("H*"); b = [k].pack("m0"); forms = [k, h, b, b.delete("="), b.tr("+/", "-_").delete("=")]
+  bad = ARGV.select { |f| s = File.exist?(f) ? File.binread(f) : ""; s.empty? || forms.any? { |x| s.include?(x) } || s.downcase.include?(h) }
+  puts bad; exit(k.bytesize == 32 && bad.empty? ? 0 : 1)' "$k3key" "$k3"/env-em "$k3"/env-fs "$k3"/tenv-em "$k3"/tenv-fs "$k3"/pane-em "$k3"/pane-fs \
+  "$k3s"/launch/em.sh "$k3s"/launch/fs.sh "$k3s"/prompts/em.md "$k3s"/prompts/fs.md "$k3s"/prompts/em.kickoff "$k3s"/settings/em.json "$k3s"/settings/fs.json \
+  "$k3s"/messages.log "$k3"/check-warn "$k3"/status-warn 2>&1)
+[ $? = 0 ] && ok "$n332n" || { bad "$n332n"; printf 'empty, missing or holding it: %s\n' "$o" | head -4; }
+k3down
+[ ! -e "$k3s/key" ] && grep -qF "removed the team key $k3key" "$k3/down.out" && ok "a full down removes the team key and its folder (#332)" || { bad "a full down removes the team key and its folder (#332)"; cat "$k3/down.out" | tail -2; ls -la "$k3s/key" 2>&1 | head -3; }
+# Two up runs at once, one per role, after that down: one key file in the end, which both teams' seats use from the disk.
+TEAM_STATE_DIR=$k3s $S -c $T/v.yaml up --no-view em > "$k3/up1.out" 2>&1 & k3p1=$!
+TEAM_STATE_DIR=$k3s $S -c $T/v.yaml up --no-view fs > "$k3/up2.out" 2>&1 & k3p2=$!
+wait $k3p1; wait $k3p2
+n332t="two up runs of the team started together end with one key file, of 32 bytes and mode 600, and no partial or temporary file (#332)"
+[ "$(ls -A "$k3s/key" 2>/dev/null | wc -l | tr -d ' ')" = 1 ] && [ -f "$k3key" ] && [ "$(fs_size "$k3key")" = 32 ] && [ "$(fs_mode "$k3key")" = 600 ] \
+  && ok "$n332t" || { bad "$n332t"; ls -la "$k3s/key" 2>&1 | tail -3; tail -2 "$k3/up1.out" "$k3/up2.out"; }
+[ -n "$k3a" ] && [ -n "$(k3sum)" ] && [ "$(k3sum)" != "$k3a" ] && ok "after a full down, the next up makes a key that differs from the one before (#332)" || bad "after a full down, the next up makes a key that differs from the one before (#332)"
+# A key left from an earlier run (here one planted, as a crash would leave it) is replaced by an up with no seat running.
+k3down; mkdir -m 700 "$k3s/key"; (umask 077; printf '%032d' 0 > "$k3key"); k3b=$(k3sum); k3up em
+[ "$(k3sum)" != "$k3b" ] && [ "$(fs_size "$k3key")" = 32 ] && [ "$(fs_mode "$k3key")" = 600 ] && grep -qF "key       : a new team key, $k3key" "$k3/up.out" \
+  && ok "up with no seat of the team running replaces a key left from an earlier run (#332)" || { bad "up with no seat of the team running replaces a key left from an earlier run (#332)"; tail -3 "$k3/up.out"; }
+# From warn back to off: the next up makes no key, and the seat's files are those of a team that was always off.
+k3down; mk "" "message_check: off"; k3up em; k3files back
+n332b="after warn, a full down and the mode set to off, up makes no key and the seat's settings, launch script and prompt are those of an off team (#332)"
+cmp -s "$k3/files-off" "$k3/files-back" && [ ! -e "$k3s/key" ] && ok "$n332b" || { bad "$n332b"; diff "$k3/files-off" "$k3/files-back" | head -4; }
+# A key left over while the team is off (planted: a crash in warn would leave one): status names it, and the next full
+# down removes it, whatever the mode.
+mkdir -m 700 "$k3s/key"; (umask 077; printf '%032d' 0 > "$k3key")
+o=$(TEAM_STATE_DIR=$k3s $S -c $T/v.yaml status 2>&1); k3down
+n332l="with message_check: off, status names a key left from an earlier run, and the next full down removes it (#332)"
+printf '%s\n' "$o" | grep -qF "key       : one left from an earlier run, made " && printf '%s\n' "$o" | grep -qF "message_check is off, so up makes none and the next full down removes it" \
+  && [ ! -e "$k3s/key" ] && ok "$n332l" || { bad "$n332l"; printf '%s\n' "$o" | grep '^key'; tail -2 "$k3/down.out"; }
+# check and up refuse a key folder or file up must not use, with the mode warn and no seat running: nothing is written
+# through a link or to the file, and no seat starts.
+mk "" "message_check: warn"
+k3ref() { # <name> <message>: check and up both exit non-zero, print the message, and start no seat
+  local o1 o2 r1 r2
+  o1=$(TEAM_STATE_DIR=$k3s $S -c $T/v.yaml check 2>&1); r1=$?
+  o2=$(TEAM_STATE_DIR=$k3s $S -c $T/v.yaml up --no-view 2>&1); r2=$?
+  if [ $r1 != 0 ] && [ $r2 != 0 ] && printf '%s\n' "$o1" | grep -qF -- "$2" && printf '%s\n' "$o2" | grep -qF -- "$2" && ! tmux has-session -t '=tv-em:' 2>/dev/null; then return 0; fi
+  printf '%s\n%s\n' "$o1" "$o2" | grep -F 'team config error' | head -2; return 1
+}
+mkdir -p "$k3/else"; ln -s "$k3/else" "$k3s/key"
+k3ref x "the team key: $k3s/key is a symlink" && [ -z "$(ls -A "$k3/else")" ] \
+  && ok "check and up refuse a key folder that is a link, and nothing is written through it (#332)" || bad "check and up refuse a key folder that is a link, and nothing is written through it (#332)"
+rm -f "$k3s/key"; mkdir "$k3s/key"; chmod 755 "$k3s/key"
+k3ref x "the team key: $k3s/key is not for its owner only (mode 755)" && [ -z "$(ls -A "$k3s/key")" ] \
+  && ok "check and up refuse a key folder that is not owner-only (mode 755), and nothing is written in it (#332)" || bad "check and up refuse a key folder that is not owner-only (mode 755), and nothing is written in it (#332)"
+chmod 700 "$k3s/key"; printf 'x' > "$k3/else/f"; ln -s "$k3/else/f" "$k3key"
+k3ref x "the team key: $k3key is a symlink" && [ "$(cat "$k3/else/f")" = x ] \
+  && ok "check and up refuse a key file that is a link, and nothing is written through it (#332)" || bad "check and up refuse a key file that is a link, and nothing is written through it (#332)"
+rm -f "$k3key"; (umask 077; printf 'y' > "$k3key"); ln "$k3key" "$k3/else/h"
+k3ref x "the team key: $k3key has 2 links" && [ "$(cat "$k3key")" = y ] \
+  && ok "check and up refuse a key file with a second hard link, and leave it as it was (#332)" || bad "check and up refuse a key file with a second hard link, and leave it as it was (#332)"
+rm -f "$k3/else/h"; chmod 644 "$k3key"
+k3ref x "the team key: $k3key is not for its owner only (mode 644)" && [ "$(cat "$k3key")" = y ] \
+  && ok "check and up refuse a key file with group or other permission, and leave it as it was (#332)" || bad "check and up refuse a key file with group or other permission, and leave it as it was (#332)"
+rm -f "$k3key" "$k3/else/f"; rmdir "$k3s/key" "$k3/else"
+# The denies, one case per source of rules, each in both spellings: the folders are reached through a link ($k3l), so
+# each rule is written as configured and as the real path ($k3rr). The settings come from the loader, no seat started.
+k3r=$k3/dr; k3l=$k3/dl
+for d in root/me root/ot el/lt; do mkdir -p "$k3r/$d"; done
+for d in root/ot el/lt; do mkdir -p "$k3r/$d/settings" "$k3r/$d/launch" "$k3r/$d/prompts"; done
+ln -s "$k3r" "$k3l"; k3rr=$(ruby -e 'print File.realpath(ARGV[0])' "$k3r")
+k3deny() { TEAM_STATE_DIR=$k3l/root/me ruby "$SRC/lib/team_config.rb" $T/v.yaml settings em | ruby -rjson -e 'puts JSON.parse(STDIN.read).dig("permissions", "deny")'; }
+k3has() { local d=$1 r; shift; for r in "$@"; do printf '%s\n' "$d" | grep -qxF -- "$r" || { echo "missing: $r"; return 1; }; done; }
+k3none() { local d=$1 r; shift; for r in "$@"; do ! printf '%s\n' "$d" | grep -qxF -- "$r" || { echo "present: $r"; return 1; }; done; }
+k3both() { printf '%s\n' "Read(/$k3l/$1/key/**)" "Read(/$k3rr/$1/key/**)"; }
+mk "" "message_check: warn"; dw=$(k3deny); mk ""; doff=$(k3deny)
+k3own="Read(/$k3l/root/me/key/**) Edit(/$k3l/root/me/key/**) Read(/$k3rr/root/me/key/**) Edit(/$k3rr/root/me/key/**)"
+# shellcheck disable=SC2086 # the four rules are split on purpose (no rule holds a space here)
+k3has "$dw" $k3own && k3none "$doff" $k3own && ok "this team's seats get a Read and an Edit deny on its key in both spellings, and none with message_check off (#332)" \
+  || bad "this team's seats get a Read and an Edit deny on its key in both spellings, and none with message_check off (#332)"
+k3has "$doff" $(k3both root/ot) && ok "a found other team's key gets a Read deny in both spellings, with this team's message_check off (#332)" \
+  || bad "a found other team's key gets a Read deny in both spellings, with this team's message_check off (#332)"
+mk "" "other_teams: [ { state: $k3l/el/lt } ]"; d=$(k3deny)
+k3has "$d" $(k3both el/lt) && ok "a listed other team's key gets a Read deny in both spellings (#332)" || bad "a listed other team's key gets a Read deny in both spellings (#332)"
+mk "" "other_teams: [ { state: $k3l/el/lt, observers: [em] } ]"; d=$(k3deny)
+k3has "$d" $(k3both el/lt) && k3none "$d" "Read(/$k3l/el/lt/notes/**)" "Read(/$k3rr/el/lt/notes/**)" \
+  && ok "an observer of another team still gets the Read deny on that team's key in both spellings, though it may read its notes (#332)" \
+  || bad "an observer of another team still gets the Read deny on that team's key in both spellings, though it may read its notes (#332)"
+mk "" "state: $k3l/own"; d=$(k3deny)
+k3has "$d" $(k3both own) && ok "a seat started under another state folder gets the Read deny on the key of the team file's own state folder, in both spellings (#332)" \
+  || bad "a seat started under another state folder gets the Read deny on the key of the team file's own state folder, in both spellings (#332)"
+rm -rf "$k3"
 e2e_end=config # the last line: test/e2e.sh checks that the file ran to here
