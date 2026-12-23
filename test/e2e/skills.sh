@@ -1235,4 +1235,41 @@ tr '\n' ' ' 2>/dev/null < $SRC/docs/knowledge.md | tr -s ' ' | grep -q -F "$kd_t
 [ -z "$kd_miss" ] \
   && ok "docs/knowledge.md is there, README.md and docs/README.md link to it, and it states the test sentence for where a fact belongs" \
   || bad "docs/knowledge.md, its links or its test sentence:$kd_miss"
+echo "--- the EM balances the team's load (#834)"
+# The owner's decision on #834: balancing the team's load to maximize output is one of the EM's top responsibilities,
+# in the shipped role prompt, so every project gets it. The rule is in the prompt, among its first bullets and not a
+# note at the end: what balancing means, when the EM rebalances, and the host's limits. The procedure is in the
+# skills: team-status reports each seat's load and flags a reviewer named on more open PRs than the others, and an
+# assign brief to a seat outside its usual role says so under Boundaries. Each string is one part of the rule.
+lb_em=$(sk_flat $SRC/roles/em.md); lb_miss=""
+for s in 'Balance the team'"'"'s load to maximize output: one of your top responsibilities' \
+  '(`fabrikito:team-status` reports each seat'"'"'s load)' \
+  'After each assignment, seat'"'"'s done report, verdict and merge, and at session start, check every role in the roster, not only engineers, and rebalance' \
+  'a seat that is up and not `Status: working` in its note gets work, or `no work for <role id>: <why>` in yours' \
+  'A seat whose own kind of work ran out (a reviewer with no PR, QA with no head to check) gets a small, ready item in its own area, reviewed by another seat: none reviews its own work.' \
+  'Spread reviews across reviewers by the team'"'"'s rules, so no one reviewer gates every PR.' \
+  'Sequence work so no two seats edit the same lines, and put a review or check that unblocks a PR before a seat'"'"'s own building work.' \
+  'Host limits (memory, the run lock) bound how many seats and runs are worth having; adding seats is the owner'"'"'s call.'; do
+  sk_has "$lb_em" "$s" || lb_miss="$lb_miss [$s]"
+done
+# Its place: the bullet that holds the rule is one of the role's first three.
+lb_pos=$(awk '/^- /{ n++ } index($0, "Balance the team") { print n; exit }' $SRC/roles/em.md)
+[ "${lb_pos:-0}" -ge 1 ] && [ "$lb_pos" -le 3 ] || lb_miss="$lb_miss [bullet ${lb_pos:-none}, not one of the first three]"
+[ -z "$lb_miss" ] && ok "em.md makes balancing the team's load to maximize output a top responsibility, in one of its first three bullets: every seat has work or a reason, a seat out of its own work gets a small item another seat reviews, reviews spread, no two seats on the same lines, unblocking reviews first, rebalanced at each point, bounded by the host, more seats the owner's call (#834)" \
+  || bad "em.md's load-balancing rule (#834):$lb_miss"
+lb_ts=$(skflat team-status); lb_miss=""
+for s in '- how to balance the team'"'"'s load across the seats;' \
+  '7. **Load.** Give each seat that is up its load, from its note'"'"'s first line in step 1: `working`, `waiting on <the named thing>` (the text after `Status: waiting:`), or `free` (any other line).' \
+  'Flag a reviewer named on more open PRs than every other role of the same kind' \
+  '`reviewer load: <role id> on <n> open PRs, <role id> on <m>`' \
+  '- **Load:** one line for each seat that is up, `<role id>: <load>` (step 7), then each `reviewer load:` flag, or `reviewer load: even` when step 7 flagged none.'; do
+  sk_has "$lb_ts" "$s" || lb_miss="$lb_miss [$s]"
+done
+[ -z "$lb_miss" ] && ok "team-status reports each seat's load (working, waiting on a named thing, or free) and flags a reviewer named on more open PRs than the others of its kind (#834)" \
+  || bad "team-status's load report (#834):$lb_miss"
+lb_as=$(skflat assign)
+sk_has "$lb_as" 'When the seat works outside its usual role (your role prompt'"'"'s rule on balancing the load: a seat whose own kind of work ran out, given a small, ready item in its own area), say so here, `outside its usual role: <the work>`, and leave that seat off `Reviewers:`: no seat reviews its own work.' \
+  && sk_has "$lb_as" 'prompt'"'"'s rule on two seats editing the same lines: sequence the work' \
+  && ok "assign: a brief to a seat outside its usual role says so under Boundaries and leaves that seat off its reviewers, and the overlap rule is the prompt's same-lines rule (#834)" \
+  || bad "assign: no Boundaries line for a seat outside its usual role, or the overlap rule is not the same-lines rule (#834)"
 e2e_end=skills # the last line: test/e2e.sh checks that the file ran to here
