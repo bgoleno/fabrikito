@@ -18,15 +18,9 @@ Your role prompt holds the rules this skill applies:
 - how to report to the owner.
 
 This skill is only the order to apply them in, and does not restate them. Where the two differ, the
-role prompt wins. The skill is read-only: it changes nothing, sends nothing and posts nothing, and
-from its first step until its report has been printed it writes no file of any kind, your own
-progress note included. Print the report first, as text in your reply, before any Write, Edit or
-other call that writes a file. Only then write a note entry your role prompt asks for, such as
-`no work for <role id>: <why>`, or any other change to your note. A rule that has you keep your note
-current (a task that changed state, a note not there yet) waits for the report too. The order
-matters because the report is what the owner reads: a note written before it records a check the
-owner has not seen, and if the session stops before the report, the next one reads that note as a
-check that was reported.
+role prompt wins. The skill is read-only: it writes no file (your own progress note included),
+changes nothing, sends nothing and posts nothing. A note entry your role prompt asks for, such as
+`no work for <role id>: <why>`, is written after the report, not while the skill runs.
 
 ## When to use
 - When the owner asks for status, at the start of a session, or before deciding what to chase or
