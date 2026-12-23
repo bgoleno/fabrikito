@@ -40,4 +40,35 @@ if command -v node >/dev/null 2>&1; then
 else
   echo "SKIP the upstream validators' tests: node is not installed (not run, not counted as a pass)"
 fi
+# The team's process rules (#296, and #298 items 1 and 3): how a lead traced in source is recorded and
+# rated when nothing may be executed, the limits of that rule, filing a process defect, and the reply form.
+sa_p=$(tr '\n' ' ' < "$SA/FABRIKITO-PROCESS.md" | tr -s ' ')
+sa_has() { printf '%s' "$sa_p" | grep -qF -- "$1"; }
+sa_has 'No `confirmed` record is made on this team' && sa_has 'is a lead for `security-triage`' \
+  && sa_has 'In `findings.json` the record stays `needs_validation` with no severity, as the schema requires.' \
+  && ok "audit process: rule 4.4 keeps a lead traced in source as needs_validation, and security-triage rates it" || bad "audit process: rule 4.4 on a lead traced in source is missing"
+sa_has 'For each finding that survives validation, `confirmed` or a rule 4.4 lead, run `security-triage` from step' \
+  && ok "audit process: rule 2.3 sends rule 4.4's leads to security-triage" || bad "audit process: rule 2.3 does not name rule 4.4's leads"
+sa_has '## Limits of this process' && sa_has "Rule 4 is held by the briefs, not by a sandbox, and not by the agents' tools." \
+  && sa_has "into every agent's brief: reconnaissance, hunters, critics and verifiers" \
+  && ok "audit process: the limits section says the no-execution rule is held by the briefs, and every agent is briefed with it" || bad "audit process: the limits section, or the brief of every agent, is missing"
+sa_has "Filing a defect of this skill's process is outside this rule, as long as it holds no finding content" \
+  && ok "audit process: rule 2.2 lets a process defect with no finding content be filed" || bad "audit process: rule 2.2 says nothing of filing a process defect"
+sa_has 'reply with the JSON object only, starting with `{`, with no code fence and no other text' && sa_has 'That is the only repair.' \
+  && ok "audit process: briefs ask for bare JSON, and one fenced block is the only reply repaired" || bad "audit process: the reply rules 2.5 and 2.7 are missing"
+# The form rule 4.4 keeps fits the upstream schema: a needs_validation record with no severity passes the
+# validator, and the same record with a severity fails it. A made-up record, never a real finding.
+if command -v node >/dev/null 2>&1; then
+  mkdir -p "$T/audit-nv"
+  sa_rec='"verdict":"needs_validation","fingerprint":"example:lead-1","title":"Example lead","description":"A made-up lead for a test.","claimed_root_cause":"A made-up cause.","trace":[{"kind":"entrypoint","file":"src/example.c","line":1,"scope":"main","description":"Made-up input arrives."},{"kind":"sink","file":"src/example.c","line":2,"scope":"main","description":"Made-up use of it."}],"evidence":[{"file":"src/example.c","line":2,"description":"Made-up evidence."}],"blockers":["Nothing may be executed on this team (rule 4)."],"validation_plan":{"local":"Made-up plan."}'
+  printf '[{%s}]\n' "$sa_rec" > "$T/audit-nv/plain.json"
+  printf '[{%s,"severity":{"score":"low","reason":"Made-up."}}]\n' "$sa_rec" > "$T/audit-nv/rated.json"
+  sa_o1=$(node "$SA/validate-findings.cjs" "$T/audit-nv/plain.json" 2>&1); sa_r1=$?
+  sa_o2=$(node "$SA/validate-findings.cjs" "$T/audit-nv/rated.json" 2>&1); sa_r2=$?
+  [ $sa_r1 -eq 0 ] && [ $sa_r2 -ne 0 ] && printf '%s' "$sa_o2" | grep -qF 'needs_validation finding must not contain "severity"' \
+    && ok "audit process: a needs_validation record passes the upstream validator without a severity and fails it with one" \
+    || { bad "audit process: the upstream validator's answer on a needs_validation record (rc $sa_r1 without a severity, $sa_r2 with one)"; printf '%s\n%s\n' "$sa_o1" "$sa_o2" | tail -6; }
+else
+  skip "audit process: a needs_validation record passes the upstream validator without a severity and fails it with one" "node is not installed"
+fi
 e2e_end=audit # the last line: test/e2e.sh checks that the file ran to here
