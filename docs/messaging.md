@@ -52,8 +52,9 @@ To change the default, set `crossSessionInbound` to `accept`, `hold` or `refuse`
 settings, then the `--settings` file, then user settings, and the first value found applies. A project or
 local value applies only when it is stricter. `accept` in user settings delivers every message to every
 session you run, from any local session, so think twice before using it with bypass seats. The team file
-has no key for it. `dialogExpiry` (`60s`, `5m`, `10m` or `never`) can be set only in user or managed
-settings.
+has no key for it, and `check` reads no `crossSessionInbound` ([#330](../../../issues/330)): with one set, its
+warning about held messages, or its silence, can be wrong. `dialogExpiry` (`60s`, `5m`, `10m` or `never`) can
+be set only in user or managed settings.
 
 ## `say`
 

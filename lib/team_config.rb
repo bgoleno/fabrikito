@@ -3333,6 +3333,10 @@ class TeamConfig
              "approval dialog in the receiver's pane and are dropped when it expires (dialogExpiry, 5 minutes by default). " \
              'Messages between seats of the same class are delivered.'
       out << '  Give every seat a permission_mode of the same class, or set crossSessionInbound (docs/messaging.md: Which messages are held).'
+      # check reads no crossSessionInbound (#330): it is read from managed settings, the --settings file and user
+      # settings, and a stricter project or local value applies too, so the warning says what it assumes.
+      out << '  This assumes no crossSessionInbound is set: check does not read that setting, and where it is set, ' \
+             'it decides for every pair of seats.'
     end
     if by[nil] && (by['bypass'] || by['prompting'])
       out << "note: check cannot see the permission mode of #{by[nil].join(', ')} (inherited from settings), so it " \
