@@ -22,6 +22,7 @@ This page shows how the parts fit together. Each section links to the page with 
 | `lib/session_start.sh` | A `SessionStart` hook: shows a seat its progress note and the state of its working directory. |
 | `lib/log_message.sh` | A `PostToolUse` and `PostToolUseFailure` hook on `SendMessage`: writes each message a seat sends to the message log. |
 | `lib/stop_gate.sh` | A `Stop` hook: runs the repository's gate when a seat ends a turn with uncommitted work. |
+| `lib/turn_state.sh`, `lib/turn_state.rb` | The turn-state recorder, a hook on four events: records whether a seat is in a turn or idle, and since when, for `status`'s TURN column ([#315](../../../issues/315)). |
 | `lib/screen_bounds.js` | Finds the usable area of the screen, for sizing the iTerm window. |
 | `roles/` | Generic prompts: `common.md`, shared by every seat, and one for each standard role (`em`, `tl`, `fs`, `qa`, `sec`). A project can use its own prompts instead. |
 | `plugin/` | The fabrikito plugin: skills that every seat loads. |
@@ -197,6 +198,7 @@ hook is installed into your own settings.
 | `SessionStart` | `lib/session_start.sh` | At startup, on resume, after `/clear` and after a compaction (no matcher). | Every seat. |
 | `PostToolUse` and `PostToolUseFailure`, matcher `SendMessage` | `lib/log_message.sh` | After each `SendMessage` the seat sends, whether it succeeded or failed. | Every seat. |
 | `Stop` | `lib/stop_gate.sh` | Each time the seat ends a turn. | Only roles with `gate_on_stop: true`. |
+| `SessionStart`, `UserPromptSubmit`, `PostToolUse` (no matcher) and `Stop`, each a group of its own | `lib/turn_state.sh` | At each of those events of the seat's main conversation. | Every seat. |
 
 - **`session_start.sh`** prints the seat's progress note, its branch, its uncommitted files and its
   last 10 commits, and Claude Code adds that to the seat's context. So a seat that restarts, or loses
@@ -210,6 +212,10 @@ hook is installed into your own settings.
 - **`stop_gate.sh`** runs `repo.gate` in the seat's working directory when the seat stops with
   uncommitted changes. If the gate fails, the seat is sent back to work with the failure. See
   [The gate](#the-gate) below.
+- **`turn_state.sh`** records the seat's turn state in `.state/<team>/turns/<role>`: working or idle,
+  since when, and when the main conversation last fired an event. `status` shows it in its TURN column
+  ([`status`](commands.md#status)). It prints nothing, always exits 0, and ignores the events of
+  subagents ([#315](../../../issues/315)).
 
 A user setting of `disableAllHooks: true` switches hooks off, with an exception for gated seats:
 see [Progress notes](workflow.md#progress-notes) and [The gate](gate.md). A settings file in a

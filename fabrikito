@@ -2010,6 +2010,9 @@ cmd_up() {
     # to that), and only for a seat that is started: one that runs keeps the record of its own start (the
     # skip above).
     cfg write_start_record "$r" || exit 1
+    # The seat's turn state (#315) from before this start goes: the new session writes its own. By its exact path,
+    # in a folder checked above to be a real one; rm -f removes a link itself, never what it points at.
+    rm -f "$STATE/turns/$r" 2>/dev/null || die "could not remove the old turn record $STATE/turns/$r"
     cfg project_settings "$r"
     args_q=""
     while IFS= read -r a; do args_q="$args_q $(printf '%q' "$a")"; done < <(cfg claude_args "$r")
@@ -2337,8 +2340,14 @@ cmd_status() {
       echo "tmux server: $(log_field "$TMUX_SOCK"), not running"
     fi
   fi
+  # TURN (#315): what the seat's turn-state hook last recorded (lib/turn_state.rb show), for a seat that is up:
+  # working or idle with its age, "no event" for one that reads working with no event for 15 minutes, ? with no
+  # record; - for a seat that is down. Read from files: no tmux call more, and nothing is typed into a pane.
   # EXE: the claude executable a running seat runs, or REPLACED (restart it: see seat_exe).
-  printf '%-5s %-36s %-18s %-6s %s  %s\n' ROLE SEAT SESSION STATE WORKDIR EXE
+  local turns turn
+  # shellcheck disable=SC2086 # the role list is split on purpose
+  turns=$(ruby --disable-gems "$HERE/lib/turn_state.rb" show "$STATE" $ROLES 2>/dev/null) || turns=""
+  printf '%-5s %-36s %-18s %-6s %-24s %s  %s\n' ROLE SEAT SESSION STATE TURN WORKDIR EXE
   # WORKDIR and EXE are shown as log_field shows a field (#561): a control or bidi character in a seat's folder or
   # in the state folder (where the claude copy is) would act on the terminal. What is used is the path itself.
   for r in $ROLES; do
@@ -2356,8 +2365,12 @@ cmd_status() {
     else
       where=$dq
     fi
-    printf '%-5s %-36s %-18s %-6s %s  %s\n' "$r" "$(title "$r")" "$sess" "$(alive "$r" && echo up || echo down)" "$where" \
-      "$(if alive "$r"; then log_field "$(seat_exe "$r")"; else echo -; fi)"
+    if alive "$r"; then
+      turn=$(printf '%s\n' "$turns" | awk -F'\t' -v r="$r" '$1 == r { print $2; exit }')
+      printf '%-5s %-36s %-18s %-6s %-24s %s  %s\n' "$r" "$(title "$r")" "$sess" up "${turn:-?}" "$where" "$(log_field "$(seat_exe "$r")")"
+    else
+      printf '%-5s %-36s %-18s %-6s %-24s %s  %s\n' "$r" "$(title "$r")" "$sess" down - "$where" -
+    fi
   done
   # STATE says up for any session with the seat's name. One that is another team's (foreign_session)
   # gets a notice, since up, down, say, flush, attach, view and titles will all refuse it: the

@@ -309,9 +309,10 @@ ARG_NO_VALUE = %w[--allow-dangerously-skip-permissions --ax-screen-reader --bg -
 GENERATED_DIRS = %w[settings launch prompts bin setup started].freeze
 
 # Folders under the state folder that hooks write, and seats must not: the gate's failure counter
-# lives in gate/, so a seat that could edit it could switch its own gate off. Protected like
-# GENERATED_DIRS, but not regenerated per start.
-HOOK_DIRS = %w[gate].freeze
+# lives in gate/, so a seat that could edit it could switch its own gate off; turns/ holds each seat's
+# turn state (#315, lib/turn_state.rb), which status shows. Protected like GENERATED_DIRS, but not
+# regenerated per start.
+HOOK_DIRS = %w[gate turns].freeze
 
 # The one role that may read messages.log. The log holds every native message in full, private
 # reports to the EM among them, so every other seat gets a Read deny on it (the owner's decision on
@@ -2769,6 +2770,15 @@ class TeamConfig
       'timeout' => 5 }
   end
 
+  # The turn-state recorder every seat gets (#315): lib/turn_state.sh on SessionStart, UserPromptSubmit,
+  # PostToolUse (no matcher) and Stop, with the event's own name as an argument, so the script does not take
+  # it from the input. It prints nothing and exits 0 whatever happens; 5s is a backstop (a run is one ruby
+  # start). Each is a group of its own in settings, so it never shares a fate with the seat's other hooks.
+  def turn_state_hook(id, event)
+    { 'type' => 'command', 'command' => File.join(INSTALL, 'lib', 'turn_state.sh'),
+      'args' => [state_dir, id, event], 'timeout' => 5 }
+  end
+
   # The user's own settings file when it switches every hook off, else nil (hooks on, or the file
   # is missing or unreadable).
   def user_hooks_off
@@ -2785,7 +2795,7 @@ class TeamConfig
 
     off = roles.keys.reject { |r| gate_on_stop?(r) }
     who = off.empty? ? 'no seat gets' : "#{off.join(', ')} #{off.size == 1 ? 'gets' : 'get'}"
-    "disableAllHooks is true in #{path}, so #{who} no session-start note and no SendMessage logging " \
+    "disableAllHooks is true in #{path}, so #{who} no session-start note, no SendMessage logging and no turn state in status " \
       'from the next up (a gated seat turns hooks back on for its gate)'
   end
 
@@ -2812,6 +2822,11 @@ class TeamConfig
     out['hooks'] = { 'SessionStart' => [{ 'hooks' => [session_start_hook(id)] }] }
     %w[PostToolUse PostToolUseFailure].each { |e| out['hooks'][e] = [{ 'matcher' => 'SendMessage', 'hooks' => [log_message_hook(id)] }] }
     out['hooks']['Stop'] = [{ 'hooks' => [stop_gate_hook(id)] }] if gate_on_stop?(id)
+    # The turn-state recorder (#315), after each event's other groups: PostToolUse with no matcher, so every tool
+    # call of the main conversation counts (a subagent's carry an agent_id, which the recorder ignores).
+    { 'SessionStart' => 'start', 'UserPromptSubmit' => 'prompt', 'PostToolUse' => 'tool', 'Stop' => 'stop' }.each do |e, ev|
+      (out['hooks'][e] ||= []) << { 'hooks' => [turn_state_hook(id, ev)] }
+    end
     # --settings outranks project and local settings, so a disableAllHooks: true in a settings file
     # of the seat's folder (one the seat wrote, or one a branch tracks) cannot switch off the hooks
     # above: the note, the message log, the gate. For a gated seat this also turns on the user's

@@ -251,6 +251,29 @@ Options:
   - A running seat with no record is named too, because a change could not be seen for it: a seat that an
     earlier release started, until it is restarted, or one whose record was removed. So is a seat whose
     record cannot be read.
+- `status`'s TURN column says whether each seat that is up is in a turn or idle, and since when
+  ([#315](../../../issues/315)), so a seat idle for hours shows without reading its pane:
+  - `working 12m (last 20s)`: in a turn that began 12 minutes ago, whose last event (a prompt, a tool
+    call) was 20 seconds ago. `idle 3h`: its last turn ended 3 hours ago. Ages are in `s`, `m`, `h` and
+    `d`.
+  - `no event 16m`: the seat read `working`, but its main conversation has fired no event for more than
+    15 minutes, longer than a foreground command may run by default (Claude Code's Bash tool stops one at
+    10 minutes; a user setting can raise that limit, and a longer command then shows here too). An
+    interrupted turn (Escape) fires no event at all, and nor does a `claude` that died, so either shows
+    this way once the 15 minutes pass, and as `working` before.
+  - `?`: no record (a seat started before this release, until it is restarted, or one whose hooks are
+    off: `check` names those), or a record `status` will not read: a link, anything but a regular file
+    with one name, or times from the future. `-`: the seat is down.
+  - What it misses. A seat whose turn ended while a subagent it started still runs reads `idle`: the
+    subagent's events are not the seat's. When the stop gate sends a seat back to work, the seat reads
+    `idle` for the few seconds until its next tool call. A turn spent waiting on one long command reads
+    `working`, with its last event as old as the command.
+  - Each seat's hook (`lib/turn_state.sh`, [The hooks](how-it-works.md#the-hooks)) writes
+    `<state>/turns/<role>` at each `SessionStart`, prompt, tool call and stop of its main conversation:
+    one line, written whole and renamed into place, never through a link or a file with a second name.
+    A seat's settings deny `Edit` on the folder, and `up` removes a seat's record when it starts it.
+    `status` shows only the state and ages it computes, nothing of the file as text. Reading the column
+    types into no pane and makes no tmux call.
 - `up` starts no seat in an existing worktree where a process is already at work: a seat of the same
   team on another tmux server looks down from here, and a second session would start in its worktree.
   It asks `lsof` once, with a time limit (on Linux it reads `/proc` instead: see [Linux](#linux)),
