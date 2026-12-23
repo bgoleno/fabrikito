@@ -76,6 +76,15 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   outside its working directory and would otherwise prompt in a mode other than bypass, and an `Edit`
   deny on every other seat's note: a note is put into its seat's context at each start, so a seat
   that could write another's would have a lasting channel into it;
+- an `Edit` allow on everything in the seat's own temp folder, `roles.<id>.tmpdir`
+  ([#252](../../../issues/252)), for a role that has one: the folder is outside the seat's working
+  directory, so a `Write` there would otherwise prompt in a mode other than bypass. It covers that one
+  folder, in both spellings (as configured and with links resolved; only as configured while a
+  folder of the path below the volume is a link), with any glob character in the path escaped, so it
+  matches no other folder. It never covers another role's temp folder, and a seat without `tmpdir` gets
+  none. Two team files are never compared, so it covers another team's temp folder only if that one is
+  nested inside this seat's, or the two team files share a `team:` value; nothing checks either. It is an allow, the weakest list, so a deny above it still wins.
+  See [Temp files](team-file.md#temp-files);
 - a `Read` deny on the message log, `.state/<team>/messages.log` (both spellings, when a symlink makes
   them differ), and on the `say/` folder next to it (what `say` keeps of a message it has pasted and not
   yet submitted, #212), for every seat but the role with id `em`: the log holds every `SendMessage` in full. A
@@ -125,6 +134,12 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   machine user, so these denies are an accident guard, like the others: a command that reads or
   writes another way is not stopped. They also share the shared `claude` executable the copies come
   from, and the default tmux server unless a team has one of its own (`sessions.tmux_server: own`).
+
+  These denies cover state folders only, not temp folders (`roles.<id>.tmpdir`): no seat is denied
+  another team's temp folder. Private material, an unfixed security finding above all, belongs in the
+  triage folder, never in a temp folder. Nothing clears temp files on the volume either. They stay there
+  after a seat stops, so the volume's encryption and backup matter for them as much as for the worktrees
+  ([Temp files](team-file.md#temp-files), [#251](../../../issues/251)).
 
   The launcher itself keeps a test run out of another team's state folder
   ([Throwaway teams](commands.md#throwaway-teams)). A team file outside `teams/` is a throwaway one, and

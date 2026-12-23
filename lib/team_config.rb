@@ -1119,10 +1119,15 @@ class TeamConfig
     die "roles.#{id}.tmpdir (#{t}) must be a folder inside storage.volume (#{volume})" unless t.start_with?(File.join(volume, ''))
     # Two teams on one host share role names, and one team's tl has written into the other's folder
     # (#241), so a folder that does not name both is refused rather than left to the author's care.
-    parts = t[volume.length..-1].split('/')
-    return if parts.include?(@c['team']) && parts.include?(id)
+    # It must end in /<team>/<role>, in that order (#251): with the two names anywhere in the path,
+    # team ta's role tb and team tb's role ta could both name .../ta/tb, and a role named as its team
+    # (tl in team tl) could name its team's own folder. Ending in team, then role, two teams' folders
+    # differ in that last pair, and two roles' folders of one team in the last folder.
+    parts = t[volume.length..-1].split('/').reject(&:empty?)
+    return if parts.length >= 2 && parts[-2] == @c['team'] && parts[-1] == id
 
-    die "roles.#{id}.tmpdir (#{t}) must name the team and the role as folders, for example #{File.join(volume, 'tmp', @c['team'], id)}"
+    die "roles.#{id}.tmpdir (#{log_field(t)}) must end in /<team>/<role>, here /#{log_field(@c['team'])}/#{log_field(id)}: " \
+        "for example #{log_field(File.join(volume, 'tmp', @c['team'], id))}"
   end
 
   # A role's temp folder overlaps nothing else of the team (#300). The seat gets an Edit allow on
@@ -1770,9 +1775,21 @@ class TeamConfig
   # spellings. The folder is outside the seat's working directory, so in a mode that prompts a Write
   # there would wait for a human. Only the seat's own folder: never another role's or team's, and
   # none for a seat without a tmpdir. An allow is the weakest list, so any deny above it still wins.
+  # The spelling with links resolved is left out while a folder of the path below the volume is a link
+  # (#251): it would name the link's target, another team's folder for one, and check and up refuse such a
+  # path anyway. A settings run on its own, without them, so never writes an allow there. With no link
+  # there the two spellings are as before.
   def tmpdir_rules(id)
     t = tmpdir(id) or return []
-    [spelled(t), real_path(t)].uniq.map { |p| "Edit(/#{glob_escape(p)}/**)" }
+    spellings = tmpdir_link_below_volume?(t) ? [spelled(t)] : [spelled(t), real_path(t)]
+    spellings.uniq.map { |p| "Edit(/#{glob_escape(p)}/**)" }
+  end
+
+  # Whether a folder of temp folder t below storage.volume is a symlink (a dangling one included).
+  def tmpdir_link_below_volume?(t)
+    v = volume
+    d = v
+    t[v.length..-1].split('/').reject(&:empty?).any? { |part| File.symlink?(d = File.join(d, part)) }
   end
 
   # <state>/triage/** in both spellings (as configured and real): the folder glob-escaped, then an
