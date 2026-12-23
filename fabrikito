@@ -2175,6 +2175,8 @@ cmd_up() {
     fi
     [ -d "$dir" ] || die "working directory $dir does not exist"
     cfg project_settings "$r"
+    # A fabrikito: skill the seat lists and cannot load (#294), as check names it. A warning only.
+    cfg skill_warnings "$r"
     args_q=""
     while IFS= read -r a; do args_q="$args_q $(printf '%q' "$a")"; done < <(cfg claude_args "$r")
 
