@@ -7,7 +7,7 @@ source: "#836"
 
 ## The fact
 
-A pane takes its `history-limit` when it is made. On tmux 3.4, a `history-limit` set on a session with
+On tmux 3.4, a pane takes its `history-limit` when it is made. So a `history-limit` set on a session with
 `set-option` after `new-session` does not reach the session's first pane, which keeps the limit it was
 made with (2000 by default); only a pane made after it, such as a new window's, gets the new value. That
 holds when the `set-option` is chained in the same command as `new-session`
@@ -53,5 +53,7 @@ pane still drops lines past 2000, and a test run on the newer version does not s
 
 Set the limit before the session's first pane exists, as a global option in the same command that starts
 the server and the session: `start-server \; set-option -g history-limit N \; new-session ...`. The
-global option then applies to every session that server makes. Read `#{history_limit}` back from the pane
-to check it.
+global option then applies to every session that server makes. Where a global option is not wanted, set
+the session's option and then make a new pane or window for the work: on 3.4, a pane made after the
+option is set gets it, as the new window in the first case shows. Either way, read `#{history_limit}`
+back from the pane to check it.
