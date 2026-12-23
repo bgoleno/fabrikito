@@ -139,13 +139,18 @@ Options:
     - its `branch` is no branch name `git check-ref-format --branch` gives back as it is (or starts with
       `-`, or with `refs/` in any letter case), or is a name git already reads as another ref (`origin/main`,
       a tag);
-    - its `branch` differs from a local branch only in letter case (`Main` beside `main`), which a
-      case-insensitive volume keeps as one ref;
+    - its `branch` differs only in letter case or Unicode form (`Main` beside `main`) from a local branch, from
+      a remote-tracking branch under `origin/`, or from a branch on `origin` (listed with `git ls-remote` before
+      the fetch), which a case-insensitive volume can keep as one ref: the seat's commits, or the fetch, would
+      move the other one, `origin/main` included. The names are compared with no locale (Unicode decomposition
+      and case folding), so a pair that a given volume keeps apart can be refused too;
+    - its `branch` is not valid UTF-8, so it cannot be compared that way;
     - its `head` is not a full hex commit id;
     - its `remote` is not `origin`, or `repo.base` is not a branch of `origin`. `pause` records the remote of
       `repo.base`, and `origin` is the one remote whose URL `up` checks against `repo.github`, so with a base
       on another remote (`upstream/main`) or no remote-tracking branch, `up` resumes no seat on a branch;
-    - the remote branch is gone or cannot be fetched, or the recorded head is not in it;
+    - the remote's branches cannot be listed, the remote branch is gone or cannot be fetched, or the recorded
+      head is not in it;
     - this clone has a local branch of that name at another commit, or checked out in another worktree, or
       `git worktree add` cannot make the branch (a local branch named as one of its folders, `x` for
       `x/y`).

@@ -387,6 +387,16 @@ out2=$($PFRB removable-root /mnt/data/x macos 2>&1); rc2=$?
 out3=$($PFRB removable-root /home/u/x linux 2>&1); rc3=$?
 [ $rc = 1 ] && [ $rc2 = 1 ] && [ $rc3 = 1 ] && [ -z "$out$out2$out3" ] && ok "Platform.removable_root: none for another platform's root or a path on no removable root" || bad "removable_root none: '$out' '$out2' '$out3' ($rc $rc2 $rc3)"
 pf_eq "Platform.fold: NFC and lower case" "$($PFRB fold "$(printf 'E\314\201COLE/Dir')" 2>&1)" "$(printf '\303\251cole/dir')"
+# Platform.name_twin (#793): the first name read that a case-insensitive volume may keep as the same ref as the one
+# given, by letter case or by Unicode normalization, with no locale read (LC_ALL=C here). pf_tw <name> [<prefix>]
+# reads the names on stdin, and prints what name-twin printed, then its status.
+pf_tw() { out=$(LC_ALL=C $PFRB name-twin "$@" 2>&1); printf '%s|%s' "$out" $?; }
+pf_eq "Platform.name_twin: a twin in letter case outside ASCII, under LC_ALL=C" "$(printf 'main\n\303\244x\n' | pf_tw "$(printf '\303\204x')")" "$(printf '\303\244x|0')"
+pf_eq "Platform.name_twin: a twin by Unicode normalization (decomposed and precomposed)" "$(printf 'main\n\303\244x\n' | pf_tw "$(printf 'a\314\210x')")" "$(printf '\303\244x|0')"
+pf_eq "Platform.name_twin: none for an ASCII name with no twin, nor for the same name byte for byte" "$(printf 'main\npzm-one\n' | pf_tw pzm-one)" "|0"
+pf_eq "Platform.name_twin: a name read that is not valid UTF-8 is compared byte for byte, and stops nothing" "$(printf 'X\377\nX\n' | pf_tw x)" "X|0"
+pf_eq "Platform.name_twin: a name given that is not valid UTF-8 exits 3, printing nothing" "$(printf 'main\n' | pf_tw "$(printf 'x\377')")" "|3"
+pf_eq "Platform.name_twin: with a prefix, only the lines that start with it, compared without it" "$(printf 'refs/tags/Main\nrefs/heads/Main\n' | pf_tw main refs/heads/)" "Main|0"
 
 # fabrikito refuses an unknown platform before it reads a team file, and is unchanged on Darwin.
 # Each stand-in names its system for `uname` and `uname -s` only, and passes `-m` to the real uname: the machine
