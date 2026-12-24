@@ -75,7 +75,9 @@ rules. Where the two differ, the role prompt wins.
      PR). When the seat works outside its usual role (your role prompt's rule on balancing the load: a
      seat whose own kind of work ran out, given a small, ready item in its own area), say so here,
      `outside its usual role: <the work>`, and leave that seat off `Reviewers:`: no seat reviews its
-     own work.
+     own work. Name another seat of its kind in its place. Where it has none and the change needs
+     that kind of review (a tech lead on every PR, `fabrikito:merge-train` step 5), give the item
+     to another seat: the PR could not clear.
    - `Reviewers:` `tl`, plus `sec` when the change is security-sensitive (always when it touches a
      file on `fabrikito:merge-train`'s list of security-sensitive changes) and `qa` for behaviour.
      Add, when the work changes a file under `plugin/skills/knowledge/`, each role your prompt names

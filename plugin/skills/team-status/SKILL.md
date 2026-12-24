@@ -134,13 +134,16 @@ chase or what is ready.
    `idle but owes`, with the PR and the action: its note says it has nothing, and a PR waits on it.
    With PR numbers in the arguments, this covers only those PRs: say so.
 7. **Load.** Give each seat that is up its load, from its note's first line in step 1: `working`,
-   `waiting on <the named thing>` (the text after `Status: waiting:`), or `free` (any other line).
+   `waiting on <the named thing>` (the text after `Status: waiting:`), or `free` (any other line),
+   and `unknown` for a note step 1 could not read.
    Then, for each role that reviews, count the open PRs on which step 3 names it among the reviewers
-   who must clear the PR, whether or not it has cleared it yet. Flag a reviewer named on more open
-   PRs than every other role of the same kind (the two tech leads, for example), with both counts:
-   `reviewer load: <role id> on <n> open PRs, <role id> on <m>`. Your role prompt's rule on balancing
-   the load says what to do about a free seat and a flag; this skill assigns nothing. With PR numbers
-   in the arguments, the counts cover only those PRs: say so.
+   who must clear the PR, whether or not it has cleared it yet. Only where two or more roles of the
+   same kind review (the two tech leads, for example), flag the one named on more open PRs than every
+   other of that kind, with its count and the next highest:
+   `reviewer load: <role id> on <n> open PRs, <role id> on <m>`. A role with no other of its kind is
+   never flagged: no other seat can take its reviews. Your role prompt's rule on balancing the load
+   says what to do about a free seat and a flag; this skill assigns nothing. With PR numbers in the
+   arguments, the counts cover only those PRs: say so.
 
 ## What to report
 - **Seats without work,** first: one line for each seat that is up and whose note does not start
