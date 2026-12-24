@@ -3862,6 +3862,14 @@ cmd_migrate() {
       [ -n "$p" ] || continue
       s=$(log_field "$p")
       if alive "$r"; then echo "skip   $r: seat is up; stop it first ($SELF_Q -c $CONFIG_Q down --yes $r)"; continue; fi
+      # [ -d ] is false for a path that is gone and for one migrate cannot look up (#851): a folder above it
+      # this user cannot enter, or macOS's privacy rules for a program started from tmux (#213). Only a path
+      # that is gone, or is there but no folder (as before), is advised git worktree prune: prune drops the
+      # listing of every worktree git cannot see, so it would drop one that is there but unreadable from here.
+      case $(wt_presence "$p") in
+        here|gone) ;;
+        *) echo "skip   $r: cannot tell whether $s is there: migrate cannot look it up from here (a folder above it that this user cannot enter, or one macOS keeps from programs started from tmux). Look at that path from a shell that can read it. Do not run git worktree prune for it: prune drops the listing of every worktree git cannot see, one that is there included"; continue ;;
+      esac
       if [ ! -d "$p" ]; then echo "skip   $r: $s is registered but missing (run: git -C $(shell_q "$REPO") worktree prune)"; continue; fi
       if wt_dirty "$p"; then echo "REFUSE $r: $s has uncommitted or untracked files"; continue; fi
       # The branch name is shown escaped too: git refuses ESC and a newline in a ref name, but takes a
