@@ -12,6 +12,8 @@ together in one iTerm tab. Read `README.md` for the overview, `docs/` for use, a
 - `lib/team_config.rb`: parses and validates a team YAML file for the script (system ruby, no gems).
 - `lib/from_label.rb`: the one reading of a `[from ...]` label, shared by the team file's kickoff check and
   `say`'s message check (#663).
+- `lib/notify.rb`: the owner's notifier (#830): the team file's `notify` key, the record `up` keeps of it, and what
+  `fabrikito notify` checks, sends and logs. Mixed into `TeamConfig`.
 - `lib/run_exclusive.rb`: `fabrikito run-exclusive`, one heavy command at a time on the host (#214).
 - `lib/server_watch.rb`: the watcher `up` starts, one per state folder, that records when the team's tmux
   server stopped and whether `down` did it (#324).
