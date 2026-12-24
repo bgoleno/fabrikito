@@ -331,9 +331,11 @@ roles:
     kickoff: >-
       Team session started: you are the @@TITLE@@ (session @@SESSION@@). Your full role
       instructions are in your system prompt. Reply with one line confirming your role and
-      working directory (and, if your progress note names a task, that task and its next step),
-      then wait for @@OWNER@@. Do not message teammates or start work until they give you
-      something to do.
+      working directory (and, if your progress note names a task, that task and its next step).
+      Then do the check of every seat that your role prompt asks for at session start
+      (/fabrikito:team-status), give @@OWNER@@ its report, and write `no work for <role id>: <why>`
+      in your note for each seat without work. Then wait for @@OWNER@@: do not message teammates,
+      assign work or start other work until they give you something to do.
   tl:
     title: Tech Lead
     effort: high
