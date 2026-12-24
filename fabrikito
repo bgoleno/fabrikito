@@ -777,21 +777,21 @@ memw_pid() { local id; id=$(memw_sid) && tmux_call list-panes -t "$id:" -F '#{pa
 # path (the paths go in the session's environment as data, as each seat's TEAM_LAUNCH does, #562). That shell execs
 # bash, and bash execs ruby, so the pane's process is the watcher and the session ends with it. The ruby is the one
 # up runs.
-# The limits are the team file's (limits.watch.interval, #422), read here once: they do not change under a
-# running team (docs/design-resources.md section 3).
+# The limits are the team file's (limits.watch.interval and each seat's, #422), read here once: they do not change
+# under a running team (docs/design-resources.md section 3).
 memw_ensure() {
-  local r any=0 ruby iv sreal shex fhex
+  local r any=0 ruby iv lim sreal shex fhex
   for r in $ROLES; do alive "$r" && { any=1; break; }; done
   [ "$any" = 1 ] || return 0
   memw_sid >/dev/null && return 0
-  ruby=$(command -v ruby) && iv=$(cfg watch_interval) || { echo "warning: could not start the memory watcher (ruby or the team file's limits.watch.interval could not be read); $SELF_Q -c $CONFIG_Q up starts it again" >&2; return 0; }
+  ruby=$(command -v ruby) && iv=$(cfg watch_interval) && lim=$(cfg watch_limits) || { echo "warning: could not start the memory watcher (ruby, or the team file's limits, could not be read); $SELF_Q -c $CONFIG_Q up starts it again" >&2; return 0; }
   sreal=$(real_path "$STATE") || sreal=$STATE
   shex=$(hex_of "$sreal") || shex=""
   fhex=$(hex_of "$CONFIG") || fhex=""
   if tmux_call new-session -d -s "$MEMW_SESS" -c "$STATE" -x 200 -y 20 \
       -e TEAM_MEMORY_WATCH=1 -e "TEAM_CONFIG=$CONFIG" -e "TEAM_CONFIG_HEX=$fhex" -e "TEAM_SCRIPT=$SELF" ${TEAM_STATE_DIR+-e "TEAM_STATE_DIR=$STATE"} \
       -e "TEAM_STATE_REAL=$sreal" -e "TEAM_STATE_HEX=$shex" -e "TEAM_GITHUB=$GITHUB" \
-      -e "TEAM_WATCH_RUBY=$ruby" -e "TEAM_WATCH_RB=$HERE/lib/resources.rb" -e "TEAM_WATCH_STATE=$STATE" -e "TEAM_WATCH_INTERVAL=$iv" \
+      -e "TEAM_WATCH_RUBY=$ruby" -e "TEAM_WATCH_RB=$HERE/lib/resources.rb" -e "TEAM_WATCH_STATE=$STATE" -e "TEAM_WATCH_INTERVAL=$iv" -e "TEAM_WATCH_LIMITS=$lim" \
       "exec bash -c 'exec \"\$TEAM_WATCH_RUBY\" --disable-gems \"\$TEAM_WATCH_RB\" watch'" 2>/dev/null; then
     echo "start  memory watcher -> tmux session $MEMW_SESS (every ${iv}s; its log: $(log_field "$STATE")/resources.log)"
   else
@@ -3372,6 +3372,9 @@ caller_seat() {
 # server, where the real team runs, so that team never sees it. This is worked out from TMUX and
 # TMUX_TMPDIR alone (tmux_socket), before say runs any tmux command; a real team the owner runs
 # on another server is not told apart from a test team and can still receive it.
+#
+# fabrikito is the memory watcher's label (#423, tl's ruling 1 on it): no role can have it (check refuses the role
+# id, #422), so no seat is its recipient either. watch_sender_refusal takes it only from this team's watch session.
 sender_refusal() {
   local r
   case $1 in
@@ -3393,9 +3396,31 @@ sender_refusal() {
         2) echo "TEAM_ROLE 'live-test' is for live tests on a private tmux server (test/live-env.sh run), and the tmux socket path of this say, $(printf '%q' "$UNRESOLVED"), could not be resolved, so it may address the default tmux server, where the real team runs" ;;
       esac
       return ;;
+    fabrikito) watch_sender_refusal; return ;;
   esac
   for r in $ROLES; do [ "$r" = "$1" ] && return; done
   echo "TEAM_ROLE '$(log_field "$1")' is not a role id of this team (roles: $ROLES); set it to your role id"
+}
+
+# Why this say may not send as fabrikito, or nothing when it may (#423). The memory watcher sends its notices
+# with TEAM_ROLE=fabrikito, from the process on its own session's pane, so the label is taken only when say's
+# terminal is the pane of this team's watch session: the session named <prefix>-watch whose environment is this
+# team's (memw_sid). Every step that cannot be read refuses, naming it: say's terminal (ps), the panes' terminals,
+# and the session's environment. Like every label, this one is set by whoever runs say (#29): the check keeps a
+# seat or a script from sending as fabrikito by mistake, and authenticates nothing.
+watch_sender_refusal() {
+  local tty panes msid hits
+  tty=$(ps -o tty= -p $$ 2>/dev/null) || tty=""
+  tty=${tty//[[:space:]]/}
+  case $tty in
+    '' | '?' | '??') echo "TEAM_ROLE 'fabrikito' is the memory watcher's, for its notices from its own session ($MEMW_SESS), and this say has no terminal that ps could read"; return ;;
+    /dev/*) ;;
+    *) tty=/dev/$tty ;;
+  esac
+  msid=$(memw_sid) || { echo "TEAM_ROLE 'fabrikito' is the memory watcher's, for its notices from its own session, and this team's session $MEMW_SESS is not running, or its environment could not be read as this team's"; return; }
+  panes=$(tmux_call list-panes -t "$msid:" -F '#{pane_tty}' 2>/dev/null) && [ -n "$panes" ] || { echo "TEAM_ROLE 'fabrikito' is the memory watcher's, and the terminal of its session's pane could not be read"; return; }
+  hits=$(printf '%s\n' "$panes" | grep -cxF -- "$tty") || hits=0
+  [ "$hits" -gt 0 ] || echo "TEAM_ROLE 'fabrikito' is the memory watcher's, for its notices from its own session ($MEMW_SESS), and this say runs on another terminal ($(log_field "$tty"))"
 }
 
 cmd_say() {
