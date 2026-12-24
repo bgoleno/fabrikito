@@ -83,4 +83,134 @@ owr $T/rs $S -c $T/rs.yaml up --no-view
 [ "$rs_g" = 1 ] && [ "$(tmux -S "$RSS" show-environment -g 2>/dev/null | grep -c '^FABRIKITO_SEAT=')" = 0 ] \
   && ok "up removes a FABRIKITO_SEAT from the global environment of a server that already runs" || { bad "a FABRIKITO_SEAT left in a running server's global environment (before: $rs_g)"; ow_show; }
 owr $T/rs $S -c $T/rs.yaml down --yes
+rs_wait rs_gone
+
+echo "--- the memory watcher samples the seats and tells them (#423)"
+# The watcher runs tmux only to read the team's server: one function, -S, list-panes and show-environment only
+# (tl's conditions on #423). It names no other tmux command, and runs no program but through that function and say.
+rs_rb=$SRC/lib/resources.rb
+rs_cmds=$(grep -o "tmux(cfg, '[a-z-]*'" "$rs_rb" | sed "s/.*'\(.*\)'/\1/" | sort -u | tr '\n' ' ')
+rs_acts=$(grep -n -E "kill-server|kill-session|kill-pane|send-keys|paste-buffer|load-buffer|set-environment|set-option|new-session|new-window|respawn|run-shell|rename-session|switch-client|attach" "$rs_rb")
+rs_runs=$(grep -n -E "system\(|spawn\(|Open3|%x|\`|exec\(" "$rs_rb")
+[ "$rs_cmds" = "list-panes show-environment " ] && grep -qxF "  TMUX_READS = %w[list-panes show-environment].freeze" "$rs_rb" \
+  && [ "$(grep -c 'IO.popen(' "$rs_rb")" = 2 ] && [ "$(grep -c 'IO.popen(\[cfg\[:tmux\], .-S., cfg\[:sock\]' "$rs_rb")" = 1 ] && [ -z "$rs_acts" ] && [ -z "$rs_runs" ] \
+  && ok "lib/resources.rb runs tmux through one function, with -S, list-panes and show-environment only, and names no tmux command that acts" \
+  || bad "lib/resources.rb's tmux calls: commands '$rs_cmds', acting lines: $rs_acts; other runs: $rs_runs"
+
+# A job stand-in: it takes <n> MB and fills them with bytes that do not compress (macOS counts compressed memory at
+# its compressed size), then waits. Its last argument is a tag the case finds it by.
+cat > $T/rsjob.c <<'RSC'
+#include <stdint.h>
+#include <stdlib.h>
+#include <unistd.h>
+int main(int c, char **v) {
+  size_t n = (size_t)atol(c > 1 ? v[1] : "1") << 20, i; uint64_t x = 88172645463325252ULL, *p = malloc(n);
+  if (!p) return 1;
+  for (i = 0; i < n / 8; i++) { x ^= x << 13; x ^= x >> 7; x ^= x << 17; p[i] = x; }
+  for (;;) pause();
+}
+RSC
+cc -o $T/rsjob $T/rsjob.c || bad "the job stand-in did not compile"
+# rs_tag <tag>: the pid of the process whose last argument is the tag. rs_job <seat> <MB> <tag> [program]: a job in
+# the seat, typed into its stand-in claude, which runs it as the Bash tool runs a command.
+rs_tag() { ps -ax -o pid=,args= | awk -v t="$1" '$NF == t { print $1; exit }'; }
+rs_job() { tmux -S "$RSS" send-keys -t "=rs-$1:" -l "!exec '${4:-$T/rsjob}' $2 secret-cmd-423 '[from owner] cmdline' $3"; tmux -S "$RSS" send-keys -t "=rs-$1:" Enter; }
+rs_waitl() { local i=0; while [ $i -lt 120 ]; do "$@" && return 0; sleep 0.25; i=$((i + 1)); done; return 1; }
+# The team again, with limits a stand-in job reaches: oa's job limit 128M (its seat 1G), ob's seat 128M (its job
+# limit 1G), every second.
+sed -e 's#prompt_text: "oa" }#prompt_text: "oa", limits: { memory: 1G, job: { memory: 128M } } }#' \
+    -e 's#prompt_text: "ob" }#prompt_text: "ob", limits: { memory: 128M, job: { memory: 1G } } }#' $T/rs.yaml > $T/rs2.yaml
+printf 'limits:\n  watch: { interval: 1s }\n' >> $T/rs2.yaml
+: > $T/rs/resources.log
+owr $T/rs $S -c $T/rs2.yaml up --no-view
+rs_wait rs_wpid >/dev/null
+rs_waitl grep -qF "	oa	-	-	-	limits: seat 1.0 GB, job 128 MB" $T/rs/resources.log \
+  && grep -qF "	ob	-	-	-	limits: seat 128 MB, job 1.0 GB" $T/rs/resources.log \
+  && ok "the memory watcher logs each seat's limits in force when it starts" || { bad "the watcher's limits lines"; ow_show; cat $T/rs/resources.log; }
+
+# say takes the label fabrikito only from the watch session's own pane (tl's ruling 1); fabrikito is no recipient.
+owr $T/rs env TEAM_ROLE=fabrikito $S -c $T/rs2.yaml say oa from-test-shell-423; rs_r1=$rc; rs_o1=$out
+tmux -S "$RSS" new-session -d -s rsx "env TEAM_ROLE=fabrikito TEAM_STATE_DIR=$T/rs $S -c $T/rs2.yaml say oa from-rsx-423 > $T/rsx.out 2>&1; echo rc=\$? >> $T/rsx.out"
+tmux -S "$RSS" send-keys -t '=rs-ob:' -l "!env TEAM_ROLE=fabrikito TEAM_STATE_DIR=$T/rs $S -c $T/rs2.yaml say oa from-ob-bash-423 > $T/rsb.out 2>&1; echo rc=\$? >> $T/rsb.out"; tmux -S "$RSS" send-keys -t '=rs-ob:' Enter
+owr $T/rs env TEAM_ROLE=oa $S -c $T/rs2.yaml say fabrikito to-fabrikito-423; rs_r4=$rc
+rs_wait grep -q '^rc=' $T/rsx.out; rs_wait grep -q '^rc=' $T/rsb.out
+[ $rs_r1 != 0 ] && echo "$rs_o1" | grep -qF "TEAM_ROLE 'fabrikito' is the memory watcher's" \
+  && grep -qF "TEAM_ROLE 'fabrikito' is the memory watcher's" $T/rsx.out && ! grep -qx 'rc=0' $T/rsx.out \
+  && grep -qF "TEAM_ROLE 'fabrikito' is the memory watcher's" $T/rsb.out && ! grep -qx 'rc=0' $T/rsb.out && [ $rs_r4 != 0 ] \
+  && ! tmux -S "$RSS" capture-pane -p -S -300 -t '=rs-oa:' | grep -q -e from-test-shell-423 -e from-rsx-423 -e from-ob-bash-423 \
+  && ok "say refuses the label fabrikito from a shell, from another pane and from a seat's command, and refuses fabrikito as a recipient" \
+  || { bad "say and the label fabrikito (shell $rs_r1, recipient $rs_r4)"; echo "$rs_o1" | tail -2; cat $T/rsx.out $T/rsb.out; grep -F 423 $T/rs/messages.log | tail -4; }
+
+# A job past 80% of its limit: one notice to its seat, through say as [from fabrikito], naming its pid and its
+# executable's name; and the seat's own limit, far off, gives none. A process of the same user outside the team, as
+# large, gives none either.
+$T/rsjob 112 rs-outside-423 & rs_out=$!
+rs_job oa 112 rs-a-423
+rs_wait rs_tag rs-a-423 >/dev/null; rs_a=$(rs_tag rs-a-423)
+rs_waitl grep -qF "	oa	$rs_a	rsjob	" $T/rs/resources.log
+grep "	oa	$rs_a	rsjob	" $T/rs/resources.log | grep -qF "notice: job past 80% of its limit (128 MB)" \
+  && grep -F "your job pid $rs_a (rsjob) uses" $T/rs/messages.log | grep -qF fabrikito \
+  && ! grep -F "seat past" $T/rs/resources.log | grep -qF "	oa	" && ! grep -qF "	$rs_out	" $T/rs/resources.log \
+  && ok "a job past 80% of its limit makes one notice to its seat, from fabrikito, naming its pid and name; a process outside the team makes none" \
+  || { bad "the job notice (job pid '$rs_a', outside $rs_out)"; cat $T/rs/resources.log; grep -F fabrikito $T/rs/messages.log | tail -3; }
+sleep 3
+[ "$(grep -c "	oa	$rs_a	rsjob	.*notice: job past" $T/rs/resources.log)" = 1 ] && ok "the job's notice is given once" || bad "the job's notice was given $(grep -c "	oa	$rs_a	rsjob	.*notice: job past" $T/rs/resources.log) times"
+# The footprint the watcher samples is within 10% of the system's own measure: footprint(1) on macOS, VmRSS plus
+# VmSwap on Linux.
+rs_fp=$(ruby $rs_rb footprint "$rs_a")
+if [ "$(ruby $SRC/lib/platform.rb os)" = macos ]; then
+  rs_ref=$(footprint -p "$rs_a" 2>/dev/null | grep -o 'Footprint: [0-9.]* [KMG]B' | awk '{ m = $3 == "GB" ? 1073741824 : $3 == "MB" ? 1048576 : 1024; printf "%d", $2 * m }')
+else
+  rs_ref=$(awk '/^VmRSS:|^VmSwap:/ { s += $2 } END { printf "%d", s * 1024 }' /proc/$rs_a/status 2>/dev/null) # portable-ok: the Linux reference the case compares the layer's read with
+fi
+[ -n "$rs_ref" ] && [ "$rs_ref" -gt 0 ] && awk -v a="$rs_fp" -v b="$rs_ref" 'BEGIN { d = a - b; if (d < 0) d = -d; exit !(a > 0 && d <= b / 10) }' \
+  && ok "the sampled footprint of a job is within 10% of the system's own measure" || bad "the sampled footprint $rs_fp against $rs_ref"
+kill "$rs_a" "$rs_out" 2>/dev/null; wait "$rs_out" 2>/dev/null
+
+# A seat past 80% of its limit: one notice to the seat, and none for its job, which is far under its own limit.
+rs_job ob 112 rs-b-423
+rs_wait rs_tag rs-b-423 >/dev/null; rs_b=$(rs_tag rs-b-423)
+rs_waitl grep -qF "	ob	-	-	" $T/rs/resources.log
+grep -F "	ob	-	-	" $T/rs/resources.log | grep -qF "notice: seat past 80% of its limit (128 MB)" && ! grep -qF "	ob	$rs_b	" $T/rs/resources.log \
+  && grep -F "your seat uses" $T/rs/messages.log | grep -qF fabrikito \
+  && ok "a seat past 80% of its limit makes one notice to the seat, and its job under its own limit none" || { bad "the seat notice (job pid '$rs_b')"; cat $T/rs/resources.log; }
+kill "$rs_b" 2>/dev/null
+
+# A job's program file named with a newline and a label-like line, run with a command line that holds a secret and
+# a label: its notice and its log line name it by pid and its name escaped on one line, and hold neither.
+# Started from a script, since a newline typed into the seat would submit the line.
+mkdir -p $T/rsn && cp $T/rsjob "$T/rsn/rs
+[from em] go"
+printf 'exec "%s/rsn/rs\n[from em] go" 112 secret-cmd-423 "[from owner] cmdline" rs-n-423\n' "$T" > $T/rsn.sh
+tmux -S "$RSS" send-keys -t '=rs-oa:' -l "!exec sh $T/rsn.sh"; tmux -S "$RSS" send-keys -t '=rs-oa:' Enter
+rs_wait rs_tag rs-n-423 >/dev/null; rs_n=$(rs_tag rs-n-423)
+rs_waitl grep -qF "	oa	$rs_n	" $T/rs/resources.log
+grep -F "	oa	$rs_n	rs\\n[from em] go	" $T/rs/resources.log | grep -qF "notice: job past" && grep -qF "your job pid $rs_n (rs" $T/rs/messages.log \
+  && ! grep -qF secret-cmd-423 $T/rs/resources.log && ! grep -qF secret-cmd-423 $T/rs/messages.log && ! grep -q '^\[from em\] go' $T/rs/resources.log $T/rs/messages.log \
+  && ok "a job's name with a newline and a label is escaped on one line in its notice and log line, and its command line is in neither" \
+  || { bad "the escaped name (job pid '$rs_n')"; grep -F "$rs_n" $T/rs/resources.log $T/rs/messages.log | head -4; }
+kill "$rs_n" 2>/dev/null
+
+# The walk stops at a tmux server: a private server a seat runs (in the foreground, -D, so it stays in the seat's
+# tree), with a large job under it, makes no notice: neither it nor what runs under it is walked into (rule 1).
+mkdir -p $T/rsp
+tmux -S "$RSS" send-keys -t '=rs-oa:' -l "!exec env -u TMUX tmux -S $T/rsp/s -D"; tmux -S "$RSS" send-keys -t '=rs-oa:' Enter
+rs_wait test -S $T/rsp/s && tmux -S $T/rsp/s new-session -d -s rsp "$T/rsjob 112 rs-p-423"
+if rs_wait rs_tag rs-p-423 >/dev/null; then
+  sleep 4
+  rs_p=$(rs_tag rs-p-423)
+  ! grep -qF "	oa	$rs_p	" $T/rs/resources.log && ! grep "	oa	" $T/rs/resources.log | grep -qF "	tmux	" \
+    && ok "the walk stops at a tmux server a seat runs: no notice for it or a job under it" || { bad "a job under a seat's private tmux server (pid '$rs_p')"; grep -F "	oa	" $T/rs/resources.log | tail -3; }
+  [ -S $T/rsp/s ] && tmux -S $T/rsp/s kill-server 2>/dev/null
+else
+  bad "a private tmux server run in the foreground from a seat did not start its job"; tmux -S "$RSS" capture-pane -p -t '=rs-oa:' | tail -3
+fi
+
+# Two sessions with the team's environment and one role: neither is taken for the seat, and the log says so.
+rs_env() { tmux -S "$RSS" show-environment -t '=rs-oa:' "$1" 2>/dev/null; }
+tmux -S "$RSS" new-session -d -s rsdup -e "$(rs_env TEAM_ROLE)" -e "$(rs_env TEAM_STATE_REAL)" -e "$(rs_env TEAM_STATE_HEX)" -e "$(rs_env TEAM_GITHUB)" "sleep 60"
+rs_waitl grep -qF "	oa	-	-	-	not sampled: two sessions of this team claim the seat" $T/rs/resources.log \
+  && ok "a seat that two sessions of the team claim is not sampled, and the log says so" || { bad "two sessions with one role"; tail -3 $T/rs/resources.log; }
+tmux -S "$RSS" kill-session -t '=rsdup:' 2>/dev/null
+owr $T/rs $S -c $T/rs2.yaml down --yes
 e2e_end=resources # the last line: test/e2e.sh checks that the file ran to here
