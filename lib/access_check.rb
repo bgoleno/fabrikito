@@ -1,0 +1,264 @@
+# frozen_string_literal: true
+
+# Whether a seat can read its working folder and its temp folder, as its own claude sees them (#213). A seat runs
+# claude through the wrapper, and macOS privacy grants belong to that process tree: status and check run in another
+# shell, with other grants, and can read a folder the seat cannot (the 2026-11-01 field case: EPERM on a mounted
+# volume). So a hook the seat's claude starts checks, records what it saw, and status and check read the record.
+#
+#   access_check.rb record <state dir> <role> <event> <working folder> [<temp folder>]
+#       the hook (lib/access_check.sh), on SessionStart (event start) and Stop (event stop), named by the settings
+#   access_check.rb notices <state dir> <role>...
+#       for status and check: one NOTICE line for each of these roles whose record is not ok or cannot be read
+#
+# The record is <state>/access/<role>, one line of four tab-separated fields: the time (epoch seconds), the event
+# (start or stop), the working folder's class, and the temp folder's class or - when the seat has none. A class is
+# ok, denied (EPERM or EACCES: macOS privacy gives EPERM, a folder's mode EACCES), missing (ENOENT: a volume not
+# mounted, or the folder removed), slow (the listing did not end within LIMIT) or error (anything else). No path,
+# error text or name from a folder goes into the record: the paths are the team file's, and status knows them.
+#
+# A folder is read by listing it, as ls, git and the Read tool did when the field case failed; a stat alone can
+# pass where a listing fails. Nothing is written in the folder and no git is run there. Each listing runs in a
+# child process of its own, both at once, and one that has not ended by LIMIT is left (a listing blocked on a hung
+# volume may not even die of a KILL): the hook still ends inside its own 5-second timeout.
+#
+# The hook is observability, so it fails open: whatever goes wrong, it writes nothing and exits 0. It prints only
+# at a session start, one fixed line when a folder is not ok, so a seat that comes back after a restart or a
+# compaction knows at once instead of working somewhere else. At a stop it prints nothing (a Stop hook's output is
+# not for the seat). The record is written as lib/turn_state.rb writes its own: a new owner-only file renamed over
+# it, never through a link, a hard link or anything but a regular file, and never in a folder that is a link.
+module AccessCheck
+  EVENTS = %w[start stop].freeze
+  CLASSES = %w[ok denied missing slow error].freeze
+  # A role id as lib/team_config.rb takes one (ID_RE): the record's file name, so nothing else may be one.
+  ROLE_RE = /\A[a-z][a-z0-9]*\z/.freeze
+  TIME_RE = /\A[0-9]{1,12}\z/.freeze
+  # Seconds a listing may take. The hook's timeout in the settings is 5: two listings run side by side, so the
+  # whole run is one ruby start, LIMIT, and the write.
+  LIMIT = 3
+  # The test's stand-in for a slow volume (test/e2e/hooks.sh): each listing first sleeps this many seconds (1 to 9).
+  # Set in a seat's environment, it can only make that seat's record say slow: a false notice, never a hidden one.
+  TEST_SLEEP = 'FABRIKITO_ACCESS_TEST_SLEEP'
+  CODES = { 0 => 'ok', 10 => 'denied', 11 => 'missing', 12 => 'error' }.freeze
+  # The heading of the troubleshooting entry the notice points to (docs/troubleshooting.md, #213 part (a)).
+  ENTRY = 'A seat that could read its worktree now gets "Operation not permitted"'
+
+  module_function
+
+  def dir_of(state_dir)
+    File.join(state_dir, 'access')
+  end
+
+  # A child that lists path and exits with its class's code. exit! so the child runs no at_exit of the parent's.
+  def start_listing(path)
+    fork do
+      s = ENV[TEST_SLEEP].to_s
+      sleep(s.to_i) if s =~ /\A[1-9]\z/
+      code = begin
+        Dir.children(path)
+        0
+      rescue Errno::EPERM, Errno::EACCES
+        10
+      rescue Errno::ENOENT
+        11
+      rescue StandardError
+        12
+      end
+      exit!(code)
+    end
+  rescue StandardError
+    nil
+  end
+
+  # The class of each path, listed side by side, each within LIMIT seconds of the start.
+  def classes(paths)
+    pids = paths.map { |p| start_listing(p) }
+    out = Array.new(paths.size)
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + LIMIT
+    loop do
+      pids.each_with_index do |pid, i|
+        next if out[i]
+
+        if pid.nil?
+          out[i] = 'error'
+          next
+        end
+        begin
+          _, st = Process.waitpid2(pid, Process::WNOHANG)
+          out[i] = st.exited? ? CODES.fetch(st.exitstatus, 'error') : 'error' if st
+        rescue SystemCallError
+          out[i] = 'error'
+        end
+      end
+      break if out.all?
+      break if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+
+      sleep 0.02
+    end
+    pids.each_with_index do |pid, i|
+      next if out[i]
+
+      out[i] = 'slow'
+      begin
+        Process.kill(:KILL, pid)
+        Process.waitpid(pid, Process::WNOHANG)
+      rescue SystemCallError
+        nil
+      end
+    end
+    out
+  end
+
+  # The record at path: { time:, event:, work:, tmp: }, nil when there is none, :bad when what is there is a regular
+  # file that does not hold a record, and :unsafe when it is anything but a regular file with one link (a symlink, a
+  # hard link, a FIFO, a folder), which is never opened, written or replaced (#194, #206). Opened without following a
+  # link and without waiting, and the open file must be the one lstat saw.
+  def read(path)
+    st = File.lstat(path)
+    return :unsafe unless st.file? && st.nlink == 1
+
+    File.open(path, File::RDONLY | File::NOFOLLOW | File::NONBLOCK) do |f|
+      fs = f.stat
+      return :unsafe unless fs.file? && fs.nlink == 1 && fs.dev == st.dev && fs.ino == st.ino
+
+      parse(f.read(256).to_s)
+    end
+  rescue Errno::ENOENT
+    nil
+  rescue SystemCallError, IOError
+    :unsafe
+  end
+
+  def parse(text)
+    f = text.chomp("\n").split("\t", -1)
+    return :bad unless f.size == 4 && f[0] =~ TIME_RE && EVENTS.include?(f[1]) && CLASSES.include?(f[2])
+    return :bad unless f[3] == '-' || CLASSES.include?(f[3])
+
+    { time: f[0].to_i, event: f[1], work: f[2], tmp: f[3] }
+  end
+
+  # The folder, made owner-only when it is not there. False when what is there is not a real folder.
+  def ready_dir(dir)
+    begin
+      Dir.mkdir(dir, 0o700)
+    rescue Errno::EEXIST
+      nil
+    end
+    File.lstat(dir).directory?
+  rescue SystemCallError
+    false
+  end
+
+  # Written whole: a new file of this run's own (EXCL, NOFOLLOW, mode 600), renamed over the record. Just before the
+  # rename the record's name is looked at again, and anything but a regular file with one link there is left alone.
+  def write(dir, path, role, line)
+    tmp = File.join(dir, ".#{role}.#{Process.pid}.#{rand(1 << 32).to_s(16)}.tmp")
+    made = false
+    begin
+      File.open(tmp, File::WRONLY | File::CREAT | File::EXCL | File::NOFOLLOW, 0o600) do |f|
+        made = true
+        f.write(line)
+      end
+      return if read(path) == :unsafe
+
+      File.rename(tmp, path)
+      made = false
+    ensure
+      begin
+        File.unlink(tmp) if made
+      rescue SystemCallError
+        nil
+      end
+    end
+  end
+
+  # The one line a session start prints when a folder is not ok, else nil. Only the folders and classes vary.
+  def start_line(work, tmp)
+    bad = []
+    bad << ['working folder', work] unless work == 'ok'
+    bad << ['temp folder', tmp] unless tmp.nil? || tmp == 'ok'
+    return nil if bad.empty?
+
+    "fabrikito: your #{bad.map(&:first).join(' and ')} cannot be read from this session (#{bad.map(&:last).join(', ')}). " \
+      'Tell the EM, and do not work outside your worktree.'
+  end
+
+  # The hook. Returns the line to print, or nil. The record is written first, and the line is returned whether or
+  # not the write could be made: the seat needs to know even when the state folder is on the lost volume too.
+  def record(state_dir, role, event, work, tmp)
+    return nil unless EVENTS.include?(event) && role =~ ROLE_RE && !state_dir.to_s.empty? && !work.to_s.empty?
+
+    paths = [work]
+    paths << tmp unless tmp.to_s.empty?
+    got = classes(paths)
+    w = got[0]
+    t = got[1]
+    begin
+      dir = dir_of(state_dir)
+      if ready_dir(dir)
+        path = File.join(dir, role)
+        write(dir, path, role, [Time.now.to_i, event, w, t || '-'].join("\t") + "\n") unless read(path) == :unsafe
+      end
+    rescue StandardError
+      nil
+    end
+    event == 'start' ? start_line(w, t) : nil
+  end
+
+  def age(s)
+    return "#{s}s" if s < 60
+    return "#{s / 60}m" if s < 3600
+    return "#{s / 3600}h" if s < 86_400
+
+    "#{s / 86_400}d"
+  end
+
+  # The notice for one record, or nil when there is none to give. Only computed values: the time, the age, the
+  # folders and their classes, all from the closed sets above, so nothing from the file reaches the terminal as text.
+  def notice(role, cur, now)
+    return nil if cur.nil?
+    return "NOTICE #{role}: its access record cannot be read" unless cur.is_a?(Hash) && cur[:time] <= now + 60
+
+    bad = []
+    bad << "working folder (#{cur[:work]})" unless cur[:work] == 'ok'
+    bad << "temp folder (#{cur[:tmp]})" unless %w[ok -].include?(cur[:tmp])
+    return nil if bad.empty?
+
+    at = Time.at(cur[:time]).strftime('%Y-%m-%dT%H:%M:%S')
+    "NOTICE #{role}: at #{at} (#{age([now - cur[:time], 0].max)} ago) the seat could not read its #{bad.join(' and its ')}. " \
+      "See docs/troubleshooting.md: #{ENTRY}. Do not move its work outside the team's worktrees."
+  end
+
+  def notices(state_dir, roles)
+    now = Time.now.to_i
+    dir = dir_of(state_dir)
+    safe = begin
+      File.lstat(dir).directory?
+    rescue Errno::ENOENT
+      return
+    rescue SystemCallError
+      false
+    end
+    roles.each do |r|
+      next unless r =~ ROLE_RE
+
+      line = safe ? notice(r, read(File.join(dir, r)), now) : "NOTICE #{r}: its access record cannot be read"
+      puts line if line
+    end
+  end
+end
+
+if $PROGRAM_NAME == __FILE__
+  case ARGV[0]
+  when 'record'
+    begin
+      line = AccessCheck.record(ARGV[1], ARGV[2], ARGV[3], ARGV[4], ARGV[5])
+      puts line if line
+    rescue StandardError
+      nil
+    end
+  when 'notices' then AccessCheck.notices(ARGV[1], ARGV[2..-1])
+  else
+    warn 'usage: access_check.rb record <state dir> <role> <event> <working folder> [<temp folder>] | notices <state dir> <role>...'
+    exit 2
+  end
+end
