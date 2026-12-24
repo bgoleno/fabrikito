@@ -54,12 +54,22 @@ end
 # Team and prompt files are UTF-8 whatever the locale. Under LC_ALL=C, or with no locale set (cron,
 # env -i), File.read would tag them US-ASCII and the first non-ASCII byte in a prompt would make
 # the placeholder pass raise, which stops render and every command that validates the file (#72).
-def read_utf8(path)
-  s = File.read(path, encoding: 'UTF-8')
+#
+# A file that passed its File.file? test but cannot be read (mode 000; removed or replaced since) stops here with one
+# line naming it, as a missing prompt file stops, never with a ruby backtrace (#825). It stops: an empty string in
+# its place would start every seat without prompts.common, which carries the hard rules. The reason is the system's
+# text for the error number, without the path ruby adds to its message; die escapes the path as every path it
+# prints. what names the file in both lines, where the path alone does not say which file it is (a host file).
+def read_utf8(path, what = path)
+  s = begin
+    File.read(path, encoding: 'UTF-8')
+  rescue SystemCallError => e
+    die "#{what} could not be read (#{e.errno ? SystemCallError.new(nil, e.errno).message : e.class.name})"
+  end
   return s if s.valid_encoding?
 
   line = s.each_line.find_index { |l| !l.valid_encoding? }.to_i + 1
-  die "#{path} is not valid UTF-8 (line #{line})"
+  die "#{what} is not valid UTF-8 (line #{line})"
 end
 
 # Strings from outside the team file are tagged by the locale too: environment values, the home
@@ -540,9 +550,7 @@ class TeamConfig
 
     die "#{hp}, the host file of #{@path}, is not a regular file" unless File.file?(hp)
     begin
-      h = YAML.safe_load(read_utf8(hp), permitted_classes: [], aliases: false)
-    rescue SystemCallError => e
-      die "#{hp}, the host file of #{@path}, could not be read (#{e.message})"
+      h = YAML.safe_load(read_utf8(hp, "#{hp}, the host file of #{@path},"), permitted_classes: [], aliases: false)
     rescue Psych::Exception => e
       die "#{hp}, the host file of #{@path}, does not parse: #{e.message}"
     end

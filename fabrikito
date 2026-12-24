@@ -1121,6 +1121,22 @@ require_worktree_list() {
     die "cannot list the worktrees of $REPO with 'git worktree list --porcelain -z' (needs git 2.36 or later)"
 }
 
+# wt_presence <path>: whether a registered worktree's path is there (#822), as "here", "gone" (no such file,
+# or a part of the path is no folder: ENOENT, ENOTDIR) or "unread <errno>" when it cannot be looked up from
+# here (tl on #833): EACCES from a folder above it this user cannot enter, EPERM from macOS's privacy rules
+# for a program started from tmux (#213), or any other error. [ -d ] is false for all three, and only "gone"
+# is one that git worktree prune may be advised for: prune drops every worktree git cannot see.
+wt_presence() {
+  ruby --disable-gems -e '
+    begin
+      File.stat(ARGV[0]); print "here"
+    rescue Errno::ENOENT, Errno::ENOTDIR
+      print "gone"
+    rescue SystemCallError => e
+      print "unread ", e.class.name.split("::").last
+    end' -- "$1" || printf 'unread ruby-failed'
+}
+
 # Registered worktrees of the repo with this folder name that are not at the expected path, each
 # ended by a NUL (worktree_paths). The name is taken with ${p##*/}, not basename: $(basename ...)
 # would drop a newline that ends the path.
@@ -1315,7 +1331,7 @@ resume_notice() {
 # may hold a seat's unfinished work. A seat with a resume record that names a branch starts on that branch instead
 # (resume_read), and one whose record is refused is not made: its role goes in UP_REFUSED.
 ensure_worktree() {
-  local id=$1 dir url legacy p why byhand copy t n
+  local id=$1 dir url legacy here unread p why byhand copy t n
   dir=$(workdir "$id")
   # A link at the seat's own path is refused whatever it leads to, even nowhere yet (#710): the main
   # checkout, another seat's worktree, a worktree no role names. A worktree is made there by up, as a folder.
@@ -1354,10 +1370,25 @@ ensure_worktree() {
     return 0
   fi
   require_worktree_list
-  legacy=""
-  while IFS= read -r -d '' p; do legacy="$legacy${legacy:+, }$(log_field "$p")"; done < <(other_worktrees_named "$(cfg role "$id" worktree_name)" "$dir")
+  legacy="" here=0 unread=""
+  while IFS= read -r -d '' p; do
+    legacy="$legacy${legacy:+, }$(log_field "$p")"
+    case $(wt_presence "$p") in
+      here) here=1 ;;
+      gone) ;;
+      *) unread="$unread${unread:+, }$(log_field "$p")" ;;
+    esac
+  done < <(other_worktrees_named "$(cfg role "$id" worktree_name)" "$dir")
   if [ -n "$legacy" ]; then
-    die "'$id' already has a worktree elsewhere ($legacy). Stop the seat and run: $SELF_Q -c $CONFIG_Q migrate $id"
+    # With one of them on disk, migrate is the step: it removes that one, and names git worktree prune for any
+    # that is not there. With none on disk (#822), as on a checkout copied from another host, which keeps that
+    # host's worktrees registered, migrate has nothing to move, so up names prune itself, to be checked with
+    # -n first, and prunes nothing: the path may be on a volume that is not mounted. A path up cannot look up
+    # (tl on #833: a folder above it this user cannot enter, or macOS's privacy rules, #213) may hold a
+    # worktree that is there, which prune would drop as it drops every worktree git cannot see: no prune then.
+    [ "$here" = 0 ] || die "'$id' already has a worktree elsewhere ($legacy). Stop the seat and run: $SELF_Q -c $CONFIG_Q migrate $id"
+    [ -z "$unread" ] || die "'$id' already has a worktree elsewhere ($legacy), and up cannot tell whether it is on disk: it cannot look up $unread from here (a folder above it that this user cannot enter, or one macOS keeps from programs started from tmux). Look at that path from a shell that can read it. Do not run git worktree prune for it: prune drops the listing of every worktree git cannot see, one that is there included"
+    die "'$id' already has a worktree elsewhere ($legacy), registered but not on disk, as on a checkout copied from another host: migrate has nothing to move there. If that path is on a volume that is not mounted, mount it, then run the same up command again. Otherwise list what prune would drop: git -C $(shell_q "$REPO") worktree prune -n -v. If it names only worktrees that are gone, run: git -C $(shell_q "$REPO") worktree prune, then the same up command again"
   fi
   require_volume
   url=$(git -C "$REPO" remote get-url origin)
@@ -3317,12 +3348,12 @@ cmd_say() {
   umask 077
   mkdir -p "$STATE" 2>/dev/null || die "could not make the state folder $STATE"   # mkdir's own error names it unescaped (#759)
   throwaway_claim
-  # The log is appended to with >>, which follows a link (#194, sec on #174): a seat could put one at
-  # messages.log after up, and every say's line would then be written wherever it points (and a FIFO
-  # there would hang say). So say refuses before it delivers anything (fail closed), writes no line,
-  # and the note at the end says so. The check is not atomic with the append, so it is made again
-  # just before it. Anything else that cannot be appended to (a folder, a file without write
-  # permission) fails the append itself, after the delivery, as before (#128).
+  # A seat could put a link at messages.log after up (#194, sec on #174), and every say's line would then be
+  # written wherever it points (and a FIFO there would hang say). So say refuses before it delivers anything
+  # (fail closed), writes no line, and the note at the end says so. It checks again just before the append,
+  # and the append itself (log_append, #803) refuses one put there after that check. Anything else that
+  # cannot be appended to (a folder, a file without write permission) fails the append itself, after the
+  # delivery, as before (#128).
   if log_unsafe && [ -z "$why" ]; then
     why="$(log_field "$LOG") is a symlink, a FIFO or a hard link, and say does not write through one: report it to the EM (only a seat could have put it there). Do not delete this file: it may be the real one, with a second name made elsewhere. Remove the other name, or move this file aside"
   fi
@@ -3383,28 +3414,27 @@ cmd_say() {
     if triage_role "$to"; then body="[body not logged: $to]"
     elif triage_role "$from"; then body="[body not logged: $(log_field "$from")]"
     else body=$(log_field "$*"); fi
-    # The shell's own message for a log that cannot be opened names the log's path, so it is caught
-    # and shown escaped, as the note below shows the path (#744).
+    # Every field is escaped (each a ruby run) and the whole record built first, then log_append writes it in
+    # one write, so another append (the SendMessage hook, another say) lands before or after it, never inside
+    # it: not between two parts of a line (sec on #800), nor inside a line over 1 KB, which bash 3.2's printf
+    # wrote in 1 KB pieces (#803). A say all that tried the seats is one record of one line per seat.
+    lfrom=$(log_field "$from") ldate=$(date '+%Y-%m-%dT%H:%M:%S')
     if [ ${#seats[@]} -gt 0 ]; then
-      # Every field is escaped (each a ruby run) and every line built first, then one printf appends them
-      # all, so no ruby run falls between two parts of a line. A line written in parts would let another
-      # append (the SendMessage hook, another say) land inside it (sec on #800). One printf is not one
-      # write: bash 3.2's stdout is line-buffered with a 1024-byte buffer, so it writes each line on its
-      # own, and a line over 1 KB in 1 KB pieces, which another append can still split (#803).
       # The body is the same on each: a say to all is not one to a security seat, so all:sec keeps
       # it, as the say all line did.
-      lines="" lfrom=$(log_field "$from") ldate=$(date '+%Y-%m-%dT%H:%M:%S') i=0
+      lines="" i=0
       while [ $i -lt ${#seats[@]} ]; do
         lines="$lines$ldate"$'\t'"$lfrom"$'\t'"all:${seats[$i]}"$'\t'"${sstats[$i]}"$'\t'"$body"
         [ -z "${swhys[$i]}" ] || lines="$lines"$'\t'"$(log_field "${swhys[$i]}")"
         lines="$lines"$'\n'
         i=$((i + 1))
       done
-      lerr=$( { printf '%s' "$lines" >>"$LOG"; } 2>&1 ) || lrc=$?
     else
-      lerr=$( { printf '%s\t%s\t%s\t%s\t%s\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "$(log_field "$from")" "$to" \
-        "$([ "$rc" -eq 0 ] && echo delivered || echo NOT-DELIVERED)" "$body" >>"$LOG"; } 2>&1 ) || lrc=$?
+      lines="$ldate"$'\t'"$lfrom"$'\t'"$to"$'\t'"$([ "$rc" -eq 0 ] && echo delivered || echo NOT-DELIVERED)"$'\t'"$body"$'\n'
     fi
+    # Why the append failed names the log's path, so it is caught and shown escaped, as the note below
+    # shows the path (#744).
+    lerr=$(printf '%s' "$lines" | log_append "$LOG" 2>&1) || lrc=$?
     [ -z "$lerr" ] || printf '%s\n' "$(log_field "$lerr")" >&2
   fi
   # Read in full before writing, so that nothing is written to the terminal when nothing was held.
@@ -3431,6 +3461,29 @@ log_unsafe() {
   # A link count that cannot be read while the file is still there is taken as a second name; a file
   # gone since the -f test is not one (it is made anew).
   [ -L "$f" ] || [ -p "$f" ] || { [ -f "$f" ] && [ "$(fs_links "$f" || { [ -e "$f" ] && echo 2; } || echo 1)" -gt 1 ]; }
+}
+
+# log_append <file>: appends what it reads on stdin to <file> in one write (#803), as lib/log_message.sh
+# appends the SendMessage hook's line, so that neither splits the other's record. bash's >> is no such
+# write: bash 3.2's printf writes a line over 1 KB in 1 KB pieces, and another append can land between
+# two. The open is the hook's: append mode, never through a symlink (NOFOLLOW), no waiting on a FIFO
+# (NONBLOCK), created for the owner only, and what was opened must be a regular file with one link, so
+# the check log_unsafe makes before is made again on the file that is written (#194, #206). The record
+# comes on stdin, not as an argument, which an argument's size limit (128 KB on Linux) would cap. Status 0
+# when all of it was written in that one write; else 1, and why on stderr, naming the file.
+log_append() {
+  ruby --disable-gems -e '
+    f = ARGV[0]; s = STDIN.binmode.read
+    begin
+      File.open(f, File::WRONLY | File::APPEND | File::CREAT | File::NOFOLLOW | File::NONBLOCK, 0o600) do |io|
+        st = io.stat
+        abort "#{f} is not a regular file with one link (#{st.ftype}, #{st.nlink} links)" unless st.file? && st.nlink == 1
+        n = io.syswrite(s)
+        abort "#{f}: #{n} of #{s.bytesize} bytes written" unless n == s.bytesize
+      end
+    rescue SystemCallError, IOError => e
+      abort "#{e.class}: #{e.message}"
+    end' -- "$1"
 }
 
 # send_one, with what it prints held for cmd_say to show after the log line (#128).

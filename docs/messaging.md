@@ -277,9 +277,9 @@ reads `<log_field failed>`. The escaping is reversible: `printf '%b' "<field>"` 
 the original text.
 
 A `say all` tries every seat but the sender, a seat that is down included, and appends one line per seat
-it tried, in the team file's order ([#289](../../../issues/289)). It writes each line on its own, so
-another append to the log lands between two lines, never inside one, except in a line over 1 KB: bash 3.2
-writes that in 1 KB pieces, and another append can land between them ([#803](../../../issues/803)). The
+it tried, in the team file's order ([#289](../../../issues/289)). `say` writes its record, the one line
+or all of a `say all`'s lines, in one write, as `lib/log_message.sh` writes its line, so another append to
+the log lands before or after it, never inside it, however long its lines are ([#803](../../../issues/803)). The
 fields are as above, with `all:<role>` as the recipient (`all:w1`). A `NOT-DELIVERED` line has a sixth
 field: the reason `say` printed for that seat, after "not delivered: " (`w2 is down (tt-w2)`), escaped as the message is, with
 `; ` between two reasons. A `delivered` line has five fields. A `say all` that is refused before any seat
@@ -312,9 +312,11 @@ FIFO or a hard link (a file with a second name), `say` delivers nothing and writ
 why, says the record could not be written, and exits with status 1. Only a seat could put one there;
 do not delete the file (it may be the real one, with a second name made elsewhere): remove the other
 name, or move this file aside. `say` makes that check before it delivers and again just before it
-appends (`flush` makes it once, just before it appends its line), and the check and the append are
-two steps, so a link put there in the moment between them is written through. `lib/log_message.sh` (below) has no such gap: it opens the log without following a
-symlink and writes only to a regular file with one link, so there a link costs that line.
+appends, and its append has no gap after the check: as `lib/log_message.sh` (below) does, it opens the log
+without following a symlink and writes only to a regular file with one link, so a link put there after the
+check costs the line, which `say` then says it could not write ([#803](../../../issues/803)). `flush` makes
+the check once, just before it appends its line, and the check and its append are two steps, so a link put
+there in the moment between them is written through.
 
 Each `SendMessage` from a seat appends one line in the same format, written by `lib/log_message.sh`, a
 `PostToolUse` and `PostToolUseFailure` hook on `SendMessage` in every seat's settings:
