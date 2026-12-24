@@ -63,10 +63,12 @@ hgs() { printf '{"session_id":"s1","source":"startup"}' | perl -e 'alarm 30; chd
   rc=$?; out=$(cat "$T/sout"); err=$(cat "$T/serr"); }
 # hg_first <file> <folder>: in each shell there is, a command that runs the file first, as the Bash tool
 # does, with another tmux first on its PATH, finds <folder>/tmux: the folder is first, and the PATH it had
-# is still its end.
-hg_first() { local s p
+# is still its end. zsh is run with -f: without it, it reads the host's own .zshenv first, and one that
+# changes PATH would fail the case for a reason that is not the line's (tl on #866).
+hg_first() { local s p f
   for s in bash sh zsh; do command -v "$s" >/dev/null 2>&1 || continue
-    p=$(PATH=$HG/real:$PATH "$s" -c '. "$1" && command -v tmux && printf "%s\n" "$PATH"' x "$1" 2>&1)
+    f=; [ "$s" != zsh ] || f=-f
+    p=$(PATH=$HG/real:$PATH "$s" $f -c '. "$1" && command -v tmux && printf "%s\n" "$PATH"' x "$1" 2>&1)
     case $p in "$2/tmux"$'\n'"$2:$HG/real:$PATH" | "$2/tmux"$'\n'"$2:"*":$HG/real:$PATH") ;; *) echo "$s: $p"; return 1 ;; esac
   done; }
 hg_lines() { { wc -l < "$1"; } 2>/dev/null | tr -d ' '; }

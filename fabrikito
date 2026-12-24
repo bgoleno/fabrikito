@@ -2094,6 +2094,8 @@ cmd_up() {
         echo 'unset BASH_ENV ENV'
         printf 'export PATH=%q:"$PATH"\n' "$guard"
         printf 'export TEAM_TMUX_GUARD=%q\n' "$guard"
+        echo '# TMUX_GUARD_DIR too: an up run from inside this seat is then a guarded run as well (#353).'
+        printf 'export TMUX_GUARD_DIR=%q\n' "$guard"
         printf 'export TMUX_GUARD_ROOTS=%q\n' "$TMUX_GUARD_ROOTS"
         [ -z "${TMUX_GUARD_REAL+set}" ] || printf 'export TMUX_GUARD_REAL=%q\n' "$TMUX_GUARD_REAL"
         [ -z "${TMUX_GUARD_LOG+set}" ] || printf 'export TMUX_GUARD_LOG=%q\n' "$TMUX_GUARD_LOG"
@@ -2135,11 +2137,18 @@ cmd_up() {
     # BASH_ENV and ENV are emptied for the pane: the file they name is read by the bash that the typed line
     # starts, by the launch script and by every bash or sh script run from the pane, each time after PATH was
     # set, so it could put another tmux first (sec on #353). The launch script unsets them for the seat.
+    # PROMPT_COMMAND is emptied too: the pane's bash is interactive and runs it before each prompt, whatever
+    # --noprofile and --norc keep it from reading, so one left in the tmux server's environment could put
+    # another tmux first there (tl on #866). A function exported into that environment is not held: bash
+    # imports it whatever these options say, and one named for any command could stand in for it, not only
+    # one named tmux (docs/testing.md, The tmux guard). TMUX_GUARD_DIR goes to the seat so that an up run
+    # from inside it is guarded as well, where the server's environment may hold none or another.
     if [ -n "$guard" ]; then
       PATH="$guard:$PATH" tmux_call_fresh new-session -d -s "$sess" -c "$dir" -x 220 -y 50 \
         -e "TEAM_ROLE=$r" -e "TEAM_CONFIG=$CONFIG" -e "TEAM_SCRIPT=$SELF" ${TEAM_STATE_DIR+-e "TEAM_STATE_DIR=$STATE"} \
         -e "TEAM_STATE_REAL=$sreal" -e "TEAM_STATE_HEX=$shex" -e "TEAM_CONFIG_HEX=$fhex" -e "TEAM_GITHUB=$GITHUB" -e "TEAM_LAUNCH=$launch" \
-        -e "PATH=$guard:$PATH" -e "TEAM_TMUX_GUARD=$guard" -e "TMUX_GUARD_ROOTS=$TMUX_GUARD_ROOTS" -e BASH_ENV= -e ENV= \
+        -e "PATH=$guard:$PATH" -e "TEAM_TMUX_GUARD=$guard" -e "TMUX_GUARD_DIR=$guard" -e "TMUX_GUARD_ROOTS=$TMUX_GUARD_ROOTS" \
+        -e BASH_ENV= -e ENV= -e PROMPT_COMMAND= \
         ${TMUX_GUARD_REAL+-e "TMUX_GUARD_REAL=$TMUX_GUARD_REAL"} ${TMUX_GUARD_LOG+-e "TMUX_GUARD_LOG=$TMUX_GUARD_LOG"} \
         "$BASH" --noprofile --norc -i
     else
