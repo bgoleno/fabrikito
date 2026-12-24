@@ -175,7 +175,10 @@ rs_wait rs_tag rs-b-423 >/dev/null; rs_b=$(rs_tag rs-b-423)
 rs_waitl grep -qF "	ob	-	-	" $T/rs/resources.log
 grep -F "	ob	-	-	" $T/rs/resources.log | grep -qF "notice: seat past 80% of its limit (128 MB)" && ! grep -qF "	ob	$rs_b	" $T/rs/resources.log \
   && grep -F "your seat uses" $T/rs/messages.log | grep -qF fabrikito \
-  && ok "a seat past 80% of its limit makes one notice to the seat, and its job under its own limit none" || { bad "the seat notice (job pid '$rs_b')"; cat $T/rs/resources.log; }
+  && ok "a seat past 80% of its limit makes one notice to the seat, and its job under its own limit none" || { bad "the seat notice (job pid '$rs_b')"; date +%H:%M:%S; cat $T/rs/resources.log; grep -F -e fabrikito -e ob $T/rs/messages.log | tail -4
+       tmux -S "$RSS" capture-pane -p -t '=rs-ob:' | grep . | tail -4; ps -o pid=,ppid=,stat=,args= -p "${rs_b:-1}"
+       tmux -S "$RSS" list-panes -a -F '#{session_id} #{session_name} #{pane_pid}'; ps -ax -o pid=,ppid=,args= | grep -F -e 'lib/resources.rb' -e ' say ' | grep -v grep
+       ruby $rs_rb footprint "${rs_b:-1}"; sleep 10; echo "10 s later:"; tail -3 $T/rs/resources.log; }
 kill "$rs_b" 2>/dev/null
 
 # A job's program file named with a newline and a label-like line, run with a command line that holds a secret and
