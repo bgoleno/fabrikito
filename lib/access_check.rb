@@ -21,7 +21,9 @@
 # child process of its own, both at once, and one that has not ended by LIMIT is left (a listing blocked on a hung
 # volume may not even die of a KILL): the hook still ends inside its own 5-second timeout. A child holds none of the
 # hook's own streams (they go to /dev/null first), so one that is left cannot keep the hook's output open after the
-# hook has exited (a second reader on #213).
+# hook has exited (a second reader on #213). While a volume hangs, each check can leave one such child per folder
+# that hangs, so they add up turn by turn until the volume comes back or the seat is restarted. The parent lets go of
+# the streams too before it writes the record (tl2 on #881), since the state folder can be on the lost volume.
 #
 # The hook is observability, so it fails open: whatever goes wrong, it writes nothing and exits 0. It prints only
 # at a session start, one fixed line when a folder is not ok, so a seat that comes back after a restart or a
@@ -191,6 +193,16 @@ module AccessCheck
       'Tell the EM, and do not work outside your worktree.'
   end
 
+  # Points this process's stdin, stdout and stderr at /dev/null. False when that fails.
+  def release_streams
+    $stdin.reopen(File::NULL)
+    $stdout.reopen(File::NULL, 'w')
+    $stderr.reopen(File::NULL, 'w')
+    true
+  rescue StandardError
+    false
+  end
+
   # The hook. At a session start the line (when there is one) is printed and flushed before the record is written: the
   # seat needs it even when the state folder is on the lost volume too, where a write that hangs would run the hook
   # into its timeout and lose what it had not printed yet (a second reader on #213).
@@ -211,6 +223,11 @@ module AccessCheck
         nil
       end
     end
+    # Then the hook's streams are let go before the write, as the listing children's are: on the lost volume the
+    # write itself can block, the hook's timeout then ends lib/access_check.sh, and this ruby, its child, would live on
+    # holding the pipe Claude Code reads the hook's output from (tl2 on #881). If they cannot be let go, no write.
+    return unless release_streams
+
     begin
       dir = dir_of(state_dir)
       if ready_dir(dir)

@@ -299,7 +299,9 @@ Options:
   - The classes: `denied` (the listing was refused: macOS privacy, or the folder's mode), `missing`
     (not there: a volume that is not mounted, or a folder removed), `slow` (the listing did not end in 3
     seconds: a volume that hangs) and `error` (anything else). The fix is the troubleshooting entry's: a
-    restart through the wrapper, after a handoff if the seat can still write its note.
+    restart through the wrapper, after a handoff if the seat can still write its note. A listing blocked
+    on a hung volume may not end even when it is killed, so while the volume hangs each turn can leave one
+    such process for each folder that hangs, until the volume comes back or the seat is restarted.
   - The time and age are the record's. A seat that is idle is not checked until its next turn, so an old
     record can be out of date either way. When the state folder is on the volume that was lost, the hook
     cannot write and the record keeps its last time: an old age can mean that too.

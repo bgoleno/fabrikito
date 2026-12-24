@@ -505,6 +505,45 @@ rm -f "$AC/access"; printf 'x' > $AC/access
 acr start "$T/acgone"; [ $rc = 0 ] && [ "$out" = "$(acline 'working folder' missing)" ] && [ "$(cat $AC/access)" = x ] \
   && ok "access check: a file where the record folder goes is left alone, and a session start still prints its line" || { bad "access check: a file at the record folder (rc=$rc)"; echo "$out"; }
 rm -f "$AC/access"
+# A write that blocks (the state folder on the lost volume, tl2 on #881): the hook's ruby lets go of its streams
+# before it writes, so whoever reads its output gets the end of it at once, the start line included, while the
+# write still waits. The stand-in loads lib/access_check.rb and makes the record folder's setup write its pid to a
+# mark and wait 4 seconds. Read through $(...), which returns only when every holder of the pipe has let go of it:
+# the record is not there yet when it returns. Without the release, $(...) waits for the write and the record is.
+cat > $T/ac-wslow.rb <<'EOF'
+load ARGV.shift
+module AccessCheck
+  class << self
+    alias_method :ready_dir_now, :ready_dir
+    def ready_dir(dir)
+      File.write(ENV['ACWS_MARK'], Process.pid.to_s)
+      sleep 4
+      ready_dir_now(dir)
+    end
+  end
+end
+a = ARGV
+AccessCheck.record(a[0], a[1], a[2], a[3], a[4])
+EOF
+acx=""
+for acev in start stop; do
+  rm -f "$ACR" "$T/ac-wmark"
+  out=$(ACWS_MARK="$T/ac-wmark" ruby --disable-gems $T/ac-wslow.rb $SRC/lib/access_check.rb $AC w9 $acev "$T/acgone" &)
+  acgot=$([ -e "$ACR" ] && echo there || echo none)
+  # The mark may come just after $(...) has returned: the stand-in writes it once the streams are let go.
+  for aci in $(seq 1 20); do [ -s "$T/ac-wmark" ] && break; sleep 0.1; done
+  acp=$(cat "$T/ac-wmark" 2>/dev/null)
+  if [ $acev = start ]; then acwant=$(acline 'working folder' missing); else acwant=""; fi
+  [ "$out" = "$acwant" ] && [ $acgot = none ] && [ -n "$acp" ] || acx="$acx [$acev: out='$out' record=$acgot mark='$acp']"
+  # Then the write ends: the record is there, missing, within the wait.
+  for aci in $(seq 1 60); do [ -e "$ACR" ] && break; sleep 0.1; done
+  [ "$(acf 2)" = $acev ] && [ "$(acf 3)" = missing ] || acx="$acx [$acev: no record after the wait: '$(cat "$ACR" 2>/dev/null)']"
+  # The stand-in ends by itself once it has written; a failed case may leave it waiting, so it is stopped by its pid.
+  [ -n "$acp" ] && kill "$acp" 2>/dev/null
+done
+rm -f "$ACR" "$T/ac-wmark"
+[ -z "$acx" ] && ok "access check: a record write that blocks holds none of the hook's streams: its output ends at once (the start line, or nothing at a stop), and the record is written after" \
+  || bad "access check: a write that blocks keeps the hook's output open:$acx"
 # status (#315): a TURN column after STATE, from each seat's record. Only computed values: the state and ages, or ?
 # with no record or one it will not read, and - for a seat that is down. The records are planted for the main team,
 # whose stand-in seats run no hooks, then removed, so no later area sees them.
