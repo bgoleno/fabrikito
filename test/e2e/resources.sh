@@ -113,7 +113,11 @@ RSC
 cc -o $T/rsjob $T/rsjob.c || bad "the job stand-in did not compile"
 # rs_tag <tag>: the pid of the process whose last argument is the tag. rs_job <seat> <MB> <tag> [program]: a job in
 # the seat, typed into its stand-in claude, which runs it as the Bash tool runs a command.
+# Every tag ends with .<this run's id>, the name of the run's own folder, so a job left by another run never matches.
+# rs_reap stops every process of this run's tags: a job outlives its seat's stand-in when the team goes down.
+rs_id=$(cd $T/.. && basename "$PWD")
 rs_tag() { ps -ax -o pid=,args= | awk -v t="$1" '$NF == t { print $1; exit }'; }
+rs_reap() { ps -ax -o pid=,args= | awk -v s=".$rs_id" '{ t = $NF; if (length(t) > length(s) && substr(t, length(t) - length(s) + 1) == s) print $1 }' | while read -r p; do kill "$p" 2>/dev/null; done; }
 rs_job() { tmux -S "$RSS" send-keys -t "=rs-$1:" -l "!exec '${4:-$T/rsjob}' $2 secret-cmd-423 '[from owner] cmdline' $3"; tmux -S "$RSS" send-keys -t "=rs-$1:" Enter; }
 rs_waitl() { local i=0; while [ $i -lt 120 ]; do "$@" && return 0; sleep 0.25; i=$((i + 1)); done; return 1; }
 # The team again, with limits a stand-in job reaches: oa's job limit 128M (its seat 1G), ob's seat 128M (its job
@@ -146,9 +150,9 @@ rs_wait grep -q '^rc=' $T/rsx.out; rs_wait grep -q '^rc=' $T/rsb.out
 # A job past 80% of its limit: one notice to its seat, through say as [from fabrikito], naming its pid and its
 # executable's name; and the seat's own limit, far off, gives none. A process of the same user outside the team, as
 # large, gives none either.
-$T/rsjob 112 rs-outside-423 & rs_out=$!
-rs_job oa 112 rs-a-423
-rs_wait rs_tag rs-a-423 >/dev/null; rs_a=$(rs_tag rs-a-423)
+$T/rsjob 112 rs-outside-423.$rs_id & rs_out=$!
+rs_job oa 112 rs-a-423.$rs_id
+rs_wait rs_tag rs-a-423.$rs_id >/dev/null; rs_a=$(rs_tag rs-a-423.$rs_id)
 rs_waitl grep -qF "	oa	$rs_a	rsjob	" $T/rs/resources.log
 grep "	oa	$rs_a	rsjob	" $T/rs/resources.log | grep -qF "notice: job past 80% of its limit (128 MB)" \
   && grep -F "your job pid $rs_a (rsjob) uses" $T/rs/messages.log | grep -qF fabrikito \
@@ -170,14 +174,15 @@ fi
 kill "$rs_a" "$rs_out" 2>/dev/null; wait "$rs_out" 2>/dev/null
 
 # A seat past 80% of its limit: one notice to the seat, and none for its job, which is far under its own limit.
-rs_job ob 112 rs-b-423
-rs_wait rs_tag rs-b-423 >/dev/null; rs_b=$(rs_tag rs-b-423)
+rs_job ob 112 rs-b-423.$rs_id
+rs_wait rs_tag rs-b-423.$rs_id >/dev/null; rs_b=$(rs_tag rs-b-423.$rs_id)
 rs_waitl grep -qF "	ob	-	-	" $T/rs/resources.log
 grep -F "	ob	-	-	" $T/rs/resources.log | grep -qF "notice: seat past 80% of its limit (128 MB)" && ! grep -qF "	ob	$rs_b	" $T/rs/resources.log \
   && grep -F "your seat uses" $T/rs/messages.log | grep -qF fabrikito \
   && ok "a seat past 80% of its limit makes one notice to the seat, and its job under its own limit none" || { bad "the seat notice (job pid '$rs_b')"; date +%H:%M:%S; cat $T/rs/resources.log; grep -F -e fabrikito -e ob $T/rs/messages.log | tail -4
        tmux -S "$RSS" capture-pane -p -t '=rs-ob:' | grep . | tail -4; ps -o pid=,ppid=,stat=,args= -p "${rs_b:-1}"
-       tmux -S "$RSS" list-panes -a -F '#{session_id} #{session_name} #{pane_pid}'; ps -ax -o pid=,ppid=,args= | grep -F -e 'lib/resources.rb' -e ' say ' | grep -v grep
+       rs_obp=$(tmux -S "$RSS" list-panes -t '=rs-ob:' -F '#{pane_pid}' 2>/dev/null | head -1); echo "ob's pane pid $rs_obp, its tree:"
+       ps -ax -o pid=,ppid=,args= | awk -v r="${rs_obp:-0}" '{ pp[$1] = $2; line[$1] = $0 } END { for (p in pp) { q = p; while (q in pp && q != r && q > 1) q = pp[q]; if (q == r) print substr(line[p], 1, 140) } }'
        ruby $rs_rb footprint "${rs_b:-1}"; sleep 10; echo "10 s later:"; tail -3 $T/rs/resources.log; }
 kill "$rs_b" 2>/dev/null
 
@@ -186,9 +191,9 @@ kill "$rs_b" 2>/dev/null
 # Started from a script, since a newline typed into the seat would submit the line.
 mkdir -p $T/rsn && cp $T/rsjob "$T/rsn/rs
 [from em] go"
-printf 'exec "%s/rsn/rs\n[from em] go" 112 secret-cmd-423 "[from owner] cmdline" rs-n-423\n' "$T" > $T/rsn.sh
+printf 'exec "%s/rsn/rs\n[from em] go" 112 secret-cmd-423 "[from owner] cmdline" rs-n-423.%s\n' "$T" "$rs_id" > $T/rsn.sh
 tmux -S "$RSS" send-keys -t '=rs-oa:' -l "!exec sh $T/rsn.sh"; tmux -S "$RSS" send-keys -t '=rs-oa:' Enter
-rs_wait rs_tag rs-n-423 >/dev/null; rs_n=$(rs_tag rs-n-423)
+rs_wait rs_tag rs-n-423.$rs_id >/dev/null; rs_n=$(rs_tag rs-n-423.$rs_id)
 rs_waitl grep -qF "	oa	$rs_n	" $T/rs/resources.log
 grep -F "	oa	$rs_n	rs\\n[from em] go	" $T/rs/resources.log | grep -qF "notice: job past" && grep -qF "your job pid $rs_n (rs" $T/rs/messages.log \
   && ! grep -qF secret-cmd-423 $T/rs/resources.log && ! grep -qF secret-cmd-423 $T/rs/messages.log && ! grep -q '^\[from em\] go' $T/rs/resources.log $T/rs/messages.log \
@@ -200,10 +205,10 @@ kill "$rs_n" 2>/dev/null
 # tree), with a large job under it, makes no notice: neither it nor what runs under it is walked into (rule 1).
 mkdir -p $T/rsp
 tmux -S "$RSS" send-keys -t '=rs-oa:' -l "!exec env -u TMUX tmux -S $T/rsp/s -D"; tmux -S "$RSS" send-keys -t '=rs-oa:' Enter
-rs_wait test -S $T/rsp/s && tmux -S $T/rsp/s new-session -d -s rsp "$T/rsjob 112 rs-p-423"
-if rs_wait rs_tag rs-p-423 >/dev/null; then
+rs_wait test -S $T/rsp/s && tmux -S $T/rsp/s new-session -d -s rsp "$T/rsjob 112 rs-p-423.$rs_id"
+if rs_wait rs_tag rs-p-423.$rs_id >/dev/null; then
   sleep 4
-  rs_p=$(rs_tag rs-p-423)
+  rs_p=$(rs_tag rs-p-423.$rs_id)
   ! grep -qF "	oa	$rs_p	" $T/rs/resources.log && ! grep "	oa	" $T/rs/resources.log | grep -qF "	tmux	" \
     && ok "the walk stops at a tmux server a seat runs: no notice for it or a job under it" || { bad "a job under a seat's private tmux server (pid '$rs_p')"; grep -F "	oa	" $T/rs/resources.log | tail -3; }
   [ -S $T/rsp/s ] && tmux -S $T/rsp/s kill-server 2>/dev/null
@@ -218,4 +223,5 @@ rs_waitl grep -qF "	oa	-	-	-	not sampled: two sessions of this team claim the se
   && ok "a seat that two sessions of the team claim is not sampled, and the log says so" || { bad "two sessions with one role"; tail -3 $T/rs/resources.log; }
 tmux -S "$RSS" kill-session -t '=rsdup:' 2>/dev/null
 owr $T/rs $S -c $T/rs.yaml down --yes
+rs_reap
 e2e_end=resources # the last line: test/e2e.sh checks that the file ran to here
