@@ -285,6 +285,38 @@ Options:
     leave a temporary file (`.<role>.*.tmp`) in the folder, which `status` does not read.
     `status` shows only the state and ages it computes, nothing of the file as text. Reading the column
     types into no pane and makes no tmux call.
+- `status` and `check` print a `NOTICE` for each running seat of the team that last found it could not
+  read its working folder, or its temp folder (`roles.<id>.tmpdir`), as that seat's own claude sees it
+  ([#213](../../../issues/213)):
+  `NOTICE w1: at 2026-12-23T09:30:00 (4m ago) the seat could not read its working folder (denied). See
+  docs/troubleshooting.md: A seat that could read its worktree now gets "Operation not permitted". Do
+  not move its work outside the team's worktrees.`
+  - Why the seat checks and not `status`: macOS privacy grants (a removable volume) belong to the process
+    tree a seat's claude runs in, not to the shell you run `status` from, which can read a folder the seat
+    cannot. So each seat's hook (`lib/access_check.sh`, [The hooks](how-it-works.md#the-hooks)) lists the
+    folders at each session start and each turn's end, and records what it found in
+    `<state>/access/<role>`; `status` and `check` read that record.
+  - The classes: `denied` (the listing was refused: macOS privacy, or the folder's mode), `missing`
+    (not there: a volume that is not mounted, or a folder removed), `slow` (the listing did not end in 3
+    seconds: a volume that hangs) and `error` (anything else). The fix is the troubleshooting entry's: a
+    restart through the wrapper, after a handoff if the seat can still write its note. A listing blocked
+    on a hung volume may not end even when it is killed, so while the volume hangs each turn can leave one
+    such process for each folder that hangs, until the volume comes back or the seat is restarted.
+  - The time and age are the record's. A seat that is idle is not checked until its next turn, so an old
+    record can be out of date either way. When the state folder is on the volume that was lost, the hook
+    cannot write and the record keeps its last time: an old age can mean that too.
+  - No notice for a seat whose record says both folders were readable, a seat with no record (one started
+    before this release, until it is restarted, or one whose hooks are off: `check` names those) or a
+    seat that is down. A record that is a link, anything but a regular file with one name, or a line
+    that is not a record, gives `NOTICE <role>: its access record cannot be read`.
+  - At a session start (startup, resume, `/clear`, a compaction) the hook also prints one line into the
+    seat's context when a folder cannot be read, so a seat back from a restart knows at once:
+    `fabrikito: your working folder cannot be read from this session (denied). Tell the EM, and do not
+    work outside your worktree.`
+  - The record is written as the turn record is: whole, renamed into place, never through a link or a
+    file with a second name. A seat's settings deny `Edit` on the folder, and `up` removes a seat's record
+    when it starts it (and refuses, before any seat starts, a folder at that name). The hook lists each
+    folder and nothing more: it writes nothing there and runs no git. Only computed values are printed.
 - `up` starts no seat in an existing worktree where a process is already at work: a seat of the same
   team on another tmux server looks down from here, and a second session would start in its worktree.
   It asks `lsof` once, with a time limit (on Linux it reads `/proc` instead: see [Linux](#linux)),

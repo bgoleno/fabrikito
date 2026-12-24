@@ -310,9 +310,10 @@ GENERATED_DIRS = %w[settings launch prompts bin setup started].freeze
 
 # Folders under the state folder that hooks write, and seats must not: the gate's failure counter
 # lives in gate/, so a seat that could edit it could switch its own gate off; turns/ holds each seat's
-# turn state (#315, lib/turn_state.rb), which status shows. Protected like GENERATED_DIRS, but not
+# turn state (#315, lib/turn_state.rb), which status shows; access/ holds whether each seat could read its
+# folders (#213, lib/access_check.rb), which status and check show. Protected like GENERATED_DIRS, but not
 # regenerated per start.
-HOOK_DIRS = %w[gate turns].freeze
+HOOK_DIRS = %w[gate turns access].freeze
 
 # The one role that may read messages.log. The log holds every native message in full, private
 # reports to the EM among them, so every other seat gets a Read deny on it (the owner's decision on
@@ -2779,6 +2780,16 @@ class TeamConfig
       'args' => [state_dir, id, event], 'timeout' => 5 }
   end
 
+  # The access check every seat gets (#213): lib/access_check.sh on SessionStart and Stop, with the event's own name,
+  # the seat's working folder and its temp folder when it has one, as the team file gives them, so the script takes
+  # neither the event nor a path from the input. It lists each folder as the seat's own process tree sees it (macOS
+  # privacy grants are that tree's, not status's) and records the result for status and check. It exits 0 whatever
+  # happens; 5s is a backstop (one ruby start and at most 3 seconds of listing). A group of its own on each event.
+  def access_hook(id, event)
+    { 'type' => 'command', 'command' => File.join(INSTALL, 'lib', 'access_check.sh'),
+      'args' => [state_dir, id, event, workdir(id), *tmpdir(id)], 'timeout' => 5 }
+  end
+
   # The user's own settings file when it switches every hook off, else nil (hooks on, or the file
   # is missing or unreadable).
   def user_hooks_off
@@ -2795,7 +2806,7 @@ class TeamConfig
 
     off = roles.keys.reject { |r| gate_on_stop?(r) }
     who = off.empty? ? 'no seat gets' : "#{off.join(', ')} #{off.size == 1 ? 'gets' : 'get'}"
-    "disableAllHooks is true in #{path}, so #{who} no session-start note, no SendMessage logging and no turn state in status " \
+    "disableAllHooks is true in #{path}, so #{who} no session-start note, no SendMessage logging, no turn state in status and no access check " \
       'from the next up (a gated seat turns hooks back on for its gate)'
   end
 
@@ -2832,6 +2843,10 @@ class TeamConfig
       'Stop' => 'stop', 'StopFailure' => 'stop' }.each do |e, ev|
       (out['hooks'][e] ||= []) << { 'hooks' => [turn_state_hook(id, ev)] }
     end
+    # The access check (#213), last on SessionStart (every source: a seat back from a restart or a compaction learns at
+    # once that it cannot read its folder) and on Stop (each turn's end, so the record's age says how fresh it is). A
+    # group of its own, so a gated seat's stop gate is unchanged and each works without the other.
+    { 'SessionStart' => 'start', 'Stop' => 'stop' }.each { |e, ev| out['hooks'][e] << { 'hooks' => [access_hook(id, ev)] } }
     # --settings outranks project and local settings, so a disableAllHooks: true in a settings file
     # of the seat's folder (one the seat wrote, or one a branch tracks) cannot switch off the hooks
     # above: the note, the message log, the gate. For a gated seat this also turns on the user's

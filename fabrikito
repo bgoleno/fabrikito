@@ -1864,6 +1864,7 @@ EOF
     [ -n "$(foreign_session "$r")" ] || own="$own $r"
   done
   drift_notices $own
+  access_notices $own
   echo "valid."
 }
 
@@ -1938,14 +1939,18 @@ cmd_up() {
     dirname "$CLAUDE_COPY"
     for a in $hdirs; do echo "$STATE/$a"; done
     printf '%s\n' "$ndir" "$tdir")
-  # The turn record of each seat this up starts (#315), which it removes just before that seat starts: here,
-  # before any seat starts, anything at it that rm -f cannot take away (a folder) is refused, so the refusal does
-  # not come between two seats. A link or a file is removed there, by name.
+  # The turn record (#315) and the access record (#213) of each seat this up starts, which it removes just before
+  # that seat starts: here, before any seat starts, anything at one that rm -f cannot take away (a folder) is
+  # refused, so the refusal does not come between two seats. A link or a file is removed there, by name.
   for r in $roles; do
     if alive "$r"; then continue; fi
     t="$STATE/turns/$r"
     if [ -e "$t" ] && [ ! -L "$t" ] && [ ! -f "$t" ]; then
       die "$t is not a file (a folder, or something else): up removes a seat's turn record when it starts the seat. Remove it, then run up again"
+    fi
+    t="$STATE/access/$r"
+    if [ -e "$t" ] && [ ! -L "$t" ] && [ ! -f "$t" ]; then
+      die "$t is not a file (a folder, or something else): up removes a seat's access record when it starts the seat. Remove it, then run up again"
     fi
   done
   # State files are for the owner only, whatever umask up runs under: the state folder holds every seat's
@@ -2023,6 +2028,8 @@ cmd_up() {
     # The seat's turn state (#315) from before this start goes: the new session writes its own. By its exact path,
     # in a folder checked above to be a real one; rm -f removes a link itself, never what it points at.
     rm -f "$STATE/turns/$r" 2>/dev/null || die "could not remove the old turn record $STATE/turns/$r"
+    # Its access record (#213) goes too, the same way: a notice from before this start must not outlive the fix.
+    rm -f "$STATE/access/$r" 2>/dev/null || die "could not remove the old access record $STATE/access/$r"
     cfg project_settings "$r"
     args_q=""
     while IFS= read -r a; do args_q="$args_q $(printf '%q' "$a")"; done < <(cfg claude_args "$r")
@@ -2395,6 +2402,7 @@ cmd_status() {
   # This team's running seats whose team file or prompt files changed since their start (#331). No tmux call
   # more: the loop above already asked which sessions are this team's.
   drift_notices $own
+  access_notices $own
   # This team's seats that the team file no longer names (#412): down --yes stops them.
   local lo_id lo_r lo_fx lo_s
   while IFS=$'\t' read -r lo_id lo_r lo_fx lo_s; do
@@ -2424,6 +2432,16 @@ trace_notice() {
   n=$(wc -l < "$t" 2>/dev/null | tr -d ' ') && [ -n "$n" ] || return 0
   last=$(tail -n 1 "$t" 2>/dev/null | cut -f1)
   echo "NOTICE message log: $n line(s) in the trace of the SendMessage hook, each a call it did not log and why, the last at $(log_field "$last"): see $(log_field "$t") (docs/messaging.md, The message log)"
+}
+
+# access_notices <role>...: one notice for each of these seats whose access check (#213, lib/access_check.rb) last
+# found a folder it could not read, with when and how long ago, and one for a seat whose record cannot be read. The
+# caller names the running seats of this team: a seat that is down is not checking, and its record is removed when
+# up starts it again. Read from files only: no tmux call, nothing typed into a pane, and only computed values are
+# printed. A notice does not change the status of the command.
+access_notices() {
+  [ $# -gt 0 ] || return 0
+  ruby --disable-gems "$HERE/lib/access_check.rb" notices "$STATE" "$@" 2>/dev/null || true
 }
 
 # drift_notices <role>...: one notice for each of these seats whose files changed since up started it (#331).
