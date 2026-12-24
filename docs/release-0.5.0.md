@@ -37,9 +37,10 @@ write `-c ./<name>` for the working folder's file.
 
 A role's `tmpdir` must now end in `/<team>/<role>`, in that order, for example
 `/Volumes/YourDrive/tmp/example/fs1` ([#251](../../../issues/251), below). 0.4.0 took a path with the team
-and the role as folders anywhere in it. `check` and `up` refuse another layout, naming the form and the
-path: change the key, and move the folder's files if you keep them. They also refuse a link, or a name
-that is not a folder, anywhere from the volume down to the seat's `claude/` folder. Two team files with
+and the role as folders anywhere in it. Every command refuses another layout when it loads the team file,
+`down` and `status` included, naming the form and the path: change the key first, even with a 0.4.0 team
+still running, and move the folder's files if you keep them. `check` and `up` also refuse a link, or a
+name that is not a folder, anywhere from the volume down to the seat's `claude/` folder. Two team files with
 the same `team:` now share every temp folder of the roles they both have, and `check` warns about it
 ([#827](../../../issues/827)): give each team file a `team:` of its own.
 
@@ -295,6 +296,8 @@ beside the running one. The same holds for a move back to `default`.
   ([#819](../../../issues/819)).
 - A new page: on tmux 3.4, a `history-limit` set on a session after `new-session` does not reach the
   session's first pane ([#836](../../../issues/836)).
+- A new page: macOS tar adds a hidden `._` entry for each file with an extended attribute, and GNU tar
+  extracts it ([#844](../../../issues/844)).
 
 **A worktree seat starts only in a worktree of its own** ([#411](../../../issues/411), [#710](../../../issues/710))
 
