@@ -160,7 +160,11 @@ chase or what is ready.
   rule needs costs a whole turn of yours, for nothing (#872). An ask is only one of these, open
   now:
   - A PR ready to merge: one that passes step 3, so `/fabrikito:merge-train` would not stop on it at
-    step 4 or 5. Write the batch as one line: `/fabrikito:merge-train 861 864`.
+    step 4 or 5. Write the batch as one line, the PRs in the order to merge them:
+    `/fabrikito:merge-train 861 864`.
+  - A step a rule leaves to the owner to run, naming that rule, written as the command the owner
+    types: for example, activating a live or billable credential in a running application (the
+    shared rule on secrets: the owner's step, so ask them to run it).
   - A decision that a rule or skill reserves for the owner, naming that rule, with the options and
     your recommendation. For example: a gate change `fabrikito:merge-train` step 6 stops on (the PR
     changes the gate's list of checks or `.github/`; an author's `Gate change: yes` only says the

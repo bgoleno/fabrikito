@@ -556,11 +556,13 @@ sk_has "$ts" 'it writes no file (your own progress note included)' \
   || bad "team-status does not say the EM is not a seat, that it writes no file, where a down seat goes, or how the short check ends (#349)"
 # The owner summary's asks (#872): it ends, as em.md has every message to the owner end, with "Waiting on you:" and
 # only the open asks a rule reserves for the owner, each checked at the PR's head and written as the line the owner
-# would type, or "Waiting on you: nothing."; an author's "Gate change: yes" is not an ask, and it no longer leads
+# would type, or "Waiting on you: nothing."; the asks are a merge batch, a step a rule leaves to the owner to run
+# (tl on #878: the credential step of the shared rule on secrets is neither a merge nor a decision) and a decision; an author's "Gate change: yes" is not an ask, and it no longer leads
 # with "decisions waiting".
 oa_miss=""
 sk_has "$ts" 'Then end, as your role prompt has every message to the owner end, with `Waiting on you:` and one line for each ask, or with `Waiting on you: nothing.` when none is left.' || oa_miss="$oa_miss [the ending]"
-sk_has "$ts" 'A PR ready to merge: one that passes step 3, so `/fabrikito:merge-train` would not stop on it at step 4 or 5. Write the batch as one line: `/fabrikito:merge-train 861 864`.' || oa_miss="$oa_miss [a merge ask]"
+sk_has "$ts" 'A PR ready to merge: one that passes step 3, so `/fabrikito:merge-train` would not stop on it at step 4 or 5. Write the batch as one line, the PRs in the order to merge them: `/fabrikito:merge-train 861 864`.' || oa_miss="$oa_miss [a merge ask]"
+sk_has "$ts" 'A step a rule leaves to the owner to run, naming that rule, written as the command the owner types: for example, activating a live or billable credential in a running application' || oa_miss="$oa_miss [a step the owner runs]"
 sk_has "$ts" 'A decision that a rule or skill reserves for the owner, naming that rule, with the options and your recommendation.' || oa_miss="$oa_miss [a decision ask]"
 sk_has "$ts" 'an author'"'"'s `Gate change: yes` only says the author ran the suite whole, and asks nothing of the owner' || oa_miss="$oa_miss [Gate change: yes]"
 sk_has "$ts" 'removing a required reviewer (step 5): `drop qa as a reviewer of #873`' || oa_miss="$oa_miss [remove a reviewer]"
