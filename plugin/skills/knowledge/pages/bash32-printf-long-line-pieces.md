@@ -8,8 +8,8 @@ source: "#804"
 ## The fact
 
 macOS's `/bin/bash` 3.2 writes the output of its builtin `printf` to a file in pieces of at most 1024
-bytes, one `write` call each. A line of up to 1024 bytes goes out in one write. A longer line goes out in
-several.
+bytes, one `write` call each. The newline counts: a line of up to 1024 bytes with its newline (1023 bytes
+of text and the newline) goes out in one write. A longer line goes out in several.
 
 Appending with `>>` opens the file with `O_APPEND`, which keeps each write whole at the end of the file,
 not each line. So when another process appends to the same file at that moment, its writes can land
@@ -42,7 +42,9 @@ EOF
 
 Every split falls at a multiple of 1024 bytes. The rate varies from run to run: runs gave 87 of 100
 whole at 1100 bytes, and 58 and 67 of 100 at 4000; another, with 300 tries each, gave 6 at 1100 and 0 at
-4000. Below 1024 bytes, no try was split.
+4000. The script's length counts the line without its newline. At 1023 (1024 bytes with the newline), no
+try was split, in two runs of 100. At 1024 (1025 bytes with the newline), runs gave 8 and 7 of 100
+split, each at 1024 bytes: the line's newline landed after another process's line.
 
 The same line written by ruby in one call (`File.open(path, "a") { |f| f.write(line) }`) stayed whole in
 100 of 100 tries at 4000 and at 20000 bytes. `/usr/bin/printf` stayed whole at 4000 bytes but not at
@@ -64,4 +66,4 @@ lines, or with one writer, passes.
 Write each record that other processes may append beside in one `write` call, from a tool that does so,
 such as ruby's `File#write` on a file opened for append. An external command is not one write by itself:
 it holds only up to its own buffer's size. Keep the builtin `printf` for records you know stay at 1024
-bytes or under, or for a file no other process writes.
+bytes or under with the newline counted (1023 bytes of text), or for a file no other process writes.

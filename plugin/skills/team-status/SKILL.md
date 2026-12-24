@@ -18,7 +18,9 @@ Your role prompt holds the rules this skill applies:
 - how to report to the owner.
 
 This skill is only the order to apply them in, and does not restate them. Where the two differ, the
-role prompt wins. The skill is read-only: it changes nothing, sends nothing and posts nothing.
+role prompt wins. The skill is read-only: it writes no file (your own progress note included),
+changes nothing, sends nothing and posts nothing. A note entry your role prompt asks for, such as
+`no work for <role id>: <why>`, is written after the report, not while the skill runs.
 
 ## When to use
 - When the owner asks for status, at the start of a session, or before deciding what to chase or
@@ -29,15 +31,17 @@ role prompt wins. The skill is read-only: it changes nothing, sends nothing and 
 - Not for one PR you are already tracking closely. Read that PR directly.
 
 ## The short check
-For the check after each change, do steps 0 and 1 only, and report only **Seats without work**. Read no
-PR. Step 6 has not run, so end the list with `idle but owes: not checked`. The whole skill, with
+For the check after each change, do steps 0 and 1 only, and report only **Seats without work** and
+its `Seats down:` line. Read no PR. Step 6 has not run, so the report's last line is always this one,
+exactly as written, whatever an earlier report found: `idle but owes: not checked`. The whole skill, with
 every step, is for the other uses above: the owner asks, a session starts, or you decide what to
 chase or what is ready.
 
 ## Steps
 0. **Check that you track the team's work.** Every seat loads this skill. If your role prompt does
    not make you the role that tracks open PRs (the engineering manager), stop and say so.
-1. **Seats.** For each role in your roster, give:
+1. **Seats.** You are not one of the seats you report on: leave your own role out of every list. For
+   each other role in your roster, give:
    - its session state, exactly as `ListAgents` shows it;
    - up or down, from the team's `status` command when you can run it;
    - what it holds: the issues and PRs your own record, or the `Assigned to <role>` comments on
@@ -63,6 +67,8 @@ chase or what is ready.
    Do not infer more than these say. `shell` means the session is running a shell command, which
    is often a long gate run: it is working, not down. A seat is down only if `status` says so, or
    if its session is missing from `ListAgents`. If neither shows it, say you could not tell.
+   A seat that is down is not sorted by its note, whatever the note says (`Status: free` included):
+   it is never a seat without work, and it goes in the `Seats down:` line (What to report).
    A `waiting` session state in `ListAgents` may mean a prompt nobody is answering. It is not the
    note's `Status: waiting`.
 2. **Open PRs.** List them:
@@ -138,7 +144,8 @@ chase or what is ready.
   with `Status: working`: role, reason (`available`, `blocked on: <text>` or `no Status line`),
   and `idle but owes: <PR>, <action>` where step 6 found one. Then what your role prompt has you
   do about each, as a next move: this skill assigns nothing and writes nothing. With no such seat,
-  write `Seats without work: none`.
+  write `Seats without work: none`. Then one line, `Seats down: <role ids>`, or `Seats down: none`:
+  a seat that is down goes there and nowhere in the list above.
 - **Seats:** one line each: role, session, state, and what it holds.
 - **PRs:** one line each, most urgent first: number, issue, head (7 characters), the clearances
   step 3 counts at that head (stale ones and ones by message marked as not counted; all of them are

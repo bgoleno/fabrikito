@@ -708,4 +708,20 @@ done
 [ -n "$q8r" ] && [ -z "$q8f" ] && ok "the example rule in docs/team-file.md for a launcher command matches the launcher bare and quoted, and not its other commands (#731)" \
   || bad "the example launcher rule in docs/team-file.md (${q8r:-none found}):$q8f"
 rm -rf "$q8"
+# An observer seat's prompt states the observer rule (#225): one line, only for a role listed in an other_teams
+# entry's observers, naming the team by its state folder's name, never by its path. Every other role's prompt is
+# byte for byte what it is without other_teams. th_team's v.yaml: em, sec, sec2 (both holders) and w1.
+th_team ""
+cp $T/v.yaml $T/v225.yaml
+printf 'other_teams:\n  - { state: %s/far225/ob225, observers: [w1] }\n' $T >> $T/v225.yaml
+o225() { TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb "$1" render "$2" 2>&1; }
+o225w='- **Observer:** you may read the message log and notes of the team `ob225`. That log can carry private security reports its seats send to the EM, an unfixed one among them: treat it under rule 5, never quote it anywhere, and send `sec` or `sec2` and the EM only a pointer to what you saw (the team and the time of the log line, and its line number when several lines share that time).'
+o225f=""
+o225 $T/v225.yaml w1 | grep -qxF -- "$o225w" || o225f="$o225f [w1 lacks the line]"
+[ "$(o225 $T/v225.yaml w1 | grep -c 'Observer')" = 1 ] || o225f="$o225f [w1 has not exactly one Observer line]"
+o225 $T/v225.yaml w1 | grep -qF "$T/far225" && o225f="$o225f [w1's prompt names the observed team's path]"
+[ "$(o225 $T/v225.yaml w1 | wc -l)" -eq "$(($(o225 $T/v.yaml w1 | wc -l) + 1))" ] || o225f="$o225f [w1's prompt is not one line longer]"
+for r in em sec; do o225 $T/v225.yaml $r > $T/o225.a; o225 $T/v.yaml $r > $T/o225.b; cmp -s $T/o225.a $T/o225.b || o225f="$o225f [$r's prompt changed]"; done
+[ -z "$o225f" ] && ok "an observer's prompt carries the observer rule in one line, naming the team by its folder's name; another role's prompt is unchanged (#225)" \
+  || bad "the observer rule in the rendered prompts (#225):$o225f"
 e2e_end=prompts # the last line: test/e2e.sh checks that the file ran to here
