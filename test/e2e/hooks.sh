@@ -426,6 +426,81 @@ tsr stop '{}'; tsok && [ -L $TS/turns ] && [ -z "$(ls -A $T/ts-elsewhere)" ] && 
 rm -f "$TS/turns"; printf 'x' > $TS/turns
 tsr stop '{}'; tsok && [ "$(cat $TS/turns)" = x ] && ok "turn state: a file where the folder goes is left alone" || { bad "turn state: a file at the folder (rc=$rc)"; }
 rm -f "$TS/turns"
+echo "--- access check hook (lib/access_check.sh, run directly, #213)"
+# acr <event> <folder>...: runs the hook for role w9 with state $AC, the working folder and the temp folder when
+# given; sets rc, out (stdout and stderr together) and acs (seconds taken). Under a time limit of its own, so a hook
+# that hung fails its case instead of holding the run. ACENV, when set, is put in the hook's environment. acf <n>:
+# field n of the record (1 time, 2 event, 3 working folder's class, 4 temp folder's class or -).
+AC=$T/acstate; mkdir -p $AC; ACR=$AC/access/w9; ACW=$T/acwork; ACT=$T/actmp; mkdir -p $ACW $ACT; : > $ACW/f
+acr() { local a=$1 b; shift; b=$(date +%s)
+  out=$(printf '{"session_id":"s1"}' | env ${ACENV:-} perl -e 'alarm 15; exec @ARGV' $SRC/lib/access_check.sh $AC w9 "$a" "$@" 2>&1); rc=$?
+  acs=$(($(date +%s) - b)); }
+acf() { cut -f"$1" "$ACR" 2>/dev/null; }
+acnow() { [ "$(acf 1)" -ge "$ac0" ] 2>/dev/null; }
+acquiet() { [ $rc = 0 ] && [ -z "$out" ]; }
+acline() { echo "fabrikito: your $1 cannot be read from this session ($2). Tell the EM, and do not work outside your worktree."; }
+ac0=$(date +%s)
+acr stop "$ACW"
+acquiet && acnow && [ "$(acf 2)" = stop ] && [ "$(acf 3)" = ok ] && [ "$(acf 4)" = - ] && [ "$(awk -F'\t' '{ print NF }' "$ACR")" = 4 ] \
+  && [ "$(wc -l < "$ACR" | tr -d ' ')" = 1 ] && [ "$(fs_mode $AC/access)" = 700 ] && [ "$(fs_mode "$ACR")" = 600 ] && [ "$(ls -A $AC/access)" = w9 ] \
+  && ok "access check: a readable working folder at a stop is ok, with - for no temp folder; one line of four fields, folder 700, file 600; exit 0, nothing printed" \
+  || { bad "access check: a readable folder (rc=$rc)"; echo "$out"; cat "$ACR"; ls -la $AC/access; }
+acr start "$ACW" "$ACT"
+acquiet && acnow && [ "$(acf 2)" = start ] && [ "$(acf 3)" = ok ] && [ "$(acf 4)" = ok ] \
+  && ok "access check: at a session start with both folders readable, both ok, and nothing printed" || { bad "access check: a start with both folders ok (rc=$rc)"; echo "$out"; cat "$ACR"; }
+# Mode 000 stands in for macOS privacy, which an e2e cannot produce: the listing fails with EACCES rather than EPERM,
+# and both are denied. Not where the run can read a folder of mode 000 anyway (as root).
+chmod 000 "$ACW"
+if ls "$ACW" >/dev/null 2>&1; then chmod 755 "$ACW"; skip "access check: a working folder of mode 000" "this run can read one anyway"; else
+  acr stop "$ACW"; acx=""
+  acquiet && acnow && [ "$(acf 3)" = denied ] && [ "$(acf 4)" = - ] || acx="$acx [stop: rc=$rc out='$out' rec='$(cat "$ACR")']"
+  acr start "$ACW"
+  [ $rc = 0 ] && [ "$out" = "$(acline 'working folder' denied)" ] && [ "$(acf 2)" = start ] && [ "$(acf 3)" = denied ] || acx="$acx [start: rc=$rc out='$out']"
+  chmod 755 "$ACW"
+  [ -z "$acx" ] && ok "access check: a working folder that cannot be listed is denied; a stop prints nothing, a session start prints the one line" || bad "access check: a denied folder:$acx"
+fi
+acr stop "$T/acgone"; acx=""
+acquiet && [ "$(acf 3)" = missing ] || acx="$acx [stop: rc=$rc out='$out' rec='$(cat "$ACR")']"
+acr start "$T/acgone"
+[ $rc = 0 ] && [ "$out" = "$(acline 'working folder' missing)" ] || acx="$acx [start: rc=$rc out='$out']"
+[ -z "$acx" ] && ok "access check: a working folder that is not there is missing, and a session start says so" || bad "access check: a missing folder:$acx"
+chmod 000 "$ACT"
+if ls "$ACT" >/dev/null 2>&1; then chmod 755 "$ACT"; skip "access check: a temp folder of mode 000" "this run can read one anyway"; else
+  acr stop "$ACW" "$ACT"; acx=""
+  acquiet && [ "$(acf 3)" = ok ] && [ "$(acf 4)" = denied ] || acx="$acx [stop: rc=$rc out='$out' rec='$(cat "$ACR")']"
+  acr start "$ACW" "$ACT"
+  [ $rc = 0 ] && [ "$out" = "$(acline 'temp folder' denied)" ] || acx="$acx [start: rc=$rc out='$out']"
+  acr start "$T/acgone" "$ACT"
+  [ $rc = 0 ] && [ "$out" = "$(acline 'working folder and temp folder' 'missing, denied')" ] || acx="$acx [both: rc=$rc out='$out']"
+  chmod 755 "$ACT"
+  [ -z "$acx" ] && ok "access check: a temp folder that cannot be listed is denied beside a working folder that is ok, and the session start line names the folders that failed" || bad "access check: a denied temp folder:$acx"
+fi
+# A listing that does not end within its 3 seconds (a volume that hangs) is slow, and the hook still ends inside its
+# own 5-second timeout. The stand-in: FABRIKITO_ACCESS_TEST_SLEEP makes each listing wait first.
+ACENV=FABRIKITO_ACCESS_TEST_SLEEP=8 acr stop "$ACW" "$ACT"
+acquiet && [ "$(acf 3)" = slow ] && [ "$(acf 4)" = slow ] && [ "$acs" -ge 2 ] && [ "$acs" -le 4 ] \
+  && ok "access check: listings that take longer than 3 seconds are slow, both folders at once, and the hook ends in ${acs}s, inside its timeout" \
+  || { bad "access check: a slow listing (rc=$rc, ${acs}s)"; echo "$out"; cat "$ACR"; }
+# An event the hook does not know, and no working folder: nothing written.
+rm -f "$ACR"; acr restart "$ACW"; acx=""; acquiet && [ ! -e "$ACR" ] || acx="$acx [unknown event]"
+acr stop; acquiet && [ ! -e "$ACR" ] || acx="$acx [no folder]"
+[ -z "$acx" ] && ok "access check: an unknown event, or no working folder named, writes nothing; exit 0, nothing printed" || { bad "access check: bad arguments:$acx"; cat "$ACR"; }
+# Never through a link, a hard link or anything but a regular file; never in a folder that is a link (the stop
+# gate's guard): nothing written, exit 0, nothing printed.
+printf 'sentinel 213\n' > $T/ac-target; ln -s $T/ac-target "$ACR"
+acr stop "$ACW"; acquiet && [ -L "$ACR" ] && [ "$(cat $T/ac-target)" = 'sentinel 213' ] && [ "$(ls -A $AC/access)" = w9 ] \
+  && ok "access check: a symlink at the record is not written through or replaced" || { bad "access check: a symlink at the record (rc=$rc)"; echo "$out"; ls -la $AC/access; cat $T/ac-target; }
+rm -f "$ACR"; printf '1000\tstop\tok\t-\n' > "$ACR"; ln "$ACR" $T/ac-hard
+acr stop "$T/acgone"; acquiet && [ "$(acf 3)" = ok ] && [ "$(cut -f3 $T/ac-hard)" = ok ] && [ "$(fs_links "$ACR")" = 2 ] \
+  && ok "access check: a record with a second hard link is not written" || { bad "access check: a hard link (rc=$rc)"; echo "$out"; cat "$ACR"; }
+rm -f "$ACR" "$T/ac-hard"; mkdir "$ACR"
+acr stop "$ACW"; acquiet && [ -d "$ACR" ] && [ -z "$(ls -A "$ACR")" ] && ok "access check: a folder at the record is left alone" || { bad "access check: a folder at the record (rc=$rc)"; ls -la "$ACR"; }
+rmdir "$ACR"; rmdir "$AC/access"; mkdir -p $T/ac-elsewhere; ln -s $T/ac-elsewhere $AC/access
+acr stop "$ACW"; acquiet && [ -L $AC/access ] && [ -z "$(ls -A $T/ac-elsewhere)" ] && ok "access check: a record folder that is a link is not written in" || { bad "access check: a linked folder (rc=$rc)"; ls -la $T/ac-elsewhere; }
+rm -f "$AC/access"; printf 'x' > $AC/access
+acr start "$T/acgone"; [ $rc = 0 ] && [ "$out" = "$(acline 'working folder' missing)" ] && [ "$(cat $AC/access)" = x ] \
+  && ok "access check: a file where the record folder goes is left alone, and a session start still prints its line" || { bad "access check: a file at the record folder (rc=$rc)"; echo "$out"; }
+rm -f "$AC/access"
 # status (#315): a TURN column after STATE, from each seat's record. Only computed values: the state and ages, or ?
 # with no record or one it will not read, and - for a seat that is down. The records are planted for the main team,
 # whose stand-in seats run no hooks, then removed, so no later area sees them.
@@ -455,4 +530,33 @@ if [ -n "$tsdown" ]; then echo "$tsf2" | grep -qE ' down +- ' || tsx="$tsx [down
 [ -z "$tsx" ] && ok "status (#315): a TURN column after STATE: working with its age and the last event's, no event once working has had none for 15 minutes, idle with its age, ? with no record, a link, a record it cannot read or one from the future, - for a seat that is down" \
   || bad "status (#315): the TURN column:$tsx"
 rmdir "$TT" 2>/dev/null
+# status and check (#213): a notice for each running seat whose last access record is not ok, with its time and age;
+# none for ok, no record, or a seat that is down; one of its own for a record that cannot be read. Planted for the
+# main team, then removed.
+TA=$T/state/access; mkdir -p -m 700 $TA; acn=$(date +%s)
+# Only the access notice's two forms are taken: a seat can have other notices (drift, say's input box).
+acst() { $S -c $T/team.yaml status 2>/dev/null | grep -E "^NOTICE $1: (at .* the seat could not read its |its access record )"; }
+acck() { $S -c $T/team.yaml check 2>/dev/null | grep -E "^NOTICE $1: (at .* the seat could not read its |its access record )"; }
+acwhen='at [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2} \(2m ago\) the seat could not read its '
+acsee=' See docs/troubleshooting.md: A seat that could read its worktree now gets "Operation not permitted". Do not move its work outside the team'"'"'s worktrees.'
+acx=""
+printf '%s\tstop\tdenied\t-\n' $((acn - 150)) > $TA/em
+acv=$(acst em); echo "$acv" | grep -qE "^NOTICE em: ${acwhen}working folder \(denied\)\.$" && [ "${acv#*\(denied\).}" = "$acsee" ] || acx="$acx [status denied: $acv]"
+acv=$(acck em); echo "$acv" | grep -qE "^NOTICE em: ${acwhen}working folder \(denied\)\." || acx="$acx [check denied: $acv]"
+printf '%s\tstart\tdenied\tmissing\n' $((acn - 150)) > $TA/em
+acv=$(acst em); echo "$acv" | grep -qE "^NOTICE em: ${acwhen}working folder \(denied\) and its temp folder \(missing\)\." || acx="$acx [both: $acv]"
+printf '%s\tstop\tok\tslow\n' $((acn - 150)) > $TA/em
+acv=$(acst em); echo "$acv" | grep -qE "^NOTICE em: ${acwhen}temp folder \(slow\)\." || acx="$acx [temp only: $acv]"
+printf '%s\tstop\tok\tok\n' $((acn - 150)) > $TA/em; [ -z "$(acst em)" ] && [ -z "$(acck em)" ] || acx="$acx [ok: $(acst em)]"
+printf '%s\tstop\tok\t-\n' $((acn - 150)) > $TA/em; [ -z "$(acst em)" ] || acx="$acx [ok, no temp: $(acst em)]"
+rm -f "$TA/em"; [ -z "$(acst em)" ] || acx="$acx [no record: $(acst em)]"
+ln -s $T/ac-target $TA/em; acv=$(acst em); [ "$acv" = "NOTICE em: its access record cannot be read" ] || acx="$acx [link: $acv]"
+acv=$(acck em); [ "$acv" = "NOTICE em: its access record cannot be read" ] || acx="$acx [check link: $acv]"; rm -f "$TA/em"
+printf 'when\tstop\t\033]0;x\007\t-\n' > $TA/em; acv=$(acst em); [ "$acv" = "NOTICE em: its access record cannot be read" ] || acx="$acx [garbage: $(printf '%s' "$acv" | LC_ALL=C cat -v)]"; rm -f "$TA/em"
+if [ -n "$tsdown" ]; then
+  printf '%s\tstop\tdenied\t-\n' $((acn - 150)) > $TA/$tsdown; [ -z "$(acst $tsdown)" ] && [ -z "$(acck $tsdown)" ] || acx="$acx [down: $(acst $tsdown)]"; rm -f "$TA/$tsdown"
+else acx="$acx [no seat of the main team is down to test]"; fi
+[ -z "$acx" ] && ok "status and check (#213): a notice for a running seat whose last access record is not ok, with its time and age and the folders that failed; none for ok, no record or a seat that is down; a record that cannot be read gets one of its own" \
+  || bad "status and check, the access notice (#213):$acx"
+rmdir "$TA" 2>/dev/null
 e2e_end=hooks # the last line: test/e2e.sh checks that the file ran to here
