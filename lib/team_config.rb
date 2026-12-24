@@ -1412,7 +1412,30 @@ class TeamConfig
     own = "#{own.chomp}\n\n#{skills_section(id)}" unless skills(id).empty?
     project = prompts_project
     middle = project ? "#{check_project_text(project, id).chomp}\n\n" : ''
-    subst(common + "\n" + middle + testing_section + "\n" + own, id)
+    # The observer line goes in after substitution: a team's folder name is not a prompt's text, and
+    # @@...@@ in one must neither be replaced nor stop the render. The two parts meet at a newline, which
+    # no placeholder spans, so every other role's text is what subst of the whole gave, byte for byte.
+    obs = observer_line(id)
+    obs = "\n#{obs}" unless obs.empty? || common.end_with?("\n")
+    subst(common, id) + obs + subst("\n" + middle + testing_section + "\n" + own, id)
+  end
+
+  # An observer seat (#225): a role listed in an other_teams entry's observers may read that team's message
+  # log, which can carry the private security reports its seats send to the EM, an unfixed one among them
+  # (#222; docs/safety.md). Its prompt states the rule there in one line, at the end of the shared text:
+  # generated, as the Testing section is, so a team whose prompts.common is its own file gets it too. A team
+  # is named by its state folder's name (<checkout>/.state/<team>), escaped, never by its path. Empty for
+  # every other role, whose prompt is unchanged. Only the listed entries are read: a found team has no
+  # observers, and a render then never scans the state root, so a team file without other_teams renders as
+  # before whatever that root holds.
+  def observer_line(id)
+    names = other_teams_listed.select { |t| t['observers'].include?(id) }.map { |t| "`#{log_field(File.basename(t['path']))}`" }.uniq
+    return '' if names.empty?
+
+    "- **Observer:** you may read the message log and notes of the team#{names.size > 1 ? 's' : ''} #{names.join(', ')}. " \
+      'That log can carry private security reports its seats send to the EM, an unfixed one among them: treat it ' \
+      "under rule 5, never quote it anywhere, and send #{triage_named} and the EM only a pointer to what you saw " \
+      "(the team and the time of the log line, and its line number when several lines share that time).\n"
   end
 
   # The pace a seat tests at, stated once for every seat (#640, step 1 of #639): the skills that run or cite
@@ -2985,7 +3008,8 @@ class TeamConfig
       teams = if other_teams.empty? then ''
               else
                 ", Read and Edit deny on #{other_teams.size} other teams' state folders" +
-                  (watched.empty? ? '' : " (observer of #{watched.join(', ')}: may read its log and notes)")
+                  (watched.empty? ? '' : " (observer of #{watched.join(', ')}: may read its log and notes; its log can carry " \
+                                         "private security reports: rule 5, only a pointer to #{triage_named} and the EM)")
               end
       ownst = own_state_rules.empty? ? '' : ", Read and Edit deny on the team file's own state folder (#{own_state_folders.map { |p| log_field(p) }.join(', ')}), which is not the one in use"
       out << "    added: Edit deny on #{added} protected paths#{asks.positive? ? ", ask on #{asks} push-to-#{base_branch} patterns" : ''}#{kill}#{note}#{tmp}#{memo}#{log}#{triage}#{teams}#{ownst}#{rels}"

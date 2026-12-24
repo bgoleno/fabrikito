@@ -166,7 +166,10 @@ the folder is missing or empty, and such a folder inside the repository is refus
 
 Each seat then gets a Read deny on the listed team's triage records, message log and notes, and an Edit
 deny on the whole folder, from its next start. Add `observers: [<role>]` to an entry for a role the
-owner allows to read that team's log and notes. Run `check` with each team file to see the denies.
+owner allows to read that team's log and notes. That log can carry private security reports sent to
+the EM, so an observer treats it under rule 5 and sends `sec` and the EM only a pointer: see
+[Safety](safety.md). The observer's prompt says so too ([#225](../../../issues/225)). Run `check` with
+each team file to see the denies.
 Like the other rules, these are accident guards: a shell command that reads or writes there another
 way is not stopped.
 
