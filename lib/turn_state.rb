@@ -5,8 +5,9 @@
 # TURN column. It is the one reader and writer of the record, so the format lives here only.
 #
 #   turn_state.rb record <state dir> <role> <event>   the hook: event is start, prompt, tool or stop, named by
-#                                                    the seat's settings (never read from the input); the hook
-#                                                    input (JSON) arrives on stdin
+#                                                    the seat's settings (never read from the input: tool is
+#                                                    PostToolUse and PostToolUseFailure, stop is Stop and
+#                                                    StopFailure); the hook input (JSON) arrives on stdin
 #   turn_state.rb show <state dir> <role>...          for status: one line per role, "<role>\t<column>"
 #
 # The record is <state>/turns/<role>, one line of four tab-separated fields: working or idle, the time that state
@@ -39,8 +40,8 @@ module TurnState
   PROMPT_ID_RE = /\A[0-9A-Fa-f-]{1,64}\z/.freeze
   TIME_RE = /\A[0-9]{1,12}\z/.freeze
   # How long a seat may read working with no event before status says "no event" instead: longer than the
-  # longest foreground tool call, Claude Code's Bash tool's default limit of 10 minutes (a user setting can raise
-  # it, and docs/commands.md says so).
+  # longest foreground tool call, the 10 minutes Claude Code's Bash tool lets a call ask for at most (2 by
+  # default; BASH_MAX_TIMEOUT_MS can raise the ceiling, and docs/commands.md says so).
   STALE = 15 * 60
 
   module_function

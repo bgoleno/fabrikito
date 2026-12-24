@@ -620,22 +620,23 @@ hook=$(ruby -rjson -e 'j = JSON.parse(File.read(ARGV[0])); h = j.dig("hooks", "S
 nostop() { ruby -rjson -e 'j = JSON.parse(STDIN.read); exit(((j["hooks"] || {})["Stop"] || []).flat_map { |g| g["hooks"] || [] }.any? { |h| h["command"].to_s.end_with?("/stop_gate.sh") } ? 1 : 0)'; }
 nostop < $T/state/settings/em.json && TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/team.yaml settings w2 | nostop && ok "roles without gate_on_stop (em, w2) get no stop gate in their Stop hooks" || bad "a role without gate_on_stop got the stop gate"
 # The turn-state recorder (#315): every seat runs lib/turn_state.sh with state, role and the event's own name, on
-# SessionStart, UserPromptSubmit, PostToolUse (no matcher: every tool call of the main conversation) and Stop, each
-# a group of its own beside the seat's other groups, so one failing costs the other nothing. tshook <event> <index>:
+# SessionStart, UserPromptSubmit, PostToolUse and PostToolUseFailure (no matcher: every tool call of the main
+# conversation, failed or not) and Stop and StopFailure (a turn that ends on an API error, tl2 on #869), each a group
+# of its own beside the seat's other groups, so one failing costs the other nothing. tshook <event> <index>:
 # the event's group count, whether that group has a matcher, its hook count, then its first hook.
 tshook() { ruby -rjson -e 'j = JSON.parse(STDIN.read); a = (j["hooks"] || {})[ARGV[0]] || []; g = a[ARGV[1].to_i] || {}; h = g.fetch("hooks", []); x = h[0] || {}
   puts [a.size, g.key?("matcher"), h.size, x["type"], x["command"], *(x["args"] || []), x["timeout"]].join(" | ")' "$1" "$2" 2>&1; }
 tsw2=$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/team.yaml settings w2)
 tsbad=""
 for r in em w1 w2; do
-  for ev in SessionStart:1:2:start UserPromptSubmit:0:1:prompt PostToolUse:1:2:tool Stop:0:1:stop; do
+  for ev in SessionStart:1:2:start UserPromptSubmit:0:1:prompt PostToolUse:1:2:tool PostToolUseFailure:1:2:tool Stop:0:1:stop StopFailure:0:1:stop; do
     e=${ev%%:*} rest=${ev#*:}; i=${rest%%:*} rest=${rest#*:}; n=${rest%%:*} name=${rest#*:}
     [ "$r:$e" = w1:Stop ] && i=1 n=2
     if [ $r = w2 ]; then got=$(printf '%s' "$tsw2" | tshook "$e" "$i"); else got=$(tshook "$e" "$i" < $T/state/settings/$r.json); fi
     [ "$got" = "$n | false | 1 | command | $RSRC/lib/turn_state.sh | $T/state | $r | $name | 5" ] || tsbad="$tsbad [$r $e: $got]"
   done
 done
-[ -z "$tsbad" ] && ok "every seat (em, w1, w2): the turn-state recorder on SessionStart, UserPromptSubmit, PostToolUse and Stop, each a group of its own with no matcher, and a gated seat keeps its stop gate beside it (#315)" \
+[ -z "$tsbad" ] && ok "every seat (em, w1, w2): the turn-state recorder on SessionStart, UserPromptSubmit, PostToolUse, PostToolUseFailure, Stop and StopFailure, each a group of its own with no matcher, and a gated seat keeps its stop gate beside it (#315)" \
   || bad "the turn-state recorder's hooks (#315):$tsbad"
 # Every seat gets one SessionStart hook (#5), for every start source (no matcher: startup, resume,
 # clear and compact), that shows it its progress note, branch and recent commits.
@@ -656,9 +657,10 @@ ss_em=$(sshook < $T/state/settings/em.json); ss_w1=$(sshook < $T/state/settings/
 smhook() { ruby -rjson -e 'j = JSON.parse(STDIN.read); h = j["hooks"] || {}
   puts(%w[PostToolUse PostToolUseFailure].map { |e| a = h[e] || []; x = (a[0] || {}).fetch("hooks", [])[0] || {}
     [e, a.size, (a[0] || {})["matcher"], x["type"], x["command"], *x["args"], x["timeout"]].join(" | ") })' 2>&1; }
-# PostToolUse has a second group, the turn-state recorder's (#315), checked above; the SendMessage group stays first.
+# PostToolUse and PostToolUseFailure each have a second group, the turn-state recorder's (#315), checked above; the
+# SendMessage group stays first.
 smwant() { echo "PostToolUse | 2 | SendMessage | command | $RSRC/lib/log_message.sh | $T/state/messages.log | $1 | --triage= | tt-em=em | tt-w1=w1 | tt-w2=w2 | 5"
-  echo "PostToolUseFailure | 1 | SendMessage | command | $RSRC/lib/log_message.sh | $T/state/messages.log | $1 | --triage= | tt-em=em | tt-w1=w1 | tt-w2=w2 | 5"; }
+  echo "PostToolUseFailure | 2 | SendMessage | command | $RSRC/lib/log_message.sh | $T/state/messages.log | $1 | --triage= | tt-em=em | tt-w1=w1 | tt-w2=w2 | 5"; }
 sm_em=$(smhook < $T/state/settings/em.json); sm_w1=$(smhook < $T/state/settings/w1.json); sm_w2=$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/team.yaml settings w2 | smhook)
 [ "$sm_em" = "$(smwant em)" ] && [ "$sm_w1" = "$(smwant w1)" ] && [ "$sm_w2" = "$(smwant w2)" ] \
   && ok "every seat (em, w1, w2): SendMessage logging hooks on PostToolUse and PostToolUseFailure, with log, role and the session map" || { bad "SendMessage logging hooks"; echo "$sm_em"; echo "$sm_w1"; }

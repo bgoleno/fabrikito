@@ -257,12 +257,15 @@ Options:
     call) was 20 seconds ago. `idle 3h`: its last turn ended 3 hours ago. Ages are in `s`, `m`, `h` and
     `d`.
   - `no event 16m`: the seat read `working`, but its main conversation has fired no event for more than
-    15 minutes, longer than a foreground command may run by default (Claude Code's Bash tool stops one at
-    10 minutes). An interrupted turn (Escape) fires no event at all, and nor does a `claude` that died, so
-    either shows this way once the 15 minutes pass, and as `working` before. So does a turn that waits
-    longer than that on one call of the main conversation: a command under a raised time limit, a
-    foreground subagent (whose own events are not the seat's), a long MCP call, or a permission dialog
-    or question nobody answers.
+    15 minutes, longer than a foreground command may run (Claude Code's Bash tool stops one at 2 minutes
+    by default and at 10 at most, unless `BASH_MAX_TIMEOUT_MS` raises that). An interrupted turn (Escape)
+    fires no event at all, and nor does a `claude` that died in a turn, so either shows this way once the
+    15 minutes pass, and as `working` before (one that died while idle keeps reading `idle`). So does a
+    turn that waits longer than that on one call of the main conversation: a command under a raised time
+    limit, a foreground subagent (whose own events are not the seat's), a long MCP call, or a permission
+    dialog or question nobody answers. Claude Code 2.1.335 and later fire an `Interrupt` event for an
+    interrupted turn; the recorder is not wired on it, since the 2.1.316 this release is checked against
+    has no such event.
   - `?`: no record (a seat started before this release, until it is restarted, or one whose hooks are
     off: `check` names those), or a record `status` will not read: a link, anything but a regular file
     with one name, or times from the future. `-`: the seat is down. A seat just started reads `idle` once
@@ -273,7 +276,9 @@ Options:
     age then counts from that call, not from the start of the turn. A turn spent waiting on one long
     command reads `working`, with its last event as old as the command, until the 15 minutes pass.
   - Each seat's hook (`lib/turn_state.sh`, [The hooks](how-it-works.md#the-hooks)) writes
-    `<state>/turns/<role>` at each `SessionStart`, prompt, tool call and stop of its main conversation:
+    `<state>/turns/<role>` at each `SessionStart`, prompt, tool call (`PostToolUse`, or
+    `PostToolUseFailure` for one that failed) and end of a turn (`Stop`, or `StopFailure` for a turn that
+    ended on an API error, such as a rate limit) of its main conversation:
     one line, written whole and renamed into place, never through a link or a file with a second name.
     A seat's settings deny `Edit` on the folder, and `up` removes a seat's record when it starts it (and
     refuses, before any seat starts, a folder at that name). A hook stopped at its 5-second limit can

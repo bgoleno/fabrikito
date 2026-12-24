@@ -356,6 +356,15 @@ tsput "$(printf 'idle\t1000\t0f3c-cc33\t1000')"
 tsr tool '{"tool_name":"Bash","tool_input":{"command":"ls"}}'
 tsok && [ "$(tsf 1)" = working ] && tsnow 2 && tsnow 4 \
   && ok "turn state: a tool call of the main conversation after a stop (the stop gate sent the seat back) makes it working again" || { bad "turn state: a tool call after a stop (rc=$rc)"; echo "$out"; cat "$TSR"; }
+# A tool call that fails fires PostToolUseFailure, and a turn that ends on an API error fires StopFailure (tl2 on
+# #869): the settings wire them to tool and stop, so their inputs, with an error and no tool_response, must count.
+tsput "$(printf 'idle\t1000\t0f3c-cc33\t1000')"
+tsr tool '{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_input":{"command":"make check"},"error":"Exit code 2\nmake: *** [check] Error 1"}'
+tsok && [ "$(tsf 1)" = working ] && tsnow 2 && tsnow 4 && [ "$(tsf 3)" = 0f3c-cc33 ] \
+  && ok "turn state: a failed tool call (PostToolUseFailure) after a stop makes the seat working again" || { bad "turn state: a failed tool call after a stop (rc=$rc)"; echo "$out"; cat "$TSR"; }
+tsput "$(printf 'working\t1000\t0f3c-cc33\t1000')"
+tsr stop '{"hook_event_name":"StopFailure","session_id":"s1","error":"rate_limit"}'
+tsok && [ "$(tsf 1)" = idle ] && tsnow 2 && tsnow 4 && ok "turn state: a turn that ends on an API error (StopFailure) makes the seat idle since now" || { bad "turn state: StopFailure (rc=$rc)"; echo "$out"; cat "$TSR"; }
 tsput "$(printf 'working\t1000\t0f3c-cc33\t1000')"
 tsr tool '{"tool_name":"Read","tool_input":{"file_path":"x"}}'
 tsok && [ "$(tsf 1)" = working ] && [ "$(tsf 2)" = 1000 ] && tsnow 4 && ok "turn state: a tool call while working moves only the last event" || { bad "turn state: a tool call while working (rc=$rc)"; echo "$out"; cat "$TSR"; }

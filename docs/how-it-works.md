@@ -198,7 +198,7 @@ hook is installed into your own settings.
 | `SessionStart` | `lib/session_start.sh` | At startup, on resume, after `/clear` and after a compaction (no matcher). | Every seat. |
 | `PostToolUse` and `PostToolUseFailure`, matcher `SendMessage` | `lib/log_message.sh` | After each `SendMessage` the seat sends, whether it succeeded or failed. | Every seat. |
 | `Stop` | `lib/stop_gate.sh` | Each time the seat ends a turn. | Only roles with `gate_on_stop: true`. |
-| `SessionStart`, `UserPromptSubmit`, `PostToolUse` (no matcher) and `Stop`, each a group of its own | `lib/turn_state.sh` | At each of those events of the seat's main conversation. | Every seat. |
+| `SessionStart`, `UserPromptSubmit`, `PostToolUse` and `PostToolUseFailure` (no matcher), `Stop` and `StopFailure`, each a group of its own | `lib/turn_state.sh` | At each of those events of the seat's main conversation: a tool call, failed or not, and the end of a turn, on an API error too. | Every seat. |
 
 - **`session_start.sh`** prints the seat's progress note, its branch, its uncommitted files and its
   last 10 commits, and Claude Code adds that to the seat's context. So a seat that restarts, or loses
