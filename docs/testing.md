@@ -34,9 +34,13 @@ launcher follows the first and refuses the second ([#605](../../../issues/605), 
 `run` also puts the [tmux guard](#the-tmux-guard) first on `PATH`, for that folder: a tmux call the command
 makes, or a command it runs makes, gets through only to a socket inside `$d`, whatever `TMUX`,
 `TMUX_TMPDIR`, `-L` or `-S` it comes with. Any other call fails with a message that names it
-(`tmux-guard: refused: tmux kill-server: ...`). Not held: a command that runs tmux by its full path or
-changes `PATH`, and the seats of a team started in the environment, whose panes run a login shell that
-builds `PATH` again.
+(`tmux-guard: refused: tmux kill-server: ...`). The seats of a team started in the environment are held
+too ([#353](../../../issues/353)): `run` names the guard's folder in `TMUX_GUARD_DIR`, and `up` then starts
+each seat's pane in a bash that reads no startup file, with the guard first on `PATH`, puts it first again
+in the seat's launch script, and has the session start hook put it first for the seat's Bash tool
+([The tmux guard](#the-tmux-guard) says what each of the three depends on). Not held: a command that runs
+tmux by its full path or sets its own `PATH`, and a shell a person starts by hand inside a pane, whose
+startup files build `PATH` again.
 
 The helper refuses to work without the guard first. From a checkout whose path holds a colon, every command
 is refused before anything is made: the guard's folder would go into `PATH` as two entries. And `run` and
@@ -478,10 +482,39 @@ starts no tmux server, so it can run alone, and against another copy of the file
 Exporting `TMUX_TMPDIR` keeps a run's tmux calls private only while nothing goes wrong: one bare `tmux`
 call after the folder is gone, or with `TMUX` set, reaches the default server. So the `tmux` first on the
 `PATH` of a run is a guard, `test/guard/tmux` ([#307](../../../issues/307)). It is the tmux of the test's
-own shell, of every area file and of the launcher under test, which inherit that `PATH`. A stand-in seat
-does not: its pane runs a login shell, whose profile builds `PATH` again with the system's folders first.
-So the stand-in `claude` puts the guard first on its own `PATH` when it starts, and everything a stand-in
-seat runs has it. A new area file gets all of this without doing anything.
+own shell, of every area file and of the launcher under test, which inherit that `PATH`. A new area file
+gets all of this without doing anything.
+
+A seat does not inherit that `PATH`: its pane runs the user's login shell, whose startup files build `PATH`
+again with the system's folders first. So `up` starts the seats of a guarded run another way
+([#353](../../../issues/353)), and in such a seat the guard depends on no startup file leaving `PATH`
+alone. A run is guarded when `TMUX_GUARD_ROOTS` is set, `TMUX_GUARD_DIR` (which `test/e2e.sh` and
+`test/live-env.sh run` export) names an absolute folder with no colon and no control character, and the
+`tmux` that `up` itself finds is the file in that folder. A run that sets `TMUX_GUARD_ROOTS` and names a
+folder that cannot be one `PATH` entry (a relative path, or one with a colon or a control character) meant
+to be guarded and cannot be: `up` stops there, before it starts a seat, and says so. In a guarded run:
+
+- **The pane's shell.** `up` gives the pane a command of its own: the bash it runs under itself, with
+  `--noprofile --norc -i`, so it reads no startup file. The guard is first on its `PATH`, and
+  `TMUX_GUARD_ROOTS`, `TMUX_GUARD_REAL` and `TMUX_GUARD_LOG` (each when set) come with it. tmux gives the
+  first pane of a new session the `PATH` of the client that made it, whatever `-e PATH=` says (seen on tmux
+  3.4 and 3.8a), so `up` makes that one call with the guard first on its own `PATH` as well. `BASH_ENV` and
+  `ENV` are empty there: a bash or sh script reads the file they name at its start, after its caller set
+  `PATH`, so that file could put another tmux first.
+- **The seat's program.** The launch script unsets `BASH_ENV` and `ENV` and exports the guard first on
+  `PATH` again, with the guard's variables and `TEAM_TMUX_GUARD`, the guard's folder.
+- **The seat's tool calls.** Claude Code runs the file `CLAUDE_ENV_FILE` names before each command of its
+  Bash tool, whose shell may have built `PATH` again. The session start hook (`lib/session_start.sh`)
+  appends one line to that file, which puts the guard first. It writes the line only in a seat that has
+  both `TEAM_TMUX_GUARD` and `TMUX_GUARD_ROOTS`, only for a folder that holds a `tmux` to run, and only to
+  a regular file or one that is not there yet; it prints nothing for it.
+
+Any other run, a normally started team first of all, gets none of this: the pane runs the user's login
+shell, the launch script only unsets `TEAM_TMUX_GUARD`, `BASH_ENV` and `ENV` stay as they are, and the hook
+writes nothing. So every seat of an e2e run starts in that one bash, but for two in the launch area (the
+cases named "a run that is not guarded"), started with `TMUX_GUARD_DIR` unset and with it naming another
+folder: they keep a seat started in the user's login shell in every run. The stand-in `claude` also puts the
+guard first on its own `PATH` when it starts, as it did before `up` did.
 
 - It works out the socket a call would use as tmux does (`-S`, else `-L`, else the one `TMUX` names, else
   `tmux-<uid>/default` under `TMUX_TMPDIR`), without tmux's fallback to `/tmp`.
@@ -507,12 +540,15 @@ seat runs has it. A new area file gets all of this without doing anything.
   `TMUX_GUARD_ROOTS` on, as it passes `TMUX_TMPDIR`.
 
 It guards against mistakes, not against a process that means to get out: a call to the real tmux by its
-full path is not held. Two more callers are not held, for the reason above (a pane's login shell builds
-`PATH` again, and the real tmux is then the first one on it):
+full path is not held. In a seat of a guarded run, two more callers are not held, as the real tmux is then
+the first one on their `PATH`:
 
-- a command typed at the bare shell of a pane, outside the stand-in `claude`;
-- the seats of a team with the real `claude`, started through `test/live-env.sh run`: the guard is the
-  tmux of the command `run` starts and of what that command runs directly, not of what runs in the panes.
+- a command or a script that sets its own `PATH`;
+- a shell a person starts by hand inside the pane (a login shell, a new window or pane of the session):
+  its startup files build `PATH` again.
+
+The seats of a run that is not guarded are not held at all: a team started with `TMUX_GUARD_DIR` unset, or
+by a launcher from before [#353](../../../issues/353).
 
 In a pane `TMUX` names the pane's own server, so a bare tmux call there stays on it; the call that can get
 out is one that unsets `TMUX` or names another socket.

@@ -46,6 +46,82 @@ sst $T/s; chmod 600 $T/sstate/notes/w9.md
 rm -f "$T/sstate/notes/w9.md"; sst $T/no-such-dir; [ $rc = 0 ] && echo "$out" | grep -qF "does not exist" && ok "no note and a missing workdir: exit 0, says the folder does not exist" || { bad "no note, missing workdir (rc=$rc)"; echo "$out"; }
 [ "$ssts" -ge 13 ] && [ -z "$nostart" ] && ok "every session-start run ($ssts, early paths included) says to name the task and next step, follow the kickoff, and trust the repository over the note" \
   || { bad "session-start runs without the start instructions (run:workdir$nostart; $ssts runs)"; echo "$out"; }
+echo "--- session start hook: a guarded seat's tool calls find the tmux guard (CLAUDE_ENV_FILE, #353)"
+# Claude Code runs the file CLAUDE_ENV_FILE names before each command of its Bash tool. In a guarded run
+# (test/e2e.sh, test/live-env.sh run) up gives a seat TEAM_TMUX_GUARD, the guard's folder, and the hook
+# appends one line to that file, which puts the folder first on PATH whatever the tool's own shell did
+# to PATH when it started. Any other seat gets no line, and the hook prints the same report either way.
+# hgs [VAR=value ...]: the hook for role w9, run from $T (so a relative folder would name a real one) with
+# only these of the three variables set, and with a time limit (a write that waited on a FIFO would hold the
+# run); sets rc, out, err.
+HG=$T/hg; hg_q="$HG/it's a \"guard\""; hg_nl="$HG/a"$'\n'"b"
+mkdir -p "$HG/guard" "$hg_q" "$HG/real" "$HG/notx" "$HG/co:lon" "$hg_nl" "$HG/dir"
+for d in "$HG/guard" "$hg_q" "$HG/real" "$HG/notx" "$HG/co:lon" "$hg_nl"; do printf '#!/bin/sh\nexit 0\n' > "$d/tmux"; done
+chmod +x "$HG/guard/tmux" "$hg_q/tmux" "$HG/real/tmux" "$HG/co:lon/tmux" "$hg_nl/tmux"
+hgs() { printf '{"session_id":"s1","source":"startup"}' | perl -e 'alarm 30; chdir shift or exit 126; exec @ARGV or exit 127' "$T" \
+    env -u TEAM_TMUX_GUARD -u TMUX_GUARD_ROOTS -u CLAUDE_ENV_FILE "$@" "$SRC/lib/session_start.sh" "$T/sstate" w9 "$T/s" >"$T/sout" 2>"$T/serr"
+  rc=$?; out=$(cat "$T/sout"); err=$(cat "$T/serr"); }
+# hg_first <file> <folder>: in each shell there is, a command that runs the file first, as the Bash tool
+# does, with another tmux first on its PATH, finds <folder>/tmux: the folder is first, and the PATH it had
+# is still its end.
+hg_first() { local s p
+  for s in bash sh zsh; do command -v "$s" >/dev/null 2>&1 || continue
+    p=$(PATH=$HG/real:$PATH "$s" -c '. "$1" && command -v tmux && printf "%s\n" "$PATH"' x "$1" 2>&1)
+    case $p in "$2/tmux"$'\n'"$2:$HG/real:$PATH" | "$2/tmux"$'\n'"$2:"*":$HG/real:$PATH") ;; *) echo "$s: $p"; return 1 ;; esac
+  done; }
+hg_lines() { { wc -l < "$1"; } 2>/dev/null | tr -d ' '; }
+hgs; hg0=$out; printf 'export OTHER_HOOK=1\n' > "$HG/env"
+hgs TEAM_TMUX_GUARD="$HG/guard" TMUX_GUARD_ROOTS="$T" CLAUDE_ENV_FILE="$HG/env"
+[ $rc = 0 ] && [ -z "$err" ] && [ -n "$hg0" ] && [ "$out" = "$hg0" ] && [ "$(hg_lines "$HG/env")" = 2 ] && [ "$(sed -n 1p "$HG/env")" = "export OTHER_HOOK=1" ] \
+  && sed -n 2p "$HG/env" | grep -qE '^export PATH=.+:"\$PATH"$' && hg_first "$HG/env" "$HG/guard" \
+  && ok "a guarded seat: the session start hook appends one line to the file CLAUDE_ENV_FILE names, which puts the tmux guard first on PATH; what the file held stays, and the report is the one it prints without it" \
+  || { bad "session start hook in a guarded seat (rc=$rc)"; cat "$HG/env"; echo "$err"; }
+# Claude Code runs the hook again after /clear and after a compaction. The line is not added twice in a row,
+# and it is added again once another line follows it: the file's last word on PATH is the guard's.
+hgs TEAM_TMUX_GUARD="$HG/guard" TMUX_GUARD_ROOTS="$T" CLAUDE_ENV_FILE="$HG/env"; hg_n=$(hg_lines "$HG/env")
+printf 'export PATH=%s/real:"$PATH"\n' "$HG" >> "$HG/env"
+hgs TEAM_TMUX_GUARD="$HG/guard" TMUX_GUARD_ROOTS="$T" CLAUDE_ENV_FILE="$HG/env"
+[ "$hg_n" = 2 ] && [ $rc = 0 ] && [ "$(hg_lines "$HG/env")" = 4 ] && [ "$(sed -n 2p "$HG/env")" = "$(sed -n 4p "$HG/env")" ] && hg_first "$HG/env" "$HG/guard" \
+  && ok "a second session start adds no second line while the guard's is the file's last, and adds it again after another line that puts a folder first on PATH" \
+  || { bad "session start hook run again in a guarded seat (rc=$rc, $hg_n lines after the second run)"; cat "$HG/env"; }
+printf 'export OTHER_HOOK=1\n' > "$HG/env2"; hg_c=$(cksum < "$HG/env2")
+hgs CLAUDE_ENV_FILE="$HG/env2"
+[ $rc = 0 ] && [ -z "$err" ] && [ "$out" = "$hg0" ] && [ "$(cksum < "$HG/env2")" = "$hg_c" ] \
+  && ok "a seat that is not guarded (no TEAM_TMUX_GUARD): the session start hook leaves the file CLAUDE_ENV_FILE names as it was" || { bad "session start hook with no TEAM_TMUX_GUARD (rc=$rc)"; cat "$HG/env2"; echo "$err"; }
+hgs TEAM_TMUX_GUARD="$HG/guard" CLAUDE_ENV_FILE="$HG/env2"
+[ $rc = 0 ] && [ -z "$err" ] && [ "$out" = "$hg0" ] && [ "$(cksum < "$HG/env2")" = "$hg_c" ] \
+  && ok "TEAM_TMUX_GUARD without TMUX_GUARD_ROOTS is not a guarded seat: the session start hook leaves the file CLAUDE_ENV_FILE names as it was" || { bad "session start hook with TEAM_TMUX_GUARD and no TMUX_GUARD_ROOTS (rc=$rc)"; cat "$HG/env2"; echo "$err"; }
+# A folder the hook cannot put on PATH as one whole, absolute entry of one line, or that holds no tmux to
+# run, gets no line: a tmux that is not executable, no tmux, a relative folder, a colon, a line break.
+hg_badg=
+for g in "$HG/notx" "$HG/none" "hg/guard" "$HG/co:lon" "$hg_nl"; do
+  hgs TEAM_TMUX_GUARD="$g" TMUX_GUARD_ROOTS="$T" CLAUDE_ENV_FILE="$HG/env2"
+  [ $rc = 0 ] && [ -z "$err" ] && [ "$out" = "$hg0" ] && [ "$(cksum < "$HG/env2")" = "$hg_c" ] || hg_badg="$hg_badg [$g rc=$rc]"
+done
+[ -z "$hg_badg" ] && ok "a guard folder with no executable tmux, a relative one, and one whose name holds a colon or a line break: the session start hook writes no line" \
+  || { bad "session start hook wrote a line for a guard folder it should refuse:$hg_badg"; cat "$HG/env2"; }
+: > "$HG/env4"; hgs TEAM_TMUX_GUARD="$hg_q" TMUX_GUARD_ROOTS="$T" CLAUDE_ENV_FILE="$HG/env4"
+[ $rc = 0 ] && [ -z "$err" ] && [ "$out" = "$hg0" ] && [ "$(hg_lines "$HG/env4")" = 1 ] && hg_first "$HG/env4" "$hg_q" \
+  && ok "a guard folder whose name holds a quote and a space: the hook's line is one line that each shell still reads as that folder" || { bad "session start hook with a quote and a space in the guard folder (rc=$rc)"; cat "$HG/env4"; echo "$err"; }
+hg_ls=$(ls -A "$HG" "$T/s")
+hgs TEAM_TMUX_GUARD="$HG/guard" TMUX_GUARD_ROOTS="$T"; hg_r1="$rc$err"; hg_o1=$out
+hgs TEAM_TMUX_GUARD="$HG/guard" TMUX_GUARD_ROOTS="$T" CLAUDE_ENV_FILE=
+[ "$hg_r1" = 0 ] && [ "$hg_o1" = "$hg0" ] && [ $rc = 0 ] && [ -z "$err" ] && [ "$out" = "$hg0" ] && [ "$(ls -A "$HG" "$T/s")" = "$hg_ls" ] \
+  && ok "a guarded seat with no CLAUDE_ENV_FILE, or an empty one: the session start hook writes nothing and prints its report" || { bad "session start hook with no CLAUDE_ENV_FILE (first $hg_r1, then rc=$rc)"; echo "$err"; ls -A "$HG"; }
+# What the variable names is written only where it is a regular file, or not there yet: Claude Code's docs
+# append to it without asking that it exists. A folder, a FIFO (the write would wait for a reader) and a
+# file in a folder that is not there get nothing, and no message of the shell's reaches the seat.
+mkfifo "$HG/fifo"; hg_badf=
+for f in "$HG/dir" "$HG/fifo" "$HG/no-folder/env"; do
+  hgs TEAM_TMUX_GUARD="$HG/guard" TMUX_GUARD_ROOTS="$T" CLAUDE_ENV_FILE="$f"
+  [ $rc = 0 ] && [ -z "$err" ] && [ "$out" = "$hg0" ] || hg_badf="$hg_badf [$f rc=$rc]"
+done
+[ -z "$hg_badf" ] && [ -p "$HG/fifo" ] && [ -z "$(ls -A "$HG/dir")" ] && [ ! -e "$HG/no-folder" ] \
+  && ok "CLAUDE_ENV_FILE naming a folder, a FIFO or a file in a folder that is not there: the session start hook writes nothing, does not wait, and prints its report" \
+  || { bad "session start hook with a CLAUDE_ENV_FILE that is no file:$hg_badf"; cat "$T/serr"; }
+hgs TEAM_TMUX_GUARD="$HG/guard" TMUX_GUARD_ROOTS="$T" CLAUDE_ENV_FILE="$HG/env-new"
+[ $rc = 0 ] && [ -z "$err" ] && [ "$out" = "$hg0" ] && [ "$(hg_lines "$HG/env-new")" = 1 ] && hg_first "$HG/env-new" "$HG/guard" \
+  && ok "CLAUDE_ENV_FILE naming a file that is not there yet: the session start hook makes it, with its one line" || { bad "session start hook with a CLAUDE_ENV_FILE not there yet (rc=$rc)"; echo "$err"; }
 echo "--- SendMessage log hook (lib/log_message.sh, run directly with hook input on stdin)"
 # smlog <to> <message> [event] [tool_response JSON]: runs the hook as seat w9 of a roster whose
 # sessions are tt-em, tt-w1 and tt-w2; sets rc, out (stdout and stderr) and line (what it appended).

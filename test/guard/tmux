@@ -28,8 +28,11 @@
 #
 # It guards against mistakes, not against a process that means to get out: one that runs the real tmux by
 # its path, or sets these variables, is not held. Nor is a caller whose PATH was built again without the
-# guard first, which is what the login shell of a tmux pane does: test/e2e.sh has its stand-in claude put
-# the guard back first, and the seats of a team with the real claude in a live test are not held.
+# guard first, which is what the login shell of a tmux pane does. So up starts the seats of a guarded run
+# (TMUX_GUARD_DIR names this file's folder, as test/e2e.sh and test/live-env.sh run set it) in a bash that
+# reads no startup file, with the guard first, and puts it first again in the seat's launch script and for
+# its Bash tool (#353); test/e2e.sh also has its stand-in claude put the guard first. A shell started by
+# hand in a pane, and a command that sets its own PATH, are still not held (docs/testing.md).
 # Its messages must not hold the words the launcher's own refusals are recognised by in the tests
 # ("default tmux server", "--default-socket"): test/e2e-tmux-guard.sh checks that.
 call="tmux $*"

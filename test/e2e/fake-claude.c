@@ -133,7 +133,11 @@ int main(int n, char **v) {
   /* The tmux guard of the tests (#307, test/guard/tmux) first on PATH, for whatever a ! line runs. A seat's
      pane runs a login shell, whose profile builds PATH again with the system's folders first, so the guard
      that is first on the PATH of the run is not first here, and a seat's tmux would be the real one.
-     test/e2e.sh writes the define with the guard's folder at the top of the copy it compiles. */
+     test/e2e.sh writes the define with the guard's folder at the top of the copy it compiles.
+     Since #353 up itself holds the guard first in the seat of a guarded run (the pane's shell reads no
+     startup file, and the launch script puts the guard first again), so this is a second hold there. It is
+     the only one in a seat started with TMUX_GUARD_DIR unset or naming something else, and a copy compiled
+     without the define (the #353 cases of test/e2e/launch.sh) shows what up does alone. */
   { const char *p = getenv("PATH"); size_t l = strlen(FAKE_GUARD_DIR) + (p ? strlen(p) : 0) + 2; char *np = malloc(l);
     if (!np) return 2;
     snprintf(np, l, "%s%s%s", FAKE_GUARD_DIR, p ? ":" : "", p ? p : ""); setenv("PATH", np, 1); free(np); }
