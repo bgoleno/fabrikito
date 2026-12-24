@@ -1344,14 +1344,30 @@ class TeamConfig
   # every other role, whose prompt is unchanged. Only the listed entries are read: a found team has no
   # observers, and a render then never scans the state root, so a team file without other_teams renders as
   # before whatever that root holds.
+  # The rule is named by what it says, never by its number (#862): the number is the shipped common prompt's,
+  # and a team's own prompts.common may number its rules otherwise, or not at all.
   def observer_line(id)
     names = other_teams_listed.select { |t| t['observers'].include?(id) }.map { |t| "`#{log_field(File.basename(t['path']))}`" }.uniq
     return '' if names.empty?
 
     "- **Observer:** you may read the message log and notes of the team#{names.size > 1 ? 's' : ''} #{names.join(', ')}. " \
-      'That log can carry private security reports its seats send to the EM, an unfixed one among them: treat it ' \
-      "under rule 5, never quote it anywhere, and send #{triage_named} and the EM only a pointer to what you saw " \
-      "(the team and the time of the log line, and its line number when several lines share that time).\n"
+      'That log can carry private security reports its seats send to the EM, an unfixed one among them: treat what ' \
+      'it holds as a possible security finding not yet rated (the visibility rule), never quote it anywhere, and send ' \
+      'only a pointer to what you saw (the team and the time of the log line, and its line number when several lines ' \
+      "share that time) to #{em_and_triage}.\n"
+  end
+
+  # "the EM and <the triage holders>" for the observer rule (#862). With several holders, "`sec` or `sec2` and
+  # the EM" can be read as "`sec`, or `sec2` and the EM"; with the EM first and "either", one reading is left:
+  # the EM, and one holder.
+  def em_and_triage
+    ids = triage_holders
+    ids = [TRIAGE_WRITER] if ids.empty?
+    n = ids.map { |i| "`#{i}`" }
+    return "the EM and #{n[0]}" if n.size == 1
+    return "the EM and either #{n[0]} or #{n[1]}" if n.size == 2
+
+    "the EM and one of #{n[0..-2].join(', ')} or #{n[-1]}"
   end
 
   # The pace a seat tests at, stated once for every seat (#640, step 1 of #639): the skills that run or cite
@@ -2797,7 +2813,7 @@ class TeamConfig
               else
                 ", Read and Edit deny on #{other_teams.size} other teams' state folders" +
                   (watched.empty? ? '' : " (observer of #{watched.join(', ')}: may read its log and notes; its log can carry " \
-                                         "private security reports: rule 5, only a pointer to #{triage_named} and the EM)")
+                                         "private security reports: never quote it, only a pointer to #{em_and_triage})")
               end
       ownst = own_state_rules.empty? ? '' : ", Read and Edit deny on the team file's own state folder (#{own_state_folders.map { |p| log_field(p) }.join(', ')}), which is not the one in use"
       out << "    added: Edit deny on #{added} protected paths#{asks.positive? ? ", ask on #{asks} push-to-#{base_branch} patterns" : ''}#{kill}#{note}#{tmp}#{memo}#{log}#{triage}#{teams}#{ownst}"
