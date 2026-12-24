@@ -279,7 +279,10 @@ $(rule ask '"SendMessage"')"
 for m in default auto bypassPermissions; do accept "message_check: warn for a seat in permission mode $m (#333)" "permission_mode: $m" "message_check: warn"; done
 accept "message_check: warn for a seat whose permission mode is inherited from Claude Code's own settings (#333)" "" "message_check: warn"
 # up and down clear a seat's record; status names a running seat whose record is missing or names another process.
-mk "" "message_check: warn"; mkdir -p $mts/addresses; printf 'uds:/tmp/cc-socks-333/1.sock\t2026-01-01T00:00:00Z\n' > $mts/addresses/em
+# A first up and down make the state folder the team's own (its record of the team file), as up requires of a folder
+# with files in it; then a record left from an earlier session.
+mk "" "message_check: warn"; TEAM_STATE_DIR=$mts $S -c $T/v.yaml up --no-view em > $mt/up.out 2>&1; TEAM_STATE_DIR=$mts $S -c $T/v.yaml down --yes > $mt/down.out 2>&1
+mkdir -p $mts/addresses; printf 'uds:/tmp/cc-socks-333/1.sock\t2026-01-01T00:00:00Z\n' > $mts/addresses/em
 TEAM_STATE_DIR=$mts $S -c $T/v.yaml up --no-view em > $mt/up.out 2>&1; rc=$?
 n333up="up removes a seat's address record before it starts the seat (#333)"
 [ $rc = 0 ] && grep -q '^start  em:' $mt/up.out && [ ! -e $mts/addresses/em ] && ok "$n333up" || { bad "$n333up (rc=$rc)"; tail -3 $mt/up.out; ls -l $mts/addresses; }
