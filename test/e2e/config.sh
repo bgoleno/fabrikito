@@ -517,8 +517,10 @@ exc="env TEAM_STATE_DIR=$T/exw/state ruby $SRC/lib/team_config.rb $T/exw/teams/t
 # No warning, but one on a host under 8 GB, the smallest supported (#667): with under about 4.7 GB of RAM,
 # check rightly warns that the auto team limit (RAM minus the 25% reserve) is under a job of the default
 # size and its claude (2.5 GB + 1.0 GB). That one is expected there (small_host_warn, in lib.sh).
+# The warnings are read with an empty config folder: check reports a crossSessionInbound in the user's settings
+# (#826), and the run clears CLAUDE_CONFIG_DIR, not HOME.
 exw_want=$(small_host_warn)
-$exc validate >/dev/null 2>&1 && [ "$($exc role dw title)" = "Technical Writer" ] && [ "${nw:-0}" -gt 0 ] && [ "$nw" -lt 200 ] && [ "$($exc warnings 2>&1)" = "$exw_want" ] \
+$exc validate >/dev/null 2>&1 && [ "$($exc role dw title)" = "Technical Writer" ] && [ "${nw:-0}" -gt 0 ] && [ "$nw" -lt 200 ] && [ "$(CLAUDE_CONFIG_DIR=$T/exw/cfg-none $exc warnings 2>&1)" = "$exw_want" ] \
   && $exc render dw 2>&1 | grep -qF 'Documentation repositories you may also change: owner/name-docs, owner/handbook.' \
   && ok "the commented writer seat in the example team file, uncommented, validates, has no warning but the memory one of a host under about 4.7 GB, and renders a prompt under 200 lines ($nw) with its docs repos" || { bad "the commented writer seat in teams/example.yaml (render $nw lines)"; $exc validate 2>&1 | tail -2; $exc warnings 2>&1 | tail -2; }
 for sk in fabrikito:start-task fabrikito:ready-for-review fabrikito:handoff superpowers:verification-before-completion superpowers:receiving-code-review; do
