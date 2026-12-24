@@ -1895,6 +1895,14 @@ EOF
   else
     echo "ATTENTION whether another team file in $(log_field "$HERE/teams")/ resolves to the same state folder as this team file could not be checked: the team files there could not all be listed (the reason is above). Two team files with one state folder would share one team's records and, with sessions.tmux_server: own, one tmux server."
   fi
+  # Another team file in teams/ with this file's team:, or with roles whose temp folders are this team's (#827):
+  # each seat's Edit allow on its temp folder would reach the other team's files. Warnings, never a refusal.
+  local same_tn
+  if same_tn=$(cfg team_name_warnings "$HERE/teams"); then
+    [ -z "$same_tn" ] || printf '%s\n' "$same_tn"
+  else
+    echo "warning: whether another team file in $(log_field "$HERE/teams")/ has this team file's team: or its temp folders could not be checked: the team files there could not all be listed (the reason is above)."
+  fi
   host_block "${CLAUDE_VERSION:-}"
   # Memory limits (#422): read, validated and added up here; nothing enforces them yet (memory C).
   cfg limits_report
