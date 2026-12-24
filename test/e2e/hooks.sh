@@ -545,7 +545,7 @@ acwhen='at [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2} \([23]m ago\) t
 acsee=' See docs/troubleshooting.md: A seat that could read its worktree now gets "Operation not permitted". Do not move its work outside the team'"'"'s worktrees.'
 acx=""
 printf '%s\tstop\tdenied\t-\n' $((acn - 150)) > $TA/em
-acv=$(acst em); echo "$acv" | grep -qE "^NOTICE em: ${acwhen}working folder \(denied\)\.$" && [ "${acv#*\(denied\).}" = "$acsee" ] || acx="$acx [status denied: $acv]"
+acv=$(acst em); echo "$acv" | grep -qE "^NOTICE em: ${acwhen}working folder \(denied\)\. " && [ "${acv#*\(denied\).}" = "$acsee" ] || acx="$acx [status denied: $acv]"
 acv=$(acck em); echo "$acv" | grep -qE "^NOTICE em: ${acwhen}working folder \(denied\)\." || acx="$acx [check denied: $acv]"
 printf '%s\tstart\tdenied\tmissing\n' $((acn - 150)) > $TA/em
 acv=$(acst em); echo "$acv" | grep -qE "^NOTICE em: ${acwhen}working folder \(denied\) and its temp folder \(missing\)\." || acx="$acx [both: $acv]"
