@@ -22,6 +22,7 @@
 #     wrapper: /path/to/a/wrapper             # the launcher that runs claude on this host
 # other_teams:                                # replaces the team file's whole list
 #   - { state: ~/factory-state/otherteam }
+# releases: /path/to/releases                 # the folder of fabrikito release checkouts on this host
 # limits:                                     # replaces the team file's whole limits block
 #   host: { reserve: 4G }
 # roles:

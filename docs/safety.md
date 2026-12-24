@@ -180,7 +180,19 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   rated ([#222](../../../issues/222)). An observer treats everything in that log
   under rule 5 of its prompt ([`roles/common.md`](../roles/common.md)): it never quotes the log anywhere,
   and sends `sec` and the EM only a pointer to what it saw: the team and the time of the log line, and
-  its line number when several lines share that time.
+  its line number when several lines share that time;
+- with `releases:` in the team file or its host file ([#195](../../../issues/195)), an `Edit` deny on every
+  fabrikito checkout in that folder, where teams pinned to a release run from
+  ([Pinned releases](pinned-release.md)): each checkout's `fabrikito`, `factory.sh`, `lib/`, `roles/` and
+  `plugin/`, and its `teams/` and `projects/`, the team files and prompts a pinned team starts from. They
+  are globs under the folder (`<releases>/*/lib/**`), in both spellings, so a checkout added later is
+  covered by the rules already written. A team that does not run from a checkout there is denied each
+  checkout's `.state/` too; a team that does is not, since its own notes may be reached through a state
+  link there. `check` refuses a folder that is `/`, is or holds the storage volume, or is, holds or sits
+  inside the repository, a seat's working folder, the state folder or a seat's temp folder, and warns about
+  anything in it that is not a fabrikito checkout and about each link that leads out of it, whose target
+  the denies do not name. An accident guard like the others: `git worktree remove` or `prune`, and a
+  command that writes another way, are not stopped.
 
 `permission_mode` (in `sessions.claude`, or per role) picks the mode; the example uses `auto`.
 `bypassPermissions` skips every prompt and is meant for an isolated machine only. Deny rules hold in
