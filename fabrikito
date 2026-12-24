@@ -1867,6 +1867,10 @@ cmd_check() {
   # Paths are shown as log_field shows a field (#561): a control or bidi character in the state folder, a seat's
   # folder or the claude path would act on the terminal. What is used is the path itself.
   echo "state     : $(log_field "$STATE") ($(cfg get state.source))"
+  # The releases folder (#195), whose checkouts' code every seat is denied: nothing without the key.
+  local releases
+  releases=$(cfg get releases.summary)
+  [ -z "$releases" ] || echo "releases  : $releases"
   if [ "$TMUX_SERVER" = own ]; then
     echo "tmux      : its own server, socket $(log_field "$TMUX_SOCK") ($(sock_len) bytes, at most $(sock_path_max)) (sessions.tmux_server: own)"
     own_sock_refuse "start the team"
