@@ -126,7 +126,7 @@ cc -o $T/rsjob $T/rsjob.c || bad "the job stand-in did not compile"
 # Every tag ends with .<this run's id>, the name of the run's own folder, so a job left by another run never matches.
 # rs_reap stops every process of this run's tags: a job outlives its seat's stand-in when the team goes down.
 rs_id=$(cd $T/.. && basename "$PWD")
-rs_tag() { ps -ax -o pid=,args= | awk -v t="$1" '$NF == t { print $1; exit }'; }
+rs_tag() { ps -ax -o pid=,args= | awk -v t="$1" '$NF == t && $2 !~ /(^|\/)(ba|z|da)?sh$/ { print $1; exit }'; }
 rs_reap() { ps -ax -o pid=,args= | awk -v s=".$rs_id" '{ t = $NF; if (length(t) > length(s) && substr(t, length(t) - length(s) + 1) == s) print $1 }' | while read -r p; do kill "$p" 2>/dev/null; done; }
 rs_job() { tmux -S "$RSS" send-keys -t "=rs-$1:" -l "!exec '${4:-$T/rsjob}' $2 secret-cmd-423 '[from owner] cmdline' $3"; tmux -S "$RSS" send-keys -t "=rs-$1:" Enter; }
 rs_waitl() { local i=0; while [ $i -lt 120 ]; do "$@" && return 0; sleep 0.25; i=$((i + 1)); done; return 1; }
@@ -186,8 +186,9 @@ kill "$rs_a" "$rs_out" 2>/dev/null; wait "$rs_out" 2>/dev/null
 # A seat past 80% of its limit: one notice to the seat, and none for its job, which is far under its own limit.
 rs_job ob 112 rs-b-423.$rs_id
 rs_wait rs_tag rs-b-423.$rs_id >/dev/null; rs_b=$(rs_tag rs-b-423.$rs_id)
-rs_waitl grep -qF "	ob	-	-	" $T/rs/resources.log
-grep -F "	ob	-	-	" $T/rs/resources.log | grep -qF "notice: seat past 80% of its limit (128 MB)" && ! grep -qF "	ob	$rs_b	" $T/rs/resources.log \
+rs_obn() { grep -F "	ob	-	-	" $T/rs/resources.log | grep -qF "notice: seat past 80% of its limit (128 MB)"; }
+rs_waitl rs_obn
+rs_obn && ! grep -qF "	ob	$rs_b	" $T/rs/resources.log \
   && grep -F "your seat uses" $T/rs/messages.log | grep -qF fabrikito \
   && ok "a seat past 80% of its limit makes one notice to the seat, and its job under its own limit none" || { bad "the seat notice (job pid '$rs_b')"; date +%H:%M:%S; cat $T/rs/resources.log; grep -F -e fabrikito -e ob $T/rs/messages.log | tail -4
        tmux -S "$RSS" capture-pane -p -t '=rs-ob:' | grep . | tail -4; ps -o pid=,ppid=,stat=,args= -p "${rs_b:-1}"
@@ -195,6 +196,11 @@ grep -F "	ob	-	-	" $T/rs/resources.log | grep -qF "notice: seat past 80% of its 
        ps -ax -o pid=,ppid=,args= | awk -v r="${rs_obp:-0}" '{ pp[$1] = $2; line[$1] = $0 } END { for (p in pp) { q = p; while (q in pp && q != r && q > 1) q = pp[q]; if (q == r) print substr(line[p], 1, 140) } }'
        ruby $rs_rb footprint "${rs_b:-1}"; sleep 10; echo "10 s later:"; tail -3 $T/rs/resources.log; }
 kill "$rs_b" 2>/dev/null
+# Every process of these seats is the run's own, so each footprint can be read: a process logged as unreadable
+# is one that ended between the listing and the read (the seats' commands here are short), which is gone, not
+# unreadable.
+! grep -qF "not sampled: its footprint could not be read" $T/rs/resources.log \
+  && ok "a seat's process that ends during a sample is not logged as unreadable" || { bad "a process logged as unreadable"; grep -F "not sampled" $T/rs/resources.log; }
 
 # A job's program file named with a newline and a label-like line, run with a command line that holds a secret and
 # a label: its notice and its log line name it by pid and its name escaped on one line, and hold neither.

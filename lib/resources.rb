@@ -222,6 +222,16 @@ module Resources
     [prot, jobs]
   end
 
+  # Whether the pid no longer exists. Another user's process (EPERM) exists.
+  def gone?(pid)
+    Process.kill(0, pid)
+    false
+  rescue Errno::ESRCH
+    true
+  rescue SystemCallError
+    false
+  end
+
   # The bytes of these pids' footprints, and how many could not be read.
   def total(pids)
     unread = 0
@@ -271,7 +281,9 @@ module Resources
       _prot, jobs = jobs_of(procs, kids, mine, roots)
       mine.each do |p|
         k = "#{p}:#{procs[p][3]}"
-        next if unsampled[k] || Platform.footprint(p)
+        # A process that ended after the listing (a seat runs many short commands) is gone, not unreadable: it
+        # counts for nothing and is not logged.
+        next if unsampled[k] || Platform.footprint(p) || gone?(p)
 
         unsampled[k] = true
         log(cfg[:state], role, p, Platform.exe_name(p) || '-', '-', 'not sampled: its footprint could not be read')
