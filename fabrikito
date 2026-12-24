@@ -748,6 +748,11 @@ MEMW_SESS="$PREFIX-watch"
 # memw_ours <session id>: whether that session is this team's memory watcher: TEAM_MEMORY_WATCH=1, no TEAM_ROLE,
 # its repository this team's, and its state folder this team's (by the hex copy when it has one, as
 # leftover_values reads it). Read by the session's id, never by its name (#461).
+# The team file is not compared, unlike leftover_values: the watcher belongs to the state folder, of which there is
+# one watcher, as of the server watcher. A second team file is kept from this state folder by its record
+# (refuse_state_other_team), and a team file that moved or was renamed and is let in with --state-from-env must
+# still find and stop the watcher its old path started: compared, up could not start one (the session name is
+# taken) and down would leave it running.
 memw_ours() {
   local env line mw="" st="" hx="" gh="" role=0 mine
   session_id_ok "$1" || return 1
@@ -2012,6 +2017,12 @@ cmd_up() {
       *) args="$args $a" ;;
     esac
   done
+  # A seat marker up inherits (#423: up run from a seat, for another team or a throwaway one) is another seat's,
+  # and nothing up starts may carry it. The server watcher (watch_ensure) detaches with up's own environment
+  # (Process.daemon), and a process with a seat's marker whose parent is launchd or init is what the memory
+  # watcher will take for that seat's detached job. Dropped here, before up starts anything; each seat's launch
+  # script exports its own.
+  unset FABRIKITO_SEAT
   # Before anything else, tmux included: the refusal must not depend on what a tmux call would do.
   [ "$default_ok" = 1 ] || refuse_default_tmux up "start seats"
   refuse_state_mismatch up "$state_ok"
@@ -2205,8 +2216,8 @@ cmd_up() {
         echo "# seat's CLAUDE_CODE_TMPDIR out of its server even when TMPDIR was changed or unset since (sec on #644)."
         printf 'export TEAM_TMPDIR=%q\n' "$t"
       fi
-      echo "# The seat's marker (#423, docs/design-resources.md section 4, rule 3): <state folder>:<role>. The memory watcher"
-      echo "# counts a process whose parent is launchd as this seat's when its environment holds it."
+      echo "# The seat's marker (#423, docs/design-resources.md section 4, rule 3): <state folder>:<role>. It is for the"
+      echo "# memory watcher, which will count a process whose parent is launchd as this seat's when its environment holds it."
       printf 'export FABRIKITO_SEAT=%q\n' "$sreal:$r"
       printf 'claude_bin=%q\n' "$CLAUDE_COPY"
       echo 'if [ -n "$wrapper" ] && [ -x "$wrapper" ]; then run=("$wrapper" "$claude_bin"); else run=("$claude_bin"); fi'
@@ -3992,6 +4003,16 @@ cmd_down() {
       fi
     fi
   fi
+  # The memory watcher (#423) goes first in a down --yes that will leave no seat of the team running (rest=0,
+  # read above before any kill), so that a seat stays the last kill: the seat that runs down may be the last one
+  # killed, and its down then gets a hangup and exits at once (tl on #632, the traps above). A watcher left for
+  # after the seats would then keep running, and in own mode keep the server up. If a seat's kill below fails,
+  # the team is left with seats and no watcher: status says it is missing, and the next up starts it again.
+  local mid
+  if [ $yes -eq 1 ] && [ $rest = 0 ] && mid=$(memw_sid); then
+    tmux_call kill-session -t "$mid"
+    echo "killed the memory watcher ($MEMW_SESS)"
+  fi
   # Each seat's session by its id, and only the one named exactly as the seat (seat_t, #709).
   for r in $roles; do
     tg=$(seat_t "$r") || continue
@@ -4021,7 +4042,8 @@ cmd_down() {
   # The memory watcher (#423) goes with the team's last seat: once no seat of the team runs, by its session's id
   # and only while that session is still this team's (memw_sid reads it again here). A down of some seats that
   # leaves others running leaves it running too. In own mode a session left on the server would keep it up.
-  local mid
+  # A down --yes that left no seat running stopped it above, before the seats; this is the dry run's line, and
+  # the stop for a down that the check above did not cover (a leftover session of an older team file left alone).
   if mid=$(memw_sid); then
     # A dry run counts the seats it would stop as stopped.
     for r in $ROLES; do

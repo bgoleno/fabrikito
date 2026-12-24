@@ -53,7 +53,7 @@ owr $T/rs env TEAM_ROLE=oa $S -c $T/rs.yaml say all hello-all-423
 # Stopped behind up's back: status says it is missing, and up starts it again.
 tmux -S "$RSS" kill-session -t '=rs-watch:' 2>/dev/null; rs_wait rs_gone
 owr $T/rs $S -c $T/rs.yaml status
-echo "$out" | grep -qF "memory watcher: missing" && echo "$out" | grep -qF "up" \
+echo "$out" | grep -qF "memory watcher: missing" && echo "$out" | grep -qF "up starts it again" \
   && ok "status says the memory watcher is missing while the team is up, and that up starts it again" || { bad "status with the watch session gone"; ow_tail; }
 owr $T/rs $S -c $T/rs.yaml up --no-view
 rw2=$(rs_wait rs_wpid >/dev/null; rs_wpid)
@@ -66,15 +66,25 @@ rs_wait rs_gone; sleep 0.5
 rs_wait sh -c "! ps -p '${rw2:-1}' >/dev/null"
 rs_gone && ! ps -p "${rw2:-1}" >/dev/null \
   && ok "down stops the memory watcher's session and its process" || { bad "the memory watcher after down (pid $rw2)"; ow_show; }
+grep -qF "memory watcher stopped (SIGHUP)" $T/rs/resources.log \
+  && ok "the memory watcher logs its stop by down's kill" || { bad "no stop line in resources.log"; tail -3 $T/rs/resources.log; }
 
 # An inherited marker is dropped (Marker case): up from a shell that carries another seat's FABRIKITO_SEAT
 # starts a server whose global environment has none, and each seat gets its own marker.
-: > $T/rs-marker.log
-owr $T/rs env FABRIKITO_SEAT=/elsewhere/state:zz $S -c $T/rs.yaml up --no-view
+# The server watcher that up starts detaches with up's own environment (Process.daemon), so it must carry none
+# either (tl on #876). lib/platform.* has no portable reading of another process's environment, so it is read
+# where up runs it: a ruby first on up's PATH records the marker of each lib/server_watch.rb start, then runs the
+# real ruby. Its PATH goes after owr's, which it replaces.
+rs_ruby=$(command -v ruby); mkdir -p $T/rsruby
+printf '#!/bin/sh\ncase "$1" in */server_watch.rb) [ "$2" = start ] && printf "%%s\\n" "${FABRIKITO_SEAT-unset}" >> %s/rs-swenv.log ;; esac\nexec "%s" "$@"\n' "$T" "$rs_ruby" > $T/rsruby/ruby && chmod +x $T/rsruby/ruby
+: > $T/rs-marker.log; : > $T/rs-swenv.log
+owr $T/rs env FABRIKITO_SEAT=/elsewhere/state:zz "PATH=$T/rsruby:$T/owtmux:$PATH" $S -c $T/rs.yaml up --no-view
 rs_wait grep -q '^ob ' $T/rs-marker.log
 rs_g=$(tmux -S "$RSS" show-environment -g 2>/dev/null | grep -c '^FABRIKITO_SEAT=')
 grep -qxF "oa $RSR:oa" $T/rs-marker.log && grep -qxF "ob $RSR:ob" $T/rs-marker.log && ! grep -qF elsewhere $T/rs-marker.log && [ "$rs_g" = 0 ] \
   && ok "up drops an inherited FABRIKITO_SEAT: the server's global environment has none, and each seat has its own" || { bad "an inherited marker (global count $rs_g)"; cat $T/rs-marker.log; ow_show; }
+[ -s $T/rs-swenv.log ] && ! grep -qvx unset $T/rs-swenv.log \
+  && ok "up drops an inherited FABRIKITO_SEAT before it starts the server watcher, which detaches with up's environment" || { bad "the server watcher's start carried a marker, or up never started one"; cat $T/rs-swenv.log; ow_show; }
 # On a server that is already up, one put in its global environment is removed by the next up, before it starts
 # anything (here its seats run already, so it starts none).
 tmux -S "$RSS" set-environment -g FABRIKITO_SEAT /elsewhere/state:zz 2>/dev/null
