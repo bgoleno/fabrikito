@@ -1279,7 +1279,9 @@ tr '\n' ' ' 2>/dev/null < $SRC/docs/knowledge.md | tr -s ' ' | grep -q -F "$kd_t
 echo "--- review sized to the risk: one tech lead by default, qa or sec for named cases, a live check for a named risk (#254)"
 # The owner's decision on #254 (2026-11-03, restated 2026-12-21): one tech lead reviews by default; qa or sec joins
 # only for permissions, hooks or merge steps, a file on merge-train's security-sensitive list, or a reviewer's
-# Requires: line; a live check with real seats needs a named risk the test suite cannot reach and the fewest seats.
+# Requires: line; a live check that starts seats in a throwaway team needs a named risk the test suite cannot reach
+# and the fewest seats. "Real seats" would also mean the team's own, which no live check uses, so the files name the
+# throwaway team, and qa.md's first bullet runs a live check only when that rule calls for one (tl on #873).
 # The brief's Reviewers: line (assign), the engineer's request for review (fs), the tech lead's Requires: line (tl),
 # QA's live checks (qa, verify-behavior) and docs/workflow.md must all say so, and none may still add qa for
 # behaviour by default. The role prompts are read as the example team renders them.
@@ -1292,11 +1294,14 @@ rs_fs=$(sk_role fs1)
 sk_has "$rs_fs" 'Then message the reviewers your brief names for review (PR URL, what to look at hardest, what you did not verify): one tech lead by default, and `sec` or `qa` only where the brief or a reviewer'"'"'s `Requires:` line adds them.' || rs_miss="$rs_miss [fs: the reviewers the brief names]"
 sk_has "$rs_fs" 'Tell `qa` how to exercise the behaviour.' && rs_miss="$rs_miss [fs still tells qa on every PR]"
 sk_has "$(sk_role tl)" 'Review is sized to the risk: one tech lead by default, and `qa` or `sec` only for permissions, hooks, merge steps, a security-sensitive file, or a risk you name for that line.' || rs_miss="$rs_miss [tl: the Requires: line names a risk]"
-sk_has "$(sk_role qa)" 'A live check with real seats needs a named risk that the test suite cannot reach, and uses the fewest seats that can show it (the owner'"'"'s decision, #254).' || rs_miss="$rs_miss [qa: a named risk and the fewest seats]"
-sk_has "$(skflat verify-behavior)" 'Run a live check with real seats only for a risk the test suite cannot reach, named by the issue, the brief or you, and say which risk each check is for. Use the fewest seats that can show it.' || rs_miss="$rs_miss [verify-behavior step 5]"
+rs_qa=$(sk_role qa)
+sk_has "$rs_qa" 'A live check that starts seats in a throwaway team (never the team'"'"'s own) needs a named risk that the test suite cannot reach, and uses the fewest seats that can show it (the owner'"'"'s decision, #254). Without such a risk, start no seats:' || rs_miss="$rs_miss [qa: a named risk and the fewest seats]"
+sk_has "$rs_qa" 'verify the behaviour. Run a live check, when the rule on live checks below calls for one, in a real running app:' || rs_miss="$rs_miss [qa: the first bullet yields to the live-check rule]"
+sk_has "$rs_qa" 'verify the behaviour in a real running app' && rs_miss="$rs_miss [qa: the first bullet still runs a live check on every assignment]"
+sk_has "$(skflat verify-behavior)" 'Run a live check that starts seats in a throwaway team (never the team'"'"'s own) only for a risk the test suite cannot reach, named by the issue, the brief or you, and say which risk each check is for. Use the fewest seats that can show it. With no such risk, start no seats:' || rs_miss="$rs_miss [verify-behavior step 5]"
 rs_wf=$(sk_flat $SRC/docs/workflow.md)
 sk_has "$rs_wf" 'A change gets one reviewer by default, a tech lead. `qa` or `sec` joins only when the change touches permissions, hooks or merge steps, or a reviewer names a risk with a `Requires:` line; a file on `fabrikito:merge-train`'"'"'s list of security-sensitive changes still requires `sec`.' || rs_miss="$rs_miss [workflow: the default]"
-sk_has "$rs_wf" 'A live check with real seats needs a named risk the test suite cannot reach, and uses the fewest seats that can show it' || rs_miss="$rs_miss [workflow: the live check]"
+sk_has "$rs_wf" 'A live check that starts seats in a throwaway team (never the team'"'"'s own) needs a named risk the test suite cannot reach, and uses the fewest seats that can show it' || rs_miss="$rs_miss [workflow: the live check]"
 sk_has "$rs_wf" 'Five rules size review to the risk' && ! sk_has "$rs_wf" 'four rules' && ! sk_has "$rs_wf" 'Four rules' || rs_miss="$rs_miss [workflow: the count of rules]"
 [ -z "$rs_miss" ] && ok "review is sized to the risk in assign, the fs, tl and qa prompts, verify-behavior and docs/workflow.md: one tech lead by default, qa or sec for permissions, hooks, merge steps, a listed file or a Requires: line, and a live check only for a named risk with the fewest seats (#254)" \
   || bad "review sized to the risk (#254):$rs_miss"

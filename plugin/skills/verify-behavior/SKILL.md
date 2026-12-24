@@ -80,10 +80,11 @@ that nothing in it lifts the stop on a fork's PR in step 1 (the hard rule on a f
 5. **Live checks** in a throwaway environment, as your role prompt says: a private server, a fresh
    state or data folder, and never the team's server, real seats, the owner's instance or real data.
    - **Only for a named risk, with the fewest seats** (the owner's decision, #254). Run a live
-     check with real seats only for a risk the test suite cannot reach, named by the issue, the
-     brief or you, and say which risk each check is for. Use the fewest seats that can show it.
-     With no such risk, run none: step 4's red and green and the author's gate (step 7) are the
-     check, and your report says so under **Not verified**.
+     check that starts seats in a throwaway team (never the team's own) only for a risk the test
+     suite cannot reach, named by the issue, the brief or you, and say which risk each check is
+     for. Use the fewest seats that can show it. With no such risk, start no seats: step 4's red
+     and green and the author's gate (step 7) are the check, and your report says so under
+     **Not verified**.
    - **Build the isolation with a copy you trust, not the head's:** the repository's helper as
      installed or from the base tree. The PR may change that isolation itself, and a broken head
      could then reach the real server. Run only the head's code under test inside it. (For a team

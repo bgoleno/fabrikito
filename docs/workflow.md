@@ -174,8 +174,8 @@ enforces them.
   `fabrikito:merge-train`'s list of security-sensitive changes still requires `sec`. The engineering
   manager names them on the brief's `Reviewers:` line
   ([`fabrikito:assign`](../plugin/skills/assign/SKILL.md) step 5), and the engineer asks only those.
-  A live check with real seats needs a named risk the test suite cannot reach, and uses the fewest
-  seats that can show it ([`fabrikito:verify-behavior`](../plugin/skills/verify-behavior/SKILL.md)
+  A live check that starts seats in a throwaway team (never the team's own) needs a named risk the
+  test suite cannot reach, and uses the fewest seats that can show it ([`fabrikito:verify-behavior`](../plugin/skills/verify-behavior/SKILL.md)
   step 5). Reviewers cite the author's gate rather than run it again, and the manager's whole run on
   the stack stays before every merge: both are in the gate rule below.
 
