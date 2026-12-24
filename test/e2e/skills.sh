@@ -390,7 +390,7 @@ echo "--- sec's own verdict links its marker on a held point: line, and a wrong-
 # nothing. Reviewers and QA name theirs on a held point: line; sec's own marker needs the same line in sec's
 # verdict. A marker posted on the wrong PR is cleared only once the right PR holds the point, or the point
 # has no open PR and is tracked where step 8 records it, so the point is never left with no hold.
-sk_has "$st" 'Your own verdict on that PR that holds the point gives only that marker'"'"'s URL, on a line of its own, `held point: <marker URL>`, with no class, file, line or severity, as the other reviewers'"'"' verdicts do (`fabrikito:review-pr` step 7)' \
+sk_has "$st" 'Your own verdict on that PR, while it holds the point, gives only that marker'"'"'s URL, on a line of its own, `held point: <marker URL>`, with no class, file, line or severity, as the other reviewers'"'"' verdicts do (`fabrikito:review-pr` step 7)' \
   && sk_has "$st" 'A later verdict of yours that still has the point gives the same line and posts no new marker' \
   && ok "security-triage: sec's own verdict that holds a point links sec's marker on a held point: line, as other reviewers' do" \
   || bad "security-triage: sec's own verdict is not told to link its marker on a held point: line"
@@ -434,6 +434,28 @@ sk_has "$st" 'name the correct one'"'"'s id in your clearance, never the wrong o
 sk_has "$mt5" 'report it by its id, with the comment that names it, and say that its text is not an exact marker line' \
   && ok "merge-train step 5 reports a comment that a clearance or held point: line names and that is not an exact marker line, by its id (#697)" \
   || bad "merge-train step 5 does not say which named comment is not an exact marker line"
+echo "--- security-triage: a point about an open PR is marked on it at once, before it is rated (#170)"
+# A hold stops merge-train only once its marker is on the PR. A point sec finds anywhere (its own review of
+# the PR, another PR, an alert, a report) is marked at once, before the rating, after step 2's check of who
+# wrote the PR; step 1's hold names that one exception, and the marker bullet comes first in step 6.
+ma_bad=""
+sk_has "$st" '**A point about an open PR: mark the PR at once,** before you rate it and whatever the rating turns out to be, wherever you found the point: in your own review of that PR, in another PR, an alert or a report.' || ma_bad="$ma_bad step6(no mark-at-once bullet)"
+sk_has "$st" "First run step 2's check of who wrote that PR and who pushed to its branch; if it fails, post nothing there and tell the EM." || ma_bad="$ma_bad step6(no author check first)"
+sk_has "$st" 'Tell the PR'"'"'s author only that a point about the PR is held until you rate it. The PR gets nothing more.' || ma_bad="$ma_bad step6(PR gets more than the marker)"
+sk_has "$st" 'rated low or ruled out, clear the marker as **A point held on a PR** below says' || ma_bad="$ma_bad step6(no clearance after a low rating)"
+sk_has "$st" "except the marker step 6's first bullet has you post at once on an open PR it is about, and that bullet's one-line note to the PR's author that a point about it is held." || ma_bad="$ma_bad step1(no exception for the marker and the note to the author)"
+# A point a reviewer or qa reported comes with its own marker: that is the hold, and sec posts no second one,
+# which the "posted by mistake" bullet would call a repeat (tl on #840).
+sk_has "$st" 'This applies only when the PR does not already hold an exact marker for this point: a reporter'"'"'s marker (a reviewer'"'"'s or qa'"'"'s), whose URL the reporter sent you, is the hold, so match it as **A point held on a PR** below says and post none of your own.' || ma_bad="$ma_bad step6(a second marker for a point a reporter marked)"
+# docs/workflow.md tells the same: sec marks at once, before the rating, and a low point is cleared, not left unmarked.
+ma_wf=$(sk_flat $SRC/docs/workflow.md)
+sk_has "$ma_wf" 'posts `sec: one change sent to the author and the EM` on that PR at once, before rating it, unless a reporter'"'"'s marker for the point is already there' \
+  && ! sk_has "$ma_wf" 'a low-rated change goes in `sec`'"'"'s verdict, with no marker' || ma_bad="$ma_bad docs/workflow.md(the marker bullet)"
+ma_mark=$(sk_line $ST '**A point about an open PR: mark the PR at once,**'); ma_out=$(sk_line $ST '**Ruled out:**')
+[ -n "$ma_mark" ] && [ -n "$ma_out" ] && [ "$ma_mark" -lt "$ma_out" ] || ma_bad="$ma_bad step6(the marker bullet is not before the ratings: ${ma_mark:-?} ${ma_out:-?})"
+[ -z "$ma_bad" ] \
+  && ok "security-triage: a point about an open PR, found anywhere and not marked yet, is marked on that PR at once, before the rating, with only a note to its author" \
+  || bad "security-triage: the marker at once:$ma_bad"
 echo "--- security-triage: sec's own wrong-form marker is reported to the EM, and a clearance is posted from a file (#700)"
 # The recovery step asks a poster to send sec and the EM both URLs; for sec's own marker that would have sec
 # telling itself, so it says to tell the EM. The clearance line names ids and a head, so it is not a fixed
