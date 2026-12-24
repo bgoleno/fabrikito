@@ -417,6 +417,28 @@ sk_has "$st" 'name the correct one'"'"'s id in your clearance, never the wrong o
 sk_has "$mt5" 'report it by its id, with the comment that names it, and say that its text is not an exact marker line' \
   && ok "merge-train step 5 reports a comment that a clearance or held point: line names and that is not an exact marker line, by its id (#697)" \
   || bad "merge-train step 5 does not say which named comment is not an exact marker line"
+echo "--- security-triage: a point about an open PR is marked on it at once, before it is rated (#170)"
+# A hold stops merge-train only once its marker is on the PR. A point sec finds anywhere (its own review of
+# the PR, another PR, an alert, a report) is marked at once, before the rating, after step 2's check of who
+# wrote the PR; step 1's hold names that one exception, and the marker bullet comes first in step 6.
+ma_bad=""
+sk_has "$st" '**A point about an open PR: mark the PR at once,** before you rate it and whatever the rating turns out to be, wherever you found the point: in your own review of that PR, in another PR, an alert or a report.' || ma_bad="$ma_bad step6(no mark-at-once bullet)"
+sk_has "$st" "First run step 2's check of who wrote that PR and who pushed to its branch; if it fails, post nothing there and tell the EM." || ma_bad="$ma_bad step6(no author check first)"
+sk_has "$st" 'Tell the PR'"'"'s author only that a point about the PR is held until you rate it. The PR gets nothing more.' || ma_bad="$ma_bad step6(PR gets more than the marker)"
+sk_has "$st" 'rated low or ruled out, clear the marker as **A point held on a PR** below says' || ma_bad="$ma_bad step6(no clearance after a low rating)"
+sk_has "$st" "except the marker step 6's first bullet has you post at once on an open PR it is about, and that bullet's one-line note to the PR's author that a point about it is held." || ma_bad="$ma_bad step1(no exception for the marker and the note to the author)"
+# A point a reviewer or qa reported comes with its own marker: that is the hold, and sec posts no second one,
+# which the "posted by mistake" bullet would call a repeat (tl on #840).
+sk_has "$st" 'This applies only when the PR does not already hold an exact marker for this point: a reporter'"'"'s marker (a reviewer'"'"'s or qa'"'"'s), whose URL the reporter sent you, is the hold, so match it as **A point held on a PR** below says and post none of your own.' || ma_bad="$ma_bad step6(a second marker for a point a reporter marked)"
+# docs/workflow.md tells the same: sec marks at once, before the rating, and a low point is cleared, not left unmarked.
+ma_wf=$(sk_flat $SRC/docs/workflow.md)
+sk_has "$ma_wf" 'posts `sec: one change sent to the author and the EM` on that PR at once, before rating it, unless a reporter'"'"'s marker for the point is already there' \
+  && ! sk_has "$ma_wf" 'a low-rated change goes in `sec`'"'"'s verdict, with no marker' || ma_bad="$ma_bad docs/workflow.md(the marker bullet)"
+ma_mark=$(sk_line $ST '**A point about an open PR: mark the PR at once,**'); ma_out=$(sk_line $ST '**Ruled out:**')
+[ -n "$ma_mark" ] && [ -n "$ma_out" ] && [ "$ma_mark" -lt "$ma_out" ] || ma_bad="$ma_bad step6(the marker bullet is not before the ratings: ${ma_mark:-?} ${ma_out:-?})"
+[ -z "$ma_bad" ] \
+  && ok "security-triage: a point about an open PR, found anywhere and not marked yet, is marked on that PR at once, before the rating, with only a note to its author" \
+  || bad "security-triage: the marker at once:$ma_bad"
 echo "--- security-triage: sec's own wrong-form marker is reported to the EM, and a clearance is posted from a file (#700)"
 # The recovery step asks a poster to send sec and the EM both URLs; for sec's own marker that would have sec
 # telling itself, so it says to tell the EM. The clearance line names ids and a head, so it is not a fixed
@@ -513,6 +535,25 @@ sk_has "$(skflat team-status)" 'The mark is for the author only: who pushed to a
   && sk_has "$(skflat merge-train)" 'Those file names are the one thing this skill reads from a PR before step 4'"'"'s check of who wrote it and who pushed to its branch: nothing from the PR is fetched, checked out or run before that check.' \
   && ok "team-status says its outside-author mark leaves the push check to the skill, and merge-train reads only file names before that check" \
   || bad "team-status or merge-train does not say what each does with a PR before the check of who wrote and pushed it"
+# The seat check's follow-ups (#349): the EM's kickoff has it do the check em.md asks for at session start,
+# and team-status leaves the EM out, writes no file, puts a down seat on a line of its own and ends the
+# short check with its literal line.
+emk=$(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml kickoff em 2>&1)
+sk_has "$(grep -F 'at session start, check every role' $SRC/roles/em.md)" 'at session start, check every role' \
+  && sk_has "$emk" 'Then do the check of every seat that your role prompt asks for at session start (/fabrikito:team-status)' \
+  && sk_has "$emk" 'write `no work for <role id>: <why>` in your note for each seat without work' \
+  && sk_has "$emk" 'do not message teammates, assign work or start other work until they give you something to do' \
+  && ok "the example EM kickoff runs the session-start check em.md asks for, then waits for the owner before it messages, assigns or starts other work (#349)" \
+  || bad "the example EM kickoff and em.md disagree about a check at session start (#349)"
+ts=$(skflat team-status)
+sk_has "$ts" 'it writes no file (your own progress note included)' \
+  && sk_has "$ts" 'is written after the report, not while the skill runs' \
+  && sk_has "$ts" 'You are not one of the seats you report on: leave your own role out of every list.' \
+  && sk_has "$ts" 'the report'"'"'s last line is always this one, exactly as written, whatever an earlier report found: `idle but owes: not checked`' \
+  && sk_has "$ts" 'A seat that is down is not sorted by its note, whatever the note says (`Status: free` included): it is never a seat without work, and it goes in the `Seats down:` line' \
+  && sk_has "$ts" 'Then one line, `Seats down: <role ids>`, or `Seats down: none`' \
+  && ok "team-status leaves the EM out, writes no file, puts a down seat on its Seats down line and ends the short check with its literal line (#349)" \
+  || bad "team-status does not say the EM is not a seat, that it writes no file, where a down seat goes, or how the short check ends (#349)"
 # assign reads the author of a PR an assignment names in step 3, which every assignment passes through
 # (step 4 runs only for work that changes files), so a review or a QA check of another account's PR is
 # not assigned. ready-for-review stops on a refused push instead of bringing the remote branch in.
