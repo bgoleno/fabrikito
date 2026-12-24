@@ -61,7 +61,11 @@ elif . "${0%/*}/platform.sh" 2>/dev/null && . "${0%/*}/tmux_socket.sh" 2>/dev/nu
 fi
 # The source is ASCII (escapes, not characters): outside a UTF-8 locale ruby reads -e as US-ASCII.
 # Its output goes nowhere; its error output and then its status are kept in err for the trace (#303).
-err=$(exec 2>&1; ruby --disable-gems -rjson -e '
+# RUBYOPT is ignored (--disable=rubyopt, which ruby 2.6 has, #808): with -d in it ruby prints every exception
+# it raises, rescued ones included, and a JSON parse error quotes the text it could not parse, so the first
+# line of that output, which the trace keeps, could hold the tool response (sec on #802). A -r there would
+# also load code into the hook.
+err=$(exec 2>&1; ruby --disable-gems --disable=rubyopt -rjson -e '
   $tmux_sock, log, from, *pairs = ARGV
   # Every link resolved, as the launcher names it (real_path in fabrikito): the same path for one socket.
   $tmux_sock = (File.realpath($tmux_sock) rescue (File.join(File.realpath(File.dirname($tmux_sock)), File.basename($tmux_sock)) rescue $tmux_sock)) unless $tmux_sock.empty?
@@ -240,13 +244,18 @@ rc=${err##*$'\n'} err=${err%$'\n'*}
 . "${0%/*}/platform.sh" 2>/dev/null || exit 0
 case $log in */*) tf=${log%/*}/messages-trace.log ;; *) tf=messages-trace.log ;; esac
 # Each field as plain text: every byte outside printable ASCII (a tab, a newline, an escape) becomes ?, so the
-# trace line stays one line of four fields and holds nothing that acts on a terminal.
-plain() { printf '%s' "$1" | LC_ALL=C tr -c ' -~' '?' | LC_ALL=C cut -c1-200; }
+# trace line stays one line of four fields and holds nothing that acts on a terminal. A backslash becomes \\, as
+# ruby's field writes it (#808), so printf %b of a field cannot turn text such as \x1B into the byte. The cut
+# comes before the doubling, as ruby's trace cuts before it escapes, so a \\ is never cut in two.
+plain() { printf '%s' "$1" | LC_ALL=C tr -c ' -~' '?' | LC_ALL=C cut -c1-200 | LC_ALL=C sed 's/\\/\\\\/g'; }
 if [ "$rc" -gt 128 ] && sig=$(kill -l $((rc - 128)) 2>/dev/null); then why=signal detail="SIG${sig#SIG}, ruby status $rc"
 else why=ruby-failed detail="status $rc"; fi
 [ -z "$err" ] || detail="$detail: ${err%%$'\n'*}"
 # The log's guards in shell (as say's log_unsafe): no symlink, no FIFO, and a regular file with one link if
-# it is there. The check and the append are two steps, as in say: the gap is documented there.
+# it is there. The check and the append are two steps, as flush's are, so a link or a FIFO put at the trace in
+# the moment between them is written through or waited on (up to the hook's timeout). say closed its own gap by
+# appending through ruby (log_append, #803); this writer runs because ruby did not exit 0, so it does not count
+# on ruby. docs/messaging.md (The message log) names the gap (#808).
 [ -d "${tf%/*}" ] || [ "$tf" = messages-trace.log ] || exit 0
 [ ! -L "$tf" ] && [ ! -p "$tf" ] || exit 0
 [ ! -e "$tf" ] || { [ -f "$tf" ] && [ "$(fs_links "$tf")" = 1 ]; } || exit 0
