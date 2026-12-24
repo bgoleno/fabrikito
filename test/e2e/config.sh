@@ -270,6 +270,53 @@ reject "a prompt file that is not UTF-8" "$T/bad-utf8.md is not valid UTF-8 (lin
 mk ""; printf '# \xff\n' >> $T/v.yaml
 out=$($S -c $T/v.yaml check 2>&1); rc=$?
 [ $rc -ne 0 ] && echo "$out" | grep -qF "$T/v.yaml is not valid UTF-8 (line 9)" && ok "rejects a team file that is not UTF-8, naming the line" || { bad "rejects a team file that is not UTF-8 (rc=$rc)"; echo "$out" | tail -2; }
+echo "--- a team file or prompt file that cannot be read: one line naming it, never a backtrace (#825)"
+# A file of mode 000 passes the File.file? test, and its read raised Errno::EACCES out of read_utf8: a ruby backtrace
+# for every command, status included. Now one line names the file, escaped as every printed path is (the common
+# prompt's name holds a tab, printed as \t), and the command stops: check and status exit non-zero, and up starts no
+# seat and writes no prompt. prompts.common carries the hard rules into every seat, so it is never read as empty. The
+# host file's case is the #782 one below. A user that reads a file of mode 000 (root) cannot make one: skipped then.
+u825=$T/u825; mkdir -p "$u825/state"
+printf 'x\n' > "$u825/probe"; chmod 000 "$u825/probe"
+n825c="check with a prompts.common that cannot be read prints one line naming it, escaped, and stops, with no backtrace (#825)"
+n825s="status with a prompts.common that cannot be read prints the same line and stops, with no backtrace (#825)"
+n825u="up with a prompts.common that cannot be read prints the same line, starts no seat and writes no prompt (#825)"
+n825p="check with a prompts.project that cannot be read prints one line naming it and stops (#825)"
+n825r="check with a role's prompt file that cannot be read prints one line naming it and stops (#825)"
+n825t="check with a team file that cannot be read prints one line naming it and stops (#825)"
+if cat "$u825/probe" >/dev/null 2>&1; then
+  for n in "$n825c" "$n825s" "$n825u" "$n825p" "$n825r" "$n825t"; do skip "$n" "this user reads a file of mode 000"; done
+else
+  # unr825 <name> <expected line> <command...>: the command exits non-zero and prints the line, and nothing of a
+  # ruby backtrace (a file:line: in, or an exception class).
+  unr825() {
+    local name=$1 msg=$2 out rc; shift 2
+    out=$("$@" 2>&1); rc=$?
+    if [ $rc -ne 0 ] && printf '%s\n' "$out" | grep -qF -- "$msg" && ! printf '%s\n' "$out" | grep -qE '\.rb:[0-9]+:in |Errno::'; then ok "$name"
+    else bad "$name (rc=$rc)"; printf '%s\n' "$out" | tail -3; fi
+  }
+  c825="$u825/c"$'\t'"825.md"
+  printf 'common\n' > "$c825"; printf 'project\n' > "$u825/p.md"; printf 'role\n' > "$u825/r.md"
+  chmod 000 "$c825"
+  mk "" "prompts: { common: \"$u825/c\\t825.md\" }"
+  unr825 "$n825c" "$u825/c\\t825.md could not be read (Permission denied)" $S -c $T/v.yaml check
+  unr825 "$n825s" "$u825/c\\t825.md could not be read (Permission denied)" env TEAM_STATE_DIR="$u825/state" $S -c $T/v.yaml status
+  uo=$(TEAM_STATE_DIR="$u825/state" $S -c $T/v.yaml up --no-view em 2>&1); urc=$?
+  [ $urc -ne 0 ] && printf '%s\n' "$uo" | grep -qF "$u825/c\\t825.md could not be read (Permission denied)" && ! printf '%s\n' "$uo" | grep -qE '\.rb:[0-9]+:in |Errno::' \
+    && ! tmux has-session -t '=tv-em:' 2>/dev/null && [ ! -e "$u825/state/prompts/em.md" ] \
+    && ok "$n825u" || { bad "$n825u (rc=$urc)"; printf '%s\n' "$uo" | tail -3; ls "$u825/state/prompts" 2>&1 | head -3; }
+  chmod 644 "$c825"; chmod 000 "$u825/p.md"
+  mk "" "prompts: { common: \"$u825/c\\t825.md\", project: $u825/p.md }"
+  unr825 "$n825p" "$u825/p.md could not be read (Permission denied)" $S -c $T/v.yaml check
+  chmod 644 "$u825/p.md"; chmod 000 "$u825/r.md"
+  mk ""; sed_inplace "s#prompt_text: \"p\"#prompt: $u825/r.md#" $T/v.yaml
+  unr825 "$n825r" "$u825/r.md could not be read (Permission denied)" $S -c $T/v.yaml check
+  chmod 644 "$u825/r.md"
+  mk ""; chmod 000 $T/v.yaml
+  unr825 "$n825t" "$T/v.yaml could not be read (Permission denied)" $S -c $T/v.yaml check
+  chmod 644 $T/v.yaml
+fi
+chmod 644 "$u825/probe"
 # A configured folder reached through a link to a folder whose name is not valid UTF-8 (#472): no rule can name its
 # real path (the settings JSON holds UTF-8 only), so check refuses it before anything starts, naming the field and
 # the folder with the bytes escaped, and settings stops with one line and writes nothing, never a stack trace. Each

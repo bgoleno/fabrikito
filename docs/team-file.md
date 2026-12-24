@@ -291,7 +291,9 @@ file ([#768](../../../issues/768)), which is git-ignored as every file in `teams
 ## Checked at load time
 
 Unknown keys, missing prompt files, duplicate session names and unknown placeholders are errors at load
-time, before anything starts.
+time, before anything starts. So is a team file, host file or prompt file that is there but cannot be read
+(mode 000, for example): every command, `status` among them, stops with one line naming the file and saying
+it could not be read, and `up` starts no seat ([#825](../../../issues/825)).
 
 Text is UTF-8 whatever the locale (`LC_ALL=C`, cron, `env -i`): the team and prompt files, and the
 values the launcher fills in from outside them (`TEAM_SCRIPT`, `TEAM_LOG`, `TEAM_STATE_DIR`,
