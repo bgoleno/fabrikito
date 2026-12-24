@@ -262,6 +262,15 @@ is checked as a throwaway run is, with or without `--default-socket` and whateve
 ([#633](../../../issues/633)), so another team file with the same sessions and repository does not
 reach that team's seats, from this checkout or another.
 
+`fabrikito` is the memory watcher's label ([#423](../../../issues/423),
+[The memory watcher](how-it-works.md#the-memory-watcher)). `say` takes `TEAM_ROLE=fabrikito` only from a
+process on the pane of this team's watch session, `<prefix>-watch`, with this team's state folder and
+repository in its environment. It refuses the label, saying why, from any other terminal, from a command
+with no terminal (as the Bash tool runs one), and when it cannot read a step of that check: its own
+terminal, the session's pane, or the session's environment. No role id can be `fabrikito`, so no seat can
+be sent to under that name either. Like every label it is a claim ([#29](../../../issues/29)): the check
+keeps a seat or a script from sending as `fabrikito` by mistake.
+
 ## The kickoff
 
 `up` gives each seat its kickoff (`kickoff` in the team file, or a role's own) as its first message,
@@ -281,7 +290,7 @@ authenticated (#29): it keeps the kickoff from looking like owner input, nothing
 sends (#39), through a hook in each seat's generated settings.
 
 Each `say` to one seat appends exactly one line of five tab-separated fields: the local time
-(`2026-10-30T14:05:09`), the sender (`TEAM_ROLE`, which is a role id or `live-test`; the seat `say` ran inside; `owner`; or `?` when `TEAM_ROLE` is unset and
+(`2026-10-30T14:05:09`), the sender (`TEAM_ROLE`, which is a role id, `live-test` or `fabrikito`; the seat `say` ran inside; `owner`; or `?` when `TEAM_ROLE` is unset and
 `say` refused because it could not tell whether it ran inside a seat), the recipient (a role id, or `all` for a refused `say all`, below),
 `delivered` or `NOT-DELIVERED`, and the message as typed, without its `[from <role>]` label. The
 sender and the message are escaped so the record stays on one line and holds no terminal control

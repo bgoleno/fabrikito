@@ -307,7 +307,12 @@ module Resources
         exit 0
       end
     end
-    cfg = config(state)
+    cfg = begin
+      config(state)
+    rescue StandardError => e
+      log(state, '-', '-', '-', '-', "memory watcher samples nothing: its setup failed: #{e.class}: #{e.message}")
+      nil
+    end
     cfg&.dig(:limits)&.each { |r, l| log(state, r, '-', '-', '-', "limits: seat #{fmt_size(l[:seat])}, job #{fmt_size(l[:job])}") }
     cache = {}
     noted = {}

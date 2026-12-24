@@ -468,8 +468,9 @@ module Platform
   # field (tl on #423).
   def footprint(pid, on = os)
     if on == :macos
+      fn = libproc_fn(:rusage) # first: it loads Fiddle
       buf = Fiddle::Pointer.malloc(256)
-      return nil unless libproc_fn(:rusage).call(pid, 0, buf).zero?
+      return nil unless fn.call(pid, 0, buf).zero?
 
       buf[72, 8].unpack1('Q')
     else
@@ -486,8 +487,9 @@ module Platform
   # bytes), Linux /proc/<pid>/comm (up to 15). It may hold any byte, a newline included: a caller escapes it.
   def exe_name(pid, on = os)
     if on == :macos
+      fn = libproc_fn(:name)
       buf = Fiddle::Pointer.malloc(256)
-      n = libproc_fn(:name).call(pid, buf, 256)
+      n = fn.call(pid, buf, 256)
       n.positive? ? buf[0, n].b : nil
     else
       s = File.binread("/proc/#{Integer(pid)}/comm")
@@ -500,8 +502,9 @@ module Platform
   # A process's executable path as bytes (binary), or nil: macOS proc_pidpath, Linux /proc/<pid>/exe.
   def exe_path(pid, on = os)
     if on == :macos
+      fn = libproc_fn(:path)
       buf = Fiddle::Pointer.malloc(4096)
-      n = libproc_fn(:path).call(pid, buf, 4096)
+      n = fn.call(pid, buf, 4096)
       n.positive? ? buf[0, n].b : nil
     else
       File.readlink("/proc/#{Integer(pid)}/exe").b

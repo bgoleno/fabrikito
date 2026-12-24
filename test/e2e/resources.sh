@@ -121,18 +121,20 @@ rs_waitl() { local i=0; while [ $i -lt 120 ]; do "$@" && return 0; sleep 0.25; i
 sed -e 's#prompt_text: "oa" }#prompt_text: "oa", limits: { memory: 1G, job: { memory: 128M } } }#' \
     -e 's#prompt_text: "ob" }#prompt_text: "ob", limits: { memory: 128M, job: { memory: 1G } } }#' $T/rs.yaml > $T/rs2.yaml
 printf 'limits:\n  watch: { interval: 1s }\n' >> $T/rs2.yaml
+# Written over the same file: the state folder records it as its team file, and takes another for a throwaway's.
+cp $T/rs2.yaml $T/rs.yaml
 : > $T/rs/resources.log
-owr $T/rs $S -c $T/rs2.yaml up --no-view
+owr $T/rs $S -c $T/rs.yaml up --no-view
 rs_wait rs_wpid >/dev/null
 rs_waitl grep -qF "	oa	-	-	-	limits: seat 1.0 GB, job 128 MB" $T/rs/resources.log \
   && grep -qF "	ob	-	-	-	limits: seat 128 MB, job 1.0 GB" $T/rs/resources.log \
   && ok "the memory watcher logs each seat's limits in force when it starts" || { bad "the watcher's limits lines"; ow_show; cat $T/rs/resources.log; }
 
 # say takes the label fabrikito only from the watch session's own pane (tl's ruling 1); fabrikito is no recipient.
-owr $T/rs env TEAM_ROLE=fabrikito $S -c $T/rs2.yaml say oa from-test-shell-423; rs_r1=$rc; rs_o1=$out
-tmux -S "$RSS" new-session -d -s rsx "env TEAM_ROLE=fabrikito TEAM_STATE_DIR=$T/rs $S -c $T/rs2.yaml say oa from-rsx-423 > $T/rsx.out 2>&1; echo rc=\$? >> $T/rsx.out"
-tmux -S "$RSS" send-keys -t '=rs-ob:' -l "!env TEAM_ROLE=fabrikito TEAM_STATE_DIR=$T/rs $S -c $T/rs2.yaml say oa from-ob-bash-423 > $T/rsb.out 2>&1; echo rc=\$? >> $T/rsb.out"; tmux -S "$RSS" send-keys -t '=rs-ob:' Enter
-owr $T/rs env TEAM_ROLE=oa $S -c $T/rs2.yaml say fabrikito to-fabrikito-423; rs_r4=$rc
+owr $T/rs env TEAM_ROLE=fabrikito $S -c $T/rs.yaml say oa from-test-shell-423; rs_r1=$rc; rs_o1=$out
+tmux -S "$RSS" new-session -d -s rsx "env TEAM_ROLE=fabrikito TEAM_STATE_DIR=$T/rs $S -c $T/rs.yaml say oa from-rsx-423 > $T/rsx.out 2>&1; echo rc=\$? >> $T/rsx.out"
+tmux -S "$RSS" send-keys -t '=rs-ob:' -l "!env TEAM_ROLE=fabrikito TEAM_STATE_DIR=$T/rs $S -c $T/rs.yaml say oa from-ob-bash-423 > $T/rsb.out 2>&1; echo rc=\$? >> $T/rsb.out"; tmux -S "$RSS" send-keys -t '=rs-ob:' Enter
+owr $T/rs env TEAM_ROLE=oa $S -c $T/rs.yaml say fabrikito to-fabrikito-423; rs_r4=$rc
 rs_wait grep -q '^rc=' $T/rsx.out; rs_wait grep -q '^rc=' $T/rsb.out
 [ $rs_r1 != 0 ] && echo "$rs_o1" | grep -qF "TEAM_ROLE 'fabrikito' is the memory watcher's" \
   && grep -qF "TEAM_ROLE 'fabrikito' is the memory watcher's" $T/rsx.out && ! grep -qx 'rc=0' $T/rsx.out \
@@ -212,5 +214,5 @@ tmux -S "$RSS" new-session -d -s rsdup -e "$(rs_env TEAM_ROLE)" -e "$(rs_env TEA
 rs_waitl grep -qF "	oa	-	-	-	not sampled: two sessions of this team claim the seat" $T/rs/resources.log \
   && ok "a seat that two sessions of the team claim is not sampled, and the log says so" || { bad "two sessions with one role"; tail -3 $T/rs/resources.log; }
 tmux -S "$RSS" kill-session -t '=rsdup:' 2>/dev/null
-owr $T/rs $S -c $T/rs2.yaml down --yes
+owr $T/rs $S -c $T/rs.yaml down --yes
 e2e_end=resources # the last line: test/e2e.sh checks that the file ran to here
