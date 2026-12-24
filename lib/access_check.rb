@@ -19,7 +19,9 @@
 # A folder is read by listing it, as ls, git and the Read tool did when the field case failed; a stat alone can
 # pass where a listing fails. Nothing is written in the folder and no git is run there. Each listing runs in a
 # child process of its own, both at once, and one that has not ended by LIMIT is left (a listing blocked on a hung
-# volume may not even die of a KILL): the hook still ends inside its own 5-second timeout.
+# volume may not even die of a KILL): the hook still ends inside its own 5-second timeout. A child holds none of the
+# hook's own streams (they go to /dev/null first), so one that is left cannot keep the hook's output open after the
+# hook has exited (a second reader on #213).
 #
 # The hook is observability, so it fails open: whatever goes wrong, it writes nothing and exits 0. It prints only
 # at a session start, one fixed line when a folder is not ok, so a seat that comes back after a restart or a
@@ -51,6 +53,13 @@ module AccessCheck
   # A child that lists path and exits with its class's code. exit! so the child runs no at_exit of the parent's.
   def start_listing(path)
     fork do
+      begin
+        $stdin.reopen(File::NULL)
+        $stdout.reopen(File::NULL, 'w')
+        $stderr.reopen(File::NULL, 'w')
+      rescue StandardError
+        exit!(12)
+      end
       s = ENV[TEST_SLEEP].to_s
       sleep(s.to_i) if s =~ /\A[1-9]\z/
       code = begin
@@ -182,16 +191,26 @@ module AccessCheck
       'Tell the EM, and do not work outside your worktree.'
   end
 
-  # The hook. Returns the line to print, or nil. The record is written first, and the line is returned whether or
-  # not the write could be made: the seat needs to know even when the state folder is on the lost volume too.
+  # The hook. At a session start the line (when there is one) is printed and flushed before the record is written: the
+  # seat needs it even when the state folder is on the lost volume too, where a write that hangs would run the hook
+  # into its timeout and lose what it had not printed yet (a second reader on #213).
   def record(state_dir, role, event, work, tmp)
-    return nil unless EVENTS.include?(event) && role =~ ROLE_RE && !state_dir.to_s.empty? && !work.to_s.empty?
+    return unless EVENTS.include?(event) && role =~ ROLE_RE && !state_dir.to_s.empty? && !work.to_s.empty?
 
     paths = [work]
     paths << tmp unless tmp.to_s.empty?
     got = classes(paths)
     w = got[0]
     t = got[1]
+    line = event == 'start' ? start_line(w, t) : nil
+    if line
+      begin
+        $stdout.puts line
+        $stdout.flush
+      rescue StandardError
+        nil
+      end
+    end
     begin
       dir = dir_of(state_dir)
       if ready_dir(dir)
@@ -201,7 +220,6 @@ module AccessCheck
     rescue StandardError
       nil
     end
-    event == 'start' ? start_line(w, t) : nil
   end
 
   def age(s)
@@ -251,8 +269,7 @@ if $PROGRAM_NAME == __FILE__
   case ARGV[0]
   when 'record'
     begin
-      line = AccessCheck.record(ARGV[1], ARGV[2], ARGV[3], ARGV[4], ARGV[5])
-      puts line if line
+      AccessCheck.record(ARGV[1], ARGV[2], ARGV[3], ARGV[4], ARGV[5])
     rescue StandardError
       nil
     end

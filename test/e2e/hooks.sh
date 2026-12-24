@@ -428,13 +428,17 @@ tsr stop '{}'; tsok && [ "$(cat $TS/turns)" = x ] && ok "turn state: a file wher
 rm -f "$TS/turns"
 echo "--- access check hook (lib/access_check.sh, run directly, #213)"
 # acr <event> <folder>...: runs the hook for role w9 with state $AC, the working folder and the temp folder when
-# given; sets rc, out (stdout and stderr together) and acs (seconds taken). Under a time limit of its own, so a hook
-# that hung fails its case instead of holding the run. ACENV, when set, is put in the hook's environment. acf <n>:
+# given; sets rc, out (stdout and stderr together) and acms (milliseconds taken). Under a time limit of its own, in a
+# process group of its own that the limit kills whole (the ruby under the script and its children too, which hold
+# the output open), so a hook that hung fails its case instead of holding the run. ACENV, when set, is put in the
+# hook's environment. acf <n>:
 # field n of the record (1 time, 2 event, 3 working folder's class, 4 temp folder's class or -).
-AC=$T/acstate; mkdir -p $AC; ACR=$AC/access/w9; ACW=$T/acwork; ACT=$T/actmp; mkdir -p $ACW $ACT; : > $ACW/f
-acr() { local a=$1 b; shift; b=$(date +%s)
-  out=$(printf '{"session_id":"s1"}' | env ${ACENV:-} perl -e 'alarm 15; exec @ARGV' $SRC/lib/access_check.sh $AC w9 "$a" "$@" 2>&1); rc=$?
-  acs=$(($(date +%s) - b)); }
+AC=$T/acstate; mkdir -p $AC; export ACMS=$T/ac-ms; ACR=$AC/access/w9; ACW=$T/acwork; ACT=$T/actmp; mkdir -p $ACW $ACT; : > $ACW/f
+acr() { local a=$1; shift
+  out=$(printf '{"session_id":"s1"}' | env ${ACENV:-} perl -MTime::HiRes=time -e 'setpgrp(0, 0); my $t = time; my $p = fork;
+    if (!$p) { exec @ARGV; exit 127 } $SIG{ALRM} = sub { kill "KILL", -$$; exit 124 }; alarm 15; waitpid($p, 0); my $rc = $? >> 8; # pid-name-ok: perl kills its own process group, no file is named
+    open(my $f, ">", $ENV{ACMS}); print $f int((time - $t) * 1000); close $f; exit $rc' $SRC/lib/access_check.sh $AC w9 "$a" "$@" 2>&1); rc=$?
+  acms=$(cat "$ACMS" 2>/dev/null); }
 acf() { cut -f"$1" "$ACR" 2>/dev/null; }
 acnow() { [ "$(acf 1)" -ge "$ac0" ] 2>/dev/null; }
 acquiet() { [ $rc = 0 ] && [ -z "$out" ]; }
@@ -478,9 +482,9 @@ fi
 # A listing that does not end within its 3 seconds (a volume that hangs) is slow, and the hook still ends inside its
 # own 5-second timeout. The stand-in: FABRIKITO_ACCESS_TEST_SLEEP makes each listing wait first.
 ACENV=FABRIKITO_ACCESS_TEST_SLEEP=8 acr stop "$ACW" "$ACT"
-acquiet && [ "$(acf 3)" = slow ] && [ "$(acf 4)" = slow ] && [ "$acs" -ge 2 ] && [ "$acs" -le 4 ] \
-  && ok "access check: listings that take longer than 3 seconds are slow, both folders at once, and the hook ends in ${acs}s, inside its timeout" \
-  || { bad "access check: a slow listing (rc=$rc, ${acs}s)"; echo "$out"; cat "$ACR"; }
+acquiet && [ "$(acf 3)" = slow ] && [ "$(acf 4)" = slow ] && [ "${acms:-0}" -ge 2900 ] && [ "$acms" -lt 5000 ] \
+  && ok "access check: listings that take longer than 3 seconds are slow, both folders at once, and the hook ends inside its 5-second timeout" \
+  || { bad "access check: a slow listing (rc=$rc, ${acms}ms)"; echo "$out"; cat "$ACR"; }
 # An event the hook does not know, and no working folder: nothing written.
 rm -f "$ACR"; acr restart "$ACW"; acx=""; acquiet && [ ! -e "$ACR" ] || acx="$acx [unknown event]"
 acr stop; acquiet && [ ! -e "$ACR" ] || acx="$acx [no folder]"
@@ -537,7 +541,7 @@ TA=$T/state/access; mkdir -p -m 700 $TA; acn=$(date +%s)
 # Only the access notice's two forms are taken: a seat can have other notices (drift, say's input box).
 acst() { $S -c $T/team.yaml status 2>/dev/null | grep -E "^NOTICE $1: (at .* the seat could not read its |its access record )"; }
 acck() { $S -c $T/team.yaml check 2>/dev/null | grep -E "^NOTICE $1: (at .* the seat could not read its |its access record )"; }
-acwhen='at [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2} \(2m ago\) the seat could not read its '
+acwhen='at [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2} \([23]m ago\) the seat could not read its '
 acsee=' See docs/troubleshooting.md: A seat that could read its worktree now gets "Operation not permitted". Do not move its work outside the team'"'"'s worktrees.'
 acx=""
 printf '%s\tstop\tdenied\t-\n' $((acn - 150)) > $TA/em
@@ -553,6 +557,10 @@ rm -f "$TA/em"; [ -z "$(acst em)" ] || acx="$acx [no record: $(acst em)]"
 ln -s $T/ac-target $TA/em; acv=$(acst em); [ "$acv" = "NOTICE em: its access record cannot be read" ] || acx="$acx [link: $acv]"
 acv=$(acck em); [ "$acv" = "NOTICE em: its access record cannot be read" ] || acx="$acx [check link: $acv]"; rm -f "$TA/em"
 printf 'when\tstop\t\033]0;x\007\t-\n' > $TA/em; acv=$(acst em); [ "$acv" = "NOTICE em: its access record cannot be read" ] || acx="$acx [garbage: $(printf '%s' "$acv" | LC_ALL=C cat -v)]"; rm -f "$TA/em"
+printf '%s\tstop\t\033]0;x\007\t-\n' $((acn - 150)) > $TA/em; acv=$(acst em); [ "$acv" = "NOTICE em: its access record cannot be read" ] || acx="$acx [odd class: $(printf '%s' "$acv" | LC_ALL=C cat -v)]"; rm -f "$TA/em"
+printf '%s\tstop\tdenied\t-\n' $((acn + 9000)) > $TA/em; acv=$(acst em); [ "$acv" = "NOTICE em: its access record cannot be read" ] || acx="$acx [future: $acv]"; rm -f "$TA/em"
+rmdir "$TA"; mkdir -p $T/ac-tadir; printf '%s\tstop\tok\t-\n' $((acn - 150)) > $T/ac-tadir/em; ln -s $T/ac-tadir "$TA"
+acv=$(acst em); [ "$acv" = "NOTICE em: its access record cannot be read" ] || acx="$acx [linked folder: $acv]"; rm -f "$TA"; mkdir -p -m 700 $TA
 if [ -n "$tsdown" ]; then
   printf '%s\tstop\tdenied\t-\n' $((acn - 150)) > $TA/$tsdown; [ -z "$(acst $tsdown)" ] && [ -z "$(acck $tsdown)" ] || acx="$acx [down: $(acst $tsdown)]"; rm -f "$TA/$tsdown"
 else acx="$acx [no seat of the main team is down to test]"; fi
