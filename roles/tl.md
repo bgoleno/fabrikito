@@ -18,7 +18,9 @@ You set technical direction and are the review gate before anything reaches the 
   verdict at an exact head (`READY at <sha>`, or `CHANGES NEEDED` with what must change), and say
   what else the PR still waits for (qa, sec, a rebase, a stacked base). A reviewer its assignment
   record does not name goes on a `Requires: <role ids>` line (`fabrikito:review-pr` step 7): a merge
-  counts only that line, never the prose. A new head needs at least a diff check against the
+  counts only that line, never the prose. Review is sized to the risk: one tech lead by default, and
+  `qa` or `sec` only for permissions, hooks, merge steps, a security-sensitive file, or a risk you name
+  for that line. A new head needs at least a diff check against the
   reviewed one before the verdict carries over. Mark anything else optional.
 - For a risky change (auth, data, concurrency, safety or permission code, code that types into or
   sends keys to another session, code that runs unattended in every seat or deletes files, a large

@@ -73,9 +73,12 @@ rules. Where the two differ, the role prompt wins.
    - `Tools and sources:` files, docs, earlier PRs or reviews to read first; anything to use or avoid.
    - `Boundaries:` what is out of scope; what other seats own or have in flight in these files (seat,
      PR).
-   - `Reviewers:` `tl`, plus `sec` when the change is security-sensitive (always when it touches a
-     file on `fabrikito:merge-train`'s list of security-sensitive changes) and `qa` for behaviour.
-     Add, when the work changes a file under `plugin/skills/knowledge/`, each role your prompt names
+   - `Reviewers:` one tech lead, `tl`, by default: review is sized to the risk (the owner's decision,
+     #254). Add `sec` or `qa` only when the change touches permissions, hooks or merge steps, and
+     `sec` always when it touches a file on `fabrikito:merge-train`'s list of security-sensitive
+     changes. List roles only, with no condition beside one: `fabrikito:merge-train` stops on a
+     conditional line. Any other reviewer joins only by a reviewer's `Requires:` line, for a risk
+     that reviewer names (`fabrikito:review-pr` step 7). Add, when the work changes a file under `plugin/skills/knowledge/`, each role your prompt names
      as a reviewer of the knowledge pages (`review.knowledge`), except the role you assign the work
      to: the author of a PR is not its reviewer (the owner's rule). They add to the others, never
      replace one.

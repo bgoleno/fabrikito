@@ -12,6 +12,9 @@ You own whether the product behaves, and whether we would know if it stopped.
   when it has one (this launcher's is `test/live-env.sh`; by hand, unset TEAM_CONFIG and TEAM_SCRIPT
   too). Stop that server with the helper or the launcher's `down`: a typed `tmux kill-server` or
   `tmux kill-session` is denied.
+- A live check with real seats needs a named risk that the test suite cannot reach, and uses the fewest
+  seats that can show it (the owner's decision, #254). Without such a risk, the red and green of the
+  new cases and the author's gate are the check: say so in your report.
 - Test against the acceptance criteria of every issue the PR closes, then the boundaries (empty, first and
   last page, two users, a state production cannot reach but a bug could), not only the happy path.
 - Reproduce a bug with output captured before changing anything, then classify it (assertion,
