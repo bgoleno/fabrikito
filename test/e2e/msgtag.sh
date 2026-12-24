@@ -30,6 +30,9 @@ mtsame() { printf '%s' "$out" | ruby -rjson -e 'a = JSON.parse(STDIN.read)["hook
   m = a["message"].to_s; head, sep, last = m.rpartition("\n")
   ok = rest.(a) == rest.(i) && sep == "\n" && head == i["message"] && last =~ re
   puts(ok ? "same" : "differs: #{JSON.generate(a)}")' -- $mt/in.json; }
+# mtone <text> [<width>]: the text on one line, cut to the width (80), for a case's name: a name that held a newline
+# would be read as several by the run's check for names printed twice.
+mtone() { printf '%s' "$1" | tr '\n\t' '  ' | cut -c1-"${2:-80}"; }
 mtkeys() { printf '%s' "$out" | ruby -rjson -e 'puts JSON.parse(STDIN.read)["hookSpecificOutput"].keys.sort.join(" ")'; }
 
 mtin tt-em "hello from w1"; mtrun; mtmsg; mtver
@@ -78,7 +81,7 @@ for c in "uds:/tmp/cc-socks-333/5151.sock|an address the lookup finds in no rost
   for pm in bypassPermissions auto; do
     mtin "$to" "a message to $what" "$pm"
     if [ "$how" = lookup ]; then PATH=$mt/bin:$PATH MT_SOCK=$mt/sock mtrun; else mtrun; fi
-    [ $rc = 0 ] && [ -z "$out" ] || n333n="$n333n [$what, $pm: rc=$rc out=$(printf %s "$out" | cut -c1-60)]"
+    [ $rc = 0 ] && [ -z "$out" ] || n333n="$n333n [$what, $pm: rc=$rc out=$(mtone "$out" 60)]"
   done
 done
 mtin tt-em "" bypassPermissions notify; mtrun; [ $rc = 0 ] && [ -z "$out" ] || n333n="$n333n [notify_when_idle and no message: rc=$rc]"
@@ -88,7 +91,7 @@ mtin tt-em "" auto notify; mtrun; [ $rc = 0 ] && [ -z "$out" ] || n333n="$n333n 
 # The tag that could not be made (no key), in warn: no answer, also in auto, so it goes out untagged and unallowed.
 n333k=""
 for pm in bypassPermissions default auto; do
-  mtin tt-em "no key here" "$pm"; MT_KEY=$mt/no-such-key mtrun; [ $rc = 0 ] && [ -z "$out" ] && [ -z "$err" ] || n333k="$n333k [$pm: rc=$rc out=$(printf %s "$out" | cut -c1-60)]"
+  mtin tt-em "no key here" "$pm"; MT_KEY=$mt/no-such-key mtrun; [ $rc = 0 ] && [ -z "$out" ] && [ -z "$err" ] || n333k="$n333k [$pm: rc=$rc out=$(mtone "$out" 60)]"
 done
 [ -z "$n333k" ] && ok "in warn, a message to a teammate whose tag cannot be made (no key) gets no answer, so it goes out untagged, never allowed (#333)" \
   || bad "in warn, a message to a teammate whose tag cannot be made (no key) gets no answer, so it goes out untagged, never allowed (#333):$n333k"
@@ -96,16 +99,16 @@ done
 # allow. Every other mode, and none: no answer in warn, a deny in enforce, as for a tag that cannot be made.
 n333p=""
 for pm in bypassPermissions default; do
-  mtin tt-em "in $pm" "$pm"; mtrun; [ "$(mtsame)" = same ] && [ "$(mtkeys)" = "hookEventName updatedInput" ] || n333p="$n333p [$pm: $(mtkeys)]"
+  mtin tt-em "in $pm" "$pm"; mtrun; [ "$(mtsame)" = same ] && [ "$(mtkeys)" = "hookEventName updatedInput" ] || n333p="$n333p [$pm: $(mtone "$(mtkeys 2>/dev/null)")]"
 done
 mtin tt-em "in auto" auto; mtrun
 [ "$(mtsame)" = same ] && [ "$(mtkeys)" = "hookEventName permissionDecision permissionDecisionReason updatedInput" ] && [ "$(printf '%s' "$out" | ruby -rjson -e 'print JSON.parse(STDIN.read)["hookSpecificOutput"]["permissionDecision"]')" = allow ] \
-  || n333p="$n333p [auto: $(mtkeys)]"
+  || n333p="$n333p [auto: $(mtone "$(mtkeys 2>/dev/null)")]"
 for pm in acceptEdits plan dontAsk manual none; do
   mtin tt-em "in $pm" "$pm"; mtrun; [ -z "$out" ] || n333p="$n333p [$pm, warn: an answer]"
   MT_MODE=enforce mtrun
   [ "$(mtkeys)" = "hookEventName permissionDecision permissionDecisionReason" ] && printf '%s' "$out" | grep -qF '"permissionDecision":"deny"' && printf '%s' "$out" | grep -qF "was not checked with the tag" \
-    || n333p="$n333p [$pm, enforce: $(printf %s "$out" | cut -c1-80)]"
+    || n333p="$n333p [$pm, enforce: $(mtone "$out")]"
 done
 [ -z "$n333p" ] && ok "bypassPermissions and default get the changed input alone, auto the changed input with allow, and any other mode no tag: nothing in warn, a deny in enforce (#333)" \
   || bad "bypassPermissions and default get the changed input alone, auto the changed input with allow, and any other mode no tag: nothing in warn, a deny in enforce (#333):$n333p"
@@ -119,8 +122,8 @@ for pm in bypassPermissions default auto; do
     mac = m[/ mac=([0-9a-f]{32})\]\z/, 1].to_s; rest = JSON.generate(h)
     bad = []; bad << "no tag" if mac.empty?; bad << "tag outside message" if rest.include?("fabrikito tag") || rest.include?(mac)
     bad << "key in the answer" if JSON.generate(h).b.include?(k) || JSON.generate(h).include?(k.unpack1("H*")) || m.b.include?(k)
-    print bad.join(",")' -- "$mtkey" 2>&1)
-  [ -z "$o" ] && [ -z "$err" ] || n333m="$n333m [$pm: $o]"
+    print bad.join(",")' -- "$mtkey" 2>/dev/null) || o="the answer could not be read"
+  [ -z "$o" ] && [ -z "$err" ] || n333m="$n333m [$pm: $(mtone "$o")]"
 done
 [ -z "$n333m" ] && ok "in bypassPermissions, default and auto, the tag is in updatedInput's message only, never in a reason or other field the model is given, and no answer holds the key (#333)" \
   || bad "in bypassPermissions, default and auto, the tag is in updatedInput's message only, never in a reason or other field the model is given, and no answer holds the key (#333):$n333m"
@@ -168,7 +171,7 @@ for c in "no-such|there is no team key" "link|the key is a symlink" "fifo|the ke
   mtin tt-em "key $f"; MT_KEY=$mt/kb/$f mtrun; o1=$out
   MT_MODE=enforce MT_KEY=$mt/kb/$f mtrun
   [ -z "$o1" ] && printf '%s' "$out" | grep -qF '"permissionDecision":"deny"' && printf '%s' "$out" | grep -qF "its tag could not be made ($why), and message_check is enforce" \
-    || n333u="$n333u [$f: $(printf %s "$o1$out" | cut -c1-120)]"
+    || n333u="$n333u [$f: $(mtone "$o1$out" 120)]"
 done
 [ -z "$n333u" ] && ok "a key that is missing, a link, a FIFO, not owner-only, hard-linked or not 32 bytes: no answer in warn, a deny with that reason in enforce (#333)" \
   || bad "a key that is missing, a link, a FIFO, not owner-only, hard-linked or not 32 bytes: no answer in warn, a deny with that reason in enforce (#333):$n333u"
@@ -182,7 +185,7 @@ for c in "r1|1" "rk|137" "rn|126"; do
   d=${c%%|*}; st=${c#*|}
   PATH=$mt/$d:$PATH mtrun; o1=$out; r1=$rc; PATH=$mt/$d:$PATH MT_MODE=enforce mtrun
   [ $r1 = 0 ] && [ -z "$o1" ] && [ $rc = 0 ] && printf '%s' "$out" | grep -qF '"permissionDecision":"deny"' && printf '%s' "$out" | grep -qF "the message tag hook failed (status $st)" \
-    || n333g="$n333g [$d: rc=$r1/$rc $(printf %s "$o1$out" | cut -c1-120)]"
+    || n333g="$n333g [$d: rc=$r1/$rc $(mtone "$o1$out" 120)]"
 done
 [ -z "$n333g" ] && ok "a tag hook whose ruby exits 1, is killed or does not start: no answer in warn, a deny naming its status in enforce, and the hook exits 0 (#333)" \
   || bad "a tag hook whose ruby exits 1, is killed or does not start: no answer in warn, a deny naming its status in enforce, and the hook exits 0 (#333):$n333g"
