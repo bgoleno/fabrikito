@@ -21,6 +21,17 @@ the reference for each key, and the file to copy.
   another disk. It must be a mount point itself, as written, not a link to one: on macOS the
   `/Volumes/<name>` link to the boot disk does not qualify as `storage.volume`, though a `state:` path
   may use it. On Linux, see [Storage on Linux](#storage-on-linux).
+- `team`: the team's name. Keep it unique among your team files. A role's temp folder ends in
+  `/<team>/<role>` ([Temp files](#temp-files)) and the default state folder is `<install>/.state/<team>`, so two
+  team files of one name share the temp folder of every role they both have, and the state folder unless one
+  sets `state:`. Each seat has an `Edit` allow on its own temp folder and may remove files there, so a seat of
+  one team then reaches the other team's files ([#241](../../../issues/241)). `check` warns about another team
+  file under `teams/`, subfolders included, with the same `team:`, naming both files and the roles whose temp
+  folders are one folder (a host file can move them apart), and about one whose roles' temp folders are this
+  team's under another name. A file it cannot read or parse, or whose host file it cannot, is named as one it
+  could not compare ([#827](../../../issues/827)). It is a warning, not a refusal. `check` does not see the team
+  files of another install, such as a pinned release's `teams/` ([Running a team from a pinned
+  release](pinned-release.md)).
 - `state` (optional): the team's state folder (settings, launch scripts, prompts, message log, progress
   notes, triage records), an absolute path or `~/...`. Without it, `<install>/.state/<team>`. `up`,
   `check`, `say`, the hooks and every seat read it from the team file, so a team run from a pinned
@@ -117,6 +128,16 @@ the reference for each key, and the file to copy.
   `observers` allowed to read its log and notes. That log does not hold the body of a message to or from
   `sec` (#227), but it can still carry private security reports sent to the EM, so an observer treats it
   under rule 5 and sends `sec` and the EM only a pointer: see [Safety](safety.md).
+- `releases` (optional): the folder that holds one fabrikito checkout per release ([Pinned
+  releases](pinned-release.md), [#195](../../../issues/195)). Every seat gets an `Edit` deny, by glob under
+  the folder in both spellings, on each checkout's code (`fabrikito`, `factory.sh`, `lib/`, `roles/`,
+  `plugin/`), team files (`teams/`) and prompts (`projects/`), and, when the team does not run from a
+  checkout there, on its `.state/` ([Safety](safety.md)). An absolute path (`/...`, `~` or `~/...`, with no
+  `..`) to a folder that is there; it may not be `/`, nor be or hold the storage volume, nor be, hold or sit
+  inside the repository, a seat's working folder, the state folder or a seat's temp folder. `check` prints
+  it with the number of checkouts in it, and warns about anything there that is not one and about each
+  link that leads out of it. One folder per team file: keep every release checkout in it. Without it,
+  nothing changes.
 - `limits` (optional): memory limits for the host's reserve, the team, each seat and each job, the age
   at which a detached job is to be stopped, variables for each job, and the watch interval
   ([design, section 3](design-resources.md#3-the-limits-and-the-team-file)). Nothing is enforced yet:
@@ -270,7 +291,7 @@ file ([#768](../../../issues/768)), which is git-ignored as every file in `teams
   A team file whose own name ends in neither `.yaml` nor `.yml`, reached through a link, has no host file: a
   host file beside the link is refused, naming it, since it would not be read ([#782](../../../issues/782)).
 - **What it may set,** and nothing else:
-  - `repo.path`, `storage.volume`, `storage.root`, `state`;
+  - `repo.path`, `storage.volume`, `storage.root`, `state`, `releases`;
   - `sessions.claude.wrapper`;
   - `other_teams` and `limits`, each replacing the team file's whole value;
   - `roles.<id>.tmpdir`, and `roles.<id>.workdir.path` for a `project` seat.
@@ -304,7 +325,9 @@ file ([#768](../../../issues/768)), which is git-ignored as every file in `teams
 ## Checked at load time
 
 Unknown keys, missing prompt files, duplicate session names and unknown placeholders are errors at load
-time, before anything starts.
+time, before anything starts. So is a team file, host file or prompt file that is there but cannot be read
+(mode 000, for example): every command, `status` among them, stops with one line naming the file and saying
+it could not be read, and `up` starts no seat ([#825](../../../issues/825)).
 
 Text is UTF-8 whatever the locale (`LC_ALL=C`, cron, `env -i`): the team and prompt files, and the
 values the launcher fills in from outside them (`TEAM_SCRIPT`, `TEAM_LOG`, `TEAM_STATE_DIR`,
@@ -368,7 +391,8 @@ id, as the last two folders (`/Volumes/YourDrive/tmp/example/fs1` for role `fs1`
 teams on one host share role names, so a folder without the team can collide; with the two names anywhere
 in the path, team `a`'s role `b` and team `b`'s role `a` could both name `.../a/b`. Every command refuses
 another layout when it loads the team file, giving the form it wants and the path it got
-([#251](../../../issues/251)). `check` shows each role's folder. While the volume is mounted it also refuses a path
+([#251](../../../issues/251)). Two team files with the same `team:` still name the same folders for their
+roles of the same name, which `check` warns about (`team` above). `check` shows each role's folder. While the volume is mounted it also refuses a path
 that another mount leads off the volume, and a path where any folder below the volume (the temp folder, its
 `claude/` or a folder above them) is a symlink, wherever it points and even when it points nowhere, or is
 no folder at all, such as a plain file. The refusal names that name. A link there would make the seat's

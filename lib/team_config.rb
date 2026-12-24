@@ -55,12 +55,22 @@ end
 # Team and prompt files are UTF-8 whatever the locale. Under LC_ALL=C, or with no locale set (cron,
 # env -i), File.read would tag them US-ASCII and the first non-ASCII byte in a prompt would make
 # the placeholder pass raise, which stops render and every command that validates the file (#72).
-def read_utf8(path)
-  s = File.read(path, encoding: 'UTF-8')
+#
+# A file that passed its File.file? test but cannot be read (mode 000; removed or replaced since) stops here with one
+# line naming it, as a missing prompt file stops, never with a ruby backtrace (#825). It stops: an empty string in
+# its place would start every seat without prompts.common, which carries the hard rules. The reason is the system's
+# text for the error number, without the path ruby adds to its message; die escapes the path as every path it
+# prints. what names the file in both lines, where the path alone does not say which file it is (a host file).
+def read_utf8(path, what = path)
+  s = begin
+    File.read(path, encoding: 'UTF-8')
+  rescue SystemCallError => e
+    die "#{what} could not be read (#{e.errno ? SystemCallError.new(nil, e.errno).message : e.class.name})"
+  end
   return s if s.valid_encoding?
 
   line = s.each_line.find_index { |l| !l.valid_encoding? }.to_i + 1
-  die "#{path} is not valid UTF-8 (line #{line})"
+  die "#{what} is not valid UTF-8 (line #{line})"
 end
 
 # Strings from outside the team file are tagged by the locale too: environment values, the home
@@ -137,7 +147,7 @@ Encoding.default_external = Encoding::UTF_8
 $VERBOSE = verbose
 
 TOP_KEYS = %w[team owner repo project storage state sessions display prompts kickoff permissions roles other_teams limits review
-              testing message_check].freeze
+              testing message_check releases].freeze
 # testing (#735, step 2 of #639): the pace a team tests at, a preset its pace names. Each preset sets the same
 # four keys; they differ only in what the author runs at each head. Every preset keeps the red run, one whole run
 # on the stacked merge gate and citing it before a task (the owner's decisions on #639: lean keeps the red run,
@@ -503,10 +513,12 @@ class TeamConfig
   # the host file and the key. It may not set team: or anything else that says which team this is.
   HOST_SPEC = {
     'repo' => { 'path' => true }, 'storage' => { 'volume' => true, 'root' => true }, 'state' => true,
-    'sessions' => { 'claude' => { 'wrapper' => true } }, 'other_teams' => true, 'limits' => true, 'roles' => :roles
+    'sessions' => { 'claude' => { 'wrapper' => true } }, 'other_teams' => true, 'limits' => true, 'roles' => :roles,
+    # a path on one host, as state: is (#195)
+    'releases' => true
   }.freeze
   HOST_ROLE_SPEC = { 'tmpdir' => true, 'workdir' => { 'path' => true } }.freeze
-  HOST_ALLOWED = 'repo.path, storage.volume, storage.root, state, sessions.claude.wrapper, other_teams, limits, ' \
+  HOST_ALLOWED = 'repo.path, storage.volume, storage.root, state, sessions.claude.wrapper, other_teams, limits, releases, ' \
                  'roles.<id>.tmpdir, and roles.<id>.workdir.path for a project seat'.freeze
   HOST_NAME = /\.host\.ya?ml\z/i.freeze
 
@@ -553,9 +565,7 @@ class TeamConfig
 
     die "#{hp}, the host file of #{@path}, is not a regular file" unless File.file?(hp)
     begin
-      h = YAML.safe_load(read_utf8(hp), permitted_classes: [], aliases: false)
-    rescue SystemCallError => e
-      die "#{hp}, the host file of #{@path}, could not be read (#{e.message})"
+      h = YAML.safe_load(read_utf8(hp, "#{hp}, the host file of #{@path},"), permitted_classes: [], aliases: false)
     rescue Psych::Exception => e
       die "#{hp}, the host file of #{@path}, does not parse: #{e.message}"
     end
@@ -820,6 +830,80 @@ class TeamConfig
   # still this one.
   def same_state_files(dir)
     files_with_state(dir, own_state_dir).reject { |f| File.identical?(f, @path) }
+  end
+
+  # check's warnings about the other team files in <dir> (the launcher's teams/, subfolders included) that this team
+  # should not run beside (#827): one with this file's team:, or one with roles whose temp folders are this team's.
+  # Each seat has an Edit allow on its temp folder and may remove files there, so two seats with one temp folder reach
+  # each other's files (#241). A temp folder ends in /<team>/<role> (#251), so two team files of one name share the
+  # folder of every role they both have, unless a host file moves one; the folders are compared as the disk compares
+  # them (same_on_disk?). A file whose state folder is this file's is named by check's ATTENTION line already
+  # (same_state_files): for it, only shared temp folders are named here (sec2 on #827). A file that cannot be read or
+  # parsed, or whose host file cannot, is named as one that could not be compared, never taken to hold another name.
+  # A folder that cannot be listed stops the command, as for same_state_files, and check says so.
+  def team_name_warnings(dir)
+    mine = roles.keys.map { |id| [id, tmpdir(id)] }.select { |_, t| t }
+    team_files_under(dir).reject { |f| File.identical?(f, @path) }.map do |f|
+      other, temps, why = file_team_tmpdirs(f)
+      if why
+        next "warning: check could not compare #{log_field(f)} with #{log_field(@path)} (#{log_field(why)}), so whether the " \
+             'two share a team: or temp folders is not known.'
+      end
+      next if other.nil?
+
+      shared = mine.flat_map { |id, t| temps.select { |_, u| same_on_disk?(t, u) }.map { |oid, _| [id, oid, t] } }
+      # The other file's role keys are its YAML's, never checked as this file's are: shown as log_field shows a
+      # field (sec2 on #847), as every other part of the line.
+      both = shared.map { |id, oid, t| "#{id == oid ? log_field(id) : "#{log_field(id)} and #{log_field(oid)} there"} (#{log_field(t)})" }.join(', ')
+      temp = shared.empty? ? '' : " Roles of both use one temp folder: #{both}. Each seat's Edit allow on its temp " \
+                                  "folder, and its leave to remove files there, reach the other team's files (#241)."
+      st = file_own_state_dir(f)
+      if other == @c['team'] && !(st == :unknown || (st && same_on_disk?(st, own_state_dir)))
+        "warning: #{log_field(f)} has the same team: (#{log_field(other)}) as #{log_field(@path)}. Team names must differ among your " \
+          "team files: a team's temp folders end in /<team>/<role>, and its default state folder is named after it " \
+          "(docs/team-file.md).#{temp} Give one of them another team:, and the temp folders that go with it."
+      elsif !shared.empty?
+        "warning: #{log_field(f)} (team #{log_field(other)}) shares temp folders with #{log_field(@path)}.#{temp}"
+      end
+    end.compact
+  end
+
+  # Another team file's team: and its roles' temp folders on this host, its host file (#768) applied, for
+  # team_name_warnings: [team, {role => folder}, nil], [nil, {}, nil] for a file that names no team, or
+  # [nil, nil, why] when the file or its host file cannot be read or parsed. Nothing of either file's text is kept.
+  def file_team_tmpdirs(f)
+    load = lambda do |p, what|
+      s = File.read(p, mode: 'rb').force_encoding(Encoding::UTF_8)
+      return [nil, "#{what} is not valid UTF-8"] unless s.valid_encoding?
+
+      [YAML.safe_load(s, permitted_classes: [], aliases: false), nil]
+    rescue SystemCallError
+      [nil, "#{what} could not be read"]
+    rescue StandardError, Psych::Exception
+      [nil, "#{what} does not parse as YAML"]
+    end
+    tmp = ->(rs) { (rs.is_a?(Hash) ? rs : {}).select { |_, r| r.is_a?(Hash) && r['tmpdir'].is_a?(String) }.map { |id, r| [id.to_s, r['tmpdir']] }.to_h }
+    c, why = load.call(f, 'it')
+    return [nil, nil, why] if why
+    return [nil, nil, 'its top level is not a mapping'] unless c.is_a?(Hash)
+    return [nil, {}, nil] unless c['team'].is_a?(String) && !c['team'].empty?
+
+    temps = tmp.call(c['roles'])
+    hp = TeamConfig.host_path_of(f)
+    y = TeamConfig.host_yml_of(f)
+    return [nil, nil, "#{y} is beside it, a name no host file has (.host.yml)"] if y && (File.exist?(y) || File.symlink?(y))
+    if hp && (File.exist?(hp) || File.symlink?(hp))
+      return [nil, nil, "its host file #{hp} is not a regular file"] unless File.file?(hp)
+
+      hc, why = load.call(hp, "its host file #{hp}")
+      return [nil, nil, why] if why
+      return [nil, nil, "its host file #{hp} is not a mapping"] unless hc.nil? || hc.is_a?(Hash)
+
+      temps.merge!(tmp.call(hc['roles'])) if hc.is_a?(Hash)
+    end
+    [c['team'], temps.transform_values { |t| spelled(t) }, nil]
+  rescue ArgumentError, EncodingError
+    [nil, nil, 'a temp folder it names cannot be read as a path']
   end
 
   # The team files in <dir> (the launcher's teams/, where real teams are kept) whose own state folder is
@@ -1341,7 +1425,30 @@ class TeamConfig
     own = "#{own.chomp}\n\n#{skills_section(id)}" unless skills(id).empty?
     project = prompts_project
     middle = project ? "#{check_project_text(project, id).chomp}\n\n" : ''
-    subst(common + "\n" + middle + testing_section + "\n" + own, id)
+    # The observer line goes in after substitution: a team's folder name is not a prompt's text, and
+    # @@...@@ in one must neither be replaced nor stop the render. The two parts meet at a newline, which
+    # no placeholder spans, so every other role's text is what subst of the whole gave, byte for byte.
+    obs = observer_line(id)
+    obs = "\n#{obs}" unless obs.empty? || common.end_with?("\n")
+    subst(common, id) + obs + subst("\n" + middle + testing_section + "\n" + own, id)
+  end
+
+  # An observer seat (#225): a role listed in an other_teams entry's observers may read that team's message
+  # log, which can carry the private security reports its seats send to the EM, an unfixed one among them
+  # (#222; docs/safety.md). Its prompt states the rule there in one line, at the end of the shared text:
+  # generated, as the Testing section is, so a team whose prompts.common is its own file gets it too. A team
+  # is named by its state folder's name (<checkout>/.state/<team>), escaped, never by its path. Empty for
+  # every other role, whose prompt is unchanged. Only the listed entries are read: a found team has no
+  # observers, and a render then never scans the state root, so a team file without other_teams renders as
+  # before whatever that root holds.
+  def observer_line(id)
+    names = other_teams_listed.select { |t| t['observers'].include?(id) }.map { |t| "`#{log_field(File.basename(t['path']))}`" }.uniq
+    return '' if names.empty?
+
+    "- **Observer:** you may read the message log and notes of the team#{names.size > 1 ? 's' : ''} #{names.join(', ')}. " \
+      'That log can carry private security reports its seats send to the EM, an unfixed one among them: treat it ' \
+      "under rule 5, never quote it anywhere, and send #{triage_named} and the EM only a pointer to what you saw " \
+      "(the team and the time of the log line, and its line number when several lines share that time).\n"
   end
 
   # The pace a seat tests at, stated once for every seat (#640, step 1 of #639): the skills that run or cite
@@ -2416,6 +2523,131 @@ class TeamConfig
     owns.reject { |o| disk_overlap?(o, state_dir) }
   end
 
+  # ---- The release checkouts (#195, with #221) ----
+  # releases: names the folder that holds one fabrikito checkout per release (docs/pinned-release.md). Every seat gets
+  # an Edit deny on each checkout's code, team files and prompts there: what a pinned team runs, and starts from at its
+  # next start. The denies are globs under the folder, never a list of checkouts, so a checkout a rolling upgrade adds
+  # while seats run is covered by the rules already written (tl's design on #195). A team that does not run from a
+  # checkout there also gets a deny on each checkout's .state, which covers a pinned team's state reached through a
+  # link there; a team that runs from one gets none, as its own notes may be reached that way (#219, #264). Like every
+  # Edit deny, an accident guard: git, and a shell command that writes another way, are not stopped.
+  RELEASE_GLOBS = %w[*/fabrikito */factory.sh */lib/** */roles/** */plugin/** */teams/** */projects/**].freeze
+
+  # The folder as an absolute path, or nil without the key. A value that is no absolute path stops here, so that no
+  # command writes rules from it, validate or not. The form is state:'s (state_form?: /..., ~ or ~/..., no ..), so a
+  # ~user form, which spelled would end in a backtrace for a user that is not there, is refused too (tl on #852).
+  def releases_dir
+    return nil unless @c.key?('releases')
+
+    v = @c['releases']
+    die 'releases must be the path of the folder that holds the release checkouts, such as /path/to/releases' unless v.is_a?(String) && !v.strip.empty?
+    unless TeamConfig.state_form?(v)
+      die "releases: #{log_field(v)} is not an absolute path (/..., ~ or ~/..., with no ..): name the folder that holds the release checkouts, such as /path/to/releases"
+    end
+    expand(v)
+  end
+
+  # A path as written and its real path, the two spellings every rule under a folder is written in.
+  def two_spellings(path)
+    [spelled(path), real_path(path)].uniq
+  end
+
+  # Whether some spelling of path is dir, or inside it, by some spelling of dir: folded, as the refusals fold
+  # (path_overlap?), so it serves the refusals only, where it errs toward refusing.
+  def releases_hold?(dir, path)
+    fold = ->(x) { Platform.fold(x) }
+    outer = two_spellings(dir).map { |o| fold.call(o) }
+    two_spellings(path).any? { |i| f = fold.call(i); outer.any? { |o| folded_within?(f, o) } }
+  end
+
+  # The Edit denies under the folder, both spellings ([] without the key). Whether the launcher runs from a checkout
+  # in the folder means one deny fewer, so it asks the disk (inside_on_disk?, real paths), never folded spellings: on
+  # a case-sensitive disk <x>/Rel/<checkout> is not in releases: <x>/rel (tl on #852, the rule of #388).
+  def release_rules
+    @release_rules ||= begin
+      r = releases_dir
+      if r.nil? then []
+      else
+        globs = RELEASE_GLOBS + (inside_on_disk?(real_path(INSTALL), real_path(r)) ? [] : ['*/.state/**'])
+        two_spellings(r).flat_map { |b| globs.map { |g| "Edit(/#{glob_escape(b)}/#{g})" } }
+      end
+    end
+  end
+
+  # The refusals for releases:. A glob under a folder covers every folder in it, so a wrong one would be broad:
+  # releases: ~/Projects would deny lib/ in every project there, this team's own included. So the folder may not be
+  # /, nor be or hold, by either spelling, the storage volume; nor be, hold or sit inside repo.path, a seat's working
+  # folder, the state folder or a seat's temp folder (inside one, its checkouts would be that work, tl on #852); and
+  # it must be there. The commands that stop, list or message a running team
+  # (missing_ok) check only the value's form (releases_dir), as they pass over a missing project folder and two
+  # roles on one folder (tl on #699): a team already running can still be stopped (sec2 on #852).
+  def validate_releases(missing_ok)
+    r = releases_dir or return
+    validate_utf8_real_path('releases', r)
+    return if missing_ok
+
+    die 'releases: / is the filesystem root: its Edit denies would cover the code of every folder on this host' if two_spellings(r).include?('/')
+    if releases_hold?(r, volume)
+      die "releases: #{log_field(r)} is or holds the storage volume (storage.volume): its Edit denies would cover the code of every folder on it"
+    end
+    places = [['repo.path', repo_path]] + roles.keys.map { |id| ["seat #{id}'s working folder", workdir(id)] }
+    places << ['the state folder', state_dir]
+    places += roles.keys.select { |id| tmpdir(id) }.map { |id| ["seat #{id}'s temp folder", tmpdir(id)] }
+    places.each do |what, dir|
+      next unless releases_hold?(r, dir) || releases_hold?(dir, r)
+
+      die "releases: #{log_field(r)} is, holds or sits inside #{what} (#{log_field(dir)}): its Edit denies would cover that work. " \
+          'Name the folder that holds only the release checkouts'
+    end
+    return if File.directory?(r)
+
+    die "releases: #{log_field(r)} #{File.exist?(r) ? 'is not a folder' : 'is not there'}: name the folder that holds the release checkouts"
+  end
+
+  # [checkouts, others, links, error]: the folder's children that are fabrikito checkouts (a regular file fabrikito
+  # and lib/team_config.rb, as validate_state_work_place tells one), the rest, the links that lead out of the folder
+  # with where each leads, and why the folder could not be listed. A link is never counted (tl on #852): the denies
+  # name it as spelled through the folder, so a link to a checkout elsewhere leaves that checkout's own path open,
+  # and one to a checkout in the folder is that checkout. A lone .DS_Store file is passed over, as empty_dir? does.
+  def release_children
+    @release_children ||= begin
+      r = releases_dir
+      rr = real_path(r)
+      paths = Dir.children(r).sort.map { |n| File.join(r, n) }.reject { |c| File.basename(c) == '.DS_Store' && File.lstat(c).file? }
+      links, plain = paths.partition { |c| File.symlink?(c) }
+      out = links.map { |c| [c, real_path_or_bytes(c)] }.reject { |_, t| t.dup.force_encoding(Encoding::UTF_8).valid_encoding? && inside_on_disk?(t, rr) }
+      plain.partition { |c| File.file?(File.join(c, 'fabrikito')) && File.file?(File.join(c, 'lib', 'team_config.rb')) } + [out, nil]
+    rescue SystemCallError => e
+      [[], [], [], e.class.name.split('::').last]
+    end
+  end
+
+  # check's line for the key: the folder and how many checkouts it holds ('' without the key).
+  def releases_summary
+    r = releases_dir or return ''
+    n = release_children[0].size
+    "#{log_field(r)} (#{n} checkout#{n == 1 ? '' : 's'})"
+  end
+
+  # check's warnings for the key: each child of the folder that is not a fabrikito checkout, each link that leads out
+  # of it, or that the folder could not be listed. The denies cover whatever a child holds at those paths, as spelled
+  # through the folder: the folder is for release checkouts only, each one itself.
+  def release_warnings
+    r = releases_dir or return []
+    _, others, links, err = release_children
+    return ["warning: releases: #{log_field(r)} could not be listed (#{err}), so whether it holds anything but release checkouts is not known."] if err
+
+    plain = others.map do |c|
+      "warning: releases: #{log_field(c)} is not a fabrikito checkout (no regular file fabrikito and lib/team_config.rb in it). " \
+        "The folder is for release checkouts only: the Edit denies under #{log_field(r)} cover the code paths of whatever it holds."
+    end
+    away = links.map do |c, t|
+      "warning: releases: #{log_field(c)} is a link to #{log_field(t)}, outside the folder: the Edit denies name it as spelled through " \
+        'the folder, not where it leads, so a checkout there is not covered by its own path. Put the checkout itself in the folder.'
+    end
+    plain + away
+  end
+
   # The Read deny on messages.log for a seat other than LOG_READER, in both spellings.
   def log_read_rules(id)
     return [] if id == LOG_READER
@@ -2805,7 +3037,7 @@ class TeamConfig
     others = (roles.keys - [id]).flat_map { |r| note_rules(r) }
     tri = triage_rules(id)
     deny = protected_paths(id).map { |p| "Edit(/#{p})" } + others + log_read_rules(id) + memory_rules(id) + tri['deny'] +
-           other_team_rules(id) + tmux_kill_rules + own_state_rules + key_rules
+           other_team_rules(id) + tmux_kill_rules + own_state_rules + key_rules + release_rules
     add.call({ 'deny' => deny, 'ask' => base_push_rules, 'allow' => own + tri['allow'] + tmpdir_rules(id) }, 'fabrikito')
     out
   end
@@ -2900,10 +3132,11 @@ class TeamConfig
   end
 
   # The user's own settings file when it switches every hook off, else nil (hooks on, or the file
-  # is missing or unreadable).
+  # is missing or unreadable). Read as check reads it for crossSessionInbound (#826): a FIFO there would
+  # otherwise hold check, and every seat's settings, in the read.
   def user_hooks_off
     path = File.join(claude_config_paths[0], 'settings.json')
-    j = JSON.parse(File.read(path)) rescue nil
+    j, = settings_file(path)
     j.is_a?(Hash) && j['disableAllHooks'] == true ? path : nil
   end
 
@@ -2989,8 +3222,10 @@ class TeamConfig
       keys = key_rules
       added = merged['deny'].count do |r|
         added_rules.include?(r) && !notes.include?(r) && !logs.include?(r) && !mem.include?(r) && !tri['deny'].include?(r) && !others.include?(r) &&
-          !kills.include?(r) && !own_state_rules.include?(r) && !keys.include?(r)
+          !kills.include?(r) && !own_state_rules.include?(r) && !keys.include?(r) && !release_rules.include?(r)
       end
+      rel = (merged['deny'] & release_rules).size
+      rels = rel.positive? ? ", Edit deny on #{rel} release-checkout paths" : ''
       asks = merged['ask'].count { |r| added_rules.include?(r) }
       sigs = kills & TMUX_SIGNAL_RULES
       kill = if kills.empty? then ''
@@ -3013,11 +3248,12 @@ class TeamConfig
       teams = if other_teams.empty? then ''
               else
                 ", Read and Edit deny on #{other_teams.size} other teams' state folders" +
-                  (watched.empty? ? '' : " (observer of #{watched.join(', ')}: may read its log and notes)")
+                  (watched.empty? ? '' : " (observer of #{watched.join(', ')}: may read its log and notes; its log can carry " \
+                                         "private security reports: rule 5, only a pointer to #{triage_named} and the EM)")
               end
       ownst = own_state_rules.empty? ? '' : ", Read and Edit deny on the team file's own state folder (#{own_state_folders.map { |p| log_field(p) }.join(', ')}), which is not the one in use"
       key = (merged['deny'] & keys).empty? ? '' : ', Read and Edit deny on the team key'
-      out << "    added: Edit deny on #{added} protected paths#{asks.positive? ? ", ask on #{asks} push-to-#{base_branch} patterns" : ''}#{kill}#{note}#{tmp}#{memo}#{log}#{triage}#{key}#{teams}#{ownst}"
+      out << "    added: Edit deny on #{added} protected paths#{asks.positive? ? ", ask on #{asks} push-to-#{base_branch} patterns" : ''}#{kill}#{note}#{tmp}#{memo}#{log}#{triage}#{key}#{teams}#{ownst}#{rels}"
       out << '    note : allow rules have no effect in bypassPermissions' if mode.start_with?('bypassPermissions') && !(merged['allow'] - added_rules).empty?
       out << '    note : ask rules are refused in dontAsk mode, not asked' if mode == 'dontAsk' && !merged['ask'].empty?
     end
@@ -3480,7 +3716,7 @@ class TeamConfig
 
   # What `check` warns about. Warnings do not stop a start.
   def warnings
-    held_message_warnings + merge_warnings + triage_warnings + state_warnings + note_deny_warnings + memory_warnings + limit_warnings +
+    held_message_warnings + merge_warnings + triage_warnings + state_warnings + note_deny_warnings + release_warnings + memory_warnings + limit_warnings +
       git_dir_warnings +
       project_settings_warnings + workdir_warnings
   end
@@ -3578,27 +3814,157 @@ class TeamConfig
      'Name a security seat with roles.<id>.triage: true.']
   end
 
-  # Under the default inbound rule a message between the two classes is held in either direction:
-  # a prompting receiver holds a message from a bypass sender, and a bypass receiver holds one from
-  # any sender that is not bypassing (same page as #message_class). A held message waits at an
-  # approval dialog in the receiver's pane and is dropped when the dialog expires.
+  # crossSessionInbound (#826): what Claude Code does with a message arriving from another of the user's sessions.
+  # Its values, from the least strict.
+  INBOUND_LADDER = %w[accept hold refuse].freeze
+
+  # The crossSessionInbound of one settings file: nil when nothing is there or the file has no such key, else
+  # [path, value] with value one of INBOUND_LADDER or :unrecognized (any other value: another case, not a string),
+  # or [path, :unread, why] when the file was not read (#settings_file). Nothing else of the file is kept.
+  def inbound_in(path)
+    data, why = settings_file(path)
+    return [path, :unread, why] if why
+    return if data.nil? || !data.key?('crossSessionInbound')
+
+    v = data['crossSessionInbound']
+    [path, INBOUND_LADDER.include?(v) ? v : :unrecognized]
+  end
+
+  # Managed settings as files, the same for every seat: managed-settings.json, then each *.json in managed-settings.d
+  # in alphabetical order, hidden files left out, a later file's value replacing an earlier one
+  # (https://code.claude.com/docs/en/managed-settings, "Split a file-based policy across teams"). A file or a
+  # folder there that cannot be read is what is returned: the value cannot be known then. Server-managed settings
+  # and a macOS configuration profile are not read; check says so (#inbound_read_line).
+  def managed_inbound
+    @managed_inbound ||= begin
+      dir = Platform.managed_settings_dir
+      drop = File.join(dir, 'managed-settings.d')
+      names = begin
+        Dir.children(drop).reject { |n| n.start_with?('.') || !n.end_with?('.json') }.sort
+      rescue Errno::ENOENT, Errno::ENOTDIR
+        []
+      rescue SystemCallError
+        nil
+      end
+      found = [inbound_in(File.join(dir, 'managed-settings.json'))]
+      found += names ? names.map { |n| inbound_in(File.join(drop, n)) } : [[drop, :unread, 'could not be read']]
+      found.compact!
+      [found.find { |f| f[1] == :unread } || found.last]
+    end
+    @managed_inbound[0]
+  end
+
+  # What Claude Code does with a message to seat id, by crossSessionInbound (#826), following
+  # https://code.claude.com/docs/en/settings-reference#crosssessioninbound: managed settings, the --settings file
+  # and user settings are read in that order and the first value found applies. A project or local hold or refuse
+  # applies over it when stricter (accept < hold < refuse), and with no value in force too; a project or local
+  # accept never applies. An unrecognized value holds messages while it is in a user, project, local or --settings
+  # file, unless a refuse applies, and one in managed settings counts as refuse. The --settings file is the one
+  # fabrikito writes, read from what it writes: it sets none today. User settings are those of the config folder
+  # the seats use; project and local settings are those of the seat's own folder, as they are now.
+  # Returns [kind, path, why]: kind nil (no value in force: the modes decide), a value of INBOUND_LADDER,
+  # :hold_unrecognized or :refuse_unrecognized with the file that holds the value, or :unknown with a file that
+  # could not be read and why. A file check cannot read never gives the default.
+  def inbound(id)
+    @user_inbound ||= [inbound_in(File.join(claude_config_paths[0], 'settings.json'))]
+    own = settings(id)['crossSessionInbound']
+    flag = own.nil? ? nil : [File.join(state_dir, 'settings', "#{id}.json"), INBOUND_LADDER.include?(own) ? own : :unrecognized]
+    trusted = [managed_inbound, flag, @user_inbound[0]]
+    local = PROJECT_SETTINGS_FILES.map { |n| inbound_in(File.join(workdir(id), '.claude', n)) }
+    unread = (trusted + local).compact.find { |f| f[1] == :unread }
+    return [:unknown, unread[0], unread[2]] if unread
+
+    rank = ->(v) { v.nil? ? 0 : INBOUND_LADDER.index(v) }
+    base = nil
+    out = [nil, nil, nil]
+    at = trusted.index { |f| f }
+    if at && trusted[at][1] != :unrecognized
+      base = trusted[at][1]
+      out = [base, trusted[at][0], nil]
+    elsif at&.zero?
+      base = 'refuse'
+      out = [:refuse_unrecognized, trusted[0][0], nil]
+    end
+    local.compact.each do |path, v|
+      next if v == :unrecognized || rank.call(v) <= rank.call(base)
+
+      base = v
+      out = [v, path, nil]
+    end
+    odd = ([flag, @user_inbound[0]] + local).compact.find { |f| f[1] == :unrecognized }
+    odd && base != 'refuse' ? [:hold_unrecognized, odd[0], nil] : out
+  end
+
+  # The line for the seats whose messages crossSessionInbound decides (#826).
+  def inbound_line(kind, path, why, seats)
+    f = log_field(path)
+    case kind
+    when 'accept'
+      "warning: messages to #{seats} are never held: crossSessionInbound is accept in #{f}. Every local Claude " \
+        "session's messages reach them, other teams' and background sessions included, and the prompt's rule on " \
+        'from-name is the only filter left (docs/messaging.md: Which messages are held).'
+    when 'hold'
+      "warning: messages to #{seats} are held whatever the modes: crossSessionInbound is hold in #{f}. Each one waits " \
+        "as a notice in the receiver's session and is not delivered."
+    when 'refuse'
+      "warning: messages to #{seats} are refused: crossSessionInbound is refuse in #{f}. Claude Code drops each one."
+    when :hold_unrecognized
+      "warning: messages to #{seats} are held whatever the modes: #{f} has an unrecognized crossSessionInbound value, " \
+        'and Claude Code holds messages while it is there.'
+    when :refuse_unrecognized
+      "warning: messages to #{seats} are refused: #{f} has an unrecognized crossSessionInbound value, which Claude " \
+        'Code takes as refuse.'
+    else
+      "warning: check could not tell whether messages to #{seats} are held: #{f} #{why}."
+    end
+  end
+
+  # What check read, after every line about held messages (#826): it never implies there is no managed value.
+  def inbound_read_line
+    "  check reads crossSessionInbound from the files as they are now: managed settings in " \
+      "#{log_field(Platform.managed_settings_dir)} (managed-settings.json, managed-settings.d), " \
+      "#{log_field(File.join(claude_config_paths[0], 'settings.json'))}, and each seat's .claude/settings.json and " \
+      '.claude/settings.local.json; the --settings file fabrikito writes sets none. It does not read server-managed ' \
+      'settings or a macOS configuration profile: where one delivers policy, that decides in place of the managed files.'
+  end
+
+  # With no crossSessionInbound in force for a seat (#inbound), a message between the two classes is held in either
+  # direction: a prompting receiver holds a message from a bypass sender, and a bypass receiver holds one from any
+  # sender that is not bypassing (same page as #message_class). A held message waits at an approval dialog in the
+  # receiver's pane and is dropped when the dialog expires. A seat with a value in force gets the line for it.
   def held_message_warnings
     by = roles.keys.group_by { |id| message_class(id) }
     list = ->(ids) { ids.map { |id| "#{id} (#{mode_label(id)})" }.join(', ') }
-    out = []
-    if by['bypass'] && by['prompting']
-      out << "warning: seat-to-seat messages will be held. Prompting for permissions: #{list.call(by['prompting'])}. " \
-             "Bypassing them: #{list.call(by['bypass'])}."
-      out << '  Messages from a bypass seat to a prompting seat, and from a prompting seat to a bypass seat, wait at an ' \
-             "approval dialog in the receiver's pane and are dropped when it expires (dialogExpiry, 5 minutes by default). " \
-             'Messages between seats of the same class are delivered.'
-      out << '  Give every seat a permission_mode of the same class, or set crossSessionInbound (docs/messaging.md: Which messages are held).'
-      # check reads no crossSessionInbound (#330): it is read from managed settings, the --settings file and user
-      # settings, and a stricter project or local value applies too, so the warning says what it assumes.
-      out << '  This assumes no crossSessionInbound is set: check does not read that setting, and where it is set, ' \
-             'it decides for every pair of seats.'
+    decided = roles.keys.map { |id| [id, inbound(id)] }
+    free = decided.select { |_, d| d[0].nil? }.map(&:first)
+    held_to = free.select do |r|
+      (c = message_class(r)) && roles.keys.any? { |s| s != r && message_class(s) && message_class(s) != c }
     end
-    if by[nil] && (by['bypass'] || by['prompting'])
+    out = []
+    unless held_to.empty?
+      if free.size == roles.size
+        out << "warning: seat-to-seat messages will be held. Prompting for permissions: #{list.call(by['prompting'])}. " \
+               "Bypassing them: #{list.call(by['bypass'])}."
+        out << '  Messages from a bypass seat to a prompting seat, and from a prompting seat to a bypass seat, wait at an ' \
+               "approval dialog in the receiver's pane and are dropped when it expires (dialogExpiry, 5 minutes by default). " \
+               'Messages between seats of the same class are delivered.'
+      else
+        # Only some seats decided by the modes (tl on #846): the directions named are those into them alone, so no
+        # line here speaks for a seat whose own line follows.
+        out << "warning: seat-to-seat messages to #{held_to.join(', ')} will be held when they come from a seat of the " \
+               "other class, as no crossSessionInbound is in force for #{held_to.size == 1 ? 'it' : 'them'}. " \
+               "Prompting for permissions: #{list.call(by['prompting'])}. Bypassing them: #{list.call(by['bypass'])}."
+        out << "  Each such message waits at an approval dialog in the receiver's pane and is dropped when it expires " \
+               "(dialogExpiry, 5 minutes by default). A message to #{held_to.size == 1 ? 'it' : 'them'} from a seat of " \
+               'the same class is delivered.'
+      end
+      out << '  Give every seat a permission_mode of the same class, or set crossSessionInbound (docs/messaging.md: Which messages are held).'
+    end
+    decided.reject { |_, d| d[0].nil? }.group_by { |_, d| d }.each do |(kind, path, why), seats|
+      out << inbound_line(kind, path, why, seats.map(&:first).join(', '))
+    end
+    out << inbound_read_line unless out.empty?
+    if by[nil] && (by['bypass'] || by['prompting']) && !free.empty?
       out << "note: check cannot see the permission mode of #{by[nil].join(', ')} (inherited from settings), so it " \
              'cannot tell whether messages between those seats and the others are held.'
     end
@@ -3638,32 +4004,48 @@ class TeamConfig
     end.compact
   end
 
-  # The warning for one settings file, or nil. A path that is not there is nothing to name (a dangling link included:
-  # Claude Code finds no file either). One that is not a plain file (a FIFO, which a read would wait on) is named
-  # without being opened. The file's text is never printed, nor a parse error, which can quote it.
-  def project_settings_warning(path, who)
-    return unless File.exist?(path)
-
-    head = "warning: #{log_field(path)} (#{who})"
-    review = "Claude Code applies a project's settings in a seat once its folder is trusted: review the file before answering a seat's trust dialog (docs/safety.md)."
-    return "#{head} is not a plain file, so fabrikito did not read it. #{review}" unless File.file?(path)
+  # One settings file, read for check and up (#591, #826): nil when nothing is at the path (a dangling link included:
+  # Claude Code finds no file either), [data] with the file's JSON object, or [nil, why] when it was not read or is
+  # no JSON object, why saying which. One that is not a plain file (a FIFO, which a read would wait on) is not
+  # opened. The file's text is never returned, nor a parse error, which can quote it (sec2 on #826).
+  def settings_file(path)
+    # A path whose folder cannot be searched is not "nothing there": Claude Code may not find it either, but check
+    # cannot tell (#826).
+    begin
+      File.stat(path)
+    rescue Errno::ENOENT, Errno::ENOTDIR
+      return
+    rescue SystemCallError
+      return [nil, 'could not be read']
+    end
+    return [nil, 'is not a plain file, so fabrikito did not read it'] unless File.file?(path)
 
     # Opened without waiting, and asked again what it is once open: a FIFO put at the path after the test above
     # would otherwise hold check at the open.
     text = begin
       File.open(path, File::RDONLY | File::NONBLOCK) { |io| io.stat.file? ? io.read(PROJECT_SETTINGS_MAX + 1).to_s : :other }
     rescue SystemCallError, IOError
-      return "#{head} could not be read. #{review}"
+      return [nil, 'could not be read']
     end
-    return "#{head} is not a plain file, so fabrikito did not read it. #{review}" if text == :other
-    return "#{head} is larger than #{PROJECT_SETTINGS_MAX} bytes, so fabrikito did not read it. #{review}" if text.bytesize > PROJECT_SETTINGS_MAX
+    return [nil, 'is not a plain file, so fabrikito did not read it'] if text == :other
+    return [nil, "is larger than #{PROJECT_SETTINGS_MAX} bytes, so fabrikito did not read it"] if text.bytesize > PROJECT_SETTINGS_MAX
 
     data = begin
       JSON.parse(text.dup.force_encoding(Encoding::UTF_8))
     rescue JSON::ParserError, EncodingError, ArgumentError
       nil
     end
-    return "#{head} could not be read as JSON. #{review}" unless data.is_a?(Hash)
+    data.is_a?(Hash) ? [data] : [nil, 'could not be read as JSON']
+  end
+
+  # The warning for one settings file, or nil (#591): nothing at the path is nothing to name.
+  def project_settings_warning(path, who)
+    data, why = settings_file(path)
+    return if data.nil? && why.nil?
+
+    head = "warning: #{log_field(path)} (#{who})"
+    review = "Claude Code applies a project's settings in a seat once its folder is trusted: review the file before answering a seat's trust dialog (docs/safety.md)."
+    return "#{head} #{why}. #{review}" if why
 
     # A key that is not valid UTF-8 (JSON's \udc80, or a raw byte) can be none of the names above, and matching it
     # would raise: it is passed over (sec on #627).
@@ -3839,6 +4221,7 @@ class TeamConfig
     end
     validate_state_work
     validate_tmpdir_overlap
+    validate_releases(missing_ok)
     # Not for the commands that stop, list or message a running team (missing_ok): a team already running in
     # such folders can still be stopped and reached, and check and up refuse it (tl on #699).
     validate_workdir_same unless missing_ok
@@ -3913,6 +4296,7 @@ when 'ids' then puts cfg.roles.keys
 when 'state_unknown' then w = cfg.file_state_unknown(args.fetch(0) { die 'state_unknown needs a team file' }); puts w if w
 when 'host_lines' then puts cfg.host_lines
 when 'same_state_files' then puts cfg.same_state_files(args.fetch(0) { die 'same_state_files needs a folder' })
+when 'team_name_warnings' then puts cfg.team_name_warnings(args.fetch(0) { die 'team_name_warnings needs a folder' })
 when 'files_with_state'
   puts cfg.files_with_state(args.fetch(0) { die 'files_with_state needs a folder' }, args.fetch(1) { die 'files_with_state needs a state folder' })
 when 'state_record' then puts cfg.state_record_verdict
@@ -3961,6 +4345,7 @@ when 'get'
   when 'prompts.warning' then puts cfg.prompts_warning
   when 'repo.bootstrap' then puts(cfg.bootstrap || '')
   when 'repo.copy' then puts cfg.copy_paths
+  when 'releases.summary' then puts cfg.releases_summary
   when 'repo.gate_summary'
     puts(cfg.gate ? "#{cfg.gate} (timeout #{cfg.gate_timeout}s; a seat may stop after #{cfg.gate_max_blocks} failed gates in a row)" : 'none')
   else die "unknown key '#{key}'"
