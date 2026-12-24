@@ -1165,15 +1165,15 @@ RS_ACT="" RS_WHY="" RS_FILE="" RS_ROLE="" RS_BRANCH="" RS_HEAD="" RS_BASE="" RS_
 UP_REFUSED=""
 rs_refuse() { RS_ACT=refuse; RS_WHY=$1; }
 # rs_twin_of <prefix>: reads ref names on stdin and prints the first, without <prefix>, that differs from RS_BRANCH only
-# in letter case or Unicode form (Platform.name_twin). Status 3: RS_BRANCH is not valid UTF-8; another non-zero: the
-# compare or the command feeding it failed (pipefail).
+# in letter case, Unicode form or a code point HFS+ ignores (Platform.name_twin). Status 3: RS_BRANCH is not valid
+# UTF-8; another non-zero: the compare or the command feeding it failed (pipefail).
 rs_twin_of() { ruby --disable-gems "$HERE/lib/platform.rb" name-twin "$RS_BRANCH" "$1"; }
 # rs_twin_why <status> <twin> <what> <so> <where>: refuses for rs_twin_of's answer (status 1), or returns 0 when there
 # was no twin. <what> names the twin's kind before its name, <so> what taking the branch would do, <where> what failed.
 rs_twin_why() {
   case $1 in
     0) [ -n "$2" ] || return 0
-      rs_refuse "its branch $(log_field "$RS_BRANCH") differs only in letter case or Unicode form from $3$(log_field "$2"), which a case-insensitive volume can keep as the same ref, so $4, or remove the record to start the seat from the base" ;;
+      rs_refuse "its branch $(log_field "$RS_BRANCH") differs only in letter case, Unicode form or a character HFS+ ignores from $3$(log_field "$2"), which a case-insensitive volume can keep as the same ref, so $4, or remove the record to start the seat from the base" ;;
     3) rs_refuse "its branch $(log_field "$RS_BRANCH") is not valid UTF-8, so up cannot tell which branches a case-insensitive volume would keep as the same ref: correct its branch: line, or remove the record to start the seat from the base" ;;
     *) rs_refuse "up could not compare its branch $(log_field "$RS_BRANCH") with $5 (status $1), so a twin a case-insensitive volume would keep as the same ref cannot be ruled out: look at that, then run up again" ;;
   esac
@@ -1184,6 +1184,17 @@ rs_twin() {
   local out rc=0
   out=$(git -C "$REPO" for-each-ref --format='%(refname)' "$1" | rs_twin_of "$1") || rc=$?
   rs_twin_why "$rc" "$out" "$2" "$3" "the names under $1 (git -C $(log_field "$REPO") for-each-ref $1)"
+}
+# rs_twins [<when>]: rs_twin for the local branches and the remote-tracking branches under origin/, before the fetch
+# (no <when>) or after it (<when> "after"). A twin that is only a stale remote-tracking branch, of a branch the remote
+# no longer has, goes with git fetch --prune (tl on #820, #823). ${1:-}: resume_read calls it with no argument, and the
+# launcher runs under set -u.
+rs_twins() {
+  local track="fetching it would move that one"
+  [ -z "${1:-}" ] || track="the fetch up just made can have moved it, as a case-insensitive volume keeps the two as one file"
+  rs_twin refs/heads/ "the local branch " "the seat's commits could move it: rename one of the two" || return 1
+  rs_twin refs/remotes/origin/ "the remote-tracking branch origin/" \
+    "$track: rename one of the two on the remote, or, if that one is a stale remote-tracking branch of a branch the remote no longer has, remove it with git -C $(log_field "$REPO") fetch --prune origin"
 }
 resume_read() {
   local id=$1 d="$STATE/resume" line k v seen=" " out br
@@ -1231,16 +1242,15 @@ resume_read() {
   if [ "$out" != "$RS_BRANCH" ]; then
     rs_refuse "its branch $(log_field "$RS_BRANCH") is no branch name git takes (git check-ref-format --branch, and no leading -): correct its branch: line, or remove the record to start the seat from the base"; return 0
   fi
-  # A local branch whose name differs only in letter case or Unicode form is the same ref file on a case-insensitive
-  # volume: up would take it as this branch (-B), or shadow it if it is packed (-b), and the seat's commits would move
-  # it (#791). A remote-tracking branch of such a name is the same file as refs/remotes/origin/<branch>, which
-  # resume_fetch's forced fetch writes, and that would move it: origin/<base> among them (#806). The worktree-list
-  # check compares names exactly, so these are refused here, on any volume. The names are compared by
-  # Platform.name_twin (lib/platform.rb), which reads no locale: awk's tolower folded no letter outside ASCII under
-  # LC_ALL=C (#793). A failure to compare refuses, as the twin cannot then be ruled out.
-  rs_twin refs/heads/ "the local branch " "the seat's commits could move it: rename one of the two" || return 0
-  rs_twin refs/remotes/origin/ "the remote-tracking branch origin/" \
-    "fetching it would move that one: rename one of the two on the remote" || return 0
+  # A local branch whose name differs only in letter case, Unicode form or a code point HFS+ ignores is the same ref
+  # file on a case-insensitive volume: up would take it as this branch (-B), or shadow it if it is packed (-b), and the
+  # seat's commits would move it (#791). A remote-tracking branch of such a name is the same file as
+  # refs/remotes/origin/<branch>, which resume_fetch's forced fetch writes, and that would move it: origin/<base> among
+  # them (#806). The worktree-list check compares names exactly, so these are refused here, on any volume. The names
+  # are compared by Platform.name_twin (lib/platform.rb), which reads no locale: awk's tolower folded no letter outside
+  # ASCII under LC_ALL=C (#793). A failure to compare refuses, as the twin cannot then be ruled out. resume_fetch
+  # compares again after its fetch (#823).
+  rs_twins || return 0
   # check-ref-format takes origin/main, FETCH_HEAD or refs/remotes/...: a local branch of such a name would leave the
   # name meaning two refs in this clone. Only a name git reads as no ref, or as that local branch, is taken.
   out=$(git -C "$REPO" rev-parse --verify -q --symbolic-full-name "$RS_BRANCH" 2>/dev/null) || out=""
@@ -1290,6 +1300,10 @@ resume_fetch() {
     fi
     return 0
   fi
+  # The clone's refs again, after the fetch (#823): a twin made in this clone since resume_read compared them (a local
+  # branch, or a remote-tracking branch another fetch wrote) would be moved by worktree add's -B, or shadowed by its -b.
+  # This narrows the window to the time from here to worktree add; nothing locks the clone's refs.
+  rs_twins after || return 0
   if ! RS_TIP=$(git -C "$REPO" rev-parse --verify --quiet "$rt^{commit}"); then
     rs_refuse "$rb was fetched, but git cannot read it as a commit: look at it with git -C $(log_field "$REPO") log -1 $rb, then run up $id again"; return 0
   fi
@@ -1483,7 +1497,12 @@ BOOT_DIR="" BOOT_PID="" BOOT_NEW="" BOOT_ID=""
 BOOT_BRANCH="" BOOT_TIP=""
 setup_wanted() { [ -n "$BOOTSTRAP" ] || [ -n "$COPY_PATHS" ]; }
 setup_mark() { echo "$STATE/setup/$1"; }
-setup_done() { [ "$(cat "$(setup_mark "$1")" 2>/dev/null)" = "$(cd "$2" && pwd -P)" ]; }
+# File $1's content when it is a regular file and not a link; nothing, with status 1, otherwise (#209). The marks
+# and notes up keeps in the state folder are fabrikito's own: a FIFO at one would hold up or check in the read
+# until something wrote to it, and a link would make them decide from another file's content, so neither is read.
+# An accident guard, as say_state_get is: a file swapped in between the test and the read is not caught.
+plain_file_get() { [ -f "$1" ] && [ ! -L "$1" ] && cat "$1" 2>/dev/null; }
+setup_done() { [ "$(plain_file_get "$(setup_mark "$1")")" = "$(cd "$2" && pwd -P)" ]; }
 # A setup that has begun and not finished: the worktree's real path and the full commit it began at,
 # written before the copy and the bootstrap and removed with the mark's writing, or with the new
 # worktree when its setup fails. It is dropped too at the start of any seat (cmd_up), but only by an
@@ -1526,7 +1545,7 @@ setup_refusal() {
     echo "its HEAD (${head:-none}) is not contained in $BASE"
     return 0
   fi
-  [ "$(cat "$(setup_pending "$id")" 2>/dev/null)" != "$real_dir"$'\n'"$head" ] || return 1
+  [ "$(plain_file_get "$(setup_pending "$id")")" != "$real_dir"$'\n'"$head" ] || return 1
   if ! st=$(git -C "$dir" status --porcelain --untracked-files=all --ignore-submodules=none 2>/dev/null) || [ -n "$st" ]; then
     echo "it has changed or new files"
     return 0
@@ -1781,7 +1800,7 @@ install_line() {
 }
 
 cmd_check() {
-  local r on="not mounted" d real users t fs fs_type fs_warn="" fs_note=""
+  local r on="not mounted" d real users how t fs fs_type fs_warn="" fs_note=""
   volume_ok && on="mounted"
   # Linux (docs/design-linux.md, section 3): the volume's file-system type, and two warnings, neither a
   # refusal. A volume that is / is always mounted, so the line says the proof can detect no missing disk.
@@ -1841,11 +1860,17 @@ cmd_check() {
     for r in $ROLES; do
       if alive "$r" && [ "$(seat_exe "$r")" = "$real" ]; then users="$users $r"; fi
     done
-    echo "            $(log_field "$d") ($(log_field "$(cat "$d/.how" 2>/dev/null || echo '?')")):${users:- no running seat}"
+    # A link at the copy's folder is none up made: its note is not read through it either, and shows as a missing one.
+    how='?'; [ -L "$d" ] || how=$(plain_file_get "$d/.how") || how='?'
+    echo "            $(log_field "$d") ($(log_field "$how")):${users:- no running seat}"
   done
   # Paths are shown as log_field shows a field (#561): a control or bidi character in the state folder, a seat's
   # folder or the claude path would act on the terminal. What is used is the path itself.
   echo "state     : $(log_field "$STATE") ($(cfg get state.source))"
+  # The releases folder (#195), whose checkouts' code every seat is denied: nothing without the key.
+  local releases
+  releases=$(cfg get releases.summary)
+  [ -z "$releases" ] || echo "releases  : $releases"
   if [ "$TMUX_SERVER" = own ]; then
     echo "tmux      : its own server, socket $(log_field "$TMUX_SOCK") ($(sock_len) bytes, at most $(sock_path_max)) (sessions.tmux_server: own)"
     own_sock_refuse "start the team"
@@ -1873,6 +1898,14 @@ $same
 EOF
   else
     echo "ATTENTION whether another team file in $(log_field "$HERE/teams")/ resolves to the same state folder as this team file could not be checked: the team files there could not all be listed (the reason is above). Two team files with one state folder would share one team's records and, with sessions.tmux_server: own, one tmux server."
+  fi
+  # Another team file in teams/ with this file's team:, or with roles whose temp folders are this team's (#827):
+  # each seat's Edit allow on its temp folder would reach the other team's files. Warnings, never a refusal.
+  local same_tn
+  if same_tn=$(cfg team_name_warnings "$HERE/teams"); then
+    [ -z "$same_tn" ] || printf '%s\n' "$same_tn"
+  else
+    echo "warning: whether another team file in $(log_field "$HERE/teams")/ has this team file's team: or its temp folders could not be checked: the team files there could not all be listed (the reason is above)."
   fi
   host_block "${CLAUDE_VERSION:-}"
   # Memory limits (#422): read, validated and added up here; nothing enforces them yet (memory C).
