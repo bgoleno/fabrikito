@@ -11,7 +11,7 @@ cat > $NT/bin/notifier <<NTEOF
 { echo "--- \$#"; for a; do printf '[%s]\n' "\$a"; done; } >> $NT/calls
 case \$(cat $NT/mode 2>/dev/null) in
   fail) echo "stand-in failed"; exit 1 ;;
-  hang) sleep 300 & echo \$! > $NT/child; echo \$\$ > $NT/self; sleep 300 ;;
+  hang) sleep 300 & echo \$! > $NT/child; sleep 300 & echo \$! > $NT/fg; echo \$\$ > $NT/self; wait ;;
 esac
 echo "stand-in sent"
 NTEOF
@@ -64,6 +64,14 @@ for c in "inside:$NT/proj/inside:is inside the working folder of em" "link:$NT/b
   [ $rc != 0 ] && echo "$out" | grep -qF "notify.command: " && echo "$out" | grep -qF "$w" \
     && ok "check refuses a notify program that $w ($n)" || { bad "check with a notify program: $n (rc=$rc)"; echo "$out" | tail -3; }
 done
+# A NUL or a newline in any string of notify.command is refused (tl on #879): the record is read back one argument
+# per line. YAML's double-quoted \0 and \n make them.
+for c in 'nul:"/bin/ec\0ho"' 'newline:"/bin/echo", "a\nb"'; do
+  n=${c%%:*}; nt_yaml $T/nt-$n.yaml "[${c#*:}]"
+  nt $S -c $T/nt-$n.yaml check
+  [ $rc != 0 ] && echo "$out" | grep -qF "notify.command must be a list of strings" \
+    && ok "check refuses a notify.command with a $n in one of its strings" || { bad "check with a $n in notify.command (rc=$rc)"; echo "$out" | tail -3; }
+done
 
 # up records the notifier for em, from outside every seat, and every seat's settings deny Edit on the program.
 nt_up_detached
@@ -102,16 +110,23 @@ nt TEAM_ROLE=em $S -c $T/nt-ctl.yaml notify 21 $nt_h1 merged; r2=$rc; o2=$out
 [ $r1 != 0 ] && echo "$o1" | grep -qF "starts with '-'" && nt_log | grep -qxF "20	$nt_h1	merged	message-refused" \
   && [ $r2 != 0 ] && echo "$o2" | grep -qF "repo.github must be owner/name" && [ "$(nt_calls)" = 1 ] \
   && ok "a message that would start with '-' is not sent and is logged; a repo.github with a control character is refused" || { bad "a refused message ($r1 $r2)"; echo "$o1"; echo "$o2"; nt_log; }
+# A message over 200 characters (tl on #879): repo.github sets no length, so a long owner and name pass the team
+# file and reach the check.
+nt_long=$(printf 'a%.0s' $(seq 1 90))/$(printf 'b%.0s' $(seq 1 90))
+nt_yaml $T/nt-long.yaml "[$NT/bin/notifier, --topic, team]" "$nt_long"
+nt TEAM_ROLE=em $S -c $T/nt-long.yaml notify 22 $nt_h1 outside-author
+[ $rc != 0 ] && echo "$out" | grep -qF "longer than 200 characters" && nt_log | grep -qxF "22	$nt_h1	outside-author	message-refused" && [ "$(nt_calls)" = 1 ] \
+  && ok "a message over 200 characters is not sent, and the refusal is logged" || { bad "a message over 200 characters (rc=$rc)"; echo "$out"; nt_log; }
 
 # A notifier that forks a child and sleeps: both are stopped at the time limit (2s), the failure is logged, and
 # status names it.
-echo hang > $NT/mode; rm -f "$NT/child" "$NT/self"
+echo hang > $NT/mode; rm -f "$NT/child" "$NT/fg" "$NT/self"
 t0=$(date +%s); nt_send em 13 $nt_h1 owner-question; t1=$(date +%s); sleep 1
-nt_child=$(cat $NT/child 2>/dev/null); nt_self=$(cat $NT/self 2>/dev/null)
-[ $rc != 0 ] && [ $((t1 - t0)) -lt 15 ] && [ -n "$nt_child" ] && ! kill -0 "$nt_child" 2>/dev/null && [ -n "$nt_self" ] && ! kill -0 "$nt_self" 2>/dev/null \
+nt_child=$(cat $NT/child 2>/dev/null); nt_fg=$(cat $NT/fg 2>/dev/null); nt_self=$(cat $NT/self 2>/dev/null)
+[ $rc != 0 ] && [ $((t1 - t0)) -lt 15 ] && [ -n "$nt_child" ] && ! kill -0 "$nt_child" 2>/dev/null && [ -n "$nt_fg" ] && ! kill -0 "$nt_fg" 2>/dev/null && [ -n "$nt_self" ] && ! kill -0 "$nt_self" 2>/dev/null \
   && nt_log | grep -qxF "13	$nt_h1	owner-question	timeout" \
   && ok "a notifier that forks and sleeps is stopped at its time limit with its child, and the timeout is logged" || { bad "notify timeout (rc=$rc, $((t1 - t0))s)"; echo "$out"; nt_log; }
-[ -n "$nt_child" ] && kill "$nt_child" 2>/dev/null; [ -n "$nt_self" ] && kill "$nt_self" 2>/dev/null
+for p in "$nt_child" "$nt_fg" "$nt_self"; do [ -n "$p" ] && kill "$p" 2>/dev/null; done
 nt $S -c $T/nt.yaml status
 echo "$out" | grep -qF "NOTICE the last notification failed: PR #13, owner-question, at " && echo "$out" | grep -qF "(timeout)" \
   && ok "status names the notification that timed out" || { bad "status after a timed-out notification"; echo "$out" | tail -3; }
