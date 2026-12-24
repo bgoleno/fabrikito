@@ -1536,10 +1536,10 @@ k3up() { TEAM_STATE_DIR=$k3s $S -c $T/v.yaml up --no-view "$@" > "$k3/up.out" 2>
 k3down() { TEAM_STATE_DIR=$k3s $S -c $T/v.yaml down --yes > "$k3/down.out" 2>&1; }
 k3sum() { cksum < "$k3key" 2>/dev/null; }
 k3role() { printf '  fs: { title: F, workdir: { type: project, path: %s }, prompt_text: "p" }\n' "$T/proj" >> $T/v.yaml; }
-n332w="check accepts message_check: warn and says what this version does with it: the team key, and no message tagged or checked (#332)"
+n332w="check accepts message_check: warn and says what this version does with it: the team key, a message to a teammate tagged, and no tag checked (#332, #333)"
 mk "" "message_check: warn"; o=$(TEAM_STATE_DIR=$k3s $S -c $T/v.yaml check 2>&1); rc=$?
 [ $rc = 0 ] && printf '%s\n' "$o" | grep -qF "messages  : warn: up makes a team key ($k3key) and every seat is denied Read and Edit on it" \
-  && printf '%s\n' "$o" | grep -qF "This version tags and checks no message, so warn does nothing more yet" && [ ! -e "$k3s/key" ] \
+  && printf '%s\n' "$o" | grep -qF "A seat's message to a teammate goes out with a tag line made with the key; nothing checks a tag yet, so warn does nothing more" && [ ! -e "$k3s/key" ] \
   && ok "$n332w" || { bad "$n332w (rc=$rc)"; printf '%s\n' "$o" | grep -F messages; printf '%s\n' "$o" | tail -2; }
 reject "message_check: enforce, until a message can be checked (#332)" "message_check: enforce is not available in this version" "" "message_check: enforce"
 reject "message_check: on, which YAML reads as true, never as warn (#332)" "message_check must be one of off, warn, enforce, not true" "" "message_check: on"
