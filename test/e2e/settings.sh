@@ -41,8 +41,9 @@ for p in "$RT/state/settings/**" "$RT/state/launch/**" "$RT/state/prompts/**" "$
   rules $T/state/settings/w1.json deny | grep -qxF "Edit(/$p)" || missing="$missing $p"
 done
 [ -z "$missing" ] && ok "w1.json: Edit deny on every protected path" || { bad "protected paths missing:$missing"; rules $T/state/settings/w1.json deny; }
-# The memory watcher's log (#423), a record no seat may rewrite, as the message log is: denied to every seat.
-missing=""; for r in em w1 w2; do rules $T/state/settings/$r.json deny | grep -qxF "Edit(/$RT/state/resources.log)" || missing="$missing $r"; done
+# The memory watcher's log (#423), a record no seat may rewrite, as the message log is: denied to every seat
+# (em and w1 here: this up refuses w2, so it writes no w2.json).
+missing=""; for r in em w1; do rules $T/state/settings/$r.json deny | grep -qxF "Edit(/$RT/state/resources.log)" || missing="$missing $r"; done
 [ -z "$missing" ] && ok "every seat's settings deny Edit on <state>/resources.log, the memory watcher's log" || { bad "resources.log Edit deny missing for:$missing"; rules $T/state/settings/w1.json deny | grep -F state/; }
 # The repository's auto-memory folder, which the owner's own sessions load (#108): denied for every
 # seat with auto memory off (em, w1), in both spellings of the repo path ($T runs through a link, and

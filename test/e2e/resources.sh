@@ -32,7 +32,7 @@ rw=$(rs_wait rs_wpid >/dev/null; rs_wpid)
 [ ! -e $T/rs/watch/resources.log ] && [ -z "$(tmux -S "$RSS" show-environment -t '=rs-watch:' TEAM_ROLE 2>/dev/null | grep '^TEAM_ROLE=')" ] \
   && ok "the memory watcher's session sets no TEAM_ROLE (it is no seat), and its log is outside <state>/watch" || bad "the memory watcher's session or log: $(tmux -S "$RSS" show-environment -t '=rs-watch:' 2>/dev/null | grep -c TEAM_ROLE)"
 owr $T/rs $S -c $T/rs.yaml status
-echo "$out" | grep -qF "memory watcher: running, pid $rw (session rs-watch)" && ! echo "$out" | grep -qF "LEFTOVER" \
+echo "$out" | grep -qF "memory watcher: running, pid $rw (session rs-watch; its log: $T/rs/resources.log)" && ! echo "$out" | grep -qF "LEFTOVER" \
   && ok "status shows the memory watcher running, with its pid and session, and takes its session for no leftover seat" || { bad "status's memory watcher line"; ow_tail; }
 
 # The seats' marker: FABRIKITO_SEAT=<the state folder's real path>:<role>, as the launch script exports it.
