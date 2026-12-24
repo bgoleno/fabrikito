@@ -56,11 +56,15 @@ the reference for each key, and the file to copy.
   a state folder shared with other teams' folders in one parent treats them as other teams.
 - `message_check` (optional, [#332](../../../issues/332)): `off` (the default, and when absent), `warn` or
   `enforce`. With `warn`, `up` makes a team key in `<state>/key/` before any seat starts, and a full `down`
-  removes it; this version does nothing more, so no message is tagged or checked yet. `check` shows the mode
+  removes it; a seat's message to a teammate goes out tagged with it ([#333](../../../issues/333),
+  [Tagged messages](messaging.md#tagged-messages)), and no message is checked yet. `check` shows the mode
   on its `messages` line when it is not `off`, and `status` says whether a key exists and since when.
   Every command refuses a value that is no mode (YAML reads a bare `on` or `yes` as `true`, which is
   refused; a bare `off` is `off`). `check` and `up` also refuse `enforce`, and a key folder or file that is
-  a link or not the user's own with owner-only access; `down` and `status` still run with those. With
+  a link or not the user's own with owner-only access; `down` and `status` still run with those. With the
+  mode not `off` they refuse a seat set to a permission mode the tag was not checked in (`acceptEdits`,
+  `plan`, `dontAsk`, `manual`), and a seat in `auto` with a `deny` or `ask` rule on `SendMessage`; `check`
+  names each seat in `auto`, whose messages to teammates skip auto mode's review. With
   seats of the team running and no key, `up` makes none and refuses: a seat started with `off` has no deny
   on a key, so run a full `down`, then `up`. With `off` and no key folder, nothing of the team's own
   changes: no key, and the same rules, prompts and `check` output as before. The one difference is the

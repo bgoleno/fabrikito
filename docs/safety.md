@@ -106,8 +106,11 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   boundary. As with any settings change, a seat that is already running when `up` writes these rules
   keeps its old settings until it restarts;
 - the **team key** ([#332](../../../issues/332)), when the team file's `message_check` is `warn` (`off`, the
-  default, makes none; `check` and `up` refuse `enforce` in this version). This version makes the key and
-  nothing more: no message is tagged or checked yet (#311). `up` makes it before any seat starts: 32
+  default, makes none; `check` and `up` refuse `enforce` in this version). Seats tag their messages to
+  teammates with it ([#333](../../../issues/333), [Tagged messages](messaging.md#tagged-messages)), and no
+  message is checked yet (#311). In auto mode the tag hook allows those sends, so auto mode does not review
+  them, and `check` names each such seat. Every seat gets an `Edit` deny on the address records the tag
+  hook trusts (`<state>/addresses/**`), not a `Read` one. `up` makes the key before any seat starts: 32
   bytes from the system's secure random source, in `<state>/key/team.key`, a file of mode 600 in a folder of
   mode 700. It is written to a new owner-only file and renamed into place, so no reader sees part of a key or
   a wider mode. With no seat of the team running, `up` replaces any key left from an earlier run (a crash, or
@@ -122,8 +125,8 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   `key/**`, in both spellings; other teams' seats get a `Read` deny on it (below). The key is in no
   environment, command line, prompt, log or output: `check` and `status` name its file, and `status` says
   since when it exists.
-  Once seats tag and check messages (#311), a valid tag will show that the message was made with this
-  state folder's key. It does not show more than that:
+  A valid tag shows that the message was made with this state folder's key (once seats check tags, #311).
+  It does not show more than that:
   - Every seat runs as the same OS user (#29), so the denies are an accident guard: a seat's shell can
     still read the file.
   - Two team files that resolve to one state folder share one key: a second file in `teams/` with the
