@@ -226,7 +226,8 @@ the reference for each key, and the file to copy.
     `Edit` deny on the program, in both spellings.
   - **What is used:** what `up` recorded when it last started a role with `may_merge: true` from outside
     every seat, never the team file as it is now. A changed `notify:` takes effect at the next such `up`.
-  - `check` shows `notify    : <program> (<timeout>s)`, or `notify    : none`. The host file may not set it.
+  - `check` shows `notify    : <program> (<timeout>s), with an Edit deny on the program in every seat`, or
+    `notify    : none`. The host file may not set it.
 
 ## Testing
 

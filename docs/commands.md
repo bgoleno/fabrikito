@@ -291,8 +291,11 @@ Options:
   - **How it runs:** the recorded program and its arguments, then the message as one more argument, with no
     shell; stdin from `/dev/null`, in `/`, with its output kept, cut to 4 KiB, in
     `<state>/notify/output`. At `notify.timeout` the program and everything it started (its process group)
-    are stopped. The program is checked again before each send, by the rule `check` uses.
+    are stopped (a child that leaves the group with `setsid` is not). The program is checked again before each
+    send, by the rule `check` uses.
   - **Once per PR, head and reason:** a later call for the same three sends nothing, says so, and exits 0.
+    The mark is written once a send succeeds, so two calls for one key at the same moment can both send: the
+    one seat that merges is the caller it is made for.
   - **A failure** (an exit status other than 0, the time limit, a program or message refused, no record) is
     logged in `<state>/notify/log` with the time, PR, head, reason and status, and `notify` exits 1. That key
     is tried again at most once an hour. `status` prints a `NOTICE` naming the last failed send until a later

@@ -2188,7 +2188,7 @@ cmd_up() {
     # The owner's notifier (#830): up records it for a role with may_merge: true, and every send uses that record.
     # Only from outside every seat: a seat that follows a notice and restarts such a role must not change it.
     if [ "$(cfg role "$r" may_merge)" = true ]; then
-      if in_seat; then echo "notify $r: up runs inside a seat, or cannot tell that it does not, so the notifier it recorded before is left as it is"
+      if in_seat; then echo "notify $r: up runs inside a seat, or cannot tell that it does not, so the notifier it recorded before is left as it is: to record it, run up of $r from a terminal outside tmux"
       else cfg notify_write_record || exit 1; fi
     fi
     [ -z "$pidw" ] || die "$pidw"

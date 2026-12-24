@@ -70,7 +70,7 @@ module NotifyConfig
   # One string of the argv: not empty (fabrikito reads the record's argv one per line, and a line read back cannot
   # tell an empty last argument from none), with no NUL or newline.
   def notify_arg_ok?(a)
-    a.is_a?(String) && !a.empty? && !a.include?("  # Where the program may be (#830,") && !a.include?("\n")
+    a.is_a?(String) && !a.empty? && !a.include?("\0") && !a.include?("\n")
   end
 
   # Where the program may be (#830, sec2's criteria on #828, section 4), for check and up (validate, unless

@@ -25,7 +25,7 @@
 require 'yaml'
 require 'json'
 require 'pathname'
-# platform.rb and from_label.rb are required by a path relative to this file's folder, made the working folder for that
+# platform.rb, from_label.rb and notify.rb are required by a path relative to this file's folder, made the working folder for that
 # require only (#465). On macOS, Ruby 2.6's File.expand_path drops U+200C (and the other characters #442
 # names) from an absolute path, and require_relative, require and load all expand the path they get: an
 # install folder whose name holds one failed to load here. A relative path is expanded against the working
