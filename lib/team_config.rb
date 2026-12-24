@@ -3201,7 +3201,9 @@ class TeamConfig
 
     off = roles.keys.reject { |r| gate_on_stop?(r) }
     who = off.empty? ? 'no seat gets' : "#{off.join(', ')} #{off.size == 1 ? 'gets' : 'get'}"
-    "disableAllHooks is true in #{path}, so #{who} no session-start note and no SendMessage logging " \
+    # With message_check not off the tag hook goes too (#333): such a seat's messages go out untagged.
+    lost = key_on? ? 'no session-start note, no SendMessage logging and no message tag' : 'no session-start note and no SendMessage logging'
+    "disableAllHooks is true in #{path}, so #{who} #{lost} " \
       'from the next up (a gated seat turns hooks back on for its gate)'
   end
 

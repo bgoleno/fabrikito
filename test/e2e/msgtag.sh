@@ -128,6 +128,12 @@ done
 [ -z "$n333m" ] && ok "in bypassPermissions, default and auto, the tag is in updatedInput's message only, never in a reason or other field the model is given, and no answer holds the key (#333)" \
   || bad "in bypassPermissions, default and auto, the tag is in updatedInput's message only, never in a reason or other field the model is given, and no answer holds the key (#333):$n333m"
 
+# A mode the settings never pass (they give warn or enforce, and no hook with the mode off): no answer, so the hook
+# itself holds to "the mode is not off" (tl on #877).
+mtin tt-em "in mode off" auto; MT_MODE=off mtrun; o1=$out; r1=$rc; MT_MODE=loud mtrun
+n333mo="the tag hook gives no answer with a mode other than warn or enforce, off included, even to a teammate in auto (#333)"
+[ $r1 = 0 ] && [ -z "$o1" ] && [ $rc = 0 ] && [ -z "$out" ] && ok "$n333mo" || { bad "$n333mo (rc=$r1, $rc)"; mtone "$o1$out"; echo; }
+
 echo "--- the message tag hook: the text it covers, a forwarded message, and verification (#333)"
 # Claude Code rewrites its own wrapper tag inside a message (#326, 3): a forwarded message that quotes a
 # <cross-session-message> block arrives with <\/cross-session-message> and <\cross-session-message. It still verifies;
@@ -268,6 +274,13 @@ n333ck="check says that warn tags a message to a teammate, checks none, and name
 mk "permission_mode: bypassPermissions" "message_check: warn"; o=$(TEAM_STATE_DIR=$mts $S -c $T/v.yaml check 2>&1)
 n333cb="check names no seat as in auto mode when none is (#333)"
 printf '%s\n' "$o" | grep -qF "so warn does nothing more" && ! printf '%s\n' "$o" | grep -qF "in auto mode" && ok "$n333cb" || { bad "$n333cb"; printf '%s\n' "$o" | grep -F messages; }
+# With the user's settings switching every hook off, check's hooks line names the tag too (tl on #877): a seat
+# without a gate then sends its messages untagged. A config folder of the run's own.
+mkdir -p $mt/cfgoff && echo '{"disableAllHooks": true}' > $mt/cfgoff/settings.json
+mk "" "message_check: warn"; o=$(CLAUDE_CONFIG_DIR=$mt/cfgoff TEAM_STATE_DIR=$mts $S -c $T/v.yaml check 2>&1 | grep "^hooks ")
+n333hn="with message_check: warn and every hook switched off in the user's settings, check's hooks line says the seat gets no message tag (#333)"
+[ "$o" = "hooks     : disableAllHooks is true in $mt/cfgoff/settings.json, so em gets no session-start note, no SendMessage logging and no message tag from the next up (a gated seat turns hooks back on for its gate)" ] \
+  && ok "$n333hn" || { bad "$n333hn"; echo "$o"; }
 for m in acceptEdits plan dontAsk manual; do
   reject "message_check: warn for a seat in permission mode $m, which the tag hook was not checked in (#333)" "message_check: warn is not available for em, which runs in permission mode $m" "permission_mode: $m" "message_check: warn"
 done
@@ -298,6 +311,16 @@ printf 'uds:/tmp/cc-socks-333/%s9.sock\t2026-01-01T00:00:00Z\n' "$cpid" > $mts/a
 n333sw="status says nothing of a record that names the seat's claude, and names one that names another process (#333)"
 [ -n "$cpid" ] && ! printf '%s\n' "$o1" | grep -qF "NOTICE address" && printf '%s\n' "$o2" | grep -qF "NOTICE address em: its record names uds:/tmp/cc-socks-333/${cpid}9.sock, not the address of its claude (pid $cpid)" \
   && ok "$n333sw" || { bad "$n333sw (pid ${cpid:-none})"; printf '%s\n%s\n' "$o1" "$o2" | grep -F NOTICE; }
+# A record status cannot read whole (tl on #877): an empty one is no record, and one with no last newline is still
+# its address. Either way status goes on to its last notice (a trace line makes it print) and exits 0.
+printf '2026-01-01T00:00:00\tw1\terror\tprobe 333\n' > $mts/messages-trace.log
+: > $mts/addresses/em; o1=$(TEAM_STATE_DIR=$mts $S -c $T/v.yaml status 2>&1); r1=$?
+printf 'uds:/tmp/cc-socks-333/%s.sock' "$cpid" > $mts/addresses/em; o2=$(TEAM_STATE_DIR=$mts $S -c $T/v.yaml status 2>&1); r2=$?
+rm -f -- "$mts/messages-trace.log"
+n333se="status takes an empty record as none and one with no last newline as its address, and goes on to its last notice (#333)"
+[ $r1 = 0 ] && [ $r2 = 0 ] && printf '%s\n' "$o1" | grep -qF "NOTICE address em: no record of its messaging address at $mts/addresses/em" \
+  && printf '%s\n' "$o1" | tail -1 | grep -qF "NOTICE message log: 1 line(s)" && ! printf '%s\n' "$o2" | grep -qF "NOTICE address" \
+  && printf '%s\n' "$o2" | tail -1 | grep -qF "NOTICE message log: 1 line(s)" && ok "$n333se" || { bad "$n333se (rc=$r1, $r2)"; printf '%s\n%s\n' "$o1" "$o2" | grep -F NOTICE; }
 TEAM_STATE_DIR=$mts $S -c $T/v.yaml down > $mt/down.out 2>&1; k1=$([ -f $mts/addresses/em ] && echo kept)
 TEAM_STATE_DIR=$mts $S -c $T/v.yaml down --yes > $mt/down.out 2>&1; rc=$?
 n333dn="down without --yes keeps a seat's address record, and down --yes removes it with the seat (#333)"

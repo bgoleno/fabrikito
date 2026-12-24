@@ -2655,11 +2655,15 @@ address_notices() {
     alive "$r" || continue
     cp=$(seat_claude_pid "$r") || continue
     f=$ADDR_DIR/$r
-    if [ -L "$ADDR_DIR" ] || [ -L "$f" ] || [ ! -f "$f" ]; then
+    # The read may fail (an empty record, one with no last newline, one removed since the test above, as a seat's
+    # SessionEnd hook does): status goes on with what was read, under set -e, and its error is not printed (the
+    # 2> comes before the <). An empty address counts as no record.
+    a=""
+    if [ ! -L "$ADDR_DIR" ] && [ ! -L "$f" ] && [ -f "$f" ]; then IFS=$'\t' read -r a _ 2>/dev/null < "$f" || true; fi
+    if [ -z "$a" ]; then
       echo "NOTICE address $r: no record of its messaging address at $(log_field "$f"); its SessionStart hook writes one (docs/messaging.md, Tagged messages)"
       continue
     fi
-    a=""; IFS=$'\t' read -r a _ < "$f" 2>/dev/null
     pid=${a##*/}; pid=${pid%.sock}
     [ "$pid" = "$cp" ] || echo "NOTICE address $r: its record names $(log_field "$a"), not the address of its claude (pid $cp); the seat records its own at its next session start (docs/messaging.md, Tagged messages)"
   done

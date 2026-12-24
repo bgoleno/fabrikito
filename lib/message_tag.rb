@@ -215,6 +215,10 @@ end
 #   so the message goes out untagged; in enforce, a deny with the reason, which the seat sees.
 def tag_hook(argv)
   mode, key_path, addr_dir, team, role, sock, *pairs = argv
+  # The settings pass warn or enforce only (the hook is not there with the mode off); any other mode is no answer,
+  # so "the mode is not off" holds in the hook itself (tl on #877).
+  return 0 unless %w[warn enforce].include?(mode)
+
   roles = {}
   pairs.each { |p| s, r = p.split('=', 2); roles[s] = r if s && r }
   j = JSON.parse(STDIN.read)
