@@ -466,7 +466,9 @@ for r in $(ruby $SRC/lib/team_config.rb $T/team.yaml ids); do
   if [ -e "$SWN/$r.md" ]; then mv "$SWN/$r.md" "$T/sw-kept-$r.md"; fi
 done
 # swrec <role> <state> <seconds since it began> [<seconds since the last event>]; swnote <role> <first line>.
-swrec() { printf '%s\t%s\tab-316\t%s\n' "$2" $((swn - $3)) $((swn - ${4:-$3})) > "$SWT/$1"; }
+# Each record is dated from when it is planted, a few seconds past a whole minute, so a slow run still reads the age
+# the case expects (one clock read at the start of the block was a minute behind by the no-event case).
+swrec() { swn=$(date +%s); printf '%s\t%s\tab-316\t%s\n' "$2" $((swn - $3)) $((swn - ${4:-$3})) > "$SWT/$1"; }
 swnote() { printf '%s\nTask: the rest of the note\n' "$2" > "$SWN/$1.md"; }
 swi() { swo=$($S -c $T/team.yaml status --idle 2>&1); swrc=$?; }
 # A failure's name holds what status printed on one line (newlines as |): each line of it would be read as a name of its own.
@@ -484,7 +486,7 @@ swrec em idle 7300; swnote em "Status: free"; swi; swa=$swo; swsa=$($S -c $T/tea
 swnote em "Status: waiting: #12 at its head, for tl's review"; swi; swb=$swo
 swnote em "Task: #5, with no Status line"; swi; swc=$swo
 rm -f "$SWN/em.md"; swi; swc2=$swo
-swrec em idle 2700; swnote em "Status: working: https://example.invalid/pr/2"; swi; swd=$swo
+swrec em idle 2705; swnote em "Status: working: https://example.invalid/pr/2"; swi; swd=$swo
 swrec em idle 600; swi; swd2=$swo
 swx=""
 printf '%s\n' "$swa" | head -1 | grep -qxF 'Seats without work (up and idle, and the progress note does not say working):' || swx="$swx [header: $swa]"
@@ -502,9 +504,9 @@ printf '%s\n' "$swd" | grep -qxE '  em +idle 45m +says working, idle 45m' || swx
 # The turn record: none yet, in a turn, or reading working with no event for 15 minutes.
 swnote em "Status: free"; rm -f "$SWT/em"; swi; swe=$swo
 swrec em working 300 10; swi; swf=$swo
-swrec em working 4000 1000; swi; swg=$swo
+swrec em working 4000 965; swi; swg=$swo
 swnote em "Status: working: https://example.invalid/pr/2"; swi; swg2=$swo
-swrec em working 4000 2000; swi; swg3=$swo
+swrec em working 4000 1985; swi; swg3=$swo
 swx=""
 printf '%s\n' "$swe" | grep -qxE '  em +\? +no turn record \(note: available\)' || swx="$swx [no record: $swe]"
 [ -z "$swf" ] || swx="$swx [in a turn: $swf]"
@@ -514,7 +516,7 @@ printf '%s\n' "$swg3" | grep -qxE '  em +no event 33m +says working, no event 33
 [ -z "$swx" ] && ok "status (#316): a seat with no turn record is listed as no turn record with its note's reason, one in a turn is not, and one with no event for 15 minutes counts as idle since its last event" \
   || bad "status (#316): the turn record's cases:$(swflat "$swx")"
 # The seat's text is another seat's: escaped as log_field escapes a field, and cut at 200 characters.
-swrec em idle 120; swlong=$(printf 'a%.0s' $(seq 1 300))
+swrec em idle 125; swlong=$(printf 'a%.0s' $(seq 1 300))
 printf 'Status: waiting: \033]0;title\007%s\n' "$swlong" > "$SWN/em.md"; swi; swh=$swo
 swx=""
 ! printf '%s' "$swh" | LC_ALL=C grep -q "$(printf '[\033\007]')" || swx="$swx [a control byte reached the output]"
@@ -532,7 +534,7 @@ printf '%s\n' "$swk" | grep -qxE '  em +idle 2m +note not read' && [ $swrc = 0 ]
 # The threshold: display.idle_after in the team file; one it cannot read stops check.
 sed 's#^storage:#display: { idle_after: 10m }\nstorage:#' $T/team.yaml > $T/team-sw.yaml
 sed 's#^storage:#display: { idle_after: soon }\nstorage:#' $T/team.yaml > $T/team-sw-bad.yaml
-swrec em idle 900; swnote em "Status: working: https://example.invalid/pr/2"
+swrec em idle 905; swnote em "Status: working: https://example.invalid/pr/2"
 swo=$($S -c $T/team-sw.yaml status --idle 2>&1); swl=$swo
 swo=$($S -c $T/team-sw-bad.yaml check 2>&1); swrc=$?
 printf '%s\n' "$swl" | grep -qxE '  em +idle 15m +says working, idle 15m' && [ $swrc != 0 ] && printf '%s\n' "$swo" | grep -qF 'display.idle_after' \
