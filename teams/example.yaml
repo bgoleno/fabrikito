@@ -223,10 +223,10 @@ permissions:
 # Optional: the message check (#311, #332): off (the default, and when absent), warn or enforce. With warn,
 # `up` makes a team key (32 random bytes in <state>/key/team.key, mode 600 in a folder of mode 700) before any
 # seat starts, a full `down` removes it, and every seat is denied reading or writing it. A seat's message to a
-# teammate goes out with a tag made with it (#333, docs/messaging.md), and no message is checked yet. A seat in a
-# permission mode the tag was not checked in is refused. `check` and `up` refuse enforce until a message can be
-# checked. A bare on or yes reads as true, which is refused; a bare off reads as off. docs/safety.md says
-# what the key proves and what it does not.
+# teammate goes out with a tag made with it (#333, docs/messaging.md), and each seat checks every peer's message
+# as it arrives, marking it verified or not and blocking none (#334). A seat in a permission mode the tag was not
+# checked in is refused. `check` and `up` refuse enforce, which would block a message. A bare on or yes reads as
+# true, which is refused; a bare off reads as off. docs/safety.md says what the key proves and what it does not.
 # message_check: warn
 
 # Release checkouts (#195; docs/pinned-release.md): the folder that holds one fabrikito checkout per

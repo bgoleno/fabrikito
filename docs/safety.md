@@ -107,8 +107,9 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   keeps its old settings until it restarts;
 - the **team key** ([#332](../../../issues/332)), when the team file's `message_check` is `warn` (`off`, the
   default, makes none; `check` and `up` refuse `enforce` in this version). Seats tag their messages to
-  teammates with it ([#333](../../../issues/333), [Tagged messages](messaging.md#tagged-messages)), and no
-  message is checked yet (#311). In auto mode the tag hook allows those sends, so auto mode does not review
+  teammates with it ([#333](../../../issues/333), [Tagged messages](messaging.md#tagged-messages)), and each
+  seat checks every peer's message as it arrives and marks it verified or not, blocking none
+  ([#334](../../../issues/334), [Checked on arrival](messaging.md#checked-on-arrival)). In auto mode the tag hook allows those sends, so auto mode does not review
   them, and `check` names each such seat. Every seat gets an `Edit` deny on the address records the tag
   hook trusts (`<state>/addresses/**`), not a `Read` one. `up` makes the key before any seat starts: 32
   bytes from the system's secure random source, in `<state>/key/team.key`, a file of mode 600 in a folder of

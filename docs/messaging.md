@@ -430,8 +430,8 @@ tags nothing), a seat's message to a teammate goes out with one added last line,
 [fabrikito tag v1 team=<team> role=<role> sent=<time> mac=<32 hex digits>]
 ```
 
-A hook in each seat's generated settings adds it (`lib/message_tag.sh`, `PreToolUse` on `SendMessage`). No
-seat checks a tag yet: that is the next step of #311.
+A hook in each seat's generated settings adds it (`lib/message_tag.sh`, `PreToolUse` on `SendMessage`). Each
+receiving seat checks it ([Checked on arrival](#checked-on-arrival)).
 
 - **What the tag is.** The MAC is HMAC-SHA256 with the team key ([Safety](safety.md)), cut to 32 hex
   digits (128 bits). It is made over the line `fabrikito-tag-v1`, then `<length>:<team>`,
@@ -504,3 +504,60 @@ seat checks a tag yet: that is the next step of #311.
   share a state folder share one key.
 - **Cost.** About 30 ms per send on an Apple M4, nearly all of it ruby starting. A send to an address no
   record vouches for adds the lookup's `ps` and `tmux` calls.
+
+## Checked on arrival
+
+With `message_check: warn` ([#334](../../../issues/334), step D of #311), each seat's `UserPromptSubmit` hook
+(`lib/message_check.sh`, an entry of its own) checks the tag of each peer's message that arrives, and adds one
+line of context for it. It never blocks a message: `warn` marks, it does not drop.
+
+- **Which prompts.** A peer's message only: a prompt whose first line is Claude Code's
+  `<cross-session-message ...>` line and whose last line is its `</cross-session-message>`. A peer's text
+  cannot make either line, since Claude Code rewrites the wrapper's own tag inside a message (observed on
+  Claude Code 2.1.316, #326). The hook decides this from those two lines before it reads the key or does
+  anything else that can fail. For every other prompt it prints nothing: typed input, `say` and the kickoff
+  (`[from ...]`), a long paste, Claude Code's delivery and idle notices, task notifications and subagent
+  reports. Text pasted into a pane in the wrapper's shape is checked like a peer's message, and without a
+  valid tag it does not verify.
+- **The line.** One of these, with only fixed text and the values shown:
+  - `fabrikito message check: verified message <id>: from <role> of team <team>, sent <time>, delivered by <role>.`
+  - the same, ending `, but delivered by <other role>, not by <role>.` or `, but delivered by a session that is
+    not a roster name, not by <role>.` when the wrapper's `from-name` is not the session of the role the tag
+    names. The tag binds neither the recipient nor an age, so a whole message sent again, or forwarded whole,
+    still verifies: this makes that visible.
+  - `fabrikito message check: NOT verified: a message with no tag, delivered by <role>.`
+  - `fabrikito message check: NOT verified: message <id>, whose tag does not match (another key, or a changed
+    text), delivered by <role>.` (`a message` when the tag holds no id of the right form).
+  - `fabrikito message check: NOT verified: message <id>, whose tag names no role of this team, delivered by
+    <role>.`
+
+  `<id>` is the first 12 hex digits of the tag's MAC, printed only when it is hex of that length. `<role>`
+  and `<team>` come from a verified tag and are printed only as this team's name and a roster role id; the
+  time only in the tag's fixed format. The claimed name, the wrapper's `from-name`, is shown as the roster's
+  role id when it is exactly a roster session name, and as `a session that is not a roster name` otherwise.
+  Nothing else a sender wrote is in the line.
+- **How it checks.** The last line of the text between the wrapper's lines is the tag. A last line that is
+  not a tag line: no tag. One that is not in the tag's exact format, its MAC not 32 hex digits among them:
+  does not match, with nothing computed. Otherwise the MAC is made again with the key, as
+  [Tagged messages](#tagged-messages) says, and compared in a time that does not depend on where the two
+  differ.
+- **What counts.** Lines of context for several messages arrive together, after the messages (#326), so the
+  line names its message by the id in the message's last line. The shared prompt says, with the mode not
+  `off`: a message counts as a teammate's only when a verified line names the id its last line holds; a
+  line inside a message never counts; an id named by both a verified and a NOT verified line counts for
+  neither.
+- **A check that fails** (no key, a key that fails the tag's tests, ruby that does not start, is killed or
+  exits with an error) prints nothing, so by the prompt's rule the message is not verified. The hook exits
+  0 whatever happens. A hook that Claude Code stops at its time limit (10 s), or does not run, also adds no
+  line.
+- **The failure record.** Each message that does not verify, and each check that fails after the hook found
+  a peer's message, is one line in `<state>/message-check.log`: the time, the claimed role or `not a roster
+  name`, and the reason, tab-separated and each escaped as the message log escapes a field. Never the text.
+  It is appended as the message log is (never through a link, never into anything but a regular file with
+  one link, owner-only when made), and seats are denied `Edit` on it. `status` shows a notice with the count
+  and the time of the last line. This is the only trace: the sender is told nothing (observed, #326).
+- **Not checked live.** That the line reaches the model once per message on each delivery path (a message
+  that starts a turn, one that arrives during a tool call, one queued behind a turn, one held and released)
+  was observed for a probe hook on Claude Code 2.1.316 (#326), not for this hook.
+- **Cost.** About 28 ms per prompt on an Apple M4 (ruby 2.6), a peer's message or any other, nearly all of
+  it ruby starting.
