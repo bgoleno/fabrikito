@@ -26,6 +26,12 @@ upgrade, a plain `tmux ls` does not list a team's seats: `check` prints the sock
 `tmux -S <socket> ls` lists them. `--default-socket` is now `--real-team`; the old name still works in
 0.5.0, with a notice.
 
+Two more things change for a file without the key. A team whose state folder is deep enough that
+`<state>/tmux/server` is longer than tmux allows is refused by `check` and `up`, which name the length
+and the limit: give it a shorter `state:`, or set `sessions.tmux_server: default`. And a team file
+outside `teams/` run with only a private `TMUX_TMPDIR`, which 0.4.0's throwaway refusal offered, is now
+refused until `TEAM_STATE_DIR` names a state folder of its own (`test/live-env.sh run` sets it).
+
 Beyond that, run `./fabrikito check` once: 0.5.0 refuses a
 `sessions.claude.args` that holds a prompt, or an item with a line break ([#154](../../../issues/154),
 below), which 0.4.0 passed on to every seat. It also refuses a role's `session:` that holds a `.` or

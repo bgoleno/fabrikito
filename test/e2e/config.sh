@@ -993,7 +993,8 @@ mkdir -p "$q_d/inst/teams" "$q_d/tf" $T/qproj && cp $SRC/fabrikito "$QS" && cp $
 for p in lib roles plugin test; do ln -s $SRC/$p "$q_d/inst/$p"; done
 sed -e 's/^team: tcp$/team: tq/' -e 's/prefix: tcp }/prefix: tq }/' $T/cp.yaml > "$QF"
 echo "  b: { title: B, workdir: { type: project, path: $T/qproj }, prompt_text: \"p\" }" >> "$QF"
-sed -e 's/^team: tcp$/team: tqo/' -e 's/prefix: tcp }/prefix: tqo, tmux_server: own }/' $T/cp.yaml > "$q_d/tf/own.yaml"
+sed -e 's/^team: tcp$/team: tqo/' -e 's/tmux_server: default, prefix: tcp }/tmux_server: own, prefix: tqo }/' $T/cp.yaml > "$q_d/tf/own.yaml"
+grep -qF 'tmux_server: own, prefix: tqo }' "$q_d/tf/own.yaml" && [ "$(grep -o tmux_server "$q_d/tf/own.yaml" | wc -l | tr -d ' ')" = 1 ] || bad "own.yaml was not made with one tmux_server key, own"
 # q_words <command text>: the words a shell reads the text as, one to a line. The text is the operand of set,
 # so no command in it runs; no text given here holds a command substitution. q_is <command text> <word>...:
 # the shell reads it as exactly those words.
