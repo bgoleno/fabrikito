@@ -479,7 +479,7 @@ receiving seat checks it ([Checked on arrival](#checked-on-arrival)).
   settings files. A seat whose mode is inherited from Claude Code's own settings is not refused; the hook
   tags nothing in a mode it was not checked in, and allows nothing in auto mode.
 - **A tag that cannot be made:** no key; a key that is a link, a FIFO, not this user's, not owner-only,
-  hard-linked or not 32 bytes; a mode the hook was not checked in; or auto mode in a seat the team file
+  hard-linked or not 32 bytes, or in a folder that is a link, not this user's or not owner-only; a mode the hook was not checked in; or auto mode in a seat the team file
   does not set to it. In `warn` the message goes out
   untagged. In `enforce`, which `check` and `up` refuse in this version, the send is denied with the
   reason, which the seat sees, and so is a send whose hook fails (its ruby killed, missing or exiting with
@@ -488,7 +488,8 @@ receiving seat checks it ([Checked on arrival](#checked-on-arrival)).
 - **The address record.** At every session start (startup, resume, clear, compact) each seat's
   `SessionStart` hook writes its own messaging address (from `CLAUDE_CODE_MESSAGING_SOCKET`, which Claude
   Code gives a hook) and the UTC time to `<state>/addresses/<role>`, through a new file renamed into
-  place, so a link at that path is replaced, not written through. It never writes the messaging token.
+  place, so a link at that path is replaced, not written through. The folder and the record are
+  owner-only. It never writes the messaging token.
   The seat's `SessionEnd` hook removes the record when it holds the session's own address, except after
   `/clear`, after which the same process records it again. `up` removes it before it starts the seat,
   and `down --yes` with the seat. Seats are denied `Edit` on the folder, not `Read`: addresses are not
