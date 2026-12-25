@@ -78,7 +78,7 @@ can change any prompt.
    definition of done, branch, tools, boundaries and reviewers.
 3. **Pull request.** The engineer works on a branch in its worktree, runs the whole gate, and opens a PR
    with `Closes #<n>`. A seat held by `gate_on_stop` is also stopped at the gate.
-4. **Review.** The tech lead reviews every PR against each issue it closes and gives one verdict at an
+4. **Review.** A tech lead reviews every PR against each issue it closes and gives one verdict at an
    exact commit, `READY at <sha>` or `CHANGES NEEDED`.
 5. **QA and security, when the risk calls for them.** Review is sized to the risk: QA or the security
    seat joins only when the change touches permissions, hooks or merge steps, or a reviewer names a risk on
