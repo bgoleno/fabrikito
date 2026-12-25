@@ -219,11 +219,16 @@ the reference for each key, and the file to copy.
   ```
   - `command` is a list of strings, none empty, with no NUL or newline. The message is added as one more
     argument, the last.
+  - **Its environment is a fixed one:** `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, `HOME` and `LANG`, and nothing else
+    of the seat's that runs `fabrikito notify`. A wrapper that reads a credential from the keychain names its tools
+    by their full paths, or finds them on that `PATH`.
   - **Where the program may be:** `check` and `up` refuse a program that is not an absolute path to a
-    regular executable file, or whose real path is inside a seat's working folder, the worktree folder, the
-    main checkout, the state folder or a seat's temp folder: a seat writes there, so it could change what
+    regular executable file with one name, or whose real path is inside a seat's working folder, the worktree
+    folder, the main checkout, the state folder, a seat's temp folder or a system temp folder (`/tmp`,
+    `/var/folders`, `TMPDIR` and the like): a seat writes there, so it could change what
     runs as the owner's notifier. A link from elsewhere into one of those is refused too. Every seat gets an
-    `Edit` deny on the program, in both spellings.
+    `Edit` deny on the program the team file names and on the one `up` recorded, each as written and by its
+    real path. A send runs the real path it checked, and only while it is still that file.
   - **What is used:** what `up` recorded when it last started a role with `may_merge: true` from outside
     every seat, never the team file as it is now. A changed `notify:` takes effect at the next such `up`.
   - `check` shows `notify    : <program> (<timeout>s), with an Edit deny on the program in every seat`, or

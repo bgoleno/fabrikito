@@ -223,17 +223,30 @@ run_osa() {
   return "$rc"
 }
 
-# run_group_limited <seconds> <output file> <command> [args...] (#830): runs the command in a process group of its
-# own, with stdin from /dev/null and stdout and stderr into the file, and prints "exit <status>" when it ends in
-# time or "timeout" when it does not. At the limit the whole group is stopped: TERM, then KILL two seconds later.
-# run_osa stops its one pid, which a command that forks outlives. The group comes from perl's setpgrp, as in
-# lib/stop_gate.sh: macOS has no setsid(1), and both systems have perl; "or exit 127" makes a command that cannot be
-# run fail, as perl falls off the end of its script with 0 when exec fails. What the command leaves running in its
-# group when it ends in time is stopped too. The shell's own notice of a job that a signal ended goes nowhere.
+# run_group_limited <seconds> <output file> <dev>:<ino>|- <command> [args...] (#830): runs the command in a process
+# group of its own, with stdin from /dev/null and stdout and stderr into the file, and prints "exit <status>" when it
+# ends in time or "timeout" when it does not. At the limit the whole group is stopped: TERM, then KILL two seconds
+# later. run_osa stops its one pid, which a command that forks outlives.
+# - The group comes from perl's setpgrp, as in lib/stop_gate.sh: macOS has no setsid(1), and both systems have perl.
+#   "or exit 127" makes a command that cannot be run fail, as perl falls off the end of its script with 0 when exec
+#   fails.
+# - <dev>:<ino>: the command is run only while it is that file, compared just before the exec (126 and a line in
+#   the output when it is not): its caller checked that file, and a link swapped in since would run another.
+# - The environment is a fixed one, from env -i: PATH=/usr/bin:/bin:/usr/sbin:/sbin, HOME and LANG. Nothing of the
+#   caller's (a PATH with a worktree in it, BASH_ENV, PERL5OPT, PERL5LIB, RUBYOPT) reaches perl or the command, and
+#   env and perl are named by their full paths.
+# - What the command leaves running in its group when it ends in time is stopped too. The shell's own notice of a
+#   job that a signal ended goes nowhere.
 run_group_limited() {
-  local limit=$1 out=$2 pid ticks=0 rc=0 i
-  shift 2
-  perl -e 'setpgrp(0, 0); exec @ARGV or exit 127' "$@" </dev/null >"$out" 2>&1 &
+  local limit=$1 out=$2 want=$3 pid ticks=0 rc=0 i
+  shift 3
+  /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="${HOME:-/}" LANG="${LANG:-C}" /usr/bin/perl -e '
+    my $want = shift;
+    if ($want ne "-") {
+      my @s = stat($ARGV[0]);
+      unless (@s && "$s[0]:$s[1]" eq $want) { print STDERR "the program is not the file that was checked: not run\n"; exit 126 }
+    }
+    setpgrp(0, 0); exec { $ARGV[0] } @ARGV or exit 127' "$want" "$@" </dev/null >"$out" 2>&1 &
   pid=$!
   while kill -0 "$pid" 2>/dev/null; do
     if [ "$ticks" -ge $((limit * 10)) ]; then

@@ -428,6 +428,7 @@ through `PATH` for one), so a file they do not name still needs the review.
 
 - **The program is checked, its arguments are not.** `check`, `up` and every send refuse a program that is not an absolute path to a regular executable file, or whose real path is inside a folder a seat writes. The arguments after it are passed as they are: none should name a file seats can write, such as a config file in a worktree, or a seat could change what the notifier does.
 - **Every seat can read the team file, and arguments show in `ps`.** A credential (a token, a private topic) goes in a wrapper script that reads it from the keychain, never in the argv.
+- **Its output is readable by every seat.** What the program prints is kept, cut to 4 KiB, in `<state>/notify/output`, which every seat can read: a program should print nothing it would not show a seat.
 - **What runs is what `up` recorded.** A changed `notify:` takes effect only at the next `up` of a role with `may_merge: true` run from outside every seat. The record is under the state folder, with an `Edit` deny for every seat. Seats run as your user, so this guards against accidents and relayed text, not against a process that sets out to change it.
 
 ## Second security seat

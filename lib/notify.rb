@@ -97,6 +97,8 @@ module NotifyConfig
     end
     return "#{log_field(p)} is not a regular file" unless st.file?
     return "#{log_field(p)} is not executable" unless File.executable?(p)
+    # A second name: a hard link elsewhere, a file in a worktree for one, changes the same file under its own path.
+    return "#{log_field(p)} has more than one name (a hard link): a seat could change it through the other" if st.nlink > 1
 
     rp = real_path_or_bytes(p)
     fp = Platform.fold(rp.dup.force_encoding(Encoding::UTF_8))
@@ -114,12 +116,28 @@ module NotifyConfig
   def notify_seat_places
     [['the main checkout', repo_path], ['the state folder', state_dir], ['the worktree folder', worktree_root]] +
       roles.keys.map { |id| ["the working folder of #{id}", workdir(id)] } +
-      roles.keys.select { |id| tmpdir(id) }.map { |id| ["the temp folder of #{id}", tmpdir(id)] }
+      roles.keys.select { |id| tmpdir(id) }.map { |id| ["the temp folder of #{id}", tmpdir(id)] } +
+      notify_temp_roots.map { |d| ['a temp folder', d] }
   end
 
-  # The program as protected_paths spells it: as written, and by its real path when a link makes it differ.
+  # The temp folders a seat without roles.<id>.tmpdir writes in: what it inherits as TMPDIR cannot be seen from
+  # here, so the system's temp roots are refused, with the TMPDIR of the shell that runs this.
+  NOTIFY_TEMP_ROOTS = %w[/tmp /private/tmp /var/tmp /private/var/tmp /var/folders /private/var/folders /dev/shm].freeze
+
+  def notify_temp_roots
+    t = env_utf8('TMPDIR').to_s
+    (NOTIFY_TEMP_ROOTS + (t.start_with?('/') ? [t] : [])).uniq
+  end
+
+  # The programs every seat gets an Edit deny on: the team file's and the one up recorded (they differ after the
+  # team file changes, until the next up of a role with may_merge from outside every seat), each as written and by
+  # its real path (protected_paths spells each both ways too).
   def notify_protected_paths
-    notify_set? ? [notify_command.first] : []
+    ps = []
+    ps << notify_command.first if notify_set?
+    rec, = notify_record
+    ps << rec['command'].first if rec
+    ps.flat_map { |p| [p, real_path_or_bytes(p)] }.uniq
   end
 
   def notify_dir
@@ -187,6 +205,9 @@ module NotifyConfig
   # up, for a role with may_merge: true that it starts from outside every seat: the record of the notifier, or
   # none when the team file sets none.
   def notify_write_record
+    # up calls this only from outside every seat (fabrikito's in_seat). Called any other way from a seat's shell,
+    # which always has TEAM_ROLE, it refuses too: the record is the owner's to set, at the owner's up.
+    die 'notify_write_record is up\'s, run from outside every seat, and TEAM_ROLE is set (a seat\'s shell): the record is left as it is' if ENV.key?('TEAM_ROLE')
     notify_dirs!
     if notify_set?
       notify_write(notify_record_path, JSON.generate('command' => notify_command, 'timeout' => notify_timeout,
@@ -256,8 +277,9 @@ module NotifyConfig
     die "notify: the reason must be one of #{NOTIFY_REASONS.keys.join(', ')}, not #{log_field(reason.to_s)}"
   end
 
-  # fabrikito notify, before the send. Exit 0 with the send on stdout: the time limit, the message, then the
-  # program and its arguments, one per line (none holds a newline: the record is checked). Exit 3 when the key
+  # fabrikito notify, before the send. Exit 0 with the send on stdout: the time limit, the message, the program's
+  # device and inode (<dev>:<ino>), then its real path and its arguments, one per line (none holds a newline: the
+  # record is checked). Exit 3 when the key
   # was sent already, exit 4 when it failed less than an hour ago (both with why on stdout), exit 1 for a
   # refusal, logged when it is a failure of the send itself.
   def notify_prepare(pr, head, reason)
@@ -286,7 +308,16 @@ module NotifyConfig
     m = notify_message(pr, head, reason)
     mp = notify_message_problem(m)
     fail_with.call('message-refused', "the message built from repo.github is refused: #{mp}") if mp
-    puts rec['timeout'], m, *rec['command']
+    # The program is run by the real path checked, and only while it is the same file (device and inode): a link
+    # swapped in after this check would otherwise run a program nobody checked (run_group_limited compares them
+    # just before its exec).
+    rp = real_path_or_bytes(rec['command'].first)
+    st = begin
+      File.stat(rp)
+    rescue SystemCallError
+      fail_with.call('program-refused', "the recorded program #{log_field(rec['command'].first)} is not there")
+    end
+    puts rec['timeout'], m, "#{st.dev}:#{st.ino}", rp, *rec['command'].drop(1)
   end
 
   # fabrikito notify, after the send: status is the program's exit status, or timeout. The output file is cut to
