@@ -92,12 +92,38 @@ for pm in bypassPermissions auto; do
 done
 [ -z "$n333rv" ] && ok "a record whose socket was made after it, one whose socket is missing, and one read through a linked address folder name no teammate (#333)" \
   || bad "a record whose socket was made after it, one whose socket is missing, and one read through a linked address folder name no teammate (#333):$n333rv"
-rm -f "$mtaddr/em" "$mt/addr-link"
+# The reads MessageTag.record refuses (sec on #877), each with the good record's line and the socket above: a link at
+# the record to a good one, a FIFO, a hard link, one over 4096 bytes, and a time that does not parse, in either way
+# (not a time, or one out of range). No teammate, so no answer, in warn and in enforce, where a hook that failed on
+# the record would deny instead.
+n888rr=""; mtgood="uds:$msd/4242.sock"$'\t'"$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+for c in link fifo hardlink big notime badtime; do
+  rm -f "$mtaddr/em" "$mt/rec.good" "$mt/rec.b"
+  case $c in
+    link) printf '%s\n' "$mtgood" > $mt/rec.good; ln -s $mt/rec.good "$mtaddr/em" ;;
+    fifo) mkfifo "$mtaddr/em" ;;
+    hardlink) printf '%s\n' "$mtgood" > "$mtaddr/em"; ln "$mtaddr/em" $mt/rec.b ;;
+    big) { printf '%s\n' "$mtgood"; head -c 4100 /dev/zero | tr '\0' x; } > "$mtaddr/em" ;;
+    notime) printf 'uds:%s/4242.sock\tnot a time\n' "$msd" > "$mtaddr/em" ;;
+    badtime) printf 'uds:%s/4242.sock\t2026-13-45T99:99:99Z\n' "$msd" > "$mtaddr/em" ;;
+  esac
+  for mode in warn enforce; do
+    mtin "uds:$msd/4242.sock" "to an address in a record the hook refuses ($c)"; MT_MODE=$mode mtrun
+    [ $rc = 0 ] && [ -z "$out" ] || n888rr="$n888rr [$c, $mode: rc=$rc out=$(mtone "$out" 60)]"
+  done
+done
+[ -z "$n888rr" ] && ok "a record that is a link, a FIFO, hard-linked, over 4096 bytes, or whose time does not parse names no teammate, in warn and in enforce (#888)" \
+  || bad "a record that is a link, a FIFO, hard-linked, over 4096 bytes, or whose time does not parse names no teammate, in warn and in enforce (#888):$n888rr"
+rm -f "$mtaddr/em" "$mt/addr-link" "$mt/rec.good" "$mt/rec.b"
 # An address in no record: the fallback lookup, through stand-ins first on PATH. ps gives the process's tty and its
 # command (MT_COMM, a claude by default), and tmux the roster session whose pane has that tty (#311, sec's section
 # 2). The tmux socket is a file that is there. The session's own address is in /tmp/cc-socks-333 (mtrun).
+# The tmux stand-in prints each pane of $mt/panes (<tty> <session> <window active> <pane active>) in the format the
+# call gives after -F, as list-panes -a does, so the panes the lookup takes are the ones its own format selects.
 printf '#!/bin/sh\necho "ttys033  ${MT_COMM:-/opt/claude 2.1/claude}"\n' > $mt/bin/ps; : > $mt/sock
-printf '#!/bin/sh\necho "/dev/ttys011 tt-w1"\necho "/dev/ttys033 tt-em"\n' > $mt/bin/tmux; chmod +x $mt/bin/ps $mt/bin/tmux
+{ printf '#!/bin/sh\nf=\nwhile [ $# -gt 0 ]; do [ "$1" = -F ] && f=$2; shift; done\n'
+  printf 'while read -r t s wa pa; do printf "%%s\\n" "$f" | sed -e "s|#{pane_tty}|$t|g" -e "s|#{session_name}|$s|g" -e "s|#{window_active}|$wa|g" -e "s|#{pane_active}|$pa|g"; done < %s/panes\n' "$mt"; } > $mt/bin/tmux
+printf '/dev/ttys011 tt-w1 1 1\n/dev/ttys033 tt-em 1 1\n' > $mt/panes; chmod +x $mt/bin/ps $mt/bin/tmux
 mtin "uds:/tmp/cc-socks-333/5151.sock" "to an address the lookup finds"; PATH=$mt/bin:$PATH MT_SOCK=$mt/sock mtrun; mtmsg; mtver
 n333l="an address in no record, in the folder of the session's own address, whose process is a claude in a roster seat's pane is a teammate: tagged, and it verifies (#333)"
 [ $rc = 0 ] && [ "$(mtsame)" = same ] && [ $vrc = 0 ] && ok "$n333l" || { bad "$n333l (rc=$rc, $vrc)"; echo "$out$v$err" | head -3; }
@@ -119,7 +145,32 @@ for pm in bypassPermissions auto; do
 done
 [ -z "$n333lv" ] && ok "the lookup takes no address outside the session's own socket folder or spelt another way, no process but a claude itself, and nothing without an own address (#333)" \
   || bad "the lookup takes no address outside the session's own socket folder or spelt another way, no process but a claude itself, and nothing without an own address (#333):$n333lv"
-printf '#!/bin/sh\necho "/dev/ttys033 other-session"\n' > $mt/bin/tmux
+# The part check itself (sec on #877): an own address whose folder has an empty, "." or ".." part, and an address in
+# that same folder spelt the same way, so the two folders' strings are equal and only the part check refuses them.
+n888pc=""
+for pm in bypassPermissions auto; do
+  for f in /tmp/./cc-socks-333 /tmp//cc-socks-333 /tmp/x/../cc-socks-333; do
+    mtin "uds:$f/5151.sock" "to an address in an own folder spelt with an empty, . or .. part" "$pm"; MT_OWN=$f/7.sock PATH=$mt/bin:$PATH MT_SOCK=$mt/sock mtrun
+    [ $rc = 0 ] && [ -z "$out" ] || n888pc="$n888pc [$f, $pm: rc=$rc out=$(mtone "$out" 60)]"
+  done
+done
+[ -z "$n888pc" ] && ok "the lookup takes no address when the session's own address has an empty, . or .. part, though the address is spelt the same (#888)" \
+  || bad "the lookup takes no address when the session's own address has an empty, . or .. part, though the address is spelt the same (#888):$n888pc"
+# Only the seat's own pane, the one status reads for it (seat_claude_pid: the active pane of the session's current
+# window), counts: not a pane in a second window of the seat's session, nor another pane of its current window. The
+# seat's own pane is on another tty here, and the address's claude is on the second one (sec on #877).
+n888lp=""
+for pm in bypassPermissions auto; do
+  for p in "1 0|a second pane of the seat's window" "0 1|the active pane of a second window" "0 0|a pane of a second window"; do
+    printf '/dev/ttys011 tt-em 1 1\n/dev/ttys033 tt-em %s\n' "${p%%|*}" > $mt/panes
+    mtin uds:/tmp/cc-socks-333/5151.sock "to a claude in ${p#*|}" "$pm"; PATH=$mt/bin:$PATH MT_SOCK=$mt/sock mtrun
+    [ $rc = 0 ] && [ -z "$out" ] || n888lp="$n888lp [${p#*|}, $pm: rc=$rc out=$(mtone "$out" 60)]"
+  done
+done
+printf '/dev/ttys011 tt-w1 1 1\n/dev/ttys033 tt-em 1 1\n' > $mt/panes
+[ -z "$n888lp" ] && ok "the lookup takes only a seat's own pane, the active pane of its session's current window, not another pane or window of that session (#888)" \
+  || bad "the lookup takes only a seat's own pane, the active pane of its session's current window, not another pane or window of that session (#888):$n888lp"
+printf '/dev/ttys033 other-session 1 1\n' > $mt/panes
 # Negatives, each in auto too: no answer at all, so the call goes out untouched and no decision is made.
 n333n=""
 for c in "uds:/tmp/cc-socks-333/5151.sock|an address the lookup finds in no roster pane|lookup" \
@@ -287,6 +338,12 @@ out=$(printf '{"hook_event_name":"SessionStart","source":"startup"}' | env CLAUD
 n333om="the SessionStart hook makes the address folder and the record owner-only (#333)"
 [ $rc = 0 ] && [ -z "$out" ] && [ "$(fs_mode "$mt/addr-new")" = 700 ] && [ "$(fs_mode "$mt/addr-new/w1")" = 600 ] && ok "$n333om" \
   || { bad "$n333om (rc=$rc)"; echo "$out"; ls -la "$mt/addr-new"; }
+# A folder that is already there with group or other bits is brought to owner-only as a new one is made (tl on #877).
+mkdir -m 755 "$mt/addr-wide"
+out=$(printf '{"hook_event_name":"SessionStart","source":"startup"}' | env CLAUDE_CODE_MESSAGING_SOCKET=/tmp/cc-socks-333/778.sock $SRC/lib/message_tag.sh record "$mt/addr-wide" w1 2>&1); rc=$?
+n888ow="the SessionStart hook brings an address folder that is already there to owner-only, and records the address in it (#888)"
+[ $rc = 0 ] && [ -z "$out" ] && [ "$(fs_mode "$mt/addr-wide")" = 700 ] && [ "$(cut -f1 "$mt/addr-wide/w1" 2>/dev/null)" = "uds:/tmp/cc-socks-333/778.sock" ] && ok "$n888ow" \
+  || { bad "$n888ow (rc=$rc)"; echo "$out"; ls -la "$mt/addr-wide"; }
 rec w1 CLAUDE_CODE_MESSAGING_SOCKET=uds:/tmp/cc-socks-333/778.sock
 n333t="an address that already starts with uds: is recorded as it is, and a new session start replaces the record (#333)"
 [ "$(cut -f1 "$mtaddr/w1")" = "uds:/tmp/cc-socks-333/778.sock" ] && ok "$n333t" || { bad "$n333t"; cat "$mtaddr/w1"; }
@@ -308,13 +365,25 @@ clr w1 logout CLAUDE_CODE_MESSAGING_SOCKET=/tmp/cc-socks-333/999.sock; k2=$([ -f
 clr w1 logout CLAUDE_CODE_MESSAGING_SOCKET=/tmp/cc-socks-333/781.sock; k3=$([ -f "$mtaddr/w1" ] && echo kept)
 n333c="the SessionEnd hook removes the record that holds its own address, keeps it after /clear, and leaves another session's (#333)"
 [ "$k1" = kept ] && [ "$k2" = kept ] && [ -z "$k3" ] && [ $rc = 0 ] && [ -z "$out" ] && ok "$n333c" || { bad "$n333c ($k1/$k2/$k3, rc=$rc)"; echo "$out"; }
+# A link at the record's path (sec on #877): the SessionEnd hook removes the link, whatever file it names, and never
+# touches that file, also when it holds the session's own address.
+n888cl=""
+for c in "other|kept" "own|uds:/tmp/cc-socks-333/782.sock"$'\t'"2026-01-01T00:00:00Z"; do
+  printf '%s\n' "${c#*|}" > $mt/clr.target; rm -f "$mtaddr/w1"; ln -s $mt/clr.target "$mtaddr/w1"
+  clr w1 logout CLAUDE_CODE_MESSAGING_SOCKET=/tmp/cc-socks-333/782.sock
+  [ $rc = 0 ] && [ -z "$out" ] && [ ! -e "$mtaddr/w1" ] && [ ! -L "$mtaddr/w1" ] && [ "$(cat $mt/clr.target)" = "${c#*|}" ] || n888cl="$n888cl [${c%%|*}: rc=$rc$([ -L "$mtaddr/w1" ] && echo ', link kept')]"
+done
+rm -f "$mtaddr/w1" "$mt/clr.target"
+[ -z "$n888cl" ] && ok "the SessionEnd hook removes a link at the record's path and leaves the file it names, also one that holds its own address (#888)" \
+  || bad "the SessionEnd hook removes a link at the record's path and leaves the file it names, also one that holds its own address (#888):$n888cl"
 
 echo "--- the log hook takes the tag line off (#333)"
 # The same message, logged as sent with message_check off (no tag, no argument) and as sent tagged in warn: the log
 # lines are the same but for the time. Only the sender's own tag goes: one of another role's stays, as text.
 mtlg=$mt/messages.log; : > $mtlg
 mtlog() { printf '%s' "$1" | $SRC/lib/log_message.sh $mtlg w1 --triage=sec ${2:+"$2"} tt-em=em tt-w1=w1 >/dev/null 2>&1; }
-mtpost() { ruby -rjson -e 'print JSON.generate("hook_event_name" => "PostToolUse", "tool_name" => "SendMessage", "tool_input" => { "to" => "tt-em", "message" => File.binread(ARGV[0]).force_encoding("UTF-8") }, "tool_response" => { "success" => true })' -- "$1"; }
+# mtpost <message file> [<to>]: the log hook's input for that message sent to <to> (tt-em).
+mtpost() { ruby -rjson -e 'print JSON.generate("hook_event_name" => "PostToolUse", "tool_name" => "SendMessage", "tool_input" => { "to" => ARGV[1], "message" => File.binread(ARGV[0]).force_encoding("UTF-8") }, "tool_response" => { "success" => true })' -- "$1" "${2:-tt-em}"; }
 printf '%s' "$by" > $mt/orig.msg; mtin tt-em "$by"; mtrun; mtmsg
 mtlog "$(mtpost $mt/orig.msg)"; mtlog "$(mtpost $mt/msg)" --message-tag=tt
 n333g2="the log line of a tagged message, with the tag line taken off, is the line message_check off writes for the same text (#333)"
@@ -322,6 +391,15 @@ n333g2="the log line of a tagged message, with the tag line taken off, is the li
 : > $mtlg; mtlog "$(mtpost $mt/em.msg)" --message-tag=tt; mtlog "$(mtpost $mt/msg)"
 n333h2="the log keeps a tag line that is not the sender's own, and every tag line when the log hook is not told the team (#333)"
 [ "$(grep -c 'fabrikito tag v1 team=tt role=em' $mtlg)" = 1 ] && [ "$(grep -c 'fabrikito tag v1 team=tt role=w1' $mtlg)" = 1 ] && ok "$n333h2" || { bad "$n333h2"; cat $mtlg; }
+# The sender's own tag goes only from a message tagged in this send (sec on #877): a text whose last line is an
+# earlier tag of w1's keeps it when sent to a name outside the roster (the tag hook tags nothing there), and when
+# sent to a teammate with a time that is not this send's. A tag made now, to a teammate, still goes (above).
+mttag() { ruby -r"$SRC/lib/message_tag.rb" -e 'k = File.binread(ARGV[0]); File.binwrite(ARGV[2], MessageTag.add(k, "tt", "w1", ARGV[1], "said earlier"))' -- "$mtkey" "$1" "$2"; }
+mttag "$(date -u +%Y-%m-%dT%H:%M:%SZ)" $mt/w1now.msg; mttag 2026-01-01T00:00:00Z $mt/w1old.msg
+: > $mtlg; mtlog "$(mtpost $mt/w1now.msg tt-zz)" --message-tag=tt; mtlog "$(mtpost $mt/w1old.msg)" --message-tag=tt
+n888lt="the log keeps the sender's own earlier tag line on a message sent outside the roster, or with a time that is not this send's (#888)"
+[ "$(wc -l < $mtlg | tr -d ' ')" = 2 ] && [ "$(grep -c 'said earlier\\n\[fabrikito tag v1 team=tt role=w1 sent=' $mtlg)" = 2 ] && grep -qF 'sent=2026-01-01T00:00:00Z' $mtlg \
+  && ok "$n888lt" || { bad "$n888lt"; cat $mtlg; }
 
 echo "--- the tag in a seat's settings, check, up, down and status (#333)"
 mts=$mt/team; mtcfg() { TEAM_STATE_DIR=$mts ruby "$SRC/lib/team_config.rb" "${1:-$T/v.yaml}" settings em; }
@@ -395,21 +473,56 @@ o=$(TEAM_STATE_DIR=$mts $S -c $T/v.yaml status 2>&1)
 n333sn="status names a running seat with no address record (#333)"
 printf '%s\n' "$o" | grep -qF "NOTICE address em: no record of its messaging address at $mts/addresses/em" && ok "$n333sn" || { bad "$n333sn"; printf '%s\n' "$o" | tail -4; }
 tty=$(tmux display-message -p -t '=tv-em:' '#{pane_tty}' 2>/dev/null); cpid=$(ps -t "${tty#/dev/}" -o pid=,comm= 2>/dev/null | awk '{ p = $1; sub(/^[ \t]*[0-9]+[ \t]+/, ""); if ($0 ~ /(^|\/)claude(\.exe)?$/) { print p; exit } }')
-printf 'uds:/tmp/cc-socks-333/%s.sock\t2026-01-01T00:00:00Z\n' "$cpid" > $mts/addresses/em; o1=$(TEAM_STATE_DIR=$mts $S -c $T/v.yaml status 2>&1)
-printf 'uds:/tmp/cc-socks-333/%s9.sock\t2026-01-01T00:00:00Z\n' "$cpid" > $mts/addresses/em; o2=$(TEAM_STATE_DIR=$mts $S -c $T/v.yaml status 2>&1)
+# A record names the seat's claude only as the tag hook takes one (#888): a socket at its address, of this user's,
+# made no later than the record. One is made here in $msd, named by the claude's process id.
+[ -z "$cpid" ] || ruby -rsocket -e 'Dir.chdir(ARGV[0]); UNIXServer.new(ARGV[1])' -- "$msd" "$cpid.sock"
+mtnow=$(date -u +%Y-%m-%dT%H:%M:%SZ); mtst() { TEAM_STATE_DIR=$mts $S -c $T/v.yaml status 2>&1; }
+printf 'uds:%s/%s.sock\t%s\n' "$msd" "$cpid" "$mtnow" > $mts/addresses/em; o1=$(mtst)
+printf 'uds:%s/%s9.sock\t%s\n' "$msd" "$cpid" "$mtnow" > $mts/addresses/em; o2=$(mtst)
 n333sw="status says nothing of a record that names the seat's claude, and names one that names another process (#333)"
-[ -n "$cpid" ] && ! printf '%s\n' "$o1" | grep -qF "NOTICE address" && printf '%s\n' "$o2" | grep -qF "NOTICE address em: its record names uds:/tmp/cc-socks-333/${cpid}9.sock, not the address of its claude (pid $cpid)" \
+[ -n "$cpid" ] && ! printf '%s\n' "$o1" | grep -qF "NOTICE address" && printf '%s\n' "$o2" | grep -qF "NOTICE address em: its record names uds:$msd/${cpid}9.sock, not the address of its claude (pid $cpid)" \
   && ok "$n333sw" || { bad "$n333sw (pid ${cpid:-none})"; printf '%s\n%s\n' "$o1" "$o2" | grep -F NOTICE; }
 # A record status cannot read whole (tl on #877): an empty one is no record, and one with no last newline is still
 # its address. Either way status goes on to its last notice (a trace line makes it print) and exits 0.
 printf '2026-01-01T00:00:00\tw1\terror\tprobe 333\n' > $mts/messages-trace.log
-: > $mts/addresses/em; o1=$(TEAM_STATE_DIR=$mts $S -c $T/v.yaml status 2>&1); r1=$?
-printf 'uds:/tmp/cc-socks-333/%s.sock' "$cpid" > $mts/addresses/em; o2=$(TEAM_STATE_DIR=$mts $S -c $T/v.yaml status 2>&1); r2=$?
+: > $mts/addresses/em; o1=$(mtst); r1=$?
+printf 'uds:%s/%s.sock\t%s' "$msd" "$cpid" "$mtnow" > $mts/addresses/em; o2=$(mtst); r2=$?
 rm -f -- "$mts/messages-trace.log"
 n333se="status takes an empty record as none and one with no last newline as its address, and goes on to its last notice (#333)"
 [ $r1 = 0 ] && [ $r2 = 0 ] && printf '%s\n' "$o1" | grep -qF "NOTICE address em: no record of its messaging address at $mts/addresses/em" \
   && printf '%s\n' "$o1" | tail -1 | grep -qF "NOTICE message log: 1 line(s)" && ! printf '%s\n' "$o2" | grep -qF "NOTICE address" \
   && printf '%s\n' "$o2" | tail -1 | grep -qF "NOTICE message log: 1 line(s)" && ok "$n333se" || { bad "$n333se (rc=$r1, $r2)"; printf '%s\n%s\n' "$o1" "$o2" | grep -F NOTICE; }
+# A record with the claude's process id that the tag hook would not take gets a notice with why (sec on #877): one it
+# does not read (a link, a FIFO, which status must not wait on, a hard link, over 4096 bytes), and one it reads but
+# does not take (a socket made after it, no socket at its address, a file there that is not a socket, a time that
+# does not parse).
+mkdir -p $mt/notsock; : > "$mt/notsock/$cpid.sock"; n888sn=""; f=$mts/addresses/em
+for c in "link|its record at $f is not one the tag hook reads (it is a symlink)" "fifo|its record at $f is not one the tag hook reads (it is not a regular file)" \
+         "hardlink|its record at $f is not one the tag hook reads (it has 2 links)" "big|its record at $f is not one the tag hook reads (it is over 4096 bytes)" \
+         "after|its record names uds:$msd/$cpid.sock, with the process id of its claude, but the tag hook does not take it (its socket was made after the record)" \
+         "nosock|its record names uds:$mt/nosock/$cpid.sock, with the process id of its claude, but the tag hook does not take it (there is no socket at that address)" \
+         "notsock|its record names uds:$mt/notsock/$cpid.sock, with the process id of its claude, but the tag hook does not take it (what is at that address is not a socket of this user's)" \
+         "notime|its record names uds:$msd/$cpid.sock, with the process id of its claude, but the tag hook does not take it (its time is missing or does not parse)" \
+         "badtime|its record names uds:$msd/$cpid.sock, with the process id of its claude, but the tag hook does not take it (its time is missing or does not parse)"; do
+  k=${c%%|*}; want="NOTICE address em: ${c#*|}; the seat records its own at its next session start"
+  rm -f "$f" "$mt/rec.good" "$mt/rec.b"; good="uds:$msd/$cpid.sock"$'\t'"$mtnow"
+  case $k in
+    link) printf '%s\n' "$good" > $mt/rec.good; ln -s $mt/rec.good "$f" ;;
+    fifo) mkfifo "$f" ;;
+    hardlink) printf '%s\n' "$good" > "$f"; ln "$f" $mt/rec.b ;;
+    big) { printf '%s\n' "$good"; head -c 4100 /dev/zero | tr '\0' x; } > "$f" ;;
+    after) printf 'uds:%s/%s.sock\t2026-01-01T00:00:00Z\n' "$msd" "$cpid" > "$f" ;;
+    nosock) printf 'uds:%s/nosock/%s.sock\t%s\n' "$mt" "$cpid" "$mtnow" > "$f" ;;
+    notsock) printf 'uds:%s/notsock/%s.sock\t%s\n' "$mt" "$cpid" "$mtnow" > "$f" ;;
+    notime) printf 'uds:%s/%s.sock\tnot a time\n' "$msd" "$cpid" > "$f" ;;
+    badtime) printf 'uds:%s/%s.sock\t2026-13-45T99:99:99Z\n' "$msd" "$cpid" > "$f" ;;
+  esac
+  o=$(mtst); r=$?
+  [ $r = 0 ] && printf '%s\n' "$o" | grep -qF "$want" && [ "$(printf '%s\n' "$o" | grep -c '^NOTICE address')" = 1 ] || n888sn="$n888sn [$k: rc=$r $(printf '%s\n' "$o" | grep '^NOTICE address' | mtone - 200)]"
+done
+rm -f "$f" "$mt/rec.good" "$mt/rec.b"
+[ -n "$cpid" ] && [ -z "$n888sn" ] && ok "status names a running seat whose record the tag hook would not read or take, with why, though it has the claude's process id (#888)" \
+  || bad "status names a running seat whose record the tag hook would not read or take, with why, though it has the claude's process id (#888):$n888sn"
 TEAM_STATE_DIR=$mts $S -c $T/v.yaml down > $mt/down.out 2>&1; k1=$([ -f $mts/addresses/em ] && echo kept)
 TEAM_STATE_DIR=$mts $S -c $T/v.yaml down --yes > $mt/down.out 2>&1; rc=$?
 n333dn="down without --yes keeps a seat's address record, and down --yes removes it with the seat (#333)"
