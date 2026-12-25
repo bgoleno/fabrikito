@@ -531,12 +531,15 @@ for sk in fabrikito:merge-train fabrikito:review-pr fabrikito:verify-behavior fa
 done
 # The writer leaves room for a project prompt (#347): a team adds its specifics in prompts.project, and one of
 # 15 lines renders 16 in every seat (a blank line comes with it), so the writer with it stays within the #117
-# limit, and prompts.warning, the line check prints for a prompt over that limit, is empty.
+# limit, and prompts.warning, the line check prints for a prompt over that limit, does not name dw. The case
+# holds the writer's own room only: the same project prompt goes into every seat, so another role's prompt
+# over the limit (em's, which roles/em.md sets) is that role's question, not the writer's. The warning lists
+# each role as `<id> (<lines>)`, after `warning: ` or `, ` (prompts_warning in lib/team_config.rb).
 printf 'Project line %s.\n' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 > $T/exw/project15.md
 sed "s#^  \# project: .*#  project: $T/exw/project15.md#" $T/exw/teams/t.yaml > $T/exw/teams/t15.yaml
 ex15="env TEAM_STATE_DIR=$T/exw/state ruby $SRC/lib/team_config.rb $T/exw/teams/t15.yaml"; n15=$($ex15 render dw 2>&1 | wc -l | tr -d ' ')
-$ex15 render dw 2>&1 | grep -qxF 'Project line 15.' && [ "${n15:-0}" -le 199 ] && [ -z "$($ex15 get prompts.warning 2>&1)" ] \
-  && ok "the example writer seat with a project prompt of 15 lines renders within the limit ($n15 of 199 lines), and check gives no prompt warning" \
+$ex15 render dw 2>&1 | grep -qxF 'Project line 15.' && [ "${n15:-0}" -le 199 ] && ! $ex15 get prompts.warning 2>&1 | grep -qE '(^warning: |, )dw \(' \
+  && ok "the example writer seat with a project prompt of 15 lines renders within the limit ($n15 of 199 lines), and check's prompt warning does not name dw" \
   || { bad "the example writer seat has no room for a 15-line project prompt ($n15 lines)"; $ex15 get prompts.warning 2>&1 | tail -2; }
 # Three rules of the writer's own prompt (#352), each held in the one `- ` bullet that carries it, its wrapped
 # lines joined onto one line, as the #342 cases read em's prompt: a search of the whole prompt would stay green
