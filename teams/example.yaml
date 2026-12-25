@@ -144,6 +144,8 @@ display:
   primary: em                 # role id shown on the left; default is the first role
   window: full                # full: size the window to the usable area of its screen (not the
                               # menu bar or Dock); keep: leave the window size alone
+  idle_after: 30m             # status lists a seat whose note says working among the seats without
+                              # work once it has been idle this long (s, m or h; docs/commands.md)
 
 prompts:
   common: ../roles/common.md   # prepended to every seat's prompt. Placeholders: @@TEAM@@ @@OWNER@@

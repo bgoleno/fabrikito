@@ -107,6 +107,7 @@ cp teams/example.yaml teams/team.yaml     then edit it: repo, project, storage, 
 ./fabrikito check                        validate the team file, show where everything lives
 ./fabrikito up [role...]                 start the team (all roles, in file order)
 ./fabrikito status                       which seats are up, and where each works
+./fabrikito status --idle                only the seats without work (nothing when every seat has work)
 ./fabrikito view                         open an iTerm tab with every running seat in a pane
 ./fabrikito titles                       set each running seat's terminal title (role | title | session)
 ./fabrikito say <role|all> "..."         type a message into a seat (seats use SendMessage)
@@ -285,6 +286,36 @@ Options:
     leave a temporary file (`.<role>.*.tmp`) in the folder, which `status` does not read.
     `status` shows only the state and ages it computes, nothing of the file as text. Reading the column
     types into no pane and makes no tmux call.
+- `status` starts its table with a **Seats without work** section when there is one
+  ([#316](../../../issues/316), the design in [#312](../../../issues/312)): each seat that is up and idle
+  by its TURN record, and whose progress note does not start with `Status: working`. `status --idle`
+  prints only that section, and nothing at all when it is empty; with no such seat, `status` is as it was.
+  The EM's `team-status` takes its list from `status --idle`. One line per seat: role, its turn, reason.
+  ```
+  Seats without work (up and idle, and the progress note does not say working):
+    qa    idle 2h      available
+    tl    idle 5m      blocked on: #12 at its head, for qa's check
+    dw    idle 40m     no Status line
+    fs1   idle 45m     says working, idle 45m
+  ```
+  - The reason comes from the first line of the seat's note (`<state>/notes/<role>.md`): `Status: free`
+    reads `available`, `Status: waiting: <text>` reads `blocked on: <text>`, and any other line, an empty
+    note or none reads `no Status line` (the seat's session-start hook asks it for one). A seat whose line
+    says `working` is listed only once it has been idle longer than `display.idle_after` in the team file
+    (default `30m`), as `says working, idle <age>`: a stalled seat or a stale note.
+  - A seat that reads `no event` in the TURN column counts as idle since its last event: an interrupted turn
+    fires no event, so the record cannot vouch that it is working. A seat with no record (`?`) is listed
+    whatever its note says, as `no turn record (note: <reason>)`. A seat that is down is never listed, and
+    neither is a seat waiting at a permission prompt ([#863](../../../issues/863)): it has work and is blocked
+    on a person, which its TURN column already shows.
+  - The `<text>` is another seat's: `status` prints at most 200 characters of it (`...` after a cut),
+    escaped as the message log escapes a field. A note that is a link or anything but a regular file is not
+    read, and reads `note not read`.
+  - What it cannot see. The note is the seat's own account: a line it did not rewrite is stale, and it
+    cannot name work the seat was never told about. A seat that says `free` while a pull request waits on
+    its verdict is listed as available (`team-status` marks it `idle but owes`). It sees what the TURN column
+    sees, and misses what that misses (above). A seat waiting at a dialog nobody answers reads `working`, then
+    `no event`.
 - `up` starts no seat in an existing worktree where a process is already at work: a seat of the same
   team on another tmux server looks down from here, and a second session would start in its worktree.
   It asks `lsof` once, with a time limit (on Linux it reads `/proc` instead: see [Linux](#linux)),

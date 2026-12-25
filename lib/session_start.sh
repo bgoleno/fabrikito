@@ -14,6 +14,9 @@
 set -u
 state=$1 role=$2 workdir=$3
 note="$state/notes/$role.md"
+# One line after the note when it does not start with a Status line (#316): `status` lists the seats without work
+# from that line, and reads a note without one as "no Status line". The forms are the shared prompt's (#313).
+status_hint='Your progress note has no Status line: make its first line `Status: working: <URL>`, `Status: waiting: <the named thing, with its URL>` or `Status: free`. `status` lists the seats without work from it.'
 
 # Each git command has its own time limit, well inside the hook's 10s: Claude Code kills a hook
 # past its timeout and drops its output, and a slow status (a cold external volume) must not cost the
@@ -37,9 +40,11 @@ report() {
       print out
       puts unless out.end_with?("\n")
       puts "[note truncated: #{lines.size} lines, #{raw.bytesize} bytes; the whole note is in #{path}. Keep it short.]" if cut
-    ' "$note" 2>/dev/null || echo "(could not read $note)"
+      puts ARGV[1] unless s.start_with?("Status: working", "Status: free", "Status: waiting:")
+    ' "$note" "$status_hint" 2>/dev/null || echo "(could not read $note)"
   else
     echo "(no progress note yet: write one at $note when you take a task)"
+    echo "$status_hint"
   fi
   echo
   # What to do with it. This moved here from the shared prompt (#117), so it is printed on every path,
