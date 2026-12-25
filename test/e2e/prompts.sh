@@ -160,12 +160,12 @@ tr_flat() { TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb "$1" render "$2
 tr_says() { # tr_says <team file> <em seat> <qa seat> <fs seat> <holders as rendered>
   tr_flat "$1" "$2" | grep -qF "ask the reporter to post one and send $5 its URL, and add" \
     && tr_flat "$1" "$3" | grep -qF "Security-relevant findings go to $5 and the EM, never into a public issue." \
-    && tr_flat "$1" "$4" | grep -qF "Then message \`tl\` for review (PR URL, what to look at hardest, what you did not verify), and $5 too if the change touches auth,"
+    && tr_flat "$1" "$4" | grep -qF "Then message the reviewers your brief names for review (PR URL, what to look at hardest, what you did not verify): one tech lead by default, and $5 or \`qa\` only where the brief or a reviewer's \`Requires:\` line adds them."
 }
 th_roles ""
 tr_says $T/v616.yaml em q1 f1 '`sec` or `sec2`' \
   && ok "with sec2 holding triage beside sec, the em, qa and fs prompts send a marker, a finding and a security review to sec or sec2" \
-  || { bad "the em, qa and fs prompts do not name the triage holders sec and sec2 (#616)"; for r in em q1 f1; do tr_flat $T/v616.yaml $r | grep -oE '(send [^ ]+( or [^ ]+)? its URL|findings go to [^,]*,|and [^ ]+( or [^ ]+)? too if the change)'; done; }
+  || { bad "the em, qa and fs prompts do not name the triage holders sec and sec2 (#616)"; for r in em q1 f1; do tr_flat $T/v616.yaml $r | grep -oE '(send [^ ]+( or [^ ]+)? its URL|findings go to [^,]*,|and [^ ]+( or [^ ]+)? or .qa. only where)'; done; }
 th_roles ", triage: false"
 tr_says $T/v616.yaml em q1 f1 '`sec2`' && ! tr_flat $T/v616.yaml q1 | grep -qF '`sec` or' \
   && ok "with sec2 the only triage holder, the em, qa and fs prompts name sec2 alone" || bad "the em, qa and fs prompts with sec2 the only triage holder (#616)"
@@ -569,6 +569,17 @@ echo "$flat" | grep -qF 'Start every message to the owner with `[HH:MM]`, read f
   && echo "$flat" | grep -qF 'and `[YYYY-MM-DD HH:MM]` once the date has changed since your last (past midnight, or a day or more on).' \
   && ok "em's rendered prompt starts every message to the owner with a clock-read [HH:MM], and the date once it has changed" \
   || bad "em's rendered prompt lacks the clock-read timestamp rule for messages to the owner (#486)"
+echo "--- the EM ends every message to the owner with only the open asks a rule reserves for the owner (#872)"
+# Claude Code suggests the owner's next prompt from what the EM writes, and an ask no rule needed, accepted as it
+# was, cost a whole turn. So every message ends with "Waiting on you:" and only the open asks a rule reserves for the
+# owner, each checked at the PR's head and written as the line the owner would type, or "Waiting on you: nothing.";
+# the summary no longer leads with "what needs them", and the relay line folded into this one.
+oa_bad=""
+case "$flat" in *'End it with `Waiting on you:` and only the asks open now that a rule or skill reserves for the owner, each checked against that rule at the PR'"'"'s current head (drop one answered, moot or not required), naming it, with the options and your recommendation, and written as the line the owner would type; or with `Waiting on you: nothing.` (`fabrikito:team-status`, "For the owner", gives the rules and examples).'*) ;; *) oa_bad="$oa_bad [the Waiting on you rule]";; esac
+case "$flat" in *'Lead with what changed. Start every message'*) ;; *) oa_bad="$oa_bad [lead with what changed]";; esac
+case "$flat" in *'what needs them'*|*'Relay decisions that are the owner'*) oa_bad="$oa_bad [an old line is still there]";; esac
+[ -z "$oa_bad" ] && ok "em's rendered prompt ends every message to the owner with Waiting on you: and only the open asks a rule reserves for the owner, as the lines the owner would type, or Waiting on you: nothing. (#872)" \
+  || bad "em's rendered prompt and the asks to the owner (#872):$oa_bad"
 echo "--- em checks every seat for work, and every seat keeps a Status line in its note (#342)"
 # #313 (PR #341) added both rules. em renders near its line cap and later work edits the same lines, so a cut
 # could drop either one. A search of the whole prompt would stay green after a cut (the shared part also says

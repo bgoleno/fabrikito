@@ -571,6 +571,22 @@ sk_has "$ts" 'it writes no file (your own progress note included)' \
   && sk_has "$ts" 'Then one line, `Seats down: <role ids>`, or `Seats down: none`' \
   && ok "team-status leaves the EM out, writes no file, puts a down seat on its Seats down line and ends the short check with its literal line (#349)" \
   || bad "team-status does not say the EM is not a seat, that it writes no file, where a down seat goes, or how the short check ends (#349)"
+# The owner summary's asks (#872): it ends, as em.md has every message to the owner end, with "Waiting on you:" and
+# only the open asks a rule reserves for the owner, each checked at the PR's head and written as the line the owner
+# would type, or "Waiting on you: nothing."; the asks are a merge batch, a step a rule leaves to the owner to run
+# (tl on #878: the credential step of the shared rule on secrets is neither a merge nor a decision) and a decision; an author's "Gate change: yes" is not an ask, and it no longer leads
+# with "decisions waiting".
+oa_miss=""
+sk_has "$ts" 'Then end, as your role prompt has every message to the owner end, with `Waiting on you:` and one line for each ask, or with `Waiting on you: nothing.` when none is left.' || oa_miss="$oa_miss [the ending]"
+sk_has "$ts" 'A PR ready to merge: one that passes step 3, so `/fabrikito:merge-train` would not stop on it at step 4 or 5. Write the batch as one line, the PRs in the order to merge them: `/fabrikito:merge-train 861 864`.' || oa_miss="$oa_miss [a merge ask]"
+sk_has "$ts" 'A step a rule leaves to the owner to run, naming that rule, written as the command the owner types: for example, activating a live or billable credential in a running application' || oa_miss="$oa_miss [a step the owner runs]"
+sk_has "$ts" 'A decision that a rule or skill reserves for the owner, naming that rule, with the options and your recommendation.' || oa_miss="$oa_miss [a decision ask]"
+sk_has "$ts" 'an author'"'"'s `Gate change: yes` only says the author ran the suite whole, and asks nothing of the owner' || oa_miss="$oa_miss [Gate change: yes]"
+sk_has "$ts" 'removing a required reviewer (step 5): `drop qa as a reviewer of #873`' || oa_miss="$oa_miss [remove a reviewer]"
+sk_has "$ts" 'Before listing an ask, check it against its rule at the PR'"'"'s current head, and drop it if it was answered, became moot (the PR merged, closed or moved to a head the rule no longer stops on), or the rule does not require it. Write each ask as the line the owner would type, so a suggestion built from it can be accepted as it is.' || oa_miss="$oa_miss [check and drop]"
+sk_has "$ts" 'decisions waiting' && oa_miss="$oa_miss [still leads with decisions waiting]"
+[ -z "$oa_miss" ] && ok "team-status's owner summary ends with Waiting on you: and only the open asks a rule reserves for the owner, each checked at the PR's head and written as the owner's line, or Waiting on you: nothing. (#872)" \
+  || bad "team-status's owner summary and the asks to the owner (#872):$oa_miss"
 # assign reads the author of a PR an assignment names in step 3, which every assignment passes through
 # (step 4 runs only for work that changes files), so a review or a QA check of another account's PR is
 # not assigned. ready-for-review stops on a refused push instead of bringing the remote branch in.
@@ -1293,6 +1309,35 @@ tr '\n' ' ' 2>/dev/null < $SRC/docs/knowledge.md | tr -s ' ' | grep -q -F "$kd_t
 [ -z "$kd_miss" ] \
   && ok "docs/knowledge.md is there, README.md and docs/README.md link to it, and it states the test sentence for where a fact belongs" \
   || bad "docs/knowledge.md, its links or its test sentence:$kd_miss"
+echo "--- review sized to the risk: one tech lead by default, qa or sec for named cases, a live check for a named risk (#254)"
+# The owner's decision on #254 (2026-11-03, restated 2026-12-21): one tech lead reviews by default; qa or sec joins
+# only for permissions, hooks or merge steps, a file on merge-train's security-sensitive list, or a reviewer's
+# Requires: line; a live check that starts seats in a throwaway team needs a named risk the test suite cannot reach
+# and the fewest seats. "Real seats" would also mean the team's own, which no live check uses, so the files name the
+# throwaway team, and qa.md's first bullet runs a live check only when that rule calls for one (tl on #873).
+# The brief's Reviewers: line (assign), the engineer's request for review (fs), the tech lead's Requires: line (tl),
+# QA's live checks (qa, verify-behavior) and docs/workflow.md must all say so, and none may still add qa for
+# behaviour by default. The role prompts are read as the example team renders them.
+rs_miss=""
+rs_as=$(skflat assign)
+sk_has "$rs_as" '`Reviewers:` one tech lead, `tl`, by default: review is sized to the risk (the owner'"'"'s decision, #254). Add `sec` or `qa` only when the change touches permissions, hooks or merge steps, and `sec` always when it touches a file on `fabrikito:merge-train`'"'"'s list of security-sensitive changes.' || rs_miss="$rs_miss [assign: the default and the added reviewers]"
+sk_has "$rs_as" 'Any other reviewer joins only by a reviewer'"'"'s `Requires:` line, for a risk that reviewer names (`fabrikito:review-pr` step 7).' || rs_miss="$rs_miss [assign: Requires:]"
+sk_has "$rs_as" '`qa` for behaviour' && rs_miss="$rs_miss [assign still adds qa for behaviour]"
+rs_fs=$(sk_role fs1)
+sk_has "$rs_fs" 'Then message the reviewers your brief names for review (PR URL, what to look at hardest, what you did not verify): one tech lead by default, and `sec` or `qa` only where the brief or a reviewer'"'"'s `Requires:` line adds them.' || rs_miss="$rs_miss [fs: the reviewers the brief names]"
+sk_has "$rs_fs" 'Tell `qa` how to exercise the behaviour.' && rs_miss="$rs_miss [fs still tells qa on every PR]"
+sk_has "$(sk_role tl)" 'Review is sized to the risk: one tech lead by default, and `qa` or `sec` only for permissions, hooks, merge steps, a security-sensitive file, or a risk you name for that line.' || rs_miss="$rs_miss [tl: the Requires: line names a risk]"
+rs_qa=$(sk_role qa)
+sk_has "$rs_qa" 'A live check that starts seats in a throwaway team (never the team'"'"'s own) needs a named risk that the test suite cannot reach, and uses the fewest seats that can show it (the owner'"'"'s decision, #254). Without such a risk, start no seats:' || rs_miss="$rs_miss [qa: a named risk and the fewest seats]"
+sk_has "$rs_qa" 'verify the behaviour. Run a live check, when the rule on live checks below calls for one, in a real running app:' || rs_miss="$rs_miss [qa: the first bullet yields to the live-check rule]"
+sk_has "$rs_qa" 'verify the behaviour in a real running app' && rs_miss="$rs_miss [qa: the first bullet still runs a live check on every assignment]"
+sk_has "$(skflat verify-behavior)" 'Run a live check that starts seats in a throwaway team (never the team'"'"'s own) only for a risk the test suite cannot reach, named by the issue, the brief or you, and say which risk each check is for. Use the fewest seats that can show it. With no such risk, start no seats:' || rs_miss="$rs_miss [verify-behavior step 5]"
+rs_wf=$(sk_flat $SRC/docs/workflow.md)
+sk_has "$rs_wf" 'A change gets one reviewer by default, a tech lead. `qa` or `sec` joins only when the change touches permissions, hooks or merge steps, or a reviewer names a risk with a `Requires:` line; a file on `fabrikito:merge-train`'"'"'s list of security-sensitive changes still requires `sec`.' || rs_miss="$rs_miss [workflow: the default]"
+sk_has "$rs_wf" 'A live check that starts seats in a throwaway team (never the team'"'"'s own) needs a named risk the test suite cannot reach, and uses the fewest seats that can show it' || rs_miss="$rs_miss [workflow: the live check]"
+sk_has "$rs_wf" 'Five rules size review to the risk' && ! sk_has "$rs_wf" 'four rules' && ! sk_has "$rs_wf" 'Four rules' || rs_miss="$rs_miss [workflow: the count of rules]"
+[ -z "$rs_miss" ] && ok "review is sized to the risk in assign, the fs, tl and qa prompts, verify-behavior and docs/workflow.md: one tech lead by default, qa or sec for permissions, hooks, merge steps, a listed file or a Requires: line, and a live check only for a named risk with the fewest seats (#254)" \
+  || bad "review sized to the risk (#254):$rs_miss"
 echo "--- the EM balances the team's load (#834)"
 # The owner's decision on #834: balancing the team's load to maximize output is one of the EM's top responsibilities,
 # in the shipped role prompt, so every project gets it. The rule is in the prompt, among its first bullets and not a
