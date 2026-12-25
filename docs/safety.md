@@ -177,10 +177,11 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   An observer may read the observed team's message log, which records that team's messages in full
   except those to or from `sec` (their body is not logged, [#227](../../../issues/227)), so it can still
   carry the private reports its seats send to the EM: an unfixed security point among them, before it is
-  rated ([#222](../../../issues/222)). An observer treats everything in that log
-  under rule 5 of its prompt ([`roles/common.md`](../roles/common.md)): it never quotes the log anywhere,
-  and sends `sec` and the EM only a pointer to what it saw: the team and the time of the log line, and
-  its line number when several lines share that time;
+  rated ([#222](../../../issues/222)). An observer treats everything in that log as a possible security
+  finding not yet rated, under the visibility rule of its prompt ([`roles/common.md`](../roles/common.md)):
+  it never quotes the log anywhere, and sends the EM and one triage holder (`sec` by default) only a
+  pointer to what it saw: the team and the time of the log line, and its line number when several lines
+  share that time ([#862](../../../issues/862));
 - with `releases:` in the team file or its host file ([#195](../../../issues/195)), an `Edit` deny on every
   fabrikito checkout in that folder, where teams pinned to a release run from
   ([Pinned releases](pinned-release.md)): each checkout's `fabrikito`, `factory.sh`, `lib/`, `roles/` and
