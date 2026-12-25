@@ -608,7 +608,8 @@ isline=$(isl "$isw" available 'idle 2h')
 # A stop the hook already sent back goes through, whatever is new; the next one shows it. The same seat idle since a
 # new time is new.
 isx=""
-isrec "$isw" idle 600; ISACT=true isrun; is3=$isrc:$iso
+# Planted 630 s back, in the middle of the minute the cases expect ("idle 10m"), so several hook runs fit (tl2 on #898).
+isrec "$isw" idle 630; ISACT=true isrun; is3=$isrc:$iso
 isrun; is4=$isrc; is4r=$isr
 isrun; is5=$isrc:$iso
 [ "$is3" = "0:" ] || isx="$isx [stop_hook_active: $is3]"
@@ -625,7 +626,8 @@ isrun; is7=$isrc:$iso
 isold() { ruby -e 'p = ARGV[0]; l = File.read(p).lines.map { |x| f = x.chomp.split("\t", -1); f[-1] = (f[-1].to_i - 3660).to_s; f.join("\t") + "\n" }
   File.write(p + ".n", l.join); File.rename(p + ".n", p)' "$ISR"; }
 isold; isrun; is8=$isrc; is8r=$isr
-ISRE=7200 isrun; is9=$isrc:$iso
+# Shown 61 minutes ago again, so only an interval of 2h, the hook's fifth argument, keeps it quiet (tl2 on #898).
+isold; ISRE=7200 isrun; is9=$isrc:$iso
 swnote "$isw" "Status: free"; isrun; isold; isrun; is10=$isrc:$iso
 isbl=$(isl "$isw" blocked 'idle 10m')
 [ "$is6" = 0 ] && isis "$is6r" "$isbl" || isx="$isx [now blocked: rc=$is6 $(swflat "$is6r")]"
@@ -636,6 +638,23 @@ case "$is6r $is8r" in *"merge #1"*|*"blocked on"*) isx="$isx [the seat's own tex
 [ "$is10" = "0:" ] || isx="$isx [available, shown an hour ago: $is10]"
 [ -z "$isx" ] && ok "the EM's reminder (#317): a blocked entry is shown again once the re-check interval has passed since it was shown, and an available one is not; what the seat waits on, its own text, is never in the reason" \
   || bad "the EM's reminder (#317): the re-check interval:$(swflat "$isx")"
+# A seat that leaves the list is dropped from the record at the next stop, so it is new when it comes back with the same
+# entry: a seat with no turn record (always since 0) shown once, then working, then with no record again (restarted, or
+# stuck at a dialog) is shown again (tl2 on #898). A stop with nothing changed does not rewrite the record.
+isx=""
+rm -f "$IST/$isw" "$ISR"; swnote "$isw" "Status: free"
+isrun; isn1=$isrc; isn1r=$isr
+isrec "$isw" working 60 5; swnote "$isw" "Status: working: https://example.invalid/pr/2"
+isrun; isn2=$isrc:$iso; isn2k=$(cat "$ISR" 2>/dev/null)
+ruby -e 'File.utime(0, 0, ARGV[0])' "$ISR"; isrun; isn3=$isrc:$iso:$(ruby -e 'print File.mtime(ARGV[0]).to_i' "$ISR")
+rm -f "$IST/$isw"; swnote "$isw" "Status: free"
+isrun; isn4=$isrc; isn4r=$isr
+[ "$isn1" = 0 ] && isis "$isn1r" "$(isl "$isw" no-record 'no turn record')" || isx="$isx [no record: rc=$isn1 $(swflat "$isn1r")]"
+[ "$isn2" = "0:" ] && [ -z "$isn2k" ] || isx="$isx [working, left the list: $isn2 record=$(swflat "$isn2k")]"
+[ "$isn3" = "0::0" ] || isx="$isx [nothing changed, the record rewritten: $isn3]"
+[ "$isn4" = 0 ] && isis "$isn4r" "$(isl "$isw" no-record 'no turn record')" || isx="$isx [no record again: rc=$isn4 $(swflat "$isn4r")]"
+[ -z "$isx" ] && ok "the EM's reminder (#317): a seat that left the list is dropped from the record, so a seat with no turn record again is shown again; a stop with nothing changed leaves the record as it is" \
+  || bad "the EM's reminder (#317): a seat that leaves the list and comes back:$(swflat "$isx")"
 # A status that closes its output and exits a moment later is waited for, within the hook's limit: its list is read,
 # not taken as a failure (sec on #898: one wait right after the end of its output killed such a status).
 rm -f "$ISR"
@@ -661,7 +680,13 @@ rm -f "$ISR"; printf 'kept\n' > $T/is-target; ln -s $T/is-target "$ISR"
 isrun; [ "$isrc:$iso" = "0:" ] && [ "$(cat $T/is-target)" = kept ] && [ -L "$ISR" ] || isx="$isx [record a link: $isrc:$iso]"
 rm -f "$ISR" "$T/is-target"
 printf 'not json' | $SRC/lib/idle_stop.sh $S $T/team.yaml $T/state w1 3600 > $T/is.out 2>&1; [ "$?:$(cat $T/is.out)" = "0:" ] || isx="$isx [input not JSON]"
-[ -z "$isx" ] && ok "the EM's reminder (#317): a check that fails lets the stop through and prints nothing: status failing, no team file, a record that is a link (left as it was), input that is not JSON" \
+# A record it cannot write: no record yet, and a record folder it may not write in (tl2 on #898). Skipped as root.
+chmod 500 "$T/state/idle"
+if ( : > "$T/state/idle/probe" ) 2>/dev/null; then rm -f "$T/state/idle/probe"; else
+  isrun; [ "$isrc:$iso" = "0:" ] && [ ! -e "$ISR" ] || isx="$isx [record not written: $isrc:$iso]"
+fi
+chmod 700 "$T/state/idle"
+[ -z "$isx" ] && ok "the EM's reminder (#317): a check that fails lets the stop through and prints nothing: status failing, no team file, a record that is a link (left as it was), input that is not JSON, a record it cannot write" \
   || bad "the EM's reminder (#317): failures fail open:$(swflat "$isx")"
 rm -f "$T/is-fail" "$T/is.out" "$T/is.err" "$ISR" "$T/state/idle/em"; rmdir "$T/state/idle" 2>/dev/null
 for r in $(ruby $SRC/lib/team_config.rb $T/team.yaml ids); do

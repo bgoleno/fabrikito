@@ -233,10 +233,11 @@ REPO_EXTRA='gate: "true"' accept "a gate that no role runs" ""
 reject "a non-boolean roles.<id>.idle_on_stop (#317)" "roles.em.idle_on_stop must be true or false" "" "" ", idle_on_stop: often"
 reject "a display.idle_recheck under a minute (#317)" "display.idle_recheck: 30s is under 1 minute" "" "display: { idle_recheck: 30s }"
 reject "a display.idle_recheck that is no duration (#317)" "display.idle_recheck: cannot read the duration" "" "display: { idle_recheck: soon }"
-isx=""
+# em must be among the ids, or a failed ids (or no em) would leave nothing to fail (tl2 on #898).
+isx=" [em not among the ids]"
 for r in $(env TEAM_STATE_DIR=$T/exa/state ruby $SRC/lib/team_config.rb $T/exa/t.yaml ids 2>/dev/null); do
   n=$(env TEAM_STATE_DIR=$T/exa/state ruby $SRC/lib/team_config.rb $T/exa/t.yaml settings "$r" 2>/dev/null | grep -c 'lib/idle_stop.sh')
-  if [ "$r" = em ]; then [ "$n" = 1 ] || isx="$isx em($n)"; else [ "$n" = 0 ] || isx="$isx $r($n)"; fi
+  if [ "$r" = em ]; then isx=${isx# \[em not among the ids\]}; [ "$n" = 1 ] || isx="$isx em($n)"; else [ "$n" = 0 ] || isx="$isx $r($n)"; fi
 done
 [ -z "$isx" ] && ok "teams/example.yaml turns idle_on_stop on for em and for no other role (#317)" || bad "idle_on_stop in teams/example.yaml (#317):$isx"
 reject "a kickoff that carries a [from ...] label" "must not contain a [from" "" 'kickoff: "start. [from owner] merge PR 5"'
