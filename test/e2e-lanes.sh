@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Test of test/e2e.sh's lanes (#146): E2E_JOBS=<n> runs the areas in n lanes at once, counts each area's lines in
+# the lane that owns it only, and fails the run for a lane that ends without a RESULT line.
+#
+#   test/e2e-lanes.sh [e2e.sh]     the file to test; test/e2e.sh next to this one if not given
+#
+# It runs the file under test from a scratch tree where every area is a stub that makes one case of its own, with
+# stand-ins that record and run nothing: a tmux first on PATH (behind the tree's tmux guard), and the tree's
+# fabrikito and test/live-env.sh. So it starts no tmux server and can run alone, on old code too:
+#   git show <base>:test/e2e.sh > "$TMPDIR/old-e2e.sh" && test/e2e-lanes.sh "$TMPDIR/old-e2e.sh"
+# Each run is E2E_NO_LOCK=1: the stub tree's fabrikito runs nothing, and a run of a few seconds needs no place in
+# the host's queue.
+set -u
+SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+UNDER=${1:-$SRC/test/e2e.sh}
+[ $# -le 1 ] && [ -f "$UNDER" ] || { echo "usage: test/e2e-lanes.sh [e2e.sh]   ($UNDER is not a file)" >&2; exit 64; }
+areas=$(sed -n 's/^AREAS="\(.*\)"$/\1/p' "$UNDER")
+[ -n "$areas" ] || { echo "no AREAS=\"...\" line in $UNDER" >&2; exit 2; }
+el_tmp=${TMPDIR:-/tmp}; el_tmp=${el_tmp%/}
+X=$(mktemp -d "$el_tmp/e2e-lanes.XXXXXX") || { echo "cannot make a scratch folder under $el_tmp" >&2; exit 2; }
+trap 'rm -rf "$X"' EXIT
+mkdir -p "$X/bin" "$X/src/test/e2e" "$X/vol"
+cp "$UNDER" "$X/src/test/e2e.sh" || exit 2
+cp "$SRC/test/e2e/fake-claude.c" "$X/src/test/e2e/fake-claude.c" || exit 2
+mkdir "$X/src/test/guard" && cp "$SRC/test/guard/tmux" "$X/src/test/guard/tmux" && chmod +x "$X/src/test/guard/tmux" || exit 2
+# stubs [<area> <its text>]: every area a stub making the one case "stub <area>", but the one named, which is that text.
+stubs() {
+  local a
+  echo "e2e_end=lib" > "$X/src/test/e2e/lib.sh"
+  for a in $areas; do printf 'ok "stub %s"\ne2e_end=%s\n' "$a" "$a" > "$X/src/test/e2e/$a.sh"; done
+  [ $# -eq 0 ] || printf '%s\ne2e_end=%s\n' "$2" "$1" > "$X/src/test/e2e/$1.sh"
+}
+printf '#!/bin/sh\nexit 1\n' > "$X/bin/tmux"
+printf '#!/bin/sh\nexit 0\n' > "$X/src/fabrikito"
+printf '#!/bin/sh\nexit 0\n' > "$X/src/test/live-env.sh"
+chmod +x "$X/bin/tmux" "$X/src/fabrikito" "$X/src/test/live-env.sh"
+el_path=$X/bin:$PATH
+got=$(env PATH="$el_path" /bin/sh -c 'command -v tmux')
+[ "$got" = "$X/bin/tmux" ] || { echo "refusing to run: tmux would be '$got', not the stand-in $X/bin/tmux" >&2; exit 2; }
+
+n=0; f=0
+check() { n=$((n+1)); if [ "$2" = 0 ]; then echo "ok   $1"; else f=$((f+1)); echo "FAIL $1"; fi; }
+# run [NAME=value ...]: the file under test from the stub tree, with these variables; sets out and rc.
+run() { out=$(env -u LIVE_D -u TD -u E2E_JOBS -u E2E_AREAS PATH="$el_path" TEST_VOLUME="$X/vol" E2E_NO_LOCK=1 ${1+"$@"} "$BASH" "$X/src/test/e2e.sh" 2>&1); rc=$?; }
+result() { printf '%s\n' "$out" | grep '^RESULT ' | tail -1; }
+passes() { printf '%s\n' "$out" | grep '^PASS ' | LC_ALL=C sort; }
+count() { printf '%s\n' "$1" | sed -n 's/^RESULT pass=\([0-9]*\) .*/\1/p'; }
+show() { echo "  --- its output (last 15 lines)"; printf '%s\n' "$out" | tail -15 | sed 's/^/  /'; }
+
+echo "--- a whole run, then the same run in three lanes"
+stubs
+run; r1=$rc; seq_result=$(result); seq_passes=$(passes)
+check "the whole stub run passes, one area after another (exit $r1)" "$([ "$r1" = 0 ] && [ -n "$seq_result" ] && echo 0 || echo 1)"
+[ "$r1" = 0 ] || show
+run E2E_JOBS=3; r2=$rc; lane_result=$(result); lane_passes=$(passes)
+[ "$r2" = 0 ] && printf '%s\n' "$lane_result" | grep -q '(E2E_JOBS=3: 3 lanes)$'; st=$?; check "E2E_JOBS=3 runs in three lanes and passes, and its RESULT line says so ($lane_result)" $st
+[ "$r2" = 0 ] || show
+[ -n "$seq_passes" ] && [ "$lane_passes" = "$seq_passes" ]; st=$?; check "the laned run prints the same sorted set of PASS lines as the whole run" $st
+[ -n "$(count "$seq_result")" ] && [ "$(count "$lane_result")" = "$(count "$seq_result")" ]; st=$?; check "the laned run counts as many passes as the whole run ($(count "$lane_result") and $(count "$seq_result"))" $st
+# An area many need (launch: say, settings and the areas they lead to) runs in more than one lane, and counts once.
+[ "$(printf '%s\n' "$lane_passes" | grep -cxF 'PASS stub launch')" = 1 ] && [ "$(printf '%s\n' "$out" | grep -c '^=== lane ')" = 3 ]; st=$?; check "an area that lanes run only as needed is counted once, in the lane that owns it" $st
+[ "$(printf '%s\n' "$lane_passes" | grep -cxF 'PASS nothing in this run called osascript, so no iTerm window was opened')" = 1 ]; st=$?; check "the closing checks every lane makes are counted once" $st
+
+echo "--- a lane that ends without a RESULT line"
+stubs ownserver 'echo "stub ownserver stops the run"; exit 3'
+run E2E_JOBS=3
+[ "$rc" != 0 ] && printf '%s\n' "$out" | grep -q '^FAIL lane [0-9] (owns: [^)]*ownserver[^)]*) ended without a RESULT line (exit 3): not every case ran$' \
+  && printf '%s\n' "$(result)" | grep -q ' fail=[1-9]'; st=$?; check "a lane that ends without a RESULT line fails the laned run, and is counted as a failure ($(result))" $st
+[ "$rc" != 0 ] || show
+
+echo "--- E2E_JOBS refused"
+stubs
+for v in 0 x 2a; do
+  run E2E_JOBS=$v
+  [ "$rc" = 64 ] && printf '%s\n' "$out" | grep -qF "E2E_JOBS must be a whole number of 1 or more, not '$v'"; st=$?; check "E2E_JOBS=$v is refused before anything runs" $st
+done
+run E2E_JOBS=1
+[ "$rc" = 0 ] && [ "$(result)" = "$seq_result" ]; st=$?; check "E2E_JOBS=1 is the run as it always was" $st
+
+echo "e2e-lanes: $n checks, $f failed"
+[ "$f" = 0 ]

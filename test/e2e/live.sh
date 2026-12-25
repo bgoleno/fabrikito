@@ -665,6 +665,11 @@ out=$(PATH=$T/nomktemp:$PATH TMPDIR=$E2L TEST_VOLUME=$VOL $SRC/test/e2e.sh 2>&1)
 out=$($SRC/test/e2e-exit-trap.sh 2>&1); rc=$?
 [ $rc = 0 ] && echo "$out" | grep -qE '^e2e-exit-trap: [1-9][0-9]* checks, 0 failed$' \
   && ok "test/e2e-exit-trap.sh: the exit trap and the cleanup of test/e2e.sh reach no tmux server but the run's own, and a child that exits early cleans up nothing" || { bad "test/e2e-exit-trap.sh (rc=$rc)"; echo "$out"; }
+# test/e2e.sh's lanes (#146), by test/e2e-lanes.sh: E2E_JOBS runs of a stub tree, with the same stand-ins, so they
+# reach no tmux server either. A script of its own, so that it can run alone, on old code too.
+out=$($SRC/test/e2e-lanes.sh 2>&1); rc=$?
+[ $rc = 0 ] && echo "$out" | grep -qE '^e2e-lanes: [1-9][0-9]* checks, 0 failed$' \
+  && ok "test/e2e-lanes.sh: E2E_JOBS counts each area once, in the lane that owns it, and fails the run for a lane that ends without a RESULT line" || { bad "test/e2e-lanes.sh (rc=$rc)"; echo "$out"; }
 # What test/e2e.sh refuses at entry and which repositories its setup may act on, by test/e2e-entry.sh: nested
 # runs again, with stand-ins that record what a run makes, removes and hands to git, and a stand-in git that
 # acts only inside the test's own folders. A script of its own for the same reason.
