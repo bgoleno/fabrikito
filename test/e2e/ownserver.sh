@@ -430,6 +430,20 @@ for c in "up --no-view" "down --yes" "say oa hi-320" "flush oa" "attach oa" "vie
   [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "TEAM_STATE_DIR" && echo "$out" | grep -qF -- "--real-team" && [ ! -e $T/ow3st ] \
     && ok "$c with tmux_server: own, a team file outside teams/ and no TEAM_STATE_DIR is refused before any tmux call or write" || { bad "$c's throwaway refusal in own mode (rc=$rc)"; ow_show; }
 done
+# The same refusal for a file that leaves the key out (#323, sec on #895): own is the default now, so a copy of
+# a real team's file without the key falls under the own-mode rule, never the default server's. Before #323 the
+# rule was the default server's, which a private TMUX_TMPDIR passed: each command runs with one here, so the
+# case fails on that rule's code by the tmux calls it makes, not only by the option's name.
+ow_yaml $T/ow3k.yaml o3k o3k; printf 'state: %s/ow3kst\n' $T >> $T/ow3k.yaml; mkdir -p $T/ow3ktmp
+ow3kf=""
+for c in "up --no-view" "down --yes" "say oa hi-323" "flush oa" "attach oa" "view --print" "titles"; do
+  owr3 TMUX_TMPDIR=$T/ow3ktmp $S -c $T/ow3k.yaml $c
+  { [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "TEAM_STATE_DIR" && echo "$out" | grep -qF -- "--real-team" && [ ! -e $T/ow3kst ]; } \
+    || { ow3kf="$ow3kf [$c: rc=$rc calls=$calls]"; ow_show; }
+done
+! grep -qF tmux_server $T/ow3k.yaml && [ -z "$ow3kf" ] \
+  && ok "a team file without sessions.tmux_server, outside teams/ and with no TEAM_STATE_DIR, is refused by up, down, say, flush, attach, view and titles before any tmux call or write (#323)" \
+  || bad "the throwaway refusal of a team file without the key (#323):$ow3kf"
 # TEAM_STATE_DIR naming the team file's own state folder is no throwaway run: a real team's seats carry the
 # variable when the team was started with it, so a copy of the file used there would reach the real seats.
 owr3 TEAM_STATE_DIR=$T/ow3st $S -c $T/ow3.yaml say oa hi-320

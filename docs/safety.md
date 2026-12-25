@@ -321,14 +321,17 @@ What the rules cannot do:
   - **What the boundary is.** A team whose file leaves out `sessions.tmux_server`, or sets it to `own`,
     runs on a server at the socket `<state>/tmux/server` ([#320](../../../issues/320),
     [The team file](team-file.md#its-parts)), and every fabrikito command names that socket with `-S`.
-    A tmux command that does not name the socket cannot reach the team. So a stray `tmux kill-server`,
-    another team's `down`, or the loss of the default server ends none of its seats (an e2e case runs a
-    `kill-server` with `TMUX` unset and finds both teams' seats still up), and `down` ends the team's
-    sessions by name, never its server.
+    A tmux command that names no socket reaches the team only from a process whose `TMUX` names the
+    team's server: a pane of it, and anything a seat starts. So a stray `tmux kill-server` from
+    elsewhere, another team's `down`, or the loss of the default server ends none of its seats (an e2e
+    case runs a `kill-server` with `TMUX` unset and finds both teams' seats still up), and `down` ends
+    the team's sessions by name, never its server.
   - **What it is not.** Every team runs as one machine user, so any process of that user can name the
-    socket, signal the server or remove the socket file. A seat's own bare `tmux kill-server` still ends
-    its own team, since tmux sets `TMUX` in a pane to that pane's server; and `pkill tmux`,
-    `killall tmux` or a `kill` of the server's pid end any server. So the deny on `tmux kill-server`,
+    socket, signal the server or remove the socket file. Inside the team, tmux sets `TMUX` in every
+    pane to that pane's server, and a seat's tools, subagents and hooks inherit it: any bare tmux
+    command a seat runs reaches its own team, a `send-keys` or a `kill-session` as much as a
+    `kill-server`. And `pkill tmux`, `killall tmux` or a `kill` of the server's pid end any server. So
+    the deny on `tmux kill-server`,
     `tmux kill-session`, `pkill tmux` and `killall tmux` stays. Nothing denies a `kill` of a pid.
     Messaging and session names stay machine-wide: Claude Code's `SendMessage` reaches a seat by its
     session name whatever server it runs on, so `sessions.prefix` must stay unique on the machine. A
