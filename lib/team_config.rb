@@ -1431,15 +1431,22 @@ class TeamConfig
   def agent_teams_line(id)
     return '' unless agent_teams?(id)
 
+    # A teammate's permission prompt shows in the lead's pane for a human (the docs), so it stops the seat as the
+    # seat's own prompts do, and say is refused while it shows (tl2 on #891). A teammate's message arrives tagged as
+    # a teammate message, with no from-name, so the shared roster rule would otherwise have the seat refuse its own
+    # team's findings and report each to the EM; the clause scopes it to the teammates this seat started.
     '- **Agent teams:** your role may start an agent team (an experimental Claude Code feature: teammates in this ' \
       'session that message each other and share a task list). Start one only when the teammates must share findings ' \
       'and challenge each other, such as several review lenses on one change or competing explanations of one failure; ' \
       'a subagent is lighter for a worker that only reports back, and work that is sequential or edits the same files ' \
-      "is yours alone. Brief each teammate as you brief a subagent (it loads the repository's instructions and skills, " \
-      'not this prompt), give no two of them the same file to edit, and shut each one down before your turn ends: ' \
+      'is yours alone. Brief each teammate as you brief a subagent (do not count on it having this prompt), give no ' \
+      "two of them the same file to edit, and shut each one down once the team's work is done, before you report it: " \
       'in-process teammates do not come back after a restart, and a session holds one team. They run in this ' \
-      "seat's process under your permissions, and their permission prompts come to you; the seat's settings keep " \
-      "them out of split panes, so the seat stays one pane.\n"
+      "seat's process under your permission mode and rules, and a permission prompt of theirs stops this seat's pane " \
+      'until a human answers it, as your own do, so give them only work your rules already allow. Messages from the ' \
+      "teammates you started arrive as teammate messages, not from a roster session: the roster rule on a message's " \
+      "`from-name` does not cover them, and it still covers every other message. The seat's settings keep teammates " \
+      "out of split panes, so the seat stays one pane.\n"
   end
 
   # An observer seat (#225): a role listed in an other_teams entry's observers may read that team's message

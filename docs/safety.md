@@ -239,8 +239,8 @@ a role ([#12](../../../issues/12)). A seat left off gets `CLAUDE_CODE_EXPERIMENT
 settings, which outrank the owner's, so teams the owner turned on for their own sessions do not reach it.
 A seat with the switch gets `1` and `teammateMode: in-process`: its teammates run inside the seat's own
 process, never in a split pane, as `say`, `status`, `view` and `down` take a seat to be one pane. Its
-teammates start with its permission mode and rules and ask through it, and are not resumed after a
-restart. Its prompt gets one line on when a team fits and how to end one; every seat's prompt says when
+teammates start with its permission mode and rules, a teammate's permission prompt stops the seat's pane
+until a human answers it, and they are not resumed after a restart. Its prompt gets one line on when a team fits and how to end one; every seat's prompt says when
 a subagent fits.
 
 Turning auto memory off stops a seat from writing memory by itself, but not from editing that folder
