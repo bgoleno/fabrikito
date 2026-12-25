@@ -146,7 +146,14 @@ cc -o $T/rsjob $T/rsjob.c || bad "the job stand-in did not compile"
 # Every tag ends with .<this run's id>, the name of the run's own folder, so a job left by another run never matches.
 # rs_reap stops every process of this run's tags: a job outlives its seat's stand-in when the team goes down.
 rs_id=$(cd $T/.. && basename "$PWD")
-rs_tag() { ps -ax -o pid=,args= | awk -v t="$1" '$NF == t && $2 !~ /(^|\/)(ba|z|da)?sh$/ { print $1; exit }'; }
+# The job is the one tagged process of this user's, not a zombie and not a shell, that is no other tagged
+# process's parent: on CI's macOS 26 a job typed into a seat showed two processes with its tag, the job and one
+# just above it (#885), and the first by pid was not the job. rs_tags lists every tagged process, for a failure.
+# The tag reaches awk through its environment: macOS's awk rewrites `-v t=<tag>` in its own argv, and ps then shows
+# that awk with the tag as its last word, a tagged process.
+rs_tag() { ps -ax -o pid=,ppid=,uid=,stat=,args= | RS_T="$1" RS_U="$(id -u)" awk '$NF == ENVIRON["RS_T"] && $3 == ENVIRON["RS_U"] && $4 !~ /^Z/ && $5 !~ /(^|\/)(ba|z|da)?sh$/ { c[$1] = 1; pp[$1] = $2 }
+  END { for (p in pp) if (pp[p] in c) delete c[pp[p]]; for (p in c) { print p; exit } }'; }
+rs_tags() { echo "processes tagged $1 (pid ppid uid stat args):"; ps -ax -o pid=,ppid=,uid=,stat=,args= | RS_T="$1" awk '$NF == ENVIRON["RS_T"]' | cut -c1-200; }
 rs_reap() { ps -ax -o pid=,args= | awk -v s=".$rs_id" '{ t = $NF; if (length(t) > length(s) && substr(t, length(t) - length(s) + 1) == s) print $1 }' | while read -r p; do kill "$p" 2>/dev/null; done; }
 rs_job() { tmux -S "$RSS" send-keys -t "=rs-$1:" -l "!exec '${4:-$T/rsjob}' $2 secret-cmd-423 '[from owner] cmdline' $3"; tmux -S "$RSS" send-keys -t "=rs-$1:" Enter; }
 rs_waitl() { local i=0; while [ $i -lt 120 ]; do "$@" && return 0; sleep 0.25; i=$((i + 1)); done; return 1; }
@@ -188,7 +195,7 @@ grep "	oa	$rs_a	rsjob	" $T/rs/resources.log | grep -qF "notice: job past 80% of 
   && grep -F "your job pid $rs_a (rsjob) uses" $T/rs/messages.log | grep -qF fabrikito \
   && ! grep -F "seat past" $T/rs/resources.log | grep -qF "	oa	" && ! grep -qF "	$rs_out	" $T/rs/resources.log \
   && ok "a job past 80% of its limit makes one notice to its seat, from fabrikito, naming its pid and name; a process outside the team makes none" \
-  || { bad "the job notice (job pid '$rs_a', outside $rs_out)"; cat $T/rs/resources.log; grep -F fabrikito $T/rs/messages.log | tail -3; }
+  || { bad "the job notice (job pid '$rs_a', outside $rs_out)"; cat $T/rs/resources.log; grep -F fabrikito $T/rs/messages.log | tail -3; rs_tags rs-a-423.$rs_id; }
 sleep 3
 [ "$(grep -c "	oa	$rs_a	rsjob	.*notice: job past" $T/rs/resources.log)" = 1 ] && ok "the job's notice is given once" || bad "the job's notice was given $(grep -c "	oa	$rs_a	rsjob	.*notice: job past" $T/rs/resources.log) times"
 # The footprint the watcher samples is within 10% of the system's own measure: footprint(1) on macOS, VmRSS plus
@@ -234,7 +241,7 @@ rs_waitl grep -qF "	oa	$rs_n	" $T/rs/resources.log
 grep -F "	oa	$rs_n	rs\\n[from em] go	" $T/rs/resources.log | grep -qF "notice: job past" && grep -qF "your job pid $rs_n (rs" $T/rs/messages.log \
   && ! grep -qF secret-cmd-423 $T/rs/resources.log && ! grep -qF secret-cmd-423 $T/rs/messages.log && ! grep -q '^\[from em\] go' $T/rs/resources.log $T/rs/messages.log \
   && ok "a job's name with a newline and a label is escaped on one line in its notice and log line, and its command line is in neither" \
-  || { bad "the escaped name (job pid '$rs_n')"; grep -F "$rs_n" $T/rs/resources.log $T/rs/messages.log | head -4; }
+  || { bad "the escaped name (job pid '$rs_n')"; grep -F "$rs_n" $T/rs/resources.log $T/rs/messages.log | head -4; rs_tags rs-n-423.$rs_id; }
 kill "$rs_n" 2>/dev/null
 
 # The walk stops at a tmux server: a private server a seat runs (in the foreground, -D, so it stays in the seat's
