@@ -3537,12 +3537,13 @@ class TeamConfig
   end
 
   # Whether path p or a folder above it holds a .git of any kind, a link that leads nowhere included, as the stop
-  # gate's dotgit tests it ([ -e ] || [ -L ]).
+  # gate's dotgit tests it ([ -e ] || [ -L ]), or is itself a bare repository's folder: git answers there (rev-parse
+  # exits 0), so the gate runs (sec2 on #886).
   def dot_git_above?(path)
     d = path
     loop do
       g = File.join(d, '.git')
-      return true if File.exist?(g) || File.symlink?(g)
+      return true if File.exist?(g) || File.symlink?(g) || bare_git_dir?(d)
       return false if File.dirname(d) == d
 
       d = File.dirname(d)
@@ -3584,14 +3585,28 @@ class TeamConfig
       return git_dirs_from(g) if File.directory?(g)
       return git_dirs_from_file(d, g) if File.file?(g)
       return [nil, nil, "its .git (#{log_field(g)}) is neither a folder nor a file"] if File.exist?(g) || File.symlink?(g)
+      return git_dirs_from(d) if bare_git_dir?(d)
       return nil if File.dirname(d) == d
 
       d = File.dirname(d)
     end
   end
 
+  # A bare repository's folder, as git's discovery takes one after the folder's own .git: HEAD, objects and refs in it.
+  def bare_git_dir?(dir)
+    File.file?(File.join(dir, 'HEAD')) && File.directory?(File.join(dir, 'objects')) && File.directory?(File.join(dir, 'refs'))
+  end
+
+  # The bytes of path when it is a regular file, else nil. Opened without waiting (a FIFO put there after a test would
+  # hold check), and the file opened is the one tested (sec2 on #886).
+  def plain_file_bytes(path)
+    File.open(path, File::RDONLY | File::NONBLOCK) { |f| f.stat.file? ? f.read.b : nil }
+  end
+
   def git_dirs_from_file(dir, g)
-    gd = git_dir_line(g)
+    # The gitdir line as #git_dir_line reads it, from the file opened as plain_file_bytes opens one.
+    text = plain_file_bytes(g).to_s.force_encoding(Encoding::UTF_8)
+    gd = text.valid_encoding? ? text[/\Agitdir: *([^\r\n]+)/, 1] : nil
     return [nil, nil, "its .git file (#{log_field(g)}) names no git folder"] if gd.nil?
 
     gd = joined(dir, gd)
@@ -3604,9 +3619,10 @@ class TeamConfig
   def git_dirs_from(gd)
     cf = File.join(gd, 'commondir')
     return [gd, gd, nil] unless File.exist?(cf) || File.symlink?(cf)
-    return [nil, nil, "its git folder's commondir (#{log_field(cf)}) is not a plain file"] unless File.file?(cf)
+    text = plain_file_bytes(cf)
+    return [nil, nil, "its git folder's commondir (#{log_field(cf)}) is not a plain file"] if text.nil?
 
-    text = File.read(cf, mode: 'rb').force_encoding(Encoding::UTF_8)
+    text.force_encoding(Encoding::UTF_8)
     return [nil, nil, "its git folder's commondir file (#{log_field(cf)}) is not valid UTF-8"] unless text.valid_encoding?
 
     [gd, joined(gd, text.strip), nil]
@@ -3615,8 +3631,10 @@ class TeamConfig
   # origin's URL as `git remote get-url origin` gives it (what up's setup_refusal compares), read from the
   # repository's config as git reads it (#git_config_entries): [url, nil], [nil, nil] for no origin URL, or
   # [nil, why]. git reads the common config, then the worktree's config.worktree when extensions.worktreeConfig is
-  # on, and get-url gives the first url. Only that file is read: a remote.origin.url in the owner's global or system
-  # config is not seen (git reads those first). An empty url, which newer git takes as clearing the list, is a why.
+  # on, and get-url gives the first url. Only the repository's own files are read: a remote.origin.url in the owner's
+  # global or system config is not seen (git reads those first), nor a url.<base>.insteadOf there, which get-url
+  # applies, so a rewrite there can turn a match into a note or a note into a match (tl on #886). An empty url, which
+  # newer git takes as clearing the list, is a why.
   def origin_url(gd, common)
     entries, why = git_config_entries(File.join(common, 'config'))
     return [nil, why] if why
@@ -3648,9 +3666,12 @@ class TeamConfig
   def git_config_entries(file)
     where = "its config (#{log_field(file)})"
     return [nil, "#{where} is not there"] unless File.exist?(file) || File.symlink?(file)
-    return [nil, "#{where} is not a plain file"] unless File.file?(file)
 
-    text = File.read(file, mode: 'rb')
+    text = plain_file_bytes(file)
+    return [nil, "#{where} is not a plain file"] if text.nil?
+    # git ends a value at a NUL byte, so text after one would be read here and not there (sec2 on #886).
+    return [nil, "#{where} holds a NUL byte"] if text.include?("\0".b)
+
     text = text.byteslice(3..-1) if text.start_with?("\xEF\xBB\xBF".b)
     out = []
     sec = sub = nil
