@@ -557,22 +557,24 @@ rm -f "$T/sstate/notes/w9.md"; sst $T/s; swr=$out
   && ok "session start (#316): a note with no Status line, or no note, gets one line asking for it, right after the note; a note that starts with one does not" \
   || { bad "session start (#316): the Status line hint"; printf '%s\n' "$swp" "---" "$swq" "---" "$swr" | head -30; }
 echo "--- the EM's reminder of the seats without work on its Stop (lib/idle_stop.sh, run directly, #317)"
-# The hook runs as em's would: it asks status --idle for the list, as in the cases above (turn records and notes
+# The hook runs as a seat's would: it asks status --idle for the list, as in the cases above (turn records and notes
 # planted for the main team's seats, a note already there kept aside and put back), and keeps what it showed in
-# <state>/idle/em. Every seat that is up is put in a turn whose note says working; then one seat other than em
-# (isw) is made idle. em is idle too in every case after the first, and must never be listed: it is the hook's own.
-IST=$T/state/turns ISN=$T/state/notes ISR=$T/state/idle/em; mkdir -p -m 700 "$IST" "$ISN"
-isup=""; isw=""
+# <state>/idle/<role>. A narrowed run may have only em up, so the hook runs with the role w1, which is down (a seat
+# that is down is never listed), and em (isw) is the seat it lists; the first case runs it as em too, where em is its
+# own role and must not be listed. Every seat that is up is first put in a turn whose note says working.
+IST=$T/state/turns ISN=$T/state/notes ISR=$T/state/idle/w1; mkdir -p -m 700 "$IST" "$ISN"
+isup=""; isw=em
 for r in $(ruby $SRC/lib/team_config.rb $T/team.yaml ids); do
-  if tmux has-session -t "=tt-$r:" 2>/dev/null; then isup="$isup $r"; [ "$r" = em ] || [ -n "$isw" ] || isw=$r; fi
+  if tmux has-session -t "=tt-$r:" 2>/dev/null; then isup="$isup $r"; fi
   if [ -e "$ISN/$r.md" ]; then mv "$ISN/$r.md" "$T/is-kept-$r.md"; fi
 done
 isrec() { swn=$(date +%s); printf '%s\t%s\tab-317\t%s\n' "$2" $((swn - $3)) $((swn - ${4:-$3})) > "$IST/$1"; }
-# isrun: the hook with em's arguments (fabrikito, the team file, the state folder, the role, the re-check interval
-# in seconds); ISACT=true is a stop the hook already sent back. iso: what it printed; isr: its reason, from the JSON.
+# isrun: the hook with a seat's arguments (fabrikito, the team file, the state folder, the role: w1 unless ISROLE
+# says, the re-check interval in seconds); ISACT=true is a stop the hook already sent back. iso: what it printed;
+# isr: its reason, from the JSON.
 isrun() {
   printf '{"session_id":"s317","hook_event_name":"Stop","stop_hook_active":%s}' "${ISACT:-false}" \
-    | $SRC/lib/idle_stop.sh "${ISF:-$S}" "${ISC:-$T/team.yaml}" $T/state em "${ISRE:-3600}" > $T/is.out 2> $T/is.err; isrc=$?
+    | $SRC/lib/idle_stop.sh "${ISF:-$S}" "${ISC:-$T/team.yaml}" $T/state "${ISROLE:-w1}" "${ISRE:-3600}" > $T/is.out 2> $T/is.err; isrc=$?
   iso=$(cat $T/is.out)
   isr=$(ruby -rjson -e 'j = (JSON.parse(STDIN.read) rescue nil); print j["reason"] if j.is_a?(Hash) && j["decision"] == "block"' < $T/is.out)
 }
@@ -584,19 +586,21 @@ isis() {
   local r=$1; shift
   [ "$r" = "$(printf '%s\n' "$ishead" 'Seats without work (up and idle, and the progress note does not say working):' "$@" "$istail1" "$istail2")" ]
 }
-isx=""; [ -n "$isw" ] || isx=" [no seat but em is up]"
+isx=""; case " $isup " in *" em "*) ;; *) isx=" [em is not up: these cases need it]" ;; esac
+case " $isup " in *" w1 "*) isx="$isx [w1 is up: these cases need it down]" ;; esac
 for r in $isup; do isrec $r working 60 5; swnote $r "Status: working: https://example.invalid/pr/1"; done
 isrun; is0=$isrc:$iso:$(cat $T/is.err)
-isrec em idle 7300; swnote em "Status: free"; isrec "$isw" idle 7200; swnote "$isw" "Status: free"
+isrec em idle 7200; swnote em "Status: free"
+ISROLE=em isrun; isown=$isrc:$iso; [ -e "$T/state/idle/em" ] && isown="$isown [a record]"
 isrun; is1=$isrc; is1r=$isr; is1o=$iso; is1m="$(fs_mode "$T/state/idle" 2>/dev/null) $(fs_mode "$ISR" 2>/dev/null)"
 isrun; is2=$isrc:$iso
 isline=$(printf '  %-5s %-12s %s' "$isw" 'idle 2h' available)
 [ -z "$isx" ] && [ "$is0" = "0::" ] && [ ! -e "$ISR" ] || isx="$isx [nothing to show: $is0]"
+[ "$isown" = "0:" ] || isx="$isx [its own role idle: $isown]"
 [ "$is1" = 0 ] && isis "$is1r" "$isline" || isx="$isx [first stop: rc=$is1 $(swflat "$is1o")]"
-printf '%s\n' "$is1r" | grep -qE '^  em ' && isx="$isx [em is listed]"
 [ "$is1m" = "700 600" ] || isx="$isx [record modes: $is1m]"
 [ "$is2" = "0:" ] || isx="$isx [second stop: $is2]"
-[ -z "$isx" ] && ok "the EM's reminder (#317): with nothing to show it prints nothing and keeps no record; a new seat without work sends the stop back once, with the list (its own role left out) and the fixed advice only; the next stop goes through" \
+[ -z "$isx" ] && ok "the EM's reminder (#317): with nothing to show it prints nothing and keeps no record; a new seat without work sends the stop back once, with the list and the fixed advice only; its own role is never listed; the next stop goes through" \
   || bad "the EM's reminder (#317): a new entry, then nothing new:$(swflat "$isx")"
 # A stop the hook already sent back goes through, whatever is new; the next one shows it. The same seat idle since a
 # new time is new.
@@ -637,10 +641,10 @@ ISC=$T/no-such-team.yaml isrun; [ "$isrc:$iso" = "0:" ] || isx="$isx [no team fi
 rm -f "$ISR"; printf 'kept\n' > $T/is-target; ln -s $T/is-target "$ISR"
 isrun; [ "$isrc:$iso" = "0:" ] && [ "$(cat $T/is-target)" = kept ] && [ -L "$ISR" ] || isx="$isx [record a link: $isrc:$iso]"
 rm -f "$ISR" "$T/is-target"
-printf 'not json' | $SRC/lib/idle_stop.sh $S $T/team.yaml $T/state em 3600 > $T/is.out 2>&1; [ "$?:$(cat $T/is.out)" = "0:" ] || isx="$isx [input not JSON]"
+printf 'not json' | $SRC/lib/idle_stop.sh $S $T/team.yaml $T/state w1 3600 > $T/is.out 2>&1; [ "$?:$(cat $T/is.out)" = "0:" ] || isx="$isx [input not JSON]"
 [ -z "$isx" ] && ok "the EM's reminder (#317): a check that fails lets the stop through and prints nothing: status failing, no team file, a record that is a link (left as it was), input that is not JSON" \
   || bad "the EM's reminder (#317): failures fail open:$(swflat "$isx")"
-rm -f "$T/is-fail" "$T/is.out" "$T/is.err" "$ISR"; rmdir "$T/state/idle" 2>/dev/null
+rm -f "$T/is-fail" "$T/is.out" "$T/is.err" "$ISR" "$T/state/idle/em"; rmdir "$T/state/idle" 2>/dev/null
 for r in $(ruby $SRC/lib/team_config.rb $T/team.yaml ids); do
   rm -f "$IST/$r" "$ISN/$r.md"
   if [ -e "$T/is-kept-$r.md" ]; then mv "$T/is-kept-$r.md" "$ISN/$r.md"; fi
