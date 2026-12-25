@@ -204,7 +204,7 @@ inside a seat of another team on the same tmux server (any session `up` started,
 `TEAM_ROLE`), or when it runs in a pane of a tmux server other than the one `say` addresses, whose seats `say`
 cannot see from there ([#115](../../../issues/115)). A pane of such a server is taken for the owner's when that
 server hosts no team seat ([#322](../../../issues/322)): your own tmux, with the team on
-`sessions.tmux_server: own`. `say` asks that server, through the socket `TMUX` names in the pane, for its
+its own server (the default since 0.5.0). `say` asks that server, through the socket `TMUX` names in the pane, for its
 sessions and its global environment. It sends as `[from owner]` when none of them sets `TEAM_ROLE`, and
 refuses when one does: a session that sets it is a seat of some team (`up` sets it for every seat), and a
 server whose global environment sets it was started from a seat, which copies its environment there. It also refuses when it cannot tell: `TMUX` names no
@@ -259,7 +259,7 @@ delivered as before. A label grants nothing in any case: it is a claim, not an i
 `live-test` is the driver label. `test/live-env.sh run` sets `TEAM_ROLE=live-test`, so a live test that a
 seat drives sends as `[from live-test]`, never as `[from owner]`. No role id can be `live-test`, since role
 ids hold no hyphen. `say` refuses it when it addresses the default tmux server, where the real team runs,
-even with `--default-socket`.
+even with `--real-team`.
 It works that out from `TMUX` and `TMUX_TMPDIR`, before any tmux command. The limit: a real team the owner
 runs on a tmux server other than the default one, and not with `sessions.tmux_server: own`, is not told
 apart from a test team, and can receive `[from live-test]`.
@@ -268,12 +268,12 @@ With `sessions.tmux_server: own` ([#320](../../../issues/320)), `say` decides by
 instead: it accepts `live-test` only when `TEAM_STATE_DIR` names a state folder other than the one the
 team file names itself, as the rule for throwaway teams does
 ([Throwaway teams](commands.md#throwaway-teams)), and refuses it otherwise, even with
-`--default-socket`. So `say` refuses `[from live-test]` to a real team on its own server, in the state
+`--real-team`. So `say` refuses `[from live-test]` to a real team on its own server, in the state
 folder its file names, from its own team file or a copy of it. A `TEAM_STATE_DIR` naming the state
 folder of a team file in `teams/` does not count as one of its own either, nor one whose record
 (`team-file`) names another team file or cannot be read
 ([Throwaway teams](commands.md#throwaway-teams)). And a `say` or `flush` accepted as `live-test` there
-is checked as a throwaway run is, with or without `--default-socket` and whatever its team file
+is checked as a throwaway run is, with or without `--real-team` and whatever its team file
 ([#646](../../../issues/646)): it delivers only to a session that was started with its own team file
 ([#633](../../../issues/633)), so another team file with the same sessions and repository does not
 reach that team's seats, from this checkout or another.
@@ -359,7 +359,7 @@ throwaway run with `sessions.tmux_server: own` ([Throwaway teams](commands.md#th
 team's. The log it would write to is that team's, so it writes nothing into that state folder (no log
 line, no lock, no temporary file) and prints the reason to the terminal only. The state folder a team
 file names itself can be another team's too: a copy of a real team's file names that team's folder, and
-`--default-socket` takes a `live-test` call from the copy past the throwaway rule. The label is refused
+`--real-team` takes a `live-test` call from the copy past the throwaway rule. The label is refused
 there in any case, and that refusal is logged only where the folder's record (`team-file`) names the
 caller's own team file, or the folder is new or empty (the call then makes the record first). Where the
 record names another team file, is missing from a folder that holds files, or cannot be read, nothing

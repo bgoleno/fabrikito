@@ -194,7 +194,7 @@ echo "--- check and up warn about project settings that set the API endpoint, a 
 # counts the teams beside it). Every value planted is the marker v591val, which no line may print. s2 works in the main
 # checkout, so check names that folder once, for both.
 p5=$T/p591; mkdir -p "$p5/main/.claude" "$p5/seat/.claude" "$p5/st/state"
-printf 'team: tp\nrepo: { path: %s/main, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { prefix: tp }\nroles:\n  s1: { title: S, workdir: { type: project, path: %s/seat }, prompt_text: "p" }\n  s2: { title: T, workdir: { type: project, path: %s/main }, prompt_text: "p" }\n' "$p5" "$VOL" "$ROOT" "$p5" "$p5" > "$p5/tp.yaml"
+printf 'team: tp\nrepo: { path: %s/main, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { tmux_server: default, prefix: tp }\nroles:\n  s1: { title: S, workdir: { type: project, path: %s/seat }, prompt_text: "p" }\n  s2: { title: T, workdir: { type: project, path: %s/main }, prompt_text: "p" }\n' "$p5" "$VOL" "$ROOT" "$p5" "$p5" > "$p5/tp.yaml"
 p5c() { TEAM_STATE_DIR=$p5/st/state TEAM_VIEW=0 $S -c "$p5/tp.yaml" "$@" 2>&1; }
 p5clear() { rm -f "$p5/main/.claude/settings.json" "$p5/main/.claude/settings.local.json" "$p5/seat/.claude/settings.json" "$p5/seat/.claude/settings.local.json"; }
 # p5has <output> <file> <who> <key>: one warning line names the file, who works there and the key.

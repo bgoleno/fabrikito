@@ -127,7 +127,7 @@ echo "$out" | grep -qF "no stop was recorded: the machine restarted at" && ok "w
 
 # The default server, here the run's private one: a down leaves the server serving another session, and the
 # watcher ends with nothing to record. A team in default mode watches that server's pid.
-ow_yaml $T/wd.yaml wd wd
+ow_yaml $T/wd.yaml wd wd default
 mkdir -p $T/wdtmux
 wds=$OWT/wdtmux/tmux-$(id -u)/default; wdd=$T/wd/watch
 out=$(env -u TMUX TMUX_TMPDIR=$T/wdtmux TEAM_STATE_DIR=$T/wd TEAM_VIEW=0 $S -c $T/wd.yaml up --no-view 2>&1); rc=$?

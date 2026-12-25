@@ -416,7 +416,7 @@ mkdir -p $T/proj
 # ow <prefix> <role...>: the team file $T/o.yaml. os: fabrikito on it, with the team's state folder.
 ow() {
   { printf 'team: to\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\n' "$T"
-    printf 'storage: { volume: %s, root: %s }\nsessions: { prefix: %s }\nroles:\n' "$VOL" "$ROOT" "$1"; shift
+    printf 'storage: { volume: %s, root: %s }\nsessions: { tmux_server: default, prefix: %s }\nroles:\n' "$VOL" "$ROOT" "$1"; shift
     for r in "$@"; do printf '  %s: { title: R %s, workdir: { type: project, path: %s/proj }, prompt_text: "p" }\n' "$r" "$r" "$T"; done
   } > $T/o.yaml
 }
@@ -545,7 +545,7 @@ while [ -z "$y_tty" ] && [ $y_i -lt 300 ]; do y_tty=$(tmux list-clients -t "$y_h
 y_i=0; until tmux capture-pane -p -t "$y_hid" 2>/dev/null | grep -q '─────'; do [ $y_i -ge 300 ] && break; sleep 0.1; y_i=$((y_i + 1)); done
 y_tn=${y_tty#/dev/}
 { printf 'team: ty\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\n' "$T"
-  printf 'storage: { volume: %s, root: %s }\nsessions: { prefix: ty }\nroles:\n' "$VOL" "$ROOT"
+  printf 'storage: { volume: %s, root: %s }\nsessions: { tmux_server: default, prefix: ty }\nroles:\n' "$VOL" "$ROOT"
   printf "  a: { title: R a, session: '%s', workdir: { type: project, path: %s/proj }, prompt_text: \"p\" }\n" "$y_tn" "$T"
   printf '  b: { title: R b, workdir: { type: project, path: %s/proj }, prompt_text: "p" }\n' "$T"
 } > $T/y.yaml
@@ -599,7 +599,7 @@ echo "--- a project seat's folder is missing: the commands that stop, list or me
 # running seats can still be listed, messaged and stopped; up, migrate and check still refuse, naming it.
 mkdir -p $T/mproj $T/proj
 { printf 'team: tm\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\n' "$T"
-  printf 'storage: { volume: %s, root: %s }\nsessions: { prefix: tm }\nroles:\n' "$VOL" "$ROOT"
+  printf 'storage: { volume: %s, root: %s }\nsessions: { tmux_server: default, prefix: tm }\nroles:\n' "$VOL" "$ROOT"
   printf '  a: { title: R a, workdir: { type: project, path: %s/mproj }, prompt_text: "p" }\n' "$T"
   printf '  b: { title: R b, workdir: { type: project, path: %s/proj }, prompt_text: "p" }\n' "$T"
 } > $T/m.yaml

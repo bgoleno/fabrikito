@@ -337,7 +337,7 @@ team: tv
 repo: { path: $2, github: local/origin.git }
 project: { name: B, url: "https://github.com/users/x/projects/9" }
 storage: { volume: $VOL, root: $ROOT }
-sessions: { prefix: tv }
+sessions: { tmux_server: default, prefix: tv }
 roles:
   em: { title: M, workdir: { type: project, path: $3 }, prompt_text: "p" }
 Y
@@ -394,7 +394,7 @@ team: $2
 repo: { path: $3, github: local/origin.git }
 project: { name: B, url: "https://github.com/users/x/projects/9" }
 storage: { volume: $4, root: $ROOT }
-sessions: { prefix: tv, claude: { $5 } }
+sessions: { tmux_server: default, prefix: tv, claude: { $5 } }
 $6
 roles:
   em: { title: M, workdir: { type: project, path: $T/proj }, prompt_text: "p" }
@@ -912,7 +912,7 @@ team: tcp
 repo: { path: $T/repo, github: local/origin.git }
 project: { name: B, url: "https://github.com/users/x/projects/9" }
 storage: { volume: $VOL, root: $ROOT }
-sessions: { prefix: tcp }
+sessions: { tmux_server: default, prefix: tcp }
 roles:
   em: { title: M, workdir: { type: project, path: $T/proj }, prompt_text: "p" }
 CPY
@@ -1370,7 +1370,7 @@ team: th
 repo: { path: $T/hf768-norepo, github: local/origin.git }
 project: { name: B, url: "https://github.com/users/x/projects/9" }
 storage: { volume: $T/hf768-novol, root: $ROOT }
-sessions: { prefix: th, claude: { } }
+sessions: { tmux_server: default, prefix: th, claude: { } }
 roles:
   em: { title: M, workdir: { type: project, path: $T/proj }, prompt_text: "p" }
 Y
@@ -1476,7 +1476,7 @@ team: te
 repo: { path: $T/repo, github: local/origin.git }
 project: { name: B, url: "https://github.com/users/x/projects/9" }
 storage: { volume: $VOL, root: $ROOT }
-sessions: { prefix: te, claude: { } }
+sessions: { tmux_server: default, prefix: te, claude: { } }
 roles:
   em: { title: M, workdir: { type: project, path: $T/proj }, prompt_text: "p" }
 Y

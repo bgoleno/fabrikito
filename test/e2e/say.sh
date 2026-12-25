@@ -551,7 +551,7 @@ team: tk
 repo: { path: $T/repo, github: local/origin.git }
 project: { name: B, url: "https://github.com/users/x/projects/9" }
 storage: { volume: $VOL, root: $ROOT }
-sessions: { prefix: tk }
+sessions: { tmux_server: default, prefix: tk }
 roles:
   em: { title: M, workdir: { type: project, path: $T/proj }, prompt_text: "p", kickoff: $(lf_yaml "$1") }
 Y

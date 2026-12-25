@@ -15,7 +15,7 @@ team: tx
 repo: { path: $T/repo, github: local/origin.git }
 project: { name: TestBoard, url: "https://github.com/users/x/projects/9" }
 storage: { volume: $VOL, root: $ROOT }
-sessions: { prefix: tx, claude: { wrapper: $T/bin/wrap } }
+sessions: { tmux_server: default, prefix: tx, claude: { wrapper: $T/bin/wrap } }
 roles:
 $roles
 Y
@@ -217,7 +217,7 @@ team: sy
 repo: { path: $T/repo, github: local/origin.git }
 project: { name: TestBoard, url: "https://github.com/users/x/projects/9" }
 storage: { volume: $VOL, root: $ROOT }
-sessions: { prefix: sy, claude: { wrapper: $T/bin/wrap } }
+sessions: { tmux_server: default, prefix: sy, claude: { wrapper: $T/bin/wrap } }
 roles:
 $roles
 Y

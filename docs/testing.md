@@ -19,6 +19,14 @@ test/live-env.sh run "$d" tmux ls                          any command, with TMU
 test/live-env.sh down "$d"                                 stop its tmux server, remove the folder
 ```
 
+A throwaway team file without `sessions.tmux_server` runs on a server of its own, as every team does since
+0.5.0 ([#323](../../../issues/323)): its socket is `$d/state/tmux/server`, the path
+`test/live-env.sh run "$d" ./fabrikito -c /path/to/throwaway.yaml check` prints. Reach it with
+`test/live-env.sh run "$d" tmux -S "$d/state/tmux/server" ls`; a plain `tmux ls` there lists the private
+server under `$d/tmux`, where only a team with `sessions.tmux_server: default` runs. `down` stops both. A
+throwaway team that 0.4.0 started is on that private server, not on its own: stop it with 0.4.0's
+`test/live-env.sh down` before you upgrade, as for a real team ([Release notes: 0.5.0](release-0.5.0.md)).
+
 Always name the throwaway team file with `-c`. The helper drops a seat's `TEAM_CONFIG`, but without `-c`
 the launcher would still fall back to `teams/team.yaml` next to it, which is where a real team's file
 usually is. So `up`, `down` and `migrate` refuse to run without `-c` in the helper's environment, and in
@@ -318,7 +326,9 @@ scratch folder by hand removes `$T_TOP`, since `$T` is the link.
 
 A `TMPDIR` can be at most 65 characters, in the spelling you give and as its real path, with a user id of
 three digits: tmux refuses a socket path over 103 characters, and the run adds 38. The teams the run starts
-on a server of their own (`sessions.tmux_server: own`, [#320](../../../issues/320)) have their socket at
+on a server of their own (`sessions.tmux_server: own`, [#320](../../../issues/320), the default since 0.5.0:
+the run's other team files set `sessions.tmux_server: default`, the server the run's scratch folder holds,
+[#323](../../../issues/323)) have their socket at
 `<state>/tmux/server` under the scratch folder, at most 36 characters past `TMPDIR`, so the same limit covers
 them; a team of yours with that key has its own limit, which `check` shows. A longer `TMPDIR` is refused
 at once, with the limit for your user id, and makes nothing. Folders outside `TMPDIR` are `TEST_VOLUME`'s

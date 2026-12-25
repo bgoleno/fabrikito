@@ -18,7 +18,7 @@ team: tp
 repo: { path: $T/repo, github: local/origin.git }
 project: { name: TestBoard, url: "https://github.com/users/x/projects/9" }
 storage: { volume: $VOL, root: $ROOT }
-sessions: { prefix: tp, claude: { wrapper: $T/bin/wrap } }
+sessions: { tmux_server: default, prefix: tp, claude: { wrapper: $T/bin/wrap } }
 roles:
 $roles
 Y
