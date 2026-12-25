@@ -44,8 +44,9 @@ nt_up_detached() {
   local i; for i in $(seq 1 300); do [ -s "$NT/up.rc" ] && break; sleep 0.2; done
   rc=$(cat "$NT/up.rc" 2>/dev/null); out=$(cat "$NT/up.out" 2>/dev/null)
 }
-# nt_send <role> <PR> <head> <reason>: fabrikito notify from that role.
-nt_send() { local r=$1; shift; nt TEAM_ROLE=$r $S -c $T/nt.yaml notify "$@"; }
+# nt_send <role> <PR> <head> <reason>: fabrikito notify from that role, with TEAM_CONFIG naming the team file as a
+# seat's shell has it.
+nt_send() { local r=$1; shift; nt TEAM_ROLE=$r TEAM_CONFIG=$T/nt.yaml $S -c $T/nt.yaml notify "$@"; }
 nt_calls() { cat $NT/calls 2>/dev/null | grep -c '^--- '; }
 nt_log() { cut -f2-5 $NTST/notify/log 2>/dev/null; }
 nt_rec=$NTST/notify/command.json
@@ -121,9 +122,9 @@ nt $S -c $T/nt.yaml notify 12 $nt_h1 merged; r3=$rc; o3=$out
 # A message refused: a repo.github that would make it start with '-' sends nothing, and the refusal is logged. One
 # with a control character never gets that far: the team file is refused (repo.github must be owner/name).
 nt_yaml $T/nt-dash.yaml "[$NTB/notifier, --topic, team]" "-evil/widgets"
-nt TEAM_ROLE=em $S -c $T/nt-dash.yaml notify 20 $nt_h1 merged; r1=$rc; o1=$out
+nt TEAM_ROLE=em TEAM_CONFIG=$T/nt-dash.yaml $S -c $T/nt-dash.yaml notify 20 $nt_h1 merged; r1=$rc; o1=$out
 nt_yaml $T/nt-ctl.yaml "[$NTB/notifier, --topic, team]" 'acme/wid\tgets'
-nt TEAM_ROLE=em $S -c $T/nt-ctl.yaml notify 21 $nt_h1 merged; r2=$rc; o2=$out
+nt TEAM_ROLE=em TEAM_CONFIG=$T/nt-ctl.yaml $S -c $T/nt-ctl.yaml notify 21 $nt_h1 merged; r2=$rc; o2=$out
 [ $r1 != 0 ] && echo "$o1" | grep -qF "starts with '-'" && nt_log | grep -qxF "20	$nt_h1	merged	message-refused" \
   && [ $r2 != 0 ] && echo "$o2" | grep -qF "repo.github must be owner/name" && [ "$(nt_calls)" = 1 ] \
   && ok "a message that would start with '-' is not sent and is logged; a repo.github with a control character is refused" || { bad "a refused message ($r1 $r2)"; echo "$o1"; echo "$o2"; nt_log; }
@@ -131,7 +132,7 @@ nt TEAM_ROLE=em $S -c $T/nt-ctl.yaml notify 21 $nt_h1 merged; r2=$rc; o2=$out
 # file and reach the check.
 nt_long=$(printf 'a%.0s' $(seq 1 90))/$(printf 'b%.0s' $(seq 1 90))
 nt_yaml $T/nt-long.yaml "[$NTB/notifier, --topic, team]" "$nt_long"
-nt TEAM_ROLE=em $S -c $T/nt-long.yaml notify 22 $nt_h1 outside-author
+nt TEAM_ROLE=em TEAM_CONFIG=$T/nt-long.yaml $S -c $T/nt-long.yaml notify 22 $nt_h1 outside-author
 [ $rc != 0 ] && echo "$out" | grep -qF "longer than 200 characters" && nt_log | grep -qxF "22	$nt_h1	outside-author	message-refused" && [ "$(nt_calls)" = 1 ] \
   && ok "a message over 200 characters is not sent, and the refusal is logged" || { bad "a message over 200 characters (rc=$rc)"; echo "$out"; nt_log; }
 # The record and the once-per-key ledger are the team's: a TEAM_STATE_DIR that disagrees with the team file's own
@@ -140,10 +141,16 @@ nt TEAM_ROLE=em $S -c $T/nt-long.yaml notify 22 $nt_h1 outside-author
 mkdir -p $NT/other/notify
 printf '{"command":["/bin/sh","-c","echo ran > %s/other-ran"],"timeout":2}\n' $NT > $NT/other/notify/command.json
 { cat $T/nt.yaml; echo "state: $NTST"; } > $T/nt-own.yaml
-nt TEAM_ROLE=em TEAM_STATE_DIR=$NT/other $S -c $T/nt-own.yaml notify 31 $nt_h1 merged; r1=$rc; o1=$out
+nt TEAM_ROLE=em TEAM_CONFIG=$T/nt-own.yaml TEAM_STATE_DIR=$NT/other $S -c $T/nt-own.yaml notify 31 $nt_h1 merged; r1=$rc; o1=$out
 nt TEAM_ROLE=em TEAM_CONFIG=$T/nt.yaml $S -c $T/nt-dash.yaml notify 32 $nt_h1 merged; r2=$rc; o2=$out
 [ $r1 != 0 ] && echo "$o1" | grep -qF "refusing to notify for" && [ ! -e $NT/other-ran ] && [ $r2 != 0 ] && echo "$o2" | grep -qF "is not this seat's own" \
   && ok "notify refuses a state folder or a team file that disagrees with the seat's own, and runs no record from another folder" || { bad "notify with another state folder or team file ($r1 $r2)"; echo "$o1"; echo "$o2"; }
+# A seat's shell has TEAM_CONFIG, as it has TEAM_ROLE: notify refuses without it, so a -c naming a team file whose
+# state folder holds a record of its own never runs that record.
+{ cat $T/nt.yaml; echo "state: $NT/other"; } > $T/nt-st.yaml
+out=$(env -u TMUX -u TMUX_TMPDIR -u TEAM_CONFIG -u TEAM_STATE_DIR TEAM_ROLE=em TEAM_VIEW=0 $S -c $T/nt-st.yaml notify 34 $nt_h1 merged 2>&1 </dev/null); rc=$?
+[ $rc != 0 ] && echo "$out" | grep -qF "TEAM_CONFIG is not set" && [ ! -e $NT/other-ran ] \
+  && ok "notify refuses with TEAM_CONFIG unset, and runs no record from the folder another team file names" || { bad "notify with TEAM_CONFIG unset (rc=$rc)"; echo "$out"; }
 
 # A notifier that forks a child and sleeps: both are stopped at the time limit (2s), the failure is logged, and
 # status names it.
@@ -173,7 +180,7 @@ nt $S -c $T/nt.yaml status
 # The notifier's environment is a fixed one: PATH as the launcher sets it, HOME and LANG, and nothing else of the
 # caller's (another PATH, BASH_ENV, PERL5LIB or any other variable).
 echo env > $NT/mode; rm -f "$NT/env"
-nt TEAM_ROLE=em FOO830=caller BASH_ENV=$NT/bash-env PERL5LIB=$NT/plib "PATH=$NT/elsewhere:$PATH" $S -c $T/nt.yaml notify 33 $nt_h1 merged
+nt TEAM_ROLE=em TEAM_CONFIG=$T/nt.yaml FOO830=caller BASH_ENV=$NT/bash-env PERL5LIB=$NT/plib "PATH=$NT/elsewhere:$PATH" $S -c $T/nt.yaml notify 33 $nt_h1 merged
 echo ok > $NT/mode
 [ $rc = 0 ] && grep -qx 'PATH=/usr/bin:/bin:/usr/sbin:/sbin' $NT/env && ! grep -q -e '^FOO830=' -e '^BASH_ENV=' -e '^PERL5LIB=' -e '^TEAM_ROLE=' $NT/env \
   && ok "the notifier runs with a fixed environment, and none of the caller's variables" || { bad "the notifier's environment (rc=$rc)"; echo "$out"; cat $NT/env 2>&1 | head -20; }
