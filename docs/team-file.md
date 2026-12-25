@@ -109,9 +109,10 @@ the reference for each key, and the file to copy.
   Keep `sessions.prefix` unique on the machine in either mode: Claude Code's `SendMessage` addresses a
   seat by its session name across every server. To switch a running team from one server to the other,
   run `down` first, then change the key and run `up`. Each command looks on the server the key names,
-  so with the key changed under running seats it does not find them. `up` then stops at the running
-  seats' worktrees and starts no seat; only a seat that works in a project folder would get a second
-  session beside the running one ([The commands](commands.md#the-commands)). Two team files in `teams/` with one state folder (the same `team:` and no `state:`, or
+  so with the key changed under running seats it does not find them. `up` then starts no seat at all
+  when a seat it would start has a worktree that a running seat works in; only when every seat it would
+  start works in a project folder does it start them, each a second session beside the running one
+  ([The commands](commands.md#the-commands)). Two team files in `teams/` with one state folder (the same `team:` and no `state:`, or
   one `state:`) share one team's records and, in this mode, one server: `check` names the other file.
 - **Removing or renaming a role, or changing `sessions.prefix` or a role's `session`,** changes the
   session names the file gives, while the seats started from the old file keep running under their old

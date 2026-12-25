@@ -19,8 +19,12 @@ look for a running team on the default server. So, for each team whose file leav
 4. Run `up` with 0.5.0.
 
 A team left running across the upgrade is not found by 0.5.0's commands until it is stopped with
-0.4.0: `status` shows its seats down, `say` reaches none of them, and `up` stops at their worktrees,
-while a seat that works in a project folder would get a second session. A throwaway team that 0.4.0
+0.4.0: `status` shows its seats down, `say` reaches none of them, and `up` starts no seat at all when a
+seat it would start has a worktree that a running process still works in. Only when none has (every seat
+it would start works in a project folder, or `up <role>` names only such seats) does it start them, each
+a second session beside its 0.4.0 one. That team then runs without a watcher of its server (`up` warns
+that the watcher of its last run had not ended): a stop of its server is not recorded until `up` is run
+again after the 0.4.0 team is stopped. A throwaway team that 0.4.0
 started under `test/live-env.sh` is the same: stop it with 0.4.0's `test/live-env.sh down`. After the
 upgrade, a plain `tmux ls` does not list a team's seats: `check` prints the socket, and
 `tmux -S <socket> ls` lists them. `--default-socket` is now `--real-team`; the old name still works in
@@ -98,9 +102,10 @@ started it". Stop it with `test/live-env.sh down` or with `down --real-team` und
 
 To move a running team from one server to the other later, stop it first: run `./fabrikito down --yes`,
 then change `sessions.tmux_server` and run `up`. Each command looks for the seats on the server the key names,
-so with the key changed under a running team the running seats are not found. `up` then stops at their
-worktrees and starts no seat; only a seat that works in a project folder would get a second session
-beside the running one.
+so with the key changed under a running team the running seats are not found. `up` then starts no seat
+at all when a seat it would start has a worktree that a running seat works in; only when every seat it
+would start works in a project folder does it start them, each a second session beside the running one,
+and without a watcher of the new server, as above.
 
 ## New
 

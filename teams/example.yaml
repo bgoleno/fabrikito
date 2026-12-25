@@ -92,9 +92,10 @@ sessions:
   # every command that reaches the server, as tmux itself fails every call then. Session names stay
   # machine-wide in SendMessage, so `prefix` must stay unique either way (docs/safety.md).
   # To switch a running team, run `down` first, then set the key and run `up`: each command looks on the
-  # server the key names, so with the key changed under it the running seats are not found: up then stops
-  # at their worktrees and starts no seat, and only a seat that works in a project folder would get a second
-  # session beside the running one. The same holds across the upgrade to 0.5.0 for a team file without the
+  # server the key names, so with the key changed under it the running seats are not found: up then starts
+  # no seat at all when a seat it would start has a worktree a running seat works in, and only when every
+  # seat it would start works in a project folder does it start them, a second session beside each running
+  # one. The same holds across the upgrade to 0.5.0 for a team file without the
   # key: `down` the team with the old version first (docs/release-0.5.0.md).
   # tmux_server: default
   claude:

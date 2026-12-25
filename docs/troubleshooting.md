@@ -83,8 +83,11 @@ Switch a running team only after `down` ([The team file](team-file.md#its-parts)
 
 The team was started by 0.4.0 or older, on the default tmux server, and its team file has no
 `sessions.tmux_server`. Since 0.5.0 that means the team's own server ([#323](../../../issues/323)), so
-every command looks there and finds none of the running seats; `up` stops at their worktrees, and only a
-seat that works in a project folder would get a second session. There is no carry-over: stop the team
+every command looks there and finds none of the running seats. `up` starts no seat at all when a seat it
+would start has a worktree that a running seat works in ("no seat was started"); only when every seat it
+would start works in a project folder does it start them, each a second session beside the running one,
+and with no watcher of its server until `up` runs again after the old team stops ([Release notes:
+0.5.0](release-0.5.0.md)). There is no carry-over: stop the team
 with the old version (`down --yes` from a checkout of 0.4.0, with the same team file), then `up` with
 0.5.0. To keep the team on the default server instead, set `sessions.tmux_server: default` in the team
 file; the running seats are then found again. The seats of a team on its own server are not in a plain
