@@ -3350,7 +3350,10 @@ cmd_notify() {
   # The record and the once-per-key ledger are the team's, in its state folder: a TEAM_STATE_DIR or a -c that
   # disagrees with the seat's own is refused, not followed (as up, down, migrate and pause refuse it).
   refuse_state_mismatch notify 0
-  if [ -n "$SEAT_CONFIG" ] && [ "$(real_path "$SEAT_CONFIG" 2>/dev/null)" != "$(real_path "$CONFIG" 2>/dev/null)" ]; then
+  # A seat's shell has TEAM_CONFIG, as it has TEAM_ROLE (up sets both in every seat's session): without it, a -c
+  # could name any team file, and with it the state folder whose record would run.
+  [ -n "$SEAT_CONFIG" ] || die "notify is run by a seat whose role has may_merge: true, and TEAM_CONFIG is not set (a seat's shell has it)"
+  if [ "$(real_path "$SEAT_CONFIG" 2>/dev/null)" != "$(real_path "$CONFIG" 2>/dev/null)" ]; then
     die "notify: the team file given, $(log_field "$CONFIG"), is not this seat's own ($(log_field "$SEAT_CONFIG"), TEAM_CONFIG as the seat started): notify uses the seat's team, so run it without -c"
   fi
   plan=$(cfg notify_prepare "$1" "$2" "$3") || st=$?

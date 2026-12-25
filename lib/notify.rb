@@ -121,12 +121,13 @@ module NotifyConfig
   end
 
   # The temp folders a seat without roles.<id>.tmpdir writes in: what it inherits as TMPDIR cannot be seen from
-  # here, so the system's temp roots are refused, with the TMPDIR of the shell that runs this.
-  NOTIFY_TEMP_ROOTS = %w[/tmp /private/tmp /var/tmp /private/var/tmp /var/folders /private/var/folders /dev/shm].freeze
+  # here, so the system's temp roots are refused, with the TMPDIR and XDG_RUNTIME_DIR (Linux) of the shell that runs
+  # this.
+  NOTIFY_TEMP_ROOTS = %w[/tmp /private/tmp /var/tmp /private/var/tmp /var/folders /private/var/folders /dev/shm /run/user].freeze
 
   def notify_temp_roots
-    t = env_utf8('TMPDIR').to_s
-    (NOTIFY_TEMP_ROOTS + (t.start_with?('/') ? [t] : [])).uniq
+    extra = %w[TMPDIR XDG_RUNTIME_DIR].map { |v| env_utf8(v).to_s }.select { |t| t.start_with?('/') }
+    (NOTIFY_TEMP_ROOTS + extra).uniq
   end
 
   # The programs every seat gets an Edit deny on: the team file's and the one up recorded (they differ after the

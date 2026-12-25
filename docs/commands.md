@@ -278,8 +278,9 @@ Options:
 - `notify <PR> <head> <reason>` ([#830](../../../issues/830)) tells the owner, through the notifier
   `up` recorded from the team file's `notify:` ([The team file](team-file.md#its-parts)), that a pull request
   needs them or was merged. Part A of the merge policy ([#828](../../../issues/828)).
-  - **Who runs it:** a seat whose role has `may_merge: true` (`TEAM_ROLE`); anyone else is refused, as an
-    accident guard.
+  - **Who runs it:** a seat whose role has `may_merge: true` (`TEAM_ROLE`), from its own shell, which has
+    `TEAM_CONFIG` too; anyone else is refused, as an accident guard. The record and the once-per-key ledger are
+    the seat's team's: a `-c` or `TEAM_STATE_DIR` that disagrees with them is refused.
   - **Its arguments:** `<PR>` is the number, `<head>` the full 40-character commit SHA, and `<reason>` one
     of `gate-change`, `breaking-change`, `merge-rules`, `sec-needed`, `outside-author`, `reviewers-unclear`,
     `owner-question`, `check-failed`, `policy-off` or `merged`. Anything else is refused.
