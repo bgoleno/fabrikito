@@ -498,7 +498,9 @@ seat checks a tag yet: that is the next step of #311.
   writes no record. It never writes the messaging token.
   The seat's `SessionEnd` hook removes the record when it holds the session's own address, and a link at
   the record's path whatever it names (never the file it names), except after `/clear`, after which the same
-  process records it again. `up` removes it before it starts the seat,
+  process records it again. Claude Code 2.1.316 gives that hook no `CLAUDE_CODE_MESSAGING_SOCKET` (observed in
+  a live run on #877), only `CLAUDE_PID`, the claude's process id: without the socket, the hook takes the
+  record whose address holds that process id as the session's own. `up` removes it before it starts the seat,
   and `down --yes` with the seat. Seats are denied `Edit` on the folder, not `Read`: addresses are not
   secret. `status` names a running seat whose record the tag hook would not take as its claude's, and says
   why: a record that is missing, one the hook does not read (a link, a FIFO, a hard link, over 4096 bytes),

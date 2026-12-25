@@ -376,6 +376,17 @@ done
 rm -f "$mtaddr/w1" "$mt/clr.target"
 [ -z "$n888cl" ] && ok "the SessionEnd hook removes a link at the record's path and leaves the file it names, also one that holds its own address (#888)" \
   || bad "the SessionEnd hook removes a link at the record's path and leaves the file it names, also one that holds its own address (#888):$n888cl"
+# Claude Code 2.1.316 gives the SessionEnd hook no CLAUDE_CODE_MESSAGING_SOCKET (qa2's live run on #877). It has
+# CLAUDE_PID, the claude's process id, which is the number in the session's own address: without the variable, the
+# hook names its session by that. Each call here sets both variables itself, as the run's own may hold either.
+rec w1 CLAUDE_CODE_MESSAGING_SOCKET=/tmp/cc-socks-333/783.sock
+clr w1 clear -u CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_PID=783; k1=$([ -f "$mtaddr/w1" ] && echo kept)
+clr w1 logout -u CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_PID=999; k2=$([ -f "$mtaddr/w1" ] && echo kept)
+clr w1 logout -u CLAUDE_CODE_MESSAGING_SOCKET -u CLAUDE_PID; k3=$([ -f "$mtaddr/w1" ] && echo kept)
+clr w1 logout -u CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_PID=78x; k4=$([ -f "$mtaddr/w1" ] && echo kept)
+clr w1 logout -u CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_PID=783; k5=$([ -f "$mtaddr/w1" ] && echo kept)
+n333cp="with no messaging socket in its environment, the SessionEnd hook removes the record whose address holds CLAUDE_PID, keeps it after /clear, and leaves it for another process id, none, or one that is not a number (#333)"
+[ "$k1$k2$k3$k4" = keptkeptkeptkept ] && [ -z "$k5" ] && [ $rc = 0 ] && [ -z "$out" ] && ok "$n333cp" || { bad "$n333cp ($k1/$k2/$k3/$k4/$k5, rc=$rc)"; echo "$out"; }
 
 echo "--- the log hook takes the tag line off (#333)"
 # The same message, logged as sent with message_check off (no tag, no argument) and as sent tagged in warn: the log

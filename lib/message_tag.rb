@@ -469,13 +469,20 @@ def clear_hook(argv)
   j = (JSON.parse(STDIN.read) rescue nil)
   return 0 if j.is_a?(Hash) && j['reason'] == 'clear'
 
-  a = MessageTag.own_address or return 0
+  # The session's own address. Claude Code 2.1.316 gives this hook no CLAUDE_CODE_MESSAGING_SOCKET (qa2's live run on
+  # #877), but it has CLAUDE_PID, the claude's process id, which is the number in the session's own address: without
+  # the variable, a record whose uds: address holds that number is this session's.
+  a = MessageTag.own_address
+  pid = ENV['CLAUDE_PID'].to_s
+  return 0 unless a || pid =~ /\A[1-9][0-9]{0,9}\z/
+
   MessageTag.in_dir(dir) do
     if File.symlink?(role)
       File.unlink(role)
     else
       r, = MessageTag.record_here(role)
-      File.unlink(role) if r && r[0] == a
+      mine = r && (a ? r[0] == a : (MessageTag.uds_parts(r[0]) || [])[1] == pid)
+      File.unlink(role) if mine
     end
   end
   0
