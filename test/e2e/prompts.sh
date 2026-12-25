@@ -569,6 +569,17 @@ echo "$flat" | grep -qF 'Start every message to the owner with `[HH:MM]`, read f
   && echo "$flat" | grep -qF 'and `[YYYY-MM-DD HH:MM]` once the date has changed since your last (past midnight, or a day or more on).' \
   && ok "em's rendered prompt starts every message to the owner with a clock-read [HH:MM], and the date once it has changed" \
   || bad "em's rendered prompt lacks the clock-read timestamp rule for messages to the owner (#486)"
+echo "--- the EM ends every message to the owner with only the open asks a rule reserves for the owner (#872)"
+# Claude Code suggests the owner's next prompt from what the EM writes, and an ask no rule needed, accepted as it
+# was, cost a whole turn. So every message ends with "Waiting on you:" and only the open asks a rule reserves for the
+# owner, each checked at the PR's head and written as the line the owner would type, or "Waiting on you: nothing.";
+# the summary no longer leads with "what needs them", and the relay line folded into this one.
+oa_bad=""
+case "$flat" in *'End it with `Waiting on you:` and only the asks open now that a rule or skill reserves for the owner, each checked against that rule at the PR'"'"'s current head (drop one answered, moot or not required), naming it, with the options and your recommendation, and written as the line the owner would type; or with `Waiting on you: nothing.` (`fabrikito:team-status`, "For the owner", gives the rules and examples).'*) ;; *) oa_bad="$oa_bad [the Waiting on you rule]";; esac
+case "$flat" in *'Lead with what changed. Start every message'*) ;; *) oa_bad="$oa_bad [lead with what changed]";; esac
+case "$flat" in *'what needs them'*|*'Relay decisions that are the owner'*) oa_bad="$oa_bad [an old line is still there]";; esac
+[ -z "$oa_bad" ] && ok "em's rendered prompt ends every message to the owner with Waiting on you: and only the open asks a rule reserves for the owner, as the lines the owner would type, or Waiting on you: nothing. (#872)" \
+  || bad "em's rendered prompt and the asks to the owner (#872):$oa_bad"
 echo "--- em checks every seat for work, and every seat keeps a Status line in its note (#342)"
 # #313 (PR #341) added both rules. em renders near its line cap and later work edits the same lines, so a cut
 # could drop either one. A search of the whole prompt would stay green after a cut (the shared part also says

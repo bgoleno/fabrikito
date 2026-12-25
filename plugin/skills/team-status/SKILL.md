@@ -167,9 +167,31 @@ chase or what is ready.
   by `;`.
 - **Load:** one line for each seat that is up, `<role id>: <load>` (step 7), then each
   `reviewer load:` flag, or `reviewer load: even` when step 7 flagged none.
-- **For the owner:** at most five lines. Lead with what needs the owner: PRs ready to merge (only
-  those that pass step 3, so `/fabrikito:merge-train` would not stop on them at step 4 or 5), and
-  decisions waiting. Then what changed and what is blocked. Name each PR by its full URL.
+- **For the owner:** at most five lines of what changed and what is blocked, each PR by its full URL.
+  Then end, as your role prompt has every message to the owner end, with `Waiting on you:` and one
+  line for each ask, or with `Waiting on you: nothing.` when none is left. Claude Code suggests the
+  owner's next prompt from what you write, and the owner may accept it as it is: an ask listed that no
+  rule needs costs a whole turn of yours, for nothing (#872). An ask is only one of these, open
+  now:
+  - A PR ready to merge: one that passes step 3, so `/fabrikito:merge-train` would not stop on it at
+    step 4 or 5. Write the batch as one line, the PRs in the order to merge them:
+    `/fabrikito:merge-train 861 864`.
+  - A step a rule leaves to the owner to run, naming that rule, written as the command the owner
+    types: for example, activating a live or billable credential in a running application (the
+    shared rule on secrets: the owner's step, so ask them to run it).
+  - A decision that a rule or skill reserves for the owner, naming that rule, with the options and
+    your recommendation. For example: a gate change `fabrikito:merge-train` step 6 stops on (the PR
+    changes the gate's list of checks or `.github/`; an author's `Gate change: yes` only says the
+    author ran the suite whole, and asks nothing of the owner), named as step 6 asks, by the PR, the
+    file and the check; removing a required reviewer (step 5): `drop qa as a reviewer of #873`; code
+    from a fork or another account that is to run on the host (the hard rule on a fork's pull
+    request); or scope, accepting a risk, or anything outward-facing or irreversible (the shared
+    rules).
+
+  Before listing an ask, check it against its rule at the PR's current head, and drop it if it was
+  answered, became moot (the PR merged, closed or moved to a head the rule no longer stops on), or
+  the rule does not require it. Write each ask as the line the owner would type, so a suggestion
+  built from it can be accepted as it is.
 
 Say what you could not check (a command that failed or was denied, a seat you could not see), and
 never present a guess as a state.
