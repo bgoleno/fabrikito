@@ -507,7 +507,8 @@ n333se="status takes an empty record as none and one with no last newline as its
 # does not read (a link, a FIFO, which status must not wait on, a hard link, over 4096 bytes), and one it reads but
 # does not take (a socket made after it, no socket at its address, a file there that is not a socket, a time that
 # does not parse).
-mkdir -p $mt/notsock; : > "$mt/notsock/$cpid.sock"; n888sn=""; f=$mts/addresses/em
+# The record the cases above left is put back after these, for the down cases below.
+mkdir -p $mt/notsock; : > "$mt/notsock/$cpid.sock"; n888sn=""; f=$mts/addresses/em; cp -p "$f" "$mt/rec.saved"
 for c in "link|its record at $f is not one the tag hook reads (it is a symlink)" "fifo|its record at $f is not one the tag hook reads (it is not a regular file)" \
          "hardlink|its record at $f is not one the tag hook reads (it has 2 links)" "big|its record at $f is not one the tag hook reads (it is over 4096 bytes)" \
          "after|its record names uds:$msd/$cpid.sock, with the process id of its claude, but the tag hook does not take it (its socket was made after the record)" \
@@ -531,7 +532,7 @@ for c in "link|its record at $f is not one the tag hook reads (it is a symlink)"
   o=$(mtst); r=$?
   [ $r = 0 ] && printf '%s\n' "$o" | grep -qF "$want" && [ "$(printf '%s\n' "$o" | grep -c '^NOTICE address')" = 1 ] || n888sn="$n888sn [$k: rc=$r $(printf '%s\n' "$o" | grep '^NOTICE address' | mtone - 200)]"
 done
-rm -f "$f" "$mt/rec.good" "$mt/rec.b"
+rm -f "$f" "$mt/rec.good" "$mt/rec.b"; mv "$mt/rec.saved" "$f"
 [ -n "$cpid" ] && [ -z "$n888sn" ] && ok "status names a running seat whose record the tag hook would not read or take, with why, though it has the claude's process id (#888)" \
   || bad "status names a running seat whose record the tag hook would not read or take, with why, though it has the claude's process id (#888):$n888sn"
 TEAM_STATE_DIR=$mts $S -c $T/v.yaml down > $mt/down.out 2>&1; k1=$([ -f $mts/addresses/em ] && echo kept)
