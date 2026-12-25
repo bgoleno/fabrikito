@@ -59,7 +59,7 @@ run E2E_JOBS=3; r2=$rc; lane_result=$(result); lane_passes=$(passes)
 [ -n "$(count "$seq_result")" ] && [ "$(count "$lane_result")" = "$(count "$seq_result")" ]; st=$?; check "the laned run counts as many passes as the whole run ($(count "$lane_result") and $(count "$seq_result"))" $st
 # An area many need (launch: say, settings and the areas they lead to) runs in more than one lane, and counts once.
 [ "$(printf '%s\n' "$lane_passes" | grep -cxF 'PASS stub launch')" = 1 ] && [ "$(printf '%s\n' "$out" | grep -c '^=== lane ')" = 3 ]; st=$?; check "an area that lanes run only as needed is counted once, in the lane that owns it" $st
-[ "$(printf '%s\n' "$lane_passes" | grep -cxF 'PASS nothing in this run called osascript, so no iTerm window was opened')" = 1 ]; st=$?; check "the closing checks every lane makes are counted once" $st
+[ "$(printf '%s\n' "$lane_passes" | grep -cxF 'PASS nothing in this run called osascript, so no iTerm window was opened')" = 1 ]; st=$?; check "the closing checks every lane makes are counted once" $st # portable-ok: the text of the closing check every lane makes, not a call
 
 echo "--- a lane that ends without a RESULT line"
 stubs ownserver 'echo "stub ownserver stops the run"; exit 3'
