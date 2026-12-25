@@ -290,6 +290,10 @@ Options:
   ([#316](../../../issues/316), the design in [#312](../../../issues/312)): each seat that is up and idle
   by its TURN record, and whose progress note does not start with `Status: working`. `status --idle`
   prints only that section, and nothing at all when it is empty; with no such seat, `status` is as it was.
+  `status --idle --tsv` prints the same seats as tab-separated lines (role, class, the time it has been idle
+  since in seconds, the line), for the manager's reminder on its stop ([#317](../../../issues/317),
+  [The reminder on the manager's stop](workflow.md#the-reminder-on-the-managers-stop)); on a failure it prints
+  nothing and exits 1.
   The EM's `team-status` takes its list from `status --idle`. One line per seat: role, its turn, reason.
   ```
   Seats without work (up and idle, and the progress note does not say working):

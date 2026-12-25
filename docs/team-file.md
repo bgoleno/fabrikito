@@ -161,6 +161,11 @@ the reference for each key, and the file to copy.
   marker or that review goes ([#616](../../../issues/616)). With no holder at all, the rules still name
   `sec`, and `check` warns, since no seat can then write a triage record.
   `check` names the holders and each seat's access. See [Second security seat](safety.md#second-security-seat).
+- `idle_on_stop` (per role): `true` or `false`, off by default; `teams/example.yaml` sets it on `em`. When that
+  seat ends a turn and the list of seats without work holds an entry it has not been shown, its stop is sent
+  back once with the list ([#317](../../../issues/317)). `display.idle_recheck` (default `60m`, at least one
+  minute) is how long after it showed a blocked seat it shows that seat again. See
+  [The reminder on the manager's stop](workflow.md#the-reminder-on-the-managers-stop).
   A role added while the team runs is started by the next `up`, but the seats already running do not
   know it until they are restarted: see [What `up` does](how-it-works.md#what-up-does), step 4.
 - `review` (optional): `review.knowledge` lists the role ids that review a pull request that changes a

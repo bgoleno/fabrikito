@@ -16,7 +16,8 @@
 #   view [--print]             open a new iTerm tab with every running seat in a pane: the primary seat
 #                              (display.primary, default the first role) on the left at full height, the others
 #                              in rows on the right; the window is sized to its screen (display.window)
-#   status [--idle]            which seats are up, and where each one works (--idle: the seats without work only)
+#   status [--idle [--tsv]]    which seats are up, and where each one works (--idle: the seats without work only;
+#                              --tsv: as tab-separated lines, for the EM's reminder on its stop, #317)
 #   say <role|all> <message>   type a message into a seat's input box (seats use SendMessage; this is the fallback)
 #   flush <role>               submit, with one Enter, a message fragment say itself left in a seat's input box
 #   attach <role>              attach your terminal to a seat (detach: ctrl-b d)
@@ -2344,10 +2345,18 @@ cmd_view() {
 # decides and writes the lines). Nothing when there is none. Read from files and has-session only: no seat is
 # asked anything. When the lines cannot be worked out it says so, and returns 1: an empty section would read as
 # "every seat has work".
+# With --tsv (status --idle --tsv), the machine form the EM's reminder reads instead (#317, lib/idle_stop.rb): one
+# tab-separated line per seat, and on a failure no line but status 1, which the reminder takes as "let the stop through".
 idle_section() {
-  local r up="" out
+  local r up="" out tsv=${1:-}
   for r in $ROLES; do alive "$r" && up="$up $r"; done
   [ -n "$up" ] || return 0
+  if [ "$tsv" = --tsv ]; then
+    # shellcheck disable=SC2086 # the role list is split on purpose
+    out=$(cfg idle_seats --tsv $up 2>/dev/null) || return 1
+    [ -z "$out" ] || printf '%s\n' "$out"
+    return 0
+  fi
   # shellcheck disable=SC2086 # the role list is split on purpose
   out=$(cfg idle_seats $up 2>/dev/null) || { echo "Seats without work: could not be worked out (lib/team_config.rb idle_seats failed)"; return 1; }
   [ -z "$out" ] || printf '%s\n' "$out"
@@ -2357,7 +2366,11 @@ cmd_status() {
   local r sess where d dq pid own=""
   case ${1:-} in
     '') ;;
-    --idle) [ $# = 1 ] || die "status --idle takes nothing after it"; idle_section; return ;;
+    --idle)
+      # --tsv: the machine form for the EM's reminder on its Stop (#317), the only option --idle takes.
+      case $# in 1) idle_section ;; 2) [ "$2" = --tsv ] || die "status --idle takes nothing after it but --tsv"; idle_section --tsv ;;
+        *) die "status --idle takes nothing after it but --tsv" ;; esac
+      return ;;
     *) die "status takes no argument but --idle (the seats without work only)" ;;
   esac
   # The team's own server (#320): its socket, and whether a server answers there, with its pid. has-session
