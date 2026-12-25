@@ -214,9 +214,19 @@ permissions:
 # beside this one's in the state root (.state/) are found by themselves. List here a team whose state
 # folder is elsewhere (a team pinned to a release: docs/pinned-release.md), and in `observers` the
 # roles of this team the owner allows to read that team's log and notes (never its triage records).
+# That log can carry private security reports sent to the EM, so an observer treats it as a possible
+# security finding not yet rated and sends the EM and one triage holder (sec by default) only a
+# pointer (docs/safety.md); its prompt says so too (#225, #862).
 # A team found by itself can be listed too, to give it observers. `check` lists the other teams.
 # other_teams:
 #   - { state: /path/to/other/team/state, observers: [qa2] }
+
+# Release checkouts (#195; docs/pinned-release.md): the folder that holds one fabrikito checkout per
+# release. Every seat is denied editing each checkout's fabrikito, factory.sh, lib/, roles/, plugin/,
+# teams/ and projects/ there, by glob, so a checkout added later is covered too; a team that does not run
+# from one of them is also denied each checkout's .state/. An absolute path to a folder that is there and
+# holds release checkouts only. Set it in every team file on the host, the pinned team's own included.
+# releases: /path/to/releases
 
 # Memory limits (#422; docs/design-resources.md, section 3). Every key is optional, and the values
 # below are the defaults. Nothing is enforced yet: `check` reads, validates and shows them.
@@ -331,9 +341,11 @@ roles:
     kickoff: >-
       Team session started: you are the @@TITLE@@ (session @@SESSION@@). Your full role
       instructions are in your system prompt. Reply with one line confirming your role and
-      working directory (and, if your progress note names a task, that task and its next step),
-      then wait for @@OWNER@@. Do not message teammates or start work until they give you
-      something to do.
+      working directory (and, if your progress note names a task, that task and its next step).
+      Then do the check of every seat that your role prompt asks for at session start
+      (/fabrikito:team-status), give @@OWNER@@ its report, and write `no work for <role id>: <why>`
+      in your note for each seat without work. Then wait for @@OWNER@@: do not message teammates,
+      assign work or start other work until they give you something to do.
   tl:
     title: Tech Lead
     effort: high

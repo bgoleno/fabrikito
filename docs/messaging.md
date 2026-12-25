@@ -24,8 +24,8 @@ That guards against mistakes, not impersonation, which is the same limit as for 
 
 ## Which messages are held
 
-The launcher sets no `crossSessionInbound`, so Claude Code decides per message from the two sessions'
-permission modes. `bypassPermissions` is one class, and every other mode (`auto`, `acceptEdits`,
+The launcher sets no `crossSessionInbound`, so unless one of your settings files sets it (below), Claude Code
+decides per message from the two sessions' permission modes. `bypassPermissions` is one class, and every other mode (`auto`, `acceptEdits`,
 `dontAsk`, `default`) is the other. Plan mode counts with `bypassPermissions` only in a session that has
 bypass available: a seat with a `permission_mode` other than `bypassPermissions` has bypass switched off
 by its generated settings, so its plan mode is in the second class, and `check` classes a plan mode set
@@ -50,11 +50,40 @@ the EM is pending. `say` is the seats' fallback only for a running seat that `Li
 
 To change the default, set `crossSessionInbound` to `accept`, `hold` or `refuse`. It is read from managed
 settings, then the `--settings` file, then user settings, and the first value found applies. A project or
-local value applies only when it is stricter. `accept` in user settings delivers every message to every
-session you run, from any local session, so think twice before using it with bypass seats. The team file
-has no key for it, and `check` reads no `crossSessionInbound` ([#330](../../../issues/330)): with one set, its
-warning about held messages, or its silence, can be wrong. `dialogExpiry` (`60s`, `5m`, `10m` or `never`) can
-be set only in user or managed settings.
+local `hold` or `refuse` applies over that value when it is stricter (`accept`, then `hold`, then `refuse`),
+and also when none of those three sets a value. A project or local `accept` never applies. A value Claude
+Code does not recognize holds messages while it is in a user, project, local or `--settings` file, unless a
+`refuse` applies, and one in managed settings counts as `refuse`. `accept` in user settings delivers every
+message to every session you run, from any local session, so think twice before using it with bypass seats.
+The team file has no key for it, and the `--settings` file the launcher writes sets none. `dialogExpiry`
+(`60s`, `5m`, `10m` or `never`) can be set only in user or managed settings.
+
+`check` reads `crossSessionInbound` for each seat ([#826](../../../issues/826)), from the files as they are
+when it runs:
+- managed settings: `managed-settings.json` and the `managed-settings.d` folder beside it, in
+  `/Library/Application Support/ClaudeCode` on macOS or `/etc/claude-code` on Linux;
+- user settings: `settings.json` in the config folder the seats use (`CLAUDE_CONFIG_DIR`, or `~/.claude`);
+- the seat's own `.claude/settings.json` and `.claude/settings.local.json`. These differ from seat to seat,
+  and with the branch checked out in a seat's worktree.
+
+It does not read server-managed settings or a macOS configuration profile. Where one of those delivers
+policy, it decides in place of the managed files, and `check` can then be wrong. Its output says so beside every
+line about held messages; with no such line (every seat in one class and no value in any file it reads), it
+says nothing about the setting.
+`--setting-sources` would change which files Claude Code reads, and `check` refuses it in
+`sessions.claude.args`, but a wrapper that adds it is not seen.
+
+For a seat with a value in force, `check` prints one line in place of the held-message warning:
+- `accept`: messages to the seat are never held. Every local Claude session's messages reach it, other teams'
+  and background sessions included, so the prompt's rule on `from-name` is the only filter left.
+- `hold` or `refuse`: messages to the seat are held, or refused, whatever the modes.
+- An unrecognized value: messages are held (refused, for a value in managed settings), naming the file.
+- A file `check` cannot read (no permission, not valid JSON, not a plain file): it could not tell. It never
+  reports the default then.
+
+It prints the value and the file it came from, nothing else of a settings file. Seats with no value in force
+get the warning above, for the messages they would hold. The e2e covers user, project and local settings,
+not managed settings, which a test cannot write.
 
 ## `say`
 
@@ -275,9 +304,9 @@ reads `<log_field failed>`. The escaping is reversible: `printf '%b' "<field>"` 
 the original text.
 
 A `say all` tries every seat but the sender, a seat that is down included, and appends one line per seat
-it tried, in the team file's order ([#289](../../../issues/289)). It writes each line on its own, so
-another append to the log lands between two lines, never inside one, except in a line over 1 KB: bash 3.2
-writes that in 1 KB pieces, and another append can land between them ([#803](../../../issues/803)). The
+it tried, in the team file's order ([#289](../../../issues/289)). `say` writes its record, the one line
+or all of a `say all`'s lines, in one write, as `lib/log_message.sh` writes its line, so another append to
+the log lands before or after it, never inside it, however long its lines are ([#803](../../../issues/803)). The
 fields are as above, with `all:<role>` as the recipient (`all:w1`). A `NOT-DELIVERED` line has a sixth
 field: the reason `say` printed for that seat, after "not delivered: " (`w2 is down (tt-w2)`), escaped as the message is, with
 `; ` between two reasons. A `delivered` line has five fields. A `say all` that is refused before any seat
@@ -327,9 +356,11 @@ FIFO or a hard link (a file with a second name), `say` delivers nothing and writ
 why, says the record could not be written, and exits with status 1. Only a seat could put one there;
 do not delete the file (it may be the real one, with a second name made elsewhere): remove the other
 name, or move this file aside. `say` makes that check before it delivers and again just before it
-appends (`flush` makes it once, just before it appends its line), and the check and the append are
-two steps, so a link put there in the moment between them is written through. `lib/log_message.sh` (below) has no such gap: it opens the log without following a
-symlink and writes only to a regular file with one link, so there a link costs that line.
+appends, and its append has no gap after the check: as `lib/log_message.sh` (below) does, it opens the log
+without following a symlink and writes only to a regular file with one link, so a link put there after the
+check costs the line, which `say` then says it could not write ([#803](../../../issues/803)). `flush` makes
+the check once, just before it appends its line, and the check and its append are two steps, so a link put
+there in the moment between them is written through.
 
 Each `SendMessage` from a seat appends one line in the same format, written by `lib/log_message.sh`, a
 `PostToolUse` and `PostToolUseFailure` hook on `SendMessage` in every seat's settings:
