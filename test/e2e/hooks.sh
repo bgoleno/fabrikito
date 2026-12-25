@@ -433,8 +433,12 @@ TT=$T/state/turns; mkdir -p -m 700 $TT; tsn=$(date +%s)
 tsrow() { $S -c $T/team.yaml status 2>/dev/null | grep -E "^$1 "; }
 tshdr=$($S -c $T/team.yaml status 2>/dev/null | grep -E '^ROLE ')
 tsdown=""; for r in w1 w2; do tmux has-session -t "=tt-$r:" 2>/dev/null || { tsdown=$r; break; }; done
-printf 'working\t%s\tab-12\t%s\n' $((tsn - 150)) $((tsn - 20)) > $TT/em
-tsa=$(tsrow em)
+# The working case reads the last event's age in seconds, so its bounds are measured, not assumed: the clock is read
+# again right before the record is written and right after status reads it, and the age must lie between them. A fixed
+# window from a time read before the two status runs above failed on a loaded runner ("last 32s", sec2 on #881).
+tsn=$(date +%s); printf 'working\t%s\tab-12\t%s\n' $((tsn - 130)) $((tsn - 20)) > $TT/em
+tsa=$(tsrow em); tsa1=$(date +%s)
+tsal=$(echo "$tsa" | sed -nE 's/.* up +working 2m \(last ([0-9]+)s\) .*/\1/p')
 printf 'working\t%s\tab-12\t%s\n' $((tsn - 4000)) $((tsn - 1000)) > $TT/em; tsb=$(tsrow em)
 printf 'idle\t%s\tab-12\t%s\n' $((tsn - 7300)) $((tsn - 7300)) > $TT/em; tsc=$(tsrow em)
 rm -f "$TT/em"; tsd=$(tsrow em)
@@ -444,7 +448,7 @@ printf 'idle\t%s\t\t%s\n' $((tsn + 9000)) $((tsn + 9000)) > $TT/em; tsh=$(tsrow 
 [ -n "$tsdown" ] && { printf 'idle\t%s\t\t%s\n' $((tsn - 60)) $((tsn - 60)) > $TT/$tsdown; tsf2=$(tsrow $tsdown); rm -f "$TT/$tsdown"; }
 tsx=""
 echo "$tshdr" | grep -qE '^ROLE +SEAT +SESSION +STATE +TURN +WORKDIR +EXE$' || tsx="$tsx [header: $tshdr]"
-echo "$tsa" | grep -qE ' up +working 2m \(last 2[0-9]s\) ' || tsx="$tsx [working: $tsa]"
+[ -n "$tsal" ] && [ "$tsal" -ge 20 ] && [ "$tsal" -le $((tsa1 - tsn + 20)) ] || tsx="$tsx [working, last between 20 and $((tsa1 - tsn + 20))s: $tsa]"
 echo "$tsb" | grep -qE ' up +no event 1[67]m ' || tsx="$tsx [stale: $tsb]"
 echo "$tsc" | grep -qE ' up +idle 2h ' || tsx="$tsx [idle: $tsc]"
 echo "$tsd" | grep -qE ' up +\? ' || tsx="$tsx [none: $tsd]"
