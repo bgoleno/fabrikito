@@ -9,8 +9,9 @@
 #       For a peer's message, one line of context: verified, with the role, team, time and id, or not verified
 #       and why. For any other prompt, nothing.
 #
-# It never blocks: its only answer is that line. ruby runs without gems and without RUBYOPT (#808), so nothing in
-# the environment loads code into it or makes it print. A check that fails (ruby that does not start, is killed, or
+# It never blocks: its only answer is that line. ruby runs without gems and without RUBYOPT (#808), so neither a gem
+# nor an option there (-r, -d) loads code into it or makes it print; RUBYLIB and PATH still choose what a require
+# loads and which ruby runs, as for any command a seat runs. A check that fails (ruby that does not start, is killed, or
 # exits with any status but 0) prints nothing, and by the shared prompt's rule the message is then not verified;
 # the failures ruby can see itself leave a line in the failure record. The hook exits 0 whatever happens.
 set -u
