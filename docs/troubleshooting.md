@@ -121,8 +121,8 @@ The system ruby (2.6) does not accept an unquoted URL inside a YAML flow mapping
 ### `up` prints "ATTENTION <role> is not at its input box (a startup dialog?)"
 
 A seat started in a folder Claude Code has not seen stops at a trust dialog until a human answers it
-once (and the first run in bypass mode shows a warning). Run `./fabrikito attach <role>`, answer the
-dialog, and detach with ctrl-b d. See [Safety](safety.md).
+once (and the first run in bypass mode shows a warning). Run the `attach` command the line gives (it names
+the team file with `-c`), answer the dialog, and detach with ctrl-b d. See [Safety](safety.md).
 
 ### The iTerm view does not open: "osascript timed out after 30s"
 

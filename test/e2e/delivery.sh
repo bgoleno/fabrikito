@@ -468,13 +468,25 @@ echo "$sw0" | grep -qE '^swa .* sw-swa +up ' && echo "$sw0" | grep -qE '^swc .* 
   && tmux capture-pane -p -t '=sw-swa:' | grep -qF 'Do you want to proceed?' || bad "test setup (#232): swa and swb up and swc down, then swa at the permission prompt"
 ! echo "$sw0" | grep -qF 'not at their input box' && ! echo "$sw0" | grep -qF 'not at its input box' \
   && ok "status with every running seat at its input box prints no section of seats not at their input box (#232)" || { bad "status with every running seat at its box (#232)"; echo "$sw0" | head -4; }
-[ "$(echo "$sw1" | sed -n 1p)" = "Seats not at their input box (may be waiting on you):" ] && echo "$sw1" | sed -n 2p | grep -qE '^swa: not at its input box: .*fabrikito.* attach swa$' \
+# The attach command names the team file (-c): without it, attach reads teams/team.yaml (tl on #887).
+sw1l2=$(echo "$sw1" | sed -n 2p)
+case $sw1l2 in "swa: not at its input box: "*"fabrikito -c $T/sw.yaml attach swa") sw1ok=1 ;; *) sw1ok=0 ;; esac
+[ "$(echo "$sw1" | sed -n 1p)" = "Seats not at their input box (may be waiting on you):" ] && [ $sw1ok = 1 ] \
   && ok "status lists a seat at a permission prompt first, under its own heading, with the command to attach to it (#232)" || { bad "status lists a seat at a permission prompt first (#232)"; echo "$sw1" | head -4; }
 [ "$(echo "$sw1" | grep -c 'not at its input box')" = 1 ] && ! echo "$sw1" | grep -qE '^swb: ' \
   && ok "status does not list a running seat at its input box beside one at a prompt (#232)" || { bad "status lists a seat at its box (#232)"; echo "$sw1" | grep -F 'input box'; }
 ! echo "$sw1" | grep -qE '^swc: ' && echo "$sw1" | grep -qE '^swc .* sw-swc +down ' \
   && ok "status does not list a seat that is down among the seats not at their input box (#232)" || { bad "status lists a down seat as not at its box (#232)"; echo "$sw1" | grep -F 'swc'; }
-$S -c $T/sw.yaml down --yes >/dev/null 2>&1; rm "$T/fake-swa-prompt.txt"
+# up's own line for a seat that starts at a dialog names the team file too: swc starts at the same prompt.
+cp $T/fake-pp-prompt.txt $T/fake-swc-prompt.txt
+swu=$(TEAM_VIEW=0 $S -c $T/sw.yaml up --no-view swc 2>&1)
+tmux capture-pane -p -t '=sw-swc:' | grep -qF 'Do you want to proceed?' || bad "test setup (#232): swc started at the permission prompt"
+case $swu in
+  *"ATTENTION swc is not at its input box (a startup dialog?): "*"fabrikito -c $T/sw.yaml attach swc, answer it"*)
+    ok "up's line for a seat at a startup dialog gives an attach command that names the team file (#232)" ;;
+  *) bad "up's line for a seat at a startup dialog (#232)"; echo "$swu" | grep -F ATTENTION ;;
+esac
+$S -c $T/sw.yaml down --yes >/dev/null 2>&1; rm "$T/fake-swa-prompt.txt" "$T/fake-swc-prompt.txt"
 
 TEAM_STATE_DIR=$T/state
 e2e_end=delivery # the last line: test/e2e.sh checks that the file ran to here

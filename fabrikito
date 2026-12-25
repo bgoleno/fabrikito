@@ -2184,13 +2184,14 @@ cmd_up() {
     sleep 1
   done
   # A seat started in a folder Claude Code has not seen stops at a trust dialog (and the first
-  # bypass-permissions run at a warning) until a human answers once. Say which seats those are.
+  # bypass-permissions run at a warning) until a human answers once. Say which seats those are, with an attach
+  # command that names the team file, as status's list does (#232).
   sleep 6
   echo
   for r in $roles; do
     alive "$r" || continue
     if [ "$(box_state "$r" | cut -f1)" != empty ]; then
-      echo "ATTENTION $r is not at its input box (a startup dialog?): $SELF_Q attach $r, answer it, detach (ctrl-b d)"
+      echo "ATTENTION $r is not at its input box (a startup dialog?): $SELF_Q -c $CONFIG_Q attach $r, answer it, detach (ctrl-b d)"
     fi
   done
   # The watcher of the server the seats run on (#324): started now if none runs, also when no seat started.
@@ -2490,14 +2491,16 @@ EOF
 # box_state does not tell one from another, and what to do is the same, attach and look. A seat that is down is
 # not read, nor a session that is another team's (foreign_session: status gives its NOTICE further down, and its
 # pane is not this team's to judge). With no seat to list, nothing is printed, so status prints what it did
-# before. Nothing is typed into any seat: status only reads.
+# before. Nothing is typed into any seat: status only reads. The attach command names the team file (-c): the
+# owner runs status as fabrikito -c teams/<team>.yaml status, with no TEAM_CONFIG, and attach without -c reads
+# teams/team.yaml, another team's file or none (tl on #887).
 status_not_at_box() {
   local r st out=""
   for r in $ROLES; do
     alive "$r" || continue
     [ -z "$(foreign_session "$r")" ] || continue
     st=$(box_state "$r")
-    case ${st%%	*} in empty|text) ;; *) out="$out$r: not at its input box: $SELF_Q attach $r"$'\n' ;; esac
+    case ${st%%	*} in empty|text) ;; *) out="$out$r: not at its input box: $SELF_Q -c $CONFIG_Q attach $r"$'\n' ;; esac
   done
   [ -n "$out" ] || return 0
   echo "Seats not at their input box (may be waiting on you):"
