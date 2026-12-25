@@ -16,7 +16,7 @@
 #   view [--print]             open a new iTerm tab with every running seat in a pane: the primary seat
 #                              (display.primary, default the first role) on the left at full height, the others
 #                              in rows on the right; the window is sized to its screen (display.window)
-#   status                     which seats are up, and where each one works
+#   status [--idle]            which seats are up, and where each one works (--idle: the seats without work only)
 #   say <role|all> <message>   type a message into a seat's input box (seats use SendMessage; this is the fallback)
 #   flush <role>               submit, with one Enter, a message fragment say itself left in a seat's input box
 #   attach <role>              attach your terminal to a seat (detach: ctrl-b d)
@@ -2339,8 +2339,27 @@ cmd_view() {
   fi
 }
 
+# idle_section: status's "Seats without work" (#316): the seats that are up, idle by their turn record, and whose
+# progress note does not say working, or says it while idle past display.idle_after (lib/team_config.rb idle_seats
+# decides and writes the lines). Nothing when there is none. Read from files and has-session only: no seat is
+# asked anything. When the lines cannot be worked out it says so, and returns 1: an empty section would read as
+# "every seat has work".
+idle_section() {
+  local r up="" out
+  for r in $ROLES; do alive "$r" && up="$up $r"; done
+  [ -n "$up" ] || return 0
+  # shellcheck disable=SC2086 # the role list is split on purpose
+  out=$(cfg idle_seats $up 2>/dev/null) || { echo "Seats without work: could not be worked out (lib/team_config.rb idle_seats failed)"; return 1; }
+  [ -z "$out" ] || printf '%s\n' "$out"
+}
+
 cmd_status() {
   local r sess where d dq pid own=""
+  case ${1:-} in
+    '') ;;
+    --idle) [ $# = 1 ] || die "status --idle takes nothing after it"; idle_section; return ;;
+    *) die "status takes no argument but --idle (the seats without work only)" ;;
+  esac
   # The team's own server (#320): its socket, and whether a server answers there, with its pid. has-session
   # comes first, so with no server status still makes no call but has-session and each seat's lookup (see below).
   if [ -n "$OWN_SOCK_DIR" ]; then
@@ -2357,6 +2376,8 @@ cmd_status() {
   local turns turn
   # shellcheck disable=SC2086 # the role list is split on purpose
   turns=$(ruby --disable-gems "$HERE/lib/turn_state.rb" show "$STATE" $ROLES 2>/dev/null) || turns=""
+  # The seats without work first (#316), above the table, so the reader who looks for them sees them at once.
+  idle_section || true
   printf '%-5s %-36s %-18s %-6s %-24s %s  %s\n' ROLE SEAT SESSION STATE TURN WORKDIR EXE
   # WORKDIR and EXE are shown as log_field shows a field (#561): a control or bidi character in a seat's folder or
   # in the state folder (where the claude copy is) would act on the terminal. What is used is the path itself.
@@ -4196,7 +4217,7 @@ case ${1:-} in up | status | view | titles | say | flush | attach | migrate | do
 case "${1:-}" in
   check) cmd_check ;;
   up) shift; cmd_up "$@" ;;
-  status) cmd_status ;;
+  status) shift; cmd_status "$@" ;;
   view) shift; cmd_view "$@" ;;
   titles) shift; cmd_titles "$@" ;;
   say) shift; cmd_say "$@" ;;

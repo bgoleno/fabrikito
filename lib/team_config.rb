@@ -161,7 +161,7 @@ TESTING_DEFAULT_PACE = 'balanced'
 # would be another key here, with its folder in REVIEW_FOLDERS.
 REVIEW_KEYS = %w[knowledge].freeze
 REVIEW_FOLDERS = { 'knowledge' => 'plugin/skills/knowledge/' }.freeze
-DISPLAY_KEYS = %w[iterm primary window].freeze
+DISPLAY_KEYS = %w[iterm primary window idle_after].freeze
 PROJECT_KEYS = %w[name url].freeze
 EFFORTS = %w[low medium high xhigh max].freeze
 REPO_KEYS = %w[path github base gate gate_timeout gate_max_blocks bootstrap copy docs_repos].freeze
@@ -792,6 +792,14 @@ class TeamConfig
 
   def view_window
     (display['window'] || 'full').to_s
+  end
+
+  # display.idle_after (#316): how long a seat whose progress note says working may be idle before status lists it
+  # among the seats without work, in whole seconds. 30 minutes by default.
+  def idle_after
+    s = duration_seconds(display.key?('idle_after') ? display['idle_after'] : '30m', 'display.idle_after').to_i
+    die "display.idle_after: #{display['idle_after']} is under 1 minute" if s < 60
+    s
   end
 
   def owner
@@ -1890,6 +1898,92 @@ class TeamConfig
   # Edit rules for a seat's note: as configured and as its real path, glob characters escaped.
   def note_rules(id)
     [spelled(note_path(id)), real_path(note_path(id))].uniq.map { |p| "Edit(/#{glob_escape(p)})" }
+  end
+
+  # The first line of a seat's progress note, for status's seats without work (#316): '' when there is no note,
+  # :unread when it is anything but a regular file (a link, a FIFO, a folder) or cannot be read. The note is the
+  # seat's own file, which another seat reads in status: it is opened without following a link and without waiting
+  # (a FIFO put there after the lstat), and the open file must be the one lstat saw. Only its first 4 KiB are read.
+  def note_first_line(path)
+    st = File.lstat(path)
+    return :unread unless st.file?
+
+    File.open(path, File::RDONLY | File::NOFOLLOW | File::NONBLOCK) do |f|
+      fs = f.stat
+      return :unread unless fs.file? && fs.dev == st.dev && fs.ino == st.ino
+
+      f.read(4096).to_s.b.split("\n", 2).first.to_s.chomp("\r")
+    end
+  rescue Errno::ENOENT
+    ''
+  rescue SystemCallError, IOError
+    :unread
+  end
+
+  # How many characters of a seat's own text status shows (#316): enough for a Status line's named thing and its URL,
+  # and a fixed bound on what one seat puts where another reads it.
+  IDLE_TEXT_MAX = 200
+
+  # The note's reason for the seats without work: :working, or the reason status shows. The text after
+  # "Status: waiting:" is cut at IDLE_TEXT_MAX characters (bytes, in text that is not valid UTF-8), then escaped as
+  # log_field escapes a field: it is another seat's text.
+  def note_reason(line)
+    return 'note not read' if line == :unread
+    return :working if line.start_with?('Status: working'.b)
+    return 'available' if line.start_with?('Status: free'.b)
+    return 'no Status line' unless line.start_with?('Status: waiting:'.b)
+
+    t = line.byteslice(16..-1).to_s.dup.force_encoding('UTF-8')
+    t = t.b unless t.valid_encoding?
+    t = t.strip
+    cut = t.length > IDLE_TEXT_MAX
+    "blocked on: #{log_field(t[0, IDLE_TEXT_MAX])}#{cut ? '...' : ''}"
+  end
+
+  # status's "Seats without work" (#316, the design in #312): for the seats given, which status found up, in the
+  # order given, the lines of the section, or none. A seat is listed when its turn record (#315, lib/turn_state.rb)
+  # says idle, or working with no event for TurnState::STALE (an interrupted turn fires no event, so the record
+  # cannot vouch for it: idle since its last event), and its note's first line is not "Status: working"; or it is
+  # such a line and the seat has been idle longer than display.idle_after. A seat with no turn record it can read
+  # is listed whatever its note says, as "no turn record" with the note's reason: nothing shows it is in a turn.
+  # The ages are computed; the only text from a seat's file is the waiting reason, cut and escaped above.
+  def idle_seats(ids)
+    Dir.chdir(__dir__) { require './turn_state' }
+    now = Time.now.to_i
+    dir = TurnState.dir_of(state_dir)
+    safe = begin
+      File.lstat(dir).directory?
+    rescue SystemCallError
+      false
+    end
+    limit = idle_after
+    lines = ids.select { |id| roles.key?(id) }.map do |id|
+      rec = safe ? TurnState.read(File.join(dir, id)) : nil
+      why = note_reason(note_first_line(note_path(id)))
+      unless rec.is_a?(Hash) && rec[:since] <= now && rec[:last] <= now
+        next ['?', "no turn record (note: #{why == :working ? 'says working' : why})"]
+      end
+
+      if rec[:state] == 'idle'
+        age = now - rec[:since]
+        col = "idle #{TurnState.age(age)}"
+      elsif rec[:state] == 'working' && now - rec[:last] > TurnState::STALE
+        age = now - rec[:last]
+        col = "no event #{TurnState.age(age)}"
+      else
+        # In a turn, or any other state: waiting at a permission prompt (#863, the EM's call on #316) has work and
+        # is blocked on a person, which the TURN column already shows, so it is never a seat without work.
+        next nil
+      end
+      next nil if why == :working && age <= limit
+
+      [col, why == :working ? "says working, #{col}" : why]
+    end
+    rows = ids.select { |id| roles.key?(id) }.zip(lines).reject { |_, l| l.nil? }
+    return [] if rows.empty?
+
+    ['Seats without work (up and idle, and the progress note does not say working):'] +
+      rows.map { |id, (col, why)| format('  %-5s %-12s %s', id, col, why) }
   end
 
   # Edit allow on everything in the seat's own temp folder (roles.<id>.tmpdir, #252), in both
@@ -3619,6 +3713,7 @@ class TeamConfig
     die 'display.iterm must be true or false' unless [true, false].include?(view_iterm)
     die "display.window must be 'full' or 'keep'" unless %w[full keep].include?(view_window)
     die "display.primary '#{view_primary}' is not a role id (roles: #{roles.keys.join(' ')})" unless roles.key?(view_primary)
+    idle_after
     bad = claude.keys - CLAUDE_KEYS
     die "unknown key(s) under 'sessions.claude': #{bad.join(', ')}" unless bad.empty?
     die 'repo.gate must be a non-empty command' if repo.key?('gate') && !(repo['gate'].is_a?(String) && !repo['gate'].strip.empty?)
@@ -3793,6 +3888,10 @@ when 'write_start_record' then cfg.write_start_record(args.fetch(0) { die 'write
 when 'start_drift'
   # puts of an empty list would print an empty line.
   lines = cfg.start_drift(args)
+  puts lines unless lines.empty?
+when 'idle_seats'
+  # status (#316): the seats it found up, in roster order. puts of an empty list would print an empty line.
+  lines = cfg.idle_seats(args)
   puts lines unless lines.empty?
 when 'get'
   key = args.fetch(0) { die 'get needs a key' }
