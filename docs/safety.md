@@ -240,7 +240,8 @@ settings, which outrank the owner's, so teams the owner turned on for their own 
 A seat with the switch gets `1` and `teammateMode: in-process`: its teammates run inside the seat's own
 process, never in a split pane, as `say`, `status`, `view` and `down` take a seat to be one pane. Its
 teammates start with its permission mode and rules, a teammate's permission prompt stops the seat's pane
-until a human answers it, and they are not resumed after a restart. Its prompt gets one line on when a team fits and how to end one; every seat's prompt says when
+until a human answers it, and they are not resumed after a restart. The team's messages, between
+teammates too, go into the message log in full under the seat's role, as the seat's own do. Its prompt gets one line on when a team fits and how to end one; every seat's prompt says when
 a subagent fits.
 
 Turning auto memory off stops a seat from writing memory by itself, but not from editing that folder
