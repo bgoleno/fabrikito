@@ -450,11 +450,14 @@ seat checks a tag yet: that is the next step of #311.
   - A recorded address counts while the socket there is the one the record was written for: a socket of
     this user's, made no later than the record (Claude Code makes its socket before the session-start hook
     runs). A socket made later belongs to a later process, such as one given the process id of a seat that
-    ended without its `SessionEnd` hook. A record is never read through a linked address folder.
+    ended without its `SessionEnd` hook. A record is never read through a linked address folder: it is opened
+    by its name in the folder tested, without following a link or waiting on a FIFO, and must be a regular
+    file of this user's with one link, at most 4096 bytes, whose time is exactly one in the tag's format.
   - The lookup takes an address only in the folder of the session's own address (Claude Code's socket
     folder), the whole folder spelt the same, with no empty, `.` or `..` part. The process the address
     names must be a claude process itself, named as `status` finds a seat's claude, and its tty must be a
-    roster session's pane. With no address of its own (`CLAUDE_CODE_MESSAGING_SOCKET` unset or empty), the
+    roster seat's own pane: the active pane of the session's current window, as `status` reads it, not a
+    second window or pane in that session. With no address of its own (`CLAUDE_CODE_MESSAGING_SOCKET` unset or empty), the
     hook makes no lookup.
 
   Everything else goes out untouched, and the hook makes no decision: a subagent, an outside session,
@@ -462,7 +465,9 @@ seat checks a tag yet: that is the next step of #311.
 - **What the sending seat sees.** Nothing of the tag: its tool call and the tool result show its own text
   (observed on Claude Code 2.1.316, #326). The hook returns the whole tool input with only `message`
   changed. The message log records the text as the seat wrote it: the log hook takes the sender's own tag
-  line off. A message that already ends in a tag line (a forwarded one) gets the sender's tag after it.
+  line off when this send made it, that is when the recipient is a roster seat and the tag's time is at most
+  60 s old. An earlier tag of the sender's that ends a text sent outside the roster, or sent again later,
+  stays, and so does the tag of a send held longer than that at a permission prompt. A message that already ends in a tag line (a forwarded one) gets the sender's tag after it.
   Only the last line is a message's tag, and the log keeps a forwarded tag as text.
 - **Permission modes.** In `bypassPermissions` and `default` the changed input alone is sent. In `auto` it
   is sent only with an `allow`, so there the hook allows the send, and only when it tagged the message in
@@ -489,12 +494,17 @@ seat checks a tag yet: that is the next step of #311.
   `SessionStart` hook writes its own messaging address (from `CLAUDE_CODE_MESSAGING_SOCKET`, which Claude
   Code gives a hook) and the UTC time to `<state>/addresses/<role>`, through a new file renamed into
   place, so a link at that path is replaced, not written through. The folder and the record are
-  owner-only. It never writes the messaging token.
-  The seat's `SessionEnd` hook removes the record when it holds the session's own address, except after
-  `/clear`, after which the same process records it again. `up` removes it before it starts the seat,
+  owner-only: a folder that is already there with group or other bits is brought to owner-only, or the hook
+  writes no record. It never writes the messaging token.
+  The seat's `SessionEnd` hook removes the record when it holds the session's own address, and a link at
+  the record's path whatever it names (never the file it names), except after `/clear`, after which the same
+  process records it again. `up` removes it before it starts the seat,
   and `down --yes` with the seat. Seats are denied `Edit` on the folder, not `Read`: addresses are not
-  secret. `status` names a running seat whose record is missing or names another process than its
-  claude; a reply to that seat by its address then costs the lookup (at most 2 s) instead of a file read.
+  secret. `status` names a running seat whose record the tag hook would not take as its claude's, and says
+  why: a record that is missing, one the hook does not read (a link, a FIFO, a hard link, over 4096 bytes),
+  one that names another process, or one with the claude's process id that the hook does not take (no socket
+  at the address, one made after the record, a time that does not parse). `status` reads the records as the
+  hook does. A reply to that seat by its address then costs the lookup (at most 2 s) instead of a file read.
   That the address is in the session-start hook's environment, and that it stays the same for a session,
   is a live check this repository has not yet run.
 - **Checking a tag by hand.** `ruby lib/message_tag.rb verify <key file>` reads a message on stdin and

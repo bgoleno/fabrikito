@@ -7,6 +7,7 @@
 #   message_tag.rb verify <key file>              the message on stdin; one line, verified or not and why
 #   message_tag.rb record <address folder> <role> SessionStart: this seat's messaging address, in its record
 #   message_tag.rb clear <address folder> <role>  SessionEnd: the record removed, if it is this session's
+#   message_tag.rb notices <address folder> [<role>=<pid> ...]   status: each running seat's record as the hook reads it
 #
 # The tag line: [fabrikito tag v1 team=<team> role=<role> sent=<time> mac=<32 hex digits>]
 # - The MAC is HMAC-SHA256 with the team key (OpenSSL::HMAC, in the system ruby), cut to 32 hex digits (128 bits).
@@ -128,25 +129,76 @@ module MessageTag
     raise "the key could not be read (#{e.class.name.sub('Errno::', '')})"
   end
 
-  # An address record: <address folder>/<role>, one line, the address and the UTC time it was written, a tab
-  # apart. nil when it is missing or not a small regular file of this user's with one link, and when the address
-  # folder is a link or not this user's folder: a record is never read through a linked folder.
-  def record(dir, role)
+  RECORD_MAX = 4096
+
+  # Runs the block with dir, a real folder of this user's, as the current folder, and returns the block's value; nil
+  # when dir is a link or not this user's folder. The folder entered must be the one tested (the same device and
+  # inode), so a file the block opens by its name alone is in that folder, whatever is put at dir's path meanwhile:
+  # one step, where an lstat of the folder and then an open by the whole path are two (sec on #877). The block gets
+  # the folder's lstat. ruby 2.6 has no openat; the hooks are short-lived processes of their own, so changing their
+  # current folder for the block is safe.
+  def in_dir(dir)
     d = File.lstat(dir)
     return nil unless d.directory? && d.uid == Process.euid
 
-    File.open(File.join(dir, role), File::RDONLY | File::NOFOLLOW | File::NONBLOCK) do |f|
-      st = f.stat
-      return nil unless st.file? && st.uid == Process.euid && st.nlink == 1 && st.size <= 4096
+    Dir.chdir(dir) do
+      c = File.stat('.')
+      return nil unless c.dev == d.dev && c.ino == d.ino
 
-      # Read to the same limit, which holds even if the file grew after the stat.
-      s = f.read(4097).to_s
-      return nil if s.bytesize > 4096
+      yield d
+    end
+  end
+
+  # [[address, time], nil] for the record <role> in the current folder (in_dir), else [nil, [kind, why]]. Opened
+  # without following a link and without waiting on a FIFO; what was opened must be a regular file of this user's
+  # with one link and at most RECORD_MAX bytes, read to that limit, which holds even if the file grew after the stat.
+  def record_here(role)
+    File.open(role, File::RDONLY | File::NOFOLLOW | File::NONBLOCK) do |f|
+      st = f.stat
+      return [nil, [:unread, 'it is not a regular file']] unless st.file?
+      return [nil, [:unread, "it is not this user's"]] unless st.uid == Process.euid
+      return [nil, [:unread, "it has #{st.nlink} links"]] unless st.nlink == 1
+
+      s = st.size <= RECORD_MAX ? f.read(RECORD_MAX + 1).to_s : ''
+      return [nil, [:unread, "it is over #{RECORD_MAX} bytes"]] if st.size > RECORD_MAX || s.bytesize > RECORD_MAX
 
       a, t = s.chomp.split("\t", 2)
-      a && !a.empty? ? [a, t] : nil
+      a && !a.empty? ? [[a, t], nil] : [nil, [:none, 'it holds no address']]
     end
-  rescue SystemCallError
+  rescue Errno::ENOENT
+    [nil, [:none, 'there is none']]
+  rescue Errno::ELOOP, Errno::EMLINK
+    [nil, [:unread, 'it is a symlink']]
+  rescue SystemCallError => e
+    [nil, [:unread, "it could not be read (#{e.class.name.sub('Errno::', '')})"]]
+  end
+
+  # An address record: <address folder>/<role>, one line, the address and the UTC time it was written, a tab apart.
+  # [[address, time], nil], or [nil, [kind, why]]: :none when there is no record or it holds no address, :unread when
+  # it is not one the tag hook reads (record_here), or the address folder is a link or not this user's folder: a
+  # record is never read through a linked folder (in_dir).
+  def record_why(dir, role)
+    in_dir(dir) { record_here(role) } || [nil, [:unread, "the address folder is a link or not this user's folder"]]
+  rescue Errno::ENOENT
+    [nil, [:none, 'there is none']]
+  rescue SystemCallError => e
+    [nil, [:unread, "the address folder could not be read (#{e.class.name.sub('Errno::', '')})"]]
+  end
+
+  # [address, time], or nil for a record the tag hook does not read.
+  def record(dir, role)
+    record_why(dir, role)[0]
+  end
+
+  # The record's time, or nil when it is not exactly a time in TIME_FORMAT: one that does not match, or one ruby would
+  # read as another (a month 13 raises, a February 30 becomes March 2), so a time that does not parse is never a
+  # failure of the hook (#888).
+  def record_time(t)
+    return nil unless TIME_RE.match?(t.to_s)
+
+    tm = Time.utc(t[0, 4].to_i, t[5, 2].to_i, t[8, 2].to_i, t[11, 2].to_i, t[14, 2].to_i, t[17, 2].to_i)
+    tm.strftime(TIME_FORMAT) == t ? tm : nil
+  rescue ArgumentError, RangeError
     nil
   end
 
@@ -176,20 +228,53 @@ module MessageTag
   # for a missing socket, a link or anything else at that path, no role: the fallback lookup decides.
   def recorded(dir, roles, to)
     uds_parts(to) or return nil
-    path = to.sub(/\Auds:/, '')
     roles.values.uniq.each do |r|
       next unless r =~ ROLE_RE
 
       a, t = record(dir, r)
-      next unless a == to && TIME_RE.match?(t.to_s)
-
-      s = File.lstat(path)
-      made = Time.utc(t[0, 4].to_i, t[5, 2].to_i, t[8, 2].to_i, t[11, 2].to_i, t[14, 2].to_i, t[17, 2].to_i)
-      return r if s.socket? && s.uid == Process.euid && s.mtime.to_i <= made.to_i
+      return r if a == to && socket_why(to, t).nil?
     end
     nil
   rescue SystemCallError
     nil
+  end
+
+  # nil when the socket at a recorded uds: address is the one the record was written for (recorded), else why not.
+  def socket_why(to, t)
+    made = record_time(t) or return 'its time is missing or does not parse'
+    s = File.lstat(to.sub(/\Auds:/, ''))
+    return "what is at that address is not a socket of this user's" unless s.socket? && s.uid == Process.euid
+    return 'its socket was made after the record' if s.mtime.to_i > made.to_i
+
+    nil
+  rescue Errno::ENOENT, Errno::ENOTDIR
+    'there is no socket at that address'
+  rescue SystemCallError => e
+    "its socket could not be read (#{e.class.name.sub('Errno::', '')})"
+  end
+
+  # status's address notices (sec on #877): for each running seat, given as <role>=<its claude's process id>, at most
+  # one line of four tab-separated fields: the role, the kind, why, and the address. Kinds: none (no record, or one
+  # with no address), unread (a record the tag hook does not read), other (an address that is not a uds: address with
+  # that process id), untaken (one with that process id that the tag hook does not take: recorded's test, socket_why).
+  # Nothing for a record the tag hook takes whose address is uds:<folder>/<that process id>.sock. The address is
+  # printed only when it holds no control character, so the line stays four fields; status escapes it.
+  def notices(dir, pairs)
+    pairs.map do |p|
+      role, pid = p.split('=', 2)
+      next unless role.to_s =~ ROLE_RE && pid.to_s =~ /\A[1-9][0-9]{0,9}\z/
+
+      rec, why = record_why(dir, role)
+      next [role, why[0].to_s, why[1], ''] unless rec
+
+      a, t = rec
+      shown = a.b =~ /[\x00-\x1f\x7f]/n ? '' : a
+      parts = uds_parts(a)
+      next [role, 'other', '-', shown] unless parts && parts[1] == pid
+
+      w = socket_why(a, t)
+      w && [role, 'untaken', w, shown]
+    end.compact.map { |f| f.join("\t") }
   end
 end
 
@@ -248,10 +333,13 @@ module MessageTagLookup
     tty, comm = run_until(['ps', '-o', 'tty=', '-o', 'comm=', '-p', pid], deadline).to_s.strip.split(/\s+/, 2)
     return nil if tty.to_s.empty? || tty.start_with?('?') || comm.to_s !~ %r{(\A|/)claude(\.exe)?\z}
 
-    panes = run_until(['tmux', '-S', sock, 'list-panes', '-a', '-F', '#{pane_tty} #{session_name}'], deadline).to_s
+    # Only a seat's own pane: the active pane of its session's current window, which is the pane fabrikito's
+    # seat_claude_pid reads for a seat (display-message -t <session>:). Not a second window or pane the seat opens
+    # (sec on #877). In list-panes -a each pane is listed with its own session, so window_active is that session's.
+    panes = run_until(['tmux', '-S', sock, 'list-panes', '-a', '-F', '#{window_active}#{pane_active} #{pane_tty} #{session_name}'], deadline).to_s
     panes.each_line do |l|
-      t, s = l.chomp.split(' ', 2)
-      return roles[s] if t && s && File.basename(t) == File.basename(tty) && roles.key?(s)
+      f, t, s = l.chomp.split(' ', 3)
+      return roles[s] if f == '11' && t && s && File.basename(t) == File.basename(tty) && roles.key?(s)
     end
     nil
   rescue StandardError
@@ -330,7 +418,7 @@ end
 
 # SessionStart: the record of this seat's messaging address, written to a new file and renamed into place, as the
 # watcher writes its files: a link planted at the record's path is replaced, never written through. The folder is
-# made if it is not there, and must be a real folder of this user's. Only the address and the time: never
+# made owner-only if it is not there, brought to owner-only if it is, and must be a real folder of this user's. Only the address and the time: never
 # CLAUDE_CODE_MESSAGING_TOKEN, which the launcher removes from every install (#164). Prints nothing (a
 # SessionStart hook's output goes to the seat's context).
 def record_hook(argv)
@@ -345,25 +433,35 @@ def record_hook(argv)
   rescue Errno::EEXIST
     nil
   end
-  st = File.lstat(dir)
-  return 1 unless st.directory? && !st.symlink? && st.uid == Process.euid
-
-  tmp = File.join(dir, ".#{role}.#{Process.pid}.#{rand(1 << 32).to_s(16)}.tmp")
-  made = false
-  File.open(tmp, File::WRONLY | File::CREAT | File::EXCL | File::NOFOLLOW, 0o600) do |f|
-    made = true
-    f.write("#{a}\t#{Time.now.utc.strftime(MessageTag::TIME_FORMAT)}\n")
+  # In the folder tested, by relative names (MessageTag.in_dir): nothing when it is a link or not this user's folder.
+  done = MessageTag.in_dir(dir) do |st|
+    # A folder that was already there is brought to owner-only as a new one is made, or no record is written there
+    # (tl on #877).
+    unless (st.mode & 0o077).zero?
+      File.chmod(0o700, '.')
+      return 1 unless (File.stat('.').mode & 0o077).zero?
+    end
+    tmp = ".#{role}.#{Process.pid}.#{rand(1 << 32).to_s(16)}.tmp"
+    made = false
+    begin
+      File.open(tmp, File::WRONLY | File::CREAT | File::EXCL | File::NOFOLLOW, 0o600) do |f|
+        made = true
+        f.write("#{a}\t#{Time.now.utc.strftime(MessageTag::TIME_FORMAT)}\n")
+      end
+      File.rename(tmp, role)
+      made = false
+    ensure
+      (File.unlink(tmp) rescue nil) if made
+    end
+    0
   end
-  File.rename(tmp, File.join(dir, role))
-  made = false
-  0
-ensure
-  (File.unlink(tmp) rescue nil) if made
+  done || 1
 end
 
 # SessionEnd: the record removed when it holds this session's address, so an ended session's process id is not
 # left to name a teammate (sec on #311, section 2). Not for /clear, after which the same process goes on with the
-# same address and records it again. A link at the record's path is unlinked, never followed.
+# same address and records it again. A link at the record's path is removed, whatever it names, and never followed:
+# only the SessionStart hook's rename puts a record there (sec on #877). In the folder tested (MessageTag.in_dir).
 def clear_hook(argv)
   dir, role = argv
   return 1 unless role.to_s =~ MessageTag::ROLE_RE
@@ -372,8 +470,23 @@ def clear_hook(argv)
   return 0 if j.is_a?(Hash) && j['reason'] == 'clear'
 
   a = MessageTag.own_address or return 0
-  r = MessageTag.record(dir, role)
-  File.unlink(File.join(dir, role)) if r && r[0] == a
+  MessageTag.in_dir(dir) do
+    if File.symlink?(role)
+      File.unlink(role)
+    else
+      r, = MessageTag.record_here(role)
+      File.unlink(role) if r && r[0] == a
+    end
+  end
+  0
+rescue SystemCallError
+  1
+end
+
+# status's address notices (MessageTag.notices), one line each.
+def notices_cli(argv)
+  dir, *pairs = argv
+  puts MessageTag.notices(dir.to_s, pairs)
   0
 end
 
@@ -401,6 +514,7 @@ if $PROGRAM_NAME == __FILE__
        when 'record' then record_hook(rest)
        when 'clear' then clear_hook(rest)
        when 'verify' then verify_cli(rest)
+       when 'notices' then notices_cli(rest)
        else 2
        end)
 end
