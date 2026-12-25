@@ -776,7 +776,14 @@ memw_ours() {
 # and status 1, when it is not running.
 memw_sid() { local id; id=$(name_sid "$MEMW_SESS") && memw_ours "$id" && printf '%s\n' "$id"; }
 # memw_pid: the pid of the memory watcher's process, the pane's own: its command execs into ruby (memw_ensure).
-memw_pid() { local id; id=$(memw_sid) && tmux_call list-panes -t "$id:" -F '#{pane_pid}' 2>/dev/null | head -1; }
+# A failure when its session is not running or its pane is dead: a remain-on-exit
+# (the user's tmux config, or set on the window) keeps the session after the watcher ends, with the ended pid in
+# pane_pid, so that pid alone does not say it runs (tl on #876).
+memw_pid() {
+  local id line
+  id=$(memw_sid) && line=$(tmux_call list-panes -t "$id:" -F '#{pane_dead} #{pane_pid}' 2>/dev/null | head -1) || return 1
+  [ "${line%% *}" = 0 ] && [ -n "${line#* }" ] && printf '%s\n' "${line#* }"
+}
 # memw_ensure: at the end of up, the memory watcher's session when a seat of the team runs and the session does
 # not. The command typed nowhere: tmux runs it with the default shell's -c, as a constant that holds no byte of a
 # path (the paths go in the session's environment as data, as each seat's TEAM_LAUNCH does, #562). That shell execs
@@ -787,10 +794,15 @@ memw_pid() { local id; id=$(memw_sid) && tmux_call list-panes -t "$id:" -F '#{pa
 # The limits are the team file's (limits.watch.interval and each seat's, #422), read here once: they do not change
 # under a running team (docs/design-resources.md section 3).
 memw_ensure() {
-  local r any=0 ruby iv lim sreal shex fhex
+  local r any=0 ruby iv lim sreal shex fhex mid
   for r in $ROLES; do alive "$r" && { any=1; break; }; done
   [ "$any" = 1 ] || return 0
-  memw_sid >/dev/null && return 0
+  if mid=$(memw_sid); then
+    memw_pid >/dev/null && return 0
+    # Its pane is dead (memw_pid): the session is this team's watcher's (memw_sid checked it), and holds no
+    # process, so up ends it and starts the watcher again in a new one.
+    tmux_call kill-session -t "$mid" 2>/dev/null || { echo "warning: the memory watcher's session $MEMW_SESS holds a dead pane, and up could not end it; $SELF_Q -c $CONFIG_Q up tries again" >&2; return 0; }
+  fi
   ruby=$(command -v ruby) && iv=$(cfg watch_interval) && lim=$(cfg watch_limits) || { echo "warning: could not start the memory watcher (ruby, or the team file's limits, could not be read); $SELF_Q -c $CONFIG_Q up starts it again" >&2; return 0; }
   sreal=$(real_path "$STATE") || sreal=$STATE
   shex=$(hex_of "$sreal") || shex=""
@@ -2540,6 +2552,8 @@ cmd_status() {
   local mp any=0
   if mp=$(memw_pid) && [ -n "$mp" ]; then
     echo "memory watcher: running, pid $mp (session $MEMW_SESS; its log: $(log_field "$STATE")/resources.log)"
+  elif memw_sid >/dev/null; then
+    echo "memory watcher: stopped: its session $MEMW_SESS holds a dead pane (remain-on-exit kept it); $SELF_Q -c $CONFIG_Q up starts it again"
   else
     for r in $ROLES; do alive "$r" && { any=1; break; }; done
     if [ $any = 1 ]; then

@@ -178,7 +178,9 @@ above: its name, its session and its files are its own.
   session's name (the role id `watch`, or a `roles.<id>.session` of `<prefix>-watch`).
 - **What `status` says.** `memory watcher: running, pid <n> (session <prefix>-watch; ...)`. While a seat of
   the team runs and the session does not, `status` says the memory watcher is missing, and the next `up`
-  starts it again. `down` stops it with the team's last seat; a `down` of some seats leaves it running.
+  starts it again. When a `remain-on-exit` kept its session after the watcher ended, `status` says it stopped,
+  and the next `up` ends that session and starts it again. `down` stops it with the team's last seat; a `down`
+  of some seats leaves it running.
 - **Its record.** `<state>/resources.log`, outside `<state>/watch`. Each line holds the time, the seat, a
   process id, an executable's name, a size and the action, tab-separated, each field escaped as the message
   log's fields are. Seats' settings deny `Edit` on it, as on the message log.

@@ -60,6 +60,20 @@ rw2=$(rs_wait rs_wpid >/dev/null; rs_wpid)
 [ $rc = 0 ] && [ -n "$rw2" ] && [ "$rw2" != "$rw" ] && echo "$out" | grep -qF "memory watcher" \
   && ok "up starts the memory watcher again when the team is up without it" || { bad "up did not restart the memory watcher (rc=$rc, pid '$rw2', was '$rw')"; ow_show; }
 
+# A dead pane (tl on #876): with remain-on-exit the session outlives its watcher, its pane_pid the ended one.
+# status does not call it running, and up starts the watcher again in a new session.
+rs_dead() { [ "$(tmux -S "$RSS" list-panes -t '=rs-watch:' -F '#{pane_dead}' 2>/dev/null | head -1)" = 1 ]; }
+tmux -S "$RSS" set-option -w -t '=rs-watch:' remain-on-exit on 2>/dev/null
+[ -n "$rw2" ] && kill "$rw2" 2>/dev/null; rs_wait rs_dead; rs_dw=$?
+owr $T/rs $S -c $T/rs.yaml status
+[ $rs_dw = 0 ] && echo "$out" | grep -qF "memory watcher: stopped: its session rs-watch holds a dead pane" && ! echo "$out" | grep -qF "memory watcher: running" \
+  && ok "status does not call the memory watcher running when its session holds a dead pane" || { bad "status with a dead watch pane (dead: $rs_dw)"; ow_tail; }
+owr $T/rs $S -c $T/rs.yaml up --no-view
+rw3=$(rs_wait rs_wpid >/dev/null; rs_wpid)
+[ $rc = 0 ] && [ -n "$rw3" ] && [ "$rw3" != "$rw2" ] && ! rs_dead \
+  && ok "up ends a watch session that holds a dead pane and starts the memory watcher again" || { bad "up with a dead watch pane (rc=$rc, pid '$rw3', was '$rw2')"; ow_show; }
+[ -n "$rw3" ] && rw2=$rw3
+
 # down stops it with the seats: its session and its process are gone.
 owr $T/rs $S -c $T/rs.yaml down --yes
 rs_wait rs_gone; sleep 0.5
