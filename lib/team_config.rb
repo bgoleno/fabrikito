@@ -1428,6 +1428,14 @@ class TeamConfig
   # limits it names are the docs' (https://code.claude.com/docs/en/agent-teams): in-process teammates are not
   # resumed, one team per session, teammates start with the lead's permission mode and ask through it, and two
   # teammates editing one file overwrite each other. Empty for every other role, whose prompt is unchanged.
+  # Where the team's messages go: the seat's SendMessage hook logs them under its role, and drops the body of a
+  # message to or from a role that holds the triage records (log_message.sh, --triage from #triage_holders), so a
+  # triage holder's team is logged without bodies (sec on #891).
+  def agent_teams_log(id)
+    how = triage_holder?(id) ? 'without their bodies, as your role holds the triage records' : 'in full'
+    "The team's messages, between teammates too, go into the message log under your role, #{how}."
+  end
+
   def agent_teams_line(id)
     return '' unless agent_teams?(id)
 
@@ -1453,8 +1461,8 @@ class TeamConfig
       "seat's process under your permission mode and rules, and a permission prompt of theirs stops this seat's pane " \
       'until a human answers it, as your own do, so give them only work your rules already allow. Messages from the ' \
       "teammates you started arrive as teammate messages, not from a roster session: the roster rule on a message's " \
-      "`from-name` does not cover them, and it still covers every other message. The team's messages, between " \
-      "teammates too, go into the message log in full under your role. The seat's settings keep teammates " \
+      "`from-name` does not cover them, and it still covers every other message. #{agent_teams_log(id)} " \
+      "The seat's settings keep teammates " \
       "out of split panes, so the seat stays one pane.\n"
   end
 
