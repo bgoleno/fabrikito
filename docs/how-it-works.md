@@ -312,6 +312,11 @@ The move, end to end:
    the notes and `messages.log` may still name the old host's paths, such as a worktree or a temp folder
    that is not there on the new host. The other host-only files need not move, and `up` ignores them
    where they are.
+
+   The folder holds the message log (`messages.log`, the seats' messages) and, for a team with a triage
+   role, the security-triage records (`triage/`). So carry it only to a host the team's own account controls, and over ssh,
+   as the `<new host>:` form of the `rsync` line above does. `up` makes it owner-only again on arrival,
+   whatever modes it arrived with.
 4. **Clone the repository** on the new host, at the path the host file will give as `repo.path`. Clone
    it fresh rather than copy the old checkout. A copied checkout carries its worktree registry
    (`.git/worktrees/`), which still lists the old host's worktrees: `up` stops at a seat that has one
@@ -320,9 +325,18 @@ The move, end to end:
    runs a prune itself.
 5. **Write the host file** beside the team file on the new host, `teams/<team>.host.yaml`
    ([The host file](team-file.md#the-host-file)). The team file stays as it is, with the old host's
-   paths in it, and the host file gives this host's value for each one that differs: `repo.path`,
-   `storage.volume` and `storage.root`, `state`, each seat's `roles.<id>.tmpdir`, and
-   `sessions.claude.wrapper`. `./fabrikito check` prints the host file and each value it set.
+   paths in it, and the host file gives this host's value for each one that differs. Go through every
+   key it may set:
+   - `repo.path`, `storage.volume`, `storage.root` and `state`;
+   - `sessions.claude.wrapper`;
+   - each seat's `roles.<id>.tmpdir`;
+   - each `project` seat's `roles.<id>.workdir.path`: the team file's path is the old host's folder,
+     which may be missing on the new host, or be another folder at the same path there;
+   - `other_teams`, whose entries name other teams' state folders by their paths on the old host, and
+     `limits`, whose sizes may be a share of the old host's memory. Each replaces the team file's whole
+     value.
+
+   `./fabrikito check` prints the host file and each value it set.
 6. **`up`, on the new host.** `up` writes `launch/`, `settings/` and `prompts/` again with this host's
    paths, makes this host's copy of claude, and resumes each worktree seat from its record when it makes
    the seat's worktree: it fetches the record's branch from `origin`, the base's remote (a base on

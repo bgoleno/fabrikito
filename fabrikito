@@ -1056,15 +1056,28 @@ require_volume() {
 
 # A role's temp folder $1 (roles.<id>.tmpdir). team_config.rb checked the path as written; this proves,
 # with the volume mounted, where it leads: a symlink in the path, or another volume mounted under it,
-# would put the seat's temp files on another disk. A link at the folder or at its claude/ is refused
-# wherever it points, because mkdir -p and chmod follow it, and a seat can put one there (as in #168,
-# hardening: the check is not atomic with the mkdir).
+# would put the seat's temp files on another disk. A link anywhere below the volume, at the folder, at its
+# claude/ or in any folder above them, is refused wherever it points (a dangling one too), and so is a
+# name there that is no folder: mkdir -p and chmod follow a link, so the seat's folder would be wherever it
+# leads, another team's included, while check shows the path as written (#251). A seat can put a link
+# there (as in #168, hardening: the check is not atomic with the mkdir), so up checks again just before it
+# makes the folder. Links at or above the volume itself stay the owner's: the volume is the boundary here.
 tmpdir_on_volume() {
-  local t=$1 d on
-  for d in "$t" "$t/claude"; do
+  local t=$1 d on rest part
+  # team_config.rb refused a folder outside the volume; this walk counts on it, so it says so if not.
+  case $t in "${VOLUME%/}"/?*) ;; *) die "temp folder $(log_field "$t") is not inside the storage volume $(log_field "$VOLUME")" ;; esac
+  d=${VOLUME%/} rest=${t#"${VOLUME%/}"/}/claude
+  # Folder by folder, by parameter expansion: no word splitting or globbing of a name with a space or a *.
+  while [ -n "$rest" ]; do
+    part=${rest%%/*}
+    if [ "$part" = "$rest" ]; then rest=""; else rest=${rest#*/}; fi
+    [ -n "$part" ] || continue
+    d=$d/$part
     if [ -L "$d" ] || { [ -e "$d" ] && [ ! -d "$d" ]; }; then
-      die "$d is not a real folder (a symlink, or not a folder): remove it, then run again"
+      die "$(log_field "$d") is not a real folder (a symlink, or not a folder) on the path of temp folder $(log_field "$t"): remove it, then run again"
     fi
+    # Nothing deeper exists below a name that is not there.
+    [ -e "$d" ] || break
   done
   on=$(mount_of "$(deepest_real_dir "$t")")
   [ "$on" = "$VOLUME" ] || die "temp folder $t is on '$on', not on the storage volume $VOLUME"
@@ -1108,6 +1121,22 @@ require_worktree_list() {
     die "cannot list the worktrees of $REPO with 'git worktree list --porcelain -z' (needs git 2.36 or later)"
 }
 
+# wt_presence <path>: whether a registered worktree's path is there (#822), as "here", "gone" (no such file,
+# or a part of the path is no folder: ENOENT, ENOTDIR) or "unread <errno>" when it cannot be looked up from
+# here (tl on #833): EACCES from a folder above it this user cannot enter, EPERM from macOS's privacy rules
+# for a program started from tmux (#213), or any other error. [ -d ] is false for all three, and only "gone"
+# is one that git worktree prune may be advised for: prune drops every worktree git cannot see.
+wt_presence() {
+  ruby --disable-gems -e '
+    begin
+      File.stat(ARGV[0]); print "here"
+    rescue Errno::ENOENT, Errno::ENOTDIR
+      print "gone"
+    rescue SystemCallError => e
+      print "unread ", e.class.name.split("::").last
+    end' -- "$1" || printf 'unread ruby-failed'
+}
+
 # Registered worktrees of the repo with this folder name that are not at the expected path, each
 # ended by a NUL (worktree_paths). The name is taken with ${p##*/}, not basename: $(basename ...)
 # would drop a newline that ends the path.
@@ -1136,15 +1165,15 @@ RS_ACT="" RS_WHY="" RS_FILE="" RS_ROLE="" RS_BRANCH="" RS_HEAD="" RS_BASE="" RS_
 UP_REFUSED=""
 rs_refuse() { RS_ACT=refuse; RS_WHY=$1; }
 # rs_twin_of <prefix>: reads ref names on stdin and prints the first, without <prefix>, that differs from RS_BRANCH only
-# in letter case or Unicode form (Platform.name_twin). Status 3: RS_BRANCH is not valid UTF-8; another non-zero: the
-# compare or the command feeding it failed (pipefail).
+# in letter case, Unicode form or a code point HFS+ ignores (Platform.name_twin). Status 3: RS_BRANCH is not valid
+# UTF-8; another non-zero: the compare or the command feeding it failed (pipefail).
 rs_twin_of() { ruby --disable-gems "$HERE/lib/platform.rb" name-twin "$RS_BRANCH" "$1"; }
 # rs_twin_why <status> <twin> <what> <so> <where>: refuses for rs_twin_of's answer (status 1), or returns 0 when there
 # was no twin. <what> names the twin's kind before its name, <so> what taking the branch would do, <where> what failed.
 rs_twin_why() {
   case $1 in
     0) [ -n "$2" ] || return 0
-      rs_refuse "its branch $(log_field "$RS_BRANCH") differs only in letter case or Unicode form from $3$(log_field "$2"), which a case-insensitive volume can keep as the same ref, so $4, or remove the record to start the seat from the base" ;;
+      rs_refuse "its branch $(log_field "$RS_BRANCH") differs only in letter case, Unicode form or a character HFS+ ignores from $3$(log_field "$2"), which a case-insensitive volume can keep as the same ref, so $4, or remove the record to start the seat from the base" ;;
     3) rs_refuse "its branch $(log_field "$RS_BRANCH") is not valid UTF-8, so up cannot tell which branches a case-insensitive volume would keep as the same ref: correct its branch: line, or remove the record to start the seat from the base" ;;
     *) rs_refuse "up could not compare its branch $(log_field "$RS_BRANCH") with $5 (status $1), so a twin a case-insensitive volume would keep as the same ref cannot be ruled out: look at that, then run up again" ;;
   esac
@@ -1155,6 +1184,17 @@ rs_twin() {
   local out rc=0
   out=$(git -C "$REPO" for-each-ref --format='%(refname)' "$1" | rs_twin_of "$1") || rc=$?
   rs_twin_why "$rc" "$out" "$2" "$3" "the names under $1 (git -C $(log_field "$REPO") for-each-ref $1)"
+}
+# rs_twins [<when>]: rs_twin for the local branches and the remote-tracking branches under origin/, before the fetch
+# (no <when>) or after it (<when> "after"). A twin that is only a stale remote-tracking branch, of a branch the remote
+# no longer has, goes with git fetch --prune (tl on #820, #823). ${1:-}: resume_read calls it with no argument, and the
+# launcher runs under set -u.
+rs_twins() {
+  local track="fetching it would move that one"
+  [ -z "${1:-}" ] || track="the fetch up just made can have moved it, as a case-insensitive volume keeps the two as one file"
+  rs_twin refs/heads/ "the local branch " "the seat's commits could move it: rename one of the two" || return 1
+  rs_twin refs/remotes/origin/ "the remote-tracking branch origin/" \
+    "$track: rename one of the two on the remote, or, if that one is a stale remote-tracking branch of a branch the remote no longer has, remove it with git -C $(log_field "$REPO") fetch --prune origin"
 }
 resume_read() {
   local id=$1 d="$STATE/resume" line k v seen=" " out br
@@ -1202,16 +1242,15 @@ resume_read() {
   if [ "$out" != "$RS_BRANCH" ]; then
     rs_refuse "its branch $(log_field "$RS_BRANCH") is no branch name git takes (git check-ref-format --branch, and no leading -): correct its branch: line, or remove the record to start the seat from the base"; return 0
   fi
-  # A local branch whose name differs only in letter case or Unicode form is the same ref file on a case-insensitive
-  # volume: up would take it as this branch (-B), or shadow it if it is packed (-b), and the seat's commits would move
-  # it (#791). A remote-tracking branch of such a name is the same file as refs/remotes/origin/<branch>, which
-  # resume_fetch's forced fetch writes, and that would move it: origin/<base> among them (#806). The worktree-list
-  # check compares names exactly, so these are refused here, on any volume. The names are compared by
-  # Platform.name_twin (lib/platform.rb), which reads no locale: awk's tolower folded no letter outside ASCII under
-  # LC_ALL=C (#793). A failure to compare refuses, as the twin cannot then be ruled out.
-  rs_twin refs/heads/ "the local branch " "the seat's commits could move it: rename one of the two" || return 0
-  rs_twin refs/remotes/origin/ "the remote-tracking branch origin/" \
-    "fetching it would move that one: rename one of the two on the remote" || return 0
+  # A local branch whose name differs only in letter case, Unicode form or a code point HFS+ ignores is the same ref
+  # file on a case-insensitive volume: up would take it as this branch (-B), or shadow it if it is packed (-b), and the
+  # seat's commits would move it (#791). A remote-tracking branch of such a name is the same file as
+  # refs/remotes/origin/<branch>, which resume_fetch's forced fetch writes, and that would move it: origin/<base> among
+  # them (#806). The worktree-list check compares names exactly, so these are refused here, on any volume. The names
+  # are compared by Platform.name_twin (lib/platform.rb), which reads no locale: awk's tolower folded no letter outside
+  # ASCII under LC_ALL=C (#793). A failure to compare refuses, as the twin cannot then be ruled out. resume_fetch
+  # compares again after its fetch (#823).
+  rs_twins || return 0
   # check-ref-format takes origin/main, FETCH_HEAD or refs/remotes/...: a local branch of such a name would leave the
   # name meaning two refs in this clone. Only a name git reads as no ref, or as that local branch, is taken.
   out=$(git -C "$REPO" rev-parse --verify -q --symbolic-full-name "$RS_BRANCH" 2>/dev/null) || out=""
@@ -1261,6 +1300,10 @@ resume_fetch() {
     fi
     return 0
   fi
+  # The clone's refs again, after the fetch (#823): a twin made in this clone since resume_read compared them (a local
+  # branch, or a remote-tracking branch another fetch wrote) would be moved by worktree add's -B, or shadowed by its -b.
+  # This narrows the window to the time from here to worktree add; nothing locks the clone's refs.
+  rs_twins after || return 0
   if ! RS_TIP=$(git -C "$REPO" rev-parse --verify --quiet "$rt^{commit}"); then
     rs_refuse "$rb was fetched, but git cannot read it as a commit: look at it with git -C $(log_field "$REPO") log -1 $rb, then run up $id again"; return 0
   fi
@@ -1302,7 +1345,7 @@ resume_notice() {
 # may hold a seat's unfinished work. A seat with a resume record that names a branch starts on that branch instead
 # (resume_read), and one whose record is refused is not made: its role goes in UP_REFUSED.
 ensure_worktree() {
-  local id=$1 dir url legacy p why byhand copy t n
+  local id=$1 dir url legacy here unread p why byhand copy t n
   dir=$(workdir "$id")
   # A link at the seat's own path is refused whatever it leads to, even nowhere yet (#710): the main
   # checkout, another seat's worktree, a worktree no role names. A worktree is made there by up, as a folder.
@@ -1341,10 +1384,25 @@ ensure_worktree() {
     return 0
   fi
   require_worktree_list
-  legacy=""
-  while IFS= read -r -d '' p; do legacy="$legacy${legacy:+, }$(log_field "$p")"; done < <(other_worktrees_named "$(cfg role "$id" worktree_name)" "$dir")
+  legacy="" here=0 unread=""
+  while IFS= read -r -d '' p; do
+    legacy="$legacy${legacy:+, }$(log_field "$p")"
+    case $(wt_presence "$p") in
+      here) here=1 ;;
+      gone) ;;
+      *) unread="$unread${unread:+, }$(log_field "$p")" ;;
+    esac
+  done < <(other_worktrees_named "$(cfg role "$id" worktree_name)" "$dir")
   if [ -n "$legacy" ]; then
-    die "'$id' already has a worktree elsewhere ($legacy). Stop the seat and run: $SELF_Q -c $CONFIG_Q migrate $id"
+    # With one of them on disk, migrate is the step: it removes that one, and names git worktree prune for any
+    # that is not there. With none on disk (#822), as on a checkout copied from another host, which keeps that
+    # host's worktrees registered, migrate has nothing to move, so up names prune itself, to be checked with
+    # -n first, and prunes nothing: the path may be on a volume that is not mounted. A path up cannot look up
+    # (tl on #833: a folder above it this user cannot enter, or macOS's privacy rules, #213) may hold a
+    # worktree that is there, which prune would drop as it drops every worktree git cannot see: no prune then.
+    [ "$here" = 0 ] || die "'$id' already has a worktree elsewhere ($legacy). Stop the seat and run: $SELF_Q -c $CONFIG_Q migrate $id"
+    [ -z "$unread" ] || die "'$id' already has a worktree elsewhere ($legacy), and up cannot tell whether it is on disk: it cannot look up $unread from here (a folder above it that this user cannot enter, or one macOS keeps from programs started from tmux). Look at that path from a shell that can read it. Do not run git worktree prune for it: prune drops the listing of every worktree git cannot see, one that is there included"
+    die "'$id' already has a worktree elsewhere ($legacy), registered but not on disk, as on a checkout copied from another host: migrate has nothing to move there. If that path is on a volume that is not mounted, mount it, then run the same up command again. Otherwise list what prune would drop: git -C $(shell_q "$REPO") worktree prune -n -v. If it names only worktrees that are gone, run: git -C $(shell_q "$REPO") worktree prune, then the same up command again"
   fi
   require_volume
   url=$(git -C "$REPO" remote get-url origin)
@@ -1439,7 +1497,12 @@ BOOT_DIR="" BOOT_PID="" BOOT_NEW="" BOOT_ID=""
 BOOT_BRANCH="" BOOT_TIP=""
 setup_wanted() { [ -n "$BOOTSTRAP" ] || [ -n "$COPY_PATHS" ]; }
 setup_mark() { echo "$STATE/setup/$1"; }
-setup_done() { [ "$(cat "$(setup_mark "$1")" 2>/dev/null)" = "$(cd "$2" && pwd -P)" ]; }
+# File $1's content when it is a regular file and not a link; nothing, with status 1, otherwise (#209). The marks
+# and notes up keeps in the state folder are fabrikito's own: a FIFO at one would hold up or check in the read
+# until something wrote to it, and a link would make them decide from another file's content, so neither is read.
+# An accident guard, as say_state_get is: a file swapped in between the test and the read is not caught.
+plain_file_get() { [ -f "$1" ] && [ ! -L "$1" ] && cat "$1" 2>/dev/null; }
+setup_done() { [ "$(plain_file_get "$(setup_mark "$1")")" = "$(cd "$2" && pwd -P)" ]; }
 # A setup that has begun and not finished: the worktree's real path and the full commit it began at,
 # written before the copy and the bootstrap and removed with the mark's writing, or with the new
 # worktree when its setup fails. It is dropped too at the start of any seat (cmd_up), but only by an
@@ -1482,7 +1545,7 @@ setup_refusal() {
     echo "its HEAD (${head:-none}) is not contained in $BASE"
     return 0
   fi
-  [ "$(cat "$(setup_pending "$id")" 2>/dev/null)" != "$real_dir"$'\n'"$head" ] || return 1
+  [ "$(plain_file_get "$(setup_pending "$id")")" != "$real_dir"$'\n'"$head" ] || return 1
   if ! st=$(git -C "$dir" status --porcelain --untracked-files=all --ignore-submodules=none 2>/dev/null) || [ -n "$st" ]; then
     echo "it has changed or new files"
     return 0
@@ -1737,7 +1800,7 @@ install_line() {
 }
 
 cmd_check() {
-  local r on="not mounted" d real users t fs fs_type fs_warn="" fs_note="" own
+  local r on="not mounted" d real users how t fs fs_type fs_warn="" fs_note="" own
   volume_ok && on="mounted"
   # Linux (docs/design-linux.md, section 3): the volume's file-system type, and two warnings, neither a
   # refusal. A volume that is / is always mounted, so the line says the proof can detect no missing disk.
@@ -1797,11 +1860,17 @@ cmd_check() {
     for r in $ROLES; do
       if alive "$r" && [ "$(seat_exe "$r")" = "$real" ]; then users="$users $r"; fi
     done
-    echo "            $(log_field "$d") ($(log_field "$(cat "$d/.how" 2>/dev/null || echo '?')")):${users:- no running seat}"
+    # A link at the copy's folder is none up made: its note is not read through it either, and shows as a missing one.
+    how='?'; [ -L "$d" ] || how=$(plain_file_get "$d/.how") || how='?'
+    echo "            $(log_field "$d") ($(log_field "$how")):${users:- no running seat}"
   done
   # Paths are shown as log_field shows a field (#561): a control or bidi character in the state folder, a seat's
   # folder or the claude path would act on the terminal. What is used is the path itself.
   echo "state     : $(log_field "$STATE") ($(cfg get state.source))"
+  # The releases folder (#195), whose checkouts' code every seat is denied: nothing without the key.
+  local releases
+  releases=$(cfg get releases.summary)
+  [ -z "$releases" ] || echo "releases  : $releases"
   if [ "$TMUX_SERVER" = own ]; then
     echo "tmux      : its own server, socket $(log_field "$TMUX_SOCK") ($(sock_len) bytes, at most $(sock_path_max)) (sessions.tmux_server: own)"
     own_sock_refuse "start the team"
@@ -1829,6 +1898,14 @@ $same
 EOF
   else
     echo "ATTENTION whether another team file in $(log_field "$HERE/teams")/ resolves to the same state folder as this team file could not be checked: the team files there could not all be listed (the reason is above). Two team files with one state folder would share one team's records and, with sessions.tmux_server: own, one tmux server."
+  fi
+  # Another team file in teams/ with this file's team:, or with roles whose temp folders are this team's (#827):
+  # each seat's Edit allow on its temp folder would reach the other team's files. Warnings, never a refusal.
+  local same_tn
+  if same_tn=$(cfg team_name_warnings "$HERE/teams"); then
+    [ -z "$same_tn" ] || printf '%s\n' "$same_tn"
+  else
+    echo "warning: whether another team file in $(log_field "$HERE/teams")/ has this team file's team: or its temp folders could not be checked: the team files there could not all be listed (the reason is above)."
   fi
   host_block "${CLAUDE_VERSION:-}"
   # Memory limits (#422): read, validated and added up here; nothing enforces them yet (memory C).
@@ -3334,12 +3411,12 @@ cmd_say() {
   umask 077
   mkdir -p "$STATE" 2>/dev/null || die "could not make the state folder $STATE"   # mkdir's own error names it unescaped (#759)
   throwaway_claim
-  # The log is appended to with >>, which follows a link (#194, sec on #174): a seat could put one at
-  # messages.log after up, and every say's line would then be written wherever it points (and a FIFO
-  # there would hang say). So say refuses before it delivers anything (fail closed), writes no line,
-  # and the note at the end says so. The check is not atomic with the append, so it is made again
-  # just before it. Anything else that cannot be appended to (a folder, a file without write
-  # permission) fails the append itself, after the delivery, as before (#128).
+  # A seat could put a link at messages.log after up (#194, sec on #174), and every say's line would then be
+  # written wherever it points (and a FIFO there would hang say). So say refuses before it delivers anything
+  # (fail closed), writes no line, and the note at the end says so. It checks again just before the append,
+  # and the append itself (log_append, #803) refuses one put there after that check. Anything else that
+  # cannot be appended to (a folder, a file without write permission) fails the append itself, after the
+  # delivery, as before (#128).
   if log_unsafe && [ -z "$why" ]; then
     why="$(log_field "$LOG") is a symlink, a FIFO or a hard link, and say does not write through one: report it to the EM (only a seat could have put it there). Do not delete this file: it may be the real one, with a second name made elsewhere. Remove the other name, or move this file aside"
   fi
@@ -3400,28 +3477,27 @@ cmd_say() {
     if triage_role "$to"; then body="[body not logged: $to]"
     elif triage_role "$from"; then body="[body not logged: $(log_field "$from")]"
     else body=$(log_field "$*"); fi
-    # The shell's own message for a log that cannot be opened names the log's path, so it is caught
-    # and shown escaped, as the note below shows the path (#744).
+    # Every field is escaped (each a ruby run) and the whole record built first, then log_append writes it in
+    # one write, so another append (the SendMessage hook, another say) lands before or after it, never inside
+    # it: not between two parts of a line (sec on #800), nor inside a line over 1 KB, which bash 3.2's printf
+    # wrote in 1 KB pieces (#803). A say all that tried the seats is one record of one line per seat.
+    lfrom=$(log_field "$from") ldate=$(date '+%Y-%m-%dT%H:%M:%S')
     if [ ${#seats[@]} -gt 0 ]; then
-      # Every field is escaped (each a ruby run) and every line built first, then one printf appends them
-      # all, so no ruby run falls between two parts of a line. A line written in parts would let another
-      # append (the SendMessage hook, another say) land inside it (sec on #800). One printf is not one
-      # write: bash 3.2's stdout is line-buffered with a 1024-byte buffer, so it writes each line on its
-      # own, and a line over 1 KB in 1 KB pieces, which another append can still split (#803).
       # The body is the same on each: a say to all is not one to a security seat, so all:sec keeps
       # it, as the say all line did.
-      lines="" lfrom=$(log_field "$from") ldate=$(date '+%Y-%m-%dT%H:%M:%S') i=0
+      lines="" i=0
       while [ $i -lt ${#seats[@]} ]; do
         lines="$lines$ldate"$'\t'"$lfrom"$'\t'"all:${seats[$i]}"$'\t'"${sstats[$i]}"$'\t'"$body"
         [ -z "${swhys[$i]}" ] || lines="$lines"$'\t'"$(log_field "${swhys[$i]}")"
         lines="$lines"$'\n'
         i=$((i + 1))
       done
-      lerr=$( { printf '%s' "$lines" >>"$LOG"; } 2>&1 ) || lrc=$?
     else
-      lerr=$( { printf '%s\t%s\t%s\t%s\t%s\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "$(log_field "$from")" "$to" \
-        "$([ "$rc" -eq 0 ] && echo delivered || echo NOT-DELIVERED)" "$body" >>"$LOG"; } 2>&1 ) || lrc=$?
+      lines="$ldate"$'\t'"$lfrom"$'\t'"$to"$'\t'"$([ "$rc" -eq 0 ] && echo delivered || echo NOT-DELIVERED)"$'\t'"$body"$'\n'
     fi
+    # Why the append failed names the log's path, so it is caught and shown escaped, as the note below
+    # shows the path (#744).
+    lerr=$(printf '%s' "$lines" | log_append "$LOG" 2>&1) || lrc=$?
     [ -z "$lerr" ] || printf '%s\n' "$(log_field "$lerr")" >&2
   fi
   # Read in full before writing, so that nothing is written to the terminal when nothing was held.
@@ -3448,6 +3524,29 @@ log_unsafe() {
   # A link count that cannot be read while the file is still there is taken as a second name; a file
   # gone since the -f test is not one (it is made anew).
   [ -L "$f" ] || [ -p "$f" ] || { [ -f "$f" ] && [ "$(fs_links "$f" || { [ -e "$f" ] && echo 2; } || echo 1)" -gt 1 ]; }
+}
+
+# log_append <file>: appends what it reads on stdin to <file> in one write (#803), as lib/log_message.sh
+# appends the SendMessage hook's line, so that neither splits the other's record. bash's >> is no such
+# write: bash 3.2's printf writes a line over 1 KB in 1 KB pieces, and another append can land between
+# two. The open is the hook's: append mode, never through a symlink (NOFOLLOW), no waiting on a FIFO
+# (NONBLOCK), created for the owner only, and what was opened must be a regular file with one link, so
+# the check log_unsafe makes before is made again on the file that is written (#194, #206). The record
+# comes on stdin, not as an argument, which an argument's size limit (128 KB on Linux) would cap. Status 0
+# when all of it was written in that one write; else 1, and why on stderr, naming the file.
+log_append() {
+  ruby --disable-gems -e '
+    f = ARGV[0]; s = STDIN.binmode.read
+    begin
+      File.open(f, File::WRONLY | File::APPEND | File::CREAT | File::NOFOLLOW | File::NONBLOCK, 0o600) do |io|
+        st = io.stat
+        abort "#{f} is not a regular file with one link (#{st.ftype}, #{st.nlink} links)" unless st.file? && st.nlink == 1
+        n = io.syswrite(s)
+        abort "#{f}: #{n} of #{s.bytesize} bytes written" unless n == s.bytesize
+      end
+    rescue SystemCallError, IOError => e
+      abort "#{e.class}: #{e.message}"
+    end' -- "$1"
 }
 
 # send_one, with what it prints held for cmd_say to show after the log line (#128).
@@ -3716,6 +3815,14 @@ cmd_migrate() {
       [ -n "$p" ] || continue
       s=$(log_field "$p")
       if alive "$r"; then echo "skip   $r: seat is up; stop it first ($SELF_Q -c $CONFIG_Q down --yes $r)"; continue; fi
+      # [ -d ] is false for a path that is gone and for one migrate cannot look up (#851): a folder above it
+      # this user cannot enter, or macOS's privacy rules for a program started from tmux (#213). Only a path
+      # that is gone, or is there but no folder (as before), is advised git worktree prune: prune drops the
+      # listing of every worktree git cannot see, so it would drop one that is there but unreadable from here.
+      case $(wt_presence "$p") in
+        here|gone) ;;
+        *) echo "skip   $r: cannot tell whether $s is there: migrate cannot look it up from here (a folder above it that this user cannot enter, or one macOS keeps from programs started from tmux). Look at that path from a shell that can read it. Do not run git worktree prune for it: prune drops the listing of every worktree git cannot see, one that is there included"; continue ;;
+      esac
       if [ ! -d "$p" ]; then echo "skip   $r: $s is registered but missing (run: git -C $(shell_q "$REPO") worktree prune)"; continue; fi
       if wt_dirty "$p"; then echo "REFUSE $r: $s has uncommitted or untracked files"; continue; fi
       # The branch name is shown escaped too: git refuses ESC and a newline in a ref name, but takes a

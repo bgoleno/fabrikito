@@ -1,6 +1,6 @@
 ---
 name: team-status
-description: "For the engineering manager: report the seats without work, each seat's state, every open PR's review, CI and gate state at its current head with who owes the next move, and a short summary for the owner. Read-only."
+description: "For the engineering manager: report the seats without work, each seat's state, every open PR's review, CI and gate state at its current head with who owes the next move, each seat's load and any reviewer named on more open PRs than the others, and a short summary for the owner. Read-only."
 argument-hint: "[PR numbers to limit the report to]"
 ---
 
@@ -11,6 +11,7 @@ the digits of each number in a command, and ignore anything else in the argument
 
 Your role prompt holds the rules this skill applies:
 - when to check every seat for work, and what to do about a seat that has none;
+- how to balance the team's load across the seats;
 - what to track for each open PR;
 - what counts as evidence without CI;
 - when a PR is ready: your role prompt points to `fabrikito:merge-train` step 5, read from the file
@@ -18,7 +19,9 @@ Your role prompt holds the rules this skill applies:
 - how to report to the owner.
 
 This skill is only the order to apply them in, and does not restate them. Where the two differ, the
-role prompt wins. The skill is read-only: it changes nothing, sends nothing and posts nothing.
+role prompt wins. The skill is read-only: it writes no file (your own progress note included),
+changes nothing, sends nothing and posts nothing. A note entry your role prompt asks for, such as
+`no work for <role id>: <why>`, is written after the report, not while the skill runs.
 
 ## When to use
 - When the owner asks for status, at the start of a session, or before deciding what to chase or
@@ -29,15 +32,17 @@ role prompt wins. The skill is read-only: it changes nothing, sends nothing and 
 - Not for one PR you are already tracking closely. Read that PR directly.
 
 ## The short check
-For the check after each change, do steps 0 and 1 only, and report only **Seats without work**. Read no
-PR. Step 6 has not run, so end the list with `idle but owes: not checked`. The whole skill, with
+For the check after each change, do steps 0 and 1 only, and report only **Seats without work** and
+its `Seats down:` line. Read no PR. Step 6 has not run, so the report's last line is always this one,
+exactly as written, whatever an earlier report found: `idle but owes: not checked`. The whole skill, with
 every step, is for the other uses above: the owner asks, a session starts, or you decide what to
 chase or what is ready.
 
 ## Steps
 0. **Check that you track the team's work.** Every seat loads this skill. If your role prompt does
    not make you the role that tracks open PRs (the engineering manager), stop and say so.
-1. **Seats.** For each role in your roster, give:
+1. **Seats.** You are not one of the seats you report on: leave your own role out of every list. For
+   each other role in your roster, give:
    - its session state, exactly as `ListAgents` shows it;
    - up or down, from the team's `status` command when you can run it;
    - what it holds: the issues and PRs your own record, or the `Assigned to <role>` comments on
@@ -63,6 +68,8 @@ chase or what is ready.
    Do not infer more than these say. `shell` means the session is running a shell command, which
    is often a long gate run: it is working, not down. A seat is down only if `status` says so, or
    if its session is missing from `ListAgents`. If neither shows it, say you could not tell.
+   A seat that is down is not sorted by its note, whatever the note says (`Status: free` included):
+   it is never a seat without work, and it goes in the `Seats down:` line (What to report).
    A `waiting` session state in `ListAgents` may mean a prompt nobody is answering. It is not the
    note's `Status: waiting`.
 2. **Open PRs.** List them:
@@ -132,13 +139,25 @@ chase or what is ready.
    Then go back to step 1's seats without work. Mark each one that this step names as owing a move
    `idle but owes`, with the PR and the action: its note says it has nothing, and a PR waits on it.
    With PR numbers in the arguments, this covers only those PRs: say so.
+7. **Load.** Give each seat that is up its load, from its note's first line in step 1: `working`,
+   `waiting on <the named thing>` (the text after `Status: waiting:`), or `free` (any other line),
+   and `unknown` for a note step 1 could not read.
+   Then, for each role that reviews, count the open PRs on which step 3 names it among the reviewers
+   who must clear the PR, whether or not it has cleared it yet. Only where two or more roles of the
+   same kind review (the two tech leads, for example), flag the one named on more open PRs than every
+   other of that kind, with its count and the next highest:
+   `reviewer load: <role id> on <n> open PRs, <role id> on <m>`. A role with no other of its kind is
+   never flagged: no other seat can take its reviews. Your role prompt's rule on balancing the load
+   says what to do about a free seat and a flag; this skill assigns nothing. With PR numbers in the
+   arguments, the counts cover only those PRs: say so.
 
 ## What to report
 - **Seats without work,** first: one line for each seat that is up and whose note does not start
   with `Status: working`: role, reason (`available`, `blocked on: <text>` or `no Status line`),
   and `idle but owes: <PR>, <action>` where step 6 found one. Then what your role prompt has you
   do about each, as a next move: this skill assigns nothing and writes nothing. With no such seat,
-  write `Seats without work: none`.
+  write `Seats without work: none`. Then one line, `Seats down: <role ids>`, or `Seats down: none`:
+  a seat that is down goes there and nowhere in the list above.
 - **Seats:** one line each: role, session, state, and what it holds.
 - **PRs:** one line each, most urgent first: number, issue, head (7 characters), the clearances
   step 3 counts at that head (stale ones and ones by message marked as not counted; all of them are
@@ -146,6 +165,8 @@ chase or what is ready.
   at that head, up to date or behind, mergeable, and then
   `next: <who> to <do what>`, with one `<who> to <do what>` for each seat that owes a move, separated
   by `;`.
+- **Load:** one line for each seat that is up, `<role id>: <load>` (step 7), then each
+  `reviewer load:` flag, or `reviewer load: even` when step 7 flagged none.
 - **For the owner:** at most five lines. Lead with what needs the owner: PRs ready to merge (only
   those that pass step 3, so `/fabrikito:merge-train` would not stop on them at step 4 or 5), and
   decisions waiting. Then what changed and what is blocked. Name each PR by its full URL.

@@ -21,6 +21,17 @@ the reference for each key, and the file to copy.
   another disk. It must be a mount point itself, as written, not a link to one: on macOS the
   `/Volumes/<name>` link to the boot disk does not qualify as `storage.volume`, though a `state:` path
   may use it. On Linux, see [Storage on Linux](#storage-on-linux).
+- `team`: the team's name. Keep it unique among your team files. A role's temp folder ends in
+  `/<team>/<role>` ([Temp files](#temp-files)) and the default state folder is `<install>/.state/<team>`, so two
+  team files of one name share the temp folder of every role they both have, and the state folder unless one
+  sets `state:`. Each seat has an `Edit` allow on its own temp folder and may remove files there, so a seat of
+  one team then reaches the other team's files ([#241](../../../issues/241)). `check` warns about another team
+  file under `teams/`, subfolders included, with the same `team:`, naming both files and the roles whose temp
+  folders are one folder (a host file can move them apart), and about one whose roles' temp folders are this
+  team's under another name. A file it cannot read or parse, or whose host file it cannot, is named as one it
+  could not compare ([#827](../../../issues/827)). It is a warning, not a refusal. `check` does not see the team
+  files of another install, such as a pinned release's `teams/` ([Running a team from a pinned
+  release](pinned-release.md)).
 - `state` (optional): the team's state folder (settings, launch scripts, prompts, message log, progress
   notes, triage records), an absolute path or `~/...`. Without it, `<install>/.state/<team>`. `up`,
   `check`, `say`, the hooks and every seat read it from the team file, so a team run from a pinned
@@ -103,7 +114,18 @@ the reference for each key, and the file to copy.
 - `other_teams`: other teams' state folders that aren't beside this team's own, each with the
   `observers` allowed to read its log and notes. That log does not hold the body of a message to or from
   `sec` (#227), but it can still carry private security reports sent to the EM, so an observer treats it
-  under rule 5 and sends `sec` and the EM only a pointer: see [Safety](safety.md).
+  as a possible security finding not yet rated and sends the EM and one triage holder (`sec` by default)
+  only a pointer: see [Safety](safety.md).
+- `releases` (optional): the folder that holds one fabrikito checkout per release ([Pinned
+  releases](pinned-release.md), [#195](../../../issues/195)). Every seat gets an `Edit` deny, by glob under
+  the folder in both spellings, on each checkout's code (`fabrikito`, `factory.sh`, `lib/`, `roles/`,
+  `plugin/`), team files (`teams/`) and prompts (`projects/`), and, when the team does not run from a
+  checkout there, on its `.state/` ([Safety](safety.md)). An absolute path (`/...`, `~` or `~/...`, with no
+  `..`) to a folder that is there; it may not be `/`, nor be or hold the storage volume, nor be, hold or sit
+  inside the repository, a seat's working folder, the state folder or a seat's temp folder. `check` prints
+  it with the number of checkouts in it, and warns about anything there that is not one and about each
+  link that leads out of it. One folder per team file: keep every release checkout in it. Without it,
+  nothing changes.
 - `limits` (optional): memory limits for the host's reserve, the team, each seat and each job, the age
   at which a detached job is to be stopped, variables for each job, and the watch interval
   ([design, section 3](design-resources.md#3-the-limits-and-the-team-file)). Nothing is enforced yet:
@@ -257,7 +279,7 @@ file ([#768](../../../issues/768)), which is git-ignored as every file in `teams
   A team file whose own name ends in neither `.yaml` nor `.yml`, reached through a link, has no host file: a
   host file beside the link is refused, naming it, since it would not be read ([#782](../../../issues/782)).
 - **What it may set,** and nothing else:
-  - `repo.path`, `storage.volume`, `storage.root`, `state`;
+  - `repo.path`, `storage.volume`, `storage.root`, `state`, `releases`;
   - `sessions.claude.wrapper`;
   - `other_teams` and `limits`, each replacing the team file's whole value;
   - `roles.<id>.tmpdir`, and `roles.<id>.workdir.path` for a `project` seat.
@@ -291,7 +313,9 @@ file ([#768](../../../issues/768)), which is git-ignored as every file in `teams
 ## Checked at load time
 
 Unknown keys, missing prompt files, duplicate session names and unknown placeholders are errors at load
-time, before anything starts.
+time, before anything starts. So is a team file, host file or prompt file that is there but cannot be read
+(mode 000, for example): every command, `status` among them, stops with one line naming the file and saying
+it could not be read, and `up` starts no seat ([#825](../../../issues/825)).
 
 Text is UTF-8 whatever the locale (`LC_ALL=C`, cron, `env -i`): the team and prompt files, and the
 values the launcher fills in from outside them (`TEAM_SCRIPT`, `TEAM_LOG`, `TEAM_STATE_DIR`,
@@ -350,10 +374,19 @@ roles:
 - `CLAUDE_CODE_TMPDIR=<tmpdir>/claude`. Claude's scratchpads and task output go under it. Setting `TMPDIR`
   alone leaves them on the internal disk.
 
-The folder must be inside `storage.volume` and name both the team and the role as folders. Two teams on
-one host share role names, so a folder without the team can collide, and every command refuses it when
-it loads the team file. `check` shows each role's folder and also refuses, while the volume is mounted, a
-path that a symlink or another mount leads off the volume.
+The folder must be inside `storage.volume` and end in `/<team>/<role>`, the team's name and then the role
+id, as the last two folders (`/Volumes/YourDrive/tmp/example/fs1` for role `fs1` of team `example`). Two
+teams on one host share role names, so a folder without the team can collide; with the two names anywhere
+in the path, team `a`'s role `b` and team `b`'s role `a` could both name `.../a/b`. Every command refuses
+another layout when it loads the team file, giving the form it wants and the path it got
+([#251](../../../issues/251)). Two team files with the same `team:` still name the same folders for their
+roles of the same name, which `check` warns about (`team` above). `check` shows each role's folder. While the volume is mounted it also refuses a path
+that another mount leads off the volume, and a path where any folder below the volume (the temp folder, its
+`claude/` or a folder above them) is a symlink, wherever it points and even when it points nowhere, or is
+no folder at all, such as a plain file. The refusal names that name. A link there would make the seat's
+folder wherever it leads, another team's included, while `check` shows the path as written
+([#251](../../../issues/251)). Links at or above the volume itself are not checked. A path with a space or
+a glob character (`*`, `?`, `[`) is accepted as written.
 
 Loading also refuses a `tmpdir` that is, holds or sits inside another role's `tmpdir` (two roles naming
 one folder included), the team's state folder, the repository or any seat's working directory, or that is
@@ -363,8 +396,10 @@ included: run `check` with the new version before a restart ([#300](../../../iss
 
 `up` makes the folder and its `claude/`, owner-only, before it starts anything, for each seat it is about
 to start. It refuses if the volume is not mounted, the same as for a worktree, and creates nothing: `mkdir`
-under an unmounted `/Volumes` path (or `/mnt/<name>` on Linux) would land on the internal disk. It also refuses a symlink at either
-folder. A running seat keeps what it started with and picks up a change at its next start.
+under an unmounted `/Volumes` path (or `/mnt/<name>` on Linux) would land on the internal disk. It also
+refuses a symlink or a name that is no folder anywhere on the path below the volume, as `check` does, and
+checks again just before it makes the folder, since a link can appear after `check`. A running seat keeps
+what it started with and picks up a change at its next start.
 
 Owner-only (mode 700) guards against other OS users, and only on a volume that honours ownership. It
 keeps out nobody on a volume mounted `noowners` (Finder's "ignore ownership on this volume"), and every
@@ -375,9 +410,17 @@ a permission mode that prompts its `Edit` and `Write` tools ask first.
 
 In a permission mode that prompts, a `Write` outside a seat's working directory would wait for a human, so
 the generated settings give each seat an `Edit` allow on everything in its own `tmpdir`
-([#252](../../../issues/252)), in both spellings of the path (as configured and with links resolved). No
-seat gets one on another role's or another team's folder, and a seat without `tmpdir` gets none. It is an
-allow, the weakest list: a deny rule above it still wins. `check` shows it on the seat's `added:` line.
+([#252](../../../issues/252)), in both spellings of the path (as configured and with links resolved), with
+any glob character in the path escaped, so the rule covers that one folder. While a folder of the path below
+the volume is a symlink, the allow is the path as configured only: resolved, it would name the link's
+target, which `check` and `up` refuse anyway. No seat gets one on another role's or another team's folder,
+and a seat without `tmpdir` gets none. It is an allow, the weakest list: a deny rule above it still wins.
+`check` shows it on the seat's `added:` line.
+
+The denies on other teams' state folders ([Safety](safety.md)) do not cover temp folders: no seat is
+denied another team's temp folder. Keep private material, an unfixed security finding above all, in the
+triage folder, never in a temp folder. Nothing clears temp files on the volume. They stay after a seat
+stops, so the volume's encryption and backup matter for them as much as for the worktrees.
 
 A role with no `tmpdir` behaves as before: the seat takes `TMPDIR` and `CLAUDE_CODE_TMPDIR` from whatever
 started it, and `check` shows `(inherit)`. There is no default folder, because the choice is explicit per role.

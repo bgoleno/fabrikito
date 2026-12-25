@@ -77,6 +77,15 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   outside its working directory and would otherwise prompt in a mode other than bypass, and an `Edit`
   deny on every other seat's note: a note is put into its seat's context at each start, so a seat
   that could write another's would have a lasting channel into it;
+- an `Edit` allow on everything in the seat's own temp folder, `roles.<id>.tmpdir`
+  ([#252](../../../issues/252)), for a role that has one: the folder is outside the seat's working
+  directory, so a `Write` there would otherwise prompt in a mode other than bypass. It covers that one
+  folder, in both spellings (as configured and with links resolved; only as configured while a
+  folder of the path below the volume is a link), with any glob character in the path escaped, so it
+  matches no other folder. It never covers another role's temp folder, and a seat without `tmpdir` gets
+  none. Two team files are never compared, so it covers another team's temp folder only if that one is
+  nested inside this seat's, or the two team files share a `team:` value; nothing checks either. It is an allow, the weakest list, so a deny above it still wins.
+  See [Temp files](team-file.md#temp-files);
 - a `Read` deny on the message log, `.state/<team>/messages.log` (both spellings, when a symlink makes
   them differ), and on the `say/` folder next to it (what `say` keeps of a message it has pasted and not
   yet submitted, #212), for every seat but the role with id `em`: the log holds every `SendMessage` in full. A
@@ -127,6 +136,12 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   writes another way is not stopped. They also share the shared `claude` executable the copies come
   from, and the default tmux server unless a team has one of its own (`sessions.tmux_server: own`).
 
+  These denies cover state folders only, not temp folders (`roles.<id>.tmpdir`): no seat is denied
+  another team's temp folder. Private material, an unfixed security finding above all, belongs in the
+  triage folder, never in a temp folder. Nothing clears temp files on the volume either. They stay there
+  after a seat stops, so the volume's encryption and backup matter for them as much as for the worktrees
+  ([Temp files](team-file.md#temp-files), [#251](../../../issues/251)).
+
   The launcher itself keeps a test run out of another team's state folder
   ([Throwaway teams](commands.md#throwaway-teams)). A team file outside `teams/` is a throwaway one, and
   with `sessions.tmux_server: own` it runs only in a state folder of its own: `TEAM_STATE_DIR` naming a
@@ -163,10 +178,23 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   An observer may read the observed team's message log, which records that team's messages in full
   except those to or from `sec` (their body is not logged, [#227](../../../issues/227)), so it can still
   carry the private reports its seats send to the EM: an unfixed security point among them, before it is
-  rated ([#222](../../../issues/222)). An observer treats everything in that log
-  under rule 5 of its prompt ([`roles/common.md`](../roles/common.md)): it never quotes the log anywhere,
-  and sends `sec` and the EM only a pointer to what it saw: the team and the time of the log line, and
-  its line number when several lines share that time.
+  rated ([#222](../../../issues/222)). An observer treats everything in that log as a possible security
+  finding not yet rated, under the visibility rule of its prompt ([`roles/common.md`](../roles/common.md)):
+  it never quotes the log anywhere, and sends the EM and one triage holder (`sec` by default) only a
+  pointer to what it saw: the team and the time of the log line, and its line number when several lines
+  share that time ([#862](../../../issues/862));
+- with `releases:` in the team file or its host file ([#195](../../../issues/195)), an `Edit` deny on every
+  fabrikito checkout in that folder, where teams pinned to a release run from
+  ([Pinned releases](pinned-release.md)): each checkout's `fabrikito`, `factory.sh`, `lib/`, `roles/` and
+  `plugin/`, and its `teams/` and `projects/`, the team files and prompts a pinned team starts from. They
+  are globs under the folder (`<releases>/*/lib/**`), in both spellings, so a checkout added later is
+  covered by the rules already written. A team that does not run from a checkout there is denied each
+  checkout's `.state/` too; a team that does is not, since its own notes may be reached through a state
+  link there. `check` refuses a folder that is `/`, is or holds the storage volume, or is, holds or sits
+  inside the repository, a seat's working folder, the state folder or a seat's temp folder, and warns about
+  anything in it that is not a fabrikito checkout and about each link that leads out of it, whose target
+  the denies do not name. An accident guard like the others: `git worktree remove` or `prune`, and a
+  command that writes another way, are not stopped.
 
 `permission_mode` (in `sessions.claude`, or per role) picks the mode; the example uses `auto`.
 `bypassPermissions` skips every prompt and is meant for an isolated machine only. Deny rules hold in
