@@ -2824,9 +2824,18 @@ EOF
 # check here was measured and verified live (the diff panel docks beside the transcript, no notice),
 # run that same check again, and at the end put back exactly the size and window-size option it
 # found (tl on #132). While grown, the owner's view of that seat shows a clipped part of the bigger
-# window, for about a second, so a seat whose checks pass is never grown. A window at 110x12 or
-# more is never touched.
+# window until that say ends: a second or so, up to about SAY_LABEL_WAIT seconds more while say waits
+# for a late label (#211). So a seat whose checks pass is never grown. A window at 110x12 or more is
+# never touched.
 SAY_MIN_COLS=110 SAY_MIN_ROWS=12 SAY_COLS=220 SAY_ROWS=50
+# How long say waits for a label drawn late after its paste (#211), and how long another say or a flush
+# waits for the seat's lock (seat_lock). The second must cover the longest hold of the lock by one say,
+# or a sender is refused only because the say before it waited for its label: two checks before the
+# paste with one grow_window (up to about 3 s, once per say, before the paste or during the wait), the
+# label wait (at least SAY_LABEL_WAIT seconds and under one more, plus its last look), the body's paste,
+# 0.5 s and the check before the Enter. That is about 11 s on an idle host; 20 s leaves room for the
+# slower tmux calls of a loaded one, the case #211 is about (tl on #211).
+SAY_LABEL_WAIT=5 SAY_LOCK_WAIT=20
 GROWN_WIN="" GROWN_W="" GROWN_H="" GROWN_OPT="" LOCK_WHY=""
 
 # Grows seat $1's window if it is under SAY_MIN_COLS x SAY_MIN_ROWS and not grown yet, recording
@@ -2891,7 +2900,8 @@ shrink_window() {
 # <state>/say/<role>.lock, held through file descriptor 9 of this shell (macOS has no flock(1), so
 # perl takes it on the inherited descriptor). The kernel releases it when this shell exits, however
 # it ends, SIGKILL included, so a dead holder leaves no lock behind; the children here close 9 or
-# end at once. Waits up to 8 seconds, then refuses: sets LOCK_WHY and returns 1. It must run in
+# end at once. Waits up to SAY_LOCK_WAIT seconds (see there for why that long), then refuses: sets
+# LOCK_WHY and returns 1. It must run in
 # the calling shell, never in $(...), or the descriptor and the lock would go with the subshell.
 # The path must be a plain file or not there yet (sec on #132): something else could be put there,
 # and opening a FIFO to append blocks with no limit. It is opened read-write, which does not block
@@ -2906,11 +2916,11 @@ seat_lock() {
   # a redirect written on exec itself would stay, and silence the shell's stderr for the rest of the run.
   mkdir -p "$STATE/say" 2>/dev/null && { exec 9<>"$f"; } 2>/dev/null || { LOCK_WHY="could not open $(log_field "$f")"; return 1; }
   rc=0
-  perl -MFcntl=:flock -e 'open(my $f, "+<&=", 9) or exit 70; for (1 .. 80) { exit 0 if flock($f, LOCK_EX | LOCK_NB); select(undef, undef, undef, 0.1) } exit 75' || rc=$?
+  perl -MFcntl=:flock -e 'open(my $f, "+<&=", 9) or exit 70; for (1 .. $ARGV[0]) { exit 0 if flock($f, LOCK_EX | LOCK_NB); select(undef, undef, undef, 0.1) } exit 75' "$((SAY_LOCK_WAIT * 10))" || rc=$?
   [ "$rc" = 0 ] && return 0
   exec 9>&-
   if [ "$rc" = 75 ]; then
-    LOCK_WHY="another say is typing into $1 and did not finish within 8 seconds; try again"
+    LOCK_WHY="another say is typing into $1 and did not finish within $SAY_LOCK_WAIT seconds; try again"
   else
     LOCK_WHY="could not take the lock on $(log_field "$f") (perl exited $rc)"
   fi
@@ -3115,11 +3125,25 @@ deliver_one() {
   # The body goes in only once the box holds just the label (box_has_label, tl on #175), so it cannot
   # go out without it. A small window is grown for this check as for the others. Still open: the label
   # cleared in the moment between this check and the body's paste.
-  sleep 0.5 9>&-
-  st=$(box_state "$to"); ok=1; why=$(box_has_label "$to" "$st" "$label") || ok=0
-  if [ "$ok" = 0 ] && size_may_matter "$st" && grow_window "$to"; then
+  # The label can reach the box late (#211): under load, it was drawn after the one look 0.5 s after its
+  # paste, so say refused, and the label stayed in the box, where every later say took it for text someone
+  # left. So while the box is still empty, say looks again every 0.5 s, for SAY_LABEL_WAIT seconds from the
+  # paste: by time, not by a count of looks, since each look (and a grow_window) takes longer on a loaded
+  # host, and the hold of the seat's lock must stay within SAY_LOCK_WAIT (tl on #211). SECONDS counts whole
+  # seconds, so the wait ends once more than SAY_LABEL_WAIT seconds have passed, and before one more. Any
+  # other reading ends the wait at once, as before: text other than the label (someone typing), dim text, a
+  # dialog. Still empty after the last look, say refuses as before and keeps its paste record, so a label
+  # that comes in later is one flush submits. say sends no key to clear the box: a dialog that came up in
+  # the meantime would take it (tl on #211).
+  local t0=$SECONDS
+  while :; do
+    sleep 0.5 9>&-
     st=$(box_state "$to"); ok=1; why=$(box_has_label "$to" "$st" "$label") || ok=0
-  fi
+    if [ "$ok" = 0 ] && size_may_matter "$st" && grow_window "$to"; then
+      st=$(box_state "$to"); ok=1; why=$(box_has_label "$to" "$st" "$label") || ok=0
+    fi
+    [ "$ok" = 0 ] && [ "${st%%	*}" = empty ] && [ $((SECONDS - t0)) -le "$SAY_LABEL_WAIT" ] || break
+  done
   if [ "$ok" = 0 ]; then
     echo "not delivered: the input box of $to does not show just the message's label after its paste${why:+ ($why)}, so the message was not pasted; text left in input box, if any: it goes out with the next Enter" >&2
     return 1

@@ -109,8 +109,8 @@ label, so a message never goes in without it. Anything else fails closed, with a
   or more the notice is harmless (at 14 or 15 only a one-line message fits). Widen the pane to 110
   columns, give it 16 rows or more, or close the diff panel in the seat;
 - a screen tmux cannot read;
-- another `say` typing into the same seat that has not finished within 8 seconds. One `say` at a time
-  types into a seat (an `flock` on `.state/<team>/say/<role>.lock`, released when that `say` exits,
+- another `say` typing into the same seat that has not finished within 20 seconds, which covers the
+  longest a `say` can take, a late label's wait included (below). One `say` at a time types into a seat (an `flock` on `.state/<team>/say/<role>.lock`, released when that `say` exits,
   however it ends), so two messages never mix in one box. Anything other than a plain file at that
   path (a FIFO, a symlink) is refused at once: remove it.
 
@@ -123,7 +123,12 @@ the text stays in the box, where it goes out with the next Enter; `say` says so,
 screen no longer ends with the box, dim text was drawn next to the message, the box shows fewer rows
 than it can and not just the message (as when someone typed after it), too little of the message's
 end is visible (under 40 characters, as with short last lines in a narrow pane), or the box does not
-end with the message.
+end with the message. A label can reach the box late, on a loaded machine: while the box is still empty
+after the label's paste, `say` looks again every half second, for 5 to 6 seconds from the paste, and
+goes on as soon as the box holds just the label ([#211](../../../issues/211)). If the box is still empty
+then, `say` refuses and sends no key to clear it; a label that comes in after that is one `flush` submits
+(below), as long as no other `say` or `flush` reaches that seat before the label is drawn (either one
+finds the box empty and drops the record of the paste).
 
 **A box that holds text ([#212](../../../issues/212)).** A box that is not empty blocks every later
 message to that seat, and senders used to retry in a loop. Now:
