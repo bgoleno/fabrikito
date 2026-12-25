@@ -2465,8 +2465,21 @@ cmd_status() {
   # The team key (#332): whether one exists and since when, never what it is; nothing with message_check off and no key.
   cfg key status
   address_notices
+  check_notice
   watch_notice
   trace_notice
+}
+
+# One notice when the message check left lines in its failure record (#334): peers' messages that did not verify on
+# arrival, or whose check failed, each with the claimed role and why, never the text. It gives their count and the
+# time of the last, and where the file is. This is the only trace of them: the sender is told nothing. Read as
+# trace_notice reads its file: only a regular file, not through a link, never a FIFO, and what is printed escaped.
+check_notice() {
+  local t="$STATE/message-check.log" n last
+  [ -f "$t" ] && [ ! -L "$t" ] && [ -s "$t" ] || return 0
+  n=$(wc -l < "$t" 2>/dev/null | tr -d ' ') && [ -n "$n" ] || return 0
+  last=$(tail -n 1 "$t" 2>/dev/null | cut -f1)
+  echo "NOTICE message check: $n peer message(s) did not verify on arrival or could not be checked, the last at $(log_field "$last"): see $(log_field "$t") (docs/messaging.md, Checked on arrival)"
 }
 
 # One notice when the SendMessage hook left lines in its trace (#303): lines it did not write to the message
