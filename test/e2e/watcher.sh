@@ -76,6 +76,11 @@ if [ -n "$rec" ] && ww_more $wd "$n"; then
     && grep -qxF "team file: $T/ww.yaml" "$rec" && grep -q 'cannot be told apart' "$rec" \
     && ok "a server stopped behind the launcher's back is recorded as unexpected, with the time, the interval, the socket, its pid and start time, how long it ran and the team file" || { bad "the record of a kill-server"; cat "$rec"; }
   [ "$(fs_mode "$rec")" = 600 ] && ok "the record is owner-only" || bad "the record's mode: $(fs_mode "$rec")"
+  # The snapshot of the user's processes a moment after the stop (#325): this run's test/e2e.sh is one. The record
+  # is written first and again with the snapshot, so the snapshot is waited for.
+  ww_wait grep -q '^processes' "$rec"
+  grep -qE '^processes: [0-9]+ of the user' "$rec" && grep -qE '^  [0-9]+ parent [0-9]+, started .*: .*e2e\.sh' "$rec" \
+    && ok "the record of an unexpected stop holds a snapshot of the matching processes, this run's e2e test among them (#325)" || { bad "no process snapshot in the record of a kill-server (#325)"; tail -5 "$rec"; }
 else
   bad "no record of a kill-server within 10 s"; ls -la $wd $wd/stops 2>&1 | head
 fi
@@ -110,6 +115,7 @@ owr $T/ww TEAM_ROLE=wx $S -c $T/ww.yaml down --yes
 ww_wait ww_more $wd "$n"; rec=$(ww_last $wd)
 ww_more $wd "$n" && grep -qx 'class: expected' "$rec" && grep -q '^by: down, run by role wx at ' "$rec" && ww_wait ww_gone $wd \
   && ok "a stop by down is recorded as expected, with who ran it, and the watcher ends" || { bad "the record of down"; cat "$rec" 2>/dev/null; }
+[ -s "$rec" ] && ! grep -q '^processes' "$rec" && ok "the record of an expected stop holds no process snapshot (#325)" || { bad "an expected stop's record and the snapshot (#325)"; tail -3 "$rec" 2>/dev/null; }
 owr $T/ww $S -c $T/ww.yaml status
 ! echo "$out" | grep -qF NOTICE && echo "$out" | grep -qF "last stop: the team's tmux server was stopped by down" && ok "after a down, status gives the last stop with no notice" || { bad "status after down"; echo "$out" | tail -3; }
 owr $T/ww $S -c $T/ww.yaml up --no-view
@@ -358,6 +364,48 @@ if { kill -0 $wwq1 || kill -0 $wwq2; } 2>/dev/null; then
 else ok "running and notice do not hang on a FIFO at the lock or the server file"; fi
 wait $wwq1 $wwq2 2>/dev/null
 kill $wwsl 2>/dev/null; wait $wwsl 2>/dev/null
+
+# The process snapshot (#325), on processes of this run's own, each a shell script that sleeps, started in a
+# folder of its own: a stand-in tmux with a long argument, run by sh as a stand-in is (listed, with its folder,
+# its command cut); a stand-in claude whose later arguments name tmux and the socket, as a seat's prompt does
+# (not listed: the match is on the command and its first arguments, never the whole line); and a process of
+# another name whose first argument is the socket (listed).
+mkdir -p $T/wwsn/bin $T/wwsn/seat $T/wwsn/other; wwsock=$T/wwsn/tmux/server
+for n in tmux claude wwsn-other; do printf '#!/bin/sh\ntrap "kill \$! 2>/dev/null; exit 0" TERM\nsleep 60 & wait\n' > $T/wwsn/bin/$n; chmod +x $T/wwsn/bin/$n; done
+wwlong=$(printf 'x%.0s' $(seq 1 400))
+sh -c 'cd "$1" && shift && exec "$@"' _ $T/wwsn/seat $T/wwsn/bin/tmux -S "$wwsock" "$wwlong" & wwst=$!
+sh -c 'cd "$1" && shift && exec "$@"' _ $T/wwsn/seat $T/wwsn/bin/claude --append-system-prompt "You run in tmux: reach the team with tmux -S $wwsock" & wwsc=$!
+sh -c 'cd "$1" && shift && exec "$@"' _ $T/wwsn/other $T/wwsn/bin/wwsn-other "$wwsock" & wwso=$!
+sleep 0.5
+wwsnap=$(ruby -e 'require ARGV.shift; puts ServerWatch.snapshot(ARGV[0])' "$WR" "$wwsock" 2>&1)
+wwseat=$(cd -P $T/wwsn/seat && pwd); wwoth=$(cd -P $T/wwsn/other && pwd)
+wwx=""
+printf '%s\n' "$wwsnap" | head -1 | grep -qE '^processes: [0-9]+ of the user' || wwx="$wwx [header]"
+wwl=$(printf '%s\n' "$wwsnap" | grep "^  $wwst parent ")
+case $wwl in *", in $wwseat: "*"$T/wwsn/bin/tmux -S $wwsock x"*) ;; *) wwx="$wwx [stand-in tmux: $wwl]" ;; esac
+case $wwl in *"$wwlong"*) wwx="$wwx [not cut]" ;; *x...) ;; *) wwx="$wwx [no ... after the cut]" ;; esac
+printf '%s\n' "$wwsnap" | grep -q "^  $wwsc parent " && wwx="$wwx [the stand-in claude is listed]"
+printf '%s\n' "$wwsnap" | grep -q "^  $wwso parent .*, in $wwoth: .*wwsn-other $wwsock\$" || wwx="$wwx [the socket as first argument: $(printf '%s\n' "$wwsnap" | grep "^  $wwso " | head -1)]"
+printf '%s\n' "$wwsnap" | grep -q "^  $wwst parent $$, started [A-Z][a-z][a-z] .* UTC, in " || wwx="$wwx [pid, parent and start: $wwl]"
+[ -z "$wwx" ] && ok "the snapshot lists a process whose command is tmux (under sh, as a stand-in runs) with its folder and its command cut, and one whose first argument is the socket, never one whose later arguments name tmux (#325)" \
+  || bad "the process snapshot's matching (#325):$wwx"
+# The time limit: a process listing that hangs (a stand-in ps that sleeps when asked for every process) costs the
+# snapshot, never the record. The record is there, whole, while the listing hangs; then the snapshot is given up
+# within its limit with a line saying why, and the stand-in is stopped.
+mkdir -p $T/wwsn/slow $T/wwsn/w; chmod 700 $T/wwsn/w
+printf '#!/bin/sh\ncase " $* " in *" -A "*) exec sleep 40 ;; esac\nexec %s "$@"\n' "$(command -v ps)" > $T/wwsn/slow/ps; chmod +x $T/wwsn/slow/ps
+wwt0=$(date +%s)
+PATH="$T/wwsn/slow:$PATH" ruby -e 'require ARGV.shift; ServerWatch.folder!(ARGV[0])
+  ServerWatch.record(ARGV[0], { "pid" => ARGV[1], "start" => "Mon Jan 01 00:00:00 2024 UTC", "socket" => ARGV[2], "team" => "x", "mode" => "own" }, "its pid is gone", Time.now)' \
+  "$WR" $T/wwsn/w 99999 "$wwsock" 2>/dev/null & wwsr=$!
+sleep 2; wwmid=$(find $T/wwsn/w/stops -name '*.txt' | head -1); wwmidc=$(cat "$wwmid" 2>/dev/null)
+wait $wwsr; wwt1=$(date +%s); wwrec=$(find $T/wwsn/w/stops -name '*.txt' | head -1)
+wwleft=$(ps -ax -o args= | grep -c '^sleep 40$')
+printf '%s\n' "$wwmidc" | grep -qx 'class: unexpected' && ! printf '%s\n' "$wwmidc" | grep -q '^processes' && grep -qx 'mode: own' "$wwrec" \
+  && grep -qx 'processes: not listed: the process listing did not finish within 5 s' "$wwrec" && [ $((wwt1 - wwt0)) -lt 15 ] && [ "$wwleft" = 0 ] \
+  && ok "a process listing that hangs costs the snapshot, never the record: the record is whole while it hangs, and gets a line saying why within the limit (#325)" \
+  || bad "the snapshot's time limit (#325): $((wwt1 - wwt0)) s, $wwleft stand-in ps left, record while hanging '$(printf '%s' "$wwmidc" | tr '\n' '|')', at the end '$(tail -2 "$wwrec" 2>/dev/null | tr '\n' '|')'"
+kill $wwst $wwsc $wwso 2>/dev/null; wait $wwst $wwsc $wwso 2>/dev/null
 
 # No watcher of this area is left running (test/e2e.sh's cleanup checks the whole run).
 for d in $wd $wdd; do ww_gone "$d" || { bad "a watcher is left on $d"; kill -TERM "$(ww_running "$d")"; }; done

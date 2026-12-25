@@ -16,7 +16,9 @@
 #   server          what it watches: the server's pid and start time, the socket, the mode, the team file.
 #   down.pending    down's mark, written before down stops the last of the team's seats; renamed to down
 #   down            once they are stopped, removed if one is left. With it the stop is down's.
-#   stops/<time>.txt  the record of each stop, owner-only.
+#   stops/<time>.txt  the record of each stop, owner-only; for an unexpected stop, with a snapshot of the matching
+#                   processes after it (snapshot, #325). Every seat's settings deny editing this folder, and every
+#                   seat but the EM reading stops/ (lib/team_config.rb).
 # The server file and down's pending mark hold a pid, and with it this host's id (host:, Platform.host_id; #704):
 # a state folder can be carried to another host, where that pid means nothing. One from another host is stale:
 # notice says nothing of its server, and its mark does not count (foreign?). The lock is a flock, which no
@@ -303,7 +305,83 @@ module ServerWatch
     false
   end
 
+  # The process snapshot in the record of an unexpected stop (#325, the design on #310): the user's processes that
+  # match, a moment after the stop. It shows what was running then, not who made the call: tmux logs no kill-server.
+  SNAP_LIMIT = 5     # seconds for the whole snapshot: the listing, then the working folders in what is left
+  SNAP_CMD = 300     # characters of a command line kept (bytes when it is not valid UTF-8), then ...
+  SNAP_MAX = 200     # processes listed at most
+  SNAP_NAMES = %w[tmux fabrikito factory.sh e2e.sh live-env.sh].freeze
+  SNAP_SHELLS = %w[sh bash zsh dash ksh ruby perl env].freeze
+
+  # Whether a process matches, on its command and its first arguments, never the whole line (#310): every seat's
+  # claude carries its whole prompt as one argument, and the prompt names tmux. The command is the first word's
+  # base name (Linux's tmux server calls itself "tmux: server", hence the colon dropped); under a shell or an
+  # interpreter (a stand-in tmux is a script), it is the first word after the shell's options and, for env, its
+  # NAME=value words. A process also matches when one of the three words after that names the socket. Words are
+  # split at spaces, so a command whose path holds a space is matched by its first word only.
+  def snap_match?(args, socket)
+    w = args.to_s.split(' ')
+    cmd = File.basename(w.shift.to_s).sub(/:\z/, '')
+    if SNAP_SHELLS.include?(cmd)
+      skip = false
+      w = w.drop_while do |x|
+        s = skip || x.start_with?('-') || (cmd == 'env' && x.include?('='))
+        skip = cmd == 'env' && %w[-u -C -S].include?(x)
+        s
+      end
+      cmd = File.basename(w.shift.to_s)
+    end
+    return true if SNAP_NAMES.include?(cmd)
+
+    s = socket.to_s
+    !s.empty? && w.first(3).any? { |x| x == s || x.end_with?("=#{s}") || x == "-S#{s}" }
+  end
+
+  # The snapshot's lines: a header line, then one line per process (pid, parent pid, start in UTC, working folder,
+  # the command line cut), each value escaped (esc). Never the environment. A field that cannot be read is ?.
+  # A listing that does not end within SNAP_LIMIT, or fails, gives one line saying so.
+  def snapshot(socket, limit = SNAP_LIMIT)
+    deadline = Time.now + limit
+    procs = Platform.processes(limit)
+    return ["processes: not listed: the process listing did not finish within #{limit} s"] if procs == :timeout
+    return ['processes: not listed: ps could not run'] unless procs.is_a?(Array)
+
+    hits = procs.select { |_, _, _, args| snap_match?(args, socket) }
+    return ['processes: none of the user\'s processes matched'] if hits.empty?
+
+    shown = hits.first(SNAP_MAX)
+    left = deadline - Time.now
+    cwds = left.positive? ? Platform.proc_cwds(shown.map(&:first), left) : {}
+    head = "processes: #{hits.size} of the user's processes matched (the command is tmux, the launcher, the e2e test or " \
+           'test/live-env.sh, or its first arguments name the socket), seen a moment after the stop, not who made the ' \
+           "call; each: pid, parent pid, start, working folder, the command line cut to #{SNAP_CMD} characters"
+    lines = [head] + shown.map do |pid, ppid, start, args|
+      "  #{pid} parent #{ppid}, started #{esc(start)}, in #{cwds[pid] ? esc(cwds[pid]) : '?'}: #{esc(snap_cut(args))}"
+    end
+    lines << "  and #{hits.size - SNAP_MAX} more, not listed" if hits.size > SNAP_MAX
+    lines
+  end
+
+  # A command line cut to SNAP_CMD characters, or bytes when it is not valid UTF-8, with ... after a cut.
+  def snap_cut(args)
+    s = args.to_s.dup.force_encoding('UTF-8')
+    s = s.b unless s.valid_encoding?
+    s.length > SNAP_CMD ? "#{s[0, SNAP_CMD]}..." : s
+  end
+
+  # The record of a stop, written as soon as the stop is seen. For an unexpected stop the snapshot follows: the
+  # record is written again, whole, with it, so a listing that hangs or fails, or a watcher that dies meanwhile,
+  # leaves the record of when as it was (#325). An expected stop has no snapshot.
   def record(dir, srv, why, seen)
+    file = path(dir, File.join('stops', "#{seen.utc.strftime('%Y%m%dT%H%M%SZ')}.txt"))
+    text, expected = record_text(dir, srv, why, seen)
+    write_file(file, text)
+    return if expected
+
+    write_file(file, text + snapshot(srv['socket']).join("\n") + "\n")
+  end
+
+  def record_text(dir, srv, why, seen)
     started = epoch_of(srv['start'])
     m = mark(dir, since(srv), seen)
     exact = why == 'its pid is gone'
@@ -327,7 +405,7 @@ module ServerWatch
     lines << "ran for: #{started ? duration(seen.to_i - started) : '?'}"
     lines << "team file: #{srv['team']}"
     lines << "mode: #{srv['mode']}"
-    write_file(path(dir, File.join('stops', "#{seen.utc.strftime('%Y%m%dT%H%M%SZ')}.txt")), lines.join("\n") + "\n")
+    [lines.join("\n") + "\n", !m.nil?]
   end
 
   # The watcher's own loop, after start has made it a daemon. Only the lock's file stays open. A probe of the
