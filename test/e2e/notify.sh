@@ -177,12 +177,12 @@ echo ok > $NT/mode
 nt_send em 15 $nt_h1 merged; r1=$rc
 nt $S -c $T/nt.yaml status
 [ $r1 = 0 ] && ! echo "$out" | grep -qF "NOTICE the last notification failed" && ok "a later send that succeeds clears status's notice" || { bad "the notice after a later send (rc=$r1)"; echo "$out" | tail -3; }
-# The notifier's environment is a fixed one: PATH as the launcher sets it, HOME and LANG, and nothing else of the
-# caller's (another PATH, BASH_ENV, PERL5LIB or any other variable).
+# The notifier's environment is a fixed one: PATH as the launcher sets it, LANG, and HOME from the user database,
+# and nothing else of the caller's (another PATH or HOME, BASH_ENV, PERL5LIB or any other variable).
 echo env > $NT/mode; rm -f "$NT/env"
-nt TEAM_ROLE=em TEAM_CONFIG=$T/nt.yaml FOO830=caller BASH_ENV=$NT/bash-env PERL5LIB=$NT/plib "PATH=$NT/elsewhere:$PATH" $S -c $T/nt.yaml notify 33 $nt_h1 merged
+nt TEAM_ROLE=em TEAM_CONFIG=$T/nt.yaml HOME=$NT/caller-home FOO830=caller BASH_ENV=$NT/bash-env PERL5LIB=$NT/plib "PATH=$NT/elsewhere:$PATH" $S -c $T/nt.yaml notify 33 $nt_h1 merged
 echo ok > $NT/mode
-[ $rc = 0 ] && grep -qx 'PATH=/usr/bin:/bin:/usr/sbin:/sbin' $NT/env && ! grep -q -e '^FOO830=' -e '^BASH_ENV=' -e '^PERL5LIB=' -e '^TEAM_ROLE=' $NT/env \
+[ $rc = 0 ] && grep -qx 'PATH=/usr/bin:/bin:/usr/sbin:/sbin' $NT/env && ! grep -q -e '^FOO830=' -e '^BASH_ENV=' -e '^PERL5LIB=' -e '^TEAM_ROLE=' -e "^HOME=$NT/caller-home\$" $NT/env && grep -q '^HOME=/' $NT/env \
   && ok "the notifier runs with a fixed environment, and none of the caller's variables" || { bad "the notifier's environment (rc=$rc)"; echo "$out"; cat $NT/env 2>&1 | head -20; }
 # The program runs only while it is the file checked: another device and inode than the ones given, and it is not run.
 n=$(nt_calls); nt_rgl=$(run_group_limited 5 $NT/rgl.out 1:1 $NTB/notifier msg)
