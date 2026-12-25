@@ -114,7 +114,8 @@ the reference for each key, and the file to copy.
 - `other_teams`: other teams' state folders that aren't beside this team's own, each with the
   `observers` allowed to read its log and notes. That log does not hold the body of a message to or from
   `sec` (#227), but it can still carry private security reports sent to the EM, so an observer treats it
-  under rule 5 and sends `sec` and the EM only a pointer: see [Safety](safety.md).
+  as a possible security finding not yet rated and sends the EM and one triage holder (`sec` by default)
+  only a pointer: see [Safety](safety.md).
 - `releases` (optional): the folder that holds one fabrikito checkout per release ([Pinned
   releases](pinned-release.md), [#195](../../../issues/195)). Every seat gets an `Edit` deny, by glob under
   the folder in both spellings, on each checkout's code (`fabrikito`, `factory.sh`, `lib/`, `roles/`,
