@@ -109,8 +109,8 @@ label, so a message never goes in without it. Anything else fails closed, with a
   or more the notice is harmless (at 14 or 15 only a one-line message fits). Widen the pane to 110
   columns, give it 16 rows or more, or close the diff panel in the seat;
 - a screen tmux cannot read;
-- another `say` typing into the same seat that has not finished within 8 seconds. One `say` at a time
-  types into a seat (an `flock` on `.state/<team>/say/<role>.lock`, released when that `say` exits,
+- another `say` typing into the same seat that has not finished within 20 seconds, which covers the
+  longest a `say` can take, a late label's wait included (below). One `say` at a time types into a seat (an `flock` on `.state/<team>/say/<role>.lock`, released when that `say` exits,
   however it ends), so two messages never mix in one box. Anything other than a plain file at that
   path (a FIFO, a symlink) is refused at once: remove it.
 
@@ -123,7 +123,12 @@ the text stays in the box, where it goes out with the next Enter; `say` says so,
 screen no longer ends with the box, dim text was drawn next to the message, the box shows fewer rows
 than it can and not just the message (as when someone typed after it), too little of the message's
 end is visible (under 40 characters, as with short last lines in a narrow pane), or the box does not
-end with the message.
+end with the message. A label can reach the box late, on a loaded machine: while the box is still empty
+after the label's paste, `say` looks again every half second, for 5 to 6 seconds from the paste, and
+goes on as soon as the box holds just the label ([#211](../../../issues/211)). If the box is still empty
+then, `say` refuses and sends no key to clear it; a label that comes in after that is one `flush` submits
+(below), as long as no other `say` or `flush` reaches that seat before the label is drawn (either one
+finds the box empty and drops the record of the paste).
 
 **A box that holds text ([#212](../../../issues/212)).** A box that is not empty blocks every later
 message to that seat, and senders used to retry in a loop. Now:
@@ -195,11 +200,21 @@ not authenticated ([#29](../../../issues/29)). When it cannot tell, `say` refuse
 `ps` cannot read its process or one of its ancestors, when its walk up them stops at 100 processes
 before pid 1 ([#130](../../../issues/130)), when tmux cannot list its panes, when it runs
 inside a seat of another team on the same tmux server (any session `up` started, which sets
-`TEAM_ROLE`), or when a tmux server other than the one `say` addresses is among its ancestors. The last
-is a pane of another server, whose seats `say` cannot see ([#115](../../../issues/115)). It refuses a seat of
-any team on any other server, and the owner's own pane on such a server too. From a terminal outside tmux
-the owner is still `[from owner]` (`TEAM_ROLE=owner` is refused). A background job that outlives the
-command that started it, or a command a seat runs in a new tmux session on the server `say` addresses, is
+`TEAM_ROLE`), or when it runs in a pane of a tmux server other than the one `say` addresses, whose seats `say`
+cannot see from there ([#115](../../../issues/115)). A pane of such a server is taken for the owner's when that
+server hosts no team seat ([#322](../../../issues/322)): your own tmux, with the team on
+its own server (the default since 0.5.0). `say` asks that server, through the socket `TMUX` names in the pane, for its
+sessions and its global environment. It sends as `[from owner]` when none of them sets `TEAM_ROLE`, and
+refuses when one does: a session that sets it is a seat of some team (`up` sets it for every seat), and a
+server whose global environment sets it was started from a seat, which copies its environment there. It also refuses when it cannot tell: `TMUX` names no
+socket, that socket's server cannot be read or is not the one the pane belongs to, or there is more than one
+other server among its ancestors (a server run in the foreground, `tmux -D`, in a pane of another; a nested
+tmux runs its server as a daemon, so its panes have that one server above them, and it is judged by its own
+sessions). From a terminal outside tmux the owner is always
+`[from owner]` (`TEAM_ROLE=owner` is refused). A background job that outlives the
+command that started it, a command a seat runs in a new tmux session on the server `say` addresses, or one
+run in a pane of a tmux server that hosts no team seat (one a seat started itself without `TEAM_ROLE` in its
+environment, or the owner's own) is
 not caught and is labelled `[from owner]` (the comment above `caller_seat` in `fabrikito` lists every such
 way). A seat cannot `say` to itself. A `TEAM_ROLE` that is set must be one of the team's role ids, or
 `live-test`: `say` refuses any other value, and the reserved `owner` and `launcher`, sending no keys and

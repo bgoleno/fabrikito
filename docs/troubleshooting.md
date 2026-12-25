@@ -273,7 +273,7 @@ gives the reason when it refuses:
 - "is down": the seat is not running. Start it with `up <role>`.
 - "the message is empty or only whitespace": the text given to `say` was empty, often an unset
   variable in a script. Nothing was typed. Check what the caller passes.
-- "another say is typing into <role> and did not finish within 8 seconds": try again. "is not a
+- "another say is typing into <role> and did not finish within 20 seconds": try again. "is not a
   regular file: remove it": something other than a plain file sits at the seat's lock path,
   `.state/<team>/say/<role>.lock`; remove it.
 - "does not show the message after the paste ... text left in input box": no Enter was sent, and
