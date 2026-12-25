@@ -38,8 +38,11 @@
 #   comes some seconds after the prompt shows (6 in each case seen).
 # - idle_prompt fires about 60 seconds after a turn ends, at the input box: no person is being waited on, so it
 #   counts for nothing, nor does any other type.
-# - Answering yes fires the tool's PostToolUse (working again) and later Stop. Answering no, or Escape, fires no
-#   event at all, idle_prompt included: the record says waiting until the seat's next event (docs/commands.md).
+# - Answering yes fires nothing at the answer: the tool's PostToolUse comes when the approved tool has finished
+#   (working again), then Stop, so the record says waiting while that tool runs. After a subagent's prompt is
+#   answered, only the subagent's events (with agent_id) follow, so it says waiting until the subagent finishes or
+#   the seat's own next event. Answering no, or Escape, fires no event at all, idle_prompt included: the record
+#   says waiting until the seat's next event. A claude that died at a prompt fires nothing more (docs/commands.md).
 require 'json'
 
 module TurnState

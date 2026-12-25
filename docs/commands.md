@@ -251,8 +251,9 @@ Options:
   - A running seat with no record is named too, because a change could not be seen for it: a seat that an
     earlier release started, until it is restarted, or one whose record was removed. So is a seat whose
     record cannot be read.
-- `status`'s TURN column says whether each seat that is up is in a turn or idle, and since when
-  ([#315](../../../issues/315)), so a seat idle for hours shows without reading its pane:
+- `status`'s TURN column says whether each seat that is up is in a turn, idle or waiting at a permission
+  prompt, and since when ([#315](../../../issues/315)), so a seat idle for hours shows without reading its
+  pane:
   - `working 12m (last 20s)`: in a turn that began 12 minutes ago, whose last event (a prompt, a tool
     call) was 20 seconds ago. `idle 3h`: its last turn ended 3 hours ago. Ages are in `s`, `m`, `h` and
     `d`.
@@ -260,8 +261,9 @@ Options:
     ([#863](../../../issues/863)). Claude Code's `Notification` event of type `permission_prompt` starts
     it; on 2.1.316 that type also came for a question the seat asks with AskUserQuestion, and for a
     prompt a background subagent raises after the turn ended. It has no stale form: a person may take
-    hours, and no event comes meanwhile. The seat's next prompt or tool call makes it `working` again
-    (its age counted from then) and its next stop `idle`. No other notification type counts, the
+    hours, and no event comes meanwhile. Nothing fires when the person answers: the seat's next prompt,
+    or the end of its next tool call, makes it `working` again (its age counted from then), and its next
+    stop `idle`. No other notification type counts, the
     `idle_prompt` Claude Code sends about a minute after each turn included, and nor does one that 2.1.316
     did not show (an MCP server's dialog, a held message).
   - `no event 16m`: the seat read `working`, but its main conversation has fired no event for more than
@@ -270,8 +272,8 @@ Options:
     fires no event at all, and nor does a `claude` that died in a turn, so either shows this way once the
     15 minutes pass, and as `working` before (one that died while idle keeps reading `idle`). So does a
     turn that waits longer than that on one call of the main conversation: a command under a raised time
-    limit, a foreground subagent (whose own events are not the seat's), a long MCP call, or a permission
-    dialog or question nobody answers. Claude Code 2.1.335 and later fire an `Interrupt` event for an
+    limit, a foreground subagent (whose own events are not the seat's) or a long MCP call. A permission
+    dialog or a question nobody answers reads `waiting` instead (above). Claude Code 2.1.335 and later fire an `Interrupt` event for an
     interrupted turn; the recorder is not wired on it, since the 2.1.316 this release is checked against
     has no such event.
   - `?`: no record (a seat started before this release, until it is restarted, or one whose hooks are
@@ -284,9 +286,15 @@ Options:
     age then counts from that call, not from the start of the turn. A turn spent waiting on one long
     command reads `working`, with its last event as old as the command, until the 15 minutes pass.
     `waiting` comes some seconds after a prompt shows (6 in each case seen), so one answered at once may
-    never show. A prompt answered no, or closed with Escape, fires no event at all: the seat reads
-    `waiting` until its next prompt, though it is at its input box. After a background subagent's prompt
-    is answered, only the subagent's events follow, so the seat reads `waiting` until its own next event.
+    never show. A prompt answered yes fires nothing at the answer, so the seat reads `waiting` until the
+    approved tool has finished: a test suite approved and then run for 12 minutes reads `waiting 12m`.
+    After a subagent's prompt is answered, only the subagent's events follow, so the seat reads `waiting`
+    until the subagent has finished, or until the seat's own next event. A prompt answered no, or closed
+    with Escape, fires no event at all: the seat reads `waiting` until its next prompt, though it is at
+    its input box. A `claude` that died at a prompt keeps reading `waiting` until the seat is restarted.
+    Not seen on 2.1.316, and possible: a wait that ends while the prompt is still open, when a background
+    subagent asks while the main turn still works (the main conversation's next tool call makes the seat
+    `working`), or when a message is delivered while the dialog is open (any prompt event ends a wait).
     For the screen itself, attach to the seat.
   - Each seat's hook (`lib/turn_state.sh`, [The hooks](how-it-works.md#the-hooks)) writes
     `<state>/turns/<role>` at each `SessionStart`, prompt, tool call (`PostToolUse`, or

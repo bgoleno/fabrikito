@@ -409,7 +409,7 @@ tsput "$(printf 'waiting\t1000\t0f3c-cc33\t1000')"; tsr prompt '{"prompt_id":"0f
 tsok && [ "$(tsf 1)" = working ] && tsnow 2 && [ "$(tsf 3)" = 0f3c-ff66 ] || tsx="$tsx [prompt, new id: $(cat "$TSR")]"
 [ -z "$tsx" ] && ok "turn state: a tool call or a prompt after a wait makes the seat working since now, and a stop makes it idle" || bad "turn state: the end of a wait:$tsx"
 tsput "$(printf 'waiting\t1000\t0f3c-cc33\t1000')"; tsr start '{"source":"compact"}'
-tsok && [ "$(tsf 1)" = waiting ] && [ "$(tsf 2)" = 1000 ] && ok "turn state: a compaction keeps a wait and its start" || { bad "turn state: compact while waiting (rc=$rc)"; cat "$TSR"; }
+tsok && [ "$(tsf 1)" = waiting ] && [ "$(tsf 2)" = 1000 ] && tsnow 4 && ok "turn state: a compaction keeps a wait and its start, and moves the last event" || { bad "turn state: compact while waiting (rc=$rc)"; cat "$TSR"; }
 # Events of a subagent, or of Claude Code's own agent after a stop, carry agent_id: none of them changes the record.
 tsput "$(printf 'idle\t1000\t0f3c-cc33\t1000')"; cp "$TSR" $T/ts-before; tsx=""
 for ev in prompt tool stop start wait; do

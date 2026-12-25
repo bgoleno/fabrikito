@@ -2351,8 +2351,8 @@ cmd_status() {
     fi
   fi
   # TURN (#315): what the seat's turn-state hook last recorded (lib/turn_state.rb show), for a seat that is up:
-  # working or idle with its age, "no event" for one that reads working with no event for 15 minutes, ? with no
-  # record; - for a seat that is down. Read from files: no tmux call more, and nothing is typed into a pane.
+  # working, idle or waiting (at a permission prompt, #863) with its age, "no event" for one that reads working with
+  # no event for 15 minutes, ? with no record; - for a seat that is down. Read from files: no tmux call more, and nothing is typed into a pane.
   # EXE: the claude executable a running seat runs, or REPLACED (restart it: see seat_exe).
   local turns turn
   # shellcheck disable=SC2086 # the role list is split on purpose
