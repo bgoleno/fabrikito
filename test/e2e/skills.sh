@@ -1320,7 +1320,11 @@ echo "--- review sized to the risk: one tech lead by default, qa or sec for name
 # behaviour by default. The role prompts are read as the example team renders them.
 rs_miss=""
 rs_as=$(skflat assign)
-sk_has "$rs_as" '`Reviewers:` one tech lead, `tl`, by default: review is sized to the risk (the owner'"'"'s decision, #254). Add `sec` or `qa` only when the change touches permissions, hooks or merge steps, and `sec` always when it touches a file on `fabrikito:merge-train`'"'"'s list of security-sensitive changes.' || rs_miss="$rs_miss [assign: the default and the added reviewers]"
+sk_has "$rs_as" '`Reviewers:` one tech lead by default: `tl`, or, where the roster has two or more tech leads, the one your role prompt'"'"'s rule on spreading a shared kind of review picks, so no one of them gates every PR. Review is sized to the risk (the owner'"'"'s decision, #254). Add `sec` or `qa` only when the change touches permissions, hooks or merge steps, and `sec` always when it touches a file on `fabrikito:merge-train`'"'"'s list of security-sensitive changes.' || rs_miss="$rs_miss [assign: the default and the added reviewers]"
+# The default tech lead follows the EM prompt's spread rule (#868): a line that names `tl` alone would have one
+# tech lead gate every PR on a team with two (#884).
+sk_has "$rs_as" 'one tech lead, `tl`, by default' && rs_miss="$rs_miss [assign: the default names tl alone (#884)]"
+sk_has "$(sk_role em)" 'share a kind of review, spread it among them by the team'"'"'s rules, so no one of them gates every PR.' || rs_miss="$rs_miss [em: the spread rule assign defers to (#884)]"
 sk_has "$rs_as" 'Any other reviewer joins only by a reviewer'"'"'s `Requires:` line, for a risk that reviewer names (`fabrikito:review-pr` step 7).' || rs_miss="$rs_miss [assign: Requires:]"
 sk_has "$rs_as" '`qa` for behaviour' && rs_miss="$rs_miss [assign still adds qa for behaviour]"
 rs_fs=$(sk_role fs1)
