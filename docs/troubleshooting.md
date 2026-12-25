@@ -121,8 +121,8 @@ The system ruby (2.6) does not accept an unquoted URL inside a YAML flow mapping
 ### `up` prints "ATTENTION <role> is not at its input box (a startup dialog?)"
 
 A seat started in a folder Claude Code has not seen stops at a trust dialog until a human answers it
-once (and the first run in bypass mode shows a warning). Run `./fabrikito attach <role>`, answer the
-dialog, and detach with ctrl-b d. See [Safety](safety.md).
+once (and the first run in bypass mode shows a warning). Run the `attach` command the line gives (it names
+the team file with `-c`), answer the dialog, and detach with ctrl-b d. See [Safety](safety.md).
 
 ### The iTerm view does not open: "osascript timed out after 30s"
 
@@ -174,6 +174,14 @@ the seats. Run `up` again once `status` shows `watcher: not running`: it starts 
 It may be waiting at a permission prompt: an ask rule still prompts in every mode, bypass
 included, and a seat at a prompt waits for a human. `say` will not deliver to it there. Attach to the
 seat and answer the prompt. See [Safety](safety.md).
+
+### `status` lists a seat under "Seats not at their input box (may be waiting on you)"
+
+That seat's screen does not end with its input box: it is at a permission prompt, a dialog or a menu,
+someone is scrolling its pane (copy mode), or its pane could not be read. A seat there waits for a human
+and cannot say so, not even in its note. Run the `attach` command its line gives, answer or leave what
+is on the screen (q leaves copy mode), and detach with ctrl-b d. The heading is gone from the next
+`status` once no seat is listed under it.
 
 ### A prompt names a rule, but its reason is about parsing
 

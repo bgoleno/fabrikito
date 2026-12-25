@@ -245,6 +245,14 @@ Options:
   `check` refuse, naming it. `down`, `status`, `say`, `flush`, `attach`, `view` and `titles` warn and go
   on, so a running team can still be listed, messaged and stopped, and `status` shows the folder as
   "(missing)". See [Troubleshooting](troubleshooting.md).
+- `status` reads the screen of each running seat of the team, as `say` does before it types
+  ([#232](../../../issues/232)). A seat whose screen does not end with its input box (a permission prompt,
+  a dialog, a menu, copy mode, or a pane it cannot read) waits for a human, and cannot say so itself.
+  `status` lists every such seat first (after only the line for the team's own server, with
+  `sessions.tmux_server: own`), under the heading `Seats not at their input box (may be waiting on
+  you):`, one line each: `<role>: not at its input box: ./fabrikito -c teams/<team>.yaml attach <role>`, which names the team file. It does not name
+  the kind of prompt: attach and look. A seat at its input box is not listed, nor a seat that is down, nor
+  another team's session with a seat's name. With no seat to list, the heading is not printed either.
 - `attach` with no role attaches to the first role in the team file. Run from a pane of the seat's own
   tmux server, it switches your tmux client to the seat instead of attaching. Run from a pane of
   another tmux server (your own tmux, with the team on `sessions.tmux_server: own`), it stops and

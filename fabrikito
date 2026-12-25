@@ -2199,13 +2199,14 @@ cmd_up() {
     sleep 1
   done
   # A seat started in a folder Claude Code has not seen stops at a trust dialog (and the first
-  # bypass-permissions run at a warning) until a human answers once. Say which seats those are.
+  # bypass-permissions run at a warning) until a human answers once. Say which seats those are, with an attach
+  # command that names the team file, as status's list does (#232).
   sleep 6
   echo
   for r in $roles; do
     alive "$r" || continue
     if [ "$(box_state "$r" | cut -f1)" != empty ]; then
-      echo "ATTENTION $r is not at its input box (a startup dialog?): $SELF_Q attach $r, answer it, detach (ctrl-b d)"
+      echo "ATTENTION $r is not at its input box (a startup dialog?): $SELF_Q -c $CONFIG_Q attach $r, answer it, detach (ctrl-b d)"
     fi
   done
   # The watcher of the server the seats run on (#324): started now if none runs, also when no seat started.
@@ -2414,6 +2415,7 @@ cmd_status() {
       echo "tmux server: $(log_field "$TMUX_SOCK"), not running"
     fi
   fi
+  status_not_at_box
   # EXE: the claude executable a running seat runs, or REPLACED (restart it: see seat_exe).
   printf '%-5s %-36s %-18s %-6s %s  %s\n' ROLE SEAT SESSION STATE WORKDIR EXE
   # WORKDIR and EXE are shown as log_field shows a field (#561): a control or bidi character in a seat's folder or
@@ -2496,6 +2498,30 @@ EOF
     printf 'NOTICE %s: its input box held text when %s sends were refused between %s and %s (as of the last refusal: only a later say clears this). If it is a message fragment say left, run: %s flush %s\n' \
       "$r" "$count" "$(epoch_time "$first" || echo '?')" "$(epoch_time "$last" || echo '?')" "$SELF_Q" "$r"
   done
+}
+
+# The seats not at their input box (#232), which status prints before its table of seats (after only the line
+# for the team's own server, when there is one). A seat at a permission prompt, a dialog or a menu waits for a
+# human, and cannot say so itself (it cannot write its note or send a message), so its screen is the only sign.
+# box_state reads each running seat's pane, as say does before it types (two tmux calls and an awk), and every
+# state but empty and text is listed: a dialog, a prompt, copy mode, an unreadable pane. No prompt type is named:
+# box_state does not tell one from another, and what to do is the same, attach and look. A seat that is down is
+# not read, nor a session that is another team's (foreign_session: status gives its NOTICE further down, and its
+# pane is not this team's to judge). With no seat to list, nothing is printed, so status prints what it did
+# before. Nothing is typed into any seat: status only reads. The attach command names the team file (-c): the
+# owner runs status as fabrikito -c teams/<team>.yaml status, with no TEAM_CONFIG, and attach without -c reads
+# teams/team.yaml, another team's file or none (tl on #887).
+status_not_at_box() {
+  local r st out=""
+  for r in $ROLES; do
+    alive "$r" || continue
+    [ -z "$(foreign_session "$r")" ] || continue
+    st=$(box_state "$r")
+    case ${st%%	*} in empty|text) ;; *) out="$out$r: not at its input box: $SELF_Q -c $CONFIG_Q attach $r"$'\n' ;; esac
+  done
+  [ -n "$out" ] || return 0
+  echo "Seats not at their input box (may be waiting on you):"
+  printf '%s' "$out"
 }
 
 # The claude executable seats run: the team's own copy of the shared install, made by up (#50).
