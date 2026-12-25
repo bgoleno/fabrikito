@@ -238,15 +238,17 @@ done
 [ -z "$n333u" ] && ok "a key that is missing, a link, a FIFO, not owner-only, hard-linked or not 32 bytes: no answer in warn, a deny with that reason in enforce (#333)" \
   || bad "a key that is missing, a link, a FIFO, not owner-only, hard-linked or not 32 bytes: no answer in warn, a deny with that reason in enforce (#333):$n333u"
 # A tag hook that fails: a ruby that exits 1, one killed, and one that is not there. warn: no answer; enforce: a deny
-# that names the status, since the hook could not tell whether the message was to a teammate.
+# that names the status, since the hook could not tell whether the message was to a teammate. The status of a ruby
+# whose interpreter is not there is the shell's own: 126 from bash 3.2 on macOS, 127 from the bash of CI's Linux
+# gate job, so either is taken (each status below is an ERE).
 mkdir -p $mt/r1 $mt/rk $mt/rn
 printf '#!/bin/sh\nexit 1\n' > $mt/r1/ruby; printf '#!/bin/sh\nkill -KILL $$\n' > $mt/rk/ruby; printf '#!%s/no-such-interpreter\n' "$mt" > $mt/rn/ruby; chmod +x $mt/r1/ruby $mt/rk/ruby $mt/rn/ruby
 n333g=""
 mtin tt-em "a hook that fails"
-for c in "r1|1" "rk|137" "rn|126"; do
+for c in "r1|1" "rk|137" "rn|12[67]"; do
   d=${c%%|*}; st=${c#*|}
   PATH=$mt/$d:$PATH mtrun; o1=$out; r1=$rc; PATH=$mt/$d:$PATH MT_MODE=enforce mtrun
-  [ $r1 = 0 ] && [ -z "$o1" ] && [ $rc = 0 ] && printf '%s' "$out" | grep -qF '"permissionDecision":"deny"' && printf '%s' "$out" | grep -qF "the message tag hook failed (status $st)" \
+  [ $r1 = 0 ] && [ -z "$o1" ] && [ $rc = 0 ] && printf '%s' "$out" | grep -qF '"permissionDecision":"deny"' && printf '%s' "$out" | grep -qE "the message tag hook failed \(status $st\)" \
     || n333g="$n333g [$d: rc=$r1/$rc $(mtone "$o1$out" 120)]"
 done
 [ -z "$n333g" ] && ok "a tag hook whose ruby exits 1, is killed or does not start: no answer in warn, a deny naming its status in enforce, and the hook exits 0 (#333)" \

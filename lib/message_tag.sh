@@ -13,8 +13,9 @@
 #   message_tag.sh clear <address folder> <role>
 #       SessionEnd: the record removed, if it is this session's.
 #
-# ruby runs without gems and without RUBYOPT (#808), so nothing in the environment loads code into it or makes it
-# print. A tag hook that fails (ruby that does not start, is killed, or exits with any status but 0) gives no
+# ruby runs without gems and without RUBYOPT (#808), so neither a gem nor an option there (-r, -d) loads code into
+# it or makes it print; RUBYLIB and PATH still choose what a require loads and which ruby runs, as for any command a
+# seat runs. A tag hook that fails (ruby that does not start, is killed, or exits with any status but 0) gives no
 # answer in warn, so the message goes out untagged, and a deny in enforce, so it is not sent: the hook could not
 # tell whether the message was to a teammate. What stays open is a hook that Claude Code stops at its time limit
 # or does not run: the message then goes out untagged (#326). The record hooks print nothing and exit 0, whatever
