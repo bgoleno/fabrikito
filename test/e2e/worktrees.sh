@@ -58,6 +58,29 @@ mig=$($S -c $T/team.yaml migrate w1 2>&1)
   ok "migrate handles a worktree with a newline in its path under its full path (refused), and lists it escaped on one line" || { bad "worktree with a newline in its path"; echo "$mig"; }
 git -C $T/repo worktree remove --force "$NW" 2>/dev/null
 rmdir "$T/nl/a/team-w1" 2>/dev/null
+# A registered worktree that migrate cannot look up (#851): its parent folder cannot be entered (mode 000), so
+# [ -d ] is false although the worktree is there, and git worktree prune would drop its listing. migrate says it
+# cannot tell and advises no prune; a worktree that is really gone keeps today's advice. git prints the physical
+# path ($T may sit under a symlink), so MP851 is used in what is matched. root enters any folder, so the first
+# case is skipped where the parent is still enterable.
+MP851=$(cd "$T" && pwd -P)
+git -C $T/repo worktree add -q --detach "$T/locked851/team-w1" origin/main && chmod 000 "$T/locked851"
+if [ -x "$T/locked851" ]; then
+  chmod 755 "$T/locked851"; skip "migrate names no prune for a registered worktree it cannot look up from here (#851)" "the parent folder is still enterable at mode 000 (root)"
+else
+  mig=$($S -c $T/team.yaml migrate w1 2>&1); chmod 755 "$T/locked851"
+  echo "$mig" | grep -qF "skip   w1: cannot tell whether $MP851/locked851/team-w1 is there: migrate cannot look it up from here" && echo "$mig" | grep -qF "Do not run git worktree prune for it" &&
+    ! echo "$mig" | grep -qF "registered but missing" && ! echo "$mig" | grep -qF "worktree prune)" && echo "$mig" | grep -qF "removed 0 worktree(s)" &&
+    [ -d "$T/locked851/team-w1" ] && git -C $T/repo worktree list --porcelain | grep -qxF "worktree $MP851/locked851/team-w1" &&
+    ok "migrate names no prune for a registered worktree it cannot look up from here (#851)" || { bad "migrate with a registered worktree under a folder it cannot enter (#851)"; echo "$mig" | head -4; }
+fi
+git -C $T/repo worktree remove --force "$T/locked851/team-w1" 2>/dev/null
+git -C $T/repo worktree add -q --detach "$T/gone851/team-w1" origin/main && rm -r "$T/gone851/team-w1"
+mig=$($S -c $T/team.yaml migrate w1 2>&1)
+echo "$mig" | grep -qxF "skip   w1: $MP851/gone851/team-w1 is registered but missing (run: git -C $T/repo worktree prune)" && ! echo "$mig" | grep -qF "cannot tell whether" && echo "$mig" | grep -qF "removed 0 worktree(s)" &&
+  ok "migrate still advises git worktree prune for a registered worktree that is gone (#851: unchanged)" || { bad "migrate with a registered worktree that is gone (#851)"; echo "$mig" | head -4; }
+# Only this one listing is dropped: a prune would drop every listing git cannot see, not only the case's.
+git -C $T/repo worktree remove --force "$T/gone851/team-w1" 2>/dev/null
 # A git that cannot list with -z must stop migrate and up (#134, tl's review). The list is read
 # through a process substitution, whose exit status bash drops, so without the check it reads as "no
 # other worktrees": migrate reports "removed 0" and up skips #121's legacy refusal. The stand-in fails
@@ -81,6 +104,42 @@ og=$(PATH=$T/oldgit:$PATH $S -c $T/team9.yaml up --no-view --state-from-env w9 2
 [ $rc -ne 0 ] && echo "$og" | grep -qF "needs git 2.36 or later" && [ ! -e $VOL/$ROOT/team-w9 ] && ! tmux has-session -t '=tt-w9' 2>/dev/null &&
   ok "up stops when git cannot list the worktrees with -z, so the legacy-worktree refusal is never skipped (no worktree made, no seat started)" || { bad "up with a git that cannot list with -z (rc=$rc)"; echo "$og"; }
 tmux kill-session -t '=tt-w9' 2>/dev/null; git -C $T/repo worktree remove --force "$VOL/$ROOT/team-w9" 2>/dev/null; git -C $T/repo worktree remove --force "$T/legacy9/team-w9" 2>/dev/null
+# A seat's worktree registered at a path that is not on disk (#822): a checkout copied from another host keeps
+# that host's worktrees registered. migrate has nothing to move there, so up names the step that works, git
+# worktree prune, and leaves the registration as it is. A registered worktree that is on disk keeps the
+# migrate message, with or without a missing one beside it: migrate moves the one and names prune for the other.
+# git prints the physical path ($T may sit under a symlink), so TP is used in what is matched.
+TP=$(cd "$T" && pwd -P)
+git -C $T/repo worktree add -q --detach "$T/gone9/team-w9" origin/main && rm -r "$T/gone9/team-w9"
+og=$($S -c $T/team9.yaml up --no-view --state-from-env w9 2>&1); rc=$?; wt_rec
+[ $rc -ne 0 ] && echo "$og" | grep -qF "'w9' already has a worktree elsewhere ($TP/gone9/team-w9), registered but not on disk" && echo "$og" | grep -qF "list what prune would drop: git -C $T/repo worktree prune -n -v. If it names only worktrees that are gone, run: git -C $T/repo worktree prune, then the same up command again" && ! echo "$og" | grep -qF "migrate w9" &&
+  git -C $T/repo worktree list --porcelain | grep -qxF "worktree $TP/gone9/team-w9" && [ ! -e "$VOL/$ROOT/team-w9" ] && ! tmux has-session -t '=tt-w9' 2>/dev/null &&
+  ok "up names git worktree prune, not migrate, when the seat's worktree elsewhere is registered but not on disk (registration kept, no worktree made, no seat started)" || { bad "up with a registered worktree that is not on disk (rc=$rc)"; echo "$og" | tail -3; }
+git -C $T/repo worktree add -q --detach "$T/here9/team-w9" origin/main
+og=$($S -c $T/team9.yaml up --no-view --state-from-env w9 2>&1); rc=$?; wt_rec
+[ $rc -ne 0 ] && echo "$og" | grep -qF "'w9' already has a worktree elsewhere (" && echo "$og" | grep -qF "$TP/gone9/team-w9" && echo "$og" | grep -qF "$TP/here9/team-w9" && echo "$og" | grep -qF "Stop the seat and run: " && echo "$og" | grep -qF " -c $T/team9.yaml migrate w9" && ! echo "$og" | grep -qF "worktree prune" &&
+  [ ! -e "$VOL/$ROOT/team-w9" ] && ! tmux has-session -t '=tt-w9' 2>/dev/null &&
+  ok "up keeps the migrate message when one of the seat's worktrees elsewhere is on disk and another is not" || { bad "up with a registered worktree on disk and one not (rc=$rc)"; echo "$og" | tail -3; }
+git -C $T/repo worktree prune
+og=$($S -c $T/team9.yaml up --no-view --state-from-env w9 2>&1); rc=$?; wt_rec
+[ $rc -ne 0 ] && echo "$og" | grep -qF "'w9' already has a worktree elsewhere ($TP/here9/team-w9). Stop the seat and run: " && echo "$og" | grep -qF " -c $T/team9.yaml migrate w9" && ! echo "$og" | grep -qF "worktree prune" &&
+  [ -d "$T/here9/team-w9" ] && [ ! -e "$VOL/$ROOT/team-w9" ] && ! tmux has-session -t '=tt-w9' 2>/dev/null &&
+  ok "up still names migrate when the seat's worktree elsewhere is on disk (#822: unchanged)" || { bad "up with a registered worktree on disk (rc=$rc)"; echo "$og" | tail -3; }
+tmux kill-session -t '=tt-w9' 2>/dev/null; git -C $T/repo worktree remove --force "$VOL/$ROOT/team-w9" 2>/dev/null; git -C $T/repo worktree remove --force "$T/here9/team-w9" 2>/dev/null
+# A worktree that is there but that up cannot look up (tl on #833): its parent folder cannot be entered (mode
+# 000), so [ -d ] is false for it, and git worktree prune would drop its listing. up says it cannot tell and
+# advises no prune. root enters any folder, so the case is skipped where the parent is still enterable.
+git -C $T/repo worktree add -q --detach "$T/locked9/team-w9" origin/main && chmod 000 "$T/locked9"
+if [ -x "$T/locked9" ]; then
+  chmod 755 "$T/locked9"; skip "up names no prune when the seat's worktree elsewhere cannot be looked up from here (#822, tl on #833)" "the parent folder is still enterable at mode 000 (root)"
+else
+  og=$($S -c $T/team9.yaml up --no-view --state-from-env w9 2>&1); rc=$?; wt_rec; chmod 755 "$T/locked9"
+  [ $rc -ne 0 ] && echo "$og" | grep -qF "'w9' already has a worktree elsewhere ($TP/locked9/team-w9), and up cannot tell whether it is on disk: it cannot look up $TP/locked9/team-w9 from here" && echo "$og" | grep -qF "Do not run git worktree prune for it" &&
+    ! echo "$og" | grep -qF "prune -n -v" && ! echo "$og" | grep -qF "registered but not on disk" && ! echo "$og" | grep -qF "migrate w9" &&
+    [ -d "$T/locked9/team-w9" ] && git -C $T/repo worktree list --porcelain | grep -qxF "worktree $TP/locked9/team-w9" && [ ! -e "$VOL/$ROOT/team-w9" ] && ! tmux has-session -t '=tt-w9' 2>/dev/null &&
+    ok "up names no prune when the seat's worktree elsewhere cannot be looked up from here (#822, tl on #833)" || { bad "up with a registered worktree under a folder it cannot enter (rc=$rc)"; echo "$og" | tail -3; }
+fi
+tmux kill-session -t '=tt-w9' 2>/dev/null; git -C $T/repo worktree remove --force "$VOL/$ROOT/team-w9" 2>/dev/null; git -C $T/repo worktree remove --force "$T/locked9/team-w9" 2>/dev/null
 # A worktree's branch name is shown escaped too (sec's review): git refuses ESC and a newline in a ref
 # name but takes a bidi override (U+202E), which would reorder the line on a terminal.
 BR="bidi"$'\xe2\x80\xae'"txt"; git -C $T/repo worktree add -q -b "$BR" $T/bidi/team-w1 origin/main

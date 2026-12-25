@@ -397,6 +397,13 @@ pf_eq "Platform.name_twin: none for an ASCII name with no twin, nor for the same
 pf_eq "Platform.name_twin: a name read that is not valid UTF-8 is compared byte for byte, and stops nothing" "$(printf 'X\377\nX\n' | pf_tw x)" "X|0"
 pf_eq "Platform.name_twin: a name given that is not valid UTF-8 exits 3, printing nothing" "$(printf 'main\n' | pf_tw "$(printf 'x\377')")" "|3"
 pf_eq "Platform.name_twin: with a prefix, only the lines that start with it, compared without it" "$(printf 'refs/tags/Main\nrefs/heads/Main\n' | pf_tw main refs/heads/)" "Main|0"
+# #823: HFS+ leaves some invisible code points out of a name (git's next_hfs_char skips the same), so a name that
+# differs only by them is a twin: U+200C alone, and U+200C, U+202E, U+206F and U+FEFF together, one from each run.
+# U+200B, which HFS+ keeps, and a visible letter still make another name. An up-case step takes dotless i to i.
+pf_eq "Platform.name_twin: a twin by a code point HFS+ ignores (U+200C)" "$(printf 'main\npzm-x\n' | pf_tw "$(printf 'pzm-\342\200\214x')")" "pzm-x|0"
+pf_eq "Platform.name_twin: a twin by code points HFS+ ignores from each of its runs (U+200C, U+202E, U+206F, U+FEFF)" "$(printf 'main\npzm-x\n' | pf_tw "$(printf 'pzm-\342\200\214\342\200\256\342\201\257\357\273\277x')")" "pzm-x|0"
+pf_eq "Platform.name_twin: none for a visible letter more, nor for U+200B, which HFS+ keeps" "$(printf 'main\npzm-xy\n\342\200\213pzm-x\n' | pf_tw pzm-x)" "|0"
+pf_eq "Platform.name_twin: dotless i (U+0131) is a twin of i, by the up-case step" "$(printf 'main\npzm-i\n' | pf_tw "$(printf 'pzm-\304\261')")" "pzm-i|0"
 
 # fabrikito refuses an unknown platform before it reads a team file, and is unchanged on Darwin.
 # Each stand-in names its system for `uname` and `uname -s` only, and passes `-m` to the real uname: the machine

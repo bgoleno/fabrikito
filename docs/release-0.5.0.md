@@ -264,6 +264,9 @@ beside the running one. The same holds for a move back to `default`.
   reader exits first (`grep -q`) when an EXIT trap is set ([#776](../../../issues/776)).
 - A new page: git's error for a branch under an existing branch differs with loose and packed refs, and
   a fetch can pack them ([#785](../../../issues/785)).
+- A new page: bash 3.2's builtin `printf` writes a line longer than 1024 bytes to a file in pieces of up
+  to 1024 bytes, so a long line appended to a file that another process appends to can be cut in two
+  ([#804](../../../issues/804)).
 
 **A worktree seat starts only in a worktree of its own** ([#411](../../../issues/411), [#710](../../../issues/710))
 
@@ -381,6 +384,13 @@ beside the running one. The same holds for a move back to `default`.
 - `check` warns when no role holds the triage record folder: the rules then still name `sec`, though
   no seat can write a triage record ([#616](../../../issues/616)).
 
+**A seat may clean its own temp folder** ([#244](../../../issues/244))
+
+- Hard rule 6 now lets a seat with `roles.<id>.tmpdir` run `rm -rf` in that folder, on a path in it named
+  in full, with no `..`, that is no link and goes through none; never the folder itself or its `claude`
+  folder itself, and never by a pattern. A seat without the key keeps rule 6 as it was. Only the prompt
+  text changes: no permission rule or hook does.
+
 **The message log escapes zero-width characters and bidi marks** ([#613](../../../issues/613))
 
 - The message log, for `say` and for messages sent with `SendMessage` alike, writes a zero-width
@@ -414,6 +424,12 @@ beside the running one. The same holds for a move back to `default`.
   their own, now say which folder they could not make. Where `up` and `pause` said the permission change
   failed when the folder could not be made, they now say so ([#759](../../../issues/759),
   [#778](../../../issues/778)).
+- When `up` cannot write into the state folder, it stops with a message of its own that names the step
+  and the path, escaped, instead of the shell's or the tool's error: removing an old file, writing a seat's
+  settings, prompt, kickoff or launch script (and making it read-only or runnable), the tmux server's pid
+  file, and `.how` beside the team's copy of claude. Making the copy's folder and taking group and other
+  permission off it each have their own message. When the pid file cannot be written, that seat still
+  starts, then `up` stops with a non-zero status and starts no later seat ([#790](../../../issues/790)).
 
 **The default server is found as tmux finds it** ([#605](../../../issues/605))
 
@@ -459,6 +475,18 @@ beside the running one. The same holds for a move back to `default`.
   a head not in the branch, a local branch of that name elsewhere) refuses that seat alone: the other
   seats start, the record is kept, and `up` exits 1 naming the refused seats. A record with no branch, or
   a worktree that is already there, changes nothing ([Commands](commands.md#the-commands)).
+- `up`'s resume from a record is tighter ([#779](../../../issues/779), [#791](../../../issues/791)):
+  - It takes a record's branch only when the base is a branch of `origin`, the one remote whose URL `up`
+    checks against `repo.github`. With a base on another remote, it resumes no seat on a branch.
+  - It refuses a record whose branch starts with `refs/` in any letter case, or differs from a local
+    branch only in letter case (`Main` beside `main`), which a case-insensitive volume keeps as one ref.
+  - Besides the upstream, it unsets the branch's own push remote (`branch.<name>.pushRemote`), and does
+    both once the setup is done.
+  - If `repo.copy` or `repo.bootstrap` then fails, it deletes the branch it made for the seat while that
+    branch is still at the tip it made it at, and keeps the record. A local branch that was there before is
+    left as it was.
+
+  See [Commands](commands.md#the-commands).
 
 **A host file sets this host's values** ([#768](../../../issues/768), [#782](../../../issues/782))
 
@@ -553,6 +581,10 @@ beside the running one. The same holds for a move back to `default`.
   the commit message ([#354](../../../issues/354)).
 - `test/live-env.sh down` stops a team's own server at `<dir>/state/tmux/server`, by its socket, before
   it removes the folder ([#320](../../../issues/320), [Live tests](testing.md#live-tests)).
+- A run of `test/e2e.sh` stopped inside the `live` area leaves none of that area's tmux servers or
+  `test/live-env.sh` environments behind: the cleanup stops every server whose socket is under the scratch
+  folder, and the exit trap brings down each environment the area listed when it made it
+  ([#345](../../../issues/345), [Its own tmux server, and no other](testing.md#its-own-tmux-server-and-no-other)).
 
 ## Known limits
 
