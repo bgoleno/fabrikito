@@ -139,6 +139,18 @@ the reference for each key, and the file to copy.
   share, as it cannot read that team's file), and when the team's limit (`auto` or not) or a seat limit
   set in the file is under the job limit plus 1 GB. `roles.<id>.limits` overrides `memory` and `job` for one seat. The role ids
   `watch` and `fabrikito`, and a session named `<prefix>-watch`, are reserved for the memory watcher.
+- `display` (optional): the iTerm view ([The iTerm view](commands.md#the-iterm-view); macOS only) and
+  how many lines a seat keeps.
+  - `iterm` (`true` or `false`, default `true`): whether `up` opens the view.
+  - `primary`: the role id shown on the left, default the first role.
+  - `window` (`full` or `keep`, default `full`): whether the window is sized to its screen.
+  - `scrollback` (a whole number of lines, or `inherit`; default `1000`): the lines each pane of the
+    view keeps in iTerm2, through an iTerm2 profile of the team's own that `view` writes
+    ([Scrollback](commands.md#scrollback), [#427](../../../issues/427)). `inherit` writes no profile:
+    the panes use your default iTerm2 profile, and `check` warns when that one keeps unlimited
+    scrollback.
+  - `history` (a whole number of lines, default `10000`): the lines each seat's tmux pane keeps. `up`
+    sets tmux's `history-limit` for the seat's session only, on macOS and Linux alike.
 - `prompts.common` and a per-role `prompt` (file) or `prompt_text` (inline). Placeholders such as
   `@@ROSTER@@`, `@@GITHUB_REPO@@`, `@@PROJECT_URL@@` and `@@WORKTREE_ROOT@@` are filled in per seat.
 - `prompts.project` (optional): a file with your project's specifics, such as what the product is,

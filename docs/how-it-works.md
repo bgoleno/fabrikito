@@ -17,6 +17,7 @@ This page shows how the parts fit together. Each section links to the page with 
 | `lib/run_exclusive.rb` | `fabrikito run-exclusive`: runs one heavy command at a time on the host, or as many at once as `run-exclusive.slots` allows. See [One heavy run at a time](gate.md#one-heavy-run-at-a-time). |
 | `lib/team_config.rb` | Reads and validates the team file, and generates what each seat is started with: its prompt, kickoff, settings (permission rules and hooks) and claude flags. `fabrikito` calls it for every value. |
 | `lib/from_label.rb` | Reads a `[from ...]` label as a reader sees it (look-alike letters, invisible and blank characters). The team file's check of a kickoff and `prompts.project` and `say`'s check of a message line share it. See [Messaging](messaging.md). |
+| `lib/iterm_profile.rb` | The one writer of a team's iTerm2 profile, which bounds the scrollback of the view's panes ([#427](../../../issues/427)): it shows, writes and removes one file in the folder it is given. `view` and `down` run it, and `lib/team_config.rb` takes the file's name from it. See [Scrollback](commands.md#scrollback). |
 | `lib/platform.sh` | The platform layer: sets `FAB_OS` (`macos` or `linux`) and `FAB_ARCH` (the machine, from `uname -m`) and holds a function for each operation whose form differs between macOS and Linux (`stat`, `date`, the SHA-256 tool, in-place `sed`, copies, a process's executable and working folder). `fabrikito` loads it first and refuses any other platform. |
 | `lib/platform.rb` | The platform layer's Ruby half: the platform, the mount table, whether a path is mounted, the removable-volume roots, path folding, the run lock's folder and the host's id. |
 | `lib/session_start.sh` | A `SessionStart` hook: shows a seat its progress note and the state of its working directory. |
@@ -280,6 +281,12 @@ host's id is a digest of the machine's own id (macOS's hardware UUID, Linux's `/
 the id itself. A host whose id cannot be read writes records with none, and reads every record as its
 own, as before 0.5.0. The machine in a copy's folder name is what `uname -m` says, so a Mac with Apple
 silicon that runs fabrikito under Rosetta says `x86_64` and keeps a second copy beside its `arm64` one.
+
+On macOS the folder can also hold `iterm-profile` ([#427](../../../issues/427)): the path of the iTerm2
+profile `view` wrote for the team, which a `down` of the whole team removes
+([Scrollback](commands.md#scrollback)). It is this host's only, and names a path in this host's home
+folder: leave it out of a copy. A `down` that finds a path there that is not this team's profile path
+on its own host removes nothing and says so.
 
 ## Moving a team to another host
 

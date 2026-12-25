@@ -19,6 +19,10 @@
 #   ruby lib/platform.rb parse-mountinfo <file>     the mount points of a mountinfo file, decoded
 #   ruby lib/platform.rb parse-mount-entry <file> <path> [os]  mount-entry, from a mountinfo (linux) or mount (macos) file
 #   ruby lib/platform.rb lock-dir <home> [os]       Platform.lock_dir
+#   ruby lib/platform.rb iterm-profiles-dir <home> [os]  Platform.iterm_profiles_dir (exit 1 when there is none)
+#   ruby lib/platform.rb iterm-prefs <home> [os]    Platform.iterm_prefs (exit 1 when there is none)
+#   ruby lib/platform.rb iterm-default-unlimited <file>  Platform.iterm_default_unlimited of a preferences file:
+#                                                   true or false (exit 1: it cannot be told)
 #   ruby lib/platform.rb removable-root <path> [os] Platform.removable_root (exit 1 when there is none)
 #   ruby lib/platform.rb fold <path>                Platform.fold
 #   ruby lib/platform.rb parse-meminfo <file>       MemTotal of a /proc/meminfo file, in bytes (exit 1: none)
@@ -225,6 +229,47 @@ module Platform
   # or nil: macOS only, since no Linux host ever had a lock there (#378).
   def legacy_lock_dir(home, on = os)
     on == :macos ? File.join(home, 'Library', 'Application Support', 'software-factory') : nil
+  end
+
+  # iTerm2's folder of Dynamic Profiles under a home folder (#427): each file in it is one or more profiles,
+  # which iTerm2 loads at its start and whenever the folder changes. nil on Linux: there is no iTerm2.
+  def iterm_profiles_dir(home, on = os)
+    on == :macos ? File.join(home, 'Library', 'Application Support', 'iTerm2', 'DynamicProfiles') : nil
+  end
+
+  # iTerm2's preferences file under a home folder (#427), or nil on Linux. Where the user keeps the
+  # preferences in a folder of their own choosing, this file is not the one iTerm2 reads.
+  def iterm_prefs(home, on = os)
+    on == :macos ? File.join(home, 'Library', 'Preferences', 'com.googlecode.iterm2.plist') : nil
+  end
+
+  # One value of a property list, by plutil's key path, or nil when the file has none there or plutil cannot
+  # be run. Read only: `-o -` writes the value to stdout and leaves the file as it is.
+  def plist_value(file, key_path)
+    out = IO.popen(['plutil', '-extract', key_path, 'raw', '-o', '-', file], err: File::NULL, &:read)
+    $?.success? ? out.to_s.chomp : nil
+  rescue SystemCallError
+    nil
+  end
+
+  # Whether the default profile of the iTerm2 preferences file `prefs` keeps unlimited scrollback (#427): true,
+  # false, or nil when that cannot be told (no file, no default profile in it, no such key, a plutil without
+  # `raw`). It only reads the file. The profiles are the entries of `New Bookmarks`, the default one is the
+  # entry whose Guid is `Default Bookmark Guid`.
+  def iterm_default_unlimited(prefs)
+    return nil unless prefs && File.file?(prefs)
+
+    guid = plist_value(prefs, 'Default Bookmark Guid')
+    count = plist_value(prefs, 'New Bookmarks')
+    return nil unless guid && !guid.empty? && count =~ /\A[0-9]{1,4}\z/
+
+    count.to_i.times do |i|
+      next unless plist_value(prefs, "New Bookmarks.#{i}.Guid") == guid
+
+      v = plist_value(prefs, "New Bookmarks.#{i}.Unlimited Scrollback")
+      return { 'true' => true, 'false' => false }[v]
+    end
+    nil
   end
 
   # ACLs (#405). What lets a user other than the folder's owner change its entries: for the lock's own
@@ -457,6 +502,7 @@ if $PROGRAM_NAME == __FILE__
   usage = lambda do
     warn 'usage: ruby lib/platform.rb os | mounted <path> | mount-points | mount-entry <path> | ram | parse-mountinfo <file> | parse-meminfo <file> | ' \
          'parse-mount-entry <file> <path> [os] | lock-dir <home> [os] | removable-root <path> [os] | fold <path> | ' \
+         'iterm-profiles-dir <home> [os] | iterm-prefs <home> [os] | iterm-default-unlimited <file> | ' \
          'parse-acl <file> <os> <owner>[,<user>...] [folder|parent|file] | acl-group <file> <os> | host-id | ' \
          'name-twin <name> [<prefix>]'
     exit 64
@@ -495,6 +541,14 @@ if $PROGRAM_NAME == __FILE__
     usage.call unless a
     (b = Platform.parse_meminfo(File.read(a))) ? puts(b) : exit(1)
   when 'lock-dir' then a ? puts(Platform.lock_dir(a, on.call(b))) : usage.call
+  when 'iterm-profiles-dir', 'iterm-prefs'
+    usage.call unless a
+    r = cmd == 'iterm-prefs' ? Platform.iterm_prefs(a, on.call(b)) : Platform.iterm_profiles_dir(a, on.call(b))
+    r ? puts(r) : exit(1)
+  when 'iterm-default-unlimited'
+    usage.call unless a
+    r = Platform.iterm_default_unlimited(a)
+    r.nil? ? exit(1) : puts(r)
   when 'removable-root'
     usage.call unless a
     r = Platform.removable_root(a, on.call(b))

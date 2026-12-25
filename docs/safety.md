@@ -53,6 +53,14 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   same as for the base: a ruleset on that repository's default branch that requires a PR. The merge
   denies and asks name no repository, so they cover a `gh pr merge` in a docs repository clone as
   they do anywhere;
+- on macOS, an `Edit` deny on iTerm2's `DynamicProfiles` folder and everything in it
+  ([#427](../../../issues/427)), as written and by its real path, whether or not the folder is there
+  yet. It is the folder `view` writes the team's iTerm2 profile in. iTerm2 loads every file of that
+  folder, a profile can carry a command to run and text to send when a pane opens, and the view names
+  its profile by its name, whichever file holds it: so the deny covers the folder, not the team's file
+  alone. No seat has a reason to edit it. It is an accident guard as the other `Edit` denies are ("What
+  the rules cannot do" below). [Scrollback](commands.md#scrollback) says what `view` writes there, and
+  that it replaces the file whole each time;
 - a `Bash` deny on a typed `tmux kill-server` or `tmux kill-session` ([#308](../../../issues/308)), and
   on a typed `pkill tmux` or `killall tmux` ([#358](../../../issues/358)), for every seat: each can end
   other seats, or every team on the machine, since teams on the default tmux server share it (a team
