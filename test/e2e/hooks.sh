@@ -333,10 +333,11 @@ chmod +x $T/trruby-bs/ruby
 trrun $TRD/n "$TRMSG" "PATH=$T/trruby-bs:$PATH"
 traced "ruby failed with backslashes in its error output: ruby-failed, each backslash doubled (#808)" $TRD/n ruby-failed '^status 4: back\\\\slash \\\\x1B\\\\n$'
 # A ruby that never starts (its interpreter is not there): ruby-failed with the shell's status, and the hook
-# still prints nothing and exits 0.
+# still prints nothing and exits 0. The status is the shell's own: 126 from bash 3.2 on macOS, 127 from the bash
+# of CI's Linux gate job, so either is taken.
 printf '#!/no/such/interpreter-808\n' > $T/trruby-nostart/ruby; chmod +x $T/trruby-nostart/ruby
 trrun $TRD/o "$TRMSG" "PATH=$T/trruby-nostart:$PATH"
-traced "a ruby that never starts: ruby-failed, status 126 and the shell's message; exit 0, nothing printed (#808)" $TRD/o ruby-failed '^status 126: .'
+traced "a ruby that never starts: ruby-failed, the shell's status (126 or 127) and its message; exit 0, nothing printed (#808)" $TRD/o ruby-failed '^status 12[67]: .'
 # A hard link at the trace (a regular file with a second name) is not written through, by ruby's writer (a hard
 # link at the log makes ruby trace) or by the shell's (a ruby that fails): the trace keeps its one line.
 printf 'sentinel 808\n' > $TRD/p/messages-trace.log; ln $TRD/p/messages-trace.log $T/trst-p-hard

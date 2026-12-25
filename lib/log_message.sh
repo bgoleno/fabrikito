@@ -63,8 +63,8 @@ fi
 # Its output goes nowhere; its error output and then its status are kept in err for the trace (#303).
 # RUBYOPT is ignored (--disable=rubyopt, which ruby 2.6 has, #808): with -d in it ruby prints every exception
 # it raises, rescued ones included, and a JSON parse error quotes the text it could not parse, so the first
-# line of that output, which the trace keeps, could hold the tool response (sec on #802). A -r there would
-# also load code into the hook.
+# line of that output, which the trace keeps, could hold the tool response (sec on #802). It stops a -r there
+# too, but not RUBYLIB or PATH, which still choose what a require loads and which ruby runs, as for any command.
 err=$(exec 2>&1; ruby --disable-gems --disable=rubyopt -rjson -e '
   $tmux_sock, log, from, *pairs = ARGV
   # Every link resolved, as the launcher names it (real_path in fabrikito): the same path for one socket.
