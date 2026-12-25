@@ -232,7 +232,8 @@ run_osa() {
 #   fails.
 # - <dev>:<ino>: the command is run only while it is that file, compared just before the exec (126 and a line in
 #   the output when it is not): its caller checked that file, and a link swapped in since would run another.
-# - The environment is a fixed one, from env -i: PATH=/usr/bin:/bin:/usr/sbin:/sbin, HOME and LANG. Nothing of the
+# - The environment is a fixed one, from env -i: PATH=/usr/bin:/bin:/usr/sbin:/sbin, LANG, and HOME from the user
+#   database, not the caller's (a wrapper that reads it finds the account's own). Nothing of the
 #   caller's (a PATH with a worktree in it, BASH_ENV, PERL5OPT, PERL5LIB, RUBYOPT) reaches perl or the command, and
 #   env and perl are named by their full paths.
 # - What the command leaves running in its group when it ends in time is stopped too. The shell's own notice of a
@@ -240,8 +241,9 @@ run_osa() {
 run_group_limited() {
   local limit=$1 out=$2 want=$3 pid ticks=0 rc=0 i
   shift 3
-  /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="${HOME:-/}" LANG="${LANG:-C}" /usr/bin/perl -e '
+  /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin LANG="${LANG:-C}" /usr/bin/perl -e '
     my $want = shift;
+    $ENV{HOME} = (getpwuid($<))[7] || "/";
     if ($want ne "-") {
       my @s = stat($ARGV[0]);
       unless (@s && "$s[0]:$s[1]" eq $want) { print STDERR "the program is not the file that was checked: not run\n"; exit 126 }

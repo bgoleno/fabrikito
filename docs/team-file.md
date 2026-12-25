@@ -219,9 +219,9 @@ the reference for each key, and the file to copy.
   ```
   - `command` is a list of strings, none empty, with no NUL or newline. The message is added as one more
     argument, the last.
-  - **Its environment is a fixed one:** `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, `HOME` and `LANG`, and nothing else
-    of the seat's that runs `fabrikito notify`. A wrapper that reads a credential from the keychain names its tools
-    by their full paths, or finds them on that `PATH`.
+  - **Its environment is a fixed one:** `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, `LANG`, and `HOME` as the user
+    database gives it for your account, and nothing else of the seat's that runs `fabrikito notify`. A wrapper
+    that reads a credential from the keychain names its tools by their full paths, or finds them on that `PATH`.
   - **Where the program may be:** `check` and `up` refuse a program that is not an absolute path to a
     regular executable file with one name, or whose real path is inside a seat's working folder, the worktree
     folder, the main checkout, the state folder, a seat's temp folder or a system temp folder (`/tmp`,

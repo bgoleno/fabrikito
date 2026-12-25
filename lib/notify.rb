@@ -110,6 +110,8 @@ module NotifyConfig
       return "#{log_field(p)} is inside #{what}, #{log_field(dir)}#{how}: a seat writes there, so it could change what runs as " \
              'the owner\'s notifier. Put the program, or a wrapper for it, outside every folder of the team'
     end
+    # What was judged, for the send to run: the real path, and the device and inode of the file it leads to.
+    @notify_judged = [rp, st]
     nil
   end
 
@@ -208,7 +210,7 @@ module NotifyConfig
   def notify_write_record
     # up calls this only from outside every seat (fabrikito's in_seat). Called any other way from a seat's shell,
     # which always has TEAM_ROLE, it refuses too: the record is the owner's to set, at the owner's up.
-    die 'notify_write_record is up\'s, run from outside every seat, and TEAM_ROLE is set (a seat\'s shell): the record is left as it is' if ENV.key?('TEAM_ROLE')
+    die 'notify_write_record is up\'s, run from outside every seat, and TEAM_ROLE is set (a seat\'s shell): the record is left as it is' unless env_utf8('TEAM_ROLE').to_s.empty?
     notify_dirs!
     if notify_set?
       notify_write(notify_record_path, JSON.generate('command' => notify_command, 'timeout' => notify_timeout,
@@ -309,15 +311,10 @@ module NotifyConfig
     m = notify_message(pr, head, reason)
     mp = notify_message_problem(m)
     fail_with.call('message-refused', "the message built from repo.github is refused: #{mp}") if mp
-    # The program is run by the real path checked, and only while it is the same file (device and inode): a link
-    # swapped in after this check would otherwise run a program nobody checked (run_group_limited compares them
-    # just before its exec).
-    rp = real_path_or_bytes(rec['command'].first)
-    st = begin
-      File.stat(rp)
-    rescue SystemCallError
-      fail_with.call('program-refused', "the recorded program #{log_field(rec['command'].first)} is not there")
-    end
+    # The program is run by the real path the check judged, and only while it is the file the check stat'ed (device
+    # and inode): a link swapped in after the check would otherwise run a program nobody checked (run_group_limited
+    # compares them just before its exec).
+    rp, st = @notify_judged
     puts rec['timeout'], m, "#{st.dev}:#{st.ino}", rp, *rec['command'].drop(1)
   end
 
