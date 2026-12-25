@@ -4,8 +4,10 @@
 # settings when the team file's message_check is not off (lib/team_config.rb, settings). lib/message_tag.rb does
 # the work and says what the tag is.
 #
-#   message_tag.sh tag <mode> <key file> <address folder> <team> <role> [--tmux-socket=<path>] [<session>=<role> ...]
+#   message_tag.sh tag <mode> <key file> <address folder> <team> <role> [--auto-allowed] [--tmux-socket=<path>]
+#                      [<session>=<role> ...]
 #       PreToolUse on SendMessage: a message to a teammate goes out with its tag as one added last line.
+#       --auto-allowed: the team file sets this seat to auto mode, so in auto the hook allows a tagged send.
 #   message_tag.sh record <address folder> <role>
 #       SessionStart (every source: startup, resume, clear, compact): this seat's messaging address, in its record.
 #   message_tag.sh clear <address folder> <role>
@@ -28,8 +30,15 @@ case ${1:-} in
     shift 5
     # The tmux socket the fallback lookup names with -S, as lib/log_message.sh finds it (#319): the one given
     # (sessions.tmux_server: own, #320), else the one a plain tmux call from this seat reaches. None: no lookup.
-    given=
-    case ${1:-} in --tmux-socket=*) given=${1#--tmux-socket=}; shift ;; esac
+    # A session name never starts with "-" (PREFIX_RE in lib/team_config.rb), so the options end at the first pair.
+    given= auto=no
+    while :; do
+      case ${1:-} in
+        --tmux-socket=*) given=${1#--tmux-socket=}; shift ;;
+        --auto-allowed) auto=yes; shift ;;
+        *) break ;;
+      esac
+    done
     sock=
     if [ -n "$given" ]; then
       sock=$given
@@ -38,7 +47,7 @@ case ${1:-} in
       sdir=$(tmux_socket_dir; printf .); sdir=${sdir%.}
       [ -z "$sdir" ] || tmux_socket_dir_ready "$sdir" 2>/dev/null || sock=
     fi
-    out=$(ruby --disable-gems --disable=rubyopt "$rb" tag "${fixed[@]}" "$sock" "$@" 2>/dev/null </dev/stdin; printf '\n%s' "$?")
+    out=$(ruby --disable-gems --disable=rubyopt "$rb" tag "${fixed[@]}" "$sock" "$auto" "$@" 2>/dev/null </dev/stdin; printf '\n%s' "$?")
     rc=${out##*$'\n'} out=${out%$'\n'*}
     if [ "$rc" = 0 ]; then
       printf '%s' "$out"

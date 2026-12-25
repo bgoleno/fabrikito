@@ -2169,7 +2169,9 @@ class TeamConfig
     return s if auto.empty?
 
     "#{s}. #{auto.join(', ')} #{auto.size == 1 ? 'is' : 'are'} in auto mode: #{auto.size == 1 ? 'its' : 'their'} " \
-      'messages to teammates are sent without auto mode\'s review, since the tag hook allows them'
+      'messages to teammates are sent without auto mode\'s review, since the tag hook allows them. Only a seat this ' \
+      'file sets to auto mode gets that allow, and check looks for a deny or ask rule on SendMessage in this file ' \
+      'only, not in Claude Code\'s own settings'
   end
 
   # The permission mode a seat starts in, as the team file sets it: permission_mode, or --permission-mode or
@@ -3171,8 +3173,13 @@ class TeamConfig
   # key's file (its path only: the hook reads the key at each call), the address records, the team, this seat's role
   # (from these settings, so no text in a message can change it), the team's own tmux socket in own mode (#320) and
   # the roster's session names. 10s is a backstop: a tag takes milliseconds, the fallback lookup at most 2s.
+  # --auto-allowed only for a seat this file sets to auto mode, which validate_message_check refuses with a deny or
+  # ask rule on SendMessage: in auto the hook's answer allows the send, and only there has check looked for a rule
+  # that the allow could pass over. A seat in auto mode by Claude Code's own settings, or switched into it in the
+  # session, gets no allow, and its messages go through auto mode's review untagged.
   def message_tag_hook(id)
     a = ['tag', message_check, key_path, address_dir, @c['team'], id]
+    a << '--auto-allowed' if tag_mode(id) == 'auto'
     a << "--tmux-socket=#{own_socket}" if tmux_server == 'own'
     { 'type' => 'command', 'command' => File.join(INSTALL, 'lib', 'message_tag.sh'),
       'args' => a + roles.keys.map { |r| "#{session(r)}=#{r}" }, 'timeout' => 10 }
@@ -4315,7 +4322,8 @@ class TeamConfig
   #   is not known (#311: live-checked in the PR, or refused);
   # - a seat in auto mode with a deny or ask rule of the team file's on SendMessage: the hook allows its messages to
   #   teammates there, and whether that allow overrides such a rule is not checked (sec on #311, section 1: the
-  #   team's own rule must win, and saying so is not enough).
+  #   team's own rule must win, and saying so is not enough). Only a seat this file sets to auto gets the allow
+  #   (message_tag_hook), so a seat in auto mode at run time for another reason never passes over such a rule.
   def validate_message_check
     if message_check == 'enforce'
       die 'message_check: enforce is not available in this version: it would keep a message without a valid tag from ' \

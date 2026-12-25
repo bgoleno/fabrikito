@@ -2,7 +2,8 @@
 # made with the team key over the team, the sender's role, the time and the text. lib/message_tag.sh runs this file
 # for each hook; see there for how it is called and what each hook does with a failure.
 #
-#   message_tag.rb tag <mode> <key file> <address folder> <team> <role> <tmux socket> [<session>=<role> ...]
+#   message_tag.rb tag <mode> <key file> <address folder> <team> <role> <tmux socket> <yes|no: auto mode set>
+#                      [<session>=<role> ...]
 #   message_tag.rb verify <key file>              the message on stdin; one line, verified or not and why
 #   message_tag.rb record <address folder> <role> SessionStart: this seat's messaging address, in its record
 #   message_tag.rb clear <address folder> <role>  SessionEnd: the record removed, if it is this session's
@@ -38,6 +39,7 @@ module MessageTag
   # The permission modes the tag hook was checked in (#326, Claude Code 2.1.316), and the answer each needs: in
   # auto the changed input alone is not sent, so the hook also allows it; in the others the changed input alone is
   # sent. In any other mode the hook changes nothing (lib/team_config.rb refuses the check for a seat set to one).
+  # The allow is given only to a seat its team file sets to auto (tag_hook).
   ALLOW_MODES = %w[auto].freeze
   INPUT_MODES = %w[bypassPermissions default auto].freeze
 
@@ -120,8 +122,12 @@ module MessageTag
   end
 
   # An address record: <address folder>/<role>, one line, the address and the UTC time it was written, a tab
-  # apart. nil when it is missing or not a small regular file of this user's with one link.
+  # apart. nil when it is missing or not a small regular file of this user's with one link, and when the address
+  # folder is a link or not this user's folder: a record is never read through a linked folder.
   def record(dir, role)
+    d = File.lstat(dir)
+    return nil unless d.directory? && d.uid == Process.euid
+
     File.open(File.join(dir, role), File::RDONLY | File::NOFOLLOW | File::NONBLOCK) do |f|
       st = f.stat
       return nil unless st.file? && st.uid == Process.euid && st.nlink == 1 && st.size <= 4096
@@ -142,11 +148,47 @@ module MessageTag
 
     v.start_with?('uds:') ? v : "uds:#{v}"
   end
+
+  # [folder, process id] of a uds: address as Claude Code makes one, <folder>/<pid>.sock: the folder absolute,
+  # with no empty, "." or ".." part, so one folder has one spelling. nil for any other address.
+  def uds_parts(addr)
+    m = %r{\Auds:(/[^\x00-\x1f\x7f]*)/([1-9][0-9]{0,9})\.sock\z}n.match(addr.to_s.b) or return nil
+    return nil if m[1].split('/', -1).drop(1).any? { |p| p.empty? || p == '.' || p == '..' }
+
+    [m[1], m[2]]
+  end
+
+  # The role of a seat whose record holds the address `to`, while the socket there is still the one the record was
+  # written for: a socket of this user's, made no later than the record's time (Claude Code makes its socket before
+  # its SessionStart hook runs, and keeps it for the session). A socket made later belongs to a process that came
+  # after the record, such as one given the process id of a seat that ended without its SessionEnd hook; then, and
+  # for a missing socket, a link or anything else at that path, no role: the fallback lookup decides.
+  def recorded(dir, roles, to)
+    uds_parts(to) or return nil
+    path = to.sub(/\Auds:/, '')
+    roles.values.uniq.each do |r|
+      next unless r =~ ROLE_RE
+
+      a, t = record(dir, r)
+      next unless a == to && TIME_RE.match?(t.to_s)
+
+      s = File.lstat(path)
+      made = Time.utc(t[0, 4].to_i, t[5, 2].to_i, t[8, 2].to_i, t[11, 2].to_i, t[14, 2].to_i, t[17, 2].to_i)
+      return r if s.socket? && s.uid == Process.euid && s.mtime.to_i <= made.to_i
+    end
+    nil
+  rescue SystemCallError
+    nil
+  end
 end
 
 # The fallback lookup of a uds: address (sec on #311, section 2): the address names the sender's claude by its
-# process id; its tty, then the roster session whose pane has that tty. The same lookup as lib/log_message.sh's
-# uds_role, with the same 2s limit for both commands. Used only when the address is in no record.
+# process id; its tty, then the roster session whose pane has that tty. lib/log_message.sh's uds_role reads an
+# address the same way, with the same 2s limit for both commands. Used only when no record vouches for the
+# address (MessageTag.recorded), and narrower than uds_role, since here the answer decides a tag and, in auto mode,
+# an allow: the address must be in the folder of this session's own address (Claude Code's socket folder), the
+# whole folder and spelt the same, and its process must be a claude process itself, named as fabrikito's
+# seat_claude_pid finds one, not any process on the seat's tty.
 module MessageTagLookup
   module_function
 
@@ -184,13 +226,16 @@ module MessageTagLookup
     end
   end
 
-  def role(to, roles, sock)
-    pid = to[%r{\Auds:.*/(\d+)\.sock\z}, 1] or return nil
-    return nil if sock.empty?
+  # nil when this session has no address of its own (CLAUDE_CODE_MESSAGING_SOCKET unset or empty): no folder to
+  # hold the address to, so no lookup.
+  def role(to, roles, sock, own)
+    dir, pid = MessageTag.uds_parts(to)
+    mine = MessageTag.uds_parts(own) or return nil
+    return nil if pid.nil? || dir != mine[0] || sock.empty?
 
     deadline = now + 2
-    tty = run_until(['ps', '-o', 'tty=', '-p', pid], deadline).to_s.strip
-    return nil if tty.empty? || tty.start_with?('?')
+    tty, comm = run_until(['ps', '-o', 'tty=', '-o', 'comm=', '-p', pid], deadline).to_s.strip.split(/\s+/, 2)
+    return nil if tty.to_s.empty? || tty.start_with?('?') || comm.to_s !~ %r{(\A|/)claude(\.exe)?\z}
 
     panes = run_until(['tmux', '-S', sock, 'list-panes', '-a', '-F', '#{pane_tty} #{session_name}'], deadline).to_s
     panes.each_line do |l|
@@ -208,13 +253,18 @@ end
 # - Not a SendMessage call, no message (a call with notify_when_idle and no message), or a `to` that is not a
 #   teammate: nothing, so the call goes out untouched with no decision (a subagent, an outside session).
 # - A teammate: `to` is a roster session name (with or without a " [ref]"), an address recorded for a seat of
-#   this team, or a uds: address the fallback lookup finds in a roster seat's pane.
+#   this team whose socket is still the one recorded (MessageTag.recorded), or a uds: address the fallback lookup
+#   finds to be a roster seat's claude (MessageTagLookup).
 # - The tag made: the whole input given, with only `message` changed (#326, 4.1: the answer replaces all of it),
 #   with "allow" only in auto, where nothing is sent otherwise. The model is told nothing that holds the tag.
-# - The tag not made (no key, a key that fails its tests, a mode the hook was not checked in): in warn, nothing,
-#   so the message goes out untagged; in enforce, a deny with the reason, which the seat sees.
+# - The tag not made (no key, a key that fails its tests, a mode the hook was not checked in, or auto mode in a
+#   seat its team file does not set to auto): in warn, nothing, so the message goes out untagged; in enforce, a
+#   deny with the reason, which the seat sees.
+# `auto` is "yes" only for a seat its team file sets to auto mode: check refuses the tag for such a seat with a deny
+# or ask rule on SendMessage, so the allow is given only where check has looked for one. A seat whose auto mode
+# comes from Claude Code's own settings, or that is switched into it during the session, gets no allow.
 def tag_hook(argv)
-  mode, key_path, addr_dir, team, role, sock, *pairs = argv
+  mode, key_path, addr_dir, team, role, sock, auto, *pairs = argv
   # The settings pass warn or enforce only (the hook is not there with the mode off); any other mode is no answer,
   # so "the mode is not off" holds in the hook itself (tl on #877).
   return 0 unless %w[warn enforce].include?(mode)
@@ -233,14 +283,15 @@ def tag_hook(argv)
 
   name = to.sub(/ \[[^\]]*\]\z/, '')
   mate = roles[name]
-  mate ||= roles.values.uniq.find { |r| r =~ MessageTag::ROLE_RE && (a = MessageTag.record(addr_dir, r)) && a[0] == to }
-  mate ||= MessageTagLookup.role(to, roles, sock.to_s)
+  mate ||= MessageTag.recorded(addr_dir, roles, to)
+  mate ||= MessageTagLookup.role(to, roles, sock.to_s, MessageTag.own_address)
   return 0 unless mate
 
   pm = j['permission_mode'].to_s
   why =
     if !(team =~ MessageTag::TEAM_RE && role =~ MessageTag::ROLE_RE) then 'the team or role cannot be put in a tag'
     elsif !MessageTag::INPUT_MODES.include?(pm) then "the permission mode #{pm.empty? ? '(none)' : pm} was not checked with the tag"
+    elsif MessageTag::ALLOW_MODES.include?(pm) && auto != 'yes' then "the seat runs in #{pm} mode, which its team file does not set"
     end
   key = nil
   begin

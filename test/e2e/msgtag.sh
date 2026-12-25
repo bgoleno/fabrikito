@@ -16,8 +16,13 @@ mtin() { ruby -rjson -e 'to, msg, pm, nw = ARGV
   j = { "session_id" => "s1", "hook_event_name" => "PreToolUse", "tool_name" => "SendMessage", "tool_input" => inp }
   j["permission_mode"] = pm unless pm == "none"
   File.binwrite(ARGV.length > 4 ? ARGV[4] : "'"$mt"'/in.json", JSON.generate(j))' -- "$1" "$2" "${3:-bypassPermissions}" "${4:-}"; }
-# mtrun: the hook as w1 of team tt (roster tt-em=em, tt-w1=w1), mode MT_MODE (warn), key MT_KEY; sets rc, out, err.
-mtrun() { out=$($SRC/lib/message_tag.sh tag "${MT_MODE:-warn}" "${MT_KEY:-$mtkey}" "$mtaddr" tt w1 "--tmux-socket=${MT_SOCK:-$mt/no-sock}" tt-em=em tt-w1=w1 < $mt/in.json 2>$mt/err); rc=$?; err=$(cat $mt/err); }
+# mtrun: the hook as w1 of team tt (roster tt-em=em, tt-w1=w1), mode MT_MODE (warn), key MT_KEY, address folder
+# MT_ADDR ($mtaddr); sets rc, out, err. w1 is set to auto mode in its team file (--auto-allowed) unless MT_AUTO is
+# set, to the empty string. The session's own messaging address is MT_OWN (/tmp/cc-socks-333/7.sock, so the
+# lookup's folder is /tmp/cc-socks-333), or none at all with MT_NOOWN set: the run's own variable is never passed.
+mtrun() { out=$(CLAUDE_CODE_MESSAGING_SOCKET=${MT_OWN-/tmp/cc-socks-333/7.sock} env ${MT_NOOWN:+-u CLAUDE_CODE_MESSAGING_SOCKET} \
+  $SRC/lib/message_tag.sh tag "${MT_MODE:-warn}" "${MT_KEY:-$mtkey}" "${MT_ADDR:-$mtaddr}" tt w1 ${MT_AUTO---auto-allowed} \
+  "--tmux-socket=${MT_SOCK:-$mt/no-sock}" tt-em=em tt-w1=w1 < $mt/in.json 2>$mt/err); rc=$?; err=$(cat $mt/err); }
 # mtmsg: the answer's updatedInput.message into $mt/msg, byte for byte; fails when the answer has none.
 mtmsg() { printf '%s' "$out" | ruby -rjson -e 'm = JSON.parse(STDIN.read).dig("hookSpecificOutput", "updatedInput", "message"); exit 1 unless m.is_a?(String); File.binwrite(ARGV[0], m)' -- $mt/msg 2>/dev/null; }
 # mtver [<file>] [<key>]: the verify command on that message ($mt/msg); sets v and vrc.
@@ -59,18 +64,59 @@ n333r="a roster session name with a [ref] is a teammate: the message is tagged a
 [ $rc = 0 ] && [ "$(mtsame)" = same ] && [ $vrc = 0 ] && ok "$n333r" || { bad "$n333r (rc=$rc, $vrc)"; echo "$out$v" | head -3; }
 
 echo "--- the message tag hook: who is a teammate, and when it allows the send (#333)"
-# A recorded address: the record the seat's SessionStart hook writes, <address folder>/<role>.
-mkdir -p "$mtaddr" && printf 'uds:/tmp/cc-socks-333/4242.sock\t2026-12-24T00:00:00Z\n' > "$mtaddr/em"
-mtin "uds:/tmp/cc-socks-333/4242.sock" "to a recorded address"; mtrun; mtmsg; mtver
-n333d="an address recorded for a seat of the team is a teammate: the message is tagged and verifies (#333)"
+# A recorded address: the record the seat's SessionStart hook writes, <address folder>/<role>, and a socket at that
+# address made before the record, as Claude Code makes its socket before the hook runs. The socket is made from its
+# folder, by a relative name, so the path's length is not the limit of a socket's address.
+mkdir -p "$mtaddr" "$mt/s"; msd=$(cd "$mt/s" && pwd -P)
+ruby -rsocket -e 'Dir.chdir(ARGV[0]); UNIXServer.new(ARGV[1])' -- "$msd" 4242.sock
+printf 'uds:%s/4242.sock\t%s\n' "$msd" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$mtaddr/em"
+mtin "uds:$msd/4242.sock" "to a recorded address"; mtrun; mtmsg; mtver
+n333d="an address recorded for a seat of the team, whose socket is the one recorded, is a teammate: the message is tagged and verifies (#333)"
 [ $rc = 0 ] && [ "$(mtsame)" = same ] && [ $vrc = 0 ] && ok "$n333d" || { bad "$n333d (rc=$rc, $vrc)"; echo "$out$v" | head -3; }
-# An address in no record: the fallback lookup, through stand-ins first on PATH. ps gives the process's tty and
-# tmux the roster session whose pane has it (#311, sec's section 2). The tmux socket is a file that is there.
-printf '#!/bin/sh\necho ttys033\n' > $mt/bin/ps; : > $mt/sock
+# A record names a teammate only while the socket at its address is the one it was written for, and only from a
+# real address folder. Otherwise the lookup decides, which here finds nothing (no stand-ins; the address is in no
+# folder of the session's own). Each in bypass and in auto: no answer.
+n333rv=""
+for pm in bypassPermissions auto; do
+  printf 'uds:%s/4242.sock\t2026-01-01T00:00:00Z\n' "$msd" > "$mtaddr/em"
+  mtin "uds:$msd/4242.sock" "to an address recorded before its socket was made" "$pm"; mtrun
+  [ $rc = 0 ] && [ -z "$out" ] || n333rv="$n333rv [socket made after the record, $pm: rc=$rc out=$(mtone "$out" 60)]"
+  printf 'uds:%s/4243.sock\t%s\n' "$msd" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$mtaddr/em"
+  mtin "uds:$msd/4243.sock" "to a recorded address with no socket" "$pm"; mtrun
+  [ $rc = 0 ] && [ -z "$out" ] || n333rv="$n333rv [no socket, $pm: rc=$rc out=$(mtone "$out" 60)]"
+  printf 'uds:%s/4242.sock\t%s\n' "$msd" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$mtaddr/em"; rm -f "$mt/addr-link"; ln -s "$mtaddr" "$mt/addr-link"
+  mtin "uds:$msd/4242.sock" "to an address recorded behind a linked folder" "$pm"; MT_ADDR=$mt/addr-link mtrun
+  [ $rc = 0 ] && [ -z "$out" ] || n333rv="$n333rv [linked address folder, $pm: rc=$rc out=$(mtone "$out" 60)]"
+done
+[ -z "$n333rv" ] && ok "a record whose socket was made after it, one whose socket is missing, and one read through a linked address folder name no teammate (#333)" \
+  || bad "a record whose socket was made after it, one whose socket is missing, and one read through a linked address folder name no teammate (#333):$n333rv"
+rm -f "$mtaddr/em" "$mt/addr-link"
+# An address in no record: the fallback lookup, through stand-ins first on PATH. ps gives the process's tty and its
+# command (MT_COMM, a claude by default), and tmux the roster session whose pane has that tty (#311, sec's section
+# 2). The tmux socket is a file that is there. The session's own address is in /tmp/cc-socks-333 (mtrun).
+printf '#!/bin/sh\necho "ttys033  ${MT_COMM:-/opt/claude 2.1/claude}"\n' > $mt/bin/ps; : > $mt/sock
 printf '#!/bin/sh\necho "/dev/ttys011 tt-w1"\necho "/dev/ttys033 tt-em"\n' > $mt/bin/tmux; chmod +x $mt/bin/ps $mt/bin/tmux
 mtin "uds:/tmp/cc-socks-333/5151.sock" "to an address the lookup finds"; PATH=$mt/bin:$PATH MT_SOCK=$mt/sock mtrun; mtmsg; mtver
-n333l="an address in no record that the lookup finds in a roster seat's pane is a teammate: tagged, and it verifies (#333)"
+n333l="an address in no record, in the folder of the session's own address, whose process is a claude in a roster seat's pane is a teammate: tagged, and it verifies (#333)"
 [ $rc = 0 ] && [ "$(mtsame)" = same ] && [ $vrc = 0 ] && ok "$n333l" || { bad "$n333l (rc=$rc, $vrc)"; echo "$out$v$err" | head -3; }
+# The same stand-ins, so the process is a claude in tt-em's pane, but not an address the lookup takes: another
+# folder, the folder spelt another way, a process that is not a claude itself, and no address of the session's own
+# (empty, or not set). Each in bypass and in auto: no answer.
+n333lv=""
+for pm in bypassPermissions auto; do
+  for to in uds:/tmp/not-a-team-dir/5151.sock uds:/tmp/cc-socks-333/../cc-socks-333/5151.sock uds:/tmp//cc-socks-333/5151.sock \
+            uds:/tmp/cc-socks-333/./5151.sock uds:/tmp/cc-socks-333/5151.sock/ uds:cc-socks-333/5151.sock; do
+    mtin "$to" "to an address outside the session's own folder" "$pm"; PATH=$mt/bin:$PATH MT_SOCK=$mt/sock mtrun
+    [ $rc = 0 ] && [ -z "$out" ] || n333lv="$n333lv [$to, $pm: rc=$rc out=$(mtone "$out" 60)]"
+  done
+  mtin uds:/tmp/cc-socks-333/5151.sock "to a process that is not a claude" "$pm"
+  MT_COMM=/bin/zsh PATH=$mt/bin:$PATH MT_SOCK=$mt/sock mtrun; [ $rc = 0 ] && [ -z "$out" ] || n333lv="$n333lv [a shell on the seat's tty, $pm: rc=$rc]"
+  MT_COMM=/opt/bin/claude-helper PATH=$mt/bin:$PATH MT_SOCK=$mt/sock mtrun; [ $rc = 0 ] && [ -z "$out" ] || n333lv="$n333lv [claude-helper, $pm: rc=$rc]"
+  MT_OWN= PATH=$mt/bin:$PATH MT_SOCK=$mt/sock mtrun; [ $rc = 0 ] && [ -z "$out" ] || n333lv="$n333lv [own address empty, $pm: rc=$rc]"
+  MT_NOOWN=1 PATH=$mt/bin:$PATH MT_SOCK=$mt/sock mtrun; [ $rc = 0 ] && [ -z "$out" ] || n333lv="$n333lv [own address not set, $pm: rc=$rc]"
+done
+[ -z "$n333lv" ] && ok "the lookup takes no address outside the session's own socket folder or spelt another way, no process but a claude itself, and nothing without an own address (#333)" \
+  || bad "the lookup takes no address outside the session's own socket folder or spelt another way, no process but a claude itself, and nothing without an own address (#333):$n333lv"
 printf '#!/bin/sh\necho "/dev/ttys033 other-session"\n' > $mt/bin/tmux
 # Negatives, each in auto too: no answer at all, so the call goes out untouched and no decision is made.
 n333n=""
@@ -112,6 +158,16 @@ for pm in acceptEdits plan dontAsk manual none; do
 done
 [ -z "$n333p" ] && ok "bypassPermissions and default get the changed input alone, auto the changed input with allow, and any other mode no tag: nothing in warn, a deny in enforce (#333)" \
   || bad "bypassPermissions and default get the changed input alone, auto the changed input with allow, and any other mode no tag: nothing in warn, a deny in enforce (#333):$n333p"
+# Auto mode in a seat its team file does not set to auto (no --auto-allowed: a mode from Claude Code's own settings,
+# or one switched into in the session): no allow, and no tag, as for a mode the hook was not checked in. The other
+# modes of such a seat are tagged as before.
+mtin tt-em "in auto, not set by the team file" auto; MT_AUTO= mtrun; o1=$out; r1=$rc; MT_AUTO= MT_MODE=enforce mtrun
+n333am="in auto mode, a seat its team file does not set to auto gets no answer in warn and a deny in enforce, never an allow (#333)"
+[ $r1 = 0 ] && [ -z "$o1" ] && [ $rc = 0 ] && [ "$(mtkeys)" = "hookEventName permissionDecision permissionDecisionReason" ] && printf '%s' "$out" | grep -qF '"permissionDecision":"deny"' \
+  && printf '%s' "$out" | grep -qF "the seat runs in auto mode, which its team file does not set" && ok "$n333am" || { bad "$n333am (rc=$r1, $rc)"; mtone "$o1$out" 200; echo; }
+mtin tt-em "in default, not set to auto" default; MT_AUTO= mtrun
+n333ad="a seat its team file does not set to auto still gets the changed input alone in default mode (#333)"
+[ $rc = 0 ] && [ "$(mtsame)" = same ] && [ "$(mtkeys)" = "hookEventName updatedInput" ] && ok "$n333ad" || { bad "$n333ad (rc=$rc)"; mtone "$out" 200; echo; }
 # The sending model sees its tool call and the tool result (Claude Code's), and whatever else the hook's answer
 # holds: the reason of a decision, a context line or a system message. In each mode the tag is in updatedInput's
 # message and nowhere else, and nothing of the key is in the answer.
@@ -266,11 +322,22 @@ sed 's/^sessions: { prefix: tv,/sessions: { prefix: tv, tmux_server: own,/' $T/v
 printf 'message_check: warn\n' >> $mt/own.yaml
 n333ow="with sessions.tmux_server: own the tag hook is told the team's socket for its fallback lookup (#333)"
 mtcfg $mt/own.yaml | mthooks | grep -qE "^PreToolUse SendMessage message_tag.sh tag warn $mts/key/team.key $mts/addresses tv em --tmux-socket=[^ ]+ tv-em=em 10$" && ok "$n333ow" || { bad "$n333ow"; mtcfg $mt/own.yaml 2>&1 | mthooks 2>&1 | grep -E 'PreToolUse|error'; }
+# The tag hook is told a seat is set to auto mode only when the team file sets it, by permission_mode or by
+# --permission-mode in sessions.claude.args; a seat in another mode, or whose mode is inherited, is not.
+mk "permission_mode: auto" "message_check: warn"; a1=$(mtcfg | mthooks | grep '^PreToolUse ')
+mk 'args: ["--permission-mode", "auto"]' "message_check: warn"; a2=$(mtcfg | mthooks | grep '^PreToolUse ')
+mk "permission_mode: default" "message_check: warn"; a3=$(mtcfg | mthooks | grep '^PreToolUse ')
+n333sa="the tag hook is told a seat is set to auto mode by permission_mode or by --permission-mode in args, and not for another or an inherited mode (#333)"
+[ "$a1" = "PreToolUse SendMessage message_tag.sh tag warn $mts/key/team.key $mts/addresses tv em --auto-allowed tv-em=em 10" ] && [ "$a2" = "$a1" ] \
+  && [ "$a3" = "PreToolUse SendMessage message_tag.sh tag warn $mts/key/team.key $mts/addresses tv em tv-em=em 10" ] && ok "$n333sa" || { bad "$n333sa"; printf '%s\n' "$a1" "$a2" "$a3"; }
 # check: what warn does now, and each seat in auto mode by name (sec on #311, section 1).
 mk "permission_mode: auto" "message_check: warn"; o=$(TEAM_STATE_DIR=$mts $S -c $T/v.yaml check 2>&1); rc=$?
 n333ck="check says that warn tags a message to a teammate, checks none, and names a seat in auto mode whose messages skip auto mode's review (#333)"
 [ $rc = 0 ] && printf '%s\n' "$o" | grep -qF "A seat's message to a teammate goes out with a tag line made with the key; nothing checks a tag yet, so warn does nothing more. em is in auto mode: its messages to teammates are sent without auto mode's review, since the tag hook allows them" \
   && ok "$n333ck" || { bad "$n333ck (rc=$rc)"; printf '%s\n' "$o" | grep -F messages; }
+n333cr="check says only a seat the team file sets to auto mode gets the tag hook's allow, and that it looks for a deny or ask rule on SendMessage in the team file only (#333)"
+printf '%s\n' "$o" | grep -qF "since the tag hook allows them. Only a seat this file sets to auto mode gets that allow, and check looks for a deny or ask rule on SendMessage in this file only, not in Claude Code's own settings" \
+  && ok "$n333cr" || { bad "$n333cr"; printf '%s\n' "$o" | grep -F messages; }
 mk "permission_mode: bypassPermissions" "message_check: warn"; o=$(TEAM_STATE_DIR=$mts $S -c $T/v.yaml check 2>&1)
 n333cb="check names no seat as in auto mode when none is (#333)"
 printf '%s\n' "$o" | grep -qF "so warn does nothing more" && ! printf '%s\n' "$o" | grep -qF "in auto mode" && ok "$n333cb" || { bad "$n333cb"; printf '%s\n' "$o" | grep -F messages; }

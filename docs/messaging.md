@@ -446,9 +446,19 @@ seat checks a tag yet: that is the next step of #311.
   tag has no age limit. The hook reads the key from its file at each send and holds it only in memory:
   it is in no command line, environment or output.
 - **Who is a teammate.** `to` is a roster session name (with or without a ` [ref]`), an address recorded
-  for a seat of the team (below), or a `uds:` address in no record that the message log's own lookup finds
-  in a roster seat's pane. Everything else goes out untouched, and the hook makes no decision: a
-  subagent, an outside session, another team's seat, a call with `notify_when_idle` and no message.
+  for a seat of the team (below), or a `uds:` address the lookup finds to be a roster seat's claude.
+  - A recorded address counts while the socket there is the one the record was written for: a socket of
+    this user's, made no later than the record (Claude Code makes its socket before the session-start hook
+    runs). A socket made later belongs to a later process, such as one given the process id of a seat that
+    ended without its `SessionEnd` hook. A record is never read through a linked address folder.
+  - The lookup takes an address only in the folder of the session's own address (Claude Code's socket
+    folder), the whole folder spelt the same, with no empty, `.` or `..` part. The process the address
+    names must be a claude process itself, named as `status` finds a seat's claude, and its tty must be a
+    roster session's pane. With no address of its own (`CLAUDE_CODE_MESSAGING_SOCKET` unset or empty), the
+    hook makes no lookup.
+
+  Everything else goes out untouched, and the hook makes no decision: a subagent, an outside session,
+  another team's seat, a call with `notify_when_idle` and no message.
 - **What the sending seat sees.** Nothing of the tag: its tool call and the tool result show its own text
   (observed on Claude Code 2.1.316, #326). The hook returns the whole tool input with only `message`
   changed. The message log records the text as the seat wrote it: the log hook takes the sender's own tag
@@ -457,15 +467,20 @@ seat checks a tag yet: that is the next step of #311.
 - **Permission modes.** In `bypassPermissions` and `default` the changed input alone is sent. In `auto` it
   is sent only with an `allow`, so there the hook allows the send, and only when it tagged the message in
   that call, to a teammate, with the mode not `off` (the owner's decision on #333). Those messages are
-  then not reviewed by auto mode, and `check` names each seat in auto mode. What the `allow` approves is a
-  send to a roster name or a recorded address. A roster session name can be carried by a session outside
-  the team, so a tag vouches for the text and its author, not for the reader. `check` and `up` refuse the
-  message check for a seat set to another permission mode (`acceptEdits`, `plan`, `dontAsk`, `manual`),
-  and for a seat in auto mode with a `deny` or `ask` rule on `SendMessage`: whether the hook's `allow`
-  overrides such a rule has not been checked. A seat whose mode is inherited from Claude Code's own
-  settings is not refused; the hook tags nothing in a mode it was not checked in.
+  then not reviewed by auto mode, and `check` names each seat in auto mode. Only a seat the team file sets
+  to auto mode (`permission_mode`, or `--permission-mode` in `sessions.claude.args`) gets the `allow`. A
+  seat in auto mode by Claude Code's own settings, or switched into it in the session, gets no `allow` and
+  no tag: its messages go through auto mode's review as they are. What the `allow` approves is a send to
+  a teammate as below. A roster session name can be carried by a session outside the team, so a tag
+  vouches for the text and its author, not for the reader. `check` and `up` refuse the message check for
+  a seat set to another permission mode (`acceptEdits`, `plan`, `dontAsk`, `manual`), and for a seat set
+  to auto mode with a `deny` or `ask` rule on `SendMessage`: whether the hook's `allow` overrides such a
+  rule has not been checked. `check` reads the team file's rules only, not those in Claude Code's own
+  settings files. A seat whose mode is inherited from Claude Code's own settings is not refused; the hook
+  tags nothing in a mode it was not checked in, and allows nothing in auto mode.
 - **A tag that cannot be made:** no key; a key that is a link, a FIFO, not this user's, not owner-only,
-  hard-linked or not 32 bytes; or a mode the hook was not checked in. In `warn` the message goes out
+  hard-linked or not 32 bytes; a mode the hook was not checked in; or auto mode in a seat the team file
+  does not set to it. In `warn` the message goes out
   untagged. In `enforce`, which `check` and `up` refuse in this version, the send is denied with the
   reason, which the seat sees, and so is a send whose hook fails (its ruby killed, missing or exiting with
   an error), since the hook could not tell whether it was to a teammate. A hook that Claude Code stops at
@@ -487,5 +502,5 @@ seat checks a tag yet: that is the next step of #311.
 - **What a tag does not prove.** What the key does not ([Safety](safety.md)): every seat runs as the same
   OS user, so a seat of the team can read the key and make a tag as any role, and two team files that
   share a state folder share one key.
-- **Cost.** About 30 ms per send on an Apple M4, nearly all of it ruby starting. A send to an address in
-  no record adds the lookup's `ps` and `tmux` calls.
+- **Cost.** About 30 ms per send on an Apple M4, nearly all of it ruby starting. A send to an address no
+  record vouches for adds the lookup's `ps` and `tmux` calls.
