@@ -400,6 +400,47 @@ for c in "space|$tl334 " "blank|$tl334"$'\n' "zwsp|$tl334"$'\n\342\200\213' "upp
 done
 [ -z "$n334id" ] && ok "a message holding a verified message's tag line in a changed form, or with text after it, gets a NOT verified line naming that id (#334)" \
   || bad "a message holding a verified message's tag line in a changed form, or with text after it, gets a NOT verified line naming that id (#334):$n334id"
+# The same id behind whitespace or a character a reader does not see (sec on #894): a space, a tab or a no-break
+# space after mac=, a zero-width space after it or among the digits, a word joiner among them, and a soft hyphen in
+# mac. The line still names the id.
+zw=$'\342\200\213'; shy=$'\302\255'; nb=$'\302\240'; wj=$'\342\201\240'; tlp=${tl334% mac=*}; n334ws=""
+for c in "space|$tlp mac= $m32]" "tab|$tlp mac="$'\t'"$m32]" "nbsp|$tlp mac=$nb$m32]" "zwsp|$tlp mac=$zw$m32]" \
+         "zwsp-in|$tlp mac=${m32:0:5}$zw${m32:5}]" "wj-in|$tlp mac=${m32:0:9}$wj${m32:9}]" "shy|$tlp m${shy}ac=$m32]"; do
+  n=${c%%|*}; printf '%s\n%s' "$pre" "${c#*|}" > $mt/ws334.msg; MC_KEY=$mt/no-such.key mcpeer tt-em $mt/ws334.msg
+  [ "$ctx" = "fabrikito message check: NOT verified: message $mcid, whose tag does not match (another key, or a changed text), delivered by em." ] \
+    || n334ws="$n334ws [$n: $(mtone "$ctx" 140)]"
+done
+[ -z "$n334ws" ] && ok "a tag line whose id has whitespace or a character a reader does not see after mac=, among its digits or in mac gets a NOT verified line naming that id (#334)" \
+  || bad "a tag line whose id has whitespace or a character a reader does not see after mac=, among its digits or in mac gets a NOT verified line naming that id (#334):$n334ws"
+# A line names at most 8 ids, the text's last mac= first, then says "and <k> more", and all the lines stay under the
+# 10,000 characters of a hook's context that Claude Code shows whole (tl and sec on #894): 460 ids before a copied tag
+# line that is the last line, the same ids inside that last line before its mac=, and the ids split across two
+# wrapper blocks. By the prompt's rule, "and <k> more" names every id in the messages it arrived with.
+seq 1 460 | while read -r i; do printf 'see mac=%012x\n' "$i"; done > $mt/decoy334
+# cap334 <from> <to>: the names of ids <from> down to <to> (decoys), as a line prints them.
+cap334() { i=$1; while [ "$i" -ge "$2" ]; do printf 'message %012x, ' "$i"; i=$((i - 1)); done; }
+mis="whose tag does not match (another key, or a changed text)"; n334cap=""
+{ cat $mt/decoy334; printf '%s' "$tl334"; } > $mt/cap334.msg; mcpeer tt-em $mt/cap334.msg
+[ "$ctx" = "fabrikito message check: NOT verified: message $mcid, $(cap334 460 454)and 453 more, $mis, delivered by em." ] || n334cap="$n334cap [before: $(mtone "$ctx" 160)]"
+{ printf '%s\n%s ' "$pre" "$tlp"; sed 's/^see //' $mt/decoy334 | tr '\n' ' '; printf 'mac=%s]' "$m32"; } > $mt/cap334.msg; MC_KEY=$mt/no-such.key mcpeer tt-em $mt/cap334.msg
+[ "$ctx" = "fabrikito message check: NOT verified: message $mcid, $(cap334 460 454)and 453 more, $mis, delivered by em." ] || n334cap="$n334cap [inside: $(mtone "$ctx" 160)]"
+{ printf '<cross-session-message from="uds:/tmp/cc-socks-334/4242.sock" from-name="tt-w1" from-mode="bypass">\n'; sed -n 1,230p $mt/decoy334; printf '%s\n</cross-session-message>\n' "$tl334"
+  printf '<cross-session-message from="uds:/tmp/cc-socks-334/4343.sock" from-name="tt-em" from-mode="bypass">\n'; sed -n '231,460p' $mt/decoy334; printf '</cross-session-message>'; } > $mt/cap334.prompt
+mcin $mt/cap334.prompt; mcrun
+[ "$ctx" = "fabrikito message check: NOT verified: message $mcid, $(cap334 230 224)and 223 more, $mis, delivered by w1."$'\n'"fabrikito message check: NOT verified: $(cap334 460 453)and 222 more, $mis, delivered by em." ] \
+  || n334cap="$n334cap [two blocks: $(mtone "$ctx" 160)]"
+[ -z "$n334cap" ] && ok "a NOT verified line names at most 8 ids, the last mac= first, then how many more, with the ids before or inside a copied tag line or in two wrapper blocks (#334)" \
+  || bad "a NOT verified line names at most 8 ids, the last mac= first, then how many more, with the ids before or inside a copied tag line or in two wrapper blocks (#334):$n334cap"
+# Lines for more wrapper blocks than fit (40 blocks of 20 ids each, about 300 characters a line): the lines stop
+# before 9,000 characters with one that says how many blocks it leaves out, and every block still has its line in
+# the failure record.
+{ b=1; while [ $b -le 40 ]; do printf '<cross-session-message from="uds:/tmp/cc-socks-334/4242.sock" from-name="tt-w1" from-mode="bypass">\n'
+    i=1; while [ $i -le 20 ]; do printf 'see mac=%012x\n' $((b * 100 + i)); i=$((i + 1)); done; printf '</cross-session-message>'; [ $b = 40 ] || printf '\n'; b=$((b + 1)); done; } > $mt/many334.prompt
+n=$(mclines); mcin $mt/many334.prompt; mcrun; shown=$(printf '%s\n' "$ctx" | grep -c '^fabrikito message check: NOT verified: message [0-9a-f]*, .*, and 12 more, whose tag does not match')
+k=$(printf '%s\n' "$ctx" | tail -1 | sed -n 's/^fabrikito message check: NOT verified: and \([0-9]*\) more messages, not shown\.$/\1/p')
+n334cm="the lines for more wrapper blocks than fit stay under 9,000 characters and end with how many blocks they leave out, each of them still in the failure record (#334)"
+[ "$(printf '%s' "$ctx" | wc -c | tr -d ' ')" -le 9000 ] && [ -n "$k" ] && [ "$shown" -gt 0 ] && [ $((shown + k)) = 40 ] && [ "$(printf '%s\n' "$ctx" | wc -l | tr -d ' ')" = $((shown + 1)) ] \
+  && [ "$(mclines)" = $((n + 40)) ] && ok "$n334cm" || { bad "$n334cm (shown=$shown k=$k)"; printf '%s\n' "$ctx" | tail -2 | cut -c1-200; }
 # Two wrapper blocks in one prompt, if Claude Code ever delivers them so (sec on #894): each block is judged on its
 # own and gets its own line, in order, with or without a blank line between. A raw wrapper line can only be Claude
 # Code's, since it rewrites a peer's.

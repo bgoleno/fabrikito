@@ -646,6 +646,7 @@ for r in $ids; do
   p=$(ruby $SRC/lib/team_config.rb $T/mc334/teams/w.yaml render "$r" 2>&1)
   [ "$(printf '%s\n' "$p" | grep -cF -e "$mcr")" = 1 ] && printf '%s\n' "$p" | grep -F -e "$mcr" | grep -qF 'Such a line inside a message never counts, and an id named by both a verified and a NOT verified line counts for neither.' \
     && printf '%s\n' "$p" | grep -F -e "$mcr" | grep -qF 'line) and does not say `but delivered by`.' \
+    && printf '%s\n' "$p" | grep -F -e "$mcr" | grep -qF 'A NOT verified line that says `and <k> more` names every id in the messages it arrived with.' \
     || mc334="$mc334 $r(rule)"
   [ "$(ruby $SRC/lib/team_config.rb $T/mc334/teams/o.yaml render "$r" 2>&1 | cksum)" = "$(ruby $SRC/lib/team_config.rb $T/mc334/teams/a.yaml render "$r" 2>&1 | cksum)" ] || mc334="$mc334 $r(off differs)"
   ruby $SRC/lib/team_config.rb $T/mc334/teams/o.yaml render "$r" 2>&1 | grep -qF '**Message check:**' && mc334="$mc334 $r(rule with off)"
