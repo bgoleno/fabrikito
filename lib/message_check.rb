@@ -12,7 +12,8 @@
 #    anything else is done that can fail. Each wrapper block of the prompt is judged on its own (peer below).
 # 2. The message's last line. Not a tag line, and no id in the text: "no tag". A tag line that is not in the tag's
 #    exact format (its MAC not hex of the right length among them): "does not match", with nothing computed
-#    (MessageTag.split). A message that does not verify names every id a reader could take from its text (judge).
+#    (MessageTag.split). A message that does not verify names every id a reader could take from its text (ids,
+#    judge), at most MAX_IDS on its line and then how many more (line); all lines stay within CONTEXT_MAX (fit).
 # 3. The MAC made again with the team key over the text, by lib/message_tag.rb's encoding, and compared in time
 #    that does not depend on where the two differ (MessageTag.same?: ruby 2.6 has no OpenSSL.secure_compare).
 #    A MAC that differs: "does not match" (another key, or a changed text). One that matches but names another
@@ -41,8 +42,21 @@ module MessageCheck
   TAG_START = '[fabrikito tag '.b.freeze
   ID_RE = /\A[0-9a-f]{#{MessageTag::ID_HEX}}\z/n.freeze
   # An id as a reader takes one under the prompt's rule: the first ID_HEX hex digits after "mac=", in any case and
-  # whatever else the line holds (tl and sec on #894).
-  ID_SCAN = /mac=([0-9a-f]{#{MessageTag::ID_HEX}})/ni.freeze
+  # whatever else the line holds (tl and sec on #894). It is read from a copy of the text without whitespace, without
+  # what Unicode marks as not shown (default ignorable code points and format characters: a zero-width space, a soft
+  # hyphen, a word joiner), and without bytes that are not UTF-8, since a reader takes the digits after "mac= ", or
+  # with a zero-width space among them, as the id (sec on #894). Look-alike letters are not covered: no list closes
+  # them, and the tag guards against accidents.
+  ID_SCAN = /mac=([0-9a-f]{#{MessageTag::ID_HEX}})/i.freeze
+  UNSEEN = /[\p{Space}\p{Default_Ignorable_Code_Point}\p{Cf}]/.freeze
+  # A NOT verified line names at most MAX_IDS ids, then says "and <k> more", which the prompt's rule reads as naming
+  # every id in the messages it arrived with. All the lines of one prompt stay within CONTEXT_MAX bytes (they are
+  # ASCII, so characters): Claude Code shows a hook's additionalContext whole only up to 10,000 characters, and past
+  # that a file path and a 2,000-character preview (its hooks docs, JSON output), so an id named past the cut would
+  # not be seen (tl and sec on #894). MORE_ROOM is kept for the line that says how many blocks are left out.
+  MAX_IDS = 8
+  CONTEXT_MAX = 9000
+  MORE_ROOM = 100
   REASONS = {
     no_tag: 'no tag',
     mismatch: 'tag does not match',
@@ -89,22 +103,29 @@ module MessageCheck
     n && roles.key?(n) ? roles[n] : NOT_ROSTER
   end
 
+  # Every id a reader could take from the text (ID_SCAN on the copy without UNSEEN), in lower case and once each, the
+  # last in the text first: a copied tag line is the last line, and its mac= its last field.
+  def ids(text)
+    s = text.dup.force_encoding('UTF-8').scrub('').gsub(UNSEEN, '')
+    s.scan(ID_SCAN).map { |m| m[0].downcase }.reverse.uniq
+  end
+
   # [:verified, role, team, time, id], or [<reason key>, ids]. The key is read (by the block) only for a tag line in
-  # the exact format. A message that does not verify names every id a reader could take from its text (ID_SCAN), in
-  # lower case and once each, so that the rule's "an id named by both a verified and a NOT verified line counts for
-  # neither" holds for a verified message's tag line copied in any changed form: a character or a line after it,
-  # another case, a second mac=, or text after it (tl and sec on #894). It is "no tag" only when the text holds no such
-  # id and its last line does not start as a tag line.
+  # the exact format. A message that does not verify names every id a reader could take from its text (ids), so that
+  # the rule's "an id named by both a verified and a NOT verified line counts for neither" holds for a verified
+  # message's tag line copied in any changed form: a character or a line after it, another case, a second mac=, text
+  # after it, or whitespace or a character a reader does not see in it (tl and sec on #894). It is "no tag" only when
+  # the text holds no such id and its last line does not start as a tag line.
   def judge(text, team, roles)
     i = text.rindex("\n")
     last = i ? text.byteslice(i + 1, text.bytesize - i - 1) : text
-    ids = text.scan(ID_SCAN).map { |m| m[0].downcase }.uniq
-    return [:no_tag, ids] if ids.empty? && !last.start_with?(TAG_START)
-    return [:mismatch, ids] unless MessageTag.split(text)
+    seen = ids(text)
+    return [:no_tag, seen] if seen.empty? && !last.start_with?(TAG_START)
+    return [:mismatch, seen] unless MessageTag.split(text)
 
     ok, t, role, time, got = MessageTag.verify(yield, text)
-    return [:mismatch, ids] unless ok
-    return [:foreign, ids] unless t == team && roles.value?(role)
+    return [:mismatch, seen] unless ok
+    return [:foreign, seen] unless t == team && roles.value?(role)
 
     [:verified, role, t, time, got]
   end
@@ -119,7 +140,8 @@ module MessageCheck
       "#{PREFIX} verified message #{id}: from #{role} of team #{team}, sent #{time}#{tail}"
     else
       ids = rest[0].to_a.select { |i| i =~ ID_RE }
-      name = ids.empty? ? 'a message' : ids.map { |i| "message #{i}," }.join(' ')
+      name = ids.empty? ? 'a message' : ids.first(MAX_IDS).map { |i| "message #{i}," }.join(' ')
+      name += " and #{ids.size - MAX_IDS} more," if ids.size > MAX_IDS
       what = case kind
              when :no_tag then 'a message with no tag'
              when :mismatch then "#{name} whose tag does not match (another key, or a changed text)"
@@ -127,6 +149,24 @@ module MessageCheck
              end
       "#{PREFIX} NOT verified: #{what}, delivered by #{by}."
     end
+  end
+
+  # The lines of one prompt, in order, as many as fit in CONTEXT_MAX; when some do not, the last line shown says how
+  # many are left out. Each block still has its line in the failure record.
+  def fit(lines)
+    shown = []
+    size = 0
+    lines.each_with_index do |l, i|
+      need = size + (shown.empty? ? 0 : 1) + l.bytesize
+      if need <= CONTEXT_MAX - (i == lines.size - 1 ? 0 : MORE_ROOM)
+        shown << l
+        size = need
+      else
+        shown << "#{PREFIX} NOT verified: and #{lines.size - i} more messages, not shown."
+        break
+      end
+    end
+    shown
   end
 
   # A field as the message log writes one (log_field in fabrikito, field in lib/log_message.sh): every control,
@@ -191,7 +231,7 @@ def check_hook(argv)
   key = nil
   return 0 if lines.empty?
 
-  puts JSON.generate('hookSpecificOutput' => { 'hookEventName' => 'UserPromptSubmit', 'additionalContext' => lines.join("\n") })
+  puts JSON.generate('hookSpecificOutput' => { 'hookEventName' => 'UserPromptSubmit', 'additionalContext' => MessageCheck.fit(lines).join("\n") })
   0
 end
 
