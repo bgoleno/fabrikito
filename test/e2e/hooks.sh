@@ -589,13 +589,13 @@ isis() {
 isx=""; case " $isup " in *" em "*) ;; *) isx=" [em is not up: these cases need it]" ;; esac
 case " $isup " in *" w1 "*) isx="$isx [w1 is up: these cases need it down]" ;; esac
 for r in $isup; do isrec $r working 60 5; swnote $r "Status: working: https://example.invalid/pr/1"; done
-isrun; is0=$isrc:$iso:$(cat $T/is.err)
+isrun; is0=$isrc:$iso:$(cat $T/is.err); [ -e "$ISR" ] && is0="$is0 [a record]"
 isrec em idle 7200; swnote em "Status: free"
 ISROLE=em isrun; isown=$isrc:$iso; [ -e "$T/state/idle/em" ] && isown="$isown [a record]"
 isrun; is1=$isrc; is1r=$isr; is1o=$iso; is1m="$(fs_mode "$T/state/idle" 2>/dev/null) $(fs_mode "$ISR" 2>/dev/null)"
 isrun; is2=$isrc:$iso
 isline=$(printf '  %-5s %-12s %s' "$isw" 'idle 2h' available)
-[ -z "$isx" ] && [ "$is0" = "0::" ] && [ ! -e "$ISR" ] || isx="$isx [nothing to show: $is0]"
+[ "$is0" = "0::" ] || isx="$isx [nothing to show: $is0]"
 [ "$isown" = "0:" ] || isx="$isx [its own role idle: $isown]"
 [ "$is1" = 0 ] && isis "$is1r" "$isline" || isx="$isx [first stop: rc=$is1 $(swflat "$is1o")]"
 [ "$is1m" = "700 600" ] || isx="$isx [record modes: $is1m]"
