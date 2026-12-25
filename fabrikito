@@ -2472,13 +2472,21 @@ cmd_status() {
 
 # One notice when the message check left lines in its failure record (#334): peers' messages that did not verify on
 # arrival, or whose check failed, each with the claimed role and why, never the text. It gives their count and the
-# time of the last, and where the file is. This is the only trace of them: the sender is told nothing. Read as
-# trace_notice reads its file: only a regular file, not through a link, never a FIFO, and what is printed escaped.
+# time of the last, and where the file is. This is the only trace of them: the sender is told nothing. Only a regular
+# file is read, never through a link and never a FIFO, and what is printed is escaped. The count and the last line's
+# time come from one open, without following a link and without waiting, of a file whose own stat says it is regular,
+# so a link or a FIFO put there after the test is not read (sec on #894; trace_notice tests and reads in two steps).
 check_notice() {
-  local t="$STATE/message-check.log" n last
+  local t="$STATE/message-check.log" out n last
   [ -f "$t" ] && [ ! -L "$t" ] && [ -s "$t" ] || return 0
-  n=$(wc -l < "$t" 2>/dev/null | tr -d ' ') && [ -n "$n" ] || return 0
-  last=$(tail -n 1 "$t" 2>/dev/null | cut -f1)
+  out=$(ruby --disable-gems -e 'File.open(ARGV[0], File::RDONLY | File::NOFOLLOW | File::NONBLOCK) do |f|
+      exit 1 unless f.stat.file?
+      f.binmode; n = 0; last = "".b
+      f.each_line { |l| n += 1; last = l }
+      print n, "\t", last.chomp.split("\t", 2)[0].to_s
+    end' -- "$t" 2>/dev/null) || return 0
+  n=${out%%$'\t'*}; last=${out#*$'\t'}
+  [ "${n:-0}" -gt 0 ] 2>/dev/null || return 0
   echo "NOTICE message check: $n peer message(s) did not verify on arrival or could not be checked, the last at $(log_field "$last"): see $(log_field "$t") (docs/messaging.md, Checked on arrival)"
 }
 

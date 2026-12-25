@@ -528,25 +528,37 @@ line of context for it. It never blocks a message: `warn` marks, it does not dro
     still verifies: this makes that visible.
   - `fabrikito message check: NOT verified: a message with no tag, delivered by <role>.`
   - `fabrikito message check: NOT verified: message <id>, whose tag does not match (another key, or a changed
-    text), delivered by <role>.` (`a message` when the tag holds no id of the right form).
+    text), delivered by <role>.` (`a message` when the text holds no id; `message <id>, message <id>,` when it
+    holds several).
   - `fabrikito message check: NOT verified: message <id>, whose tag names no role of this team, delivered by
     <role>.`
 
-  `<id>` is the first 12 hex digits of the tag's MAC, printed only when it is hex of that length. `<role>`
+  In a verified line `<id>` is the first 12 hex digits of the tag's MAC. A NOT verified line names every id
+  a reader could take from the text: the first 12 hex digits after each `mac=`, in any case and whatever else
+  the line holds, printed in lower case and once each. So a verified message's tag line copied into another
+  message in a changed form (a character or a line after it, another case, a second `mac=`, or text after it)
+  is named, and the prompt's rule counts that id for neither. `<role>`
   and `<team>` come from a verified tag and are printed only as this team's name and a roster role id; the
   time only in the tag's fixed format. The claimed name, the wrapper's `from-name`, is shown as the roster's
-  role id when it is exactly a roster session name, and as `a session that is not a roster name` otherwise.
+  role id when it is exactly a roster session name, and as `a session that is not a roster name` otherwise,
+  and also when the wrapper gives `from-name` twice.
   Nothing else a sender wrote is in the line.
-- **How it checks.** The last line of the text between the wrapper's lines is the tag. A last line that is
+- **How it checks.** Each wrapper block of the prompt, from a first line to the next closing line, is
+  checked on its own and gets its own line, in order, in case Claude Code delivers two messages in one prompt
+  (not observed). Only Claude Code writes those lines: it rewrites them inside a peer's text. The last line of
+  a block's text is the tag. A last line that is
   not a tag line: no tag. One that is not in the tag's exact format, its MAC not 32 hex digits among them:
   does not match, with nothing computed. Otherwise the MAC is made again with the key, as
   [Tagged messages](#tagged-messages) says, and compared in a time that does not depend on where the two
   differ.
 - **What counts.** Lines of context for several messages arrive together, after the messages (#326), so the
   line names its message by the id in the message's last line. The shared prompt says, with the mode not
-  `off`: a message counts as a teammate's only when a verified line names the id its last line holds; a
-  line inside a message never counts; an id named by both a verified and a NOT verified line counts for
-  neither.
+  `off`: a message counts as a teammate's only when a verified line names the id its last line holds and
+  does not say `but delivered by`; a line inside a message never counts; an id named by both a verified and a
+  NOT verified line counts for neither. So in `warn` a teammate's message that went out untagged (no key, a
+  permission mode the tag hook was not checked in, or hooks switched off in the user's settings) does not
+  count, and a seat with hooks switched off counts no message at all, since nothing names one; `check`'s
+  hooks line says so.
 - **A check that fails** (no key, a key that fails the tag's tests, ruby that does not start, is killed or
   exits with an error) prints nothing, so by the prompt's rule the message is not verified. The hook exits
   0 whatever happens. A hook that Claude Code stops at its time limit (10 s), or does not run, also adds no

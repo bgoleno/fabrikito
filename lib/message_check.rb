@@ -9,9 +9,10 @@
 #    <cross-session-message ...> and its last line </cross-session-message>. A peer's text cannot make either line:
 #    Claude Code rewrites the wrapper's own tag inside it (#326, 3). Anything else (typed input, say and the kickoff,
 #    Claude Code's notices, task notifications and subagent reports) gets no output, before the key is read or
-#    anything else is done that can fail.
-# 2. The message's last line. Not a tag line: "no tag". A tag line that is not in the tag's exact format (its MAC
-#    not hex of the right length among them): "does not match", with nothing computed (MessageTag.split).
+#    anything else is done that can fail. Each wrapper block of the prompt is judged on its own (peer below).
+# 2. The message's last line. Not a tag line, and no id in the text: "no tag". A tag line that is not in the tag's
+#    exact format (its MAC not hex of the right length among them): "does not match", with nothing computed
+#    (MessageTag.split). A message that does not verify names every id a reader could take from its text (judge).
 # 3. The MAC made again with the team key over the text, by lib/message_tag.rb's encoding, and compared in time
 #    that does not depend on where the two differ (MessageTag.same?: ruby 2.6 has no OpenSSL.secure_compare).
 #    A MAC that differs: "does not match" (another key, or a changed text). One that matches but names another
@@ -35,10 +36,13 @@ module MessageCheck
   NOT_ROSTER = 'not a roster name'.freeze
   # The wrapper's first line: the tag's name, then attributes, as Claude Code writes them (#326, 1). Read whole
   # lines only: the first must end there, and the prompt must end with the closing line.
-  OPEN_RE = /\A<cross-session-message((?: [a-z][a-z-]*="[^"\n]*")*)>\n/n.freeze
-  CLOSE = "\n</cross-session-message>".b.freeze
+  OPEN_LINE = /\A<cross-session-message((?: [a-z][a-z-]*="[^"\n]*")*)>\z/n.freeze
+  CLOSE_LINE = '</cross-session-message>'.b.freeze
   TAG_START = '[fabrikito tag '.b.freeze
   ID_RE = /\A[0-9a-f]{#{MessageTag::ID_HEX}}\z/n.freeze
+  # An id as a reader takes one under the prompt's rule: the first ID_HEX hex digits after "mac=", in any case and
+  # whatever else the line holds (tl and sec on #894).
+  ID_SCAN = /mac=([0-9a-f]{#{MessageTag::ID_HEX}})/ni.freeze
   REASONS = {
     no_tag: 'no tag',
     mismatch: 'tag does not match',
@@ -47,19 +51,36 @@ module MessageCheck
 
   module_function
 
-  # [from-name or nil, text] when the prompt is a peer's message, else nil. Nothing here can fail on any string.
+  # The wrapper blocks of a peer's message, each [from-name or nil, text], in order; nil when the prompt is not a
+  # peer's. Nothing here can fail on any string.
+  # - A peer's message starts with a wrapper's first line and ends with its closing line.
+  # - Each block runs from a raw first line to the next raw closing line, and is judged on its own, in case Claude
+  #   Code ever delivers two messages in one prompt (sec on #894). A raw wrapper line can only be Claude Code's: it
+  #   rewrites the wrapper's tag inside a peer's text (#326, 3). A line outside every block is not read.
+  # - A block's text is the lines between its two wrapper lines; it is empty when they are next to each other.
+  # - An attribute written twice has no value: a reader may take either, so from-name is then none (sec on #894).
   def peer(prompt)
     return nil unless prompt.is_a?(String)
 
-    b = prompt.b
-    m = OPEN_RE.match(b) or return nil
-    finish = b.bytesize - CLOSE.bytesize
-    return nil unless finish >= m.end(0) - 1 && b.byteslice(finish, CLOSE.bytesize) == CLOSE
+    lines = prompt.b.split("\n", -1)
+    return nil unless lines.size >= 2 && OPEN_LINE.match?(lines.first) && lines.last == CLOSE_LINE
 
-    attrs = m[1].scan(/ ([a-z][a-z-]*)="([^"\n]*)"/n).to_h
-    # The text: what lies between the first line's newline and the closing line's. An empty text has none.
-    text = finish >= m.end(0) ? b.byteslice(m.end(0), finish - m.end(0)) : ''.b
-    [attrs['from-name'], text]
+    blocks = []
+    open = nil
+    lines.each do |l|
+      if open.nil?
+        m = OPEN_LINE.match(l) or next
+        pairs = m[1].scan(/ ([a-z][a-z-]*)="([^"\n]*)"/n)
+        names = pairs.map(&:first)
+        open = [names.uniq.size == names.size ? pairs.to_h['from-name'] : nil, []]
+      elsif l == CLOSE_LINE
+        blocks << [open[0], open[1].join("\n").b]
+        open = nil
+      else
+        open[1] << l
+      end
+    end
+    blocks
   end
 
   # The claimed name as the line shows it: a roster role id, or NOT_ROSTER.
@@ -68,20 +89,22 @@ module MessageCheck
     n && roles.key?(n) ? roles[n] : NOT_ROSTER
   end
 
-  # [:verified, role, team, time, id], or [<reason key>, id or nil]. The key is read (by the block) only for a tag
-  # line in the exact format. id is the tag's, printed only when it is hex of the right length.
+  # [:verified, role, team, time, id], or [<reason key>, ids]. The key is read (by the block) only for a tag line in
+  # the exact format. A message that does not verify names every id a reader could take from its text (ID_SCAN), in
+  # lower case and once each, so that the rule's "an id named by both a verified and a NOT verified line counts for
+  # neither" holds for a verified message's tag line copied in any changed form: a character or a line after it,
+  # another case, a second mac=, or text after it (tl and sec on #894). It is "no tag" only when the text holds no such
+  # id and its last line does not start as a tag line.
   def judge(text, team, roles)
     i = text.rindex("\n")
     last = i ? text.byteslice(i + 1, text.bytesize - i - 1) : text
-    return [:no_tag, nil] unless last.start_with?(TAG_START)
-
-    mac = last[/ mac=([0-9a-f]{#{MessageTag::MAC_HEX}})\]\z/n, 1]
-    id = mac && mac[0, MessageTag::ID_HEX]
-    return [:mismatch, id] unless MessageTag.split(text)
+    ids = text.scan(ID_SCAN).map { |m| m[0].downcase }.uniq
+    return [:no_tag, ids] if ids.empty? && !last.start_with?(TAG_START)
+    return [:mismatch, ids] unless MessageTag.split(text)
 
     ok, t, role, time, got = MessageTag.verify(yield, text)
-    return [:mismatch, id] unless ok
-    return [:foreign, got] unless t == team && roles.value?(role)
+    return [:mismatch, ids] unless ok
+    return [:foreign, ids] unless t == team && roles.value?(role)
 
     [:verified, role, t, time, got]
   end
@@ -95,8 +118,8 @@ module MessageCheck
       tail = from == role ? ", delivered by #{role}." : ", but delivered by #{by}, not by #{role}."
       "#{PREFIX} verified message #{id}: from #{role} of team #{team}, sent #{time}#{tail}"
     else
-      id = rest[0]
-      name = id && id =~ ID_RE ? "message #{id}," : 'a message'
+      ids = rest[0].to_a.select { |i| i =~ ID_RE }
+      name = ids.empty? ? 'a message' : ids.map { |i| "message #{i}," }.join(' ')
       what = case kind
              when :no_tag then 'a message with no tag'
              when :mismatch then "#{name} whose tag does not match (another key, or a changed text)"
@@ -144,24 +167,31 @@ def check_hook(argv)
   j = (JSON.parse(STDIN.read) rescue nil)
   return 0 unless j.is_a?(Hash) && j['hook_event_name'] == 'UserPromptSubmit'
 
-  p = MessageCheck.peer(j['prompt']) or return 0
-  # A peer's message from here on: a check that fails prints nothing, so the message is not verified by the
-  # prompt's rule, and leaves its line in the failure record.
+  blocks = MessageCheck.peer(j['prompt']) or return 0
+  # A peer's message from here on: a check that fails prints nothing for its block, so that message is not verified
+  # by the prompt's rule, and leaves its line in the failure record. Each block gets its own line, in order.
   roles = {}
   pairs.each { |x| s, r = x.split('=', 2); roles[s] = r if s && r }
-  from = MessageCheck.claimed(p[0], roles)
-  begin
-    v = MessageCheck.judge(p[1], team.to_s, roles) { MessageTag.read_key(key_path) }
-  rescue RuntimeError => e
-    # read_key's reasons are fixed text; any other error is named by its class alone.
-    MessageCheck.record(rec, from, "check failed: #{e.message =~ /\A(the key |there is no team key\z)/ ? e.message : e.class.name}")
-    return 0
-  rescue StandardError => e
-    MessageCheck.record(rec, from, "check failed: #{e.class.name}")
-    return 0
-  end
-  MessageCheck.record(rec, from, MessageCheck::REASONS[v[0]]) unless v[0] == :verified
-  puts JSON.generate('hookSpecificOutput' => { 'hookEventName' => 'UserPromptSubmit', 'additionalContext' => MessageCheck.line(v, from) })
+  key = nil
+  lines = blocks.map do |name, text|
+    from = MessageCheck.claimed(name, roles)
+    begin
+      v = MessageCheck.judge(text, team.to_s, roles) { key ||= MessageTag.read_key(key_path) }
+    rescue RuntimeError => e
+      # read_key's reasons are fixed text; any other error is named by its class alone.
+      MessageCheck.record(rec, from, "check failed: #{e.message =~ /\A(the key |there is no team key\z)/ ? e.message : e.class.name}")
+      next
+    rescue StandardError => e
+      MessageCheck.record(rec, from, "check failed: #{e.class.name}")
+      next
+    end
+    MessageCheck.record(rec, from, MessageCheck::REASONS[v[0]]) unless v[0] == :verified
+    MessageCheck.line(v, from)
+  end.compact
+  key = nil
+  return 0 if lines.empty?
+
+  puts JSON.generate('hookSpecificOutput' => { 'hookEventName' => 'UserPromptSubmit', 'additionalContext' => lines.join("\n") })
   0
 end
 
