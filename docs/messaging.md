@@ -414,14 +414,25 @@ why, and a detail of at most 200 characters. Why is one of:
   at the log is one of these (`Errno::ELOOP`). Any other error's message is left out, as it could quote
   the hook input;
 - `not-sendmessage`: the hook input names another tool, or none (`tool_name Bash`, `tool_name (none)`);
-- `signal`: ruby was ended by a signal (`SIGTERM`, or `SIGKILL, ruby status 137` when the shell saw it);
+- `signal`: ruby was ended by a signal (`SIGTERM`, or `SIGKILL, ruby status 137` when the shell saw it).
+  A `signal` line can follow a line that was written: a signal that came just after ruby appended the
+  line still ends it, so check the log at that time before counting the message as unlogged
+  ([#808](../../../issues/808));
 - `ruby-failed`: ruby exited with another status, or did not start. The detail is the status and the
-  first line of its error output, each byte outside printable ASCII written as `?`.
+  first line of its error output, each byte outside printable ASCII written as `?` and a backslash as
+  `\\`, as the other fields escape one.
 
 The trace never holds the message, the recipient or the tool response, so nothing of a message to or
-from a security seat reaches it. It is written under the log's guards (no symlink, no FIFO, a regular
-file with one link, created `0600`), and every seat has an `Edit` deny on it as on the log. A trace that
-cannot be written is dropped, and the hook still prints nothing. When the trace has lines, `status`
+from a security seat reaches it. The hook's ruby ignores `RUBYOPT`, so a debug flag there cannot add
+what ruby could not parse to its error output, whose first line the trace keeps ([#808](../../../issues/808)).
+The trace is written under the log's guards (no symlink, no FIFO, a regular file with one link, created
+`0600`), and every seat has an `Edit` deny on it as on the log. A trace that cannot be written is
+dropped, and the hook still prints nothing. Ruby writes the trace as it writes the log, checking the
+file it opened. When ruby did not exit 0, the shell writes it instead, and its check and its append are
+two steps, as `flush`'s are (above): a link or a FIFO put at the trace in the moment between them is
+written through or waited on, up to the hook's 5 second timeout. `say` closed that gap for its own line
+by appending through ruby ([#803](../../../issues/803)), which the shell's writer cannot count on, since
+it runs because ruby failed ([#808](../../../issues/808)). When the trace has lines, `status`
 prints one `NOTICE message log` line with their count, the time of the last and the file's path. Read
 the file to see why; once the cause is understood, move the file aside to clear the notice. A line
 there means a message went unlogged, or a call reached the hook that should not have: file an issue
