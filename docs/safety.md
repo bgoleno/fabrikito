@@ -133,7 +133,8 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   after a seat does is covered from that seat's next restart. Teams on one machine still share the
   machine user, so these denies are an accident guard, like the others: a command that reads or
   writes another way is not stopped. They also share the shared `claude` executable the copies come
-  from, and the default tmux server unless a team has one of its own (`sessions.tmux_server: own`).
+  from, and the default tmux server when a team file says `sessions.tmux_server: default`; any other
+  team is on a server of its own (the table of what two teams share is below).
 
   These denies cover state folders only, not temp folders (`roles.<id>.tmpdir`): no seat is denied
   another team's temp folder. Private material, an unfixed security finding above all, belongs in the
@@ -143,7 +144,7 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
 
   The launcher itself keeps a test run out of another team's state folder
   ([Throwaway teams](commands.md#throwaway-teams)). A team file outside `teams/` is a throwaway one, and
-  with `sessions.tmux_server: own` it runs only in a state folder of its own: `TEAM_STATE_DIR` naming a
+  on its own server (the default) it runs only in a state folder of its own: `TEAM_STATE_DIR` naming a
   folder that is not the one the team file names itself, not the one any team file under `teams/` names
   (subfolders included, folders compared as the disk compares them), and whose record says it is this
   team file's. The record is `team-file` in the state folder: every `up` writes the path of its team
@@ -154,13 +155,13 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   that holds anything, and a link, a FIFO, a folder or other text there all refuse the run before it
   writes anything into the folder or starts or reaches a session; only a folder that is missing or
   empty is free to take. A `say` or `flush` as a live test is held to the same rule with or without
-  `--default-socket`, and a refused throwaway `say` or `flush` writes nothing into the other team's
+  `--real-team`, and a refused throwaway `say` or `flush` writes nothing into the other team's
   state folder or message log. Nor does a refused live-test one in the folder its team file names
   itself, unless the record says that folder is this file's or the folder is new
   ([#646](../../../issues/646)). This too guards against a mistake, not an
-  attack: the record is a file the machine user can write, `--default-socket` from your own shell
-  overrides the rule, `status` and `migrate` do not apply it, and without
-  `sessions.tmux_server: own` the throwaway rule does not read the record: a throwaway run is kept
+  attack: the record is a file the machine user can write, `--real-team` from your own shell
+  overrides the rule, `status` and `migrate` do not apply it, and with
+  `sessions.tmux_server: default` the throwaway rule does not read the record: a throwaway run is kept
   apart there by its tmux server, not by its state folder.
 
   `up` reads the record for every team file, from any shell, when `TEAM_STATE_DIR` names a folder that
@@ -287,18 +288,38 @@ What the rules cannot do:
   which qa checked gets through), or a program that writes the file itself, such as a Python or Node
   script.
 - The deny on ending a tmux server or session is a guard against the accident of typing a command
-  that does it, not a boundary. The boundary is elsewhere: a tmux server per team
-  ([#305](../../../issues/305), open), and tests whose tmux calls can reach only their own server
-  ([#306](../../../issues/306), [#307](../../../issues/307)).
-  - A team can opt in to a server of its own now, with `sessions.tmux_server: own`
-    ([#320](../../../issues/320), [The team file](team-file.md#its-parts)). Then a `tmux kill-server`
-    that reaches another server, the default one or another team's, ends none of its seats (an e2e
-    case runs one with `TMUX` unset and finds both teams' seats still up), and `down` ends the team's
-    sessions by name, never its server. It does not cover a `tmux kill-server` run from a pane of the
-    team's own server, a seat's shell included, since tmux sets `TMUX` there to that server; nor
-    `pkill tmux`, `killall tmux` or a `kill` of the server's pid, which end any server. So the deny on
-    `tmux kill-server`, `tmux kill-session`, `pkill tmux` and `killall tmux` stays. Nothing denies a
-    `kill` of a pid.
+  that does it, not a boundary. The boundary is elsewhere: a tmux server per team, the default since
+  0.5.0 ([#305](../../../issues/305), [#323](../../../issues/323)), and tests whose tmux calls can reach
+  only their own server ([#306](../../../issues/306), [#307](../../../issues/307)).
+  - **What the boundary is.** A team whose file leaves out `sessions.tmux_server`, or sets it to `own`,
+    runs on a server at the socket `<state>/tmux/server` ([#320](../../../issues/320),
+    [The team file](team-file.md#its-parts)), and every fabrikito command names that socket with `-S`.
+    A tmux command that does not name the socket cannot reach the team. So a stray `tmux kill-server`,
+    another team's `down`, or the loss of the default server ends none of its seats (an e2e case runs a
+    `kill-server` with `TMUX` unset and finds both teams' seats still up), and `down` ends the team's
+    sessions by name, never its server.
+  - **What it is not.** Every team runs as one machine user, so any process of that user can name the
+    socket, signal the server or remove the socket file. A seat's own bare `tmux kill-server` still ends
+    its own team, since tmux sets `TMUX` in a pane to that pane's server; and `pkill tmux`,
+    `killall tmux` or a `kill` of the server's pid end any server. So the deny on `tmux kill-server`,
+    `tmux kill-session`, `pkill tmux` and `killall tmux` stays. Nothing denies a `kill` of a pid.
+    Messaging and session names stay machine-wide: Claude Code's `SendMessage` reaches a seat by its
+    session name whatever server it runs on, so `sessions.prefix` must stay unique on the machine. A
+    team with `sessions.tmux_server: default` is on the server a plain `tmux` reaches, as every team was
+    before 0.5.0, and none of the above holds for it.
+  - **What two teams on one machine share:**
+
+    | Shared thing | On purpose? | Where it is handled |
+    |---|---|---|
+    | The tmux server | No. Since 0.5.0 each team has its own, unless its file says `default` | This section ([#305](../../../issues/305)). |
+    | The user's tmux config (`~/.tmux.conf`), read by every server | Yes: seats behave as your tmux does | Unchanged: a server per team does not keep it out. |
+    | The run lock (`run-exclusive`, one per user) | Yes: one heavy command at a time on the host ([#214](../../../issues/214)) | [One heavy run at a time](gate.md#one-heavy-run-at-a-time). |
+    | The state root, with one folder per team named by `team:` | Per team. Two team files with one state folder (the same `team:` and no `state:`, or one `state:`) share it, and with it one server | `check` names the other file ([#320](../../../issues/320)); seats are denied other teams' state folders ([#197](../../../issues/197)). |
+    | Temp folders | Per seat where the team file sets `tmpdir`; otherwise the user's own | `check` warns of a team file in `teams/` whose roles share this team's temp folders ([#827](../../../issues/827)). |
+    | The worktree volume, and for two teams on one repository the repository (refs, worktree list, stash) | The volume: yes. The repository: by git's design | Unchanged. |
+    | The message channel | No, but any Claude session on the machine can message any other; the message log is one per team | [#311](../../../issues/311), open. |
+    | Session names | Machine-wide in `ListAgents` and `SendMessage` | `sessions.prefix` must stay unique on the machine. |
+    | The `claude` install, `~/.claude`, the `gh` login, the git identity, the OS user | Yes: one user | [#29](../../../issues/29), open: why none of this is a security boundary. |
   - With `own`, `up` starts the server with the variables that make a shell a seat's left out, since a
     server takes its environment from the client that starts it and every pane inherits it. So a team
     started from inside a seat does not hand that seat's identity to its own seats. Left out: the

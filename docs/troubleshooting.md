@@ -27,10 +27,11 @@ in your own terminal. `up` prints the same line and starts the seats anyway. See
 
 The team file is outside `teams/`, so the launcher takes it for a throwaway copy, and a copy would
 reach the real team's seats. `down`, `say`, `flush`, `attach`, `view` and `titles` refuse it the same way. Run
-a test team on a private server with `test/live-env.sh`, as the message shows. If the team is meant to
-run on the default server, pass `--default-socket`. See [Throwaway teams](commands.md#throwaway-teams).
+a test team on a private server with `test/live-env.sh`, as the message shows. If the team file is the
+real team's, pass `--real-team` (before 0.5.0, `--default-socket`, which still works with a notice). See
+[Throwaway teams](commands.md#throwaway-teams).
 
-With `sessions.tmux_server: own` the message says instead that the team "would run on the server in its
+On the team's own server, the default since 0.5.0, the message says instead that the team "would run on the server in its
 state folder", and why the state folder is not one of its own (`TEAM_STATE_DIR` is not set, names the
 folder the team file names itself or the one a team file in `teams/` names, or this shell is a seat of
 that team). It also says so when the state folder "belongs to the team file ...": the folder's record
@@ -39,19 +40,19 @@ that team). It also says so when the state folder "belongs to the team file ..."
 file stops with "session ... was started with the team file ..., not with this throwaway team's file":
 the state folder is a real team's that this checkout's `teams/` does not hold
 ([#633](../../../issues/633)). The fix is the same: run it with `test/live-env.sh`, which gives it a
-state folder of its own. `--default-socket` runs the file on the server in its state folder, where
+state folder of its own. `--real-team` runs the file on the server in its state folder, where
 the real team with that file runs, so pass it only for a team meant to run there.
 
 "is not empty and has no record of the team file that started it", or "is not one up wrote": the
 state folder holds files but no usable `team-file` record, so the run cannot tell that the folder is
 its own. A throwaway team started by a release before the record was kept ([#646](../../../issues/646))
 is in that state, and so is a test folder you filled by hand. For a team that is still up from the
-older release, stop it with `test/live-env.sh down "$d"`, or with `down --default-socket` under the same
+older release, stop it with `test/live-env.sh down "$d"`, or with `down --real-team` under the same
 `TEAM_STATE_DIR`, then start again in a new folder from `test/live-env.sh new`. For a folder you
 prepared by hand, start from an empty one and let the first `up` write the record, or run that first
-`up` with `--default-socket` once you have checked the folder is yours.
+`up` with `--real-team` once you have checked the folder is yours.
 
-A `say` or `flush` as `live-test` with `--default-socket` and no `TEAM_STATE_DIR` prints the same
+A `say` or `flush` as `live-test` with `--real-team` and no `TEAM_STATE_DIR` prints the same
 reasons about "the state folder this team file names itself". The label is refused there whatever the
 record says (run the test with `test/live-env.sh run`); the reason only tells why the refusal was not
 written to that folder's message log, which may be another team's.
@@ -77,6 +78,18 @@ Give the team a shorter state folder (`state:` in the team file, or `TEAM_STATE_
 folder, if there, is a folder of yours with mode 700, or run the team on the default server
 (`sessions.tmux_server: default`). `up` makes the folder itself, with mode 700, when it is not there.
 Switch a running team only after `down` ([The team file](team-file.md#its-parts)).
+
+### After the upgrade to 0.5.0, `status` shows a running team's seats down
+
+The team was started by 0.4.0 or older, on the default tmux server, and its team file has no
+`sessions.tmux_server`. Since 0.5.0 that means the team's own server ([#323](../../../issues/323)), so
+every command looks there and finds none of the running seats; `up` stops at their worktrees, and only a
+seat that works in a project folder would get a second session. There is no carry-over: stop the team
+with the old version (`down --yes` from a checkout of 0.4.0, with the same team file), then `up` with
+0.5.0. To keep the team on the default server instead, set `sessions.tmux_server: default` in the team
+file; the running seats are then found again. The seats of a team on its own server are not in a plain
+`tmux ls`: reach them with `tmux -S <the socket check prints> ls`
+([Release notes: 0.5.0](release-0.5.0.md)).
 
 ### `up` stops: "'<role>' already has a worktree elsewhere"
 

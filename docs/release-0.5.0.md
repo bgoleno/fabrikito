@@ -7,8 +7,26 @@ notices, what to do when you upgrade, and what the release still does not do. Th
 
 ## When you upgrade
 
-Nothing is required so far for most teams. A team file without the new key `sessions.tmux_server`
-runs on the default tmux server, as 0.4.0 does. Run `./fabrikito check` once: 0.5.0 refuses a
+**Breaking: a team runs on a tmux server of its own** ([#323](../../../issues/323), below). A team file
+without the key `sessions.tmux_server` runs its seats on a server at `<state>/tmux/server`, in the team's
+state folder, where 0.4.0 ran them on the default tmux server. There is no carry-over: 0.5.0 does not
+look for a running team on the default server. So, for each team whose file leaves the key out:
+
+1. Stop the team with 0.4.0: `./fabrikito -c <team file> down --yes`.
+2. Upgrade.
+3. If the team is to stay on the default tmux server, set `sessions.tmux_server: default` in its team
+   file.
+4. Run `up` with 0.5.0.
+
+A team left running across the upgrade is not found by 0.5.0's commands until it is stopped with
+0.4.0: `status` shows its seats down, `say` reaches none of them, and `up` stops at their worktrees,
+while a seat that works in a project folder would get a second session. A throwaway team that 0.4.0
+started under `test/live-env.sh` is the same: stop it with 0.4.0's `test/live-env.sh down`. After the
+upgrade, a plain `tmux ls` does not list a team's seats: `check` prints the socket, and
+`tmux -S <socket> ls` lists them. `--default-socket` is now `--real-team`; the old name still works in
+0.5.0, with a notice.
+
+Beyond that, run `./fabrikito check` once: 0.5.0 refuses a
 `sessions.claude.args` that holds a prompt, or an item with a line break ([#154](../../../issues/154),
 below), which 0.4.0 passed on to every seat. It also refuses a role's `session:` that holds a `.` or
 a `:`, or starts with `$` ([#461](../../../issues/461)). If yours does, change the name. A seat 0.4.0 started
@@ -60,14 +78,14 @@ tmux reads no `TMUX_TMPDIR`: neither needs the step.
 If you ran `main` before the tag: a throwaway team (a team file outside `teams/`) with
 `sessions.tmux_server: own` that was started before [#646](../../../issues/646) merged has no record
 of its team file in its state folder (below), so its next command is refused: the folder "is not empty and has no record of the team file that
-started it". Stop it with `test/live-env.sh down` or with `down --default-socket` under the same
+started it". Stop it with `test/live-env.sh down` or with `down --real-team` under the same
 `TEAM_STATE_DIR`, then start again in a new folder ([Troubleshooting](troubleshooting.md#up-stops-refusing-to-start-seats-for--on-the-default-tmux-server)).
 
-To move a running team to a server of its own, stop it first: run `./fabrikito down --yes`, then set
-`sessions.tmux_server: own` and run `up`. Each command looks for the seats on the server the key names,
+To move a running team from one server to the other later, stop it first: run `./fabrikito down --yes`,
+then change `sessions.tmux_server` and run `up`. Each command looks for the seats on the server the key names,
 so with the key changed under a running team the running seats are not found. `up` then stops at their
 worktrees and starts no seat; only a seat that works in a project folder would get a second session
-beside the running one. The same holds for a move back to `default`.
+beside the running one.
 
 ## New
 
@@ -76,8 +94,9 @@ beside the running one. The same holds for a move back to `default`.
 - `sessions.tmux_server: own` in the team file runs the seats on a tmux server of the team's own, with
   its socket at `<state>/tmux/server` in the team's state folder. Every command finds it from the team
   file alone. A `tmux kill-server` aimed at another server, such as one with `TMUX` unset in a plain
-  terminal, ends none of the team's seats. `default`, the value when the key is absent, keeps the
-  server a plain `tmux` reaches, as before. The key is documented in
+  terminal, ends none of the team's seats. `default` keeps the server a plain `tmux` reaches, as
+  before. Since [#323](../../../issues/323), `own` is also the value when the key is absent (Changed,
+  below). The key is documented in
   [`teams/example.yaml`](../teams/example.yaml).
 - `check` and `up` refuse a socket path longer than tmux allows (103 bytes on macOS, 107 on Linux), and
   a `tmux/` folder in the state folder that is a link, is not a folder, is not yours, is open to others,
@@ -104,14 +123,14 @@ beside the running one. The same holds for a move back to `default`.
   `TEAM_STATE_DIR` (`test/live-env.sh run` names one). A `TEAM_STATE_DIR` that names the state folder
   of a team file in `teams/` is not one: the refusal names that file ([#633](../../../issues/633)). In
   such a throwaway run, every command that checks sessions takes a session started from another team
-  file, or with none stored, for another team's, and refuses to act on it. `--default-socket` lets the
+  file, or with none stored, for another team's, and refuses to act on it. `--real-team` lets the
   file run anyway, on the server in its state folder, which for a copy of a real team's file is the real
   team's server: so the flag is only for a team meant to run there.
 - Every `up` records in the state folder which team file started it (`team-file`). A throwaway run takes
   the folder `TEAM_STATE_DIR` names only when that record names its own team file, or the folder is new
   or empty, and refuses a folder another team file started, from any checkout, before it writes there.
   A refused `say` or `flush` leaves nothing in the other team's state folder or message log, a live test
-  with `--default-socket` is checked the same way, and the lookup of real teams' files enters subfolders
+  with `--real-team` is checked the same way, and the lookup of real teams' files enters subfolders
   of `teams/` ([#646](../../../issues/646), [Throwaway teams](commands.md#throwaway-teams)).
 - Session names stay machine-wide in `SendMessage`, so `sessions.prefix` must stay unique on the host
   with either value.
@@ -159,6 +178,20 @@ beside the running one. The same holds for a move back to `default`.
   credentials out of the seats' reach, and what changes for merging.
 
 ## Changed
+
+**Breaking: a team without `sessions.tmux_server` runs on its own tmux server** ([#323](../../../issues/323))
+
+- The last step of [#305](../../../issues/305): a team file that leaves the key out now means `own`,
+  where it meant `default` in 0.4.0. A stray tmux call, another team's `down` or the loss of the default
+  server then ends none of the team's seats. What the boundary is and is not, and what two teams on one
+  machine still share, is in [Safety](safety.md). Upgrade as [When you upgrade](#when-you-upgrade) says.
+- The override of the throwaway-team rule is now `--real-team`, on the same commands (`up`, `down`,
+  `pause`, `say`, `flush`, `attach`, `view`, `titles`). It says that a team file outside `teams/` is the
+  real team's; the team's server comes from the key, so the old name, `--default-socket`, said the wrong
+  thing on a team's own server. `--default-socket` still works in 0.5.0 and prints a notice naming
+  `--real-team`; it goes in the next release.
+- `check` prints the socket (`tmux      : its own server, socket <path> ...`), the path to reach the
+  server by: `tmux -S <path> ls`.
 
 **`check` and `up` refuse a prompt in `sessions.claude.args`** ([#154](../../../issues/154))
 

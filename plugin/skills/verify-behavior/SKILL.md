@@ -90,8 +90,9 @@ that nothing in it lifts the stop on a fork's PR in step 1 (the hard rule on a f
      could then reach the real server. Run only the head's code under test inside it. (For a team
      launcher like this one: the base's `test/live-env.sh`, then the head's `fabrikito` with a
      throwaway team file outside `teams/` and `up --no-view`, so no terminal window opens.)
-   - Before setup, record the real server's state read-only (for tmux, the default server's
-     session list). Compare it after cleanup: any difference is a blocker.
+   - Before setup, record the real server's state read-only (for tmux, the session list of the
+     real team's server, `tmux -S <the socket its check prints> ls`, and of the default server).
+     Compare it after cleanup: any difference is a blocker.
    - First check that your instrument sees the effect: a setup check that fails when it should.
    - For each case keep the exact command, its exit code and its first output line. An exit code
      of 126 or 127 means the code did not run: that case is "did not run", not a pass. A refusal

@@ -55,7 +55,7 @@ team: $1
 repo: { path: $T/repo, github: local/origin.git }
 project: { name: B, url: "https://github.com/users/x/projects/9" }
 storage: { volume: $VOL, root: $ROOT }
-sessions: { prefix: $1 }
+sessions: { tmux_server: default, prefix: $1 }
 roles:
   w1: { title: W, workdir: { type: project, path: $T/proj }, prompt_text: "p", tmpdir: "$2" }
 ${3:-}
@@ -329,7 +329,7 @@ team: $2
 repo: { path: $T/repo, github: ${4:-local/origin.git} }
 project: { name: B, url: "https://github.com/users/x/projects/9" }
 storage: { volume: $VOL, root: $ROOT }
-sessions: { prefix: ow, claude: { wrapper: $T/bin/wrap } }
+sessions: { tmux_server: default, prefix: ow, claude: { wrapper: $T/bin/wrap } }
 roles:
   oa: { title: $3 A, workdir: { type: project, path: $T/proj }, prompt_text: "oa" }
   ob: { title: $3 B, workdir: { type: project, path: $T/proj }, prompt_text: "ob" }
@@ -370,12 +370,12 @@ own_refused "view from the second team file opens no view of the first one's sea
 [ "$(cat $T/osascript.log 2>/dev/null | wc -l | tr -d ' ')" = "$own_n" ] || bad "the refused view called osascript" # portable-ok: the log of the e2e stand-in osascript
 own_refused "down without --yes from the second team file lists none of the first one's seats as its own" $S -c $OB down
 own_refused "down --yes from the second team file stops none of the first one's seats" $S -c $OB down --yes
-# --default-socket lets a team file outside teams/ reach the default server. It says nothing about whose
+# --real-team lets a team file outside teams/ reach the default server. It says nothing about whose
 # the seats there are: with it, another team's file still stops nothing and delivers nothing.
-own_refused "down --default-socket --yes from the second team file stops none of the first one's seats" $S -c $OB down --default-socket --yes
-echo "$own_last" | grep -qF "its state folder is $own_real/sa" || bad "down --default-socket --yes does not name the value that differs"
-own_refused "say --default-socket from the second team file puts nothing into the first one's seat" $S -c $OB say --default-socket oa "with the flag OWN-MARK"
-echo "$own_last" | grep -qF "its state folder is $own_real/sa" && ! tmux capture-pane -p -t '=ow-oa:' | grep -q "OWN-MARK" || bad "say --default-socket does not name the value that differs, or its text shows in the seat"
+own_refused "down --real-team --yes from the second team file stops none of the first one's seats" $S -c $OB down --real-team --yes
+echo "$own_last" | grep -qF "its state folder is $own_real/sa" || bad "down --real-team --yes does not name the value that differs"
+own_refused "say --real-team from the second team file puts nothing into the first one's seat" $S -c $OB say --real-team oa "with the flag OWN-MARK"
+echo "$own_last" | grep -qF "its state folder is $own_real/sa" && ! tmux capture-pane -p -t '=ow-oa:' | grep -q "OWN-MARK" || bad "say --real-team does not name the value that differs, or its text shows in the seat"
 # status only reads, so it is not refused: it says under its table that the session is another team's.
 own_out=$(ob $S -c $OB status 2>&1)
 echo "$own_out" | grep -q "^NOTICE oa: session ow-oa is another team's" && ! echo "$own_out" | grep -q "^NOTICE ob" && ! oa $S -c $OA status 2>&1 | grep -q "^NOTICE" \

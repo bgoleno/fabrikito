@@ -37,10 +37,10 @@ Every command first validates the whole team file: unknown keys, missing prompt 
 session names, unknown placeholders and invalid UTF-8 stop the command before anything starts. Then
 `up`:
 
-1. **Refuses a throwaway team on the default tmux server.** A team file outside `teams/` looks like a
-   test copy, and a copy shares the real team's session names. Unless `--default-socket` is given,
-   `up` stops before any tmux call. With `sessions.tmux_server: own`, the test is a state folder of its
-   own instead of the server. See [Throwaway teams](commands.md#throwaway-teams).
+1. **Refuses a throwaway team where the real team runs.** A team file outside `teams/` looks like a
+   test copy, and a copy shares the real team's session names. Unless `--real-team` is given,
+   `up` stops before any tmux call. On the team's own server (the default), the test is a state folder
+   of its own; with `sessions.tmux_server: default`, the server. See [Throwaway teams](commands.md#throwaway-teams).
 2. **Makes the state folders**, the progress-note folder and, when a role holds it (`sec` by default,
    or a role the team file names with `triage: true`), the security-triage record folder.
 3. **Makes the team's own copy of claude.** It finds `claude` on the `PATH`, reads its version and,
@@ -92,8 +92,8 @@ session names, unknown placeholders and invalid UTF-8 stop the command before an
      environment (`TEAM_LAUNCH`), and the line typed into the shell is a constant that holds none of
      it, so a space, a quote, a `$` or a `;` in the state folder's path is never split, expanded or
      run ([#562](../../../issues/562)).
-   - **With `sessions.tmux_server: own`,** every tmux call names the team's socket,
-     `<state>/tmux/server`, with `-S`, after checking its folder (made with mode 700, the user's, not a
+   - **On the team's own server** (`sessions.tmux_server: own`, or no key), every tmux call names the
+     team's socket, `<state>/tmux/server`, with `-S`, after checking its folder (made with mode 700, the user's, not a
      link). The first seat's session starts the server, with the variables that make a shell a seat's
      left out of its environment ([Safety](safety.md)). `up` then sets `exit-empty` on, so the server
      ends with its last session, and records its pid in `<state>/tmux/server.pid`. The message-log hook

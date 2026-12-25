@@ -179,8 +179,8 @@ DOCS_REPOS_MAX = 10
 REPO_RE = %r{\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\z}.freeze
 STORAGE_KEYS = %w[volume root].freeze
 SESSION_KEYS = %w[prefix claude tmux_server].freeze
-# sessions.tmux_server (#320): own, a tmux server of the team's own at a socket in its state folder; default,
-# the server a plain tmux call reaches, as before (and when the key is absent).
+# sessions.tmux_server (#320): own, a tmux server of the team's own at a socket in its state folder (and when the
+# key is absent, since #323); default, the server a plain tmux call reaches, as before 0.5.0.
 TMUX_SERVERS = %w[own default].freeze
 CLAUDE_KEYS = %w[wrapper args model effort permission_mode plugin auto_memory].freeze
 PROMPT_KEYS = %w[common project].freeze
@@ -805,8 +805,12 @@ class TeamConfig
     (@c['owner'] || 'the owner').to_s
   end
 
+  # A team file without the key runs on its own server (#323, the last step of #305): a stray tmux call, another
+  # team's down or the loss of the default server then ends none of its seats. There is no carry-over for a team
+  # left running on the default server across the upgrade (the owner's decision on #321): docs/release-0.5.0.md
+  # says to stop it with the old version first.
   def tmux_server
-    (sessions.key?('tmux_server') ? sessions['tmux_server'] : 'default').to_s
+    (sessions.key?('tmux_server') ? sessions['tmux_server'] : 'own').to_s
   end
 
   # The other team files in <dir> (the launcher's teams/) whose own state folder is this file's (#320): the same

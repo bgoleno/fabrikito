@@ -486,6 +486,7 @@ project: { name: TestBoard, url: "https://github.com/users/x/projects/9" }
 storage: { volume: $VOL, root: $ROOT }
 sessions:
   prefix: tt
+  tmux_server: default
   claude: { wrapper: $T/bin/wrap, permission_mode: bypassPermissions }
 permissions:
   deny: ["Read(//**/.env)", "Bash(touch tt-deny*)"]
