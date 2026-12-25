@@ -4,7 +4,9 @@
 # message_check: warn. The hook cases use a throwaway key in $mt; the team cases use $T/v.yaml (mk) and its state
 # folder $mts, whose seat is tv-em.
 echo "--- the message tag hook (lib/message_tag.sh, run directly with hook input on stdin, #333)"
-mt=$T/mt333; mkdir -p "$mt/bin" "$mt/st"; mkdir -m 700 "$mt/st/key"
+# $mt is owner-only, as a key's folder must be (the hook tests it, sec on #877): a key file put in $mt itself, such
+# as another key or one that is not there, is then tested for what the case means.
+mt=$T/mt333; mkdir -m 700 "$mt"; mkdir -p "$mt/bin" "$mt/st"; mkdir -m 700 "$mt/st/key"
 (umask 077; head -c 32 /dev/urandom > "$mt/st/key/team.key")
 mtkey=$mt/st/key/team.key; mtaddr=$mt/st/addresses
 # mtin <to> <message> [<permission mode>] [notify]: the hook input in $mt/in.json, with the fields Claude Code passes
@@ -237,6 +239,19 @@ for c in "no-such|there is no team key" "link|the key is a symlink" "fifo|the ke
 done
 [ -z "$n333u" ] && ok "a key that is missing, a link, a FIFO, not owner-only, hard-linked or not 32 bytes: no answer in warn, a deny with that reason in enforce (#333)" \
   || bad "a key that is missing, a link, a FIFO, not owner-only, hard-linked or not 32 bytes: no answer in warn, a deny with that reason in enforce (#333):$n333u"
+# The key's folder is tested as check and up test it (sec on #877): a link to a folder that holds a good key, and a
+# folder that is not owner-only.
+ln -s $mt/kb $mt/kblink; mkdir -m 755 $mt/kbwide; (umask 077; head -c 32 /dev/urandom > $mt/kbwide/good)
+n333kd=""
+for c in "kblink|the key folder is a symlink" "kbwide|the key folder is not for its owner only"; do
+  f=${c%%|*}; why=${c#*|}
+  mtin tt-em "key folder $f"; MT_KEY=$mt/$f/good mtrun; o1=$out
+  MT_MODE=enforce MT_KEY=$mt/$f/good mtrun
+  [ -z "$o1" ] && printf '%s' "$out" | grep -qF '"permissionDecision":"deny"' && printf '%s' "$out" | grep -qF "its tag could not be made ($why), and message_check is enforce" \
+    || n333kd="$n333kd [$f: $(mtone "$o1$out" 120)]"
+done
+[ -z "$n333kd" ] && ok "a key whose folder is a link or not owner-only: no answer in warn, a deny with that reason in enforce (#333)" \
+  || bad "a key whose folder is a link or not owner-only: no answer in warn, a deny with that reason in enforce (#333):$n333kd"
 # A tag hook that fails: a ruby that exits 1, one killed, and one that is not there. warn: no answer; enforce: a deny
 # that names the status, since the hook could not tell whether the message was to a teammate. The status of a ruby
 # whose interpreter is not there is the shell's own: 126 from bash 3.2 on macOS, 127 from the bash of CI's Linux
@@ -267,6 +282,11 @@ rec w1 CLAUDE_CODE_MESSAGING_SOCKET=/tmp/cc-socks-333/777.sock CLAUDE_CODE_MESSA
 n333s="the SessionStart hook records the seat's address as uds:<socket> and the UTC time, a tab apart, prints nothing, and writes no token (#333)"
 [ $rc = 0 ] && [ -z "$out" ] && [ "$(cut -f1 "$mtaddr/w1")" = "uds:/tmp/cc-socks-333/777.sock" ] && cut -f2 "$mtaddr/w1" | grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' \
   && [ "$(wc -l < "$mtaddr/w1" | tr -d ' ')" = 1 ] && ! grep -rqF tok-333 "$mtaddr" && ok "$n333s" || { bad "$n333s (rc=$rc)"; echo "$out"; cat "$mtaddr/w1"; }
+# The folder it makes and the record are owner-only, as the rest of the state folder is (sec on #877).
+out=$(printf '{"hook_event_name":"SessionStart","source":"startup"}' | env CLAUDE_CODE_MESSAGING_SOCKET=/tmp/cc-socks-333/778.sock $SRC/lib/message_tag.sh record "$mt/addr-new" w1 2>&1); rc=$?
+n333om="the SessionStart hook makes the address folder and the record owner-only (#333)"
+[ $rc = 0 ] && [ -z "$out" ] && [ "$(fs_mode "$mt/addr-new")" = 700 ] && [ "$(fs_mode "$mt/addr-new/w1")" = 600 ] && ok "$n333om" \
+  || { bad "$n333om (rc=$rc)"; echo "$out"; ls -la "$mt/addr-new"; }
 rec w1 CLAUDE_CODE_MESSAGING_SOCKET=uds:/tmp/cc-socks-333/778.sock
 n333t="an address that already starts with uds: is recorded as it is, and a new session start replaces the record (#333)"
 [ "$(cut -f1 "$mtaddr/w1")" = "uds:/tmp/cc-socks-333/778.sock" ] && ok "$n333t" || { bad "$n333t"; cat "$mtaddr/w1"; }

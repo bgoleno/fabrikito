@@ -98,10 +98,17 @@ module MessageTag
     [true, team, role, time, got[0, ID_HEX]]
   end
 
-  # The key, or raises with why it cannot be used. Opened without following a link and without waiting on a FIFO;
-  # what was opened must be this user's regular file, with one link, for its owner only, of KEY_BYTES: the tests
-  # check and up make (key_problem in lib/team_config.rb), made again here because the file can change after up.
+  # The key, or raises with why it cannot be used. Its folder must be a real folder of this user's, for its owner
+  # only, and the file is opened without following a link and without waiting on a FIFO; what was opened must be
+  # this user's regular file, with one link, for its owner only, of KEY_BYTES: the tests check and up make on both
+  # (key_problem in lib/team_config.rb), made again here because either can change after up (sec on #877).
   def read_key(path)
+    d = File.lstat(File.dirname(path))
+    raise 'the key folder is a symlink' if d.symlink?
+    raise 'the key folder is not a folder' unless d.directory?
+    raise "the key folder is not this user's" unless d.uid == Process.euid
+    raise 'the key folder is not for its owner only' unless (d.mode & 0o077).zero?
+
     File.open(path, File::RDONLY | File::NOFOLLOW | File::NONBLOCK) do |f|
       st = f.stat
       raise 'the key is not a regular file' unless st.file?
@@ -132,7 +139,11 @@ module MessageTag
       st = f.stat
       return nil unless st.file? && st.uid == Process.euid && st.nlink == 1 && st.size <= 4096
 
-      a, t = f.read.to_s.chomp.split("\t", 2)
+      # Read to the same limit, which holds even if the file grew after the stat.
+      s = f.read(4097).to_s
+      return nil if s.bytesize > 4096
+
+      a, t = s.chomp.split("\t", 2)
       a && !a.empty? ? [a, t] : nil
     end
   rescue SystemCallError
@@ -329,7 +340,8 @@ def record_hook(argv)
 
   a = MessageTag.own_address or return 0
   begin
-    Dir.mkdir(dir, 0o755)
+    # Owner-only, as the rest of the state folder is: the address is not secret, but every reader is this user.
+    Dir.mkdir(dir, 0o700)
   rescue Errno::EEXIST
     nil
   end
@@ -338,7 +350,7 @@ def record_hook(argv)
 
   tmp = File.join(dir, ".#{role}.#{Process.pid}.#{rand(1 << 32).to_s(16)}.tmp")
   made = false
-  File.open(tmp, File::WRONLY | File::CREAT | File::EXCL | File::NOFOLLOW, 0o644) do |f|
+  File.open(tmp, File::WRONLY | File::CREAT | File::EXCL | File::NOFOLLOW, 0o600) do |f|
     made = true
     f.write("#{a}\t#{Time.now.utc.strftime(MessageTag::TIME_FORMAT)}\n")
   end
