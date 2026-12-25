@@ -105,9 +105,36 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   still send a finding to `sec`, #616). Like the log's, these denies are an accident guard, not a
   boundary. As with any settings change, a seat that is already running when `up` writes these rules
   keeps its old settings until it restarts;
+- the **team key** ([#332](../../../issues/332)), when the team file's `message_check` is `warn` (`off`, the
+  default, makes none; `check` and `up` refuse `enforce` in this version). This version makes the key and
+  nothing more: no message is tagged or checked yet (#311). `up` makes it before any seat starts: 32
+  bytes from the system's secure random source, in `<state>/key/team.key`, a file of mode 600 in a folder of
+  mode 700. It is written to a new owner-only file and renamed into place, so no reader sees part of a key or
+  a wider mode. With no seat of the team running, `up` replaces any key left from an earlier run (a crash, or
+  a server that stopped without `down`); with seats running, it keeps the one they use, and with no key it
+  makes none and refuses, since a running seat may have been started with `off` and has no deny on a key: run
+  a full `down`, then `up`. A full `down --yes` that leaves nothing of the team running removes it, whatever
+  the mode, also when it runs in a seat of the team and its own session's end stops it, and so does `pause`.
+  While the mode is `off`, a key folder left from an earlier run still gets this team's denies. `check` and
+  `up` refuse a key folder that is a link, is not this user's or is not owner-only, and a key file that is a
+  link, is not this user's regular file, has a second hard link or has group or other permission; `down`
+  removes nothing through a linked folder. Every seat of this team gets a `Read` and an `Edit` deny on
+  `key/**`, in both spellings; other teams' seats get a `Read` deny on it (below). The key is in no
+  environment, command line, prompt, log or output: `check` and `status` name its file, and `status` says
+  since when it exists.
+  Once seats tag and check messages (#311), a valid tag will show that the message was made with this
+  state folder's key. It does not show more than that:
+  - Every seat runs as the same OS user (#29), so the denies are an accident guard: a seat's shell can
+    still read the file.
+  - Two team files that resolve to one state folder share one key: a second file in `teams/` with the
+    same `team:` and no `state:`, or a host file ([The host file](team-file.md#the-host-file)) that points
+    two team files at one folder. `check` already warns of both;
 - denies on **other teams' state folders** (#197), when more than one team runs on the machine. For each
-  other team's folder, every seat gets a `Read` deny on its `triage/**` and an `Edit` deny on all of
-  it, plus a `Read` deny on its `messages.log` and `notes/**` unless the seat's role observes that team.
+  other team's folder, every seat gets a `Read` deny on its `triage/**` and on its team key (`key/**`,
+  #332, observers included, whatever either team's `message_check`, and whether or not that team has a key
+  yet) and an `Edit` deny on all of it, plus a `Read` deny on its `messages.log` and `notes/**` unless the
+  seat's role observes that team. A seat started under another state folder than the team file's own
+  gets the same denies on the team file's own folder, its key included.
   All are written in both spellings. The other teams' folders come from two places:
   - **Found:** every real folder beside this team's own in the state root (`.state/`) that holds
     `settings/`, `launch/` and `prompts/`. A symlink there is never followed. `check` names the links
@@ -177,10 +204,11 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   An observer may read the observed team's message log, which records that team's messages in full
   except those to or from `sec` (their body is not logged, [#227](../../../issues/227)), so it can still
   carry the private reports its seats send to the EM: an unfixed security point among them, before it is
-  rated ([#222](../../../issues/222)). An observer treats everything in that log
-  under rule 5 of its prompt ([`roles/common.md`](../roles/common.md)): it never quotes the log anywhere,
-  and sends `sec` and the EM only a pointer to what it saw: the team and the time of the log line, and
-  its line number when several lines share that time;
+  rated ([#222](../../../issues/222)). An observer treats everything in that log as a possible security
+  finding not yet rated, under the visibility rule of its prompt ([`roles/common.md`](../roles/common.md)):
+  it never quotes the log anywhere, and sends the EM and one triage holder (`sec` by default) only a
+  pointer to what it saw: the team and the time of the log line, and its line number when several lines
+  share that time ([#862](../../../issues/862));
 - with `releases:` in the team file or its host file ([#195](../../../issues/195)), an `Edit` deny on every
   fabrikito checkout in that folder, where teams pinned to a release run from
   ([Pinned releases](pinned-release.md)): each checkout's `fabrikito`, `factory.sh`, `lib/`, `roles/` and
