@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 #
 # The turn-state recorder (#315), a hook fabrikito puts in every seat's generated settings on SessionStart,
-# UserPromptSubmit, PostToolUse (no matcher) and Stop, each a group of its own:
+# UserPromptSubmit, PostToolUse and PostToolUseFailure (no matcher), Stop and StopFailure, and Notification (#863),
+# each a group of its own:
 #
-#   turn_state.sh <state dir> <role> <event>     event: start, prompt, tool or stop
+#   turn_state.sh <state dir> <role> <event>     event: start, prompt, tool, stop or wait
 #
 # The event is named by the settings, not read from the input. lib/turn_state.rb does the work and says what each
 # event does to <state>/turns/<role>, which `status` reads for its TURN column.

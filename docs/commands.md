@@ -256,6 +256,14 @@ Options:
   - `working 12m (last 20s)`: in a turn that began 12 minutes ago, whose last event (a prompt, a tool
     call) was 20 seconds ago. `idle 3h`: its last turn ended 3 hours ago. Ages are in `s`, `m`, `h` and
     `d`.
+  - `waiting 4m`: the seat has been at a permission prompt for 4 minutes, waiting on a person
+    ([#863](../../../issues/863)). Claude Code's `Notification` event of type `permission_prompt` starts
+    it; on 2.1.316 that type also came for a question the seat asks with AskUserQuestion, and for a
+    prompt a background subagent raises after the turn ended. It has no stale form: a person may take
+    hours, and no event comes meanwhile. The seat's next prompt or tool call makes it `working` again
+    (its age counted from then) and its next stop `idle`. No other notification type counts, the
+    `idle_prompt` Claude Code sends about a minute after each turn included, and nor does one that 2.1.316
+    did not show (an MCP server's dialog, a held message).
   - `no event 16m`: the seat read `working`, but its main conversation has fired no event for more than
     15 minutes, longer than a foreground command may run (Claude Code's Bash tool stops one at 2 minutes
     by default and at 10 at most, unless `BASH_MAX_TIMEOUT_MS` raises that). An interrupted turn (Escape)
@@ -275,16 +283,24 @@ Options:
     `repo.gate_timeout`), and if the gate sends it back to work, until its next tool call; its `working`
     age then counts from that call, not from the start of the turn. A turn spent waiting on one long
     command reads `working`, with its last event as old as the command, until the 15 minutes pass.
+    `waiting` comes some seconds after a prompt shows (6 in each case seen), so one answered at once may
+    never show. A prompt answered no, or closed with Escape, fires no event at all: the seat reads
+    `waiting` until its next prompt, though it is at its input box. After a background subagent's prompt
+    is answered, only the subagent's events follow, so the seat reads `waiting` until its own next event.
+    For the screen itself, attach to the seat.
   - Each seat's hook (`lib/turn_state.sh`, [The hooks](how-it-works.md#the-hooks)) writes
     `<state>/turns/<role>` at each `SessionStart`, prompt, tool call (`PostToolUse`, or
-    `PostToolUseFailure` for one that failed) and end of a turn (`Stop`, or `StopFailure` for a turn that
-    ended on an API error, such as a rate limit) of its main conversation:
+    `PostToolUseFailure` for one that failed), end of a turn (`Stop`, or `StopFailure` for a turn that
+    ended on an API error, such as a rate limit) and permission prompt (`Notification`) of its main
+    conversation:
     one line, written whole and renamed into place, never through a link or a file with a second name.
     A seat's settings deny `Edit` on the folder, and `up` removes a seat's record when it starts it (and
     refuses, before any seat starts, a folder at that name). A hook stopped at its 5-second limit can
     leave a temporary file (`.<role>.*.tmp`) in the folder, which `status` does not read.
     `status` shows only the state and ages it computes, nothing of the file as text. Reading the column
     types into no pane and makes no tmux call.
+  - Usage is not in `status`: each seat's token and cost usage is read with `/usage` in that seat.
+    fabrikito collects none and adds none up ([#863](../../../issues/863)).
 - `up` starts no seat in an existing worktree where a process is already at work: a seat of the same
   team on another tmux server looks down from here, and a second session would start in its worktree.
   It asks `lsof` once, with a time limit (on Linux it reads `/proc` instead: see [Linux](#linux)),
