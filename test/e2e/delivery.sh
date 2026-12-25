@@ -11,7 +11,7 @@ echo "--- say delivers only to a seat showing its input box"
 # with no numbers and no key hint: any dialog say does not know must fail closed too.
 roles=""
 # em is a seat here too: say takes its sender from TEAM_ROLE=em, which must be a role of the team (#89).
-for r in em pp pm pd ph pu pb pf ps pg px pk pq po pn pz ta tb tc td te tn to pv pw py sa sb sc sd se sf; do roles="$roles  $r: { title: Seat $r, workdir: { type: project, path: $T/proj }, prompt_text: \"$r\" }
+for r in em pp pm pd ph pu pb pf ps pg px pk pq po pn pz ta tb tc td te tn to pv pw py sa sb sc sd se sf dm; do roles="$roles  $r: { title: Seat $r, workdir: { type: project, path: $T/proj }, prompt_text: \"$r\" }
 "; done
 cat > $T/tp.yaml <<Y
 team: tp
@@ -228,6 +228,18 @@ k=$(wc -c < $T/keys-ta.log)
 tall ta ok "$(msg 900)" "a 900-character line (a placeholder with no line count) with its label"
 label_first ta "$k" "[from em] " "the label of the 900-character line is pasted on its own"
 lastsub ta | grep -qE '^❯ \[from em\] \[Pasted text #[0-9]+\]$' && ok "the seat receives the label, then the one-line placeholder" || { bad "label before the one-line placeholder"; lastsub ta; }
+# Long lines to dm, a seat in the default mode at 220x50 (#811). The stand-in draws long pastes as Claude Code
+# 2.1.316 does in every mode, as captured live on #811: a paste past 800 characters as "[Pasted text #N]", and
+# rows wrapped with the 2-space indent, mid-word for a line with no space. Before, only the tall and small
+# modes did; the default mode drew the box as one raw line, and say refused a line wider than the pane.
+tall dm ok "$(msg 4000)" "a 4000-character line to a seat in the default mode (a placeholder, #811)"
+lastsub dm | grep -qE '^❯ \[from em\] \[Pasted text #[0-9]+\]$' && ok "the default-mode seat receives the label, then the placeholder of the 4000-character line (#811)" || { bad "4000-character line to the default-mode seat"; lastsub dm; }
+m3=$(msg 300)
+tall dm ok "$m3" "a 300-character line to a seat in the default mode (two rows of text, #811)"
+tmux capture-pane -p -J -S -60 -t '=tp-dm:' | grep '^❯ ' | tail -1 | grep -qxF "❯ [from em] $m3" && ok "the default-mode seat receives the 300-character line as text (#811)" || { bad "300-character line to the default-mode seat"; lastsub dm; }
+mu="https://example.invalid/$(msg 476 | tr ' ' -)"
+tall dm ok "$mu" "a 500-character line with no space to a seat in the default mode (cut mid-word, #811)"
+tmux capture-pane -p -J -S -60 -t '=tp-dm:' | grep '^❯ ' | tail -1 | grep -qxF "❯ [from em] $mu" && ok "the default-mode seat receives the 500-character line with no space as text (#811)" || { bad "500-character line with no space to the default-mode seat"; lastsub dm; }
 # [from owner] (TEAM_ROLE unset, outside every seat) and [from live-test] go in the same way. The
 # owner's say runs in a pane of the test's own server that is not a seat (say-sender.sh says why: this
 # test may itself run inside a seat, where TEAM_ROLE unset is refused). The pane has the server's environment,
