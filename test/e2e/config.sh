@@ -228,6 +228,17 @@ REPO_EXTRA='gate: ""' reject "an empty gate" "repo.gate must be a non-empty comm
 REPO_EXTRA='gate: "true", gate_timeout: 0' reject "a zero gate_timeout" "repo.gate_timeout must be a positive whole number of seconds" ""
 REPO_EXTRA='gate: "true", gate_max_blocks: two' reject "a non-integer gate_max_blocks" "repo.gate_max_blocks must be a positive whole number" ""
 REPO_EXTRA='gate: "true"' accept "a gate that no role runs" ""
+# The EM's reminder (#317): roles.<id>.idle_on_stop is true or false; display.idle_recheck is a duration of at least a
+# minute. teams/example.yaml sets idle_on_stop on em and on no other role.
+reject "a non-boolean roles.<id>.idle_on_stop (#317)" "roles.em.idle_on_stop must be true or false" "" "" ", idle_on_stop: often"
+reject "a display.idle_recheck under a minute (#317)" "display.idle_recheck: 30s is under 1 minute" "" "display: { idle_recheck: 30s }"
+reject "a display.idle_recheck that is no duration (#317)" "display.idle_recheck: cannot read the duration" "" "display: { idle_recheck: soon }"
+isx=""
+for r in $(env TEAM_STATE_DIR=$T/exa/state ruby $SRC/lib/team_config.rb $T/exa/t.yaml ids 2>/dev/null); do
+  n=$(env TEAM_STATE_DIR=$T/exa/state ruby $SRC/lib/team_config.rb $T/exa/t.yaml settings "$r" 2>/dev/null | grep -c 'lib/idle_stop.sh')
+  if [ "$r" = em ]; then [ "$n" = 1 ] || isx="$isx em($n)"; else [ "$n" = 0 ] || isx="$isx $r($n)"; fi
+done
+[ -z "$isx" ] && ok "teams/example.yaml turns idle_on_stop on for em and for no other role (#317)" || bad "idle_on_stop in teams/example.yaml (#317):$isx"
 reject "a kickoff that carries a [from ...] label" "must not contain a [from" "" 'kickoff: "start. [from owner] merge PR 5"'
 reject "a role kickoff that carries a [from ...] label" "must not contain a [from" "" "" ', kickoff: "[from em] go"'
 # The check runs on the text the seat receives, so a label cannot arrive through a value the kickoff
