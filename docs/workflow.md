@@ -124,7 +124,11 @@ what it has shown before, kept in `<state>/idle/<role>`:
   A `blocked` entry is new again once `display.idle_recheck` (default `60m`) has passed since it was shown,
   so a block that has lifted gets a second look.
 - **Nothing new:** it prints nothing and the stop goes through, at no cost.
-- **A stop it already sent back** goes through, so it never sends the same stop back twice.
+- **A stop already sent back** goes through, so it never sends the same stop back twice. Claude Code marks a
+  stop that any `Stop` hook sent back, the gate's too, so while the gate sends stops back the reminder waits,
+  and shows what is new at a later stop.
+- **A seat that leaves the list** is dropped from the record, so it is shown again when it comes back, even
+  with the same entry (a seat with no turn record, restarted and stuck again).
 - **Any failure** lets the stop through: status failing or slower than 10 seconds, a record that is a link,
   input it cannot read. It is a reminder, not a safety control, so it fails open, unlike the gate's hook.
 

@@ -4,7 +4,9 @@
 #
 #   idle_stop.rb <fabrikito> <team file> <state dir> <role> <re-check interval s>     the hook input on stdin
 #
-# - A stop the hook already sent back (stop_hook_active) goes through: it never sends the same stop back twice.
+# - A stop a Stop hook already sent back (stop_hook_active) goes through: it never sends the same stop back twice.
+#   Claude Code sets it after any Stop hook's send-back, the gate's too, so while the gate sends stops back the
+#   reminder waits; it records nothing then, so the next stop shows what is new (tl2 on #898).
 # - The list is status --idle's (#316), read in its --tsv form: the seats that are up and idle by their turn record
 #   (#315) and whose note does not say working. The seat's own role is left out, as team-status leaves it out (#349);
 #   a seat that is down is never in it.
@@ -12,6 +14,7 @@
 #   It is new when this seat has not been shown that entry; a blocked entry is new again once the re-check interval
 #   (display.idle_recheck) has passed since it was shown, so a block that has lifted gets a second look.
 # - What it showed is kept in <state>/idle/<role>, one line per entry: role, class, since, and when it was shown.
+#   An entry that has left the list is dropped from it at the next stop, so a seat that comes back is new again.
 #   Seats are denied Edit on the folder (HOOK_DIRS). It is never read or written through a link, and it is written
 #   before the stop is sent back: with nothing it can record, it sends nothing back, as it could not tell the next
 #   stop that the list was shown.
@@ -165,7 +168,6 @@ def idle_stop(argv)
 
   out = IdleStop.status_tsv(fab, team, state) or return 0
   es = IdleStop.entries(out, role)
-  return 0 if es.empty?
 
   dir = File.join(state, 'idle')
   path = File.join(dir, role)
@@ -175,7 +177,14 @@ def idle_stop(argv)
     at = shown[e[0, 3]]
     at && !(e[1] == 'blocked' && now - at >= recheck.to_i)
   end
-  return 0 if fresh.empty?
+  if fresh.empty?
+    # Nothing new. An entry no longer in the list is dropped from the record, so the seat is new when it comes back
+    # with the same entry: a seat with no turn record has since 0 every time (tl2 on #898). The record is rewritten
+    # only when it holds such an entry, so a stop with nothing changed writes nothing.
+    kept = es.map { |e| e[0, 3] + [shown[e[0, 3]]] }
+    IdleStop.write_shown(dir, path, kept) if shown.size != kept.size
+    return 0
+  end
 
   # Recorded first: every entry of the list is shown now. A record that cannot be written raises, and nothing is sent.
   IdleStop.write_shown(dir, path, es.map { |e| e[0, 3] + [now] })
