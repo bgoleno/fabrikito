@@ -423,6 +423,46 @@ in both runs means the area has what it needs, on that platform. An area that ne
 line usually stops with `unbound variable` or `command not found`, or fails a case that passes in a whole
 run.
 
+### A run in lanes
+
+`E2E_JOBS=<n>` runs the suite, or the areas `E2E_AREAS` names, in n lanes at once
+([#146](../../../issues/146)). Unset, empty or 1 is the run as above: one shell, every area in order. The
+default stays that, and so does the gate's command in CLAUDE.md.
+
+```
+E2E_JOBS=4 env -u TMUX TEST_VOLUME=/Volumes/YourDrive test/e2e.sh
+```
+
+- **The lanes:** the run takes the host's run lock once, as one heavy run, then splits the areas into n lanes.
+  Each lane is `test/e2e.sh` again, with `E2E_AREAS` set to the areas it owns, so it adds what they need
+  (`E2E_NEEDS`) as any narrowed run does. Each has its own scratch folder, throwaway repository, tmux server,
+  state folder and volume folder. The run says which areas each lane owns and which it runs only as needed.
+- **How the areas are split:** heaviest first, each into the lane where it, with what it needs that the lane does
+  not run yet, adds the least time. The weights are seconds measured on one whole run, in `test/e2e.sh`. They
+  only balance the lanes: an area with no weight, or a stale one, is still given to a lane.
+- **What is counted:**
+  - each area's lines in the lane that owns it only, never in a lane that ran it as needed. A FAIL there is shown,
+    marked, and counted in its own lane;
+  - the setup checks before the first area and the closing checks after the last (`=== end of areas`), which every
+    lane makes, from the first lane, and a FAIL among them from any lane;
+  - not the two text scans a narrowed run adds: a whole run's `live` and `exclusive` areas make them.
+- **What fails the run:** a lane that ends without a RESULT line (a crash, an abort, a kill) is one failure, and
+  its last lines are shown. So is a lane that exits non-zero with `fail=0`, and a name two lanes print.
+- **The output:** each lane's lines, lane by lane once all are done, so lines never mix, then the time the run
+  took and one result line that sums the lanes and names them:
+
+  ```
+  RESULT pass=<n> fail=0 skip=<n> (E2E_JOBS=4: 4 lanes)
+  ```
+
+  A laned run of the whole suite prints the same sorted set of PASS lines as a run in one shell of the same commit.
+- **Load:** n lanes run n runs' worth of seats, tmux servers and git work at once. Under heavy load a case can
+  fail for time alone ([#101](../../../issues/101), [The one failure to rerun](#the-one-failure-to-rerun)), so
+  a laned run's FAIL is checked by a run in one shell before it counts against a change.
+
+`test/e2e-lanes.sh` checks the counting and the failed lane, with stub areas and the stand-ins of
+`test/e2e-exit-trap.sh`, so it starts no tmux server; the `live` area runs it as one case.
+
 ### What it covers
 
 Each area file says what it covers in the comment at its top, under the line that says it is sourced

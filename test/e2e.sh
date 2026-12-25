@@ -72,6 +72,9 @@ for v in $(compgen -e); do case $v in GIT_*) unset "$v" ;; esac; done
 # wait in the queue. Without E2E_AREAS, or with it empty, the run is the whole suite. A narrowed run says so
 # in its RESULT line, with the areas it ran, so it cannot pass for a whole one: the merge gate runs the
 # whole suite.
+# The areas, in the order a whole run sources them (#70). Read here, before the lock step, by the lanes of E2E_JOBS
+# (#146, below) as by E2E_NEEDS's checks.
+AREAS="platform launch settings say say-sender guard worktrees tmpdir view delivery boxtext config skills warnings host gate hooks claude-copy prompts audit exclusive live ownserver watcher pause"
 E2E_NEEDS="
 settings: launch
 say: launch
@@ -120,6 +123,112 @@ if [ -n "$e2e_asked" ]; then
     done; done
   done
 fi
+# E2E_JOBS=<n> (#146): the run in n lanes at once, for the whole suite or for what E2E_AREAS names. Unset, empty or 1
+# is the run as it always was: one shell, every area in AREAS order. A lane is this file again, started with
+# E2E_AREAS set to the areas the lane owns, so it adds what they need (E2E_NEEDS) as any narrowed run does, and with
+# its own scratch folder, throwaway repository, tmux server, state folder and volume folder (named by its scratch
+# folder and pid). The lanes run under the one run lock this start took, as one heavy run: each is started with
+# E2E_NO_LOCK=1 and E2E_LANE, which says which lane it is (both cleared with the launcher's variables below).
+# What the driver prints and counts, so a laned run reports the PASS lines a whole run does, each once:
+# - each area's lines from the lane that owns it; an area a lane runs only because an owned one needs it is not
+#   counted there (a FAIL in it is shown, marked, and counted in its own lane);
+# - the lines before the first area and after the last (setup and closing checks, which every lane makes) from
+#   the first lane, and a FAIL among them from any lane;
+# - never the scans a narrowed run adds (#760): a whole run's own areas make them.
+# A lane that ends without a RESULT line (a crash, an abort, a kill) is one failure more, as is one that exits
+# non-zero with fail=0, and a name two lanes print (#163). The lanes are filled heaviest first, each area into the
+# lane where it, with what it needs that the lane does not run yet, adds the least; e2e_lane_seconds gives each
+# area's weight, measured on one whole run (it only balances the lanes: a stale or missing number costs speed,
+# never a case, as every area of AREAS is given to a lane).
+e2e_jobs=${E2E_JOBS:-1}
+case $e2e_jobs in *[!0-9]* | 0*) echo "E2E_JOBS must be a whole number of 1 or more, not '$e2e_jobs'" >&2; exit 64 ;; esac
+e2e_lane_seconds() {
+  case $1 in
+    platform) echo 20 ;; launch) echo 280 ;; settings) echo 390 ;; say) echo 310 ;; say-sender) echo 120 ;; guard) echo 15 ;;
+    worktrees) echo 70 ;; tmpdir) echo 300 ;; view) echo 10 ;; delivery) echo 440 ;; boxtext) echo 280 ;; config) echo 780 ;;
+    skills) echo 40 ;; warnings) echo 260 ;; host) echo 40 ;; gate) echo 10 ;; hooks) echo 15 ;; claude-copy) echo 460 ;;
+    prompts) echo 50 ;; audit) echo 5 ;; exclusive) echo 170 ;; live) echo 360 ;; ownserver) echo 820 ;; watcher) echo 370 ;;
+    *) echo 120 ;;
+  esac
+}
+# e2e_with_needs <areas...>: those areas and every area they need, in turn.
+e2e_with_needs() {
+  local set=" $* " more=1 a n
+  while [ -n "$more" ]; do more=
+    for a in $set; do for n in $(e2e_need "$a"); do case $set in *" $n "*) ;; *) set="$set$n "; more=1 ;; esac; done; done
+  done
+  echo $set
+}
+e2e_cost() { local a c=0; for a in $(e2e_with_needs "$@"); do c=$((c + $(e2e_lane_seconds "$a"))); done; echo $c; }
+# e2e_fold: one lane's log, as the driver prints and counts it (above). awk, with own (its areas), first (1 for the
+# first lane), lane, and counts and names (files it writes: "<pass> <fail> <skip> <1 when a RESULT line ended it>",
+# and the names it counted, one per line).
+e2e_fold='
+BEGIN { sec = "pre"; n = split(own, o, " "); for (i = 1; i <= n; i++) mine[o[i]] = 1 }
+/^=== area / { a = $3; sec = (a in mine) ? "own" : "need"; if (sec == "own") print; next }
+/^=== end of areas/ { sec = "post"; next }
+/^--- the text of test\/e2e.sh and every area file \(a narrowed run\)$/ { sec = "scan"; next }
+sec == "scan" && /^--- / { sec = "post" }
+sec == "scan" { next }
+/^RESULT pass=[0-9]* fail=[0-9]*/ { res = 1; rline = $0; next }
+{ k = ""; if ($0 ~ /^PASS /) k = "p"; else if ($0 ~ /^FAIL /) k = "f"; else if ($0 ~ /^skip: /) k = "s" }
+function count() { if (k == "p") P++; else if (k == "f") F++; else if (k == "s") S++
+  if (k == "p" || k == "f") print substr($0, 6) > names }
+sec == "own" { print; count(); next }
+sec == "need" { if (k == "f") print "  (lane " lane ", " a " run as needed: counted in its own lane) " $0; next }
+first == 1 { print; count(); next }
+k == "f" { print; count() }
+END { lf = rline; sub(/.* fail=/, "", lf); sub(/[^0-9].*/, "", lf); print P + 0, F + 0, S + 0, res + 0, lf + 0 > counts }'
+e2e_drive() {
+  local run= nl i j a w best bc c d t0=$SECONDS p=0 f=0 s=0 rc cnt x lp lf ls lres llf note=
+  local -a own=() pid=()
+  for a in $AREAS; do case " ${e2e_set:-$AREAS} " in *" $a "*) run="$run $a" ;; esac; done
+  nl=$(echo $run | wc -w | tr -d ' '); [ "$nl" -le "$e2e_jobs" ] || nl=$e2e_jobs
+  for ((i = 0; i < nl; i++)); do own[i]=; done
+  for a in $(for a in $run; do echo "$(e2e_lane_seconds "$a") $a"; done | LC_ALL=C sort -k1,1nr -k2,2 | cut -d' ' -f2); do
+    best=0; bc=
+    for ((i = 0; i < nl; i++)); do c=$(e2e_cost ${own[i]} "$a"); if [ -z "$bc" ] || [ "$c" -lt "$bc" ]; then best=$i; bc=$c; fi; done
+    own[best]="${own[best]} $a"
+  done
+  # Each lane runs its areas in AREAS order, whatever order they were given in.
+  for ((i = 0; i < nl; i++)); do x=; for a in $AREAS; do case " ${own[i]} " in *" $a "*) x="$x $a" ;; esac; done; own[i]=${x# }; done
+  d=$(mktemp -d "$e2e_tmp/team-e2e-lanes.XXXX") || { echo "cannot make a folder for the lanes' logs under $e2e_tmp" >&2; exit 2; }
+  # A stop of the driver stops every lane, and each lane's own exit trap removes what it made.
+  trap 'trap "" TERM INT HUP; [ ${#pid[@]} -gt 0 ] && kill "${pid[@]}" 2>/dev/null; wait 2>/dev/null; rm -rf "$d"; echo "ABORTED: the laned run was stopped (its lanes were stopped too)" >&2; exit 143' TERM INT HUP
+  echo "test/e2e.sh: a laned run (E2E_JOBS=$e2e_jobs): $nl lanes at once, under this run's lock"
+  for ((i = 0; i < nl; i++)); do
+    x=; for a in $(e2e_with_needs ${own[i]}); do case " ${own[i]} " in *" $a "*) ;; *) x="$x $a" ;; esac; done
+    echo "  lane $((i + 1)) owns: ${own[i]}${x:+ (and runs, as needed:$x)}"
+    : > "$d/$i.names"
+    E2E_LANE="$((i + 1)) of $nl" E2E_NO_LOCK=1 E2E_AREAS="${own[i]}" env -u E2E_JOBS "$BASH" "$SRC/test/e2e.sh" > "$d/$i.log" 2>&1 < /dev/null &
+    pid[i]=$!
+  done
+  : > "$d/names"
+  for ((i = 0; i < nl; i++)); do
+    rc=0; wait "${pid[i]}" || rc=$?
+    echo "=== lane $((i + 1)) of $nl (owns: ${own[i]}; exit $rc)"
+    awk -v own="${own[i]}" -v first=$([ "$i" = 0 ] && echo 1 || echo 0) -v lane=$((i + 1)) -v counts="$d/$i.counts" -v names="$d/$i.names" "$e2e_fold" "$d/$i.log"
+    read -r lp lf ls lres llf < "$d/$i.counts"
+    p=$((p + lp)); f=$((f + lf)); s=$((s + ls)); cat "$d/$i.names" >> "$d/names"
+    if [ "$lres" != 1 ]; then
+      echo "  the last lines of lane $((i + 1)):"; tail -n 15 "$d/$i.log" | sed 's/^/  | /'
+      echo "FAIL lane $((i + 1)) (owns: ${own[i]}) ended without a RESULT line (exit $rc): not every case ran"; f=$((f + 1))
+    elif [ "$rc" != 0 ] && [ "$llf" = 0 ]; then
+      echo "FAIL lane $((i + 1)) (owns: ${own[i]}) exited $rc although its RESULT line says fail=0"; f=$((f + 1))
+    fi
+  done
+  trap - TERM INT HUP
+  x=$(LC_ALL=C sort "$d/names" | LC_ALL=C uniq -d)
+  if [ -n "$x" ]; then
+    printf '%s\n' "$x" | sed 's/^/FAIL two or more lanes print this name (give each its own, or a PASS-line diff cannot tell them apart): /'
+    f=$((f + $(printf '%s\n' "$x" | wc -l)))
+  fi
+  rm -rf "$d"
+  [ "$run" = " $AREAS" ] || note="; narrowed by E2E_AREAS: ran only$run"
+  echo "test/e2e.sh: the laned run took $((SECONDS - t0))s"
+  echo "RESULT pass=$p fail=$f$([ "$s" -gt 0 ] && echo " skip=$s") (E2E_JOBS=$e2e_jobs: $nl lanes$note)"
+  [ "$f" -eq 0 ] && [ "$p" -gt 0 ]
+}
 # One heavy run at a time on the host (#309): the run starts itself again under fabrikito run-exclusive,
 # whoever started it and from wherever, so two runs never overlap and nobody has to remember the lock. It
 # waits its turn there, and run-exclusive says who holds the lock. Started under run-exclusive already,
@@ -174,8 +283,11 @@ if [ "${E2E_NO_LOCK:-}" != 1 ]; then
     *) E2E_LOCK_PID=$$ E2E_LOCK_TREE=$(e2e_tree) exec "$S" run-exclusive -- "$BASH" "$SRC/test/e2e.sh" ${1+"$@"} ;;
   esac
 else
-  echo "test/e2e.sh: running without the host's run lock (E2E_NO_LOCK=1)"
+  if [ -n "${E2E_LANE:-}" ]; then echo "test/e2e.sh: lane $E2E_LANE of a laned run (E2E_JOBS), under that run's lock"
+  else echo "test/e2e.sh: running without the host's run lock (E2E_NO_LOCK=1)"; fi
 fi
+# A laned run's driver (#146, above) makes nothing of its own here: its lanes do, each in full.
+if [ "$e2e_jobs" -gt 1 ] && [ -z "${E2E_LANE:-}" ]; then e2e_drive; exit $?; fi
 T_TOP=$(mktemp -d "$e2e_tmp/team-e2e.XXXX") || { echo "cannot make a scratch folder under $e2e_tmp" >&2; exit 2; }
 mkdir "$T_TOP/r" && ln -s r "$T_TOP/l" && T=$(cd "$T_TOP/l" && pwd) || { echo "cannot make the scratch link under $T_TOP" >&2; exit 2; }
 T_TOP=${T%/l}
@@ -219,9 +331,9 @@ ROOT="Projects/_teamtest-$e2e_vname"; VOL=${TEST_VOLUME:-}
 # would otherwise fall back to the real lock and wait there behind the run it is part of (it happened).
 # E2E_LOCK_PID, E2E_LOCK_TREE and E2E_NO_LOCK (#309, above): a test/e2e.sh that a case starts must not skip
 # its lock step because this run did, nor be held to this run's tree. Nor run part of its cases because this
-# run does (E2E_AREAS, #429: read above, before the lock step). (GIT_* is not in this list: it was
+# run does (E2E_AREAS, #429: read above, before the lock step), nor run in lanes or as one (E2E_JOBS and E2E_LANE, #146). (GIT_* is not in this list: it was
 # cleared before the lock step.)
-for v in $(compgen -e); do case $v in DISABLE_AUTOUPDATER|TEAM_*|CLAUDE*|TMUX*|FABRIKITO_*|FACTORY_*|E2E_LOCK_PID|E2E_LOCK_TREE|E2E_NO_LOCK|E2E_AREAS) unset "$v" ;; esac; done
+for v in $(compgen -e); do case $v in DISABLE_AUTOUPDATER|TEAM_*|CLAUDE*|TMUX*|FABRIKITO_*|FACTORY_*|E2E_LOCK_PID|E2E_LOCK_TREE|E2E_NO_LOCK|E2E_AREAS|E2E_JOBS|E2E_LANE) unset "$v" ;; esac; done
 export TMUX_TMPDIR=$T/tmux TEAM_STATE_DIR=$T/state FABRIKITO_RUN_LOCK=$T/rx-lock/run-exclusive.lock FACTORY_RUN_LOCK=$T/rx-lock/run-exclusive.lock
 # Nothing the run starts writes into the user's home (#400). The shells it starts keep their history in its
 # own folder: the seats' login shells (the user's own shell), the panes a case starts with bash -i, and any
@@ -395,7 +507,6 @@ skip(){ echo "skip: $1 ($2)"; skipn=$((skipn+1)); e2e_blank "$1" || e2e_names="$
 # return, continue or break ends the file (continue and break also act on the loop that sources it).
 # So each file's last line is e2e_end=<its name>, checked after it is sourced, and the list of files
 # that got there is checked after the loop, which catches the continue and break that skip the check.
-AREAS="platform launch settings say say-sender guard worktrees tmpdir view delivery boxtext config skills warnings host gate hooks claude-copy prompts audit exclusive live ownserver watcher pause"
 E2E_DIR=$SRC/test/e2e
 for e2e_f in "$E2E_DIR"/*.sh; do e2e_a=${e2e_f##*/}; e2e_a=${e2e_a%.sh}; [ "$e2e_a" = lib ] && continue
   case " $AREAS " in *" $e2e_a "*) ;; *) echo "test/e2e/$e2e_a.sh is not in AREAS in test/e2e.sh: add it there, or it never runs" >&2; exit 2 ;; esac
@@ -513,6 +624,8 @@ for e2e_a in lib $E2E_RUN; do
 done
 [ "$e2e_done" = " lib $E2E_RUN" ] || { for e2e_x in lib $E2E_RUN; do case "$e2e_done " in *" $e2e_x "*) ;; *) break ;; esac; done
   echo "test/e2e/$e2e_x.sh did not run to its last line (these did:$e2e_done): a top-level continue or break" >&2; exit 2; }
+# Where the areas end and the closing checks begin: a laned run's driver (#146) counts what follows once.
+echo "=== end of areas (at ${SECONDS}s)"
 # A narrowed run's scans of every area file (#760). A narrowed run sources only some areas, but a check of a
 # test file's own text can live in an area the run leaves out: the scan for a remove of an expansion without
 # quotes is test/e2e-entry.sh's, which only the live area runs, and the scan for a folder or file named by the
