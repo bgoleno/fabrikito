@@ -160,7 +160,11 @@ the reference for each key, and the file to copy.
   team can keep the shipped prompts and add only this. It takes the same placeholders, may not
   contain a `[from ...]` label (nor may a kickoff), read by the rule `say` uses
   ([Messaging](messaging.md), #663), and seats may not edit it. `check` shows it, with the longest rendered
-  prompt, and warns when a seat's prompt goes over 199 lines. Without it, prompts are unchanged.
+  prompt, and warns when a seat's prompt goes over 199 lines, the limit for every seat
+  ([#117](../../../issues/117)). This file adds its own lines and one blank line to every seat's prompt.
+  The shipped writer leaves room for a file of 15 lines ([#347](../../../issues/347)). When the file takes
+  a seat over the limit, move procedure out of it into a skill or a docs page the prompt points to, or
+  shorten it. Without it, prompts are unchanged.
 - `roles`: ordered; each has `title`, `workdir` (`project` folder or `worktree`), a prompt, and
   optional `model`, `effort`, `session`, `kickoff`, `summary`, `skills`, `tmpdir`
   (see [Temp files](#temp-files)) and `triage`.

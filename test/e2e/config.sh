@@ -529,6 +529,53 @@ done
 for sk in fabrikito:merge-train fabrikito:review-pr fabrikito:verify-behavior fabrikito:security-triage fabrikito:assign; do
   $exc render dw 2>&1 | grep -qF "\`$sk\`" && bad "the example writer seat lists $sk, which a writer must not use" || ok "the example writer seat does not list $sk"
 done
+# The writer leaves room for a project prompt (#347): a team adds its specifics in prompts.project, and one of
+# 15 lines renders 16 in every seat (a blank line comes with it), so the writer with it stays within the #117
+# limit, and prompts.warning, the line check prints for a prompt over that limit, does not name dw. The case
+# holds the writer's own room only: the same project prompt goes into every seat, so another role's prompt
+# over the limit (em's, which roles/em.md sets) is that role's question, not the writer's. The warning lists
+# each role as `<id> (<lines>)`, after `warning: ` or `, ` (prompts_warning in lib/team_config.rb).
+printf 'Project line %s.\n' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 > $T/exw/project15.md
+sed "s#^  \# project: .*#  project: $T/exw/project15.md#" $T/exw/teams/t.yaml > $T/exw/teams/t15.yaml
+ex15="env TEAM_STATE_DIR=$T/exw/state ruby $SRC/lib/team_config.rb $T/exw/teams/t15.yaml"; n15=$($ex15 render dw 2>&1 | wc -l | tr -d ' ')
+$ex15 render dw 2>&1 | grep -qxF 'Project line 15.' && [ "${n15:-0}" -le 199 ] && ! $ex15 get prompts.warning 2>&1 | grep -qE '(^warning: |, )dw \(' \
+  && ok "the example writer seat with a project prompt of 15 lines renders within the limit ($n15 of 199 lines), and check's prompt warning does not name dw" \
+  || { bad "the example writer seat has no room for a 15-line project prompt ($n15 lines)"; $ex15 get prompts.warning 2>&1 | tail -2; }
+# Three rules of the writer's own prompt (#352), each held in the one `- ` bullet that carries it, its wrapped
+# lines joined onto one line, as the #342 cases read em's prompt: a search of the whole prompt would stay green
+# if the sentence moved out of its bullet or another part said the words. Each string is one part of the rule.
+# dw352 <anchor> <string>...: the bullet holding the anchor holds every string; prints the first one missing.
+dw352() {
+  local an=$1 b s; shift
+  b=$($exc render dw 2>&1 | awk -v n="$an" '
+    function out() { if (b != "" && index(b, n) && !f) { print b; f = 1 } b = "" }
+    /^- / { out(); b = $0; next }
+    /^  / && b != "" { sub(/^ +/, ""); b = b " " $0; next }
+    { out() }
+    END { out() }')
+  [ -n "$b" ] || { printf '%s' "$an"; return 1; }
+  for s in "$@"; do case "$b" in *"$s"*) ;; *) printf '%s' "$s"; return 1;; esac; done
+}
+dwm=$(dw352 'A screenshot is taken only from' 'throwaway instance you start yourself' 'test harness' "never from the owner's instance" 'alt text' \
+  'personal data' 'credential' 'token' 'internal host name' 'real account') \
+  && ok "the writer prompt's screenshot rule: only from a throwaway instance or the test harness, alt text, and no personal data, credential, token, internal host or real account (#352)" \
+  || bad "the writer prompt's screenshot bullet lacks: $dwm (#352)"
+dwm=$(dw352 'more public than the project' '`gh repo view <owner/name> --json visibility`' 'before you write project material there') \
+  && ok "the writer prompt checks a documentation repository's visibility before writing project material there (#352)" \
+  || bad "the writer prompt's visibility bullet lacks: $dwm (#352)"
+dwm=$(dw352 'Hard rules 2 and 8 apply to every listed repository' 'write every git command as `git -C <clone> ...`' \
+  '`git -C <clone> push origin <branch>:<branch>`' 'a command of its own' 'after reading the branch name' '`git -C <clone> commit -F <file>`') \
+  && ok "the writer prompt writes every git command in a clone as git -C <clone>, the push a command of its own after reading the branch name, the commit with -F (#352)" \
+  || bad "the writer prompt's docs-repository bullet lacks: $dwm (#352)"
+# Three rules the shorter writer prompt (#347) must keep, as no other part of the writer's prompt holds them
+# (tl2 on #848): the writer takes assigned issues, which start-task's and ready-for-review's step 0 check (#352);
+# it sends a page stale or wrong outside its issue to the EM, and fixes its own issue's pages; when blocked it
+# tells the EM what it needs and stops.
+dwm=$(dw352 'Meet each assigned issue' "Meet each assigned issue's acceptance criteria exactly") &&
+  dwm=$(dw352 'Keep a change small' 'Report each page you find stale or wrong outside your issue to the EM' 'instead of fixing it in the same PR') &&
+  dwm=$(dw352 'Gate, PR and review request follow' 'If you are blocked, tell the EM exactly what you need and stop') \
+  && ok "the writer prompt takes assigned issues, reports a page stale or wrong outside its issue to the EM, and stops to tell the EM when blocked (#347)" \
+  || bad "the writer prompt lacks: $dwm (#347)"
 # Two roles that resolve to one working folder (#411): a worktree is its seat's own, so check refuses when
 # either is a worktree seat, naming both roles, with the folders compared as real paths. Two project roles
 # on one folder get a note, not a refusal. wd411 <role lines...>: a team file with those roles after em.
