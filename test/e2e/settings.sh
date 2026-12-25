@@ -629,14 +629,14 @@ tshook() { ruby -rjson -e 'j = JSON.parse(STDIN.read); a = (j["hooks"] || {})[AR
 tsw2=$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/team.yaml settings w2)
 tsbad=""
 for r in em w1 w2; do
-  for ev in SessionStart:1:2:start UserPromptSubmit:0:1:prompt PostToolUse:1:2:tool PostToolUseFailure:1:2:tool Stop:0:1:stop StopFailure:0:1:stop; do
+  for ev in SessionStart:1:2:start UserPromptSubmit:0:1:prompt PostToolUse:1:2:tool PostToolUseFailure:1:2:tool Stop:0:1:stop StopFailure:0:1:stop Notification:0:1:wait; do
     e=${ev%%:*} rest=${ev#*:}; i=${rest%%:*} rest=${rest#*:}; n=${rest%%:*} name=${rest#*:}
     [ "$r:$e" = w1:Stop ] && i=1 n=2
     if [ $r = w2 ]; then got=$(printf '%s' "$tsw2" | tshook "$e" "$i"); else got=$(tshook "$e" "$i" < $T/state/settings/$r.json); fi
     [ "$got" = "$n | false | 1 | command | $RSRC/lib/turn_state.sh | $T/state | $r | $name | 5" ] || tsbad="$tsbad [$r $e: $got]"
   done
 done
-[ -z "$tsbad" ] && ok "every seat (em, w1, w2): the turn-state recorder on SessionStart, UserPromptSubmit, PostToolUse, PostToolUseFailure, Stop and StopFailure, each a group of its own with no matcher, and a gated seat keeps its stop gate beside it (#315)" \
+[ -z "$tsbad" ] && ok "every seat (em, w1, w2): the turn-state recorder on SessionStart, UserPromptSubmit, PostToolUse, PostToolUseFailure, Stop, StopFailure and Notification (#863), each a group of its own with no matcher, and a gated seat keeps its stop gate beside it (#315)" \
   || bad "the turn-state recorder's hooks (#315):$tsbad"
 # Every seat gets one SessionStart hook (#5), for every start source (no matcher: startup, resume,
 # clear and compact), that shows it its progress note, branch and recent commits.

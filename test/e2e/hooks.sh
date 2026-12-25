@@ -370,10 +370,50 @@ tsr tool '{"tool_name":"Read","tool_input":{"file_path":"x"}}'
 tsok && [ "$(tsf 1)" = working ] && [ "$(tsf 2)" = 1000 ] && tsnow 4 && ok "turn state: a tool call while working moves only the last event" || { bad "turn state: a tool call while working (rc=$rc)"; echo "$out"; cat "$TSR"; }
 rm -f "$TSR"; tsr tool '{"tool_name":"Bash"}'
 tsok && [ "$(tsf 1)" = working ] && tsnow 2 && ok "turn state: a tool call with no record makes one, working since now" || { bad "turn state: a tool call with no record (rc=$rc)"; echo "$out"; cat "$TSR" 2>&1; }
+# The waiting state (#863): Claude Code's Notification event, wired as wait. Only notification_type permission_prompt
+# counts: on 2.1.316 it fired for a Bash permission prompt, for AskUserQuestion's question, and for a background
+# subagent's prompt, whose Notification carries no agent_id (the live check on the PR). idle_prompt (the input box
+# after 60 seconds) and every other type change nothing.
+tsput "$(printf 'working\t1000\t0f3c-cc33\t1000')"
+tsr wait '{"hook_event_name":"Notification","notification_type":"permission_prompt","message":"Claude needs your permission","prompt_id":"0f3c-cc33"}'
+tsok && [ "$(tsf 1)" = waiting ] && tsnow 2 && [ "$(tsf 3)" = 0f3c-cc33 ] && tsnow 4 && [ "$(awk -F'\t' '{ print NF }' "$TSR")" = 4 ] \
+  && ok "turn state: a permission prompt (Notification, permission_prompt) makes a working seat waiting since now, its prompt id kept; exit 0, nothing printed" \
+  || { bad "turn state: a permission prompt on a working seat (rc=$rc)"; echo "$out"; cat "$TSR"; }
+tsput "$(printf 'waiting\t1000\t0f3c-cc33\t1000')"
+tsr wait '{"notification_type":"permission_prompt","prompt_id":"0f3c-cc33"}'
+tsok && [ "$(tsf 1)" = waiting ] && [ "$(tsf 2)" = 1000 ] && tsnow 4 \
+  && ok "turn state: a permission prompt while waiting keeps the wait's start and moves the last event" || { bad "turn state: a permission prompt while waiting (rc=$rc)"; echo "$out"; cat "$TSR"; }
+# A background subagent asks after the turn has stopped: the seat waits on a person, idle or not.
+tsput "$(printf 'idle\t1000\t0f3c-cc33\t1000')"; tsr wait '{"notification_type":"permission_prompt","prompt_id":"0f3c-cc33"}'
+tsok && [ "$(tsf 1)" = waiting ] && tsnow 2 && [ "$(tsf 3)" = 0f3c-cc33 ] \
+  && ok "turn state: a permission prompt on an idle seat (a background subagent's) makes it waiting since now" || { bad "turn state: a permission prompt on an idle seat (rc=$rc)"; echo "$out"; cat "$TSR"; }
+rm -f "$TSR"; tsr wait '{"notification_type":"permission_prompt"}'
+tsok && [ "$(tsf 1)" = waiting ] && tsnow 2 && ok "turn state: a permission prompt with no record makes one, waiting since now" || { bad "turn state: a permission prompt with no record (rc=$rc)"; echo "$out"; cat "$TSR" 2>&1; }
+tsput "$(printf 'working\t1000\t0f3c-cc33\t1000')"; cp "$TSR" $T/ts-before; tsx=""
+for c in '{"notification_type":"idle_prompt","message":"Claude is waiting for your input"}' '{"notification_type":"auth_success"}' \
+  '{"notification_type":"elicitation_dialog"}' '{"notification_type":"Permission_Prompt"}' '{"notification_type":["permission_prompt"]}' '{"message":"Claude needs your permission"}'; do
+  tsr wait "$c"; tsok && cmp -s "$TSR" $T/ts-before || tsx="$tsx [$c]"
+done
+rm -f "$TSR"; tsr wait '{"notification_type":"idle_prompt"}'; tsok && [ ! -e "$TSR" ] || tsx="$tsx [idle_prompt with no record]"
+[ -z "$tsx" ] && ok "turn state: a notification of any other type (idle_prompt, auth_success, elicitation_dialog, a type in another case or form, none) changes nothing" \
+  || { bad "turn state: another notification type changed the record:$tsx"; cat "$TSR" 2>&1; }
+# The next event of the main conversation ends the wait: a tool call (the prompt was answered yes), a stop, a prompt.
+tsx=""
+tsput "$(printf 'waiting\t1000\t0f3c-cc33\t1000')"; tsr tool '{"tool_name":"Bash"}'
+tsok && [ "$(tsf 1)" = working ] && tsnow 2 && [ "$(tsf 3)" = 0f3c-cc33 ] || tsx="$tsx [tool: $(cat "$TSR")]"
+tsput "$(printf 'waiting\t1000\t0f3c-cc33\t1000')"; tsr stop '{}'
+tsok && [ "$(tsf 1)" = idle ] && tsnow 2 || tsx="$tsx [stop: $(cat "$TSR")]"
+tsput "$(printf 'waiting\t1000\t0f3c-cc33\t1000')"; tsr prompt '{"prompt_id":"0f3c-cc33"}'
+tsok && [ "$(tsf 1)" = working ] && tsnow 2 || tsx="$tsx [prompt, same id: $(cat "$TSR")]"
+tsput "$(printf 'waiting\t1000\t0f3c-cc33\t1000')"; tsr prompt '{"prompt_id":"0f3c-ff66"}'
+tsok && [ "$(tsf 1)" = working ] && tsnow 2 && [ "$(tsf 3)" = 0f3c-ff66 ] || tsx="$tsx [prompt, new id: $(cat "$TSR")]"
+[ -z "$tsx" ] && ok "turn state: a tool call or a prompt after a wait makes the seat working since now, and a stop makes it idle" || bad "turn state: the end of a wait:$tsx"
+tsput "$(printf 'waiting\t1000\t0f3c-cc33\t1000')"; tsr start '{"source":"compact"}'
+tsok && [ "$(tsf 1)" = waiting ] && [ "$(tsf 2)" = 1000 ] && tsnow 4 && ok "turn state: a compaction keeps a wait and its start, and moves the last event" || { bad "turn state: compact while waiting (rc=$rc)"; cat "$TSR"; }
 # Events of a subagent, or of Claude Code's own agent after a stop, carry agent_id: none of them changes the record.
 tsput "$(printf 'idle\t1000\t0f3c-cc33\t1000')"; cp "$TSR" $T/ts-before; tsx=""
-for ev in prompt tool stop start; do
-  tsr $ev '{"agent_id":"a1b2","agent_type":"general-purpose","prompt_id":"0f3c-dd44","source":"startup","tool_name":"Bash"}'
+for ev in prompt tool stop start wait; do
+  tsr $ev '{"agent_id":"a1b2","agent_type":"general-purpose","prompt_id":"0f3c-dd44","source":"startup","tool_name":"Bash","notification_type":"permission_prompt"}'
   tsok && cmp -s "$TSR" $T/ts-before || tsx="$tsx $ev"
 done
 [ -z "$tsx" ] && ok "turn state: an event with agent_id (a subagent's, or Claude Code's own agent's) changes nothing, for each event" || { bad "turn state: an event with agent_id changed the record:$tsx"; cat "$TSR"; }
@@ -437,6 +477,9 @@ printf 'working\t%s\tab-12\t%s\n' $((tsn - 150)) $((tsn - 20)) > $TT/em
 tsa=$(tsrow em)
 printf 'working\t%s\tab-12\t%s\n' $((tsn - 4000)) $((tsn - 1000)) > $TT/em; tsb=$(tsrow em)
 printf 'idle\t%s\tab-12\t%s\n' $((tsn - 7300)) $((tsn - 7300)) > $TT/em; tsc=$(tsrow em)
+# Waiting (#863) has no stale form: a person may take hours to answer a prompt.
+printf 'waiting\t%s\tab-12\t%s\n' $((tsn - 300)) $((tsn - 300)) > $TT/em; tsw=$(tsrow em)
+printf 'waiting\t%s\tab-12\t%s\n' $((tsn - 4000)) $((tsn - 4000)) > $TT/em; tsw2=$(tsrow em)
 rm -f "$TT/em"; tsd=$(tsrow em)
 printf 'idle\t%s\t\t%s\n' $((tsn - 60)) $((tsn - 60)) > $T/ts-st-target; ln -s $T/ts-st-target $TT/em; tse=$(tsrow em); rm -f "$TT/em"
 printf 'busy\tsoon\t\033]0;x\007\tnever\n' > $TT/em; tsg=$(tsrow em); rm -f "$TT/em"
@@ -447,12 +490,14 @@ echo "$tshdr" | grep -qE '^ROLE +SEAT +SESSION +STATE +TURN +WORKDIR +EXE$' || t
 echo "$tsa" | grep -qE ' up +working 2m \(last 2[0-9]s\) ' || tsx="$tsx [working: $tsa]"
 echo "$tsb" | grep -qE ' up +no event 1[67]m ' || tsx="$tsx [stale: $tsb]"
 echo "$tsc" | grep -qE ' up +idle 2h ' || tsx="$tsx [idle: $tsc]"
+echo "$tsw" | grep -qE ' up +waiting 5m ' || tsx="$tsx [waiting: $tsw]"
+echo "$tsw2" | grep -qE ' up +waiting 1h ' || tsx="$tsx [waiting an hour: $tsw2]"
 echo "$tsd" | grep -qE ' up +\? ' || tsx="$tsx [none: $tsd]"
 echo "$tse" | grep -qE ' up +\? ' || tsx="$tsx [link: $tse]"
 echo "$tsg" | grep -qE ' up +\? ' && ! printf '%s' "$tsg" | LC_ALL=C grep -q "$(printf '\033')" || tsx="$tsx [garbage: $tsg]"
 echo "$tsh" | grep -qE ' up +\? ' || tsx="$tsx [future: $tsh]"
 if [ -n "$tsdown" ]; then echo "$tsf2" | grep -qE ' down +- ' || tsx="$tsx [down: $tsf2]"; else tsx="$tsx [no seat of the main team is down to test]"; fi
-[ -z "$tsx" ] && ok "status (#315): a TURN column after STATE: working with its age and the last event's, no event once working has had none for 15 minutes, idle with its age, ? with no record, a link, a record it cannot read or one from the future, - for a seat that is down" \
+[ -z "$tsx" ] && ok "status (#315): a TURN column after STATE: working with its age and the last event's, no event once working has had none for 15 minutes, idle with its age, waiting with its age and no stale form (#863), ? with no record, a link, a record it cannot read or one from the future, - for a seat that is down" \
   || bad "status (#315): the TURN column:$tsx"
 rmdir "$TT" 2>/dev/null
 e2e_end=hooks # the last line: test/e2e.sh checks that the file ran to here
