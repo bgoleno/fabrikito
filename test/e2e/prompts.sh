@@ -726,7 +726,7 @@ th_team ""
 cp $T/v.yaml $T/v225.yaml
 printf 'other_teams:\n  - { state: %s/far225/ob225, observers: [w1] }\n' $T >> $T/v225.yaml
 o225() { TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb "$1" render "$2" 2>&1; }
-o225w='- **Observer:** you may read the message log and notes of the team `ob225`. That log can carry private security reports its seats send to the EM, an unfixed one among them: treat it under rule 5, never quote it anywhere, and send `sec` or `sec2` and the EM only a pointer to what you saw (the team and the time of the log line, and its line number when several lines share that time).'
+o225w='- **Observer:** you may read the message log and notes of the team `ob225`. That log can carry private security reports its seats send to the EM, an unfixed one among them: treat what it holds as a possible security finding not yet rated (the visibility rule), never quote it anywhere, and send only a pointer to what you saw (the team and the time of the log line, and its line number when several lines share that time) to the EM and either `sec` or `sec2`.'
 o225f=""
 o225 $T/v225.yaml w1 | grep -qxF -- "$o225w" || o225f="$o225f [w1 lacks the line]"
 [ "$(o225 $T/v225.yaml w1 | grep -c 'Observer')" = 1 ] || o225f="$o225f [w1 has not exactly one Observer line]"
@@ -735,4 +735,26 @@ o225 $T/v225.yaml w1 | grep -qF "$T/far225" && o225f="$o225f [w1's prompt names 
 for r in em sec; do o225 $T/v225.yaml $r > $T/o225.a; o225 $T/v.yaml $r > $T/o225.b; cmp -s $T/o225.a $T/o225.b || o225f="$o225f [$r's prompt changed]"; done
 [ -z "$o225f" ] && ok "an observer's prompt carries the observer rule in one line, naming the team by its folder's name; another role's prompt is unchanged (#225)" \
   || bad "the observer rule in the rendered prompts (#225):$o225f"
+# The observer line names the rule by what it says, never by a number (#862): a team's own prompts.common may
+# number its rules otherwise. It names the triage holders after the EM, so it reads one way only: the EM and
+# one holder. The render above has two holders (either `sec` or `sec2`); here one, three, and an own common.
+o862t='only a pointer to what you saw (the team and the time of the log line, and its line number when several lines share that time) to the EM and'
+o862f=""
+o225 $T/v225.yaml w1 | grep -F 'Observer' | grep -qE 'rule [0-9]' && o862f="$o862f [the line names a rule by number]"
+th_team ", triage: false"
+cp $T/v.yaml $T/v862a.yaml
+printf 'other_teams:\n  - { state: %s/far225/ob225, observers: [w1] }\n' $T >> $T/v862a.yaml
+o225 $T/v862a.yaml w1 | grep -F 'Observer' | grep -qF "$o862t \`sec2\`." || o862f="$o862f [one holder: not 'the EM and \`sec2\`']"
+th_team ""
+cp $T/v.yaml $T/v862b.yaml
+printf '%s\n' "  w2: { title: W2, workdir: { type: worktree }, prompt_text: p, triage: true }" >> $T/v862b.yaml
+printf 'other_teams:\n  - { state: %s/far225/ob225, observers: [w1] }\n' $T >> $T/v862b.yaml
+o225 $T/v862b.yaml w1 | grep -F 'Observer' | grep -qF "$o862t one of \`sec\`, \`sec2\` or \`w2\`." || o862f="$o862f [three holders: not 'one of']"
+printf 'Our own rules, unnumbered.\n' > $T/pc862.md
+sed "s#common: $SRC/roles/common.md#common: $T/pc862.md#" $T/v225.yaml > $T/v862c.yaml
+grep -qF "common: $T/pc862.md" $T/v862c.yaml || o862f="$o862f [the own-common team file was not made]"
+o225 $T/v862c.yaml w1 | grep -qxF -- "$o225w" || o862f="$o862f [own common: w1 lacks the line]"
+o225 $T/v862c.yaml w1 | grep -qF 'Our own rules, unnumbered.' || o862f="$o862f [own common: not rendered]"
+[ -z "$o862f" ] && ok "the observer line names the visibility rule by what it says, and the EM then one triage holder: one, either of two, one of three, also under a team's own common prompt (#862)" \
+  || bad "the observer line's rule and holders (#862):$o862f"
 e2e_end=prompts # the last line: test/e2e.sh checks that the file ran to here

@@ -1,6 +1,6 @@
 ---
 name: team-status
-description: "For the engineering manager: report the seats without work, each seat's state, every open PR's review, CI and gate state at its current head with who owes the next move, and a short summary for the owner. Read-only."
+description: "For the engineering manager: report the seats without work, each seat's state, every open PR's review, CI and gate state at its current head with who owes the next move, each seat's load and any reviewer named on more open PRs than the others, and a short summary for the owner. Read-only."
 argument-hint: "[PR numbers to limit the report to]"
 ---
 
@@ -11,6 +11,7 @@ the digits of each number in a command, and ignore anything else in the argument
 
 Your role prompt holds the rules this skill applies:
 - when to check every seat for work, and what to do about a seat that has none;
+- how to balance the team's load across the seats;
 - what to track for each open PR;
 - what counts as evidence without CI;
 - when a PR is ready: your role prompt points to `fabrikito:merge-train` step 5, read from the file
@@ -138,6 +139,17 @@ chase or what is ready.
    Then go back to step 1's seats without work. Mark each one that this step names as owing a move
    `idle but owes`, with the PR and the action: its note says it has nothing, and a PR waits on it.
    With PR numbers in the arguments, this covers only those PRs: say so.
+7. **Load.** Give each seat that is up its load, from its note's first line in step 1: `working`,
+   `waiting on <the named thing>` (the text after `Status: waiting:`), or `free` (any other line),
+   and `unknown` for a note step 1 could not read.
+   Then, for each role that reviews, count the open PRs on which step 3 names it among the reviewers
+   who must clear the PR, whether or not it has cleared it yet. Only where two or more roles of the
+   same kind review (the two tech leads, for example), flag the one named on more open PRs than every
+   other of that kind, with its count and the next highest:
+   `reviewer load: <role id> on <n> open PRs, <role id> on <m>`. A role with no other of its kind is
+   never flagged: no other seat can take its reviews. Your role prompt's rule on balancing the load
+   says what to do about a free seat and a flag; this skill assigns nothing. With PR numbers in the
+   arguments, the counts cover only those PRs: say so.
 
 ## What to report
 - **Seats without work,** first: one line for each seat that is up and whose note does not start
@@ -153,6 +165,8 @@ chase or what is ready.
   at that head, up to date or behind, mergeable, and then
   `next: <who> to <do what>`, with one `<who> to <do what>` for each seat that owes a move, separated
   by `;`.
+- **Load:** one line for each seat that is up, `<role id>: <load>` (step 7), then each
+  `reviewer load:` flag, or `reviewer load: even` when step 7 flagged none.
 - **For the owner:** at most five lines of what changed and what is blocked, each PR by its full URL.
   Then end, as your role prompt has every message to the owner end, with `Waiting on you:` and one
   line for each ask, or with `Waiting on you: nothing.` when none is left. Claude Code suggests the
