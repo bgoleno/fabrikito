@@ -116,7 +116,10 @@ the seat's own role, and compares each entry (the seat, its class, the time it h
 what it has shown before, kept in `<state>/idle/<role>`:
 
 - **Something new** sends the stop back once, with the whole list and fixed advice: assign each seat work or
-  write in the note why not, and for a blocked seat, check the thing it names. An entry is new when the
+  write in the note why not, and for a blocked seat, check what it waits on. Each line of the list gives the
+  seat, its class and how long it has been idle, never what the seat waits on: that is the seat's own text,
+  and a Stop hook's reason reaches the manager as hook feedback, which Claude Code has the model treat as the
+  user's. `status --idle` shows it, as the output of a command the manager runs. An entry is new when the
   seat was not shown it: a seat newly in the list, a seat idle since a new time, or a seat in a new class.
   A `blocked` entry is new again once `display.idle_recheck` (default `60m`) has passed since it was shown,
   so a block that has lifted gets a second look.
@@ -125,8 +128,8 @@ what it has shown before, kept in `<state>/idle/<role>`:
 - **Any failure** lets the stop through: status failing or slower than 10 seconds, a record that is a link,
   input it cannot read. It is a reminder, not a safety control, so it fails open, unlike the gate's hook.
 
-It only reads: it messages no seat and types into no pane, and the text it sends back is the list and the
-fixed advice. A seat with `gate_on_stop` too has both hooks, each in a group of its own, and each works
+It only reads: it messages no seat and types into no pane, and the text it sends back is fixed text and
+computed values. A seat with `gate_on_stop` too has both hooks, each in a group of its own, and each works
 without the other. Seats are denied `Edit` on `<state>/idle/`.
 
 What it does not cover: a moment when the manager is idle and nothing arrives (the whole team asleep, or a
