@@ -373,19 +373,52 @@ exp=$'w1\tno tag\nw1\ttag does not match\nem\ttag does not match'
 [ "$(mclines)" = 3 ] && [ "$(cut -f2- "$mcrec")" = "$exp" ] && [ -z "$(cut -f1 "$mcrec" | grep -vE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}$')" ] \
   && ! grep -qE 'merge|LOOK|look|334 now' "$mcrec" && [ "$(ls -l "$mcrec" | cut -c1-10)" = "-rw-------" ] && ok "$n334rl" || { bad "$n334rl"; cat "$mcrec"; ls -l "$mcrec"; }
 # A tag line not in the tag's exact format reads "does not match" with nothing computed, and no tag needs nothing
-# either: with no key at all, both still get their line. A MAC of 31 digits, of upper-case hex, and a line cut short
-# name no id; one with a good MAC and a bad field names the tag's id.
+# either: with no key at all, both still get their line. Each names every id a reader could take from it, the first 12
+# hex digits after mac=, in lower case (tl and sec on #894): a MAC of 31 digits, one of upper-case hex, and one with a
+# good MAC and a bad field name theirs; a line cut short before mac= names none.
 pre=$(sed '$d' $mt/w1.msg); tl334=$(tail -1 $mt/w1.msg); m32=${tl334##* mac=}; m32=${m32%]}
 n334x=""
-for c in "31|${tl334%?]}]" "upper|${tl334% mac=*} mac=ABCDEF0123456789ABCDEF0123456789]" "cut|${tl334%% sent=*}" "field|${tl334/ role=w1 / role=W1 }"; do
-  n=${c%%|*}; printf '%s\n%s' "$pre" "${c#*|}" > $mt/bad334.msg; MC_KEY=$mt/no-such.key mcpeer tt-w1 $mt/bad334.msg
-  if [ $n = field ]; then w="fabrikito message check: NOT verified: message $(printf %s "$m32" | cut -c1-12), whose tag does not match (another key, or a changed text), delivered by w1."
-  else w="fabrikito message check: NOT verified: a message whose tag does not match (another key, or a changed text), delivered by w1."; fi
+for c in "31|${tl334%?]}]|$(printf %s "$m32" | cut -c1-12)" "upper|${tl334% mac=*} mac=ABCDEF0123456789ABCDEF0123456789]|abcdef012345" "cut|${tl334%% sent=*}|" \
+         "field|${tl334/ role=w1 / role=W1 }|$(printf %s "$m32" | cut -c1-12)"; do
+  n=${c%%|*}; rest=${c#*|}; id=${rest##*|}; printf '%s\n%s' "$pre" "${rest%|*}" > $mt/bad334.msg; MC_KEY=$mt/no-such.key mcpeer tt-w1 $mt/bad334.msg
+  nm="a message"; [ -z "$id" ] || nm="message $id,"
+  w="fabrikito message check: NOT verified: $nm whose tag does not match (another key, or a changed text), delivered by w1."
   [ "$ctx" = "$w" ] || n334x="$n334x [$n: $(mtone "$ctx" 120)]"
 done
 MC_KEY=$mt/no-such.key mcpeer tt-w1 $mt/plain334.msg; [ "$ctx" = "fabrikito message check: NOT verified: a message with no tag, delivered by w1." ] || n334x="$n334x [no tag: $(mtone "$ctx" 120)]"
-[ -z "$n334x" ] && ok "a tag line not in the tag's exact format does not match, and a message with no tag has none, both without the key; an id is named only when it is hex of the right length (#334)" \
-  || bad "a tag line not in the tag's exact format does not match, and a message with no tag has none, both without the key; an id is named only when it is hex of the right length (#334):$n334x"
+[ -z "$n334x" ] && ok "a tag line not in the tag's exact format does not match, and a message with no tag has none, both without the key; each names the ids after its mac=, in lower case (#334)" \
+  || bad "a tag line not in the tag's exact format does not match, and a message with no tag has none, both without the key; each names the ids after its mac=, in lower case (#334):$n334x"
+# A message whose last line is a verified message's tag line in a changed form, or whose text holds that line with
+# more after it, gets a NOT verified line naming that message's id, so the rule's "named by both counts for neither"
+# voids it (tl and sec on #894): a trailing space, a blank line after it, a line of a zero-width space after it, the
+# MAC in upper case, a second mac= before the good one, and the line quoted in an untagged text.
+up32=$(printf %s "$m32" | tr a-f A-F); n334id=""
+for c in "space|$tl334 " "blank|$tl334"$'\n' "zwsp|$tl334"$'\n\342\200\213' "upper|${tl334% mac=*} mac=$up32]" "second|${tl334% mac=*} mac=00000000000000000000000000000000 mac=$m32]" \
+         "quoted|please look at this:"$'\n'"$tl334"$'\n'"thanks"; do
+  n=${c%%|*}; printf '%s\n%s' "$pre" "${c#*|}" > $mt/re334.msg; MC_KEY=$mt/no-such.key mcpeer tt-em $mt/re334.msg
+  case "$ctx" in "fabrikito message check: NOT verified: "*"message $mcid,"*) ;; *) n334id="$n334id [$n: $(mtone "$ctx" 140)]" ;; esac
+done
+[ -z "$n334id" ] && ok "a message holding a verified message's tag line in a changed form, or with text after it, gets a NOT verified line naming that id (#334)" \
+  || bad "a message holding a verified message's tag line in a changed form, or with text after it, gets a NOT verified line naming that id (#334):$n334id"
+# Two wrapper blocks in one prompt, if Claude Code ever delivers them so (sec on #894): each block is judged on its
+# own and gets its own line, in order, with or without a blank line between. A raw wrapper line can only be Claude
+# Code's, since it rewrites a peer's.
+n334bb=""
+for gap in "" $'\n'; do
+  { printf '<cross-session-message from="uds:/tmp/cc-socks-334/4242.sock" from-name="tt-w1" from-mode="bypass">\n'; cat $mt/w1.msg
+    printf '\n</cross-session-message>\n%s<cross-session-message from="uds:/tmp/cc-socks-334/4343.sock" from-name="tt-em" from-mode="bypass">\n' "$gap"
+    cat $mt/plain334.msg; printf '\n</cross-session-message>'; } > $mt/two334.prompt
+  mcin $mt/two334.prompt; mcrun
+  [ "$ctx" = "fabrikito message check: verified message $mcid: from w1 of team tt, sent $mcsent, delivered by w1."$'\n'"fabrikito message check: NOT verified: a message with no tag, delivered by em." ] \
+    || n334bb="$n334bb [gap '${gap:+newline}': $(mtone "$ctx" 160)]"
+done
+[ -z "$n334bb" ] && ok "a prompt with two wrapper blocks gets one line for each, in order (#334)" || bad "a prompt with two wrapper blocks gets one line for each, in order (#334):$n334bb"
+# A wrapper attribute written twice (sec on #894): a reader may take either value, so a from-name given twice is shown
+# as not a roster name.
+{ printf '<cross-session-message from="uds:/tmp/cc-socks-334/4242.sock" from-name="tt-w1" from-name="tt-em" from-mode="bypass">\n'; cat $mt/w1.msg; printf '\n</cross-session-message>'; } > $mt/dup334.prompt
+mcin $mt/dup334.prompt; mcrun
+n334rp="a wrapper whose from-name is written twice shows the sender as a session that is not a roster name (#334)"
+[ "$ctx" = "fabrikito message check: verified message $mcid: from w1 of team tt, sent $mcsent, but delivered by a session that is not a roster name, not by w1." ] && ok "$n334rp" || { bad "$n334rp"; echo "$ctx"; }
 # A MAC made with the key that names another team, or a role that is not this roster's: not verified, and neither
 # value is printed: the line shows only this team's name and a roster role id.
 ruby -r"$SRC/lib/message_tag.rb" -e 'k = File.binread(ARGV[0]); t = Time.now.utc.strftime(MessageTag::TIME_FORMAT)
@@ -511,8 +544,8 @@ printf '%s\n' "$o" | grep -qF "one line of context says whether its tag verified
 # without a gate then sends its messages untagged. A config folder of the run's own.
 mkdir -p $mt/cfgoff && echo '{"disableAllHooks": true}' > $mt/cfgoff/settings.json
 mk "" "message_check: warn"; o=$(CLAUDE_CONFIG_DIR=$mt/cfgoff TEAM_STATE_DIR=$mts $S -c $T/v.yaml check 2>&1 | grep "^hooks ")
-n333hn="with message_check: warn and every hook switched off in the user's settings, check's hooks line says the seat gets no message tag (#333)"
-[ "$o" = "hooks     : disableAllHooks is true in $mt/cfgoff/settings.json, so em gets no session-start note, no SendMessage logging and no message tag from the next up (a gated seat turns hooks back on for its gate)" ] \
+n333hn="with message_check: warn and every hook switched off in the user's settings, check's hooks line says the seat gets no message tag, no check on arrival, and what that does to its messages (#333, #334)"
+[ "$o" = "hooks     : disableAllHooks is true in $mt/cfgoff/settings.json, so em gets no session-start note, no SendMessage logging, no message tag and no check on arrival from the next up (a gated seat turns hooks back on for its gate). Under the message check's rule, such a seat then counts no teammate's message, and its own go out untagged, so no teammate counts them" ] \
   && ok "$n333hn" || { bad "$n333hn"; echo "$o"; }
 for m in acceptEdits plan dontAsk manual; do
   reject "message_check: warn for a seat in permission mode $m, which the tag hook was not checked in (#333)" "message_check: warn is not available for em, which runs in permission mode $m" "permission_mode: $m" "message_check: warn"
