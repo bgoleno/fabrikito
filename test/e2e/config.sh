@@ -512,7 +512,9 @@ REPO_EXTRA='docs_repos: [a/1, a/2, a/3, a/4, a/5, a/6, a/7, a/8, a/9, a/10, a/11
 # #117 line limit, with the skills the issue lists, the merge denies and no warning about merging.
 # Every call names a state folder of its own, alone in its root: the auto team limit (#422) counts the teams
 # beside it, and $T, the root of the run's $T/state, has the states earlier cases made.
-mkdir -p $T/exw/teams $T/exw/state; sed -e "s#/path/to/your/checkout#$T/repo#g" -e 's#^  \# \(dw:\)#  \1#; /^  #   /s/^  #   /    /' -e 's#^  \# docs_repos:#  docs_repos:#' -e "s#\.\./roles#$SRC/roles#" $SRC/teams/example.yaml > $T/exw/teams/t.yaml
+# repo.github is the run's own, as for every team file here: em's folder becomes the run's clone, whose origin check
+# compares with repo.github (#408). Only that line changes: the case reads owner/name-docs in the prompt below.
+mkdir -p $T/exw/teams $T/exw/state; sed -e "s#/path/to/your/checkout#$T/repo#g" -e 's|^  github: owner/name |  github: local/origin.git |' -e 's#^  \# \(dw:\)#  \1#; /^  #   /s/^  #   /    /' -e 's#^  \# docs_repos:#  docs_repos:#' -e "s#\.\./roles#$SRC/roles#" $SRC/teams/example.yaml > $T/exw/teams/t.yaml
 exc="env TEAM_STATE_DIR=$T/exw/state ruby $SRC/lib/team_config.rb $T/exw/teams/t.yaml"; nw=$($exc render dw 2>&1 | wc -l | tr -d ' ')
 # No warning, but one on a host under 8 GB, the smallest supported (#667): with under about 4.7 GB of RAM,
 # check rightly warns that the auto team limit (RAM minus the 25% reserve) is under a job of the default
