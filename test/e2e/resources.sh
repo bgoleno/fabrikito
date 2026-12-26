@@ -10,11 +10,13 @@ printf '#!/bin/sh\nprintf "%%s %%s\\n" "$TEAM_ROLE" "${FABRIKITO_SEAT-unset}" >>
 ow_yaml $T/rs.y0 rs rs own && sed "s#wrapper: $T/bin/wrap#wrapper: $T/rswrap#" $T/rs.y0 > $T/rs.yaml
 # rs_wait <command...>: true once the command is, within 10 s.
 rs_wait() { local i=0; while [ $i -lt 40 ]; do "$@" && return 0; sleep 0.25; i=$((i + 1)); done; return 1; }
-# rs_wpid: the pid of the memory watcher in the team's watch session: the pane's process, or its child, whose
-# command line runs lib/resources.rb watch. Read from tmux and ps only, never acted on.
+# rs_wpid: the pid of the memory watcher in the team's watch session: its first pane's process (the lowest pane
+# id, over every window), or its child, whose command line runs lib/resources.rb watch. Read from tmux and ps
+# only, never acted on.
 rs_wpid() {
   local p c
-  p=$(tmux -S "$RSS" list-panes -t '=rs-watch:' -F '#{pane_pid}' 2>/dev/null | head -1)
+  p=$(tmux -S "$RSS" list-panes -s -t '=rs-watch:' -F '#{pane_id} #{pane_pid}' 2>/dev/null | sed 's/^%//' | sort -n -k1,1 | head -1)
+  p=${p#* }
   [ -n "$p" ] || return 1
   for c in $p $(ps -ax -o pid=,ppid= | awk -v p="$p" '$2 == p { print $1 }'); do
     ps -o args= -p "$c" 2>/dev/null | grep -qF "lib/resources.rb watch" && { echo "$c"; return 0; }
@@ -228,6 +230,17 @@ rs_wait grep -q '^rc=' $T/rsx.out; rs_wait grep -q '^rc=' $T/rsb.out
   && ! tmux -S "$RSS" capture-pane -p -S -300 -t '=rs-oa:' | grep -q -e from-test-shell-423 -e from-rsx-423 -e from-ob-bash-423 \
   && ok "say refuses the label fabrikito from a shell, from another pane and from a seat's command, and refuses fabrikito as a recipient" \
   || { bad "say and the label fabrikito (shell $rs_r1, recipient $rs_r4)"; echo "$rs_o1" | tail -2; cat $T/rsx.out $T/rsb.out; grep -F 423 $T/rs/messages.log | tail -4; }
+# A window opened in the watch session, which becomes its current one (tl on #885): the watcher's pane is still
+# the session's first, read over every window. status names the watcher's pid, say refuses the label from that
+# window, and the watcher's notices, in the cases below, which the window stays for, are delivered.
+rs_wp=$(rs_wpid)
+tmux -S "$RSS" new-window -t '=rs-watch:' "env TEAM_ROLE=fabrikito TEAM_STATE_DIR=$T/rs $S -c $T/rs.yaml say oa from-watch-window-423 > $T/rsw.out 2>&1; echo rc=\$? >> $T/rsw.out; sleep 600"
+rs_wait grep -qs '^rc=' $T/rsw.out
+owr $T/rs $S -c $T/rs.yaml status
+[ -n "$rs_wp" ] && echo "$out" | grep -qF "memory watcher: running, pid $rs_wp (" && grep -qF "TEAM_ROLE 'fabrikito' is the memory watcher's" $T/rsw.out && ! grep -qx 'rc=0' $T/rsw.out \
+  && [ "$(tmux -S "$RSS" display-message -p -t '=rs-watch:' '#{window_index}')" != "$(tmux -S "$RSS" list-windows -t '=rs-watch:' -F '#{window_index}' | head -1)" ] \
+  && ok "a window opened in the watch session neither stands for the watcher in status nor passes say's label check" \
+  || { bad "a second window in the watch session (watcher pid '$rs_wp')"; echo "$out" | grep -F "memory watcher"; cat $T/rsw.out; }
 
 # A job past 80% of its limit: one notice to its seat, through say as [from fabrikito], naming its pid and its
 # executable's name; and the seat's own limit, far off, gives none. A process of the same user outside the team, as

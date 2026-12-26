@@ -775,14 +775,30 @@ memw_ours() {
 # memw_sid: the id of this team's memory watcher session (named exactly <prefix>-watch, and memw_ours); nothing,
 # and status 1, when it is not running.
 memw_sid() { local id; id=$(name_sid "$MEMW_SESS") && memw_ours "$id" && printf '%s\n' "$id"; }
-# memw_pid: the pid of the memory watcher's process, the pane's own: its command execs into ruby (memw_ensure).
-# A failure when its session is not running or its pane is dead: a remain-on-exit
-# (the user's tmux config, or set on the window) keeps the session after the watcher ends, with the ended pid in
-# pane_pid, so that pid alone does not say it runs (tl on #876).
+# memw_pane: "<pane_dead> <pane_pid> <pane_tty>" of the memory watcher's pane, the first of its session: the lowest
+# pane id, new-session's (ids only grow on a server). Read over every window of the session (-s): without -s,
+# list-panes reads only the current window, so a window the owner opens there would stand for the watcher's (tl on
+# #885). Status 1 when the session is not running or not this team's watcher's (memw_sid), 2 when its panes could
+# not be read.
+memw_pane() {
+  local id out
+  id=$(memw_sid) || return 1
+  out=$(tmux_call list-panes -s -t "$id:" -F '#{pane_id} #{pane_dead} #{pane_pid} #{pane_tty}' 2>/dev/null) || return 2
+  out=$(printf '%s\n' "$out" | sed -n 's/^%\([0-9][0-9]*\) \([01] [1-9][0-9]* .*\)$/\1 \2/p' | sort -n -k1,1 | head -1)
+  [ -n "$out" ] || return 2
+  printf '%s\n' "${out#* }"
+}
+# memw_pid: the pid of the memory watcher's process, its pane's own: its command execs into ruby (memw_ensure).
+# Status 1 when its session is not running or its pane is dead: a remain-on-exit (the user's tmux config, or set
+# on the window) keeps the session after the watcher ends, with the ended pid in pane_pid, so that pid alone does
+# not say it runs (tl on #876). Status 2 when its panes could not be read: that says nothing of the watcher, so
+# up does not end its session for it and status does not call its pane dead (tl on #885).
 memw_pid() {
-  local id line
-  id=$(memw_sid) && line=$(tmux_call list-panes -t "$id:" -F '#{pane_dead} #{pane_pid}' 2>/dev/null | head -1) || return 1
-  [ "${line%% *}" = 0 ] && [ -n "${line#* }" ] && printf '%s\n' "${line#* }"
+  local line
+  line=$(memw_pane) || return $?
+  [ "${line%% *}" = 0 ] || return 1
+  line=${line#* }
+  printf '%s\n' "${line%% *}"
 }
 # memw_ensure: at the end of up, the memory watcher's session when a seat of the team runs and the session does
 # not. The command typed nowhere: tmux runs it with the default shell's -c, as a constant that holds no byte of a
@@ -794,11 +810,13 @@ memw_pid() {
 # The limits are the team file's (limits.watch.interval and each seat's, #422), read here once: they do not change
 # under a running team (docs/design-resources.md section 3).
 memw_ensure() {
-  local r any=0 ruby iv lim sreal shex fhex mid
+  local r any=0 ruby iv lim sreal shex fhex mid mrc
   for r in $ROLES; do alive "$r" && { any=1; break; }; done
   [ "$any" = 1 ] || return 0
   if mid=$(memw_sid); then
-    memw_pid >/dev/null && return 0
+    mrc=0; memw_pid >/dev/null || mrc=$?
+    [ $mrc = 0 ] && return 0
+    [ $mrc = 2 ] && { echo "warning: the panes of the memory watcher's session $MEMW_SESS could not be read, so up leaves the session as it is; $SELF_Q -c $CONFIG_Q status shows it" >&2; return 0; }
     # Its pane is dead (memw_pid): the session is this team's watcher's (memw_sid checked it), and holds no
     # process, so up ends it and starts the watcher again in a new one.
     tmux_call kill-session -t "$mid" 2>/dev/null || { echo "warning: the memory watcher's session $MEMW_SESS holds a dead pane, and up could not end it; $SELF_Q -c $CONFIG_Q up tries again" >&2; return 0; }
@@ -2564,9 +2582,12 @@ cmd_status() {
   fi
   # The memory watcher (#423), a session on the team's server; named so, never only "watcher", which is the line
   # above. Missing while a seat of the team runs: up starts it again.
-  local mp any=0
-  if mp=$(memw_pid) && [ -n "$mp" ]; then
+  local mp any=0 mrc=0
+  mp=$(memw_pid) || mrc=$?
+  if [ $mrc = 0 ] && [ -n "$mp" ]; then
     echo "memory watcher: running, pid $mp (session $MEMW_SESS; its log: $(log_field "$STATE")/resources.log)"
+  elif [ $mrc = 2 ]; then
+    echo "memory watcher: unknown: the panes of its session $MEMW_SESS could not be read"
   elif memw_sid >/dev/null; then
     echo "memory watcher: stopped: its session $MEMW_SESS holds a dead pane (remain-on-exit kept it); $SELF_Q -c $CONFIG_Q up starts it again"
   else
@@ -3525,7 +3546,7 @@ sender_refusal() {
 # and the session's environment. Like every label, this one is set by whoever runs say (#29): the check keeps a
 # seat or a script from sending as fabrikito by mistake, and authenticates nothing.
 watch_sender_refusal() {
-  local tty panes msid hits
+  local tty pane prc=0
   tty=$(ps -o tty= -p $$ 2>/dev/null) || tty=""
   tty=${tty//[[:space:]]/}
   case $tty in
@@ -3533,10 +3554,12 @@ watch_sender_refusal() {
     /dev/*) ;;
     *) tty=/dev/$tty ;;
   esac
-  msid=$(memw_sid) || { echo "TEAM_ROLE 'fabrikito' is the memory watcher's, for its notices from its own session, and this team's session $MEMW_SESS is not running, or its environment could not be read as this team's"; return; }
-  panes=$(tmux_call list-panes -t "$msid:" -F '#{pane_tty}' 2>/dev/null) && [ -n "$panes" ] || { echo "TEAM_ROLE 'fabrikito' is the memory watcher's, and the terminal of its session's pane could not be read"; return; }
-  hits=$(printf '%s\n' "$panes" | grep -cxF -- "$tty") || hits=0
-  [ "$hits" -gt 0 ] || echo "TEAM_ROLE 'fabrikito' is the memory watcher's, for its notices from its own session ($MEMW_SESS), and this say runs on another terminal ($(log_field "$tty"))"
+  # The watcher's own pane (memw_pane), live: not another window of its session, and not a dead pane, whose
+  # terminal may have been given to another process since.
+  pane=$(memw_pane) || prc=$?
+  [ $prc != 1 ] || { echo "TEAM_ROLE 'fabrikito' is the memory watcher's, for its notices from its own session, and this team's session $MEMW_SESS is not running, or its environment could not be read as this team's"; return; }
+  [ $prc = 0 ] || { echo "TEAM_ROLE 'fabrikito' is the memory watcher's, and the terminal of its session's pane could not be read"; return; }
+  [ "${pane%% *}" = 0 ] && [ "${pane#* * }" = "$tty" ] || echo "TEAM_ROLE 'fabrikito' is the memory watcher's, for its notices from its own session's pane ($MEMW_SESS), and this say runs on another terminal ($(log_field "$tty"))"
 }
 
 cmd_say() {
