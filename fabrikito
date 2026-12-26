@@ -2744,29 +2744,39 @@ address_clear() {
   rm -f -- "$ADDR_DIR/$1" 2>/dev/null || true
 }
 
-# address_notices: with message_check not off, one notice for each running seat whose address record (#333) is
-# missing, or names another process than the seat's claude: replies to that seat by its address then cost the tag
-# hook's fallback lookup (sec on #311, section 2). It only reads, and never through a link or from a FIFO.
+# address_notices: with message_check not off, one notice for each running seat whose address record (#333) the tag
+# hook would not take as its claude's: replies to that seat by its address then cost the tag hook's fallback lookup
+# (sec on #311, section 2). lib/message_tag.rb reads every record as the hook does (MessageTag.record and recorded:
+# never through a link, never from a FIFO, in one open), so status and the hook agree (sec on #877). A record passes
+# only when the hook takes it and its address is uds:<folder>/<the seat's claude's pid>.sock. It only reads.
 address_notices() {
-  local r f a pid cp
+  local r cp pairs="" out role kind pid why a f tail
   [ "$(cfg get message_check)" != off ] || return 0
   [ -n "${ADDR_DIR:-}" ] || ADDR_DIR=$(cfg get state.address_dir) || return 0
   for r in $ROLES; do
     alive "$r" || continue
     cp=$(seat_claude_pid "$r") || continue
-    f=$ADDR_DIR/$r
-    # The read may fail (an empty record, one with no last newline, one removed since the test above, as a seat's
-    # SessionEnd hook does): status goes on with what was read, under set -e, and its error is not printed (the
-    # 2> comes before the <). An empty address counts as no record.
-    a=""
-    if [ ! -L "$ADDR_DIR" ] && [ ! -L "$f" ] && [ -f "$f" ]; then IFS=$'\t' read -r a _ 2>/dev/null < "$f" || true; fi
-    if [ -z "$a" ]; then
-      echo "NOTICE address $r: no record of its messaging address at $(log_field "$f"); its SessionStart hook writes one (docs/messaging.md, Tagged messages)"
-      continue
-    fi
-    pid=${a##*/}; pid=${pid%.sock}
-    [ "$pid" = "$cp" ] || echo "NOTICE address $r: its record names $(log_field "$a"), not the address of its claude (pid $cp); the seat records its own at its next session start (docs/messaging.md, Tagged messages)"
+    pairs="$pairs $r=$cp"
   done
+  [ -n "$pairs" ] || return 0
+  # Role ids and process ids only, so the words split as meant. Each line: role, kind, why, address (tab-separated;
+  # why is never empty, and the address holds no control character).
+  out=$(ruby --disable-gems "$HERE/lib/message_tag.rb" notices "$ADDR_DIR" $pairs 2>/dev/null) \
+    || { echo "NOTICE address: the seats' address records could not be checked (docs/messaging.md, Tagged messages)"; return 0; }
+  tail="the seat records its own at its next session start (docs/messaging.md, Tagged messages)"
+  while IFS=$'\t' read -r role kind why a; do
+    [ -n "$role" ] || continue
+    f=$ADDR_DIR/$role
+    pid=" $pairs "; pid=${pid#* $role=}; pid=${pid%% *}
+    case $kind in
+      none) echo "NOTICE address $role: no record of its messaging address at $(log_field "$f"); its SessionStart hook writes one (docs/messaging.md, Tagged messages)" ;;
+      unread) echo "NOTICE address $role: its record at $(log_field "$f") is not one the tag hook reads ($(log_field "$why")); $tail" ;;
+      other)
+        if [ -n "$a" ]; then echo "NOTICE address $role: its record names $(log_field "$a"), not the address of its claude (pid $pid); $tail"
+        else echo "NOTICE address $role: its record holds an address with a control character, not the address of its claude (pid $pid); $tail"; fi ;;
+      untaken) echo "NOTICE address $role: its record names $(log_field "$a"), with the process id of its claude, but the tag hook does not take it ($(log_field "$why")); $tail" ;;
+    esac
+  done <<< "$out"
 }
 
 # True when a claude process is attached to the seat's terminal. The pane's own command name is
