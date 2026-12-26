@@ -641,6 +641,25 @@ n=$(ruby $SRC/lib/team_config.rb $T/kn/teams/k.yaml render em 2>/dev/null | wc -
 [ "${n:-0}" -gt 0 ] && [ "$n" -le 190 ] || kn_missing="$kn_missing em($n lines, limit 190, #677)"
 [ -z "$kn_missing" ] && ok "with review.knowledge set, every seat's prompt marks the knowledge page reviewers' rows, em within 190 lines (#677); without it, none does (#507)" \
   || bad "the knowledge page reviewers in the prompts (#507):$kn_missing"
+echo "--- a brief says what the work needs on the base, and a seat whose needs are not in waits (#314)"
+# A brief's Needs: field and its rule (each thing that must be on the base first, or none; what the work needs from
+# each dependency, never only "after #A merges") in the shared prompt's brief list, which every seat renders, em's
+# own list of the brief's labelled lines, and the progress note's waiting line for a seat whose needs are not on the
+# base yet. As #342's cases do, each reads only the bullet that carries its rule, so a cut that drops it fails.
+# assign step 5 holds the line for the EM to write (skills area). em stays within its line cap (above).
+for r in $(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml ids); do
+  p=$(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml render "$r" 2>&1)
+  if miss=$(m342 "$(b342 "$p" 'An assignment is a brief')" 'definition of done, branch, needs (each thing that must be on the base before the work can start, or "none": what it needs from each dependency, never only "after #A merges"), tools or sources'); then
+    ok "seat $r's shared rules list needs among a brief's parts: what must be on the base first, from each dependency, never only after #A merges (#314)"
+  else bad "seat $r's shared rules lack the brief's needs: ${miss:-no bullet holds 'An assignment is a brief'}${miss:+ is missing} (#314)"; fi
+  if miss=$(m342 "$(b342 "$p" 'Keep a progress note')" 'Work whose brief'"'"'s needs are not all on the base yet is `Status: waiting:` with the needs still open.'); then
+    ok "seat $r's progress note rule has a seat whose needs are not on the base write Status: waiting: with the needs still open (#314)"
+  else bad "seat $r's progress note rule lacks the waiting line for open needs: ${miss:-no bullet holds 'Keep a progress note'}${miss:+ is missing} (#314)"; fi
+done
+p=$(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml render em 2>&1); role=${p#*'# Role: Engineering Manager'}
+if miss=$(m342 "$(b342 "$role" 'complete brief')" '`Branch:`, `Needs:`, `Tools and sources:`' 'Write "none" rather than leave one out'); then
+  ok "em's role prompt lists Needs: among the brief's labelled lines, after Branch: (#314)"
+else bad "em's role prompt lacks Needs: among the brief's lines: ${miss:-no bullet holds 'complete brief'}${miss:+ is missing} (#314)"; fi
 echo "--- a seat proposes a general lesson to the EM as a knowledge page, and never writes one (#509)"
 # roles/common.md, so every seat's rendered prompt: the lesson goes to the EM with what a page needs, the
 # EM files the issue, a lesson from a security finding goes to sec and the EM first and waits as hard rule
