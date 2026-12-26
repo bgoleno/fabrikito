@@ -28,6 +28,10 @@ stubs() {
   local a
   echo "e2e_end=lib" > "$X/src/test/e2e/lib.sh"
   for a in $areas; do printf 'ok "stub %s"\ne2e_end=%s\n' "$a" "$a" > "$X/src/test/e2e/$a.sh"; done
+  # One stub also checks that INT reaches a child of its run, as the hooks area's own cases need: a non-interactive
+  # shell starts its background jobs with INT ignored, which a lane, started in the background, must not inherit.
+  local h=${areas##* }
+  printf 'el_rc=0; sh -c %s || el_rc=$?\n[ "$el_rc" = 130 ] && ok "stub %s: INT reaches a child of the run" || bad "stub %s: INT does not reach a child of the run (exit $el_rc)"\ne2e_end=%s\n' "'kill -INT \$\$; exit 0'" "$h" "$h" "$h" > "$X/src/test/e2e/$h.sh"
   [ $# -eq 0 ] || printf '%s\ne2e_end=%s\n' "$2" "$1" > "$X/src/test/e2e/$1.sh"
 }
 printf '#!/bin/sh\nexit 1\n' > "$X/bin/tmux"
