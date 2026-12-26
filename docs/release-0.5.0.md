@@ -27,6 +27,10 @@ notices, what to do when you upgrade, and what the release still does not do. Th
   control character in it. Seats' file tools are denied more of the repository's git
   files, and, with a `releases` key, the code of the release checkouts. Claude Code's agent teams are off in every seat unless the team
   file turns them on.
+- **Hear when a PR needs you.** A `notify` key names a program that a seat allowed to merge runs to tell
+  you a PR needs you or was merged, and `status` says when a send failed.
+- **Seats tag their messages to each other.** With `message_check: warn`, each message from a seat to a
+  teammate carries a tag made with the team's key, the first step toward checking who sent it.
 - **A machine account for the seats.** A new page explains running the seats under a separate GitHub
   account, and what changes for merging.
 
@@ -90,6 +94,11 @@ seats it was asked for on that server, so a seat that works in a project folder 
 beside its 0.4.0 session (for example with `up <role>` naming only such seats). With `TMUX_TMPDIR` unset, 0.5.0 finds the seats 0.4.0 started
 under `/tmp`. A value with a colon that names nothing still means `/tmp`, as before, and a shell inside
 tmux reads no `TMUX_TMPDIR`: neither needs the step.
+
+If you turned on Claude Code's agent teams for your own sessions, seats no longer get them: a seat the
+team file does not give `agent_teams: true` gets `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=0` in its
+settings, which outrank yours ([#12](../../../issues/12), below). Set the key for a seat that should have
+them.
 
 If you ran `main` before the tag: a throwaway team (a team file outside `teams/`) with
 `sessions.tmux_server: own` that was started before [#646](../../../issues/646) merged has no record
@@ -209,8 +218,9 @@ beside the running one. The same holds for a move back to `default`.
 
 **A `message_check` key and a team key** ([#332](../../../issues/332))
 
-- `message_check: off | warn | enforce` in the team file; absent is `off`. This release tags and checks no
-  message yet: `warn` makes the team key and nothing more, and `check` and `up` refuse `enforce`. Any
+- `message_check: off | warn | enforce` in the team file; absent is `off`. `warn` makes the team key and
+  tags each seat's messages to teammates ([#333](../../../issues/333), below). No seat checks a tag yet,
+  and `check` and `up` refuse `enforce`. Any
   other value, a bare `on` or `yes` included, is refused by every command. `check` prints a `messages`
   line only when the mode is not `off`, saying what `warn` does in this version.
 - With the mode not `off`, `up` makes a 32-byte key in `<state>/key/team.key` (mode 600, in a folder of
@@ -224,6 +234,56 @@ beside the running one. The same holds for a move back to `default`.
   guard ([Safety](safety.md), [The team file](team-file.md#its-parts)).
 - With the mode `off` or absent, a team's own rules, launch script, prompt and `check` output are as
   before. A team that has other teams gets the `Read` deny on their key folders.
+
+**Seats tag their messages to teammates** ([#333](../../../issues/333))
+
+- With `message_check: warn`, a hook in each seat's settings adds one last line to a message to a
+  teammate: `[fabrikito tag v1 team=<team> role=<role> sent=<time> mac=<32 hex digits>]`, an HMAC-SHA256
+  made with the team key. No seat checks a tag yet. The sending seat sees only its own text, and a
+  message to anyone else (a subagent, an outside session, another team's seat) goes out untouched.
+- At every session start each seat records its messaging address in `<state>/addresses/<role>`, and at
+  the session's end it removes that record if it is its own. The hook reads the records to tell a
+  teammate's address from an outside one. Seats are denied `Edit` on the folder.
+- In a seat the team file sets to auto mode, the hook also allows the tagged send, which auto mode then
+  does not review, and `check` names each such seat. `check` and `up` refuse the message check for a seat
+  set to a permission mode other than `bypassPermissions`, `default` or `auto`, and for a seat in auto
+  mode with a `deny` or `ask` rule on `SendMessage` ([Tagged messages](messaging.md#tagged-messages)).
+
+**The owner's notifier** ([#830](../../../issues/830))
+
+- `notify:` in the team file names a program, with its arguments and an optional `timeout`, that tells
+  you a PR needs you or was merged. A seat with `may_merge: true` runs
+  `fabrikito notify <PR> <head> <reason>`, with a reason from a fixed list (`gate-change`, `sec-needed`,
+  `merged` and others). The program gets the message as its last argument, with no shell
+  ([The commands](commands.md#the-commands)).
+- `check`, `up` and every send refuse a program that is not an absolute path to a regular executable
+  file, or whose real path is inside a folder a seat writes. What runs is what `up` recorded: a changed
+  `notify:` takes effect at the next `up` of a role with `may_merge: true` run from outside every seat.
+  The program's output, cut to 4 KiB, is kept in `<state>/notify/output`, which every seat can read
+  ([The owner's notifier](safety.md#the-owners-notifier)).
+- A failed send is written to `<state>/notify/log`, and `status` prints a `NOTICE` about it until a later
+  send succeeds.
+
+**Agent teams: a switch per role, off by default** ([#12](../../../issues/12))
+
+- `agent_teams: true` under `sessions.claude` or on a role (the role's value wins) lets that seat use
+  Claude Code's experimental agent teams, with its teammates inside the seat's own process
+  (`teammateMode: in-process`), so the seat stays one pane. Its prompt gets one line on when a team
+  fits, how to brief and end one, and the rules that hold for teammates.
+- A seat left off gets `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=0` in its settings, which outrank yours
+  (see When you upgrade, above).
+- Every seat's prompt now says when a subagent fits and when the seat does the work itself
+  ([Safety](safety.md)).
+
+**The memory watcher's session** ([#423](../../../issues/423), first part)
+
+- `up` starts a session `<prefix>-watch` on the team's server when a seat of the team runs and that
+  session does not. It runs `lib/resources.rb watch`, which in this release writes its start and its stop
+  to `<state>/resources.log` and samples nothing yet. Every seat is denied `Edit` on that log.
+- `status` prints `memory watcher: running, pid <n> (session <prefix>-watch; its log: ...)`, or, while a
+  seat runs without it, `memory watcher: missing: ...` with the `up` command that starts it again.
+  `down` stops it once no seat of the team runs.
+- Each seat's launch script exports `FABRIKITO_SEAT=<state folder>:<role>`. Nothing reads it yet.
 
 ## Changed
 
@@ -521,6 +581,8 @@ beside the running one. The same holds for a move back to `default`.
   reviewer's `Requires:` line names it. A live check that starts seats in a throwaway team needs a named
   risk the test suite cannot reach, and uses the fewest seats that can show it
   ([A pull request in review](workflow.md#a-pull-request-in-review)). Prompt and skill text only.
+- Where the roster has two or more tech leads, `fabrikito:assign`'s default reviewer is the one the EM
+  prompt's rule on spreading a shared kind of review picks, not always `tl` ([#884](../../../issues/884)).
 
 **`fabrikito:security-audit` makes no `confirmed` record on a team** ([#296](../../../issues/296))
 
@@ -622,6 +684,27 @@ beside the running one. The same holds for a move back to `default`.
 - `status` prints `NOTICE message log: <n> line(s) in the trace of the SendMessage hook, ...` with the
   time of the last line and the path. Every seat's settings deny `Edit` on the trace, as on the log
   ([The message log](messaging.md#the-message-log)).
+- The hook's ruby ignores `RUBYOPT`, so no `-d` or `-r` there reaches the trace or loads code into the
+  hook, and a backslash in a trace line is written as `\\`. A `signal` line can follow a line that was
+  written: check the log at that time before counting a message as unlogged ([#808](../../../issues/808)).
+
+**`check` names a project seat whose stops go ungated, or whose folder is another repository's** ([#408](../../../issues/408), [#893](../../../issues/893))
+
+- A role with `gate_on_stop: true` and a project folder gets a `warning:` line when that folder cannot be
+  entered or is not in a git work tree, since `lib/stop_gate.sh` then lets its stops through ungated
+  ([How it behaves](gate.md#how-it-behaves)).
+- A project seat whose folder is in a repository with no origin, or one whose URL does not contain
+  `repo.github`, gets a `note:` line: most likely the team file names the wrong folder. When the
+  repository's config cannot be read for sure, the note says `check` could not tell, and why, a `.git`
+  file that changes while `check` reads it included. `check` reads the `.git` files and the config as
+  files and runs nothing in the folder. Neither line is a refusal.
+
+**The shipped writer leaves room for a project prompt** ([#347](../../../issues/347), [#352](../../../issues/352))
+
+- `roles/writer.md` is 12 lines shorter with no rule lost, so a writer seat stays within the 199-line
+  limit with a `prompts.project` of 15 lines ([Its parts](team-file.md#its-parts)).
+- `fabrikito:start-task` and `fabrikito:ready-for-review` serve a writer who takes assigned
+  documentation issues, as well as an engineer.
 
 **`check` reads `crossSessionInbound` for each seat** ([#330](../../../issues/330), [#826](../../../issues/826))
 
