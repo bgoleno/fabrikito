@@ -200,7 +200,11 @@ e2e_drive() {
     x=; for a in $(e2e_with_needs ${own[i]}); do case " ${own[i]} " in *" $a "*) ;; *) x="$x $a" ;; esac; done
     echo "  lane $((i + 1)) owns: ${own[i]}${x:+ (and runs, as needed:$x)}"
     : > "$d/$i.names"
-    E2E_LANE="$((i + 1)) of $nl" E2E_NO_LOCK=1 E2E_AREAS="${own[i]}" env -u E2E_JOBS "$BASH" "$SRC/test/e2e.sh" > "$d/$i.log" 2>&1 < /dev/null &
+    # Started in the background, a lane would inherit INT and QUIT ignored, as a non-interactive shell starts every
+    # background job, and could not take them back (a signal ignored at a shell's start cannot be reset there): a case
+    # that sends INT to a process it starts then finds it ignored (hooks.sh, #303). perl puts both back to their
+    # defaults, by its full path, before the lane starts.
+    E2E_LANE="$((i + 1)) of $nl" E2E_NO_LOCK=1 E2E_AREAS="${own[i]}" env -u E2E_JOBS /usr/bin/perl -e '$SIG{INT} = $SIG{QUIT} = "DEFAULT"; exec @ARGV or exit 127' "$BASH" "$SRC/test/e2e.sh" > "$d/$i.log" 2>&1 < /dev/null &
     pid[i]=$!
   done
   : > "$d/names"
