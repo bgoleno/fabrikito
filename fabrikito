@@ -1871,7 +1871,7 @@ install_line() {
 }
 
 cmd_check() {
-  local r on="not mounted" d real users how t fs fs_type fs_warn="" fs_note=""
+  local r on="not mounted" d real users how t fs fs_type fs_warn="" fs_note="" own
   volume_ok && on="mounted"
   # Linux (docs/design-linux.md, section 3): the volume's file-system type, and two warnings, neither a
   # refusal. A volume that is / is always mounted, so the line says the proof can detect no missing disk.
@@ -2008,6 +2008,14 @@ EOF
   echo
   cfg permissions_report
   cfg warnings
+  # The running seats of this team whose team file or prompt files changed since their start (#331), as
+  # status names them. A notice, not a finding: check still ends with valid.
+  own=""
+  for r in $ROLES; do
+    alive "$r" || continue
+    [ -n "$(foreign_session "$r")" ] || own="$own $r"
+  done
+  drift_notices $own
   echo "valid."
 }
 
@@ -2169,6 +2177,13 @@ cmd_up() {
       case " $UP_REFUSED " in *" $r "*) continue ;; esac
     fi
     [ -d "$dir" ] || die "working directory $dir does not exist"
+    # What this seat is started with (#331): digests of the team file and of the prompt files it names, for
+    # status and check to compare with the files there later (drift_notices). Written before this seat's
+    # settings, prompt and launch script are made from those files, so a change that lands between the two
+    # gives a notice, not none (what up read before this line, the roster and the seat's folder, is not held
+    # to that), and only for a seat that is started: one that runs keeps the record of its own start (the
+    # skip above).
+    cfg write_start_record "$r" || exit 1
     cfg project_settings "$r"
     args_q=""
     while IFS= read -r a; do args_q="$args_q $(printf '%q' "$a")"; done < <(cfg claude_args "$r")
@@ -2492,7 +2507,7 @@ cmd_view() {
 }
 
 cmd_status() {
-  local r sess where d dq pid
+  local r sess where d dq pid own=""
   # The team's own server (#320): its socket, and whether a server answers there, with its pid. has-session
   # comes first, so with no server status still makes no call but has-session and each seat's lookup (see below).
   if [ -n "$OWN_SOCK_DIR" ]; then
@@ -2532,8 +2547,11 @@ cmd_status() {
   # holds status to that).
   for r in $ROLES; do
     alive "$r" || continue
-    d=$(foreign_session "$r"); [ -z "$d" ] || echo "NOTICE $r: $d"
+    d=$(foreign_session "$r"); if [ -z "$d" ]; then own="$own $r"; else echo "NOTICE $r: $d"; fi
   done
+  # This team's running seats whose team file or prompt files changed since their start (#331). No tmux call
+  # more: the loop above already asked which sessions are this team's.
+  drift_notices $own
   # This team's seats that the team file no longer names (#412): down --yes stops them.
   local lo_id lo_r lo_fx lo_s
   while IFS=$'\t' read -r lo_id lo_r lo_fx lo_s; do
@@ -2579,6 +2597,30 @@ trace_notice() {
   n=$(wc -l < "$t" 2>/dev/null | tr -d ' ') && [ -n "$n" ] || return 0
   last=$(tail -n 1 "$t" 2>/dev/null | cut -f1)
   echo "NOTICE message log: $n line(s) in the trace of the SendMessage hook, each a call it did not log and why, the last at $(log_field "$last"): see $(log_field "$t") (docs/messaging.md, The message log)"
+}
+
+# drift_notices <role>...: one notice for each of these seats whose files changed since up started it (#331).
+# The caller names the running seats of this team: a seat that is down has nothing to differ from the files,
+# and another team's session was not started from this state folder. lib/team_config.rb compares each seat's
+# record (<state>/started/<role>, which up writes: write_start_record) with the files now there, and says
+# what differs. A running seat with no record, or with one that cannot be read, is named too: for it a change
+# cannot be seen. This only reads and prints: no seat is stopped, restarted or typed into, and neither a
+# notice nor a comparison that fails changes the status of the command.
+drift_notices() {
+  local out id kind what again
+  [ $# -gt 0 ] || return 0
+  out=$(cfg start_drift "$@") || { echo "NOTICE the files the running seats were started with could not be compared with the files there now (see the message above)"; return 0; }
+  [ -n "$out" ] || return 0
+  while IFS=$'\t' read -r id kind what; do
+    again="$SELF_Q -c $CONFIG_Q down --yes $id, then $SELF_Q -c $CONFIG_Q up $id"
+    case $kind in
+      changed) printf 'NOTICE %s: it was started with files that have changed since (%s). It still runs with what it was started with, and nothing restarts it. To start it with the files as they are now: %s\n' "$id" "$what" "$again" ;;
+      none) printf 'NOTICE %s: up left no record of the files it was started with (an earlier release started it, or the record was removed), so a change to them cannot be seen. A restart writes one: %s\n' "$id" "$again" ;;
+      unreadable) printf 'NOTICE %s: the record of the files it was started with cannot be read (%s), so a change to them cannot be seen. A restart writes a new one: %s\n' "$id" "$what" "$again" ;;
+    esac
+  done <<EOF
+$out
+EOF
 }
 
 # One notice per seat whose input box refused SAY_NOTICE_COUNT or more sends (#212), for the owner or the

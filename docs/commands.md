@@ -229,6 +229,32 @@ Options:
   line with the team file that started it, `down` lists it, and `down --yes` stops it. `down --yes`
   with roles named stops those seats only. A session that matches in part, or is another team's, is
   left alone and not named. Better still, run `down` before such an edit and `up` after it.
+- A seat's roster, prompt and permission rules are fixed when it starts: a change to the team file reaches
+  no running seat. `status` and `check` say so, with a `NOTICE` line for each running seat that was started
+  with files that have changed since ([#331](../../../issues/331)), naming what changed: the team file,
+  its host file, `prompts.common`, `prompts.project`, or the role's own `prompt` file. The seat still runs
+  with what it was started with. Nothing is blocked and no seat is restarted: restart the seat when it
+  suits, with the two commands the line gives (`down --yes <role>`, then `up <role>`), and the line goes
+  away. It also goes away when the files are as they were again.
+  - `up` records a SHA-256 digest of each of those files for every seat it starts, in
+    `<state>/started/<role>`, and `status` and `check` compare the record with the files there now. The
+    record holds digests only, and a seat's settings deny `Edit` on it. An `up` that skips a running seat
+    leaves that seat's record as it is. To know which seats run, `check` asks the team's tmux server on
+    every run, as `status` does.
+  - It is the files' bytes that are compared, and each file as a whole: a changed comment counts, and a
+    change to one role in the team file names every running seat. A file made or removed counts as a
+    change (a host file, say).
+  - It is the files the team file names that are compared, wherever they are: the launcher's own
+    `roles/*.md` too, when the team file names them as `prompts.common` or as a role's `prompt`, as
+    `teams/example.yaml` does. An update of the launcher that changes one of them then names each running
+    seat that reads it. Not compared: the launcher's code (`fabrikito`, `lib/`), the environment `up` ran
+    in, and your own Claude settings.
+  - No line is not proof that nothing changed. The record is a file in the state folder, which any
+    process of yours can write (the `Edit` deny is an accident guard, see [Safety](safety.md)), and a seat
+    started by a release that writes no record keeps the record an earlier start left.
+  - A running seat with no record is named too, because a change could not be seen for it: a seat that an
+    earlier release started, until it is restarted, or one whose record was removed. So is a seat whose
+    record cannot be read.
 - `up` starts no seat in an existing worktree where a process is already at work: a seat of the same
   team on another tmux server looks down from here, and a second session would start in its worktree.
   It asks `lsof` once, with a time limit (on Linux it reads `/proc` instead: see [Linux](#linux)),

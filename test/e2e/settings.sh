@@ -1082,7 +1082,7 @@ snap() { (cd "$1" && find . -exec perl -e 'for (@ARGV) { my @s = lstat; printf "
 tmux kill-session -t '=ts-sec' 2>/dev/null
 cpd=$(cd $T/secstate && ls -d bin/claude-*/ 2>/dev/null | head -1); cpd=${cpd%/}
 [ -n "$cpd" ] || bad "no claude copy folder under $T/secstate/bin to test"
-for sd in triage notes settings launch prompts bin setup gate $cpd; do
+for sd in triage notes settings launch prompts bin setup started gate $cpd; do
   sn=$T/sentinel-${sd//\//-}; mkdir -p $sn && echo keep > $sn/kept.md && chmod 755 $sn; before=$(snap $sn)
   had=; if [ -e $T/secstate/$sd ]; then had=1; mv $T/secstate/$sd $T/secstate/$sd.real; fi
   ln -s $sn $T/secstate/$sd
