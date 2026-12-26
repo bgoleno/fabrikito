@@ -391,18 +391,21 @@ n333cp="with no messaging socket in its environment, the SessionEnd hook removes
 # Dir.chdir with a block reads the current folder first, to go back to it, so the folder test failed there and a
 # record that is there was taken as none. From such a folder the SessionStart hook writes the record, status's reader
 # reads it (no socket at that address here, so the notice names that), verify reads the key through the same folder
-# test, and the SessionEnd hook removes the record.
+# test, and the SessionEnd hook removes the record. bash itself prints one line at its start in such a folder
+# ("shell-init: error retrieving current directory: ..."), before the hook's script runs: mtinit takes that line
+# off, and anything else the hooks print still fails the case.
 mkdir "$mt/cwd-gone"; mkdir -m 700 "$mt/addr-cwd"
+mtinit() { printf '%s\n' "$1" | sed '/^shell-init: error retrieving current directory: /d'; }
 mtcw=$(printf 'w1\tuntaken\tthere is no socket at that address\tuds:/tmp/cc-socks-333/790.sock')
 n888cw=$(cd "$mt/cwd-gone" && rmdir "$mt/cwd-gone" && {
-  o=$(printf '{"hook_event_name":"SessionStart","source":"startup"}' | env CLAUDE_CODE_MESSAGING_SOCKET=/tmp/cc-socks-333/790.sock $SRC/lib/message_tag.sh record "$mt/addr-cwd" w1 2>&1); r=$?
+  o=$(printf '{"hook_event_name":"SessionStart","source":"startup"}' | env CLAUDE_CODE_MESSAGING_SOCKET=/tmp/cc-socks-333/790.sock $SRC/lib/message_tag.sh record "$mt/addr-cwd" w1 2>&1); r=$?; o=$(mtinit "$o")
   a=$(cut -f1 "$mt/addr-cwd/w1" 2>/dev/null)
   [ $r = 0 ] && [ -z "$o" ] && [ "$a" = uds:/tmp/cc-socks-333/790.sock ] || echo "[record: rc=$r $a $(mtone "$o" 80)]"
   o=$(ruby --disable-gems $SRC/lib/message_tag.rb notices "$mt/addr-cwd" w1=790 2>&1)
   [ "$o" = "$mtcw" ] || echo "[notices: $(mtone "$o" 120)]"
   o=$(ruby --disable-gems $SRC/lib/message_tag.rb verify "$mtkey" < $mt/em.msg 2>&1)
   [ "${o#verified team=tt role=em }" != "$o" ] || echo "[verify: $(mtone "$o" 120)]"
-  o=$(printf '{"hook_event_name":"SessionEnd","reason":"logout"}' | env CLAUDE_CODE_MESSAGING_SOCKET=/tmp/cc-socks-333/790.sock $SRC/lib/message_tag.sh clear "$mt/addr-cwd" w1 2>&1); r=$?
+  o=$(printf '{"hook_event_name":"SessionEnd","reason":"logout"}' | env CLAUDE_CODE_MESSAGING_SOCKET=/tmp/cc-socks-333/790.sock $SRC/lib/message_tag.sh clear "$mt/addr-cwd" w1 2>&1); r=$?; o=$(mtinit "$o")
   [ $r = 0 ] && [ -z "$o" ] && [ ! -e "$mt/addr-cwd/w1" ] || echo "[clear: rc=$r $(mtone "$o" 80)]"
 } || echo "[the current folder could not be removed]")
 [ -z "$n888cw" ] && ok "from a current folder that was removed, the SessionStart hook records the address, status's reader reads the record, verify reads the key, and the SessionEnd hook removes the record (#888)" \
