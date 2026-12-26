@@ -2099,6 +2099,19 @@ cmd_up() {
     out_to "$settings" cfg settings "$r" || die "could not write the settings file $settings"
     chmod 0444 "$settings" 2>/dev/null || die "could not make the settings file $settings read-only"
 
+    # The seat's MCP config (#242), the servers its role is granted and no other. The old file is removed by its
+    # exact path at every start, and a new one is kept only for a seat with a grant: a seat that lost its grant
+    # has no file left, and one that gained it has the new one, so a change to the grants holds from the seat's
+    # next up. The seat's --mcp-config names this path (claude_args), so the file is there before the launch.
+    mcpf="$STATE/mcp/$r.json"
+    rm -f "$mcpf" 2>/dev/null || die "could not remove the old file $mcpf"
+    out_to "$mcpf" cfg mcp_config "$r" || die "could not write the MCP config file $mcpf"
+    if [ -s "$mcpf" ]; then
+      chmod 0444 "$mcpf" 2>/dev/null || die "could not make the MCP config file $mcpf read-only"
+    else
+      rm -f "$mcpf" 2>/dev/null || die "could not remove the empty file $mcpf"
+    fi
+
     # The prompt, the kickoff and the launch script are removed by their exact paths too, before
     # each is written: > follows a link at the file, so up would write wherever a link a seat put
     # there points (#194, sec on #174). rm -f removes the link itself, never what it points at.

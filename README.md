@@ -95,6 +95,12 @@ can change any prompt.
   are Edit-denied, and a seat may edit only its own progress note.
 - When other teams run on the machine, their state is denied to every seat, and the message log is denied to every
   seat but the manager.
+- A seat gets no optional tool server (MCP) unless the team file grants it: not the servers of your own
+  Claude Code configuration, your plugins' servers or your account's connectors, and not the browser tools.
+  To grant one, define the server under `mcp_servers` and name it in the role's `mcp:` list, one line per
+  seat: that seat gets that server and no other. `./fabrikito check` lists what each seat is granted, and a
+  seat picks up a change at its next `up`
+  ([Safety](docs/safety.md#tool-servers-a-seat-is-granted)).
 - Messages and their `[from <role>]` labels are claims, not identities. The prompt tells seats to act only
   on messages from roster names, and a kickoff is labelled `[from launcher]` so it never reads as you
   typing.

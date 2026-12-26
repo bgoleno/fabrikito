@@ -7,7 +7,7 @@ Each seat starts with a generated settings file, `.state/<team>/settings/<role>.
 role's (team first; a role can add or tighten a rule, never loosen one), plus what fabrikito adds:
 
 - an `Edit` deny on the files that would change a seat's next start or its live rules: the generated
-  settings, launchers and prompts, the message log and its trace (`messages-trace.log`, [#303](../../../issues/303)) and the gate's state, the team file, its
+  settings, launchers, prompts and tool-server files (`mcp/`, [#242](../../../issues/242)), the message log and its trace (`messages-trace.log`, [#303](../../../issues/303)) and the gate's state, the team file, its
   host file (`<team>.host.yaml`, [#768](../../../issues/768), whether or not there is one yet) and its prompts, the launcher (`fabrikito`, `lib/`, `roles/`, `plugin/`), any plugin given with `--plugin-dir`
   in `args`, and the claude `wrapper` (its whole `.app` bundle, if it is in one), the main checkout's `.mcp.json`, `.claude/settings.json`,
   `.claude/settings.local.json`, `.claude/CLAUDE.md`, and `.claude/hooks/`, `rules/`, `skills/`,
@@ -26,8 +26,10 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   under the main checkout. A path that runs through a symlink is denied both as configured and as its
   real path, which stops `rm` and `mv` of a protected link; repointing a link with `ln -sf` is not a
   file command Claude Code checks, and is not stopped (checked on 2.1.316). The seat's own `.mcp.json`
-  stays editable as project work; its servers normally need approval in a startup dialog, but with a
-  user setting such as `enableAllProjectMcpServers` on they load unprompted at the next start;
+  stays editable as project work. A seat does not load it ([Tool servers a seat is
+  granted](#tool-servers-a-seat-is-granted)), except a seat with `mcp: inherit`: there its servers normally
+  need approval in a startup dialog, but with a user setting such as `enableAllProjectMcpServers` on they
+  load unprompted at the next start;
 - an `ask` on any push to the base branch (from `repo.base`), forced or not, since changes land through
   PRs. It is an early warning for a project whose base branch has no protection. The real control is a
   ruleset on the base branch that blocks force-push and deletion and requires a PR; where one exists,
@@ -209,6 +211,9 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   it never quotes the log anywhere, and sends the EM and one triage holder (`sec` by default) only a
   pointer to what it saw: the team and the time of the log line, and its line number when several lines
   share that time ([#862](../../../issues/862));
+- the flags and rules that decide which optional tool servers (MCP) a seat loads
+  ([#242](../../../issues/242)): none unless the team file grants one. See [Tool servers a seat is
+  granted](#tool-servers-a-seat-is-granted);
 - with `releases:` in the team file or its host file ([#195](../../../issues/195)), an `Edit` deny on every
   fabrikito checkout in that folder, where teams pinned to a release run from
   ([Pinned releases](pinned-release.md)): each checkout's `fabrikito`, `factory.sh`, `lib/`, `roles/` and
@@ -448,6 +453,64 @@ with the key and never its value ([#591](../../../issues/591)):
 
 That list is not every way a settings file changes a seat (`env` alone can change what the seat's own commands run,
 through `PATH` for one), so a file they do not name still needs the review.
+
+## Tool servers a seat is granted
+
+A session you start yourself loads every optional tool server (MCP) your Claude Code configuration names:
+your own servers, a project's `.mcp.json`, your plugins' servers, your account's connectors, and the browser
+tools (Claude in Chrome) where they are on. A seat loads none of them unless the team file grants it
+([#242](../../../issues/242)). What each seat gets, from its role's `mcp:` key:
+
+| `roles.<id>.mcp` | The seat is started with | Rules fabrikito adds |
+|---|---|---|
+| absent (the default) | `--strict-mcp-config`, `--no-chrome` | deny `mcp__*` |
+| `[docs]`, a list of names from `mcp_servers` | `--strict-mcp-config`, `--mcp-config=<state>/mcp/<role id>.json`, `--no-chrome` | deny `mcp__claude-in-chrome__*` |
+| a list that holds `browser` | `--strict-mcp-config`, `--chrome`, and `--mcp-config=...` when the list names a server too | ask `mcp__claude-in-chrome__*`, unless the role has `mcp_no_ask: [browser]` |
+| `inherit` | nothing | none |
+
+- **Granting a server.** Define it once under the top-level `mcp_servers`, in the shape of an entry of a
+  `.mcp.json` file (a `command`, or a `url`), and name it in the role's `mcp:` list, one line per seat
+  ([`teams/example.yaml`](../teams/example.yaml) has a commented example). `up` writes that role's servers,
+  and no others, to `<state>/mcp/<role id>.json`, read-only, and removes the file of a seat that has no
+  grant. The file is in every seat's `Edit` denies. `check` shows each seat's grant on its `mcp  :` line.
+- **A change takes effect at the seat's next `up`.** A running seat keeps the servers it started with.
+- **A team file written before this key keeps working,** and gets the default: its seats lose the servers they
+  took from your configuration at their next `up`. `check` shows `mcp  : none` for each seat, and for a role
+  whose `allow` names a server's tools (`mcp__<server>__...`) and has no grant for it, a `note` with the line
+  to add.
+- **Secrets.** Never write one in the team file. Write `${VAR}` (or `${VAR:-default}`) in the definition:
+  the file `up` writes holds that text, and Claude Code puts the value in when the seat starts, from the
+  seat's own environment. A variable that is not set there is left as the text, and the server still starts
+  (on 2.1.316 only the debug log says so).
+- **The browser tools** act in your own browser, signed in as you, so the `browser` grant comes with an ask on
+  them, which holds in every permission mode. `mcp_no_ask: [browser]` on the role takes the ask away.
+- **One tool of a granted server.** The role's `permissions` take MCP tools as any other: a deny on
+  `mcp__tracker__delete_issue` keeps that tool from the seat, and an ask on `mcp__tracker__*` makes the seat
+  wait for you before each call.
+- **`mcp: inherit` fails open.** The seat loads what a session of your own would, and only its deny rules
+  limit that; `check` says so on the seat's line. It is the only way to give a seat one of your account's
+  connectors: a connector cannot be defined under `mcp_servers`, so connectors cannot be granted one at a
+  time. Narrow an inherit seat with a deny for each server it must not use (`mcp__<server>__*`).
+- **What stops `up` and `check`:** a name in `mcp:` that `mcp_servers` does not have; a grant beside a deny
+  that takes all of that server's tools (`mcp__*` or `mcp__<server>__*`, in the team's `permissions` or the
+  role's), since the seat would start the server and have none of its tools; a server named `inherit`,
+  `browser` or `claude-in-chrome`, or with a character outside letters, digits, `-` and `_`, or a double
+  underscore; `mcp_no_ask` without the `browser` grant; and `--mcp-config`, `--strict-mcp-config`, `--chrome`
+  or `--no-chrome` in `args`.
+
+Checked on Claude Code 2.1.316, with throwaway servers, in seats started by `up` in `bypassPermissions`:
+a granted seat called its server's tool, the seat beside it had no such tool, and an ask on a tool held in
+`bypassPermissions` and in `auto`. `--strict-mcp-config` with no file loaded no server of the user's, of the
+project's `.mcp.json`, of a plugin or of the account. It did not turn the browser tools off in a seat on a
+machine where they are on by default; `--no-chrome` did, which is why a seat without the `browser` grant
+gets both. Not checked: the ask on the browser tools themselves, `mcp: inherit` in a seat, a `${VAR}` in a
+seat or in a `url` (it was checked in the `args` and `env` of a server, in a session started by hand), and
+any other version.
+
+A grant decides what the seat's own session loads when it starts. Like the other rules it is an accident
+guard: it does not limit what a granted server can reach once it runs, nor what a command the seat runs
+can start. Claude Code's built-in tools that act on your account without a tool server are not part of a
+grant ([#897](../../../issues/897)).
 
 ## Second security seat
 

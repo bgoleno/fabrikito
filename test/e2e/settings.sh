@@ -12,15 +12,17 @@ echo "--- generated settings"
 perms() { ruby -rjson -e 'p = JSON.parse(File.read(ARGV[0]))["permissions"] || {}; %w[deny ask allow].each { |k| l = (p[k] || []).reject { |r| r.start_with?("Edit(//", "Bash(git push ", "Bash(git -C ", "Bash(tmux ", "Bash(env ", "Bash(pkill ", "Bash(killall ") || r =~ %r{\ARead\(//.*/state/(messages\.log|(triage|say)/\*\*)\)\z} || r =~ %r{\ARead\(//.*/secstate/(messages\.log|(triage|notes|key)/\*\*)\)\z} || r =~ %r{\ARead\(//.*/\.state/tt/(messages\.log|(triage|notes|say|key)/\*\*)\)\z} }; puts "#{k}=#{l.join(" | ")}" }; puts "disable=#{p["disableBypassPermissionsMode"]}"' "$1" 2>&1; }
 # rules <file> <deny|ask|allow>: one rule per line
 rules() { ruby -rjson -e 'puts((JSON.parse(File.read(ARGV[0]))["permissions"] || {})[ARGV[1]] || [])' "$1" "$2"; }
-want_em='deny=Read(//**/.env) | Bash(touch tt-deny*)
+# The deny on mcp__* is fabrikito's, for a seat that is granted no optional tool server (#242): neither role
+# of this team has an mcp key.
+want_em='deny=Read(//**/.env) | Bash(touch tt-deny*) | mcp__*
 ask=Bash(gh pr merge *)
 allow=Bash(npm test)
 disable='
-want_w1='deny=Read(//**/.env) | Bash(touch tt-deny*) | Bash(gh pr merge *)
+want_w1='deny=Read(//**/.env) | Bash(touch tt-deny*) | Bash(gh pr merge *) | mcp__*
 ask=
 allow=Bash(npm test) | Bash(make *)
 disable=disable'
-[ "$(perms $T/state/settings/em.json)" = "$want_em" ] && ok "em.json: the team rules only" || { bad "em.json rules"; perms $T/state/settings/em.json; }
+[ "$(perms $T/state/settings/em.json)" = "$want_em" ] && ok "em.json: the team rules, and the deny on mcp__* of a seat with no grant" || { bad "em.json rules"; perms $T/state/settings/em.json; }
 [ "$(perms $T/state/settings/w1.json)" = "$want_w1" ] && ok "w1.json: team + role merged, duplicate dropped, team ask shadowed by the role deny dropped, bypass disabled for a non-bypass mode" || { bad "w1.json rules"; perms $T/state/settings/w1.json; }
 [ "$(fs_mode $T/state/settings/em.json)" = 444 ] && ok "settings file is read-only (0444)" || bad "settings file mode $(fs_mode $T/state/settings/em.json)"
 # Edit denies the launcher adds for files that change a seat's next start or its live rules. Paths
@@ -32,7 +34,7 @@ RHC=$(cd ~/.claude 2>/dev/null && pwd -P) || RHC=$RH/.claude
 RTMP=$(cd /tmp && pwd -P)
 case $RT in "$e2e_real"/*) [ "$T" != "$RT" ] && ok "the scratch path has two spellings, both under TMPDIR" || bad "the scratch path has one spelling: $T" ;; *) bad "the scratch folder's real path $RT is not under TMPDIR $e2e_real" ;; esac
 missing=""
-for p in "$RT/state/settings/**" "$RT/state/launch/**" "$RT/state/prompts/**" "$RT/state/messages.log" "$RT/state/messages-trace.log" "$RT/team.yaml" \
+for p in "$RT/state/settings/**" "$RT/state/launch/**" "$RT/state/prompts/**" "$RT/state/mcp/**" "$RT/state/messages.log" "$RT/state/messages-trace.log" "$RT/team.yaml" \
   "$RSRC/roles/common.md" "$RSRC/fabrikito" "$RSRC/factory.sh" "$RSRC/lib/**" "$RSRC/roles/**" "$RSRC/plugin/**" "$RT/bin/wrap" \
   "$RT/repo/.claude/settings.json" "$RT/repo/.claude/settings.local.json" "$RT/repo/.claude/skills/**" "$RT/repo/.claude/agents/**" "$RT/repo/.claude/commands/**" \
   "$RT/repo/.mcp.json" "$RT/repo/.claude/hooks/**" "$RT/repo/.claude/CLAUDE.md" "$RT/repo/.claude/rules/**" \
@@ -1072,7 +1074,7 @@ snap() { (cd "$1" && find . -exec perl -e 'for (@ARGV) { my @s = lstat; printf "
 tmux kill-session -t '=ts-sec' 2>/dev/null
 cpd=$(cd $T/secstate && ls -d bin/claude-*/ 2>/dev/null | head -1); cpd=${cpd%/}
 [ -n "$cpd" ] || bad "no claude copy folder under $T/secstate/bin to test"
-for sd in triage notes settings launch prompts bin setup gate $cpd; do
+for sd in triage notes settings launch prompts bin setup mcp gate $cpd; do
   sn=$T/sentinel-${sd//\//-}; mkdir -p $sn && echo keep > $sn/kept.md && chmod 755 $sn; before=$(snap $sn)
   had=; if [ -e $T/secstate/$sd ]; then had=1; mv $T/secstate/$sd $T/secstate/$sd.real; fi
   ln -s $sn $T/secstate/$sd
