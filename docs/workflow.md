@@ -183,9 +183,9 @@ enforces them.
 - **Review sized to the risk** (the owner's decision, [#254](../../../issues/254)). A change gets one
   reviewer by default, a tech lead. `qa` or `sec` joins only when the change touches permissions,
   hooks or merge steps, or a reviewer names a risk with a `Requires:` line; a file on
-  `fabrikito:merge-train`'s list of security-sensitive changes still requires a triage holder (`sec`
-  unless the team file names others, [#616](../../../issues/616)), a renamed file counted by its old path
-  as well as its new one ([#556](../../../issues/556)). The engineering
+  `fabrikito:merge-train`'s list of security-sensitive changes still requires `sec`. Where the
+  team file names other triage holders, one of them counts ([#616](../../../issues/616)), and a renamed
+  file counts by its old path as well as its new one ([#556](../../../issues/556)). The engineering
   manager names them on the brief's `Reviewers:` line
   ([`fabrikito:assign`](../plugin/skills/assign/SKILL.md) step 5), and the engineer asks only those.
   A live check that starts seats in a throwaway team (never the team's own) needs a named risk the
