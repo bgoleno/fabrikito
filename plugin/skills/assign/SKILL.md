@@ -114,7 +114,7 @@ anything.
 
 ## Stop and ask when
 - You are not the role that assigns work, or your role prompt does not list the brief's fields.
-- The issue has no acceptance criteria, or depends on unmerged work the seat cannot avoid.
+- The issue has no acceptance criteria. (Unmerged work it depends on goes on the `Needs:` line.)
 - The seat is not in the roster or is not up.
 - Your role prompt's limits stop the assignment (work in flight, or overlapping lines for work that
   changes files) and you cannot sequence around them.

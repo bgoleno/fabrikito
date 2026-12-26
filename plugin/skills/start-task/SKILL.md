@@ -41,9 +41,9 @@ in at the start of a task, and does not restate them. Where the two differ, the 
      boundaries or your reviewers.
    - Note each acceptance criterion and what the issue depends on.
    - If the brief's `Needs:` names something that is not on the base yet, write `Status: waiting:`
-     in your progress note with each need still open, tell the EM, and stop until they are in. A
-     dependency the brief does not name there: ask the EM whether the work needs it, and wait for
-     the answer.
+     in your progress note with each need still open, tell the EM, and stop until they are in.
+   - If the issue depends on something that is not on the base yet and the brief's `Needs:` does
+     not name it, ask the EM whether the work needs it, and stop until the EM answers.
    - Read the contribution guide and any `CLAUDE.md` or `AGENTS.md` if you have not this session.
 4. **Check the build** on the base ref, before any change of yours:
    - The base the brief names must be the base branch your role prompt names, because it goes into
@@ -123,7 +123,8 @@ the EM saying why.
   takes assigned documentation issues.
 - No message from the EM or the owner assigned you the issue (an issue comment alone is not enough),
   or your note holds another task in flight.
-- A need on the brief's `Needs:` line is not on the base yet; where you cite the base's merge gate, the base has no passing merge
+- A need on the brief's `Needs:` line is not on the base yet, or the issue depends on something not
+  on the base that the brief's `Needs:` does not name (until the EM answers); where you cite the base's merge gate, the base has no passing merge
   gate on record whose base citation names it (a lower merge of a stack has none), or a quick check
   fails on the base; where your Testing section says to run the whole gate on the base, any of its
   checks fails there.
