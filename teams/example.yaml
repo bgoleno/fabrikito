@@ -133,6 +133,11 @@ sessions:
     # owner's own included, so a seat's note would reach all of them without review. true: the
     # fabrikito sets nothing and Claude Code's own settings decide.
     # auto_memory: false
+    # Claude Code's agent teams (experimental) are off in every seat unless this is true (a role can
+    # override it): the seat's settings set CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS to 0, or to 1 with
+    # teammateMode in-process, so teammates never split the seat's pane. A role with it gets one line in its
+    # prompt on when a team fits. See docs/safety.md.
+    # agent_teams: false
 
 # What `up` shows once the seats are running, and what `./fabrikito view` shows any time: a new
 # iTerm tab with every running seat in a pane. The primary seat is on the left at the full height
@@ -321,7 +326,8 @@ permissions:
 # edit and `up` after it: seats started from the old file keep their old names (status names them as
 # LEFTOVER, and down --yes stops them). See docs/team-file.md.
 # Each seat costs tokens while it works, so start only the seats a task needs: docs/right-sizing.md.
-# Optional per role: `gate_on_stop:` (see repo.gate), `model:`, `effort:` and `permission_mode:` (override sessions.claude),
+# Optional per role: `gate_on_stop:` (see repo.gate), `model:`, `effort:`, `permission_mode:`, `auto_memory:` and
+# `agent_teams:` (override sessions.claude),
 # `permissions:` (added to the team's), `session:` (tmux name; no `.`, `:` or `#`, and no `$` first), `kickoff:` (first message),
 # `skills:` (skills to name in the seat's prompt, below), `may_merge:` (below), `triage:` (below),
 # `limits:` (memory, above), `mcp:` and `mcp_no_ask:` (tool servers, below).

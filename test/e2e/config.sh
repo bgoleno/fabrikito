@@ -228,6 +228,18 @@ mk "auto_memory: true" "" ", auto_memory: false"
 [ "$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/v.yaml settings em | am)" = 'false "1"' ] && ok "auto memory: a role's auto_memory: false wins over sessions.claude.auto_memory: true" || bad "auto memory: role override"
 mk "auto_memory: true"
 $S -c $T/v.yaml check >/dev/null 2>&1 && [ "$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/v.yaml settings em | am)" = 'nil nil' ] && ok "auto memory: sessions.claude.auto_memory: true turns it back on for every seat" || bad "auto memory: team switch"
+# Agent teams (#12): an experimental Claude Code feature, off in every seat unless the team file turns it on for the
+# team (sessions.claude.agent_teams) or a role, the role's key winning. On: the env variable 1 and teammateMode
+# in-process, so teammates never split the seat's own tmux pane. Off: the variable 0, which outranks one the owner set.
+at12() { TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/v.yaml settings em | ruby -rjson -e 's = JSON.parse(STDIN.read); puts [s.dig("env", "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS").inspect, s["teammateMode"].inspect].join(" ")'; }
+reject "a non-boolean sessions.claude.agent_teams" "sessions.claude.agent_teams must be true or false" "agent_teams: maybe"
+reject "a non-boolean roles.<id>.agent_teams" "roles.em.agent_teams must be true or false" "" "" ", agent_teams: 1"
+mk "" "" ", agent_teams: true"
+$S -c $T/v.yaml check >/dev/null 2>&1 && [ "$(at12)" = '"1" "in-process"' ] && ok "agent teams: a role's agent_teams: true sets env CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 and teammateMode in-process (#12)" || { bad "agent teams: role on (#12)"; at12; }
+mk "agent_teams: true"
+[ "$(at12)" = '"1" "in-process"' ] && ok "agent teams: sessions.claude.agent_teams: true turns it on for every seat (#12)" || { bad "agent teams: team on (#12)"; at12; }
+mk "agent_teams: true" "" ", agent_teams: false"
+[ "$(at12)" = '"0" nil' ] && ok "agent teams: a role's agent_teams: false wins over sessions.claude.agent_teams: true: env 0, no teammateMode (#12)" || { bad "agent teams: role off over team on (#12)"; at12; }
 REPO_EXTRA='gate: "true"' reject "a non-boolean gate_on_stop" "gate_on_stop must be true or false" "" "" ", gate_on_stop: yes please"
 REPO_EXTRA='gate: ""' reject "an empty gate" "repo.gate must be a non-empty command" ""
 REPO_EXTRA='gate: "true", gate_timeout: 0' reject "a zero gate_timeout" "repo.gate_timeout must be a positive whole number of seconds" ""
@@ -517,7 +529,9 @@ REPO_EXTRA='docs_repos: [a/1, a/2, a/3, a/4, a/5, a/6, a/7, a/8, a/9, a/10, a/11
 # #117 line limit, with the skills the issue lists, the merge denies and no warning about merging.
 # Every call names a state folder of its own, alone in its root: the auto team limit (#422) counts the teams
 # beside it, and $T, the root of the run's $T/state, has the states earlier cases made.
-mkdir -p $T/exw/teams $T/exw/state; sed -e "s#/path/to/your/checkout#$T/repo#g" -e 's#^  \# \(dw:\)#  \1#; /^  #   /s/^  #   /    /' -e 's#^  \# docs_repos:#  docs_repos:#' -e "s#\.\./roles#$SRC/roles#" $SRC/teams/example.yaml > $T/exw/teams/t.yaml
+# repo.github is the run's own, as for every team file here: em's folder becomes the run's clone, whose origin check
+# compares with repo.github (#408). Only that line changes: the case reads owner/name-docs in the prompt below.
+mkdir -p $T/exw/teams $T/exw/state; sed -e "s#/path/to/your/checkout#$T/repo#g" -e 's|^  github: owner/name |  github: local/origin.git |' -e 's#^  \# \(dw:\)#  \1#; /^  #   /s/^  #   /    /' -e 's#^  \# docs_repos:#  docs_repos:#' -e "s#\.\./roles#$SRC/roles#" $SRC/teams/example.yaml > $T/exw/teams/t.yaml
 exc="env TEAM_STATE_DIR=$T/exw/state ruby $SRC/lib/team_config.rb $T/exw/teams/t.yaml"; nw=$($exc render dw 2>&1 | wc -l | tr -d ' ')
 # No warning, but one on a host under 8 GB, the smallest supported (#667): with under about 4.7 GB of RAM,
 # check rightly warns that the auto team limit (RAM minus the 25% reserve) is under a job of the default
@@ -534,6 +548,53 @@ done
 for sk in fabrikito:merge-train fabrikito:review-pr fabrikito:verify-behavior fabrikito:security-triage fabrikito:assign; do
   $exc render dw 2>&1 | grep -qF "\`$sk\`" && bad "the example writer seat lists $sk, which a writer must not use" || ok "the example writer seat does not list $sk"
 done
+# The writer leaves room for a project prompt (#347): a team adds its specifics in prompts.project, and one of
+# 15 lines renders 16 in every seat (a blank line comes with it), so the writer with it stays within the #117
+# limit, and prompts.warning, the line check prints for a prompt over that limit, does not name dw. The case
+# holds the writer's own room only: the same project prompt goes into every seat, so another role's prompt
+# over the limit (em's, which roles/em.md sets) is that role's question, not the writer's. The warning lists
+# each role as `<id> (<lines>)`, after `warning: ` or `, ` (prompts_warning in lib/team_config.rb).
+printf 'Project line %s.\n' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 > $T/exw/project15.md
+sed "s#^  \# project: .*#  project: $T/exw/project15.md#" $T/exw/teams/t.yaml > $T/exw/teams/t15.yaml
+ex15="env TEAM_STATE_DIR=$T/exw/state ruby $SRC/lib/team_config.rb $T/exw/teams/t15.yaml"; n15=$($ex15 render dw 2>&1 | wc -l | tr -d ' ')
+$ex15 render dw 2>&1 | grep -qxF 'Project line 15.' && [ "${n15:-0}" -le 199 ] && ! $ex15 get prompts.warning 2>&1 | grep -qE '(^warning: |, )dw \(' \
+  && ok "the example writer seat with a project prompt of 15 lines renders within the limit ($n15 of 199 lines), and check's prompt warning does not name dw" \
+  || { bad "the example writer seat has no room for a 15-line project prompt ($n15 lines)"; $ex15 get prompts.warning 2>&1 | tail -2; }
+# Three rules of the writer's own prompt (#352), each held in the one `- ` bullet that carries it, its wrapped
+# lines joined onto one line, as the #342 cases read em's prompt: a search of the whole prompt would stay green
+# if the sentence moved out of its bullet or another part said the words. Each string is one part of the rule.
+# dw352 <anchor> <string>...: the bullet holding the anchor holds every string; prints the first one missing.
+dw352() {
+  local an=$1 b s; shift
+  b=$($exc render dw 2>&1 | awk -v n="$an" '
+    function out() { if (b != "" && index(b, n) && !f) { print b; f = 1 } b = "" }
+    /^- / { out(); b = $0; next }
+    /^  / && b != "" { sub(/^ +/, ""); b = b " " $0; next }
+    { out() }
+    END { out() }')
+  [ -n "$b" ] || { printf '%s' "$an"; return 1; }
+  for s in "$@"; do case "$b" in *"$s"*) ;; *) printf '%s' "$s"; return 1;; esac; done
+}
+dwm=$(dw352 'A screenshot is taken only from' 'throwaway instance you start yourself' 'test harness' "never from the owner's instance" 'alt text' \
+  'personal data' 'credential' 'token' 'internal host name' 'real account') \
+  && ok "the writer prompt's screenshot rule: only from a throwaway instance or the test harness, alt text, and no personal data, credential, token, internal host or real account (#352)" \
+  || bad "the writer prompt's screenshot bullet lacks: $dwm (#352)"
+dwm=$(dw352 'more public than the project' '`gh repo view <owner/name> --json visibility`' 'before you write project material there') \
+  && ok "the writer prompt checks a documentation repository's visibility before writing project material there (#352)" \
+  || bad "the writer prompt's visibility bullet lacks: $dwm (#352)"
+dwm=$(dw352 'Hard rules 2 and 8 apply to every listed repository' 'write every git command as `git -C <clone> ...`' \
+  '`git -C <clone> push origin <branch>:<branch>`' 'a command of its own' 'after reading the branch name' '`git -C <clone> commit -F <file>`') \
+  && ok "the writer prompt writes every git command in a clone as git -C <clone>, the push a command of its own after reading the branch name, the commit with -F (#352)" \
+  || bad "the writer prompt's docs-repository bullet lacks: $dwm (#352)"
+# Three rules the shorter writer prompt (#347) must keep, as no other part of the writer's prompt holds them
+# (tl2 on #848): the writer takes assigned issues, which start-task's and ready-for-review's step 0 check (#352);
+# it sends a page stale or wrong outside its issue to the EM, and fixes its own issue's pages; when blocked it
+# tells the EM what it needs and stops.
+dwm=$(dw352 'Meet each assigned issue' "Meet each assigned issue's acceptance criteria exactly") &&
+  dwm=$(dw352 'Keep a change small' 'Report each page you find stale or wrong outside your issue to the EM' 'instead of fixing it in the same PR') &&
+  dwm=$(dw352 'Gate, PR and review request follow' 'If you are blocked, tell the EM exactly what you need and stop') \
+  && ok "the writer prompt takes assigned issues, reports a page stale or wrong outside its issue to the EM, and stops to tell the EM when blocked (#347)" \
+  || bad "the writer prompt lacks: $dwm (#347)"
 # Two roles that resolve to one working folder (#411): a worktree is its seat's own, so check refuses when
 # either is a worktree seat, naming both roles, with the folders compared as real paths. Two project roles
 # on one folder get a note, not a refusal. wd411 <role lines...>: a team file with those roles after em.
