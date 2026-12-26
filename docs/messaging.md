@@ -489,7 +489,8 @@ seat checks a tag yet: that is the next step of #311.
   `<\/cross-session-message>`), and a forwarded message that quotes a wrapper still verifies. A reader
   names a message by its id, the first 12 hex digits of the MAC. The recipient is not in the tag, and a
   tag has no age limit. The hook reads the key from its file at each send and holds it only in memory:
-  it is in no command line, environment or output.
+  it is in no command line, environment or output. It opens the key by its name in the key's folder as
+  tested, as it opens a record (below), so a folder put at that path after the test is never the one read.
 - **Who is a teammate.** `to` is a roster session name (with or without a ` [ref]`), an address recorded
   for a seat of the team (below), or a `uds:` address the lookup finds to be a roster seat's claude.
   - A recorded address counts while the socket there is the one the record was written for: a socket of
@@ -551,7 +552,11 @@ seat checks a tag yet: that is the next step of #311.
   why: a record that is missing, one the hook does not read (a link, a FIFO, a hard link, over 4096 bytes),
   one that names another process, or one with the claude's process id that the hook does not take (no socket
   at the address, one made after the record, a time that does not parse). `status` reads the records as the
-  hook does. A reply to that seat by its address then costs the lookup (at most 2 s) instead of a file read.
+  hook does, and takes a record by the hook's own test: the process id at the end of its address is the
+  claude's, and the socket at that address is this user's, made no later than the record. `status` cannot
+  learn the claude's socket folder, so a record in another folder with that process id and an older socket
+  of this user's there gets no notice; such a record is never taken for a send, whose `to` is the real
+  socket. A reply to that seat by its address then costs the lookup (at most 2 s) instead of a file read.
   That the address is in the session-start hook's environment, and that it stays the same for a session,
   is a live check this repository has not yet run.
 - **Checking a tag by hand.** `ruby lib/message_tag.rb verify <key file>` reads a message on stdin and

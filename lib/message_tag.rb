@@ -102,25 +102,36 @@ module MessageTag
   # The key, or raises with why it cannot be used. Its folder must be a real folder of this user's, for its owner
   # only, and the file is opened without following a link and without waiting on a FIFO; what was opened must be
   # this user's regular file, with one link, for its owner only, of KEY_BYTES: the tests check and up make on both
-  # (key_problem in lib/team_config.rb), made again here because either can change after up (sec on #877).
+  # (key_problem in lib/team_config.rb), made again here because either can change after up (sec on #877). The key is
+  # opened by its name in the folder tested (in_dir), as a record is, so a folder put at that path after the test is
+  # never the one read (sec on #907).
   def read_key(path)
-    d = File.lstat(File.dirname(path))
+    dir = File.dirname(path)
+    key = in_dir(dir) do |d|
+      raise 'the key folder is not for its owner only' unless (d.mode & 0o077).zero?
+
+      File.open(File.basename(path), File::RDONLY | File::NOFOLLOW | File::NONBLOCK) do |f|
+        st = f.stat
+        raise 'the key is not a regular file' unless st.file?
+        raise "the key is not this user's" unless st.uid == Process.euid
+        raise "the key has #{st.nlink} links" unless st.nlink == 1
+        raise 'the key is not for its owner only' unless (st.mode & 0o077).zero?
+        k = f.read(KEY_BYTES + 1).to_s
+        raise "the key is not #{KEY_BYTES} bytes" unless k.bytesize == KEY_BYTES
+
+        k
+      end
+    end
+    return key if key
+
+    # in_dir refused the folder: say why, from a second look. If that finds nothing wrong, the folder changed
+    # between in_dir's test and its entry.
+    d = File.lstat(dir)
     raise 'the key folder is a symlink' if d.symlink?
     raise 'the key folder is not a folder' unless d.directory?
     raise "the key folder is not this user's" unless d.uid == Process.euid
-    raise 'the key folder is not for its owner only' unless (d.mode & 0o077).zero?
 
-    File.open(path, File::RDONLY | File::NOFOLLOW | File::NONBLOCK) do |f|
-      st = f.stat
-      raise 'the key is not a regular file' unless st.file?
-      raise "the key is not this user's" unless st.uid == Process.euid
-      raise "the key has #{st.nlink} links" unless st.nlink == 1
-      raise 'the key is not for its owner only' unless (st.mode & 0o077).zero?
-      k = f.read(KEY_BYTES + 1).to_s
-      raise "the key is not #{KEY_BYTES} bytes" unless k.bytesize == KEY_BYTES
-
-      k
-    end
+    raise 'the key folder changed while it was read'
   rescue Errno::ENOENT
     raise 'there is no team key'
   rescue Errno::ELOOP, Errno::EMLINK
@@ -141,17 +152,28 @@ module MessageTag
     d = File.lstat(dir)
     return nil unless d.directory? && d.uid == Process.euid
 
+    # Dir.chdir with a block reads the current folder first (getcwd), to go back to it after the block. A process
+    # whose current folder was removed (a hook of a seat whose worktree was deleted under it) would fail there and
+    # take a record that is there as none (tl on #907), so it starts from / instead. The hooks and status give this
+    # module whole paths, so nothing else of theirs reads the current folder.
+    begin
+      Dir.pwd
+    rescue SystemCallError
+      Dir.chdir('/')
+    end
     Dir.chdir(dir) do
       c = File.stat('.')
-      return nil unless c.dev == d.dev && c.ino == d.ino
+      # What was entered is a folder of this user's too, whatever the device and inode say (tl on #907).
+      return nil unless c.directory? && c.uid == Process.euid && c.dev == d.dev && c.ino == d.ino
 
       yield d
     end
   end
 
-  # [[address, time], nil] for the record <role> in the current folder (in_dir), else [nil, [kind, why]]. Opened
+  # [[address, time], nil, stat] for the record <role> in the current folder (in_dir), else [nil, [kind, why]]. Opened
   # without following a link and without waiting on a FIFO; what was opened must be a regular file of this user's
   # with one link and at most RECORD_MAX bytes, read to that limit, which holds even if the file grew after the stat.
+  # The stat is of the file read, so a caller that then acts on the name can check it still names that file.
   def record_here(role)
     File.open(role, File::RDONLY | File::NOFOLLOW | File::NONBLOCK) do |f|
       st = f.stat
@@ -163,7 +185,7 @@ module MessageTag
       return [nil, [:unread, "it is over #{RECORD_MAX} bytes"]] if st.size > RECORD_MAX || s.bytesize > RECORD_MAX
 
       a, t = s.chomp.split("\t", 2)
-      a && !a.empty? ? [[a, t], nil] : [nil, [:none, 'it holds no address']]
+      a && !a.empty? ? [[a, t], nil, st] : [nil, [:none, 'it holds no address']]
     end
   rescue Errno::ENOENT
     [nil, [:none, 'there is none']]
@@ -480,9 +502,12 @@ def clear_hook(argv)
     if File.symlink?(role)
       File.unlink(role)
     else
-      r, = MessageTag.record_here(role)
+      r, _, st = MessageTag.record_here(role)
       mine = r && (a ? r[0] == a : (MessageTag.uds_parts(r[0]) || [])[1] == pid)
-      File.unlink(role) if mine
+      # Only while the name still holds the file read: a SessionStart hook's rename in between puts a fresh record
+      # there, which stays (tl on #907). The rest of the gap, from this lstat to the unlink, has no closer in ruby 2.6.
+      now = mine && (File.lstat(role) rescue nil)
+      File.unlink(role) if now && now.dev == st.dev && now.ino == st.ino
     end
   end
   0
