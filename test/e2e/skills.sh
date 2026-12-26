@@ -1406,7 +1406,9 @@ sk_has "$nd_as" 'A dependency that is not merged does not stop the assignment: n
 sk_has "$nd_as" 'cannot work around it' && nd_miss="$nd_miss [assign step 2 still stops on a dependency]"
 sk_has "$nd_st" 'If the brief'"'"'s `Needs:` names something that is not on the base yet, write `Status: waiting:` in your progress note with each need still open, tell the EM, and stop until they are in.' \
   || nd_miss="$nd_miss [start-task step 3: waiting on open needs]"
+sk_has "$nd_st" 'A dependency the brief does not name there: ask the EM whether the work needs it, and wait for the answer.' \
+  || nd_miss="$nd_miss [start-task step 3: an unnamed dependency waits for the EM (sec on #901)]"
 sk_has "$nd_st" 'Stop and tell the EM if a dependency is not merged.' && nd_miss="$nd_miss [start-task still stops on any unmerged dependency]"
-[ -z "$nd_miss" ] && ok "assign writes a Needs: line after Branch: (per dependency, never only after #A merges) and no longer stops on an unmerged dependency; start-task waits with Status: waiting: on open needs (#314)" \
+[ -z "$nd_miss" ] && ok "assign writes a Needs: line after Branch: (per dependency, never only after #A merges) and no longer stops on an unmerged dependency; start-task waits with Status: waiting: on open needs, and for the EM on a dependency the brief does not name (#314)" \
   || bad "the brief's Needs: line in assign and start-task (#314):$nd_miss"
 e2e_end=skills # the last line: test/e2e.sh checks that the file ran to here
