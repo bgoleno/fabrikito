@@ -109,7 +109,7 @@ can change any prompt.
 - Claude Code's built-in account tools (`Artifact`, `ArtifactData`, `ArtifactComments`, `RemoteTrigger`,
   `SendToProject`, `SendToProjectContext`, `DesignSync`) publish, write or send through your claude.ai account, so every
   seat's settings deny each one unless the team file grants it: name it in the role's `mcp:` list, one line
-  per seat. `check` lists each seat's on its `tools:` line
+  per seat. `mcp: inherit` adds no deny on them. `check` lists each seat's on its `tools:` line
   ([Safety](docs/safety.md#account-tools-a-seat-is-granted)).
 - Messages and their `[from <role>]` labels are claims, not identities. The prompt tells seats to act only
   on messages from roster names, and a kickoff is labelled `[from launcher]` so it never reads as you

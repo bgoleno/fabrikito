@@ -2089,8 +2089,14 @@ class TeamConfig
         server = n == BROWSER_GRANT ? BROWSER_SERVER : n
         # An account tool (#897) is covered by a deny of its bare name, or of Name(*), which Claude Code's
         # permission docs give as the same rule ("both match the whole tool"). Any other specifier, such as
-        # RemoteTrigger(...), narrows the granted tool, as a deny on one tool of a granted server does.
-        covers = ACCOUNT_TOOLS.include?(n) ? ->(r) { [n, "#{n}(*)"].include?(r) } : ->(r) { mcp_deny_covers?(r, server) }
+        # RemoteTrigger(...), narrows the granted tool, as a deny on one tool of a granted server does. A rule with
+        # no specifier that is a glob matching the name (Artifact*, *) covers it too, as a glob does for a server
+        # (tl on #897's pull request): check would otherwise list a tool the seat's deny takes away.
+        covers = if ACCOUNT_TOOLS.include?(n)
+                   ->(r) { r.is_a?(String) && (r == "#{n}(*)" || (!r.include?('(') && File.fnmatch(r, n))) }
+                 else
+                   ->(r) { mcp_deny_covers?(r, server) }
+                 end
         [['team', team_deny], ["roles.#{id}", role_deny]].each do |source, rules|
           rule = rules.find { |r| covers.call(r) }
           next unless rule

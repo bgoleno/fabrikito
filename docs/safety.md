@@ -545,7 +545,8 @@ not a complete list.
 - **A team file written before this keeps working,** and gets the default at its next `up`. A team-level
   `deny` on these names (the rule to add until fabrikito denied them) stays valid beside fabrikito's own; to
   grant one to a role, take its name out of that `deny` first, since a grant beside a deny of the same name
-  (or of `Name(*)`, which Claude Code reads as the whole tool) stops `up` and `check`. An `allow` or `ask` of
+  (or of `Name(*)`, which Claude Code reads as the whole tool, or of a glob with no specifier that matches
+  the name, such as `Artifact*`) stops `up` and `check`. An `allow` or `ask` of
   the team's on one of them, in a seat with no grant, is dropped beside the deny, and `check` names each such
   `allow` in a `note` with the line to add. A deny with another specifier, such as `RemoteTrigger(...)`,
   beside a grant narrows the tool and is kept.
