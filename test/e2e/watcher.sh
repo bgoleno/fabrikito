@@ -415,7 +415,10 @@ ServerWatch.record(ARGV[0], { 'pid' => '99999', 'start' => 'Mon Jan 01 00:00:00 
                               'team' => "#{ARGV[1]}/josé/t.yaml".b, 'mode' => 'own' }, 'its pid is gone', Time.now)
 RB
 wwerr=$(ruby $T/wwsn/enc.rb "$WR" $T/wwsn/we $T/wwsn 2>&1); wwerc=$?; wwrec=$(find $T/wwsn/we/stops -name '*.txt' | head -1)
-[ $wwerc = 0 ] && grep -qE '^processes: [0-9]+ of the user' "$wwrec" && grep -qF "  $wwst parent $$, started " "$wwrec" && grep -qF ", in /home/jos$(printf '\303\251'): $T/wwsn/bin/tmux -S" "$wwrec" \
+# The stand-in's own line, found by its pid: ps shows a script as its shell and then its path (/bin/sh .../tmux).
+wwl=$(grep -a "^  $wwst parent $$, started " "$wwrec" 2>/dev/null); wwe=$(printf '\303\251')
+case $wwl in *", in /home/jos$wwe: "*"$T/wwsn/bin/tmux -S "*) wwlok=1 ;; *) wwlok=0 ;; esac
+[ $wwerc = 0 ] && grep -qE '^processes: [0-9]+ of the user' "$wwrec" && [ $wwlok = 1 ] \
   && ok "a record with a non-ASCII byte in its socket path gets a snapshot with a non-ASCII working folder: joined as bytes, the watcher goes on (#325)" \
   || { bad "a record with a non-ASCII byte in its socket path gets a snapshot with a non-ASCII working folder: joined as bytes, the watcher goes on (#325) (rc=$wwerc)"; printf '%s\n' "$wwerr" | tail -2; ww_rec "$wwrec"; }
 # Any other error in the snapshot costs the snapshot only, with a line saying so; a ps that runs and fails is said
