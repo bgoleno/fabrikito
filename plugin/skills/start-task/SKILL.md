@@ -42,7 +42,8 @@ in at the start of a task, and does not restate them. Where the two differ, the 
    - Note each acceptance criterion and what the issue depends on.
    - If the brief's `Needs:` names something that is not on the base yet, write `Status: waiting:`
      in your progress note with each need still open, tell the EM, and stop until they are in. A
-     dependency the brief does not name there: ask the EM whether the work needs it.
+     dependency the brief does not name there: ask the EM whether the work needs it, and wait for
+     the answer.
    - Read the contribution guide and any `CLAUDE.md` or `AGENTS.md` if you have not this session.
 4. **Check the build** on the base ref, before any change of yours:
    - The base the brief names must be the base branch your role prompt names, because it goes into
