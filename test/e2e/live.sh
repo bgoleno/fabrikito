@@ -471,7 +471,8 @@ $LE down "$le329" >/dev/null 2>&1 || bad "test cleanup: live-env down $le329"
 # A run-exclusive inside a live environment takes the environment's own lock (#348), never the host's: a
 # throwaway seat that reaches a gate there would otherwise take a ticket in the host's queue and wait behind
 # the real team's runs. The host's lock here is a stand-in, held by a run that waits for a mark, and the
-# caller names it under both variables (#273). lrx [cmd...]: run-exclusive through live-env run (after cmd,
+# caller names it under both variables (#273). No case here starts a run-exclusive with FABRIKITO_RUN_LOCK
+# unset: a lib since 0.5.0 reads no old name (#911), so that run would go to the host's real default lock. lrx [cmd...]: run-exclusive through live-env run (after cmd,
 # such as env -u), bounded to 10 seconds; lq is the stand-in's queue count before, at most while it ran, and
 # after (0|0|0 when it never queued there), and lheld the lock the inner command was run under.
 lrl=$T/le-rl/run-exclusive.lock; mkdir -m 700 $T/le-rl; lle=$lereal/lock/run-exclusive.lock
@@ -494,9 +495,6 @@ if [ -e $T/le-rl.held ]; then
   lrx
   [ "$lq" = "0|0|0" ] && [ "$lheld" = "$lle" ] && ok "live-env run: a run-exclusive inside it runs under the environment's own lock, and never queues in the host's (its queue listed before, during and after: 0|0|0)" \
     || { bad "live-env run-exclusive and the host's lock (queue before|during|after: $lq; run under: ${lheld:-not run})"; cat $T/le-rx.err | tail -3; }
-  lrx env -u FABRIKITO_RUN_LOCK
-  [ "$lq" = "0|0|0" ] && [ "$lheld" = "$lle" ] && ok "live-env run: a run-exclusive inside it that reads only the old FACTORY_RUN_LOCK never queues in the host's lock either" \
-    || { bad "live-env run-exclusive with the old variable only (queue before|during|after: $lq; run under: ${lheld:-not run})"; cat $T/le-rx.err | tail -3; }
 else
   bad "live-env lock cases: the stand-in host lock was not taken"
 fi

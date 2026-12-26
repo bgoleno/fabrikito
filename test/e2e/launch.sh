@@ -379,20 +379,10 @@ ruby -rjson -e 'j = JSON.parse(File.read(ARGV[0])); j["permissions"]["deny"].rej
 [ -n "$kpg" ] && [ -f "$kpg" ] && [ -z "$kdn" ] && [ "${kpg#$PLUG/skills/knowledge/pages/}" != "$kpg" ] && ! kdeny $T/kn-noplug.json "$kpg" \
   && ok "a knowledge page (${kpg#$PLUG/}) is under the --plugin-dir every seat got, and its Edit is denied for every seat (em, w1) by the plugin/ deny, not by another" \
   || { bad "knowledge page under the plugin, Edit denied by the plugin/ deny (page: ${kpg:-none}; not denied for:$kdn)"; }
-echo "--- factory.sh shim (deprecated name, #261)"
-# The old name runs fabrikito with the same arguments and exit status, and says on stderr that it is deprecated.
-shim_new=$($S -c $T/team.yaml check 2>/dev/null); shim_new_rc=$?
-shim_old=$($SRC/factory.sh -c $T/team.yaml check 2>$T/shim.err); shim_old_rc=$?
-[ "$shim_old_rc" = "$shim_new_rc" ] && [ -n "$shim_old" ] && [ "$shim_old" = "$shim_new" ] && ok "shim: factory.sh check prints what fabrikito check prints, with the same exit status" || { bad "shim: same output and status"; echo "$shim_old_rc vs $shim_new_rc"; }
-[ "$(cat $T/shim.err)" = "factory.sh is deprecated; use fabrikito" ] && ok "shim: factory.sh prints the deprecation notice on stderr, one line" || { bad "shim: deprecation notice"; cat $T/shim.err; }
-[ -z "$(echo "$shim_old" | grep -F 'deprecated')" ] && ok "shim: the notice is not on stdout" || bad "shim: notice leaked to stdout"
-$SRC/factory.sh -c $T/team.yaml nosuchcommand >/dev/null 2>&1; shim_old_bad=$?
-$S -c $T/team.yaml nosuchcommand >/dev/null 2>&1; shim_new_bad=$?
-[ "$shim_new_bad" != 0 ] && [ "$shim_old_bad" = "$shim_new_bad" ] && ok "shim: a failing command exits with the same non-zero status through factory.sh" || bad "shim: failing exit status ($shim_old_bad vs $shim_new_bad)"
-# Called through a symlink, from another folder: it still finds fabrikito next to the real file, and a relative link works too.
-mkdir -p $T/shimlink/sub && ln -s $SRC/factory.sh $T/shimlink/abs.sh && ln -s ../abs.sh $T/shimlink/sub/rel.sh
-shim_abs=$(cd / && $T/shimlink/abs.sh -c $T/team.yaml check 2>/dev/null); shim_rel=$(cd /tmp && $T/shimlink/sub/rel.sh -c $T/team.yaml check 2>/dev/null)
-[ "$shim_abs" = "$shim_new" ] && [ "$shim_rel" = "$shim_new" ] && ok "shim: works through an absolute and a relative symlink, from another folder" || bad "shim: symlink or other cwd"
+echo "--- the old name factory.sh is gone (#261, #911)"
+# factory.sh, the launcher's name before #261, was a shim kept for one release (0.4.0). 0.5.0 removes it, and with
+# it the cases that checked the shim ran fabrikito: the launcher is fabrikito alone.
+[ ! -e $SRC/factory.sh ] && [ ! -L $SRC/factory.sh ] && ok "the old launcher name factory.sh is not in the checkout (#911)" || bad "factory.sh is still in the checkout (#911)"
 # fabrikito itself through a symlink to its file (#263): an absolute link, a relative one, a chain of links
 # (one relative, one absolute), each from another folder, finds lib/ and prints what a direct run prints.
 mkdir -p $T/selflink/sub $T/selflink/deep && ln -s $SRC/fabrikito $T/selflink/abs && ln -s ../abs $T/selflink/sub/rel && ln -s $T/selflink/sub/rel $T/selflink/deep/chain && ln -s ../deep/chain $T/selflink/sub/chain2
