@@ -21,7 +21,8 @@ together in one iTerm tab. Read `README.md` for the overview, `docs/` for use, a
   record is `<state>/resources.log`. Not the watcher of the server above.
 - `lib/screen_bounds.js`: usable area of the screen a point is on, for sizing the iTerm window.
 - `lib/message_tag.sh`, `lib/message_tag.rb`: the message check's tag (#333): the hooks a seat has when `message_check` is
-  not off, which tag a message to a teammate with the team key and keep each seat's messaging address.
+  not off, which tag a message to a teammate with the team key (and, in a seat the team file sets to auto mode, allow
+  that send) and keep each seat's messaging address.
 - `roles/`: generic prompts. `teams/example.yaml`: documented example team file.
 - `test/e2e.sh`: end-to-end test with a stand-in `claude`, a private tmux server and a throwaway repo: the entry point,
   with the shared setup, count and cleanup.
