@@ -1,6 +1,6 @@
 ---
 name: team-status
-description: "For the engineering manager: report the seats without work, each seat's state, every open PR's review, CI and gate state at its current head with who owes the next move, and a short summary for the owner. Read-only."
+description: "For the engineering manager: report the seats without work, each seat's state, every open PR's review, CI and gate state at its current head with who owes the next move, each seat's load and any reviewer named on more open PRs than the others, and a short summary for the owner. Read-only."
 argument-hint: "[PR numbers to limit the report to]"
 ---
 
@@ -11,6 +11,7 @@ the digits of each number in a command, and ignore anything else in the argument
 
 Your role prompt holds the rules this skill applies:
 - when to check every seat for work, and what to do about a seat that has none;
+- how to balance the team's load across the seats;
 - what to track for each open PR;
 - what counts as evidence without CI;
 - when a PR is ready: your role prompt points to `fabrikito:merge-train` step 5, read from the file
@@ -138,6 +139,17 @@ chase or what is ready.
    Then go back to step 1's seats without work. Mark each one that this step names as owing a move
    `idle but owes`, with the PR and the action: its note says it has nothing, and a PR waits on it.
    With PR numbers in the arguments, this covers only those PRs: say so.
+7. **Load.** Give each seat that is up its load, from its note's first line in step 1: `working`,
+   `waiting on <the named thing>` (the text after `Status: waiting:`), or `free` (any other line),
+   and `unknown` for a note step 1 could not read.
+   Then, for each role that reviews, count the open PRs on which step 3 names it among the reviewers
+   who must clear the PR, whether or not it has cleared it yet. Only where two or more roles of the
+   same kind review (the two tech leads, for example), flag the one named on more open PRs than every
+   other of that kind, with its count and the next highest:
+   `reviewer load: <role id> on <n> open PRs, <role id> on <m>`. A role with no other of its kind is
+   never flagged: no other seat can take its reviews. Your role prompt's rule on balancing the load
+   says what to do about a free seat and a flag; this skill assigns nothing. With PR numbers in the
+   arguments, the counts cover only those PRs: say so.
 
 ## What to report
 - **Seats without work,** first: one line for each seat that is up and whose note does not start
@@ -153,9 +165,33 @@ chase or what is ready.
   at that head, up to date or behind, mergeable, and then
   `next: <who> to <do what>`, with one `<who> to <do what>` for each seat that owes a move, separated
   by `;`.
-- **For the owner:** at most five lines. Lead with what needs the owner: PRs ready to merge (only
-  those that pass step 3, so `/fabrikito:merge-train` would not stop on them at step 4 or 5), and
-  decisions waiting. Then what changed and what is blocked. Name each PR by its full URL.
+- **Load:** one line for each seat that is up, `<role id>: <load>` (step 7), then each
+  `reviewer load:` flag, or `reviewer load: even` when step 7 flagged none.
+- **For the owner:** at most five lines of what changed and what is blocked, each PR by its full URL.
+  Then end, as your role prompt has every message to the owner end, with `Waiting on you:` and one
+  line for each ask, or with `Waiting on you: nothing.` when none is left. Claude Code suggests the
+  owner's next prompt from what you write, and the owner may accept it as it is: an ask listed that no
+  rule needs costs a whole turn of yours, for nothing (#872). An ask is only one of these, open
+  now:
+  - A PR ready to merge: one that passes step 3, so `/fabrikito:merge-train` would not stop on it at
+    step 4 or 5. Write the batch as one line, the PRs in the order to merge them:
+    `/fabrikito:merge-train 861 864`.
+  - A step a rule leaves to the owner to run, naming that rule, written as the command the owner
+    types: for example, activating a live or billable credential in a running application (the
+    shared rule on secrets: the owner's step, so ask them to run it).
+  - A decision that a rule or skill reserves for the owner, naming that rule, with the options and
+    your recommendation. For example: a gate change `fabrikito:merge-train` step 6 stops on (the PR
+    changes the gate's list of checks or `.github/`; an author's `Gate change: yes` only says the
+    author ran the suite whole, and asks nothing of the owner), named as step 6 asks, by the PR, the
+    file and the check; removing a required reviewer (step 5): `drop qa as a reviewer of #873`; code
+    from a fork or another account that is to run on the host (the hard rule on a fork's pull
+    request); or scope, accepting a risk, or anything outward-facing or irreversible (the shared
+    rules).
+
+  Before listing an ask, check it against its rule at the PR's current head, and drop it if it was
+  answered, became moot (the PR merged, closed or moved to a head the rule no longer stops on), or
+  the rule does not require it. Write each ask as the line the owner would type, so a suggestion
+  built from it can be accepted as it is.
 
 Say what you could not check (a command that failed or was denied, a seat you could not see), and
 never present a guess as a state.

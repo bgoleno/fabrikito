@@ -109,8 +109,8 @@ label, so a message never goes in without it. Anything else fails closed, with a
   or more the notice is harmless (at 14 or 15 only a one-line message fits). Widen the pane to 110
   columns, give it 16 rows or more, or close the diff panel in the seat;
 - a screen tmux cannot read;
-- another `say` typing into the same seat that has not finished within 8 seconds. One `say` at a time
-  types into a seat (an `flock` on `.state/<team>/say/<role>.lock`, released when that `say` exits,
+- another `say` typing into the same seat that has not finished within 20 seconds, which covers the
+  longest a `say` can take, a late label's wait included (below). One `say` at a time types into a seat (an `flock` on `.state/<team>/say/<role>.lock`, released when that `say` exits,
   however it ends), so two messages never mix in one box. Anything other than a plain file at that
   path (a FIFO, a symlink) is refused at once: remove it.
 
@@ -123,7 +123,12 @@ the text stays in the box, where it goes out with the next Enter; `say` says so,
 screen no longer ends with the box, dim text was drawn next to the message, the box shows fewer rows
 than it can and not just the message (as when someone typed after it), too little of the message's
 end is visible (under 40 characters, as with short last lines in a narrow pane), or the box does not
-end with the message.
+end with the message. A label can reach the box late, on a loaded machine: while the box is still empty
+after the label's paste, `say` looks again every half second, for 5 to 6 seconds from the paste, and
+goes on as soon as the box holds just the label ([#211](../../../issues/211)). If the box is still empty
+then, `say` refuses and sends no key to clear it; a label that comes in after that is one `flush` submits
+(below), as long as no other `say` or `flush` reaches that seat before the label is drawn (either one
+finds the box empty and drops the record of the paste).
 
 **A box that holds text ([#212](../../../issues/212)).** A box that is not empty blocks every later
 message to that seat, and senders used to retry in a loop. Now:
@@ -174,8 +179,9 @@ live), run that check again there, and go on only if it passes; then it puts bac
 the window's `window-size` option it found. A window is grown at most once per message, and a window of
 110x12 or more is never resized. So the view flashes only for a `say` that would otherwise be refused:
 while the window is grown, the seat's pane shows a clipped part of the bigger window and Claude Code
-redraws twice, for about a second. The traps put the window back however `say` ends, except SIGKILL;
-a `say` killed that way can leave the window at 220x50 with `window-size` set to `manual`, and
+redraws twice, for about a second. The window is put back however `say` ends, except SIGKILL: a `say`
+stopped by HUP, INT or TERM puts it back and writes its record ([below](#the-message-log), #147). A `say`
+killed by SIGKILL can leave the window at 220x50 with `window-size` set to `manual`, and
 `tmux set-option -w -u -t '=<session>:' window-size` puts it back to following the iTerm pane.
 A message taller than the box (up to 800 characters and 3 lines, not counting its label; a longer
 paste shows as a `[Pasted text #N]` placeholder) scrolls it, so only the message's end is visible. `say` then sends it only when
@@ -195,11 +201,21 @@ not authenticated ([#29](../../../issues/29)). When it cannot tell, `say` refuse
 `ps` cannot read its process or one of its ancestors, when its walk up them stops at 100 processes
 before pid 1 ([#130](../../../issues/130)), when tmux cannot list its panes, when it runs
 inside a seat of another team on the same tmux server (any session `up` started, which sets
-`TEAM_ROLE`), or when a tmux server other than the one `say` addresses is among its ancestors. The last
-is a pane of another server, whose seats `say` cannot see ([#115](../../../issues/115)). It refuses a seat of
-any team on any other server, and the owner's own pane on such a server too. From a terminal outside tmux
-the owner is still `[from owner]` (`TEAM_ROLE=owner` is refused). A background job that outlives the
-command that started it, or a command a seat runs in a new tmux session on the server `say` addresses, is
+`TEAM_ROLE`), or when it runs in a pane of a tmux server other than the one `say` addresses, whose seats `say`
+cannot see from there ([#115](../../../issues/115)). A pane of such a server is taken for the owner's when that
+server hosts no team seat ([#322](../../../issues/322)): your own tmux, with the team on
+`sessions.tmux_server: own`. `say` asks that server, through the socket `TMUX` names in the pane, for its
+sessions and its global environment. It sends as `[from owner]` when none of them sets `TEAM_ROLE`, and
+refuses when one does: a session that sets it is a seat of some team (`up` sets it for every seat), and a
+server whose global environment sets it was started from a seat, which copies its environment there. It also refuses when it cannot tell: `TMUX` names no
+socket, that socket's server cannot be read or is not the one the pane belongs to, or there is more than one
+other server among its ancestors (a server run in the foreground, `tmux -D`, in a pane of another; a nested
+tmux runs its server as a daemon, so its panes have that one server above them, and it is judged by its own
+sessions). From a terminal outside tmux the owner is always
+`[from owner]` (`TEAM_ROLE=owner` is refused). A background job that outlives the
+command that started it, a command a seat runs in a new tmux session on the server `say` addresses, or one
+run in a pane of a tmux server that hosts no team seat (one a seat started itself without `TEAM_ROLE` in its
+environment, or the owner's own) is
 not caught and is labelled `[from owner]` (the comment above `caller_seat` in `fabrikito` lists every such
 way). A seat cannot `say` to itself. A `TEAM_ROLE` that is set must be one of the team's role ids, or
 `live-test`: `say` refuses any other value, and the reserved `owner` and `launcher`, sending no keys and
@@ -280,10 +296,11 @@ authenticated (#29): it keeps the kickoff from looking like owner input, nothing
 `.state/<team>/messages.log` records every `say` with its delivery outcome, and every `SendMessage` a seat
 sends (#39), through a hook in each seat's generated settings.
 
-Each `say` to one seat appends exactly one line of five tab-separated fields: the local time
+Each `say` to one seat appends exactly one line of five tab-separated fields (an `INTERRUPTED` line has a
+sixth, below): the local time
 (`2026-10-30T14:05:09`), the sender (`TEAM_ROLE`, which is a role id or `live-test`; the seat `say` ran inside; `owner`; or `?` when `TEAM_ROLE` is unset and
-`say` refused because it could not tell whether it ran inside a seat), the recipient (a role id, or `all` for a refused `say all`, below),
-`delivered` or `NOT-DELIVERED`, and the message as typed, without its `[from <role>]` label. The
+`say` refused because it could not tell whether it ran inside a seat), the recipient (a role id, or `all` for a refused `say all` or one stopped between seats, below),
+`delivered`, `NOT-DELIVERED` or `INTERRUPTED` (below), and the message as typed, without its `[from <role>]` label. The
 sender and the message are escaped so the record stays on one line and holds no terminal control
 codes: a backslash is written `\\`, a newline `\n`, a carriage return `\r`, a tab `\t`. Every other C0
 control (below U+0020), DEL, C1 control (U+0080 to U+009F), line or paragraph separator (U+2028,
@@ -309,7 +326,8 @@ fields are as above, with `all:<role>` as the recipient (`all:w1`). A `NOT-DELIV
 field: the reason `say` printed for that seat, after "not delivered: " (`w2 is down (tt-w2)`), escaped as the message is, with
 `; ` between two reasons. A `delivered` line has five fields. A `say all` that is refused before any seat
 is tried (an empty message, a refused sender, a label line in the message) appends one line, with the
-recipient `all`, as a say to one seat does. `say all` exits with status 1 when any seat did not get
+recipient `all`, as a say to one seat does. One stopped by a signal outside a seat's delivery ends with
+such a line too, after the lines of the seats it tried (below). `say all` exits with status 1 when any seat did not get
 the message, and names each such seat with its reason.
 
 `say` writes this line before it prints anything about the delivery, such as why a message was not
@@ -318,6 +336,22 @@ stderr, or into a pipe whose reader has gone), and the failure ends `say`; writt
 kept all the same. If the line itself cannot be appended, `say` still prints its reason, then says the
 record could not be written and whether the message was delivered (so that a delivered message is not
 sent again), and exits with status 1.
+
+A `say` stopped by HUP, INT (Ctrl-C) or TERM once it starts delivering (its checks of the seat, the
+wait for the seat's lock, the pastes and the Enter) still writes its record, and only one
+([#147](../../../issues/147)). It puts a grown window back, appends the line with the status
+`INTERRUPTED` and a sixth field naming the signal (`stopped by SIGTERM`), releases the seat's lock, prints
+what it held to show and that it was stopped, and exits with status 128 plus the signal's number (129,
+130, 143). The message may or may not have reached the seat: the signal can come before the paste,
+during it, or after the Enter, so look at the seat before sending it again. A `say all` stopped that way
+keeps a line for each seat it tried before, and gives the seat it was delivering to the `INTERRUPTED`
+line; the seats after it are not tried. Stopped before its first seat, between two seats or after the
+last, it writes the `INTERRUPTED` line for `all` instead. A second signal while it writes that record is
+ignored, so the record is not cut. A signal while `say` writes its own record (`delivered` or
+`NOT-DELIVERED`, a refusal's included) is held until the record is written and what `say` has to show is
+shown, and then ends `say` with the same status. A signal once the record is written ends `say` at once,
+the record already there. SIGKILL, which nothing can catch, can end `say` at any point and leave no
+record.
 
 One refused attempt is recorded nowhere ([#646](../../../issues/646)): a `say` or `flush` from a
 throwaway run with `sessions.tmux_server: own` ([Throwaway teams](commands.md#throwaway-teams)), or as
@@ -380,14 +414,25 @@ why, and a detail of at most 200 characters. Why is one of:
   at the log is one of these (`Errno::ELOOP`). Any other error's message is left out, as it could quote
   the hook input;
 - `not-sendmessage`: the hook input names another tool, or none (`tool_name Bash`, `tool_name (none)`);
-- `signal`: ruby was ended by a signal (`SIGTERM`, or `SIGKILL, ruby status 137` when the shell saw it);
+- `signal`: ruby was ended by a signal (`SIGTERM`, or `SIGKILL, ruby status 137` when the shell saw it).
+  A `signal` line can follow a line that was written: a signal that came just after ruby appended the
+  line still ends it, so check the log at that time before counting the message as unlogged
+  ([#808](../../../issues/808));
 - `ruby-failed`: ruby exited with another status, or did not start. The detail is the status and the
-  first line of its error output, each byte outside printable ASCII written as `?`.
+  first line of its error output, each byte outside printable ASCII written as `?` and a backslash as
+  `\\`, as the other fields escape one.
 
 The trace never holds the message, the recipient or the tool response, so nothing of a message to or
-from a security seat reaches it. It is written under the log's guards (no symlink, no FIFO, a regular
-file with one link, created `0600`), and every seat has an `Edit` deny on it as on the log. A trace that
-cannot be written is dropped, and the hook still prints nothing. When the trace has lines, `status`
+from a security seat reaches it. The hook's ruby ignores `RUBYOPT`, so a debug flag there cannot add
+what ruby could not parse to its error output, whose first line the trace keeps ([#808](../../../issues/808)).
+The trace is written under the log's guards (no symlink, no FIFO, a regular file with one link, created
+`0600`), and every seat has an `Edit` deny on it as on the log. A trace that cannot be written is
+dropped, and the hook still prints nothing. Ruby writes the trace as it writes the log, checking the
+file it opened. When ruby did not exit 0, the shell writes it instead, and its check and its append are
+two steps, as `flush`'s are (above): a link or a FIFO put at the trace in the moment between them is
+written through or waited on, up to the hook's 5 second timeout. `say` closed that gap for its own line
+by appending through ruby ([#803](../../../issues/803)), which the shell's writer cannot count on, since
+it runs because ruby failed ([#808](../../../issues/808)). When the trace has lines, `status`
 prints one `NOTICE message log` line with their count, the time of the last and the file's path. Read
 the file to see why; once the cause is understood, move the file aside to clear the notice. A line
 there means a message went unlogged, or a call reached the hook that should not have: file an issue
@@ -491,7 +536,9 @@ receiving seat checks it ([Checked on arrival](#checked-on-arrival)).
   place, so a link at that path is replaced, not written through. The folder and the record are
   owner-only. It never writes the messaging token.
   The seat's `SessionEnd` hook removes the record when it holds the session's own address, except after
-  `/clear`, after which the same process records it again. `up` removes it before it starts the seat,
+  `/clear`, after which the same process records it again. Claude Code 2.1.316 gives that hook no
+  `CLAUDE_CODE_MESSAGING_SOCKET` (observed in a live run on #877), only `CLAUDE_PID`, the claude's process id:
+  without the socket, the hook takes the record whose address holds that process id as the session's own. `up` removes it before it starts the seat,
   and `down --yes` with the seat. Seats are denied `Edit` on the folder, not `Read`: addresses are not
   secret. `status` names a running seat whose record is missing or names another process than its
   claude; a reply to that seat by its address then costs the lookup (at most 2 s) instead of a file read.

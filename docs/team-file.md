@@ -133,7 +133,8 @@ the reference for each key, and the file to copy.
 - `other_teams`: other teams' state folders that aren't beside this team's own, each with the
   `observers` allowed to read its log and notes. That log does not hold the body of a message to or from
   `sec` (#227), but it can still carry private security reports sent to the EM, so an observer treats it
-  under rule 5 and sends `sec` and the EM only a pointer: see [Safety](safety.md).
+  as a possible security finding not yet rated and sends the EM and one triage holder (`sec` by default)
+  only a pointer: see [Safety](safety.md).
 - `releases` (optional): the folder that holds one fabrikito checkout per release ([Pinned
   releases](pinned-release.md), [#195](../../../issues/195)). Every seat gets an `Edit` deny, by glob under
   the folder in both spellings, on each checkout's code (`fabrikito`, `factory.sh`, `lib/`, `roles/`,
@@ -165,7 +166,11 @@ the reference for each key, and the file to copy.
   team can keep the shipped prompts and add only this. It takes the same placeholders, may not
   contain a `[from ...]` label (nor may a kickoff), read by the rule `say` uses
   ([Messaging](messaging.md), #663), and seats may not edit it. `check` shows it, with the longest rendered
-  prompt, and warns when a seat's prompt goes over 199 lines. Without it, prompts are unchanged.
+  prompt, and warns when a seat's prompt goes over 199 lines, the limit for every seat
+  ([#117](../../../issues/117)). This file adds its own lines and one blank line to every seat's prompt.
+  The shipped writer leaves room for a file of 15 lines ([#347](../../../issues/347)). When the file takes
+  a seat over the limit, move procedure out of it into a skill or a docs page the prompt points to, or
+  shorten it. Without it, prompts are unchanged.
 - `roles`: ordered; each has `title`, `workdir` (`project` folder or `worktree`), a prompt, and
   optional `model`, `effort`, `session`, `kickoff`, `summary`, `skills`, `tmpdir`
   (see [Temp files](#temp-files)) and `triage`.

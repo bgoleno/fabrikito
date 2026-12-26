@@ -363,7 +363,7 @@ end
 
 # SessionEnd: the record removed when it holds this session's address, so an ended session's process id is not
 # left to name a teammate (sec on #311, section 2). Not for /clear, after which the same process goes on with the
-# same address and records it again. A link at the record's path is unlinked, never followed.
+# same address and records it again. A link at the record's path is never followed.
 def clear_hook(argv)
   dir, role = argv
   return 1 unless role.to_s =~ MessageTag::ROLE_RE
@@ -371,9 +371,16 @@ def clear_hook(argv)
   j = (JSON.parse(STDIN.read) rescue nil)
   return 0 if j.is_a?(Hash) && j['reason'] == 'clear'
 
-  a = MessageTag.own_address or return 0
-  r = MessageTag.record(dir, role)
-  File.unlink(File.join(dir, role)) if r && r[0] == a
+  # The session's own address. Claude Code 2.1.316 gives this hook no CLAUDE_CODE_MESSAGING_SOCKET (qa2's live run on
+  # #877), but it has CLAUDE_PID, the claude's process id, which is the number in the session's own address: without
+  # the variable, a record whose uds: address holds that number is this session's.
+  a = MessageTag.own_address
+  pid = ENV['CLAUDE_PID'].to_s
+  return 0 unless a || pid =~ /\A[1-9][0-9]{0,9}\z/
+
+  r = MessageTag.record(dir, role) or return 0
+  mine = a ? r[0] == a : (MessageTag.uds_parts(r[0]) || [])[1] == pid
+  File.unlink(File.join(dir, role)) if mine
   0
 end
 

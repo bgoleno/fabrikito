@@ -208,10 +208,11 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   An observer may read the observed team's message log, which records that team's messages in full
   except those to or from `sec` (their body is not logged, [#227](../../../issues/227)), so it can still
   carry the private reports its seats send to the EM: an unfixed security point among them, before it is
-  rated ([#222](../../../issues/222)). An observer treats everything in that log
-  under rule 5 of its prompt ([`roles/common.md`](../roles/common.md)): it never quotes the log anywhere,
-  and sends `sec` and the EM only a pointer to what it saw: the team and the time of the log line, and
-  its line number when several lines share that time;
+  rated ([#222](../../../issues/222)). An observer treats everything in that log as a possible security
+  finding not yet rated, under the visibility rule of its prompt ([`roles/common.md`](../roles/common.md)):
+  it never quotes the log anywhere, and sends the EM and one triage holder (`sec` by default) only a
+  pointer to what it saw: the team and the time of the log line, and its line number when several lines
+  share that time ([#862](../../../issues/862));
 - with `releases:` in the team file or its host file ([#195](../../../issues/195)), an `Edit` deny on every
   fabrikito checkout in that folder, where teams pinned to a release run from
   ([Pinned releases](pinned-release.md)): each checkout's `fabrikito`, `factory.sh`, `lib/`, `roles/` and
@@ -262,6 +263,18 @@ other seat and the owner without review, outside the PR process. Set `auto_memor
 `sessions.claude`, or on a role, to leave it to Claude Code's own settings (that seat's launch script
 unsets the variable, so it is not inherited from a tmux server started inside a seat). `check` shows it per seat
 in the MEMORY column.
+
+Claude Code's agent teams ([docs](https://code.claude.com/docs/en/agent-teams)), an experimental
+feature, are off in every seat unless the team file sets `agent_teams: true` under `sessions.claude` or on
+a role ([#12](../../../issues/12)). A seat left off gets `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=0` in its
+settings, which outrank the owner's, so teams the owner turned on for their own sessions do not reach it.
+A seat with the switch gets `1` and `teammateMode: in-process`: its teammates run inside the seat's own
+process, never in a split pane, as `say`, `status`, `view` and `down` take a seat to be one pane. Its
+teammates start with its permission mode and rules, a teammate's permission prompt stops the seat's pane
+until a human answers it, and they are not resumed after a restart. The team's messages, between
+teammates too, go into the message log under the seat's role, as the seat's own do: in full, or without
+bodies for a role that holds the triage records. Its prompt gets one line on when a team fits and how to end one; every seat's prompt says when
+a subagent fits.
 
 Turning auto memory off stops a seat from writing memory by itself, but not from editing that folder
 with its file tools. So every seat with auto memory off also gets an `Edit` deny (which covers the
