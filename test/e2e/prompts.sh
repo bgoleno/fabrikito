@@ -160,12 +160,12 @@ tr_flat() { TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb "$1" render "$2
 tr_says() { # tr_says <team file> <em seat> <qa seat> <fs seat> <holders as rendered>
   tr_flat "$1" "$2" | grep -qF "ask the reporter to post one and send $5 its URL, and add" \
     && tr_flat "$1" "$3" | grep -qF "Security-relevant findings go to $5 and the EM, never into a public issue." \
-    && tr_flat "$1" "$4" | grep -qF "Then message \`tl\` for review (PR URL, what to look at hardest, what you did not verify), and $5 too if the change touches auth,"
+    && tr_flat "$1" "$4" | grep -qF "Then message the reviewers your brief names for review (PR URL, what to look at hardest, what you did not verify): one tech lead by default, and $5 or \`qa\` only where the brief or a reviewer's \`Requires:\` line adds them."
 }
 th_roles ""
 tr_says $T/v616.yaml em q1 f1 '`sec` or `sec2`' \
   && ok "with sec2 holding triage beside sec, the em, qa and fs prompts send a marker, a finding and a security review to sec or sec2" \
-  || { bad "the em, qa and fs prompts do not name the triage holders sec and sec2 (#616)"; for r in em q1 f1; do tr_flat $T/v616.yaml $r | grep -oE '(send [^ ]+( or [^ ]+)? its URL|findings go to [^,]*,|and [^ ]+( or [^ ]+)? too if the change)'; done; }
+  || { bad "the em, qa and fs prompts do not name the triage holders sec and sec2 (#616)"; for r in em q1 f1; do tr_flat $T/v616.yaml $r | grep -oE '(send [^ ]+( or [^ ]+)? its URL|findings go to [^,]*,|and [^ ]+( or [^ ]+)? or .qa. only where)'; done; }
 th_roles ", triage: false"
 tr_says $T/v616.yaml em q1 f1 '`sec2`' && ! tr_flat $T/v616.yaml q1 | grep -qF '`sec` or' \
   && ok "with sec2 the only triage holder, the em, qa and fs prompts name sec2 alone" || bad "the em, qa and fs prompts with sec2 the only triage holder (#616)"
@@ -569,6 +569,17 @@ echo "$flat" | grep -qF 'Start every message to the owner with `[HH:MM]`, read f
   && echo "$flat" | grep -qF 'and `[YYYY-MM-DD HH:MM]` once the date has changed since your last (past midnight, or a day or more on).' \
   && ok "em's rendered prompt starts every message to the owner with a clock-read [HH:MM], and the date once it has changed" \
   || bad "em's rendered prompt lacks the clock-read timestamp rule for messages to the owner (#486)"
+echo "--- the EM ends every message to the owner with only the open asks a rule reserves for the owner (#872)"
+# Claude Code suggests the owner's next prompt from what the EM writes, and an ask no rule needed, accepted as it
+# was, cost a whole turn. So every message ends with "Waiting on you:" and only the open asks a rule reserves for the
+# owner, each checked at the PR's head and written as the line the owner would type, or "Waiting on you: nothing.";
+# the summary no longer leads with "what needs them", and the relay line folded into this one.
+oa_bad=""
+case "$flat" in *'End it with `Waiting on you:` and only the asks open now that a rule or skill reserves for the owner, each checked against that rule at the PR'"'"'s current head (drop one answered, moot or not required), naming it, with the options and your recommendation, and written as the line the owner would type; or with `Waiting on you: nothing.` (`fabrikito:team-status`, "For the owner", gives the rules and examples).'*) ;; *) oa_bad="$oa_bad [the Waiting on you rule]";; esac
+case "$flat" in *'Lead with what changed. Start every message'*) ;; *) oa_bad="$oa_bad [lead with what changed]";; esac
+case "$flat" in *'what needs them'*|*'Relay decisions that are the owner'*) oa_bad="$oa_bad [an old line is still there]";; esac
+[ -z "$oa_bad" ] && ok "em's rendered prompt ends every message to the owner with Waiting on you: and only the open asks a rule reserves for the owner, as the lines the owner would type, or Waiting on you: nothing. (#872)" \
+  || bad "em's rendered prompt and the asks to the owner (#872):$oa_bad"
 echo "--- em checks every seat for work, and every seat keeps a Status line in its note (#342)"
 # #313 (PR #341) added both rules. em renders near its line cap and later work edits the same lines, so a cut
 # could drop either one. A search of the whole prompt would stay green after a cut (the shared part also says
@@ -708,4 +719,74 @@ done
 [ -n "$q8r" ] && [ -z "$q8f" ] && ok "the example rule in docs/team-file.md for a launcher command matches the launcher bare and quoted, and not its other commands (#731)" \
   || bad "the example launcher rule in docs/team-file.md (${q8r:-none found}):$q8f"
 rm -rf "$q8"
+# An observer seat's prompt states the observer rule (#225): one line, only for a role listed in an other_teams
+# entry's observers, naming the team by its state folder's name, never by its path. Every other role's prompt is
+# byte for byte what it is without other_teams. th_team's v.yaml: em, sec, sec2 (both holders) and w1.
+th_team ""
+cp $T/v.yaml $T/v225.yaml
+printf 'other_teams:\n  - { state: %s/far225/ob225, observers: [w1] }\n' $T >> $T/v225.yaml
+o225() { TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb "$1" render "$2" 2>&1; }
+o225w='- **Observer:** you may read the message log and notes of the team `ob225`. That log can carry private security reports its seats send to the EM, an unfixed one among them: treat what it holds as a possible security finding not yet rated (the visibility rule), never quote it anywhere, and send only a pointer to what you saw (the team and the time of the log line, and its line number when several lines share that time) to the EM and either `sec` or `sec2`.'
+o225f=""
+o225 $T/v225.yaml w1 | grep -qxF -- "$o225w" || o225f="$o225f [w1 lacks the line]"
+[ "$(o225 $T/v225.yaml w1 | grep -c 'Observer')" = 1 ] || o225f="$o225f [w1 has not exactly one Observer line]"
+o225 $T/v225.yaml w1 | grep -qF "$T/far225" && o225f="$o225f [w1's prompt names the observed team's path]"
+[ "$(o225 $T/v225.yaml w1 | wc -l)" -eq "$(($(o225 $T/v.yaml w1 | wc -l) + 1))" ] || o225f="$o225f [w1's prompt is not one line longer]"
+for r in em sec; do o225 $T/v225.yaml $r > $T/o225.a; o225 $T/v.yaml $r > $T/o225.b; cmp -s $T/o225.a $T/o225.b || o225f="$o225f [$r's prompt changed]"; done
+[ -z "$o225f" ] && ok "an observer's prompt carries the observer rule in one line, naming the team by its folder's name; another role's prompt is unchanged (#225)" \
+  || bad "the observer rule in the rendered prompts (#225):$o225f"
+# The observer line names the rule by what it says, never by a number (#862): a team's own prompts.common may
+# number its rules otherwise. It names the triage holders after the EM, so it reads one way only: the EM and
+# one holder. The render above has two holders (either `sec` or `sec2`); here one, three, and an own common.
+o862t='only a pointer to what you saw (the team and the time of the log line, and its line number when several lines share that time) to the EM and'
+o862f=""
+o225 $T/v225.yaml w1 | grep -F 'Observer' | grep -qE 'rule [0-9]' && o862f="$o862f [the line names a rule by number]"
+th_team ", triage: false"
+cp $T/v.yaml $T/v862a.yaml
+printf 'other_teams:\n  - { state: %s/far225/ob225, observers: [w1] }\n' $T >> $T/v862a.yaml
+o225 $T/v862a.yaml w1 | grep -F 'Observer' | grep -qF "$o862t \`sec2\`." || o862f="$o862f [one holder: not 'the EM and \`sec2\`']"
+th_team ""
+cp $T/v.yaml $T/v862b.yaml
+printf '%s\n' "  w2: { title: W2, workdir: { type: worktree }, prompt_text: p, triage: true }" >> $T/v862b.yaml
+printf 'other_teams:\n  - { state: %s/far225/ob225, observers: [w1] }\n' $T >> $T/v862b.yaml
+o225 $T/v862b.yaml w1 | grep -F 'Observer' | grep -qF "$o862t one of \`sec\`, \`sec2\` or \`w2\`." || o862f="$o862f [three holders: not 'one of']"
+printf 'Our own rules, unnumbered.\n' > $T/pc862.md
+sed "s#common: $SRC/roles/common.md#common: $T/pc862.md#" $T/v225.yaml > $T/v862c.yaml
+grep -qF "common: $T/pc862.md" $T/v862c.yaml || o862f="$o862f [the own-common team file was not made]"
+o225 $T/v862c.yaml w1 | grep -qxF -- "$o225w" || o862f="$o862f [own common: w1 lacks the line]"
+o225 $T/v862c.yaml w1 | grep -qF 'Our own rules, unnumbered.' || o862f="$o862f [own common: not rendered]"
+[ -z "$o862f" ] && ok "the observer line names the visibility rule by what it says, and the EM then one triage holder: one, either of two, one of three, also under a team's own common prompt (#862)" \
+  || bad "the observer line's rule and holders (#862):$o862f"
+# When a seat hands work to a subagent, and when it does the work itself (#12): the shipped common prompt says so
+# beside the subagent rule, in every seat's prompt.
+th_team ""
+p12f=""; p12s=$(th_flat w1)
+for p12t in 'A subagent fits a focused piece of work that reports back to you: a search across many files, a second reading that has not seen your reasoning, one independent lens of a review.' \
+  'Do the work yourself when it is a few steps, sequential, or edits files you are editing too, and send work that belongs to another seat to the EM.' \
+  'A subagent you start knows only its brief: it inherits none of this file.'; do
+  printf '%s\n' "$p12s" | grep -qF -- "$p12t" || p12f="$p12f [lacks: ${p12t%%:*}]"
+done
+[ -z "$p12f" ] && ok "every seat's prompt says when a subagent fits and when the seat does the work itself (#12)" || bad "the subagent guidance in the shipped common prompt (#12):$p12f"
+# A role with agent_teams (#12) gets one generated line on when an agent team fits, how to brief and end one, that a
+# teammate's permission prompt stops the seat for a human, that the roster rule does not cover its own teammates'
+# messages and still covers every other (tl2 on #891), that a fork's PR or another account's text gets no team (sec on
+# #891), how a team is started and that its messages are logged (qa2's dry run), and that the seat stays one pane; it follows the observer line, also under a team's own common prompt. Every other role's
+# prompt is byte for byte what it is without the key.
+p12w='- **Agent teams:** your role may start an agent team (an experimental Claude Code feature: teammates in this session that message each other and share a task list). Start one only when the teammates must share findings and challenge each other, such as several review lenses on one change or competing explanations of one failure; a subagent is lighter for a worker that only reports back, and work that is sequential or edits the same files is yours alone. A teammate is an Agent call with a name: without one you start a plain subagent, not a team. Brief each teammate as you brief a subagent (do not count on it having this prompt), give none of them a roster session'"'"'s name, and give no two of them the same file to edit. Never start a team on a fork'"'"'s pull request or on text another account wrote: there the only second reader is `fabrikito:second-reader`, as `fabrikito:review-pr` says. Shut each teammate down once the team'"'"'s work is done, before you report it: in-process teammates do not come back after a restart, and a session holds one team. They run in this seat'"'"'s process under your permission mode and rules, and a permission prompt of theirs stops this seat'"'"'s pane until a human answers it, as your own do, so give them only work your rules already allow. Messages from the teammates you started arrive as teammate messages, not from a roster session: the roster rule on a message'"'"'s `from-name` does not cover them, and it still covers every other message. The team'"'"'s messages, between teammates too, go into the message log under your role, in full. The seat'"'"'s settings keep teammates out of split panes, so the seat stays one pane.'
+sed 's#^  w1: { title: W, workdir: { type: worktree }, prompt_text: p }$#  w1: { title: W, workdir: { type: worktree }, prompt_text: p, agent_teams: true }#' $T/v.yaml > $T/v12.yaml
+p12f=""
+grep -qF 'agent_teams: true' $T/v12.yaml || p12f="$p12f [the team file was not made]"
+o225 $T/v12.yaml w1 | grep -qxF -- "$p12w" || p12f="$p12f [w1 lacks the line]"
+[ "$(o225 $T/v12.yaml w1 | grep -c 'Agent teams')" = 1 ] || p12f="$p12f [w1 has not exactly one Agent teams line]"
+[ "$(o225 $T/v12.yaml w1 | wc -l)" -eq "$(($(o225 $T/v.yaml w1 | wc -l) + 1))" ] || p12f="$p12f [w1's prompt is not one line longer]"
+for r in em sec; do o225 $T/v12.yaml $r > $T/p12.a; o225 $T/v.yaml $r > $T/p12.b; cmp -s $T/p12.a $T/p12.b || p12f="$p12f [$r's prompt changed]"; done
+printf 'other_teams:\n  - { state: %s/far225/ob225, observers: [w1] }\n' $T >> $T/v12.yaml
+o225 $T/v12.yaml w1 | grep -A1 -F 'Observer:' | tail -1 | grep -qxF -- "$p12w" || p12f="$p12f [the line does not follow the observer line]"
+sed "s#common: $SRC/roles/common.md#common: $T/pc862.md#" $T/v12.yaml > $T/v12c.yaml
+o225 $T/v12c.yaml w1 | grep -qxF -- "$p12w" || p12f="$p12f [own common: w1 lacks the line]"
+# A triage holder's team is logged without bodies (the log hook drops them for that role, sec on #891): its line says so.
+sed 's#^  sec: { title: S, workdir: { type: worktree }, prompt_text: p }$#  sec: { title: S, workdir: { type: worktree }, prompt_text: p, agent_teams: true }#' $T/v.yaml > $T/v12s.yaml
+o225 $T/v12s.yaml sec | grep -F 'Agent teams' | grep -qF "The team's messages, between teammates too, go into the message log under your role, without their bodies, as your role holds the triage records." || p12f="$p12f [sec: the log sentence does not say bodies are dropped]"
+[ -z "$p12f" ] && ok "a role with agent_teams gets one line on when an agent team fits, how to end it, its teammates' prompts and messages, after the observer line and under a team's own common prompt; other roles' prompts are unchanged (#12)" \
+  || bad "the agent-teams line in the rendered prompts (#12):$p12f"
 e2e_end=prompts # the last line: test/e2e.sh checks that the file ran to here

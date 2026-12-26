@@ -241,9 +241,8 @@ em	all:ba4	NOT-DELIVERED	SAYALL-289 to every seat" ] \
   && ok "say all logs one line per seat, all:<role>, delivered or NOT-DELIVERED with the reason (#289)" || { bad "say all's log lines per seat"; printf '%s\n' "$tal"; }
 # Each line whole (sec on #800): another append to the log while say all runs (here a ruby appender,
 # as the SendMessage hook writes, one whole line a write) lands between say's lines, never inside one. A line
-# written in parts, with a ruby run for the reason's escaping between them, was split every time. bash 3.2
-# writes one line a write, and a line over 1 KB in 1 KB pieces: the lines here are shorter, and a longer one
-# can still be split (#803).
+# written in parts, with a ruby run for the reason's escaping between them, was split every time. The lines
+# here are under 1 KB; the case after this one has longer ones (#803).
 n=$(wc -l < $TAL); touch $T/sayall-go
 ruby -e 'f = File.open(ARGV[0], "a"); while File.exist?(ARGV[1]); f.syswrite("APPENDER\n"); sleep 0.001; end' $TAL $T/sayall-go &
 apid=$!; sleep 0.3
@@ -254,6 +253,27 @@ tal=$(tail -n +$((n + 1)) $TAL | grep -v -x APPENDER)
   && [ "$(printf '%s\n' "$tal" | sed -n 4p | cut -f2-)" = "em	all:ba4	NOT-DELIVERED	SAYALL-289 beside another writer	ba4 is down (sy-ba4)" ] \
   && [ -z "$(printf '%s\n' "$tal" | grep -v -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}	em	all:ba[1-4]	(delivered|NOT-DELIVERED)	SAYALL-289 beside another writer(	[^	]+)?$')" ] \
   && ok "say all writes each log line whole while another writer appends to the log (sec on #800)" || { bad "say all's log lines beside another writer (rc=$rc)"; tail -n +$((n + 1)) $TAL | grep -v -x APPENDER; }
+# A record over 1 KB (#803): bash 3.2 wrote it in 1 KB pieces, and the appender's lines landed inside it (on
+# macOS a 4000-byte line was whole 5 times in 100). say now writes each record in one write, so every line
+# is either the appender's or one of say's, whole: a say to one seat (ba4, down, so the record is all there
+# is to it), five times, and a say all, whose four lines are one write. The appender does not sleep: the
+# pieces go out microseconds apart, and with even a 0.1 ms sleep between its lines the old code's 4000-byte
+# line was whole 100 times in 100. Its count is capped, so a run that dies here cannot fill the volume.
+big="LONG803-$(ruby -e 'print "x" * 4000')"
+n=$(wc -l < $TAL); touch $T/sayall-go
+ruby -e 'f = File.open(ARGV[0], "a"); i = 0; while File.exist?(ARGV[1]) && (i += 1) < 3_000_000; f.syswrite("APPENDER\n"); end' $TAL $T/sayall-go &
+apid=$!; sleep 0.3
+lrcs=""
+for i in 1 2 3 4 5; do TEAM_ROLE=em $S -c $T/sy.yaml say ba4 "$big" >/dev/null 2>&1; lrcs="$lrcs$?"; done
+TEAM_ROLE=em $S -c $T/sy.yaml say all "$big" >/dev/null 2>&1; lrcs="$lrcs$?"
+rm -f "$T/sayall-go"; wait $apid
+tal=$(tail -n +$((n + 1)) $TAL | grep -v -x APPENDER)
+ldate='[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}'
+[ "$lrcs" = 111111 ] && [ "$(tail -n +$((n + 1)) $TAL | grep -c -x APPENDER)" -gt 0 ] && [ "$(printf '%s\n' "$tal" | wc -l | tr -d ' ')" = 9 ] \
+  && [ "$(printf '%s\n' "$tal" | grep -c -E "^$ldate	em	ba4	NOT-DELIVERED	$big\$")" = 5 ] \
+  && [ "$(printf '%s\n' "$tal" | grep -c -E "^$ldate	em	all:ba[1-4]	(delivered|NOT-DELIVERED)	$big(	[^	]+)?\$")" = 4 ] \
+  && ok "say writes a log record over 1 KB whole, to one seat and to all, while another writer appends to the log (#803)" \
+  || { bad "say's log records over 1 KB beside another writer (statuses $lrcs)"; tail -n +$((n + 1)) $TAL | grep -v -x APPENDER | cut -c1-120; }
 $S -c $T/sy.yaml down --yes >/dev/null 2>&1
 TEAM_STATE_DIR=$T/state
 e2e_end=boxtext # the last line: test/e2e.sh checks that the file ran to here

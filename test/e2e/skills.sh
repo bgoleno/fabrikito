@@ -257,6 +257,19 @@ sk_has "$(sk_flat $SRC/docs/plugin.md)" 'the pace a seat tests at, in its **Test
   && ok "docs/gate.md and docs/workflow.md describe the generated Testing section, and docs/plugin.md lists it among the rules a skill points to" || bad "the docs do not describe the generated Testing section"
 sk_has "$(sk_flat $SRC/plugin/skills/assign/SKILL.md)" "always when it touches a file on \`fabrikito:merge-train\`'s list of security-sensitive changes" \
   && ok "assign: a change to a file on merge-train's security-sensitive list gets the security reviewer at assignment" || bad "assign: the Reviewers line does not point at merge-train's list"
+# The writer lists start-task and ready-for-review (roles/writer.md), so neither stops it at step 0 (#352):
+# the description, step 0 and the stop list each name a writer who takes assigned documentation issues
+# beside the engineer.
+sw_bad=
+for k in start-task ready-for-review; do
+  f=$SRC/plugin/skills/$k/SKILL.md; fl=$(sk_flat $f)
+  s0=$(printf '%s' "$fl" | sed -e 's/.* 0\. \*\*Check that you take assigned issues\.\*\*//' -e 's/ 1\. \*\*.*//')
+  [ "$s0" != "$fl" ] && sk_has "$s0" 'an engineer who implements assigned issues, or a writer who takes assigned documentation issues' || sw_bad="$sw_bad $k(step 0)"
+  sk_desc=$(sed -n '/^description:/p' $f); sk_has "$sk_desc" 'a writer' && sk_has "$sk_desc" 'an assigned documentation issue' || sw_bad="$sw_bad $k(description)"
+  sk_has "$fl" '- Your role prompt does not make you an engineer who implements assigned issues, or a writer who takes assigned documentation issues.' || sw_bad="$sw_bad $k(stop list)"
+done
+[ -z "$sw_bad" ] && ok "start-task and ready-for-review serve a writer who takes assigned documentation issues: their description, step 0 and stop list say so (#352)" \
+  || bad "start-task or ready-for-review would stop a writer:$sw_bad (#352)"
 
 # A renamed file is judged by its old path too (#556): `gh pr diff --name-only` gives only the new one, so a
 # rename could move a file out of a path rule (the security-sensitive list, the knowledge pages, the files of the
@@ -385,6 +398,23 @@ sk_has "$vb" 'On any line that mentions a held point, in this report or a later 
 sk_has "$st" 'On any line of a verdict of yours that mentions a held point, in that verdict or a later one (one that says the hold was cleared too), link the marker itself, never the verdict or clearance that cleared it: `fabrikito:merge-train` checks a link on such a line against the comment it names' \
   && ok "security-triage tells sec to link the marker itself on any line that mentions a held point" \
   || bad "security-triage does not say to link the marker itself on a held-point line"
+echo "--- sec's own verdict links its marker on a held point: line, and a wrong-PR marker waits for the right PR's (#207)"
+# A marker that no report or clearance names is checked only within one run: one deleted between runs stops
+# nothing. Reviewers and QA name theirs on a held point: line; sec's own marker needs the same line in sec's
+# verdict. A marker posted on the wrong PR is cleared only once the right PR holds the point, or the point
+# has no open PR and is tracked where step 8 records it, so the point is never left with no hold.
+sk_has "$st" 'Your own verdict on that PR, while it holds the point, gives only that marker'"'"'s URL, on a line of its own, `held point: <marker URL>`, with no class, file, line or severity, as the other reviewers'"'"' verdicts do (`fabrikito:review-pr` step 7)' \
+  && sk_has "$st" 'A later verdict of yours that still has the point gives the same line and posts no new marker' \
+  && ok "security-triage: sec's own verdict that holds a point links sec's marker on a held point: line, as other reviewers' do" \
+  || bad "security-triage: sec's own verdict is not told to link its marker on a held point: line"
+sk_has "$st" 'A marker on the wrong PR is cleared only once the right PR has its own exact marker for the point, matched to it as any other, or, when the point belongs to no open PR (its code is already on the base), once it is tracked where step 8 records it' \
+  && ok "security-triage: a marker on the wrong PR is cleared only once the right PR holds the point, or the point is tracked where step 8 records it" \
+  || bad "security-triage: a marker on the wrong PR can be cleared before the right PR holds the point"
+# The wait is only for a point that still needs a hold (tl2 and sec on #856): a point rated low or ruled out needs
+# none, and its wrong-PR marker waiting for a right-PR marker that never comes would hold that PR with no end.
+sk_has "$st" 'That wait is for a point that still needs a hold. A point you have rated low or ruled out needs none on either PR, so its marker on the wrong PR is cleared then, as above, with no wait for a marker the right PR may never get' \
+  && ok "security-triage: a wrong-PR marker for a point rated low or ruled out is cleared with no wait for the right PR" \
+  || bad "security-triage: a wrong-PR marker for a point rated low or ruled out still waits for the right PR"
 for sk in review-pr verify-behavior security-triage; do
   sk_has "$(skflat $sk)" 'only on a line without the words "held point", "sent to sec" or "marker"' \
     && ok "skill $sk says to link any other comment only on a line without the held-point words" \
@@ -417,6 +447,28 @@ sk_has "$st" 'name the correct one'"'"'s id in your clearance, never the wrong o
 sk_has "$mt5" 'report it by its id, with the comment that names it, and say that its text is not an exact marker line' \
   && ok "merge-train step 5 reports a comment that a clearance or held point: line names and that is not an exact marker line, by its id (#697)" \
   || bad "merge-train step 5 does not say which named comment is not an exact marker line"
+echo "--- security-triage: a point about an open PR is marked on it at once, before it is rated (#170)"
+# A hold stops merge-train only once its marker is on the PR. A point sec finds anywhere (its own review of
+# the PR, another PR, an alert, a report) is marked at once, before the rating, after step 2's check of who
+# wrote the PR; step 1's hold names that one exception, and the marker bullet comes first in step 6.
+ma_bad=""
+sk_has "$st" '**A point about an open PR: mark the PR at once,** before you rate it and whatever the rating turns out to be, wherever you found the point: in your own review of that PR, in another PR, an alert or a report.' || ma_bad="$ma_bad step6(no mark-at-once bullet)"
+sk_has "$st" "First run step 2's check of who wrote that PR and who pushed to its branch; if it fails, post nothing there and tell the EM." || ma_bad="$ma_bad step6(no author check first)"
+sk_has "$st" 'Tell the PR'"'"'s author only that a point about the PR is held until you rate it. The PR gets nothing more.' || ma_bad="$ma_bad step6(PR gets more than the marker)"
+sk_has "$st" 'rated low or ruled out, clear the marker as **A point held on a PR** below says' || ma_bad="$ma_bad step6(no clearance after a low rating)"
+sk_has "$st" "except the marker step 6's first bullet has you post at once on an open PR it is about, and that bullet's one-line note to the PR's author that a point about it is held." || ma_bad="$ma_bad step1(no exception for the marker and the note to the author)"
+# A point a reviewer or qa reported comes with its own marker: that is the hold, and sec posts no second one,
+# which the "posted by mistake" bullet would call a repeat (tl on #840).
+sk_has "$st" 'This applies only when the PR does not already hold an exact marker for this point: a reporter'"'"'s marker (a reviewer'"'"'s or qa'"'"'s), whose URL the reporter sent you, is the hold, so match it as **A point held on a PR** below says and post none of your own.' || ma_bad="$ma_bad step6(a second marker for a point a reporter marked)"
+# docs/workflow.md tells the same: sec marks at once, before the rating, and a low point is cleared, not left unmarked.
+ma_wf=$(sk_flat $SRC/docs/workflow.md)
+sk_has "$ma_wf" 'posts `sec: one change sent to the author and the EM` on that PR at once, before rating it, unless a reporter'"'"'s marker for the point is already there' \
+  && ! sk_has "$ma_wf" 'a low-rated change goes in `sec`'"'"'s verdict, with no marker' || ma_bad="$ma_bad docs/workflow.md(the marker bullet)"
+ma_mark=$(sk_line $ST '**A point about an open PR: mark the PR at once,**'); ma_out=$(sk_line $ST '**Ruled out:**')
+[ -n "$ma_mark" ] && [ -n "$ma_out" ] && [ "$ma_mark" -lt "$ma_out" ] || ma_bad="$ma_bad step6(the marker bullet is not before the ratings: ${ma_mark:-?} ${ma_out:-?})"
+[ -z "$ma_bad" ] \
+  && ok "security-triage: a point about an open PR, found anywhere and not marked yet, is marked on that PR at once, before the rating, with only a note to its author" \
+  || bad "security-triage: the marker at once:$ma_bad"
 echo "--- security-triage: sec's own wrong-form marker is reported to the EM, and a clearance is posted from a file (#700)"
 # The recovery step asks a poster to send sec and the EM both URLs; for sec's own marker that would have sec
 # telling itself, so it says to tell the EM. The clearance line names ids and a head, so it is not a fixed
@@ -513,6 +565,41 @@ sk_has "$(skflat team-status)" 'The mark is for the author only: who pushed to a
   && sk_has "$(skflat merge-train)" 'Those file names are the one thing this skill reads from a PR before step 4'"'"'s check of who wrote it and who pushed to its branch: nothing from the PR is fetched, checked out or run before that check.' \
   && ok "team-status says its outside-author mark leaves the push check to the skill, and merge-train reads only file names before that check" \
   || bad "team-status or merge-train does not say what each does with a PR before the check of who wrote and pushed it"
+# The seat check's follow-ups (#349): the EM's kickoff has it do the check em.md asks for at session start,
+# and team-status leaves the EM out, writes no file, puts a down seat on a line of its own and ends the
+# short check with its literal line.
+emk=$(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml kickoff em 2>&1)
+sk_has "$(grep -F 'at session start, check every role' $SRC/roles/em.md)" 'at session start, check every role' \
+  && sk_has "$emk" 'Then do the check of every seat that your role prompt asks for at session start (/fabrikito:team-status)' \
+  && sk_has "$emk" 'write `no work for <role id>: <why>` in your note for each seat without work' \
+  && sk_has "$emk" 'do not message teammates, assign work or start other work until they give you something to do' \
+  && ok "the example EM kickoff runs the session-start check em.md asks for, then waits for the owner before it messages, assigns or starts other work (#349)" \
+  || bad "the example EM kickoff and em.md disagree about a check at session start (#349)"
+ts=$(skflat team-status)
+sk_has "$ts" 'it writes no file (your own progress note included)' \
+  && sk_has "$ts" 'is written after the report, not while the skill runs' \
+  && sk_has "$ts" 'You are not one of the seats you report on: leave your own role out of every list.' \
+  && sk_has "$ts" 'the report'"'"'s last line is always this one, exactly as written, whatever an earlier report found: `idle but owes: not checked`' \
+  && sk_has "$ts" 'A seat that is down is not sorted by its note, whatever the note says (`Status: free` included): it is never a seat without work, and it goes in the `Seats down:` line' \
+  && sk_has "$ts" 'Then one line, `Seats down: <role ids>`, or `Seats down: none`' \
+  && ok "team-status leaves the EM out, writes no file, puts a down seat on its Seats down line and ends the short check with its literal line (#349)" \
+  || bad "team-status does not say the EM is not a seat, that it writes no file, where a down seat goes, or how the short check ends (#349)"
+# The owner summary's asks (#872): it ends, as em.md has every message to the owner end, with "Waiting on you:" and
+# only the open asks a rule reserves for the owner, each checked at the PR's head and written as the line the owner
+# would type, or "Waiting on you: nothing."; the asks are a merge batch, a step a rule leaves to the owner to run
+# (tl on #878: the credential step of the shared rule on secrets is neither a merge nor a decision) and a decision; an author's "Gate change: yes" is not an ask, and it no longer leads
+# with "decisions waiting".
+oa_miss=""
+sk_has "$ts" 'Then end, as your role prompt has every message to the owner end, with `Waiting on you:` and one line for each ask, or with `Waiting on you: nothing.` when none is left.' || oa_miss="$oa_miss [the ending]"
+sk_has "$ts" 'A PR ready to merge: one that passes step 3, so `/fabrikito:merge-train` would not stop on it at step 4 or 5. Write the batch as one line, the PRs in the order to merge them: `/fabrikito:merge-train 861 864`.' || oa_miss="$oa_miss [a merge ask]"
+sk_has "$ts" 'A step a rule leaves to the owner to run, naming that rule, written as the command the owner types: for example, activating a live or billable credential in a running application' || oa_miss="$oa_miss [a step the owner runs]"
+sk_has "$ts" 'A decision that a rule or skill reserves for the owner, naming that rule, with the options and your recommendation.' || oa_miss="$oa_miss [a decision ask]"
+sk_has "$ts" 'an author'"'"'s `Gate change: yes` only says the author ran the suite whole, and asks nothing of the owner' || oa_miss="$oa_miss [Gate change: yes]"
+sk_has "$ts" 'removing a required reviewer (step 5): `drop qa as a reviewer of #873`' || oa_miss="$oa_miss [remove a reviewer]"
+sk_has "$ts" 'Before listing an ask, check it against its rule at the PR'"'"'s current head, and drop it if it was answered, became moot (the PR merged, closed or moved to a head the rule no longer stops on), or the rule does not require it. Write each ask as the line the owner would type, so a suggestion built from it can be accepted as it is.' || oa_miss="$oa_miss [check and drop]"
+sk_has "$ts" 'decisions waiting' && oa_miss="$oa_miss [still leads with decisions waiting]"
+[ -z "$oa_miss" ] && ok "team-status's owner summary ends with Waiting on you: and only the open asks a rule reserves for the owner, each checked at the PR's head and written as the owner's line, or Waiting on you: nothing. (#872)" \
+  || bad "team-status's owner summary and the asks to the owner (#872):$oa_miss"
 # assign reads the author of a PR an assignment names in step 3, which every assignment passes through
 # (step 4 runs only for work that changes files), so a review or a QA check of another account's PR is
 # not assigned. ready-for-review stops on a refused push instead of bringing the remote branch in.
@@ -1235,4 +1322,76 @@ tr '\n' ' ' 2>/dev/null < $SRC/docs/knowledge.md | tr -s ' ' | grep -q -F "$kd_t
 [ -z "$kd_miss" ] \
   && ok "docs/knowledge.md is there, README.md and docs/README.md link to it, and it states the test sentence for where a fact belongs" \
   || bad "docs/knowledge.md, its links or its test sentence:$kd_miss"
+echo "--- review sized to the risk: one tech lead by default, qa or sec for named cases, a live check for a named risk (#254)"
+# The owner's decision on #254 (2026-11-03, restated 2026-12-21): one tech lead reviews by default; qa or sec joins
+# only for permissions, hooks or merge steps, a file on merge-train's security-sensitive list, or a reviewer's
+# Requires: line; a live check that starts seats in a throwaway team needs a named risk the test suite cannot reach
+# and the fewest seats. "Real seats" would also mean the team's own, which no live check uses, so the files name the
+# throwaway team, and qa.md's first bullet runs a live check only when that rule calls for one (tl on #873).
+# The brief's Reviewers: line (assign), the engineer's request for review (fs), the tech lead's Requires: line (tl),
+# QA's live checks (qa, verify-behavior) and docs/workflow.md must all say so, and none may still add qa for
+# behaviour by default. The role prompts are read as the example team renders them.
+rs_miss=""
+rs_as=$(skflat assign)
+sk_has "$rs_as" '`Reviewers:` one tech lead by default: `tl`, or, where the roster has two or more tech leads, the one your role prompt'"'"'s rule on spreading a shared kind of review picks, so no one of them gates every PR. Review is sized to the risk (the owner'"'"'s decision, #254). Add `sec` or `qa` only when the change touches permissions, hooks or merge steps, and `sec` always when it touches a file on `fabrikito:merge-train`'"'"'s list of security-sensitive changes.' || rs_miss="$rs_miss [assign: the default and the added reviewers]"
+# The default tech lead follows the EM prompt's spread rule (#868): a line that names `tl` alone would have one
+# tech lead gate every PR on a team with two (#884).
+sk_has "$rs_as" 'one tech lead, `tl`, by default' && rs_miss="$rs_miss [assign: the default names tl alone (#884)]"
+sk_has "$(sk_role em)" 'share a kind of review, spread it among them by the team'"'"'s rules, so no one of them gates every PR.' || rs_miss="$rs_miss [em: the spread rule assign defers to (#884)]"
+sk_has "$rs_as" 'Any other reviewer joins only by a reviewer'"'"'s `Requires:` line, for a risk that reviewer names (`fabrikito:review-pr` step 7).' || rs_miss="$rs_miss [assign: Requires:]"
+sk_has "$rs_as" '`qa` for behaviour' && rs_miss="$rs_miss [assign still adds qa for behaviour]"
+rs_fs=$(sk_role fs1)
+sk_has "$rs_fs" 'Then message the reviewers your brief names for review (PR URL, what to look at hardest, what you did not verify): one tech lead by default, and `sec` or `qa` only where the brief or a reviewer'"'"'s `Requires:` line adds them.' || rs_miss="$rs_miss [fs: the reviewers the brief names]"
+sk_has "$rs_fs" 'Tell `qa` how to exercise the behaviour.' && rs_miss="$rs_miss [fs still tells qa on every PR]"
+sk_has "$(sk_role tl)" 'Review is sized to the risk: one tech lead by default, and `qa` or `sec` only for permissions, hooks, merge steps, a security-sensitive file, or a risk you name for that line.' || rs_miss="$rs_miss [tl: the Requires: line names a risk]"
+rs_qa=$(sk_role qa)
+sk_has "$rs_qa" 'A live check that starts seats in a throwaway team (never the team'"'"'s own) needs a named risk that the test suite cannot reach, and uses the fewest seats that can show it (the owner'"'"'s decision, #254). Without such a risk, start no seats:' || rs_miss="$rs_miss [qa: a named risk and the fewest seats]"
+sk_has "$rs_qa" 'verify the behaviour. Run a live check, when the rule on live checks below calls for one, in a real running app:' || rs_miss="$rs_miss [qa: the first bullet yields to the live-check rule]"
+sk_has "$rs_qa" 'verify the behaviour in a real running app' && rs_miss="$rs_miss [qa: the first bullet still runs a live check on every assignment]"
+sk_has "$(skflat verify-behavior)" 'Run a live check that starts seats in a throwaway team (never the team'"'"'s own) only for a risk the test suite cannot reach, named by the issue, the brief or you, and say which risk each check is for. Use the fewest seats that can show it. With no such risk, start no seats:' || rs_miss="$rs_miss [verify-behavior step 5]"
+rs_wf=$(sk_flat $SRC/docs/workflow.md)
+sk_has "$rs_wf" 'A change gets one reviewer by default, a tech lead. `qa` or `sec` joins only when the change touches permissions, hooks or merge steps, or a reviewer names a risk with a `Requires:` line; a file on `fabrikito:merge-train`'"'"'s list of security-sensitive changes still requires `sec`.' || rs_miss="$rs_miss [workflow: the default]"
+sk_has "$rs_wf" 'A live check that starts seats in a throwaway team (never the team'"'"'s own) needs a named risk the test suite cannot reach, and uses the fewest seats that can show it' || rs_miss="$rs_miss [workflow: the live check]"
+sk_has "$rs_wf" 'Five rules size review to the risk' && ! sk_has "$rs_wf" 'four rules' && ! sk_has "$rs_wf" 'Four rules' || rs_miss="$rs_miss [workflow: the count of rules]"
+[ -z "$rs_miss" ] && ok "review is sized to the risk in assign, the fs, tl and qa prompts, verify-behavior and docs/workflow.md: one tech lead by default, qa or sec for permissions, hooks, merge steps, a listed file or a Requires: line, and a live check only for a named risk with the fewest seats (#254)" \
+  || bad "review sized to the risk (#254):$rs_miss"
+echo "--- the EM balances the team's load (#834)"
+# The owner's decision on #834: balancing the team's load to maximize output is one of the EM's top responsibilities,
+# in the shipped role prompt, so every project gets it. The rule is in the prompt, among its first bullets and not a
+# note at the end: what balancing means, when the EM rebalances, and the host's limits. The procedure is in the
+# skills: team-status reports each seat's load and flags a reviewer named on more open PRs than the others of its
+# kind (only where its kind has two or more: a team with one tech lead has it review every PR, tl2 on #868), and an
+# assign brief to a seat outside its usual role says so under Boundaries. Each string is one part of the rule.
+lb_em=$(sk_flat $SRC/roles/em.md); lb_miss=""
+for s in 'Balance the team'"'"'s load to maximize output: one of your top responsibilities' \
+  '(`fabrikito:team-status` reports each seat'"'"'s load)' \
+  'After each assignment, seat'"'"'s done report, verdict and merge, and at session start, check every role in the roster, not only engineers, and rebalance' \
+  'a seat that is up and not `Status: working` in its note gets work, or `no work for <role id>: <why>` in yours' \
+  'A seat whose own kind of work ran out (a reviewer with no PR, QA with no head to check) gets a small, ready item in its own area, reviewed by another seat: none reviews its own work.' \
+  'Where two or more seats share a kind of review, spread it among them by the team'"'"'s rules, so no one of them gates every PR.' \
+  'Sequence work so no two seats edit the same lines, and put a review or check that unblocks a PR before a seat'"'"'s own building work.' \
+  'Host limits (memory, the run lock) bound how many seats and runs are worth having; adding seats is the owner'"'"'s call.'; do
+  sk_has "$lb_em" "$s" || lb_miss="$lb_miss [$s]"
+done
+# Its place: the bullet that holds the rule is one of the role's first three.
+lb_pos=$(awk '/^- /{ n++ } index($0, "Balance the team") { print n; exit }' $SRC/roles/em.md)
+[ "${lb_pos:-0}" -ge 1 ] && [ "$lb_pos" -le 3 ] || lb_miss="$lb_miss [bullet ${lb_pos:-none}, not one of the first three]"
+[ -z "$lb_miss" ] && ok "em.md makes balancing the team's load to maximize output a top responsibility, in one of its first three bullets: every seat has work or a reason, a seat out of its own work gets a small item another seat reviews, reviews spread where seats share a kind, no two seats on the same lines, unblocking reviews first, rebalanced at each point, bounded by the host, more seats the owner's call (#834)" \
+  || bad "em.md's load-balancing rule (#834):$lb_miss"
+lb_ts=$(skflat team-status); lb_miss=""
+for s in '- how to balance the team'"'"'s load across the seats;' \
+  '7. **Load.** Give each seat that is up its load, from its note'"'"'s first line in step 1: `working`, `waiting on <the named thing>` (the text after `Status: waiting:`), or `free` (any other line), and `unknown` for a note step 1 could not read.' \
+  'Only where two or more roles of the same kind review (the two tech leads, for example), flag the one named on more open PRs than every other of that kind, with its count and the next highest:' \
+  '`reviewer load: <role id> on <n> open PRs, <role id> on <m>`. A role with no other of its kind is never flagged: no other seat can take its reviews.' \
+  '- **Load:** one line for each seat that is up, `<role id>: <load>` (step 7), then each `reviewer load:` flag, or `reviewer load: even` when step 7 flagged none.'; do
+  sk_has "$lb_ts" "$s" || lb_miss="$lb_miss [$s]"
+done
+[ -z "$lb_miss" ] && ok "team-status reports each seat's load (working, waiting on a named thing, free, or unknown for a note it could not read) and flags a reviewer named on more open PRs than the others of its kind, only where its kind has two or more (#834)" \
+  || bad "team-status's load report (#834):$lb_miss"
+lb_as=$(skflat assign)
+sk_has "$lb_as" 'When the seat works outside its usual role (your role prompt'"'"'s rule on balancing the load: a seat whose own kind of work ran out, given a small, ready item in its own area), say so here, `outside its usual role: <the work>`, and leave that seat off `Reviewers:`: no seat reviews its own work.' \
+  && sk_has "$lb_as" 'Name another seat of its kind in its place. Where it has none and the change needs that kind of review (a tech lead on every PR, `fabrikito:merge-train` step 5), give the item to another seat: the PR could not clear.' \
+  && sk_has "$lb_as" 'prompt'"'"'s rule on two seats editing the same lines: sequence the work' \
+  && ok "assign: a brief to a seat outside its usual role says so under Boundaries, leaves that seat off its reviewers and names another of its kind in its place (or gives the item to another seat), and the overlap rule is the prompt's same-lines rule (#834)" \
+  || bad "assign: no Boundaries line for a seat outside its usual role, no seat of its kind in its place, or the overlap rule is not the same-lines rule (#834)"
 e2e_end=skills # the last line: test/e2e.sh checks that the file ran to here

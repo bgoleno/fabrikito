@@ -154,11 +154,15 @@ Options:
     - its `branch` is no branch name `git check-ref-format --branch` gives back as it is (or starts with
       `-`, or with `refs/` in any letter case), or is a name git already reads as another ref (`origin/main`,
       a tag);
-    - its `branch` differs only in letter case or Unicode form (`Main` beside `main`) from a local branch, from
-      a remote-tracking branch under `origin/`, or from a branch on `origin` (listed with `git ls-remote` before
-      the fetch), which a case-insensitive volume can keep as one ref: the seat's commits, or the fetch, would
-      move the other one, `origin/main` included. The names are compared with no locale (Unicode decomposition
-      and case folding), so a pair that a given volume keeps apart can be refused too;
+    - its `branch` differs only in letter case, Unicode form or a character HFS+ ignores (`Main` beside `main`)
+      from a local branch, from a remote-tracking branch under `origin/`, or from a branch on `origin` (listed
+      with `git ls-remote` before the fetch), which a case-insensitive volume can keep as one ref: the seat's
+      commits, or the fetch, would move the other one, `origin/main` included. The names are compared with no
+      locale (Unicode decomposition, the invisible characters HFS+ leaves out of a name dropped, then upper case
+      and case folding, so dotless i, U+0131, is taken as `i`), so a pair that a given volume keeps apart can be refused
+      too. The local and remote-tracking branches are compared again after the fetch, for a twin made in the
+      clone meanwhile ([#823](../../../issues/823)). A twin that is only a stale remote-tracking branch, of a branch
+      `origin` no longer has, goes with `git fetch --prune origin`, which the refusal names;
     - its `branch` is not valid UTF-8, so it cannot be compared that way;
     - its `head` is not a full hex commit id;
     - its `remote` is not `origin`, or `repo.base` is not a branch of `origin`. `pause` records the remote of

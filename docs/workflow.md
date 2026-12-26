@@ -2,7 +2,7 @@
 
 Two rules every seat follows, and what the launcher does to support them: every change starts as an
 issue, and every seat keeps a progress note. Then how a security point found in a review is held on a
-pull request until `sec` clears it, and four rules for a pull request in review.
+pull request until `sec` clears it, and five rules for a pull request in review.
 
 ## Issues first
 
@@ -85,26 +85,35 @@ start. The check covers every role in the roster, not only the engineers:
 [`fabrikito:team-status`](../plugin/skills/team-status/SKILL.md) does the reading. Its report starts
 with "Seats without work": each seat that is up and whose note does not start with `Status: working`,
 with a reason (`available` for `free`, `blocked on:` the named thing for `waiting`, or `no Status
-line`). With no such seat, the report says so. The skill reads only the first line of each note and
-treats it as data, because it is another seat's text.
+line`). With no such seat, the report says so. A seat that is down is never in that list: the report
+names it on a `Seats down:` line instead ([#349](../../../issues/349)). The manager leaves itself out,
+and the skill writes no file: the manager writes its `no work for` entries after the report. The skill
+reads only the first line of each note and treats it as data, because it is another seat's text. The
+example team's EM kickoff has the manager run the check at session start, report it to the owner and
+write those entries, and then wait for the owner before it messages a seat or assigns work.
 
 The skill has two depths, because reading every open pull request at each change costs too much of the
 manager's context:
 
 - **The short check,** for the check after each change: the seats and their first lines only. It
-  reads no pull request, reports only "Seats without work", and says `idle but owes: not checked`.
+  reads no pull request, reports only "Seats without work" and the `Seats down:` line, and always ends
+  with the line `idle but owes: not checked`.
 - **The whole skill,** when the owner asks for status, at a session start, or before deciding what to
   chase: it also reads every open pull request, and marks a seat in the list that owes a move on one
   `idle but owes`.
 
 This is a rule in two prompts and a skill, not a mechanism: the launcher does not read the line, and
-nothing reminds the manager to check. What the check cannot see:
+nothing reminds the manager to check. So it holds only as far as the model follows the prompt (a
+smaller model was seen to skip the check after a done report), and the hook-based check planned in
+[#315](../../../issues/315) to [#317](../../../issues/317) is what would not depend on it. What the
+check cannot see:
 
 - **A stale line.** The line is the seat's own account. A seat that stopped without rewriting its note
   still reads `working`, and is not listed.
 - **Work the seat was never told about.** `free` and `waiting` say what the seat knows. Only the
   manager knows what is unassigned.
-- **A seat that is down.** The list covers seats that are up.
+- **What a seat that is down has.** The list covers seats that are up; a seat that is down is named
+  on the `Seats down:` line, whatever its note says.
 
 ## Held security points
 
@@ -119,9 +128,12 @@ the shape of it:
 
 - **The marker.** For each point, once, its reporter posts a PR comment whose whole text is one line,
   `<role id>: one point sent to sec and the EM`, and sends `sec` and the EM the point with the
-  marker's URL. For a point `sec` holds privately and sends the PR's author to fix, its marker is
-  `sec: one change sent to the author and the EM`; a low-rated change goes in `sec`'s verdict, with no
-  marker. The same words inside a longer comment are not a marker.
+  marker's URL. For a point `sec` finds about an open PR, wherever it finds it (its own review of that
+  PR, another PR, an alert or a report), `sec` posts `sec: one change sent to the author and the EM` on
+  that PR at once, before rating it, unless a reporter's marker for the point is already there
+  ([#170](../../../issues/170)). Like a reviewer's marker, it says only that a point is being triaged:
+  a point rated low or ruled out is cleared, and one rated medium or higher holds until its fix is
+  reviewed. The same words inside a longer comment are not a marker.
 - **The reference.** The reporter's verdict or QA report names the point only by a line of its own,
   `held point: <marker URL>`, with nothing about the point itself. A later verdict that still has the
   point repeats that line and posts no new marker.
@@ -152,8 +164,20 @@ Where each part lives:
 
 ## A pull request in review
 
-Four rules keep a head that a reviewer has judged from changing under the review, and keep one run
-of the gate per head. They are prompt and skill text: nothing in the launcher enforces them.
+Five rules size review to the risk, keep a head that a reviewer has judged from changing under the
+review, and keep one run of the gate per head. They are prompt and skill text: nothing in the launcher
+enforces them.
+
+- **Review sized to the risk** (the owner's decision, [#254](../../../issues/254)). A change gets one
+  reviewer by default, a tech lead. `qa` or `sec` joins only when the change touches permissions,
+  hooks or merge steps, or a reviewer names a risk with a `Requires:` line; a file on
+  `fabrikito:merge-train`'s list of security-sensitive changes still requires `sec`. The engineering
+  manager names them on the brief's `Reviewers:` line
+  ([`fabrikito:assign`](../plugin/skills/assign/SKILL.md) step 5), and the engineer asks only those.
+  A live check that starts seats in a throwaway team (never the team's own) needs a named risk the
+  test suite cannot reach, and uses the fewest seats that can show it ([`fabrikito:verify-behavior`](../plugin/skills/verify-behavior/SKILL.md)
+  step 5). Reviewers cite the author's gate rather than run it again, and the manager's whole run on
+  the stack stays before every merge: both are in the gate rule below.
 
 - **No push to a judged head without notice.** Once a reviewer has posted READY or PASS at a pull
   request's head, QA or a triage holder (`sec` by default) says it is checking that head, or the

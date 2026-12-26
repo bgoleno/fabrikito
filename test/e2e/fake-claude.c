@@ -39,12 +39,13 @@ static void mention_list(void) {
     if (i == 0 && !strcmp(mode, "mentionsel")) printf("  \033[38;5;153m\xe2\x9d\xaf %s\033[39m\r\n", rows[i]);
     else printf("  \033[38;5;246m  %s\033[39m\r\n", rows[i]);
 }
-/* mode tall*: the input box as Claude Code 2.1.316 draws long text. Rows wrap at word boundaries
-   with a 2-space indent; the box shows at most max(3, (terminal rows - 10) / 2) rows and scrolls to
-   keep the end in view, with the prompt on the first VISIBLE row and no scroll marker. tall-dim
-   adds a dim suggestion after the text, tall-short shows one row fewer than a full box. Returns the
-   number of rows the text wraps to. */
-static int tall(void) {
+/* The input box's text as Claude Code 2.1.316 draws it, in every mode (#811). Rows wrap at word
+   boundaries with a 2-space indent, and a word wider than a row (a long URL) is cut at the row's end,
+   its next row indented too (captured live on #811: at 220 columns a row holds 216 characters of
+   text). The box shows at most max(3, (terminal rows - 10) / 2) rows and scrolls to keep the end in
+   view, with the prompt on the first VISIBLE row and no scroll marker. tall-short shows one row fewer
+   than a full box. Returns the number of rows the text wraps to. */
+static int boxtext(void) {
   struct winsize ws; int cols = 220, rows = 50, w, v, nr = 0; static size_t rs[8192], rl[8192];
   if (ioctl(1, TIOCGWINSZ, &ws) == 0 && ws.ws_col && ws.ws_row) { cols = ws.ws_col; rows = ws.ws_row; }
   w = cols - 4 < 20 ? 20 : cols - 4; v = (rows - 10) / 2; if (v < 3) v = 3;
@@ -65,6 +66,12 @@ static int tall(void) {
     if (r > first) printf("\r\n  ");                     /* draw() has printed the prompt */
     fwrite(buf + rs[r], 1, rl[r], stdout);
   }
+  return nr;
+}
+/* mode tall*: the box as boxtext() draws it, with the dim hint of an empty box. tall-dim adds a dim
+   suggestion after the text. */
+static int tall(void) {
+  int nr = boxtext();
   if (blen == 0) printf("\033[2mTry \"something\"\033[0m");
   else if (!strcmp(mode, "tall-dim")) printf(" \033[2mrun the tests\033[0m");
   return nr;
@@ -92,7 +99,9 @@ static void draw(void) {
   }
   int sticky = !strcmp(mode, "sticky") || !strcmp(mode, "mixed");
   if (blen == 0) printf(sticky || !strcmp(mode, "suggest") ? "\033[2mrun the tests\033[0m" : "\033[2mTry \"something\"\033[0m");
-  for (size_t i = 0; i < blen; i++) { if (buf[i] == '\n') printf("\r\n  "); else putchar(buf[i]); }
+  /* Wrapped as in every mode (#811): drawn as one raw line, text wider than the pane wrapped at its
+     edge with no indent, and say read a box it could not find. */
+  if (blen) boxtext();
   if (blen && sticky) printf(" \033[2mrun the tests\033[0m");
   if (!strcmp(mode, "cut")) { fflush(stdout); return; }
   printf("\r\n%s\r\n", RULE);
@@ -108,11 +117,12 @@ static int labelpaste(void) {
   return memchr(buf + pstart + 6, ']', len - 8) == 0;
 }
 /* At the end of a paste, Claude Code 2.1.316 shows a paste of more than 800 characters, or of 4 or
-   more lines, as a placeholder (measured 2026-10-30). tall-typed and small-typed: text typed right
-   after the message (after its body, not between its label and its body). tall-nolabel: a label
-   paste never reaches the box. tall-otherlabel: it reaches it as another role's label. */
+   more lines, as a placeholder (measured 2026-10-30), in every mode (#811: a 4 KB line to a seat in
+   the default mode was drawn whole, and say refused it in the e2e alone; live, it shows as "[Pasted
+   text #N]"). tall-typed and small-typed: text typed right after the message (after its body, not
+   between its label and its body). tall-nolabel: a label paste never reaches the box.
+   tall-otherlabel: it reaches it as another role's label. */
 static void endpaste(void) {
-  if (strncmp(mode, "tall", 4) && strncmp(mode, "small", 5)) return;
   if (labelpaste()) {
     if (!strcmp(mode, "tall-nolabel")) blen = pstart;
     if (!strcmp(mode, "tall-otherlabel")) blen = pstart + (size_t)snprintf(buf + pstart, sizeof buf - pstart, "[from xx] ");

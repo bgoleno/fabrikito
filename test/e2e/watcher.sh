@@ -27,7 +27,7 @@ owr $T/ww $S -c $T/ww.yaml up --no-view
 wp=$(ww_wp $wd); srv=$(ww_srv "$sw")
 [ $rc = 0 ] && [ -n "$wp" ] && [ -n "$srv" ] && ok "up starts a watcher of the team's tmux server, one that holds the lock in <state>/watch" || { bad "up started no watcher (rc=$rc, watcher=$wp, server=$srv)"; ow_show; }
 owr $T/ww $S -c $T/ww.yaml status
-echo "$out" | grep -qF "watcher: running, pid $wp" && ok "status shows the watcher running, with its pid" || { bad "status's watcher line"; echo "$out" | tail -3; }
+echo "$out" | grep -q "^watcher: running, pid $wp " && ok "status shows the watcher running, with its pid" || { bad "status's watcher line"; echo "$out" | tail -3; }
 # test/e2e.sh's own listing of the run's watchers, which its end-of-run check and its cleanup use, finds this
 # one, and knows it by its folder however that is spelt: through the scratch link (as up was given it), by its
 # real path, with a trailing slash (tl and sec on #632). Another folder is not its.
@@ -81,7 +81,7 @@ else
 fi
 ww_wait ww_gone $wd && [ ! -s $T/ow.log ] && ok "the watcher ends once it has written the record, having made no tmux call" || { bad "the watcher after the record (running: $(ww_running $wd), tmux calls: $(grep -c . $T/ow.log))"; head -3 $T/ow.log; }
 owr $T/ww $S -c $T/ww.yaml status
-echo "$out" | grep -qF "NOTICE the team's tmux server stopped unexpectedly at $(sed -n 's/^stopped: //p' "$rec" 2>/dev/null)" && echo "$out" | grep -qF "record: $rec" && echo "$out" | grep -qF "watcher: not running" \
+echo "$out" | grep -qF "NOTICE the team's tmux server stopped unexpectedly at $(sed -n 's/^stopped: //p' "$rec" 2>/dev/null)" && echo "$out" | grep -qF "record: $rec" && echo "$out" | grep -qx "watcher: not running" \
   && ok "status says the server stopped unexpectedly, with the time and the record's path" || { bad "status after an unexpected stop"; echo "$out" | tail -3; }
 owr $T/ww $S -c $T/ww.yaml up --no-view
 echo "$out" | grep -qF "NOTICE the team's tmux server stopped unexpectedly" && echo "$out" | grep -qF "record: $rec" && [ -n "$(ww_wp $wd)" ] \
@@ -184,7 +184,7 @@ if [ -n "$ww1" ] && [ -n "$wwsp" ]; then
   kill -CONT "$ww1"; ww_wait ww_gone $wdd
   wdr2=$out
   wdr $S -c $T/wd.yaml status
-  echo "$wdr2" | grep -qF "no watcher of the team's tmux server is running: the watcher of its last run (pid $ww1) had not ended" && echo "$out" | grep -qF "watcher: not running" \
+  echo "$wdr2" | grep -qF "no watcher of the team's tmux server is running: the watcher of its last run (pid $ww1) had not ended" && echo "$out" | grep -qx "watcher: not running" \
     && ok "an up whose start finds down's watcher still running after its wait says that no watcher runs, and why" || { bad "up while down's watcher is held: up said"; echo "$wdr2" | grep -i watcher; echo "$out" | grep -i watcher; }
   # The seats of that up run unwatched, and down's mark stays for the held watcher, which ended at it. A later
   # end of the server is no down's (sec on #696): status says that no stop was recorded, not that down stopped
@@ -236,15 +236,21 @@ ww_more $wd "$n" && grep -qx 'class: unexpected' "$rec" && ok "a pending mark wh
 rm -f "$wd/down.pending"
 # A down that dies after its last kill keeps its mark, and the stop is recorded as down's (tl on #632): as when
 # the seat that runs down is the last one killed, and its down gets a hangup. A stand-in tmux passes every call
-# on and, after a kill-session that leaves the server with no session, sends a HUP to the down that called it.
+# on and, after a kill-session that leaves the server with no seat's session (none, or only the memory watcher's
+# <prefix>-watch, #423), sends a HUP to the down that called it: the hangup comes with the last seat's kill, as a
+# seat's own down gets it, whatever down kills after that.
 wwt=$(command -v tmux); mkdir -p $T/wwhup
-printf '#!/bin/sh\n"%s" "$@"; rc=$?\ncase " $* " in *" kill-session "*)\n  s=; p=; for a in "$@"; do [ "$p" = -S ] && s=$a; p=$a; done\n  [ -n "$s" ] && ! "%s" -S "$s" has-session 2>/dev/null && kill -HUP $PPID ;;\nesac\nexit $rc\n' "$wwt" "$wwt" > $T/wwhup/tmux; chmod +x $T/wwhup/tmux
+printf '#!/bin/sh\n"%s" "$@"; rc=$?\ncase " $* " in *" kill-session "*)\n  s=; p=; for a in "$@"; do [ "$p" = -S ] && s=$a; p=$a; done\n  [ -n "$s" ] && ! "%s" -S "$s" list-sessions -F "#{session_name}" 2>/dev/null | grep -qv -e "-watch$" && kill -HUP $PPID ;;\nesac\nexit $rc\n' "$wwt" "$wwt" > $T/wwhup/tmux; chmod +x $T/wwhup/tmux
 owr $T/ww $S -c $T/ww.yaml up --no-view
 wp=$(ww_wp $wd); n=$(ww_n $wd)
 owr $T/ww TEAM_ROLE=wx "PATH=$T/wwhup:$PATH" $S -c $T/ww.yaml down --yes
 wwrc=$rc; ww_wait ww_more $wd "$n"; rec=$(ww_last $wd)
 [ $wwrc = 129 ] && ww_more $wd "$n" && grep -qx 'class: expected' "$rec" && grep -q '^by: down, run by role wx at ' "$rec" \
   && ok "a down that gets a hangup after its last kill keeps its mark: the stop is recorded as down's" || { bad "a down hung up after its last kill (rc=$wwrc)"; cat "$rec" 2>/dev/null; }
+# down stops the memory watcher (#423) before the seats when it will leave none (tl on #876), so a down hung up at
+# its last seat's kill leaves no watch session to keep the team's own server up.
+! tmux -S "$sw" has-session -t '=ww-watch:' 2>/dev/null && ! tmux -S "$sw" has-session 2>/dev/null \
+  && ok "a down hung up at its last seat's kill has stopped the memory watcher already, and the server has ended" || { bad "the memory watcher or the server outlived a hung-up down"; tmux -S "$sw" list-sessions 2>&1 | head -3; }
 # esc in lib/server_watch.rb (the notice lines, the mark's who) escapes what fabrikito's log_field does (tl and
 # sec on #632), compared on one value: a backslash, a tab, a line break, ESC, a C1 control, U+061C, U+200B, U+200E,
 # U+200F, U+FEFF, U+202E and U+2066, and from #650's class U+00AD, U+180E, U+2060, U+3164 and the tag U+E0041.
