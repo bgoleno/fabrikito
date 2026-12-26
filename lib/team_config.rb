@@ -3853,7 +3853,9 @@ class TeamConfig
 
   # Whether path p or a folder above it holds a .git of any kind, a link that leads nowhere included, as the stop
   # gate's dotgit tests it ([ -e ] || [ -L ]), or is itself a bare repository's folder: git answers there (rev-parse
-  # exits 0), so the gate runs (sec2 on #886).
+  # exits 0), so the gate runs (sec2 on #886). git takes such a folder only when its HEAD reads as a ref or an object
+  # name, and not at all under safe.bareRepository=explicit in the owner's global config: then rev-parse fails, the
+  # gate's dotgit finds no .git and the stop goes through ungated, while check prints no warning (sec2 on #886, #893).
   def dot_git_above?(path)
     d = path
     loop do
@@ -3919,9 +3921,13 @@ class TeamConfig
   end
 
   def git_dirs_from_file(dir, g)
-    # The gitdir line as #git_dir_line reads it, from the file opened as plain_file_bytes opens one.
-    text = plain_file_bytes(g).to_s.force_encoding(Encoding::UTF_8)
-    gd = text.valid_encoding? ? text[/\Agitdir: *([^\r\n]+)/, 1] : nil
+    # The gitdir line as #git_dir_line reads it, from the file opened as plain_file_bytes opens one. nil, a .git that
+    # stopped being a regular file after File.file? tested it, is a file that names no git folder. It is tested before
+    # force_encoding: nil.to_s is a frozen string from ruby 2.7 on, and force_encoding on it raises FrozenError, which
+    # project_origin_note does not rescue, so check would stop with a backtrace instead of its note (sec2 on #886, #893).
+    text = plain_file_bytes(g)
+    text&.force_encoding(Encoding::UTF_8)
+    gd = text&.valid_encoding? ? text[/\Agitdir: *([^\r\n]+)/, 1] : nil
     return [nil, nil, "its .git file (#{log_field(g)}) names no git folder"] if gd.nil?
 
     gd = joined(dir, gd)
