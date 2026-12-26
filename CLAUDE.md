@@ -17,6 +17,8 @@ together in one iTerm tab. Read `README.md` for the overview, `docs/` for use, a
 - `lib/run_exclusive.rb`: `fabrikito run-exclusive`, one heavy command at a time on the host (#214).
 - `lib/server_watch.rb`: the watcher `up` starts, one per state folder, that records when the team's tmux
   server stopped and whether `down` did it (#324).
+- `lib/resources.rb`: the memory watcher (#423), which `up` runs in the team's `<prefix>-watch` session; its
+  record is `<state>/resources.log`. Not the watcher of the server above.
 - `lib/screen_bounds.js`: usable area of the screen a point is on, for sizing the iTerm window.
 - `roles/`: generic prompts. `teams/example.yaml`: documented example team file.
 - `test/e2e.sh`: end-to-end test with a stand-in `claude`, a private tmux server and a throwaway repo: the entry point,

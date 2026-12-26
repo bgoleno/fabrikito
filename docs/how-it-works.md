@@ -166,6 +166,31 @@ whether `down` did it ([#324](../../../issues/324)).
 - **What it does not do.** It records and nothing else: it starts and stops nothing, and tells nobody at
   the moment of the stop. It does not say which process stopped the server.
 
+## The memory watcher
+
+The memory watcher is being built in steps ([#423](../../../issues/423); the design is
+[design-resources.md](design-resources.md), sections 4 and 5). It is not the watcher of the tmux server
+above: its name, its session and its files are its own.
+
+- **Where it runs.** In a tmux session of its own on the team's server, `<prefix>-watch`
+  (`lib/resources.rb`). `up` starts it at the end, when at least one seat runs and its session does not, so
+  it lives as long as the team does. It is not a seat: no `claude`, no prompt, no `TEAM_ROLE`. `say`,
+  `view` and `attach` act on roles, so they never reach it, and `check` refuses a role that would take its
+  session's name (the role id `watch`, or a `roles.<id>.session` of `<prefix>-watch`).
+- **What `status` says.** `memory watcher: running, pid <n> (session <prefix>-watch; ...)`. While a seat of
+  the team runs and the session does not, `status` says the memory watcher is missing, and the next `up`
+  starts it again. `down` stops it with the team's last seat; a `down` of some seats leaves it running.
+- **Its record.** `<state>/resources.log`, outside `<state>/watch`. Each line holds the time, the seat, a
+  process id, an executable's name, a size and the action, tab-separated, each field escaped as the message
+  log's fields are. Seats' settings deny `Edit` on it, as on the message log.
+- **What it does so far.** It logs its start and its stop, and wakes every `limits.watch.interval`. It reads
+  no process, sends no notice and signals nothing yet. The limits `check` prints are not enforced yet.
+- **The seat marker.** Each seat's launch script exports `FABRIKITO_SEAT=<state folder>:<role>`, where the
+  state folder is its real path. It is for a job that has detached from its seat (the design's section 4,
+  rule 3); the memory watcher does not read it yet. `up` drops an inherited `FABRIKITO_SEAT` before it starts a server or a seat: it leaves it out of
+  the environment of a server it starts, and removes it from the global environment of one that already
+  runs. A team started from a seat's shell then carries its own seats' markers, not the starting seat's.
+
 ## What a seat is made of
 
 - **A role.** Its prompt is appended to Claude Code's system prompt, so it survives a compaction. It
