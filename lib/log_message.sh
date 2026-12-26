@@ -4,7 +4,7 @@
 # generated settings (#39). It appends one line per native message to the team's messages.log in
 # say's format (docs/messaging.md, "The message log"): time, sender role, recipient, outcome, message.
 #
-#   log_message.sh [--tmux-socket=<path>] <log file> <sender role> [--triage=<role>,...] [<session>=<role> ...]
+#   log_message.sh [--tmux-socket=<path>] <log file> <sender role> [--triage=<role>,...] [--message-tag=<team>] [<session>=<role> ...]
 #
 # The hook input (JSON) arrives on stdin: tool_input.to and tool_input.message, and tool_response
 # (PostToolUse) or error (PostToolUseFailure). The outcome is "sent" when SendMessage put the message
@@ -71,6 +71,11 @@ err=$(exec 2>&1; ruby --disable-gems --disable=rubyopt -rjson -e '
   $tmux_sock = (File.realpath($tmux_sock) rescue (File.join(File.realpath(File.dirname($tmux_sock)), File.basename($tmux_sock)) rescue $tmux_sock)) unless $tmux_sock.empty?
   triage = ["sec"]
   triage = pairs.shift.sub("--triage=", "").split(",") if pairs.first.to_s.start_with?("--triage=")
+  # --message-tag=<team> (#333): with message_check not off, the tag hook adds one last line to a message to a
+  # teammate, and this hook is given the changed text (#326, 4.4). The log keeps the text as the seat wrote it: a
+  # last line that is a tag of this team and this sender is taken off, with the newline before it. A tag of anyone
+  # else stays, as text (a forwarded message keeps the tag it came with).
+  tagteam = pairs.first.to_s.start_with?("--message-tag=") ? pairs.shift.sub("--message-tag=", "") : nil
   roles = {}
   pairs.each { |p| s, r = p.split("=", 2); roles[s] = r if s && r }
   stamp = Time.now.strftime("%Y-%m-%dT%H:%M:%S")
@@ -206,7 +211,13 @@ err=$(exec 2>&1; ruby --disable-gems --disable=rubyopt -rjson -e '
   # message that spells the placeholder cannot pass for a subscription.
   watch = inp["notify_when_idle"] == true && (inp["message"].nil? || inp["message"] == "")
   outcome = "NOTIFY-WHEN-IDLE" if watch && outcome == "sent"
-  msg = watch ? "<no message: notify when idle>" : field(text(inp["message"]))
+  raw = text(inp["message"])
+  if tagteam && inp["message"].is_a?(String)
+    head, sep, last = raw.b.rpartition("\n")
+    tagre = /\A\[fabrikito tag v1 team=#{Regexp.escape(tagteam.b)} role=#{Regexp.escape(from.b)} sent=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ mac=[0-9a-f]{32}\]\z/n
+    raw = head.force_encoding("UTF-8") if sep == "\n" && last =~ tagre
+  end
+  msg = watch ? "<no message: notify when idle>" : field(raw)
   name = to.sub(/ \[[^\]]*\]\z/, "")
   rcpt = roles[name] || uds_role(to, roles) || to
   # A message to or from a security seat is logged without its body (#227): it can hold an unfixed

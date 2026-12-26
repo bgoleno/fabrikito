@@ -1,0 +1,436 @@
+# Sourced by test/e2e.sh, in its shell and in the order of AREAS there (#70); not run alone.
+# The message check's tag (#333, step C of #311): lib/message_tag.sh and lib/message_tag.rb run directly with hook
+# input on stdin, the log hook's removal of the tag, and the seat's settings, check, up, down and status with
+# message_check: warn. The hook cases use a throwaway key in $mt; the team cases use $T/v.yaml (mk) and its state
+# folder $mts, whose seat is tv-em.
+echo "--- the message tag hook (lib/message_tag.sh, run directly with hook input on stdin, #333)"
+# $mt is owner-only, as a key's folder must be (the hook tests it, sec on #877): a key file put in $mt itself, such
+# as another key or one that is not there, is then tested for what the case means.
+mt=$T/mt333; mkdir -m 700 "$mt"; mkdir -p "$mt/bin" "$mt/st"; mkdir -m 700 "$mt/st/key"
+(umask 077; head -c 32 /dev/urandom > "$mt/st/key/team.key")
+mtkey=$mt/st/key/team.key; mtaddr=$mt/st/addresses
+# mtin <to> <message> [<permission mode>] [notify]: the hook input in $mt/in.json, with the fields Claude Code passes
+# beside the model's own (#326, 4.1). The message comes from the argument, byte for byte. notify: notify_when_idle true.
+mtin() { ruby -rjson -e 'to, msg, pm, nw = ARGV
+  inp = { "to" => to, "summary" => "s", "message" => msg, "type" => "message", "recipient" => to,
+          "recipient_kind" => (to.start_with?("uds:") ? "session" : "name"), "content" => msg[0, 20] }
+  inp["notify_when_idle"] = true if nw == "notify"
+  j = { "session_id" => "s1", "hook_event_name" => "PreToolUse", "tool_name" => "SendMessage", "tool_input" => inp }
+  j["permission_mode"] = pm unless pm == "none"
+  File.binwrite(ARGV.length > 4 ? ARGV[4] : "'"$mt"'/in.json", JSON.generate(j))' -- "$1" "$2" "${3:-bypassPermissions}" "${4:-}"; }
+# mtrun: the hook as w1 of team tt (roster tt-em=em, tt-w1=w1), mode MT_MODE (warn), key MT_KEY, address folder
+# MT_ADDR ($mtaddr); sets rc, out, err. w1 is set to auto mode in its team file (--auto-allowed) unless MT_AUTO is
+# set, to the empty string. The session's own messaging address is MT_OWN (/tmp/cc-socks-333/7.sock, so the
+# lookup's folder is /tmp/cc-socks-333), or none at all with MT_NOOWN set: the run's own variable is never passed.
+mtrun() { out=$(CLAUDE_CODE_MESSAGING_SOCKET=${MT_OWN-/tmp/cc-socks-333/7.sock} env ${MT_NOOWN:+-u CLAUDE_CODE_MESSAGING_SOCKET} \
+  $SRC/lib/message_tag.sh tag "${MT_MODE:-warn}" "${MT_KEY:-$mtkey}" "${MT_ADDR:-$mtaddr}" tt w1 ${MT_AUTO---auto-allowed} \
+  "--tmux-socket=${MT_SOCK:-$mt/no-sock}" tt-em=em tt-w1=w1 < $mt/in.json 2>$mt/err); rc=$?; err=$(cat $mt/err); }
+# mtmsg: the answer's updatedInput.message into $mt/msg, byte for byte; fails when the answer has none.
+mtmsg() { printf '%s' "$out" | ruby -rjson -e 'm = JSON.parse(STDIN.read).dig("hookSpecificOutput", "updatedInput", "message"); exit 1 unless m.is_a?(String); File.binwrite(ARGV[0], m)' -- $mt/msg 2>/dev/null; }
+# mtver [<file>] [<key>]: the verify command on that message ($mt/msg); sets v and vrc.
+mtver() { v=$(ruby --disable-gems $SRC/lib/message_tag.rb verify "${2:-$mtkey}" < "${1:-$mt/msg}" 2>&1); vrc=$?; }
+# mtsame: the answer's updatedInput is the input's tool_input with only message changed, and that message is the
+# input's, a newline and one tag line; prints what differs otherwise.
+mtsame() { printf '%s' "$out" | ruby -rjson -e 'a = JSON.parse(STDIN.read)["hookSpecificOutput"]["updatedInput"]; i = JSON.parse(File.read(ARGV[0]))["tool_input"]
+  rest = ->(h) { h.reject { |k, _| k == "message" } }
+  re = /\A\[fabrikito tag v1 team=tt role=w1 sent=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ mac=[0-9a-f]{32}\]\z/
+  m = a["message"].to_s; head, sep, last = m.rpartition("\n")
+  ok = rest.(a) == rest.(i) && sep == "\n" && head == i["message"] && last =~ re
+  puts(ok ? "same" : "differs: #{JSON.generate(a)}")' -- $mt/in.json; }
+# mtone <text> [<width>]: the text on one line, cut to the width (80), for a case's name: a name that held a newline
+# would be read as several by the run's check for names printed twice.
+mtone() { printf '%s' "$1" | tr '\n\t' '  ' | cut -c1-"${2:-80}"; }
+mtkeys() { printf '%s' "$out" | ruby -rjson -e 'puts JSON.parse(STDIN.read)["hookSpecificOutput"].keys.sort.join(" ")'; }
+
+mtin tt-em "hello from w1"; mtrun; mtmsg; mtver
+n333a="a message to a roster session name goes out with one added last line, the tag, and the hook returns the whole input with only message changed (#333)"
+[ $rc = 0 ] && [ -z "$err" ] && [ "$(mtsame)" = same ] && [ "$(mtkeys)" = "hookEventName updatedInput" ] && ok "$n333a" || { bad "$n333a (rc=$rc)"; echo "$out$err" | head -3; mtsame; }
+n333v="the tag verifies with the team key, naming the team, the role, the time and an id of 12 hex digits, the first of its MAC (#333)"
+mac=$(tail -1 $mt/msg | sed -n 's/.* mac=\([0-9a-f]*\)\]$/\1/p'); sent=$(tail -1 $mt/msg | sed -n 's/.* sent=\([^ ]*\) .*/\1/p')
+[ $vrc = 0 ] && [ "$v" = "verified team=tt role=w1 sent=$sent id=$(printf %s "$mac" | cut -c1-12)" ] && ok "$n333v" || { bad "$n333v (rc=$vrc)"; echo "$v"; }
+# The MAC again, from the encoding docs/messaging.md gives, with nothing of lib/message_tag.rb: HMAC-SHA256 of a
+# version line and the fields, each variable one with its length in bytes first, cut to 32 hex digits.
+n333h="the MAC is HMAC-SHA256 with the key over the length-prefixed fields, 32 hex digits, and the time is UTC to the second (#333)"
+exp=$(ruby -ropenssl -e 'k = File.binread(ARGV[0]); t = "hello from w1"; s = ARGV[1]
+  print OpenSSL::HMAC.hexdigest("SHA256", k, "fabrikito-tag-v1\n2:tt\n2:w1\n#{s}\n#{t.bytesize}:" + t)[0, 32]' -- "$mtkey" "$sent")
+now=$(date -u +%s); ts=$(ruby -rtime -e 'print Time.strptime(ARGV[0] + "+0000", "%Y-%m-%dT%H:%M:%SZ%z").to_i' -- "$sent" 2>/dev/null)
+[ "$exp" = "$mac" ] && [ ${#mac} = 32 ] && [ -n "$ts" ] && [ $((now - ts)) -ge 0 ] && [ $((now - ts)) -lt 30 ] && ok "$n333h" || { bad "$n333h"; echo "mac $mac, expected $exp, sent $sent"; }
+n333e="the MAC's input gives each field its length, so two sets of fields that run together the same give different input and MACs (#333)"
+o=$(ruby -r"$SRC/lib/message_tag.rb" -e 'k = "k" * 32; t = "2026-12-24T00:00:00Z"
+  a = [["tt", "w1", "2x"], ["tt", "w12", "x"], ["t", "tw1", "2x"]]
+  i = a.map { |f| MessageTag.input(f[0], f[1], t, f[2]) }; m = a.map { |f| MessageTag.mac(k, f[0], f[1], t, f[2]) }
+  print(i.uniq.size == 3 && m.uniq.size == 3 && a.map(&:join).uniq.size == 1 ? "distinct" : "collide")' 2>&1)
+[ "$o" = distinct ] && ok "$n333e" || { bad "$n333e"; echo "$o"; }
+mtin "tt-em [3fa9c1]" "to a name with a ref"; mtrun; mtmsg; mtver
+n333r="a roster session name with a [ref] is a teammate: the message is tagged and verifies (#333)"
+[ $rc = 0 ] && [ "$(mtsame)" = same ] && [ $vrc = 0 ] && ok "$n333r" || { bad "$n333r (rc=$rc, $vrc)"; echo "$out$v" | head -3; }
+
+echo "--- the message tag hook: who is a teammate, and when it allows the send (#333)"
+# A recorded address: the record the seat's SessionStart hook writes, <address folder>/<role>, and a socket at that
+# address made before the record, as Claude Code makes its socket before the hook runs. The socket is made from its
+# folder, by a relative name, so the path's length is not the limit of a socket's address.
+mkdir -p "$mtaddr" "$mt/s"; msd=$(cd "$mt/s" && pwd -P)
+ruby -rsocket -e 'Dir.chdir(ARGV[0]); UNIXServer.new(ARGV[1])' -- "$msd" 4242.sock
+printf 'uds:%s/4242.sock\t%s\n' "$msd" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$mtaddr/em"
+mtin "uds:$msd/4242.sock" "to a recorded address"; mtrun; mtmsg; mtver
+n333d="an address recorded for a seat of the team, whose socket is the one recorded, is a teammate: the message is tagged and verifies (#333)"
+[ $rc = 0 ] && [ "$(mtsame)" = same ] && [ $vrc = 0 ] && ok "$n333d" || { bad "$n333d (rc=$rc, $vrc)"; echo "$out$v" | head -3; }
+# A record names a teammate only while the socket at its address is the one it was written for, and only from a
+# real address folder. Otherwise the lookup decides, which here finds nothing (no stand-ins; the address is in no
+# folder of the session's own). Each in bypass and in auto: no answer.
+n333rv=""
+for pm in bypassPermissions auto; do
+  printf 'uds:%s/4242.sock\t2026-01-01T00:00:00Z\n' "$msd" > "$mtaddr/em"
+  mtin "uds:$msd/4242.sock" "to an address recorded before its socket was made" "$pm"; mtrun
+  [ $rc = 0 ] && [ -z "$out" ] || n333rv="$n333rv [socket made after the record, $pm: rc=$rc out=$(mtone "$out" 60)]"
+  printf 'uds:%s/4243.sock\t%s\n' "$msd" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$mtaddr/em"
+  mtin "uds:$msd/4243.sock" "to a recorded address with no socket" "$pm"; mtrun
+  [ $rc = 0 ] && [ -z "$out" ] || n333rv="$n333rv [no socket, $pm: rc=$rc out=$(mtone "$out" 60)]"
+  printf 'uds:%s/4242.sock\t%s\n' "$msd" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$mtaddr/em"; rm -f "$mt/addr-link"; ln -s "$mtaddr" "$mt/addr-link"
+  mtin "uds:$msd/4242.sock" "to an address recorded behind a linked folder" "$pm"; MT_ADDR=$mt/addr-link mtrun
+  [ $rc = 0 ] && [ -z "$out" ] || n333rv="$n333rv [linked address folder, $pm: rc=$rc out=$(mtone "$out" 60)]"
+done
+[ -z "$n333rv" ] && ok "a record whose socket was made after it, one whose socket is missing, and one read through a linked address folder name no teammate (#333)" \
+  || bad "a record whose socket was made after it, one whose socket is missing, and one read through a linked address folder name no teammate (#333):$n333rv"
+rm -f "$mtaddr/em" "$mt/addr-link"
+# An address in no record: the fallback lookup, through stand-ins first on PATH. ps gives the process's tty and its
+# command (MT_COMM, a claude by default), and tmux the roster session whose pane has that tty (#311, sec's section
+# 2). The tmux socket is a file that is there. The session's own address is in /tmp/cc-socks-333 (mtrun).
+printf '#!/bin/sh\necho "ttys033  ${MT_COMM:-/opt/claude 2.1/claude}"\n' > $mt/bin/ps; : > $mt/sock
+printf '#!/bin/sh\necho "/dev/ttys011 tt-w1"\necho "/dev/ttys033 tt-em"\n' > $mt/bin/tmux; chmod +x $mt/bin/ps $mt/bin/tmux
+mtin "uds:/tmp/cc-socks-333/5151.sock" "to an address the lookup finds"; PATH=$mt/bin:$PATH MT_SOCK=$mt/sock mtrun; mtmsg; mtver
+n333l="an address in no record, in the folder of the session's own address, whose process is a claude in a roster seat's pane is a teammate: tagged, and it verifies (#333)"
+[ $rc = 0 ] && [ "$(mtsame)" = same ] && [ $vrc = 0 ] && ok "$n333l" || { bad "$n333l (rc=$rc, $vrc)"; echo "$out$v$err" | head -3; }
+# The same stand-ins, so the process is a claude in tt-em's pane, but not an address the lookup takes: another
+# folder, the folder spelt another way, a process that is not a claude itself, and no address of the session's own
+# (empty, or not set). Each in bypass and in auto: no answer.
+n333lv=""
+for pm in bypassPermissions auto; do
+  for to in uds:/tmp/not-a-team-dir/5151.sock uds:/tmp/cc-socks-333/../cc-socks-333/5151.sock uds:/tmp//cc-socks-333/5151.sock \
+            uds:/tmp/cc-socks-333/./5151.sock uds:/tmp/cc-socks-333/5151.sock/ uds:cc-socks-333/5151.sock; do
+    mtin "$to" "to an address outside the session's own folder" "$pm"; PATH=$mt/bin:$PATH MT_SOCK=$mt/sock mtrun
+    [ $rc = 0 ] && [ -z "$out" ] || n333lv="$n333lv [$to, $pm: rc=$rc out=$(mtone "$out" 60)]"
+  done
+  mtin uds:/tmp/cc-socks-333/5151.sock "to a process that is not a claude" "$pm"
+  MT_COMM=/bin/zsh PATH=$mt/bin:$PATH MT_SOCK=$mt/sock mtrun; [ $rc = 0 ] && [ -z "$out" ] || n333lv="$n333lv [a shell on the seat's tty, $pm: rc=$rc]"
+  MT_COMM=/opt/bin/claude-helper PATH=$mt/bin:$PATH MT_SOCK=$mt/sock mtrun; [ $rc = 0 ] && [ -z "$out" ] || n333lv="$n333lv [claude-helper, $pm: rc=$rc]"
+  MT_OWN= PATH=$mt/bin:$PATH MT_SOCK=$mt/sock mtrun; [ $rc = 0 ] && [ -z "$out" ] || n333lv="$n333lv [own address empty, $pm: rc=$rc]"
+  MT_NOOWN=1 PATH=$mt/bin:$PATH MT_SOCK=$mt/sock mtrun; [ $rc = 0 ] && [ -z "$out" ] || n333lv="$n333lv [own address not set, $pm: rc=$rc]"
+done
+[ -z "$n333lv" ] && ok "the lookup takes no address outside the session's own socket folder or spelt another way, no process but a claude itself, and nothing without an own address (#333)" \
+  || bad "the lookup takes no address outside the session's own socket folder or spelt another way, no process but a claude itself, and nothing without an own address (#333):$n333lv"
+printf '#!/bin/sh\necho "/dev/ttys033 other-session"\n' > $mt/bin/tmux
+# Negatives, each in auto too: no answer at all, so the call goes out untouched and no decision is made.
+n333n=""
+for c in "uds:/tmp/cc-socks-333/5151.sock|an address the lookup finds in no roster pane|lookup" \
+         "uds:/tmp/cc-socks-1/999999.sock|an outside session's address|" "tt-zz|a name not in the roster|" \
+         "main|a subagent, by its name|" "a1b2c3d4e5f6|a subagent, by its id|" "tv-em|another team's session name|"; do
+  to=${c%%|*}; rest=${c#*|}; what=${rest%%|*}; how=${rest#*|}
+  for pm in bypassPermissions auto; do
+    mtin "$to" "a message to $what" "$pm"
+    if [ "$how" = lookup ]; then PATH=$mt/bin:$PATH MT_SOCK=$mt/sock mtrun; else mtrun; fi
+    [ $rc = 0 ] && [ -z "$out" ] || n333n="$n333n [$what, $pm: rc=$rc out=$(mtone "$out" 60)]"
+  done
+done
+mtin tt-em "" bypassPermissions notify; mtrun; [ $rc = 0 ] && [ -z "$out" ] || n333n="$n333n [notify_when_idle and no message: rc=$rc]"
+mtin tt-em "" auto notify; mtrun; [ $rc = 0 ] && [ -z "$out" ] || n333n="$n333n [notify_when_idle and no message, auto: rc=$rc]"
+[ -z "$n333n" ] && ok "an outside address, a name not in the roster, a subagent and a call with notify_when_idle and no message get no answer, in bypass and in auto (#333)" \
+  || bad "an outside address, a name not in the roster, a subagent and a call with notify_when_idle and no message get no answer, in bypass and in auto (#333):$n333n"
+# The tag that could not be made (no key), in warn: no answer, also in auto, so it goes out untagged and unallowed.
+n333k=""
+for pm in bypassPermissions default auto; do
+  mtin tt-em "no key here" "$pm"; MT_KEY=$mt/no-such-key mtrun; [ $rc = 0 ] && [ -z "$out" ] && [ -z "$err" ] || n333k="$n333k [$pm: rc=$rc out=$(mtone "$out" 60)]"
+done
+[ -z "$n333k" ] && ok "in warn, a message to a teammate whose tag cannot be made (no key) gets no answer, so it goes out untagged, never allowed (#333)" \
+  || bad "in warn, a message to a teammate whose tag cannot be made (no key) gets no answer, so it goes out untagged, never allowed (#333):$n333k"
+# Permission modes (#326, 4.1): bypassPermissions and default, the changed input alone; auto, the changed input with
+# allow. Every other mode, and none: no answer in warn, a deny in enforce, as for a tag that cannot be made.
+n333p=""
+for pm in bypassPermissions default; do
+  mtin tt-em "in $pm" "$pm"; mtrun; [ "$(mtsame)" = same ] && [ "$(mtkeys)" = "hookEventName updatedInput" ] || n333p="$n333p [$pm: $(mtone "$(mtkeys 2>/dev/null)")]"
+done
+mtin tt-em "in auto" auto; mtrun
+[ "$(mtsame)" = same ] && [ "$(mtkeys)" = "hookEventName permissionDecision permissionDecisionReason updatedInput" ] && [ "$(printf '%s' "$out" | ruby -rjson -e 'print JSON.parse(STDIN.read)["hookSpecificOutput"]["permissionDecision"]')" = allow ] \
+  || n333p="$n333p [auto: $(mtone "$(mtkeys 2>/dev/null)")]"
+for pm in acceptEdits plan dontAsk manual none; do
+  mtin tt-em "in $pm" "$pm"; mtrun; [ -z "$out" ] || n333p="$n333p [$pm, warn: an answer]"
+  MT_MODE=enforce mtrun
+  [ "$(mtkeys)" = "hookEventName permissionDecision permissionDecisionReason" ] && printf '%s' "$out" | grep -qF '"permissionDecision":"deny"' && printf '%s' "$out" | grep -qF "was not checked with the tag" \
+    || n333p="$n333p [$pm, enforce: $(mtone "$out")]"
+done
+[ -z "$n333p" ] && ok "bypassPermissions and default get the changed input alone, auto the changed input with allow, and any other mode no tag: nothing in warn, a deny in enforce (#333)" \
+  || bad "bypassPermissions and default get the changed input alone, auto the changed input with allow, and any other mode no tag: nothing in warn, a deny in enforce (#333):$n333p"
+# Auto mode in a seat its team file does not set to auto (no --auto-allowed: a mode from Claude Code's own settings,
+# or one switched into in the session): no allow, and no tag, as for a mode the hook was not checked in. The other
+# modes of such a seat are tagged as before.
+mtin tt-em "in auto, not set by the team file" auto; MT_AUTO= mtrun; o1=$out; r1=$rc; MT_AUTO= MT_MODE=enforce mtrun
+n333am="in auto mode, a seat its team file does not set to auto gets no answer in warn and a deny in enforce, never an allow (#333)"
+[ $r1 = 0 ] && [ -z "$o1" ] && [ $rc = 0 ] && [ "$(mtkeys)" = "hookEventName permissionDecision permissionDecisionReason" ] && printf '%s' "$out" | grep -qF '"permissionDecision":"deny"' \
+  && printf '%s' "$out" | grep -qF "the seat runs in auto mode, which its team file does not set" && ok "$n333am" || { bad "$n333am (rc=$r1, $rc)"; mtone "$o1$out" 200; echo; }
+mtin tt-em "in default, not set to auto" default; MT_AUTO= mtrun
+n333ad="a seat its team file does not set to auto still gets the changed input alone in default mode (#333)"
+[ $rc = 0 ] && [ "$(mtsame)" = same ] && [ "$(mtkeys)" = "hookEventName updatedInput" ] && ok "$n333ad" || { bad "$n333ad (rc=$rc)"; mtone "$out" 200; echo; }
+# The sending model sees its tool call and the tool result (Claude Code's), and whatever else the hook's answer
+# holds: the reason of a decision, a context line or a system message. In each mode the tag is in updatedInput's
+# message and nowhere else, and nothing of the key is in the answer.
+n333m=""
+for pm in bypassPermissions default auto; do
+  mtin tt-em "what the model may see, in $pm" "$pm"; mtrun
+  o=$(printf '%s' "$out" | ruby -rjson -e 'h = JSON.parse(STDIN.read)["hookSpecificOutput"]; m = h["updatedInput"].delete("message"); k = File.binread(ARGV[0])
+    mac = m[/ mac=([0-9a-f]{32})\]\z/, 1].to_s; rest = JSON.generate(h)
+    bad = []; bad << "no tag" if mac.empty?; bad << "tag outside message" if rest.include?("fabrikito tag") || rest.include?(mac)
+    bad << "key in the answer" if JSON.generate(h).b.include?(k) || JSON.generate(h).include?(k.unpack1("H*")) || m.b.include?(k)
+    print bad.join(",")' -- "$mtkey" 2>/dev/null) || o="the answer could not be read"
+  [ -z "$o" ] && [ -z "$err" ] || n333m="$n333m [$pm: $(mtone "$o")]"
+done
+[ -z "$n333m" ] && ok "in bypassPermissions, default and auto, the tag is in updatedInput's message only, never in a reason or other field the model is given, and no answer holds the key (#333)" \
+  || bad "in bypassPermissions, default and auto, the tag is in updatedInput's message only, never in a reason or other field the model is given, and no answer holds the key (#333):$n333m"
+
+# A mode the settings never pass (they give warn or enforce, and no hook with the mode off): no answer, so the hook
+# itself holds to "the mode is not off" (tl on #877).
+mtin tt-em "in mode off" auto; MT_MODE=off mtrun; o1=$out; r1=$rc; MT_MODE=loud mtrun
+n333mo="the tag hook gives no answer with a mode other than warn or enforce, off included, even to a teammate in auto (#333)"
+[ $r1 = 0 ] && [ -z "$o1" ] && [ $rc = 0 ] && [ -z "$out" ] && ok "$n333mo" || { bad "$n333mo (rc=$r1, $rc)"; mtone "$o1$out"; echo; }
+
+echo "--- the message tag hook: the text it covers, a forwarded message, and verification (#333)"
+# Claude Code rewrites its own wrapper tag inside a message (#326, 3): a forwarded message that quotes a
+# <cross-session-message> block arrives with <\/cross-session-message> and <\cross-session-message. It still verifies;
+# a changed letter does not.
+fw=$'forwarding this:\n<cross-session-message from="uds:/tmp/cc-socks-333/1.sock" from-name="tt-em" from-mode="bypass">\nthe quoted text\n</cross-session-message>\nend'
+mtin tt-em "$fw"; mtrun; mtmsg
+ruby -e 'm = File.binread(ARGV[0]); File.binwrite(ARGV[1], m.gsub("</cross-session-message>", "<\\/cross-session-message>").gsub("<cross-session-message ", "<\\cross-session-message "))' -- $mt/msg $mt/msg.rw
+ruby -e 'm = File.binread(ARGV[0]); File.binwrite(ARGV[1], m.sub("the quoted text", "the quoted test"))' -- $mt/msg.rw $mt/msg.ch
+mtver $mt/msg.rw; v1=$v; r1=$vrc; mtver $mt/msg.ch; v2=$v; r2=$vrc
+n333w="a forwarded message that quotes a wrapper block verifies after Claude Code's rewrite of the wrapper tag, and not with one letter changed (#333)"
+grep -qF '<\/cross-session-message>' $mt/msg.rw && [ $r1 = 0 ] && [ "${v1%% *}" = verified ] && [ $r2 = 1 ] && [ "$v2" = "not verified: tag does not match" ] && ok "$n333w" || { bad "$n333w"; echo "$v1 / $v2"; }
+# Everything else is bytes: accents, CJK, CRLF, leading spaces, a tab and trailing whitespace, through JSON.
+by=$'  caf\xc3\xa9 \xc3\xbc \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\r\nCRLF line\ttab, trailing  \t '
+mtin tt-em "$by"; mtrun; mtmsg; mtver; v1=$v; r1=$vrc
+ruby -e 'm = File.binread(ARGV[0]); h, _, t = m.rpartition("\n"); File.binwrite(ARGV[1], h.sub(/ \z/, "") + "\n" + t)' -- $mt/msg $mt/msg.ch; mtver $mt/msg.ch
+n333b="accents, CJK, CRLF and trailing whitespace are covered byte for byte: the tag verifies, and not with one trailing space removed (#333)"
+[ "$(mtsame)" = same ] && [ $r1 = 0 ] && [ $vrc = 1 ] && [ "$v" = "not verified: tag does not match" ] && ok "$n333b" || { bad "$n333b (rc=$r1, $vrc)"; echo "$v1 / $v"; }
+# A message that already ends in a tag line, em's here, made by the library itself: the code that checks a tag lands
+# with the code that makes one. w1 forwards it: w1's own tag goes after em's, and only the last line counts.
+ruby -r"$SRC/lib/message_tag.rb" -e 'k = File.binread(ARGV[0]); File.binwrite(ARGV[1], MessageTag.add(k, "tt", "em", Time.now.utc.strftime(MessageTag::TIME_FORMAT), "em said this"))' -- "$mtkey" $mt/em.msg
+mtver $mt/em.msg; ve=$v
+mtin tt-em "$(cat $mt/em.msg)"; mtrun; mtmsg; mtver
+n333f="a message that already ends in a tag line gets the sender's own tag after it, and verifies as the sender's; the forwarded one verifies as its own sender's (#333)"
+[ "${ve#verified team=tt role=em }" != "$ve" ] && [ "${v#verified team=tt role=w1 }" != "$v" ] && [ "$(sed -n '2p' $mt/msg)" = "$(sed -n '2p' $mt/em.msg)" ] && [ "$(wc -l < $mt/msg | tr -d ' ')" = 2 ] \
+  && ok "$n333f" || { bad "$n333f"; echo "$ve / $v"; cat $mt/msg; }
+(umask 077; head -c 32 /dev/urandom > $mt/other.key); printf 'no tag at all' > $mt/plain.msg
+mtver $mt/em.msg $mt/other.key; v1=$v; r1=$vrc; mtver $mt/plain.msg; v2=$v; r2=$vrc
+n333x="verify says not verified: tag does not match with another key, and no tag for a message without one (#333)"
+[ $r1 = 1 ] && [ "$v1" = "not verified: tag does not match" ] && [ $r2 = 1 ] && [ "$v2" = "not verified: no tag" ] && ok "$n333x" || { bad "$n333x"; echo "$v1 / $v2"; }
+
+echo "--- the message tag hook: a key it cannot use, a hook that fails, and enforce (#333)"
+# Each key that fails a test of the hook's own (as check and up test it, #332): warn gives no answer, enforce a deny
+# with the reason, which the seat sees. The key's folder is the hook's to read, as up makes it.
+mkdir -m 700 $mt/kb; (umask 077; head -c 32 /dev/urandom > $mt/kb/good)
+ln -s $mt/kb/good $mt/kb/link; mkfifo $mt/kb/fifo; (umask 022; head -c 32 /dev/urandom > $mt/kb/wide)
+(umask 077; head -c 32 /dev/urandom > $mt/kb/two); ln $mt/kb/two $mt/kb/two.b; (umask 077; head -c 31 /dev/urandom > $mt/kb/short)
+n333u=""
+for c in "no-such|there is no team key" "link|the key is a symlink" "fifo|the key is not a regular file" "wide|the key is not for its owner only" \
+         "two|the key has 2 links" "short|the key is not 32 bytes"; do
+  f=${c%%|*}; why=${c#*|}
+  mtin tt-em "key $f"; MT_KEY=$mt/kb/$f mtrun; o1=$out
+  MT_MODE=enforce MT_KEY=$mt/kb/$f mtrun
+  [ -z "$o1" ] && printf '%s' "$out" | grep -qF '"permissionDecision":"deny"' && printf '%s' "$out" | grep -qF "its tag could not be made ($why), and message_check is enforce" \
+    || n333u="$n333u [$f: $(mtone "$o1$out" 120)]"
+done
+[ -z "$n333u" ] && ok "a key that is missing, a link, a FIFO, not owner-only, hard-linked or not 32 bytes: no answer in warn, a deny with that reason in enforce (#333)" \
+  || bad "a key that is missing, a link, a FIFO, not owner-only, hard-linked or not 32 bytes: no answer in warn, a deny with that reason in enforce (#333):$n333u"
+# The key's folder is tested as check and up test it (sec on #877): a link to a folder that holds a good key, and a
+# folder that is not owner-only.
+ln -s $mt/kb $mt/kblink; mkdir -m 755 $mt/kbwide; (umask 077; head -c 32 /dev/urandom > $mt/kbwide/good)
+n333kd=""
+for c in "kblink|the key folder is a symlink" "kbwide|the key folder is not for its owner only"; do
+  f=${c%%|*}; why=${c#*|}
+  mtin tt-em "key folder $f"; MT_KEY=$mt/$f/good mtrun; o1=$out
+  MT_MODE=enforce MT_KEY=$mt/$f/good mtrun
+  [ -z "$o1" ] && printf '%s' "$out" | grep -qF '"permissionDecision":"deny"' && printf '%s' "$out" | grep -qF "its tag could not be made ($why), and message_check is enforce" \
+    || n333kd="$n333kd [$f: $(mtone "$o1$out" 120)]"
+done
+[ -z "$n333kd" ] && ok "a key whose folder is a link or not owner-only: no answer in warn, a deny with that reason in enforce (#333)" \
+  || bad "a key whose folder is a link or not owner-only: no answer in warn, a deny with that reason in enforce (#333):$n333kd"
+# A tag hook that fails: a ruby that exits 1, one killed, and one that is not there. warn: no answer; enforce: a deny
+# that names the status, since the hook could not tell whether the message was to a teammate. The status of a ruby
+# whose interpreter is not there is the shell's own: 126 from bash 3.2 on macOS, 127 from the bash of CI's Linux
+# gate job, so either is taken (each status below is an ERE).
+mkdir -p $mt/r1 $mt/rk $mt/rn
+printf '#!/bin/sh\nexit 1\n' > $mt/r1/ruby; printf '#!/bin/sh\nkill -KILL $$\n' > $mt/rk/ruby; printf '#!%s/no-such-interpreter\n' "$mt" > $mt/rn/ruby; chmod +x $mt/r1/ruby $mt/rk/ruby $mt/rn/ruby
+n333g=""
+mtin tt-em "a hook that fails"
+for c in "r1|1" "rk|137" "rn|12[67]"; do
+  d=${c%%|*}; st=${c#*|}
+  PATH=$mt/$d:$PATH mtrun; o1=$out; r1=$rc; PATH=$mt/$d:$PATH MT_MODE=enforce mtrun
+  [ $r1 = 0 ] && [ -z "$o1" ] && [ $rc = 0 ] && printf '%s' "$out" | grep -qF '"permissionDecision":"deny"' && printf '%s' "$out" | grep -qE "the message tag hook failed \(status $st\)" \
+    || n333g="$n333g [$d: rc=$r1/$rc $(mtone "$o1$out" 120)]"
+done
+[ -z "$n333g" ] && ok "a tag hook whose ruby exits 1, is killed or does not start: no answer in warn, a deny naming its status in enforce, and the hook exits 0 (#333)" \
+  || bad "a tag hook whose ruby exits 1, is killed or does not start: no answer in warn, a deny naming its status in enforce, and the hook exits 0 (#333):$n333g"
+# RUBYOPT reaches no ruby of the hook (#808): -d would print every exception, and -r load code.
+printf 'print "LOADED"\n' > $mt/inject.rb; mtin tt-em "under RUBYOPT"; RUBYOPT="-d -r$mt/inject.rb" mtrun
+n333o="RUBYOPT loads nothing into the tag hook and makes it print nothing but its answer (#333)"
+[ $rc = 0 ] && [ "$(mtsame)" = same ] && ! printf '%s' "$out$err" | grep -qF LOADED && ok "$n333o" || { bad "$n333o (rc=$rc)"; printf '%s\n' "$out$err" | head -3; }
+
+echo "--- the address record: written at session start, cleared at session end (#333)"
+# rec <role> [env...]: the SessionStart hook for that role, with the given environment; sets rc, out.
+rec() { local r=$1; shift; out=$(printf '{"hook_event_name":"SessionStart","source":"startup"}' | env "$@" $SRC/lib/message_tag.sh record "$mtaddr" "$r" 2>&1); rc=$?; }
+clr() { local r=$1 why=$2; shift 2; out=$(printf '{"hook_event_name":"SessionEnd","reason":"%s"}' "$why" | env "$@" $SRC/lib/message_tag.sh clear "$mtaddr" "$r" 2>&1); rc=$?; }
+rm -f "$mtaddr/em" "$mtaddr/w1"
+rec w1 CLAUDE_CODE_MESSAGING_SOCKET=/tmp/cc-socks-333/777.sock CLAUDE_CODE_MESSAGING_TOKEN=tok-333-never-written
+n333s="the SessionStart hook records the seat's address as uds:<socket> and the UTC time, a tab apart, prints nothing, and writes no token (#333)"
+[ $rc = 0 ] && [ -z "$out" ] && [ "$(cut -f1 "$mtaddr/w1")" = "uds:/tmp/cc-socks-333/777.sock" ] && cut -f2 "$mtaddr/w1" | grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' \
+  && [ "$(wc -l < "$mtaddr/w1" | tr -d ' ')" = 1 ] && ! grep -rqF tok-333 "$mtaddr" && ok "$n333s" || { bad "$n333s (rc=$rc)"; echo "$out"; cat "$mtaddr/w1"; }
+# The folder it makes and the record are owner-only, as the rest of the state folder is (sec on #877).
+out=$(printf '{"hook_event_name":"SessionStart","source":"startup"}' | env CLAUDE_CODE_MESSAGING_SOCKET=/tmp/cc-socks-333/778.sock $SRC/lib/message_tag.sh record "$mt/addr-new" w1 2>&1); rc=$?
+n333om="the SessionStart hook makes the address folder and the record owner-only (#333)"
+[ $rc = 0 ] && [ -z "$out" ] && [ "$(fs_mode "$mt/addr-new")" = 700 ] && [ "$(fs_mode "$mt/addr-new/w1")" = 600 ] && ok "$n333om" \
+  || { bad "$n333om (rc=$rc)"; echo "$out"; ls -la "$mt/addr-new"; }
+rec w1 CLAUDE_CODE_MESSAGING_SOCKET=uds:/tmp/cc-socks-333/778.sock
+n333t="an address that already starts with uds: is recorded as it is, and a new session start replaces the record (#333)"
+[ "$(cut -f1 "$mtaddr/w1")" = "uds:/tmp/cc-socks-333/778.sock" ] && ok "$n333t" || { bad "$n333t"; cat "$mtaddr/w1"; }
+printf 'kept\n' > $mt/target; rm -f "$mtaddr/w1"; ln -s $mt/target "$mtaddr/w1"
+rec w1 CLAUDE_CODE_MESSAGING_SOCKET=/tmp/cc-socks-333/779.sock
+n333y="a symlink planted at the record's path is replaced by the record, and the file it named is not written (#333)"
+[ ! -L "$mtaddr/w1" ] && [ -f "$mtaddr/w1" ] && [ "$(cat $mt/target)" = kept ] && [ "$(cut -f1 "$mtaddr/w1")" = "uds:/tmp/cc-socks-333/779.sock" ] && ok "$n333y" || { bad "$n333y"; ls -l "$mtaddr"; cat $mt/target; }
+mkdir -p $mt/elsewhere; mv "$mtaddr" $mt/addr.real; ln -s $mt/elsewhere "$mtaddr"
+rec w1 CLAUDE_CODE_MESSAGING_SOCKET=/tmp/cc-socks-333/780.sock
+n333z="an address folder that is a symlink gets no record through it, and the hook still prints nothing and exits 0 (#333)"
+[ $rc = 0 ] && [ -z "$out" ] && [ -z "$(ls -A $mt/elsewhere)" ] && ok "$n333z" || { bad "$n333z (rc=$rc)"; ls -A $mt/elsewhere; }
+rm "$mtaddr"; mv $mt/addr.real "$mtaddr"; rm -f "$mtaddr/w1"
+rec w1 -u CLAUDE_CODE_MESSAGING_SOCKET
+n333q="with no messaging address in its environment the SessionStart hook records nothing, prints nothing and exits 0 (#333)"
+[ $rc = 0 ] && [ -z "$out" ] && [ ! -e "$mtaddr/w1" ] && ok "$n333q" || { bad "$n333q (rc=$rc)"; echo "$out"; }
+rec w1 CLAUDE_CODE_MESSAGING_SOCKET=/tmp/cc-socks-333/781.sock
+clr w1 clear CLAUDE_CODE_MESSAGING_SOCKET=/tmp/cc-socks-333/781.sock; k1=$([ -f "$mtaddr/w1" ] && echo kept)
+clr w1 logout CLAUDE_CODE_MESSAGING_SOCKET=/tmp/cc-socks-333/999.sock; k2=$([ -f "$mtaddr/w1" ] && echo kept)
+clr w1 logout CLAUDE_CODE_MESSAGING_SOCKET=/tmp/cc-socks-333/781.sock; k3=$([ -f "$mtaddr/w1" ] && echo kept)
+n333c="the SessionEnd hook removes the record that holds its own address, keeps it after /clear, and leaves another session's (#333)"
+[ "$k1" = kept ] && [ "$k2" = kept ] && [ -z "$k3" ] && [ $rc = 0 ] && [ -z "$out" ] && ok "$n333c" || { bad "$n333c ($k1/$k2/$k3, rc=$rc)"; echo "$out"; }
+# Claude Code 2.1.316 gives the SessionEnd hook no CLAUDE_CODE_MESSAGING_SOCKET (qa2's live run on #877). It has
+# CLAUDE_PID, the claude's process id, which is the number in the session's own address: without the variable, the
+# hook names its session by that. Each call here sets both variables itself, as the run's own may hold either.
+rec w1 CLAUDE_CODE_MESSAGING_SOCKET=/tmp/cc-socks-333/783.sock
+clr w1 clear -u CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_PID=783; k1=$([ -f "$mtaddr/w1" ] && echo kept)
+clr w1 logout -u CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_PID=999; k2=$([ -f "$mtaddr/w1" ] && echo kept)
+clr w1 logout -u CLAUDE_CODE_MESSAGING_SOCKET -u CLAUDE_PID; k3=$([ -f "$mtaddr/w1" ] && echo kept)
+clr w1 logout -u CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_PID=78x; k4=$([ -f "$mtaddr/w1" ] && echo kept)
+clr w1 logout -u CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_PID=783; k5=$([ -f "$mtaddr/w1" ] && echo kept)
+n333cp="with no messaging socket in its environment, the SessionEnd hook removes the record whose address holds CLAUDE_PID, keeps it after /clear, and leaves it for another process id, none, or one that is not a number (#333)"
+[ "$k1$k2$k3$k4" = keptkeptkeptkept ] && [ -z "$k5" ] && [ $rc = 0 ] && [ -z "$out" ] && ok "$n333cp" || { bad "$n333cp ($k1/$k2/$k3/$k4/$k5, rc=$rc)"; echo "$out"; }
+
+echo "--- the log hook takes the tag line off (#333)"
+# The same message, logged as sent with message_check off (no tag, no argument) and as sent tagged in warn: the log
+# lines are the same but for the time. Only the sender's own tag goes: one of another role's stays, as text.
+mtlg=$mt/messages.log; : > $mtlg
+mtlog() { printf '%s' "$1" | $SRC/lib/log_message.sh $mtlg w1 --triage=sec ${2:+"$2"} tt-em=em tt-w1=w1 >/dev/null 2>&1; }
+mtpost() { ruby -rjson -e 'print JSON.generate("hook_event_name" => "PostToolUse", "tool_name" => "SendMessage", "tool_input" => { "to" => "tt-em", "message" => File.binread(ARGV[0]).force_encoding("UTF-8") }, "tool_response" => { "success" => true })' -- "$1"; }
+printf '%s' "$by" > $mt/orig.msg; mtin tt-em "$by"; mtrun; mtmsg
+mtlog "$(mtpost $mt/orig.msg)"; mtlog "$(mtpost $mt/msg)" --message-tag=tt
+n333g2="the log line of a tagged message, with the tag line taken off, is the line message_check off writes for the same text (#333)"
+[ "$(wc -l < $mtlg | tr -d ' ')" = 2 ] && [ "$(sed -n 1p $mtlg | cut -f2-)" = "$(sed -n 2p $mtlg | cut -f2-)" ] && ! grep -qF "fabrikito tag" $mtlg && ok "$n333g2" || { bad "$n333g2"; cat $mtlg; }
+: > $mtlg; mtlog "$(mtpost $mt/em.msg)" --message-tag=tt; mtlog "$(mtpost $mt/msg)"
+n333h2="the log keeps a tag line that is not the sender's own, and every tag line when the log hook is not told the team (#333)"
+[ "$(grep -c 'fabrikito tag v1 team=tt role=em' $mtlg)" = 1 ] && [ "$(grep -c 'fabrikito tag v1 team=tt role=w1' $mtlg)" = 1 ] && ok "$n333h2" || { bad "$n333h2"; cat $mtlg; }
+
+echo "--- the tag in a seat's settings, check, up, down and status (#333)"
+mts=$mt/team; mtcfg() { TEAM_STATE_DIR=$mts ruby "$SRC/lib/team_config.rb" "${1:-$T/v.yaml}" settings em; }
+# mthooks: what the seat's settings give each hook event, as one line per hook: event, matcher, command's file, args.
+mthooks() { ruby -rjson -e 'JSON.parse(STDIN.read)["hooks"].each { |e, gs| gs.each { |g| g["hooks"].each { |h| puts [e, g["matcher"].to_s, File.basename(h["command"]), *h["args"], h["timeout"]].join(" ") } } }'; }
+mk "" "message_check: warn"; w=$(mtcfg | mthooks); mk; o=$(mtcfg | mthooks)
+n333st="with message_check: warn a seat's settings run the tag hook on SendMessage before it is sent, record the address at every session start and clear it at session end (#333)"
+printf '%s\n' "$w" | grep -qxF "PreToolUse SendMessage message_tag.sh tag warn $mts/key/team.key $mts/addresses tv em tv-em=em 10" \
+  && printf '%s\n' "$w" | grep -qxF "SessionStart  message_tag.sh record $mts/addresses em 5" && printf '%s\n' "$w" | grep -qxF "SessionEnd  message_tag.sh clear $mts/addresses em 5" \
+  && [ "$(printf '%s\n' "$w" | grep -c '^SessionStart  session_start.sh ')" = 1 ] && ok "$n333st" || { bad "$n333st"; printf '%s\n' "$w"; }
+n333lg="with message_check: warn the log hook is told the team, so it takes the sender's tag off (#333)"
+[ "$(printf '%s\n' "$w" | grep -c "^PostToolUse\(Failure\)\{0,1\} SendMessage log_message.sh $mts/messages.log em --triage= --message-tag=tv tv-em=em 5$")" = 2 ] && ok "$n333lg" || { bad "$n333lg"; printf '%s\n' "$w" | grep log_message; }
+n333of="with message_check absent or off, a seat's settings have no tag hook, no address hook, no SessionEnd hook and no --message-tag (#333)"
+mk "" "message_check: off"; o2=$(mtcfg | mthooks)
+[ -n "$o" ] && [ "$o" = "$o2" ] && ! printf '%s\n' "$o" | grep -qE 'message_tag|SessionEnd|PreToolUse|--message-tag' && ok "$n333of" || { bad "$n333of"; printf '%s\n' "$o2"; }
+mk "" "message_check: warn"; wd=$(mtcfg | ruby -rjson -e 'puts JSON.parse(STDIN.read).dig("permissions", "deny")'); mk; od=$(mtcfg | ruby -rjson -e 'puts JSON.parse(STDIN.read).dig("permissions", "deny")')
+n333ed="with message_check: warn every seat is denied Edit on the address records, not Read; with it off, neither (#333)"
+printf '%s\n' "$wd" | grep -qxF "Edit(/$mts/addresses/**)" && ! printf '%s\n' "$wd" | grep -qF "Read(/$mts/addresses" && ! printf '%s\n' "$od" | grep -qF "/addresses" && ok "$n333ed" || { bad "$n333ed"; printf '%s\n' "$wd" | grep addresses; }
+sed 's/^sessions: { prefix: tv,/sessions: { prefix: tv, tmux_server: own,/' $T/v.yaml > $mt/own.yaml
+printf 'message_check: warn\n' >> $mt/own.yaml
+n333ow="with sessions.tmux_server: own the tag hook is told the team's socket for its fallback lookup (#333)"
+mtcfg $mt/own.yaml | mthooks | grep -qE "^PreToolUse SendMessage message_tag.sh tag warn $mts/key/team.key $mts/addresses tv em --tmux-socket=[^ ]+ tv-em=em 10$" && ok "$n333ow" || { bad "$n333ow"; mtcfg $mt/own.yaml 2>&1 | mthooks 2>&1 | grep -E 'PreToolUse|error'; }
+# The tag hook is told a seat is set to auto mode only when the team file sets it, by permission_mode or by
+# --permission-mode in sessions.claude.args; a seat in another mode, or whose mode is inherited, is not.
+mk "permission_mode: auto" "message_check: warn"; a1=$(mtcfg | mthooks | grep '^PreToolUse ')
+mk 'args: ["--permission-mode", "auto"]' "message_check: warn"; a2=$(mtcfg | mthooks | grep '^PreToolUse ')
+mk "permission_mode: default" "message_check: warn"; a3=$(mtcfg | mthooks | grep '^PreToolUse ')
+n333sa="the tag hook is told a seat is set to auto mode by permission_mode or by --permission-mode in args, and not for another or an inherited mode (#333)"
+[ "$a1" = "PreToolUse SendMessage message_tag.sh tag warn $mts/key/team.key $mts/addresses tv em --auto-allowed tv-em=em 10" ] && [ "$a2" = "$a1" ] \
+  && [ "$a3" = "PreToolUse SendMessage message_tag.sh tag warn $mts/key/team.key $mts/addresses tv em tv-em=em 10" ] && ok "$n333sa" || { bad "$n333sa"; printf '%s\n' "$a1" "$a2" "$a3"; }
+# check: what warn does now, and each seat in auto mode by name (sec on #311, section 1).
+mk "permission_mode: auto" "message_check: warn"; o=$(TEAM_STATE_DIR=$mts $S -c $T/v.yaml check 2>&1); rc=$?
+n333ck="check says that warn tags a message to a teammate, checks none, and names a seat in auto mode whose messages skip auto mode's review (#333)"
+[ $rc = 0 ] && printf '%s\n' "$o" | grep -qF "A seat's message to a teammate goes out with a tag line made with the key; nothing checks a tag yet, so warn does nothing more. em is in auto mode: its messages to teammates are sent without auto mode's review, since the tag hook allows them" \
+  && ok "$n333ck" || { bad "$n333ck (rc=$rc)"; printf '%s\n' "$o" | grep -F messages; }
+n333cr="check says only a seat the team file sets to auto mode gets the tag hook's allow, and that it looks for a deny or ask rule on SendMessage in the team file only (#333)"
+printf '%s\n' "$o" | grep -qF "since the tag hook allows them. Only a seat this file sets to auto mode gets that allow, and check looks for a deny or ask rule on SendMessage in this file only, not in Claude Code's own settings" \
+  && ok "$n333cr" || { bad "$n333cr"; printf '%s\n' "$o" | grep -F messages; }
+mk "permission_mode: bypassPermissions" "message_check: warn"; o=$(TEAM_STATE_DIR=$mts $S -c $T/v.yaml check 2>&1)
+n333cb="check names no seat as in auto mode when none is (#333)"
+printf '%s\n' "$o" | grep -qF "so warn does nothing more" && ! printf '%s\n' "$o" | grep -qF "in auto mode" && ok "$n333cb" || { bad "$n333cb"; printf '%s\n' "$o" | grep -F messages; }
+# With the user's settings switching every hook off, check's hooks line names the tag too (tl on #877): a seat
+# without a gate then sends its messages untagged. A config folder of the run's own.
+mkdir -p $mt/cfgoff && echo '{"disableAllHooks": true}' > $mt/cfgoff/settings.json
+mk "" "message_check: warn"; o=$(CLAUDE_CONFIG_DIR=$mt/cfgoff TEAM_STATE_DIR=$mts $S -c $T/v.yaml check 2>&1 | grep "^hooks ")
+n333hn="with message_check: warn and every hook switched off in the user's settings, check's hooks line says the seat gets no message tag (#333)"
+[ "$o" = "hooks     : disableAllHooks is true in $mt/cfgoff/settings.json, so em gets no session-start note, no SendMessage logging and no message tag from the next up (a gated seat turns hooks back on for its gate)" ] \
+  && ok "$n333hn" || { bad "$n333hn"; echo "$o"; }
+for m in acceptEdits plan dontAsk manual; do
+  reject "message_check: warn for a seat in permission mode $m, which the tag hook was not checked in (#333)" "message_check: warn is not available for em, which runs in permission mode $m" "permission_mode: $m" "message_check: warn"
+done
+reject "message_check: warn for a seat in plan mode by sessions.claude.args (#333)" "message_check: warn is not available for em, which runs in permission mode plan" 'args: ["--permission-mode", "plan"]' "message_check: warn"
+reject "message_check: warn for a seat in auto mode with a deny rule on SendMessage (#333)" 'in auto mode with the deny rule "SendMessage"' "permission_mode: auto" "message_check: warn
+$(rule deny '"SendMessage"')"
+reject "message_check: warn for a seat in auto mode with an ask rule on SendMessage, given by its role (#333)" 'in auto mode with the ask rule "SendMessage(tv-em)"' "permission_mode: auto" "message_check: warn" ', permissions: { ask: ["SendMessage(tv-em)"] }'
+accept "message_check: warn for a seat in bypassPermissions with a deny rule on SendMessage, where the tag hook allows nothing (#333)" "permission_mode: bypassPermissions" "message_check: warn
+$(rule deny '"SendMessage"')"
+accept "message_check: off for a seat in plan mode with an ask rule on SendMessage (#333)" "permission_mode: plan" "message_check: off
+$(rule ask '"SendMessage"')"
+for m in default auto bypassPermissions; do accept "message_check: warn for a seat in permission mode $m (#333)" "permission_mode: $m" "message_check: warn"; done
+accept "message_check: warn for a seat whose permission mode is inherited from Claude Code's own settings (#333)" "" "message_check: warn"
+# up and down clear a seat's record; status names a running seat whose record is missing or names another process.
+# A first up and down make the state folder the team's own (its record of the team file), as up requires of a folder
+# with files in it; then a record left from an earlier session.
+mk "" "message_check: warn"; TEAM_STATE_DIR=$mts $S -c $T/v.yaml up --no-view em > $mt/up.out 2>&1; TEAM_STATE_DIR=$mts $S -c $T/v.yaml down --yes > $mt/down.out 2>&1
+mkdir -p $mts/addresses; printf 'uds:/tmp/cc-socks-333/1.sock\t2026-01-01T00:00:00Z\n' > $mts/addresses/em
+TEAM_STATE_DIR=$mts $S -c $T/v.yaml up --no-view em > $mt/up.out 2>&1; rc=$?
+n333up="up removes a seat's address record before it starts the seat (#333)"
+[ $rc = 0 ] && grep -q '^start  em:' $mt/up.out && [ ! -e $mts/addresses/em ] && ok "$n333up" || { bad "$n333up (rc=$rc)"; tail -3 $mt/up.out; ls -l $mts/addresses; }
+o=$(TEAM_STATE_DIR=$mts $S -c $T/v.yaml status 2>&1)
+n333sn="status names a running seat with no address record (#333)"
+printf '%s\n' "$o" | grep -qF "NOTICE address em: no record of its messaging address at $mts/addresses/em" && ok "$n333sn" || { bad "$n333sn"; printf '%s\n' "$o" | tail -4; }
+tty=$(tmux display-message -p -t '=tv-em:' '#{pane_tty}' 2>/dev/null); cpid=$(ps -t "${tty#/dev/}" -o pid=,comm= 2>/dev/null | awk '{ p = $1; sub(/^[ \t]*[0-9]+[ \t]+/, ""); if ($0 ~ /(^|\/)claude(\.exe)?$/) { print p; exit } }')
+printf 'uds:/tmp/cc-socks-333/%s.sock\t2026-01-01T00:00:00Z\n' "$cpid" > $mts/addresses/em; o1=$(TEAM_STATE_DIR=$mts $S -c $T/v.yaml status 2>&1)
+printf 'uds:/tmp/cc-socks-333/%s9.sock\t2026-01-01T00:00:00Z\n' "$cpid" > $mts/addresses/em; o2=$(TEAM_STATE_DIR=$mts $S -c $T/v.yaml status 2>&1)
+n333sw="status says nothing of a record that names the seat's claude, and names one that names another process (#333)"
+[ -n "$cpid" ] && ! printf '%s\n' "$o1" | grep -qF "NOTICE address" && printf '%s\n' "$o2" | grep -qF "NOTICE address em: its record names uds:/tmp/cc-socks-333/${cpid}9.sock, not the address of its claude (pid $cpid)" \
+  && ok "$n333sw" || { bad "$n333sw (pid ${cpid:-none})"; printf '%s\n%s\n' "$o1" "$o2" | grep -F NOTICE; }
+# A record status cannot read whole (tl on #877): an empty one is no record, and one with no last newline is still
+# its address. Either way status goes on to its last notice (a trace line makes it print) and exits 0.
+printf '2026-01-01T00:00:00\tw1\terror\tprobe 333\n' > $mts/messages-trace.log
+: > $mts/addresses/em; o1=$(TEAM_STATE_DIR=$mts $S -c $T/v.yaml status 2>&1); r1=$?
+printf 'uds:/tmp/cc-socks-333/%s.sock' "$cpid" > $mts/addresses/em; o2=$(TEAM_STATE_DIR=$mts $S -c $T/v.yaml status 2>&1); r2=$?
+rm -f -- "$mts/messages-trace.log"
+n333se="status takes an empty record as none and one with no last newline as its address, and goes on to its last notice (#333)"
+[ $r1 = 0 ] && [ $r2 = 0 ] && printf '%s\n' "$o1" | grep -qF "NOTICE address em: no record of its messaging address at $mts/addresses/em" \
+  && printf '%s\n' "$o1" | tail -1 | grep -qF "NOTICE message log: 1 line(s)" && ! printf '%s\n' "$o2" | grep -qF "NOTICE address" \
+  && printf '%s\n' "$o2" | tail -1 | grep -qF "NOTICE message log: 1 line(s)" && ok "$n333se" || { bad "$n333se (rc=$r1, $r2)"; printf '%s\n%s\n' "$o1" "$o2" | grep -F NOTICE; }
+TEAM_STATE_DIR=$mts $S -c $T/v.yaml down > $mt/down.out 2>&1; k1=$([ -f $mts/addresses/em ] && echo kept)
+TEAM_STATE_DIR=$mts $S -c $T/v.yaml down --yes > $mt/down.out 2>&1; rc=$?
+n333dn="down without --yes keeps a seat's address record, and down --yes removes it with the seat (#333)"
+[ "$k1" = kept ] && [ $rc = 0 ] && [ ! -e $mts/addresses/em ] && ! tmux has-session -t '=tv-em:' 2>/dev/null && ok "$n333dn" || { bad "$n333dn ($k1, rc=$rc)"; tail -3 $mt/down.out; }
+mk "" "message_check: warn"; printf 'x\n' > $mt/kept.target; ln -s $mt/kept.target $mts/addresses/em
+TEAM_STATE_DIR=$mts $S -c $T/v.yaml down --yes > $mt/down.out 2>&1
+n333dl="down --yes removes a link at a seat's record path and leaves the file it names (#333)"
+[ ! -e $mts/addresses/em ] && [ ! -L $mts/addresses/em ] && [ "$(cat $mt/kept.target)" = x ] && ok "$n333dl" || { bad "$n333dl"; ls -l $mts/addresses; }
+mk "" "message_check: off"; o=$(TEAM_STATE_DIR=$mts $S -c $T/v.yaml status 2>&1)
+n333so="with message_check off status prints no address notice (#333)"
+! printf '%s\n' "$o" | grep -qF "NOTICE address" && ok "$n333so" || { bad "$n333so"; printf '%s\n' "$o" | grep NOTICE; }
+
+e2e_end=msgtag # the last line: test/e2e.sh checks that the file ran to here
