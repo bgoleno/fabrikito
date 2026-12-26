@@ -33,6 +33,8 @@ require 'digest'
 
 module Platform
   UNAME = { 'Darwin' => :macos, 'Linux' => :linux }.freeze
+  # The memory watcher's sampler cannot run on this ruby (libproc_fn).
+  class SamplerUnavailable < StandardError; end
 
   module_function
 
@@ -562,10 +564,20 @@ module Platform
     {}
   end
 
-  # libproc's functions, made once (macOS only).
+  # libproc's functions, made once (macOS only). A ruby that cannot load Fiddle raises SamplerUnavailable, a
+  # StandardError, so the watcher logs it and stays up as for any failed setup (lib/resources.rb, watch): the
+  # LoadError itself is a ScriptError, which its rescue does not catch, and the watcher ended with no line in its
+  # log, to be started again by each up and end again (tl on #885). The watcher runs with --disable-gems, and a
+  # ruby whose Fiddle is a gem (Homebrew's ruby 4.0) cannot load it then; macOS's own ruby can.
   def libproc_fn(which)
     @libproc ||= begin
-      require 'fiddle'
+      begin
+        require 'fiddle'
+      rescue LoadError => e
+        require 'rbconfig' # not loaded with RubyGems off
+        raise SamplerUnavailable, "Fiddle, which the sampler reads macOS's processes through, could not be loaded by #{RbConfig.ruby} " \
+                                  "#{RUBY_VERSION} with RubyGems off (#{e.message}); macOS's own ruby, /usr/bin/ruby, loads it"
+      end
       lib = Fiddle.dlopen('/usr/lib/libproc.dylib')
       i = Fiddle::TYPE_INT
       p = Fiddle::TYPE_VOIDP

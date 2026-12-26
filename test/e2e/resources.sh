@@ -142,6 +142,34 @@ rs_grow=$(ruby --disable-gems $T/rsgrow.rb "$SRC/lib/platform.rb" 2>&1)
 case $rs_grow in ''|*[!0-9-]*) rs_gok=1 ;; *) [ "$rs_grow" -lt 8192 ]; rs_gok=$? ;; esac
 [ $rs_gok = 0 ] && ok "the sampler's reads, repeated, do not grow the watcher's own memory" || bad "the sampler's reads grew the watcher by $rs_grow KB"
 
+# A ruby that cannot load Fiddle with RubyGems off (Homebrew's ruby 4.0, tl on #885), here a preload that refuses
+# it: the sampler's macOS read raises an error the watcher catches, and on macOS the watcher logs that it samples
+# nothing and stays up. Before, the LoadError ended it with no line in its log. On Linux the sampler needs no
+# Fiddle, so only the read is checked there, for macOS.
+cat > $T/rsnofid.rb <<'RSN'
+module Kernel
+  alias_method :rs_require, :require
+  def require(f)
+    raise LoadError, 'cannot load such file -- fiddle' if f == 'fiddle'
+    rs_require(f)
+  end
+  private :require, :rs_require
+end
+RSN
+rs_nu=$(ruby --disable-gems -r$T/rsnofid.rb -e 'require ARGV[0]; begin; Platform.exe_path(Process.pid, :macos); puts "no error"; rescue StandardError => e; puts e.class; end' "$SRC/lib/platform.rb" 2>&1 | tail -1)
+rs_nw=up
+if [ "$(ruby $SRC/lib/platform.rb os)" = macos ]; then
+  mkdir -p $T/rsnf
+  TEAM_WATCH_STATE=$T/rsnf TEAM_WATCH_INTERVAL=1 TEAM_WATCH_LIMITS=oa:1:1 TMUX="/nonexistent,$$,0" ruby --disable-gems -r$T/rsnofid.rb "$rs_rb" watch 2>$T/rsnf/err & rs_np=$!
+  rs_wait grep -qsF "memory watcher started" $T/rsnf/resources.log; sleep 2.5
+  kill -0 $rs_np 2>/dev/null || rs_nw=ended
+  grep -qF "memory watcher samples nothing: its setup failed: Platform::SamplerUnavailable: Fiddle" $T/rsnf/resources.log || rs_nw="$rs_nw, no line"
+  kill $rs_np 2>/dev/null; wait $rs_np 2>/dev/null
+fi
+[ "$rs_nu" = Platform::SamplerUnavailable ] && [ "$rs_nw" = up ] \
+  && ok "on a ruby that cannot load Fiddle the watcher logs that it samples nothing and stays up" \
+  || { bad "a ruby without Fiddle: the read gave '$rs_nu', the watcher $rs_nw"; cat $T/rsnf/resources.log $T/rsnf/err 2>/dev/null | tail -4; }
+
 # A job stand-in: it takes <n> MB and fills them with bytes that do not compress (macOS counts compressed memory at
 # its compressed size), then waits. Its last argument is a tag the case finds it by.
 cat > $T/rsjob.c <<'RSC'
