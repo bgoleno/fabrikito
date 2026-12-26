@@ -779,12 +779,12 @@ memw_sid() { local id; id=$(name_sid "$MEMW_SESS") && memw_ours "$id" && printf 
 # pane id, new-session's (ids only grow on a server). Read over every window of the session (-s): without -s,
 # list-panes reads only the current window, so a window the owner opens there would stand for the watcher's (tl on
 # #885). Status 1 when the session is not running or not this team's watcher's (memw_sid), 2 when its panes could
-# not be read.
+# not be read. A live pane has a pid; a dead one may have none: tmux 3.8 gives a dead pane an empty pane_pid.
 memw_pane() {
   local id out
   id=$(memw_sid) || return 1
   out=$(tmux_call list-panes -s -t "$id:" -F '#{pane_id} #{pane_dead} #{pane_pid} #{pane_tty}' 2>/dev/null) || return 2
-  out=$(printf '%s\n' "$out" | sed -n 's/^%\([0-9][0-9]*\) \([01] [1-9][0-9]* .*\)$/\1 \2/p' | sort -n -k1,1 | head -1)
+  out=$(printf '%s\n' "$out" | sed -n -e 's/^%\([0-9][0-9]*\) \(0 [1-9][0-9]* .*\)$/\1 \2/p' -e 's/^%\([0-9][0-9]*\) \(1 [0-9]* .*\)$/\1 \2/p' | sort -n -k1,1 | head -1)
   [ -n "$out" ] || return 2
   printf '%s\n' "${out#* }"
 }
