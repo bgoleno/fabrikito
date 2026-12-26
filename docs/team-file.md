@@ -129,8 +129,10 @@ the reference for each key, and the file to copy.
   name (letters, digits, `-` and `_`, no double underscore, no underscore at either end) to a definition in
   the shape of an entry of a `.mcp.json` file, with a `command` or a `url`; write `${VAR}` for a secret,
   never its value. A role's `mcp:`
-  is a list of those names, with `browser` for the browser tools, or the word `inherit` for everything your
-  own Claude Code configuration loads. `roles.<id>.mcp_no_ask: [browser]` takes away the ask that comes with
+  is a list of those names, with `browser` for the browser tools and the names of Claude Code's account tools
+  (`Artifact`, `ArtifactData`, `ArtifactComments`, `RemoteTrigger`, `SendToProject`, `SendToProjectContext`,
+  denied to a seat unless named, [#897](../../../issues/897)), or the word `inherit` for everything your own
+  Claude Code configuration loads. `roles.<id>.mcp_no_ask: [browser]` takes away the ask that comes with
   the `browser` grant. A team file without these keys keeps working, with no server in any seat. `check`
   lists each seat's grant, and a seat picks up a change at its next `up`: see
   [Safety](safety.md#tool-servers-a-seat-is-granted).

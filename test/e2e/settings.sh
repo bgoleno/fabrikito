@@ -13,12 +13,13 @@ perms() { ruby -rjson -e 'p = JSON.parse(File.read(ARGV[0]))["permissions"] || {
 # rules <file> <deny|ask|allow>: one rule per line
 rules() { ruby -rjson -e 'puts((JSON.parse(File.read(ARGV[0]))["permissions"] || {})[ARGV[1]] || [])' "$1" "$2"; }
 # The deny on mcp__* is fabrikito's, for a seat that is granted no optional tool server (#242): neither role
-# of this team has an mcp key.
-want_em='deny=Read(//**/.env) | Bash(touch tt-deny*) | mcp__*
+# of this team has an mcp key. The plain denies on the six account tools are fabrikito's too, for a seat
+# whose role names none of them (#897).
+want_em='deny=Read(//**/.env) | Bash(touch tt-deny*) | mcp__* | Artifact | ArtifactData | ArtifactComments | RemoteTrigger | SendToProject | SendToProjectContext
 ask=Bash(gh pr merge *)
 allow=Bash(npm test)
 disable='
-want_w1='deny=Read(//**/.env) | Bash(touch tt-deny*) | Bash(gh pr merge *) | mcp__*
+want_w1='deny=Read(//**/.env) | Bash(touch tt-deny*) | Bash(gh pr merge *) | mcp__* | Artifact | ArtifactData | ArtifactComments | RemoteTrigger | SendToProject | SendToProjectContext
 ask=
 allow=Bash(npm test) | Bash(make *)
 disable=disable'

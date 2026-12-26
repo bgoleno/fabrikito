@@ -507,7 +507,7 @@ tools (Claude in Chrome) where they are on. A seat loads none of them unless the
 - **What stops `up` and `check`:** a name in `mcp:` that `mcp_servers` does not have; a grant beside a deny
   that takes all of that server's tools (`mcp__*` or `mcp__<server>__*`, in the team's `permissions` or the
   role's), since the seat would start the server and have none of its tools; a server named `inherit`,
-  `browser` or `claude-in-chrome`, or with a character outside letters, digits, `-` and `_`, a double
+  `browser`, `claude-in-chrome` or after an [account tool](#account-tools-a-seat-is-granted), or with a character outside letters, digits, `-` and `_`, a double
   underscore, or an underscore at either end; `mcp_no_ask` without the `browser` grant; `--mcp-config`,
   `--strict-mcp-config`, `--chrome` or `--no-chrome` in `args`; and, unless every role says `mcp: inherit`,
   an `--agents` value in `args` whose agent defines a server inside its `mcpServers`. Claude Code's
@@ -523,10 +523,33 @@ gets both. Not checked: the ask on the browser tools themselves, `mcp: inherit` 
 seat or in a `url` (it was checked in the `args` and `env` of a server, in a session started by hand), and
 any other version.
 
+### Account tools a seat is granted
+
+Claude Code has built-in tools that act through your claude.ai account without a tool server: `Artifact`
+(publish a page), `ArtifactData` and `ArtifactComments` (write to a page's data and comments),
+`RemoteTrigger` (start or manage a cloud agent), `SendToProject` and `SendToProjectContext` (send to a
+project). Each is outward-facing, and neither `--strict-mcp-config` nor the `mcp__*` deny reaches them, so
+a seat gets a plain deny on each one by name unless the team file grants it
+([#897](../../../issues/897)):
+
+- **Granting one.** Name it in the role's `mcp:` list, as written above, beside any servers and `browser`:
+  `mcp: [Artifact]`, one line per seat. That seat has no deny on it; the other five stay denied, and so does
+  every tool server the list does not name. The names are Claude Code's, in its case: `artifact` is not one,
+  and stops `up` and `check` as an unknown server. No server may be named after one.
+- **`check`** shows each seat's account tools on its `tools:` line, under its `mcp  :` line: `none`, the
+  granted names, or `inherit`.
+- **`mcp: inherit`** adds no deny on them either: the seat has them as a session of your own would, and only
+  its deny rules limit them.
+- **A team file written before this keeps working,** and gets the default at its next `up`. A team-level
+  `deny` on these names (the rule to add until fabrikito denied them) stays valid beside fabrikito's own; to
+  grant one to a role, take its name out of that `deny` first, since a grant beside a deny of the same name
+  stops `up` and `check`. An `allow` or `ask` of the team's on one of them, in a seat with no grant, is
+  dropped beside the deny, and `check` names each such `allow` in a `note` with the line to add. A deny with a
+  specifier, such as `RemoteTrigger(...)`, beside a grant narrows the tool and is kept.
+
 A grant decides what the seat's own session loads when it starts. Like the other rules it is an accident
 guard: it does not limit what a granted server can reach once it runs, nor what a command the seat runs
-can start. Claude Code's built-in tools that act on your account without a tool server are not part of a
-grant ([#897](../../../issues/897)).
+can start.
 
 ## Second security seat
 

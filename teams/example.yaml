@@ -346,6 +346,13 @@ permissions:
 # (`deny: [mcp__tracker__delete_issue]`, `ask: ["mcp__tracker__*"]`). A name that is not in
 # mcp_servers, and a grant beside a deny on all of that server's tools (`mcp__*` or
 # `mcp__<server>__*`, here or in the team's permissions), stop `up` and `check`.
+# Claude Code's built-in account tools (#897) are granted in the same list: `Artifact` (publish a
+# page), `ArtifactData`, `ArtifactComments`, `RemoteTrigger` (cloud agents), `SendToProject` and
+# `SendToProjectContext` act through your claude.ai account without a tool server, so every seat's
+# settings deny each one by name unless its role's `mcp:` names it: `mcp: [Artifact]`, or beside
+# servers, `mcp: [docs, Artifact]`. `mcp: inherit` adds no deny on them. `check` lists each seat's
+# on its `tools:` line. A team-level deny on these names (the interim rule) can stay, except on a
+# name a role is granted.
 # triage: true names a role that holds the security-triage record folder (<state>/triage/): it may read
 # and write the records there, as the role with id sec does by default. Add it to a second security seat
 # (same prompt and skills as sec, another id). triage: false takes the folder from sec. em reads the
