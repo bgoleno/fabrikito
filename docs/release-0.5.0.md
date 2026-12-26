@@ -24,8 +24,8 @@ notices, what to do when you upgrade, and what the release still does not do. Th
   ends every message to you with what waits on you.
 - **More guardrails.** `check` and `up` refuse a prompt hidden in the claude arguments, warn about project
   settings that redirect a seat or run commands, and refuse a team file or state folder path with a
-  control character in it. Seats are denied more of the repository's git files, and, with a `releases`
-  key, the code of the release checkouts. Claude Code's agent teams are off in every seat unless the team
+  control character in it. Seats' file tools are denied more of the repository's git
+  files, and, with a `releases` key, the code of the release checkouts. Claude Code's agent teams are off in every seat unless the team
   file turns them on.
 - **A machine account for the seats.** A new page explains running the seats under a separate GitHub
   account, and what changes for merging.

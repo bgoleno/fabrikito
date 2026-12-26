@@ -448,7 +448,7 @@ included: run `check` with the new version before a restart ([#300](../../../iss
 
 With the key set, the seat's hard rule 6 in `roles/common.md` also lets it run `rm -rf` in its own temp
 folder ([#244](../../../issues/244)): on a path in it named in full, with no `..`, that is no link and goes
-through none, never by a pattern, and never the folder itself or its `claude/` (where Claude Code keeps the
+through none, never by a pattern, and never the folder itself or its `claude/` itself (where Claude Code keeps the
 seat's live scratchpads and task output). This is prompt text, not a permission rule. A seat without the
 key gets rule 6 as before.
 

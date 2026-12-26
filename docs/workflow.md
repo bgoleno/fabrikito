@@ -158,8 +158,9 @@ the shape of it:
   it is a mistake and clears it with the same line. Deleting a marker clears nothing. The merge train
   stops when a marker it saw earlier in the same run, or one that a verdict, QA report or clearance
   refers to, is gone or changed. It keeps no record from one run to the next, so a marker deleted
-  between runs stops it only through a clearance or a `held point:` line that names it; `sec`'s own
-  verdict gives that line too, as the other reviewers' do ([#207](../../../issues/207)).
+  between runs stops it only through a reference to it in a verdict, QA report or clearance (a
+  `held point:` line or a clearance line); `sec`'s own verdict gives that line too, as the other
+  reviewers' do ([#207](../../../issues/207)).
 - **Order is by id, never by time.** Where the merge train decides which comment is the latest, it
   compares comment ids or review ids, because GitHub can give a later comment an earlier time. A
   comment id and a review id cannot be compared with each other, so where the result turns on which
