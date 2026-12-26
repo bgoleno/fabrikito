@@ -2275,6 +2275,7 @@ cmd_up() {
     # environment as data, and the typed line is a constant that holds no byte of it. Single quotes keep that
     # line as it is in sh, bash, zsh and fish (fish takes no variable as a command name, so the line does not
     # run "$TEAM_LAUNCH" itself); the bash it starts expands the variable once, quoted, and becomes the script.
+    address_clear "$r"
     tmux_call_fresh new-session -d -s "$sess" -c "$dir" -x 220 -y 50 \
       -e "TEAM_ROLE=$r" -e "TEAM_CONFIG=$CONFIG" -e "TEAM_SCRIPT=$SELF" ${TEAM_STATE_DIR+-e "TEAM_STATE_DIR=$STATE"} \
       -e "TEAM_STATE_REAL=$sreal" -e "TEAM_STATE_HEX=$shex" -e "TEAM_CONFIG_HEX=$fhex" -e "TEAM_GITHUB=$GITHUB" -e "TEAM_LAUNCH=$launch"
@@ -2581,6 +2582,7 @@ cmd_status() {
   fi
   # The team key (#332): whether one exists and since when, never what it is; nothing with message_check off and no key.
   cfg key status
+  address_notices
   watch_notice
   trace_notice
 }
@@ -2749,16 +2751,64 @@ ensure_claude_copy() {
 # when no claude runs in the pane, "?" when it cannot be told (exe_of_pid: lsof on macOS, /proc on
 # Linux, comparing device and inode, since both keep naming the old path after a replacement).
 seat_exe() {
-  local tty pid exe tg
-  tg=$(seat_t "$1") || { echo "?"; return; }
-  tty=$(tmux_call display-message -p -t "$tg" '#{pane_tty}' 2>/dev/null) || { echo "?"; return; }
+  local pid exe
+  pid=$(seat_claude_pid "$1")
+  case $? in
+    0) ;;
+    2) echo "-"; return ;;
+    *) echo "?"; return ;;
+  esac
+  exe=$(exe_of_pid "$pid") && [ -n "$exe" ] || { echo "?"; return; }
+  echo "$exe"
+}
+
+# seat_claude_pid <role>: the pid of the claude process on the seat's pane. Exits 2 when no claude runs there, 1
+# when it cannot be told (no session of exactly the seat's name, or tmux gave no tty).
+seat_claude_pid() {
+  local tty pid tg
+  tg=$(seat_t "$1") || return 1
+  tty=$(tmux_call display-message -p -t "$tg" '#{pane_tty}' 2>/dev/null) || return 1
   # The whole of comm, not awk's second field: on macOS comm is the executable's path, and the team's copy is
   # under the state folder, whose path may hold a space or a tab (#505).
   pid=$(ps -t "${tty#/dev/}" -o pid=,comm= |
     awk '{ p = $1; sub(/^[ \t]*[0-9]+[ \t]+/, ""); if ($0 ~ /(^|\/)claude(\.exe)?$/) { print p; exit } }')
-  [ -n "$pid" ] || { echo "-"; return; }
-  exe=$(exe_of_pid "$pid") && [ -n "$exe" ] || { echo "?"; return; }
-  echo "$exe"
+  [ -n "$pid" ] || return 2
+  echo "$pid"
+}
+
+# address_clear <role>: the seat's address record (#333), which its SessionStart hook writes and the tag hook
+# trusts, removed when up starts the seat and when down --yes stops it, so a record does not outlive the process id
+# it names. Never through a linked folder; a link at the record's path is removed, not followed. Nothing is printed.
+address_clear() {
+  [ -n "${ADDR_DIR:-}" ] || ADDR_DIR=$(cfg get state.address_dir) || return 0
+  [ -d "$ADDR_DIR" ] && [ ! -L "$ADDR_DIR" ] || return 0
+  [ -e "$ADDR_DIR/$1" ] || [ -L "$ADDR_DIR/$1" ] || return 0
+  rm -f -- "$ADDR_DIR/$1" 2>/dev/null || true
+}
+
+# address_notices: with message_check not off, one notice for each running seat whose address record (#333) is
+# missing, or names another process than the seat's claude: replies to that seat by its address then cost the tag
+# hook's fallback lookup (sec on #311, section 2). It only reads, and never through a link or from a FIFO.
+address_notices() {
+  local r f a pid cp
+  [ "$(cfg get message_check)" != off ] || return 0
+  [ -n "${ADDR_DIR:-}" ] || ADDR_DIR=$(cfg get state.address_dir) || return 0
+  for r in $ROLES; do
+    alive "$r" || continue
+    cp=$(seat_claude_pid "$r") || continue
+    f=$ADDR_DIR/$r
+    # The read may fail (an empty record, one with no last newline, one removed since the test above, as a seat's
+    # SessionEnd hook does): status goes on with what was read, under set -e, and its error is not printed (the
+    # 2> comes before the <). An empty address counts as no record.
+    a=""
+    if [ ! -L "$ADDR_DIR" ] && [ ! -L "$f" ] && [ -f "$f" ]; then IFS=$'\t' read -r a _ 2>/dev/null < "$f" || true; fi
+    if [ -z "$a" ]; then
+      echo "NOTICE address $r: no record of its messaging address at $(log_field "$f"); its SessionStart hook writes one (docs/messaging.md, Tagged messages)"
+      continue
+    fi
+    pid=${a##*/}; pid=${pid%.sock}
+    [ "$pid" = "$cp" ] || echo "NOTICE address $r: its record names $(log_field "$a"), not the address of its claude (pid $cp); the seat records its own at its next session start (docs/messaging.md, Tagged messages)"
+  done
 }
 
 # True when a claude process is attached to the seat's terminal. The pane's own command name is
@@ -4231,7 +4281,9 @@ cmd_down() {
     echo "killed the memory watcher ($MEMW_SESS)"
   fi
   # Each seat's session by its id, and only the one named exactly as the seat (seat_t, #709).
+  # A seat's address record (#333) goes with --yes, whether or not the seat runs.
   for r in $roles; do
+    [ $yes -eq 0 ] || address_clear "$r"
     tg=$(seat_t "$r") || continue
     if [ $yes -eq 1 ]; then
       tmux_call kill-session -t "$tg"

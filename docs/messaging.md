@@ -1,6 +1,6 @@
 # Messaging
 
-How seats talk to each other and to the owner: `SendMessage`, which messages Claude Code holds, `say`, the kickoff and the message log.
+How seats talk to each other and to the owner: `SendMessage`, which messages Claude Code holds, `say`, the kickoff, the message log and tagged messages.
 
 ## How seats talk
 
@@ -465,3 +465,90 @@ until it restarts: after a security seat is added with `triage: true`, each seat
 running logs its messages to and from the new seat in full until it restarts, so restart them all
 before a security point goes to the new seat.
 Messages a seat receives are logged by their sender, so traffic from outside the team is not logged.
+
+## Tagged messages
+
+With the team file's `message_check` set to `warn` (#311, [#333](../../../issues/333); `off`, the default,
+tags nothing), a seat's message to a teammate goes out with one added last line, its tag:
+
+```
+[fabrikito tag v1 team=<team> role=<role> sent=<time> mac=<32 hex digits>]
+```
+
+A hook in each seat's generated settings adds it (`lib/message_tag.sh`, `PreToolUse` on `SendMessage`). No
+seat checks a tag yet: that is the next step of #311.
+
+- **What the tag is.** The MAC is HMAC-SHA256 with the team key ([Safety](safety.md)), cut to 32 hex
+  digits (128 bits). It is made over the line `fabrikito-tag-v1`, then `<length>:<team>`,
+  `<length>:<role>`, the time, and `<length>:` followed by the text, each field on a line of its own and
+  each length in bytes, in decimal: no two different sets of fields give the same input. The team and the
+  role come from the seat's generated settings, so no text in a message can change them. The time is UTC
+  to the second (`2026-12-24T09:12:57Z`). The text is its bytes, with one exception: a run of backslashes
+  between `<` and `cross-session-message` or `/cross-session-message` is dropped first, in any case.
+  Claude Code rewrites its own wrapper tag inside a message (`</cross-session-message>` arrives as
+  `<\/cross-session-message>`), and a forwarded message that quotes a wrapper still verifies. A reader
+  names a message by its id, the first 12 hex digits of the MAC. The recipient is not in the tag, and a
+  tag has no age limit. The hook reads the key from its file at each send and holds it only in memory:
+  it is in no command line, environment or output.
+- **Who is a teammate.** `to` is a roster session name (with or without a ` [ref]`), an address recorded
+  for a seat of the team (below), or a `uds:` address the lookup finds to be a roster seat's claude.
+  - A recorded address counts while the socket there is the one the record was written for: a socket of
+    this user's, made no later than the record (Claude Code makes its socket before the session-start hook
+    runs). A socket made later belongs to a later process, such as one given the process id of a seat that
+    ended without its `SessionEnd` hook. A record is never read through a linked address folder.
+  - The lookup takes an address only in the folder of the session's own address (Claude Code's socket
+    folder), the whole folder spelt the same, with no empty, `.` or `..` part. The process the address
+    names must be a claude process itself, named as `status` finds a seat's claude, and its tty must be a
+    roster session's pane. With no address of its own (`CLAUDE_CODE_MESSAGING_SOCKET` unset or empty), the
+    hook makes no lookup.
+
+  Everything else goes out untouched, and the hook makes no decision: a subagent, an outside session,
+  another team's seat, a call with `notify_when_idle` and no message.
+- **What the sending seat sees.** Nothing of the tag: its tool call and the tool result show its own text
+  (observed on Claude Code 2.1.316, #326). The hook returns the whole tool input with only `message`
+  changed. The message log records the text as the seat wrote it: the log hook takes the sender's own tag
+  line off. A message that already ends in a tag line (a forwarded one) gets the sender's tag after it.
+  Only the last line is a message's tag, and the log keeps a forwarded tag as text.
+- **Permission modes.** In `bypassPermissions` and `default` the changed input alone is sent. In `auto` it
+  is sent only with an `allow`, so there the hook allows the send, and only when it tagged the message in
+  that call, to a teammate, with the mode not `off` (the owner's decision on #333). Those messages are
+  then not reviewed by auto mode, and `check` names each seat in auto mode. Only a seat the team file sets
+  to auto mode (`permission_mode`, or `--permission-mode` in `sessions.claude.args`) gets the `allow`. A
+  seat in auto mode by Claude Code's own settings, or switched into it in the session, gets no `allow` and
+  no tag: its messages go through auto mode's review as they are. What the `allow` approves is a send to
+  a teammate as below. A roster session name can be carried by a session outside the team, so a tag
+  vouches for the text and its author, not for the reader. `check` and `up` refuse the message check for
+  a seat set to another permission mode (`acceptEdits`, `plan`, `dontAsk`, `manual`), and for a seat set
+  to auto mode with a `deny` or `ask` rule on `SendMessage`: whether the hook's `allow` overrides such a
+  rule has not been checked. `check` reads the team file's rules only, not those in Claude Code's own
+  settings files. A seat whose mode is inherited from Claude Code's own settings is not refused; the hook
+  tags nothing in a mode it was not checked in, and allows nothing in auto mode.
+- **A tag that cannot be made:** no key; a key that is a link, a FIFO, not this user's, not owner-only,
+  hard-linked or not 32 bytes, or in a folder that is a link, not this user's or not owner-only; a mode the hook was not checked in; or auto mode in a seat the team file
+  does not set to it. In `warn` the message goes out
+  untagged. In `enforce`, which `check` and `up` refuse in this version, the send is denied with the
+  reason, which the seat sees, and so is a send whose hook fails (its ruby killed, missing or exiting with
+  an error), since the hook could not tell whether it was to a teammate. A hook that Claude Code stops at
+  its time limit (10 s), or does not run, lets the message out untagged.
+- **The address record.** At every session start (startup, resume, clear, compact) each seat's
+  `SessionStart` hook writes its own messaging address (from `CLAUDE_CODE_MESSAGING_SOCKET`, which Claude
+  Code gives a hook) and the UTC time to `<state>/addresses/<role>`, through a new file renamed into
+  place, so a link at that path is replaced, not written through. The folder and the record are
+  owner-only. It never writes the messaging token.
+  The seat's `SessionEnd` hook removes the record when it holds the session's own address, except after
+  `/clear`, after which the same process records it again. Claude Code 2.1.316 gives that hook no
+  `CLAUDE_CODE_MESSAGING_SOCKET` (observed in a live run on #877), only `CLAUDE_PID`, the claude's process id:
+  without the socket, the hook takes the record whose address holds that process id as the session's own. `up` removes it before it starts the seat,
+  and `down --yes` with the seat. Seats are denied `Edit` on the folder, not `Read`: addresses are not
+  secret. `status` names a running seat whose record is missing or names another process than its
+  claude; a reply to that seat by its address then costs the lookup (at most 2 s) instead of a file read.
+  That the address is in the session-start hook's environment, and that it stays the same for a session,
+  is a live check this repository has not yet run.
+- **Checking a tag by hand.** `ruby lib/message_tag.rb verify <key file>` reads a message on stdin and
+  prints `verified team=<team> role=<role> sent=<time> id=<id>`, or `not verified: no tag`, or
+  `not verified: tag does not match` (another key, or a changed text or field).
+- **What a tag does not prove.** What the key does not ([Safety](safety.md)): every seat runs as the same
+  OS user, so a seat of the team can read the key and make a tag as any role, and two team files that
+  share a state folder share one key.
+- **Cost.** About 30 ms per send on an Apple M4, nearly all of it ruby starting. A send to an address no
+  record vouches for adds the lookup's `ps` and `tmux` calls.
