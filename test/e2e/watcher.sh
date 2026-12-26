@@ -398,6 +398,34 @@ printf '%s\n' "$wwsnap" | grep -q "^  $wwso parent .*, in $wwoth: .*wwsn-other $
 printf '%s\n' "$wwsnap" | grep -q "^  $wwst parent $$, started [A-Z][a-z][a-z] .* UTC, in " || wwx="$wwx [pid, parent and start: $wwl]"
 [ -z "$wwx" ] && ok "the snapshot lists a process whose command is tmux (under sh, as a stand-in runs) with its folder and its command cut, and one whose first argument is the socket, never one whose later arguments name tmux (#325)" \
   || bad "the process snapshot's matching (#325):$wwx"
+# A record whose values are binary with a byte above 127 (read_fields gives binary; here a socket and team file under
+# a folder named jos<e-acute>) and a snapshot line in UTF-8 outside ASCII (a Linux working folder, stubbed here, as
+# macOS's lsof escapes it): the two are joined as bytes, so the snapshot is written and the watcher does not die
+# (tl on #903). Ruby would not add the one to the other.
+mkdir -p $T/wwsn/we; chmod 700 $T/wwsn/we
+cat > $T/wwsn/enc.rb <<'RB'
+require ARGV.shift
+module Platform
+  def self.proc_cwds(pids, _secs, _on = nil)
+    pids.map { |p| [p, "/home/josé"] }.to_h
+  end
+end
+ServerWatch.folder!(ARGV[0])
+ServerWatch.record(ARGV[0], { 'pid' => '99999', 'start' => 'Mon Jan 01 00:00:00 2024 UTC', 'socket' => "#{ARGV[1]}/josé/tmux/server".b,
+                              'team' => "#{ARGV[1]}/josé/t.yaml".b, 'mode' => 'own' }, 'its pid is gone', Time.now)
+RB
+wwerr=$(ruby $T/wwsn/enc.rb "$WR" $T/wwsn/we $T/wwsn 2>&1); wwerc=$?; wwrec=$(find $T/wwsn/we/stops -name '*.txt' | head -1)
+[ $wwerc = 0 ] && grep -qE '^processes: [0-9]+ of the user' "$wwrec" && grep -qF "  $wwst parent $$, started " "$wwrec" && grep -qF ", in /home/jos$(printf '\303\251'): $T/wwsn/bin/tmux -S" "$wwrec" \
+  && ok "a record with a non-ASCII byte in its socket path gets a snapshot with a non-ASCII working folder: joined as bytes, the watcher goes on (#325)" \
+  || { bad "a record with a non-ASCII byte in its socket path gets a snapshot with a non-ASCII working folder: joined as bytes, the watcher goes on (#325) (rc=$wwerc)"; printf '%s\n' "$wwerr" | tail -2; ww_rec "$wwrec"; }
+# Any other error in the snapshot costs the snapshot only, with a line saying so; a ps that runs and fails is said
+# to have failed, not to have matched nothing.
+wwerr=$(ruby -e 'require ARGV.shift; module Platform; def self.processes(_s); raise "stand-in failure"; end; end; puts ServerWatch.snapshot(ARGV[0])' "$WR" "$wwsock" 2>&1); wwerc=$?
+mkdir -p $T/wwsn/fail; printf '#!/bin/sh\nexit 1\n' > $T/wwsn/fail/ps; chmod +x $T/wwsn/fail/ps
+wwfail=$(PATH="$T/wwsn/fail:$PATH" ruby -e 'require ARGV.shift; puts ServerWatch.snapshot(ARGV[0])' "$WR" "$wwsock" 2>&1)
+[ $wwerc = 0 ] && [ "$wwerr" = "processes: not listed: the snapshot failed (RuntimeError)" ] && [ "$wwfail" = "processes: not listed: ps could not run or failed" ] \
+  && ok "an error in the snapshot gives a line saying it failed, and a ps that fails says so, never that nothing matched (#325)" \
+  || bad "an error in the snapshot gives a line saying it failed, and a ps that fails says so, never that nothing matched (#325): rc=$wwerc '$wwerr' '$wwfail'"
 # The time limit: a process listing that hangs (a stand-in ps that sleeps when asked for every process) costs the
 # snapshot, never the record. The record is there, whole, while the listing hangs; then the snapshot is given up
 # within its limit with a line saying why, and the stand-in is stopped.

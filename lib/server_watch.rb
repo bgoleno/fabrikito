@@ -341,10 +341,18 @@ module ServerWatch
   # the command line cut), each value escaped (esc). Never the environment. A field that cannot be read is ?.
   # A listing that does not end within SNAP_LIMIT, or fails, gives one line saying so.
   def snapshot(socket, limit = SNAP_LIMIT)
+    snapshot_lines(socket, limit)
+  rescue StandardError => e
+    # The watcher runs unattended between the two writes of the record: an error here costs the snapshot, never
+    # the watcher, and the record says so.
+    ["processes: not listed: the snapshot failed (#{esc(e.class.name)})"]
+  end
+
+  def snapshot_lines(socket, limit)
     deadline = Time.now + limit
     procs = Platform.processes(limit)
     return ["processes: not listed: the process listing did not finish within #{limit} s"] if procs == :timeout
-    return ['processes: not listed: ps could not run'] unless procs.is_a?(Array)
+    return ['processes: not listed: ps could not run or failed'] unless procs.is_a?(Array)
 
     hits = procs.select { |_, _, _, args| snap_match?(args, socket) }
     return ['processes: none of the user\'s processes matched'] if hits.empty?
@@ -378,7 +386,10 @@ module ServerWatch
     write_file(file, text)
     return if expected
 
-    write_file(file, text + snapshot(srv['socket']).join("\n") + "\n")
+    # Joined as bytes: the record's values come from read_fields as binary, and a snapshot line can be UTF-8 with
+    # a character outside ASCII (a Linux working folder such as /home/josé), which Ruby will not add to a binary
+    # string holding a byte above 127 (tl on #903).
+    write_file(file, text.b + snapshot(srv['socket']).join("\n").b + "\n")
   end
 
   def record_text(dir, srv, why, seen)
