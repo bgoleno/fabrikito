@@ -350,14 +350,22 @@ NOTES_DIR = 'notes'.freeze
 # The message check (#311, #332): the team file's message_check is off (the default, and when absent), warn or
 # enforce. With it not off, up makes a team key: KEY_BYTES from the system's secure random source, in
 # <state>/KEY_DIR/KEY_FILE, a folder of mode 700 holding a file of mode 600. Every seat of this team is denied
-# Read and Edit on it, and every other team's seats Read (#197). This version makes the key and nothing more: no
-# message is tagged or checked yet (C and D of #311), so warn does nothing else, and check and up refuse enforce,
-# which would block a message without a valid tag. An accident guard, not a boundary: every seat runs as the same
-# OS user (#29), so a seat's shell can still read the file.
+# Read and Edit on it, and every other team's seats Read (#197). This version makes the key and tags messages with
+# it (below). No message is checked yet (D of #311), so check and up refuse enforce, which would block a message
+# without a valid tag. An accident guard, not a boundary: every seat runs as the same OS user (#29), so a seat's
+# shell can still read the file.
 MESSAGE_CHECK_MODES = %w[off warn enforce].freeze
 KEY_DIR = 'key'.freeze
 KEY_FILE = 'team.key'.freeze
 KEY_BYTES = 32
+# The tag (#333, C of #311): with message_check not off, a seat's message to a teammate goes out with one added last
+# line made with the key (lib/message_tag.rb). Each seat's SessionStart hook records its messaging address in
+# <state>/ADDRESS_DIR/<role>, which the tag hook reads to tell a teammate's address from an outside one; seats are
+# denied Edit on the folder, not Read (addresses are not secret, sec on #311). TAG_MODES are the permission modes the
+# tag hook was checked in (#326, Claude Code 2.1.316): check and up refuse the message check for a seat set to any
+# other, and the hook itself tags nothing in one.
+ADDRESS_DIR = 'addresses'.freeze
+TAG_MODES = %w[bypassPermissions default auto].freeze
 
 # Memory limits (#422, docs/design-resources.md section 3): the keys under `limits:`, and the defaults
 # for a key that is missing. Nothing enforces them yet: check reads, validates, shows and adds them up,
@@ -2221,12 +2229,37 @@ class TeamConfig
   end
 
   # check's line on the mode, or nil with it off, so an off team's check is what it was (#332). Of warn it says
-  # exactly what this version does with it; C, D and E of #311 each change this sentence.
+  # exactly what this version does with it; C, D and E of #311 each change this sentence. With C (#333) it also names
+  # each seat in auto mode, whose messages to teammates the tag hook allows, so auto mode's own review does not see
+  # them (sec on #311, section 1): the owner sees the trade where they opt in.
   def message_check_summary
     return nil unless key_on?
 
-    "#{message_check}: up makes a team key (#{log_field(key_path)}) and every seat is denied Read and Edit on it. " \
-      'This version tags and checks no message, so warn does nothing more yet'
+    auto = roles.keys.select { |r| tag_mode(r) == 'auto' }
+    s = "#{message_check}: up makes a team key (#{log_field(key_path)}) and every seat is denied Read and Edit on it. " \
+        'A seat\'s message to a teammate goes out with a tag line made with the key; nothing checks a tag yet, so warn does nothing more'
+    return s if auto.empty?
+
+    "#{s}. #{auto.join(', ')} #{auto.size == 1 ? 'is' : 'are'} in auto mode: #{auto.size == 1 ? 'its' : 'their'} " \
+      'messages to teammates are sent without auto mode\'s review, since the tag hook allows them. Only a seat this ' \
+      'file sets to auto mode gets that allow, and check looks for a deny or ask rule on SendMessage in this file ' \
+      'only, not in Claude Code\'s own settings'
+  end
+
+  # The permission mode a seat starts in, as the team file sets it: permission_mode, or --permission-mode or
+  # --dangerously-skip-permissions in sessions.claude.args. nil when it is inherited from Claude Code's own settings,
+  # which the launcher does not read; the tag hook then tags only in a mode it was checked in (lib/message_tag.rb).
+  def tag_mode(id)
+    m = permission_mode(id)
+    return m if m
+    return 'bypassPermissions' if args.include?('--dangerously-skip-permissions')
+
+    i = args.index { |a| a == '--permission-mode' || a.start_with?('--permission-mode=') }
+    i && (args[i].include?('=') ? args[i].split('=', 2)[1] : args[i + 1])
+  end
+
+  def address_dir
+    File.join(state_dir, ADDRESS_DIR)
   end
 
   # The team key's rules for this team's seats (#332): Read and Edit deny on its folder and all in it, in both
@@ -2831,6 +2864,9 @@ class TeamConfig
     [
       # what fabrikito regenerates for each start (settings, launchers, prompts) and the message log
       *(GENERATED_DIRS + HOOK_DIRS).map { |d| File.join(state_dir, d, '**') },
+      # the address records the tag hook trusts (#333), with message_check not off: a seat that could write another's
+      # could have its own address taken for that teammate's
+      *(key_on? ? [File.join(address_dir, '**')] : []),
       File.join(state_dir, 'messages.log'),
       # and the trace of the lines the log hook could not write (#303), which status reports
       File.join(state_dir, 'messages-trace.log'),
@@ -3195,14 +3231,38 @@ class TeamConfig
   # of: the same set check prints (#343). It is always the third argument, where the script looks for it,
   # after the --tmux-socket= that own mode puts first and the script takes off before it counts (#320).
   def log_message_hook(id)
+    # --message-tag= (#333), with message_check not off: the log takes this team's sender's tag line off the text.
     args = [File.join(state_dir, 'messages.log'), id, "--triage=#{triage_holders.join(',')}",
-            *roles.keys.map { |r| "#{session(r)}=#{r}" }]
+            *(key_on? ? ["--message-tag=#{@c['team']}"] : []), *roles.keys.map { |r| "#{session(r)}=#{r}" }]
     # With sessions.tmux_server: own (#320) the hook is told the team's socket, rather than relying on TMUX in
     # the seat's environment.
     args.unshift("--tmux-socket=#{own_socket}") if tmux_server == 'own'
     { 'type' => 'command', 'command' => File.join(INSTALL, 'lib', 'log_message.sh'),
       'args' => args,
       'timeout' => 5 }
+  end
+
+  # The tag hook (#333), PreToolUse on SendMessage, with message_check not off: a message to a teammate goes out with
+  # its tag (lib/message_tag.sh). Its arguments are what the tag is made of and how a teammate is told: the mode, the
+  # key's file (its path only: the hook reads the key at each call), the address records, the team, this seat's role
+  # (from these settings, so no text in a message can change it), the team's own tmux socket in own mode (#320) and
+  # the roster's session names. 10s is a backstop: a tag takes milliseconds, the fallback lookup at most 2s.
+  # --auto-allowed only for a seat this file sets to auto mode, which validate_message_check refuses with a deny or
+  # ask rule on SendMessage: in auto the hook's answer allows the send, and only there has check looked for a rule
+  # that the allow could pass over. A seat in auto mode by Claude Code's own settings, or switched into it in the
+  # session, gets no allow, and its messages go through auto mode's review untagged.
+  def message_tag_hook(id)
+    a = ['tag', message_check, key_path, address_dir, @c['team'], id]
+    a << '--auto-allowed' if tag_mode(id) == 'auto'
+    a << "--tmux-socket=#{own_socket}" if tmux_server == 'own'
+    { 'type' => 'command', 'command' => File.join(INSTALL, 'lib', 'message_tag.sh'),
+      'args' => a + roles.keys.map { |r| "#{session(r)}=#{r}" }, 'timeout' => 10 }
+  end
+
+  # The address record's hooks (#333): record on SessionStart (every source), clear on SessionEnd.
+  def address_hook(id, what)
+    { 'type' => 'command', 'command' => File.join(INSTALL, 'lib', 'message_tag.sh'),
+      'args' => [what, address_dir, id], 'timeout' => 5 }
   end
 
   # The user's own settings file when it switches every hook off, else nil (hooks on, or the file
@@ -3222,7 +3282,9 @@ class TeamConfig
 
     off = roles.keys.reject { |r| gate_on_stop?(r) }
     who = off.empty? ? 'no seat gets' : "#{off.join(', ')} #{off.size == 1 ? 'gets' : 'get'}"
-    "disableAllHooks is true in #{path}, so #{who} no session-start note and no SendMessage logging " \
+    # With message_check not off the tag hook goes too (#333): such a seat's messages go out untagged.
+    lost = key_on? ? 'no session-start note, no SendMessage logging and no message tag' : 'no session-start note and no SendMessage logging'
+    "disableAllHooks is true in #{path}, so #{who} #{lost} " \
       'from the next up (a gated seat turns hooks back on for its gate)'
   end
 
@@ -3260,6 +3322,12 @@ class TeamConfig
     out['hooks'] = { 'SessionStart' => [{ 'hooks' => [session_start_hook(id)] }] }
     %w[PostToolUse PostToolUseFailure].each { |e| out['hooks'][e] = [{ 'matcher' => 'SendMessage', 'hooks' => [log_message_hook(id)] }] }
     out['hooks']['Stop'] = [{ 'hooks' => [stop_gate_hook(id)] }] if gate_on_stop?(id)
+    # The message check's tag (#333), only with the mode not off, so an off team's settings are the base's.
+    if key_on?
+      out['hooks']['SessionStart'][0]['hooks'] << address_hook(id, 'record')
+      out['hooks']['PreToolUse'] = [{ 'matcher' => 'SendMessage', 'hooks' => [message_tag_hook(id)] }]
+      out['hooks']['SessionEnd'] = [{ 'hooks' => [address_hook(id, 'clear')] }]
+    end
     # --settings outranks project and local settings, so a disableAllHooks: true in a settings file
     # of the seat's folder (one the seat wrote, or one a branch tracks) cannot switch off the hooks
     # above: the note, the message log, the gate. For a gated seat this also turns on the user's
@@ -4588,16 +4656,39 @@ class TeamConfig
 
   # What check and up refuse of the message check (#332), and not the commands that stop, list or message a running
   # team (missing_ok), as for the other refusals (#699): enforce, until a message can be checked; and with the mode
-  # not off, a key folder or file that up must not make, replace or use (key_problem).
+  # not off, a key folder or file that up must not make, replace or use (key_problem). And from the tag (#333):
+  # - a seat set to a permission mode the tag hook was not checked in (TAG_MODES): what the hook's answer does there
+  #   is not known (#311: live-checked in the PR, or refused);
+  # - a seat in auto mode with a deny or ask rule of the team file's on SendMessage: the hook allows its messages to
+  #   teammates there, and whether that allow overrides such a rule is not checked (sec on #311, section 1: the
+  #   team's own rule must win, and saying so is not enough). Only a seat this file sets to auto gets the allow
+  #   (message_tag_hook), so a seat in auto mode at run time for another reason never passes over such a rule.
   def validate_message_check
     if message_check == 'enforce'
       die 'message_check: enforce is not available in this version: it would keep a message without a valid tag from ' \
-          'the seat, and no message is tagged or checked yet. Use warn (the team key, and nothing more yet) or off'
+          'the seat, and no message is checked yet. Use warn (messages to teammates are tagged, and nothing checks a tag yet) or off'
     end
     return unless key_on?
 
     p = key_problem
     die "the team key: #{p}. up makes, replaces and reads nothing there: remove #{key_dir} and what is in it, then run the command again" if p
+    roles.each_key do |id|
+      m = tag_mode(id)
+      unless m.nil? || TAG_MODES.include?(m)
+        die "message_check: #{message_check} is not available for #{id}, which runs in permission mode #{m}: the tag hook " \
+            "was checked in #{TAG_MODES.join(', ')} only, and what its answer does in #{m} is not known. Set another " \
+            "permission mode for #{id}, or message_check: off"
+      end
+      next unless m == 'auto'
+
+      merged = merged_permissions(id)
+      rule = %w[deny ask].flat_map { |l| merged[l].map { |r| [l, r] } }.find { |_, r| r == 'SendMessage' || r.start_with?('SendMessage(') }
+      next unless rule
+
+      die "message_check: #{message_check} is not available for #{id}, in auto mode with the #{rule[0]} rule #{rule[1].inspect}: the " \
+          'tag hook allows a message to a teammate in auto mode, and whether that allow overrides a deny or ask rule on ' \
+          "SendMessage is not checked. Remove the rule, set another permission mode for #{id}, or message_check: off"
+    end
   end
 
   # The folder checks above name the folders a team file configures. Many more paths become rules: a
@@ -4670,6 +4761,7 @@ when 'get'
   when 'claude.config_dir' then puts cfg.claude_config_paths.first
   when 'state.generated_dirs' then puts GENERATED_DIRS
   when 'state.hook_dirs' then puts HOOK_DIRS
+  when 'state.address_dir' then puts cfg.address_dir
   when 'state.notes_dir' then puts File.join(cfg.state_dir, NOTES_DIR)
   when 'state.triage_dir' then puts(cfg.triage_holders.empty? ? '' : File.join(cfg.state_dir, TRIAGE_DIR))
   # The roles that hold the triage folder, space-separated (#492): say keeps no body of their messages.
