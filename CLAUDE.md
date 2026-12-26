@@ -30,6 +30,9 @@ together in one iTerm tab. Read `README.md` for the overview, `docs/` for use, a
 - `test/e2e-entry.sh`: checks what `test/e2e.sh` refuses at entry (a volume, temp or checkout path with
   whitespace, a glob character, a colon or shell syntax) and that its git commands act on its own throwaway
   repositories only. Recording stand-ins, so it can run alone; one e2e case runs it.
+- `test/e2e-lanes.sh`: checks `E2E_JOBS` (#146): a laned run counts each area once, in the lane that owns it, and
+  fails for any failure a lane reports that it does not count, or a lane with no RESULT
+  line. Stub areas and stand-ins, so it can run alone; one e2e case runs it.
 - `test/e2e-removes.sh`: checks that no `rm`, `rmdir` or `git worktree remove` in the e2e files it is given
   takes an expansion without quotes (#760). It reads the files and runs nothing of them. `test/e2e-entry.sh`
   runs it on `test/e2e.sh` and every area file; a run narrowed by `E2E_AREAS` runs it as one case of its own.
