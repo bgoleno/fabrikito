@@ -515,7 +515,11 @@ seat checks a tag yet: that is the next step of #311.
   60 s old. An earlier tag of the sender's that ends a text sent outside the roster, or sent again later,
   stays, and so does the tag of a send held longer than that at a permission prompt. A message that already ends in a tag line (a forwarded one) gets the sender's tag after it.
   Only the last line is a message's tag, and the log keeps a forwarded tag as text.
-- **Permission modes.** In `bypassPermissions` and `default` the changed input alone is sent. In `auto` it
+- **Permission modes.** The hook tags a message in `bypassPermissions`, `default`, `acceptEdits`,
+  `dontAsk` and `auto`, and in no other mode. In the first four the changed input alone is sent:
+  `acceptEdits` and `dontAsk` were checked live by QA on Claude Code 2.1.316 (#915), and send it as
+  `default` does. In `plan` the changed input alone is not sent, since plan mode reviews the call as auto
+  mode does, so the hook tags nothing there and `check` refuses the message check for a seat set to it. In `auto` it
   is sent only with an `allow`, so there the hook allows the send, and only when it tagged the message in
   that call, to a teammate, with the mode not `off` (the owner's decision on #333). Those messages are
   then not reviewed by auto mode, and `check` names each seat in auto mode. Only a seat the team file sets
@@ -524,7 +528,7 @@ seat checks a tag yet: that is the next step of #311.
   no tag: its messages go through auto mode's review as they are. What the `allow` approves is a send to
   a teammate as below. A roster session name can be carried by a session outside the team, so a tag
   vouches for the text and its author, not for the reader. `check` and `up` refuse the message check for
-  a seat set to another permission mode (`acceptEdits`, `plan`, `dontAsk`, `manual`), and for a seat set
+  a seat set to another permission mode (`plan`, `manual`), and for a seat set
   to auto mode with a `deny` or `ask` rule on `SendMessage`: whether the hook's `allow` overrides such a
   rule has not been checked. `check` reads the team file's rules only, not those in Claude Code's own
   settings files. A seat whose mode is inherited from Claude Code's own settings is not refused; the hook

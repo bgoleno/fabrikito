@@ -362,10 +362,11 @@ KEY_BYTES = 32
 # line made with the key (lib/message_tag.rb). Each seat's SessionStart hook records its messaging address in
 # <state>/ADDRESS_DIR/<role>, which the tag hook reads to tell a teammate's address from an outside one; seats are
 # denied Edit on the folder, not Read (addresses are not secret, sec on #311). TAG_MODES are the permission modes the
-# tag hook was checked in (#326, Claude Code 2.1.316): check and up refuse the message check for a seat set to any
-# other, and the hook itself tags nothing in one.
+# tag hook was checked in (#326, Claude Code 2.1.316; acceptEdits and dontAsk by QA's live check on #877, #915):
+# check and up refuse the message check for a seat set to any other, and the hook itself tags nothing in one. They
+# are MessageTag::INPUT_MODES (lib/message_tag.rb), which the tag hook reads; this file does not load that one.
 ADDRESS_DIR = 'addresses'.freeze
-TAG_MODES = %w[bypassPermissions default auto].freeze
+TAG_MODES = %w[bypassPermissions default auto acceptEdits dontAsk].freeze
 
 # Memory limits (#422, docs/design-resources.md section 3): the keys under `limits:`, and the defaults
 # for a key that is missing. Nothing enforces them yet: check reads, validates, shows and adds them up,
