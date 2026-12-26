@@ -128,6 +128,16 @@ the reference for each key, and the file to copy.
   instead of waiting at a prompt. Each `*` matches any text, so the rule also denies any command with
   `/fabrikito` in it and ` down` after that, such as a `say` whose message holds the word, or a `grep` for
   `/fabrikito down`: write those another way.
+- `mcp_servers` (optional) and `roles.<id>.mcp`: the optional tool servers (MCP) a seat gets
+  ([#242](../../../issues/242)). A seat gets none unless its role's `mcp:` names one. `mcp_servers` maps a
+  name (letters, digits, `-` and `_`, no double underscore, no underscore at either end) to a definition in
+  the shape of an entry of a `.mcp.json` file, with a `command` or a `url`; write `${VAR}` for a secret,
+  never its value. A role's `mcp:`
+  is a list of those names, with `browser` for the browser tools, or the word `inherit` for everything your
+  own Claude Code configuration loads. `roles.<id>.mcp_no_ask: [browser]` takes away the ask that comes with
+  the `browser` grant. A team file without these keys keeps working, with no server in any seat. `check`
+  lists each seat's grant, and a seat picks up a change at its next `up`: see
+  [Safety](safety.md#tool-servers-a-seat-is-granted).
 - `other_teams`: other teams' state folders that aren't beside this team's own, each with the
   `observers` allowed to read its log and notes. That log does not hold the body of a message to or from
   `sec` (#227), but it can still carry private security reports sent to the EM, so an observer treats it
@@ -171,7 +181,7 @@ the reference for each key, and the file to copy.
   shorten it. Without it, prompts are unchanged.
 - `roles`: ordered; each has `title`, `workdir` (`project` folder or `worktree`), a prompt, and
   optional `model`, `effort`, `session`, `kickoff`, `summary`, `skills`, `tmpdir`
-  (see [Temp files](#temp-files)) and `triage`.
+  (see [Temp files](#temp-files)), `triage`, and `mcp` with `mcp_no_ask` (above).
 - `workdir.name` (a `worktree` role): the worktree's folder name under the storage root, `team-<role id>`
   by default. It must be unique in the file: `check` refuses two roles that resolve to one working
   folder when either is a worktree seat (a copied role block that kept its `name:`, a `name:` equal to

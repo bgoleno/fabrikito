@@ -104,7 +104,8 @@ sessions:
     # wrapper: ~/Applications/SomeWrapper.app/Contents/MacOS/SomeWrapper
     # Extra claude flags, one per list item. Flags fabrikito sets itself (--settings,
     # --setting-sources, --permission-prompt-tool) are refused here, and so are permission flags
-    # when permission_mode is set.
+    # when permission_mode is set, and the flags that choose a seat's tool servers (--mcp-config,
+    # --strict-mcp-config, --chrome, --no-chrome: see mcp_servers below).
     # args: []
     # Load fabrikito's own plugin (plugin/ next to fabrikito) into every seat with --plugin-dir.
     # Its skills show as /fabrikito:<skill>, and only sessions fabrikito starts get them. Default true,
@@ -214,6 +215,32 @@ permissions:
     - Bash(gh api graphql*enablePullRequestAutoMerge*)
     - Bash(gh api graphql*mergeBranch*)
 
+# Optional tool servers (MCP, #242). A seat loads none unless this file grants it: not the servers of
+# your own Claude Code configuration, not your plugins' servers, not your account's connectors, and
+# not the browser tools. Every seat is started with --strict-mcp-config and --no-chrome, and its
+# settings deny mcp__*. A team file written before this key keeps working and gets that default at
+# its next `up`; `check` shows `mcp: none` for each seat, and names a role that has an allow on a
+# server's tools and no grant, with the line to add.
+# To give a role a server: define it here once, in the shape of an entry of a .mcp.json file (a
+# command with args and env, or a type and a url), and name it in that role's `mcp:` list (under
+# roles, below), one line per seat. `up` writes the role's servers, and no others, to
+# <state>/mcp/<role id>.json and passes that file with --mcp-config. `./fabrikito check` lists what
+# each seat is granted. A seat picks up a change at its next `up`: a running seat keeps what it
+# started with.
+# Never write a secret here. Write ${VAR} (or ${VAR:-default}): Claude Code puts the variable's value
+# in when the seat starts, from the seat's own environment, and the file `up` writes holds the text
+# ${VAR}. A variable that is not set there is left as that text (on Claude Code 2.1.316, only
+# its debug log says so).
+# A name holds letters, digits, - and _ (no double underscore, and no underscore at either end).
+# `browser`, `inherit` and `claude-in-chrome` are taken: see `mcp:` under roles. Your account's
+# connectors cannot be defined here.
+# mcp_servers:
+#   docs: { type: http, url: "https://mcp.example.com/mcp" }
+#   tracker:
+#     command: npx
+#     args: ["-y", "@example/tracker-mcp"]
+#     env: { TRACKER_TOKEN: "${TRACKER_TOKEN}" }
+
 # Other teams on this machine (#197). Every seat is denied reading another team's triage records,
 # message log and notes, and writing anything in its state folder. Teams whose state folders sit
 # beside this one's in the state root (.state/) are found by themselves. List here a team whose state
@@ -305,7 +332,21 @@ permissions:
 # `agent_teams:` (override sessions.claude),
 # `permissions:` (added to the team's), `session:` (tmux name; no `.`, `:` or `#`, and no `$` first), `kickoff:` (first message),
 # `skills:` (skills to name in the seat's prompt, below), `may_merge:` (below), `triage:` (below),
-# `limits:` (memory, above).
+# `limits:` (memory, above), `mcp:` and `mcp_no_ask:` (tool servers, below).
+# mcp: the optional tool servers this seat gets (#242). Absent: none. A list names servers of
+# mcp_servers (above), and only those load: `mcp: [docs]`. `browser` in the list grants the browser
+# tools (Claude in Chrome: the seat is started with --chrome), which act in your own browser, signed
+# in as you, so fabrikito adds an ask on them (mcp__claude-in-chrome__*; an ask on a server's tool
+# held in bypassPermissions and in auto, and it was not checked on the browser tools themselves);
+# `mcp_no_ask: [browser]` on the role takes that ask away. `mcp: inherit` (no list)
+# leaves the seat as a session you start yourself: every server, plugin server and account connector
+# of your Claude Code configuration, and the browser tools where they are on. It fails open, and it
+# is the only way to give a seat an account connector: connectors cannot be granted one at a time,
+# so narrow an inherit seat with deny rules (`mcp__<server>__*`) in its `permissions:`. To hold back
+# one tool of a granted server, or to ask before it, use the role's `permissions:` as for any tool
+# (`deny: [mcp__tracker__delete_issue]`, `ask: ["mcp__tracker__*"]`). A name that is not in
+# mcp_servers, and a grant beside a deny on all of that server's tools (`mcp__*` or
+# `mcp__<server>__*`, here or in the team's permissions), stop `up` and `check`.
 # triage: true names a role that holds the security-triage record folder (<state>/triage/): it may read
 # and write the records there, as the role with id sec does by default. Add it to a second security seat
 # (same prompt and skills as sec, another id). triage: false takes the folder from sec. em reads the
@@ -389,6 +430,7 @@ roles:
     workdir: { type: worktree }
     prompt: ../roles/fs.md
     gate_on_stop: true
+    # mcp: [docs]
     skills:
       - "fabrikito:start-task": when you take an assigned issue, before changing anything
       - "fabrikito:ready-for-review": when a change is done, or a new head goes back to review
