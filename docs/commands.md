@@ -120,6 +120,8 @@ cp teams/example.yaml teams/team.yaml     then edit it: repo, project, storage, 
 ./fabrikito run-exclusive -- <command>   run a heavy command (a gate, an e2e run) one at a time on this
                                           host (or as many at once as run-exclusive.slots allows),
                                           waiting for the run before it (needs no team file)
+./fabrikito run-exclusive --try -- <command>
+                                          the same, but only if the lock is free now; else exit 75
 ./fabrikito -c path/to/other.yaml up     use a different team file
 ./fabrikito -c myteam attach qa          name a team in teams/ by its name: teams/myteam.yaml
 ```
@@ -350,7 +352,10 @@ This covers the path as you give it and the folder it resolves from, so a relati
 folder with such a name is refused too. Move the team file, or rename the folder. A team that an
 older version started from such a path is refused there as well, `down` included: stop its seats with
 the version that started them, then move the file. A command fabrikito suggests names the launcher and the team file quoted for a shell, so a
-path with a space pastes as one word.
+path with a space pastes as one word. Other paths and values are shown escaped wherever `check`, `status`
+or `up` prints them (a seat's folder, the claude path, `status`'s `WORKDIR` and `EXE` columns, and the
+team-file value a config error quotes), so a tab or a bidi character in one cannot act on the terminal;
+what fabrikito stores and uses is the value itself ([#561](../../../issues/561)).
 
 The state folder's path is held to the same rule, whether the team file's `state:` key names it or
 `TEAM_STATE_DIR` does ([#744](../../../issues/744)): with a control character in either, every command
