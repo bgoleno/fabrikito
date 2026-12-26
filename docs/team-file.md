@@ -54,6 +54,19 @@ the reference for each key, and the file to copy.
   inside another team's state folder (one in `other_teams` or one `check` finds by its `settings/`,
   `launch/` and `prompts/`). The other teams `check` finds are the folders beside the state folder, so
   a state folder shared with other teams' folders in one parent treats them as other teams.
+- `message_check` (optional, [#332](../../../issues/332)): `off` (the default, and when absent), `warn` or
+  `enforce`. With `warn`, `up` makes a team key in `<state>/key/` before any seat starts, and a full `down`
+  removes it; this version does nothing more, so no message is tagged or checked yet. `check` shows the mode
+  on its `messages` line when it is not `off`, and `status` says whether a key exists and since when.
+  Every command refuses a value that is no mode (YAML reads a bare `on` or `yes` as `true`, which is
+  refused; a bare `off` is `off`). `check` and `up` also refuse `enforce`, and a key folder or file that is
+  a link or not the user's own with owner-only access; `down` and `status` still run with those. With
+  seats of the team running and no key, `up` makes none and refuses: a seat started with `off` has no deny
+  on a key, so run a full `down`, then `up`. With `off` and no key folder, nothing of the team's own
+  changes: no key, and the same rules, prompts and `check` output as before. The one difference is the
+  `Read` deny on each other team's key that every team's seats get. A key folder left from an earlier run
+  while the mode is `off` still gets this team's denies, until a full `down` removes it.
+  [Safety](safety.md) says what the key proves and what it does not.
 - `sessions`: tmux name prefix, an optional claude `wrapper`, `args`, and an optional default `model`,
   `effort` and `permission_mode`. Unset means the flag is omitted and the seat inherits
   `~/.claude/settings.json`. `check` and `up` refuse a prompt in `args` (`-p`, `--print`, `--prefill`,
@@ -147,7 +160,11 @@ the reference for each key, and the file to copy.
   team can keep the shipped prompts and add only this. It takes the same placeholders, may not
   contain a `[from ...]` label (nor may a kickoff), read by the rule `say` uses
   ([Messaging](messaging.md), #663), and seats may not edit it. `check` shows it, with the longest rendered
-  prompt, and warns when a seat's prompt goes over 199 lines. Without it, prompts are unchanged.
+  prompt, and warns when a seat's prompt goes over 199 lines, the limit for every seat
+  ([#117](../../../issues/117)). This file adds its own lines and one blank line to every seat's prompt.
+  The shipped writer leaves room for a file of 15 lines ([#347](../../../issues/347)). When the file takes
+  a seat over the limit, move procedure out of it into a skill or a docs page the prompt points to, or
+  shorten it. Without it, prompts are unchanged.
 - `roles`: ordered; each has `title`, `workdir` (`project` folder or `worktree`), a prompt, and
   optional `model`, `effort`, `session`, `kickoff`, `summary`, `skills`, `tmpdir`
   (see [Temp files](#temp-files)) and `triage`.
