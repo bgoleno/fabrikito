@@ -342,4 +342,71 @@ else
     && ok "a subfolder of teams/ check may not list: it says the comparison of team names was not made (#827)" \
     || { bad "a subfolder of teams/ check may not list: it says the comparison of team names was not made (#827)"; tnshow "$out"; }
 fi
+# A project seat's folder against the stop gate and the team's repository (#408). check reads .git files and the
+# repository's config as files, as #memory_root does, and runs nothing in the folder. Gated: g1 in a plain folder, g2
+# in one that cannot be entered, c1 in a clone of the team's repository, c2 in a worktree of that clone (a .git file and
+# commondir, so the clone's config is the one read), f1 in a clone whose core.fsmonitor writes a marker when git runs
+# there, l1 through a link into the clone, b1 in a bare clone of the team's repository (git answers there, so the
+# gate runs), u1 in a folder whose .git git cannot read (the gate gates it, #118, so no warning; check could not tell
+# its origin). Not gated: n1 in a clone of another repository, n2 in a repository with no origin, n3 in one whose
+# config has an include section (its origin matches, but check does not follow an include), n4 in one whose origin's
+# URL has a NUL byte before the team's (git ends the value there).
+p8=$T/p408; mkdir -p "$p8/plain" "$p8/locked" "$p8/st/state"
+# The run's origin has no default branch a clone checks out (its HEAD names none it has), so the worktree is made at
+# origin/main.
+git clone -q "$T/local/origin.git" "$p8/clone" 2>/dev/null && mkdir -p "$p8/clone/sub" && git -C "$p8/clone" worktree add -q --detach "$p8/wt" origin/main 2>/dev/null
+git clone -q "$T/local/origin.git" "$p8/fsm" 2>/dev/null
+printf '#!/bin/sh\n: > %s/fsm.marker\n' "$p8" > "$p8/fsm.sh" && chmod +x "$p8/fsm.sh" && git -C "$p8/fsm" config core.fsmonitor "$p8/fsm.sh"
+git init -q "$p8/other" && git -C "$p8/other" remote add origin https://example.invalid/other/thing.git
+git init -q "$p8/noorigin"
+git init -q "$p8/inc" && git -C "$p8/inc" remote add origin "$T/local/origin.git" && git -C "$p8/inc" config include.path extra.cfg
+ln -s "$p8/clone/sub" "$p8/lnk"
+git clone -q --bare "$T/local/origin.git" "$p8/bare" 2>/dev/null
+mkdir -p "$p8/unread" && printf 'not a gitdir line\n' > "$p8/unread/.git"
+git init -q "$p8/nul" && printf '[core]\n\trepositoryformatversion = 0\n[remote "origin"]\n\turl = https://example.invalid/x\0local/origin.git\n' > "$p8/nul/.git/config"
+printf 'team: t8\nrepo: { path: %s/repo, github: local/origin.git, gate: "true" }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { prefix: t8 }\nroles:\n' "$T" "$VOL" "$ROOT" > "$p8/t8.yaml"
+for p8r in g1:plain:true g2:locked:true c1:clone:true c2:wt:true f1:fsm:true l1:lnk:true b1:bare:true u1:unread:true n1:other:false n2:noorigin:false n3:inc:false n4:nul:false; do
+  printf '  %s: { title: X, gate_on_stop: %s, workdir: { type: project, path: %s/%s }, prompt_text: "p" }\n' "${p8r%%:*}" "${p8r##*:}" "$p8" "$(echo "$p8r" | cut -d: -f2)" >> "$p8/t8.yaml"
+done
+# The control: git does run that fsmonitor in f1's folder, so a git run there by check would write the marker.
+rm -f "$p8/fsm.marker"; git -C "$p8/fsm" status >/dev/null 2>&1; [ -e "$p8/fsm.marker" ] && p8ctl=yes || p8ctl=no; rm -f "$p8/fsm.marker"
+chmod 000 "$p8/locked"; ( cd "$p8/locked" ) 2>/dev/null && p8root=yes || p8root=no
+p8o=$(TEAM_STATE_DIR=$p8/st/state TEAM_VIEW=0 $S -c "$p8/t8.yaml" check 2>&1); p8rc=$?
+chmod 755 "$p8/locked"
+# p8mine <role>: this issue's lines about the role (another warning can name a project seat: the memory one).
+p8mine() { printf '%s\n' "$p8o" | grep -E "^(warning|note): $1: " | grep -E "the stop gate will not run|origin|is a clone of"; }
+p8gw="the stop gate will not run on its stops: lib/stop_gate.sh lets a stop through ungated outside a repository."
+[ $p8rc = 0 ] && printf '%s\n' "$p8o" | grep -q '^valid\.$' && ok "check stays valid with a gated project seat outside a repository and a project folder of another repository: neither is a refusal (#408)" \
+  || { bad "check stays valid with a gated project seat outside a repository and a project folder of another repository: neither is a refusal (#408) (rc=$p8rc)"; printf '%s\n' "$p8o" | tail -3; }
+printf '%s\n' "$p8o" | grep -qxF "warning: g1: gate_on_stop is set, but its folder ($p8/plain) is not in a git work tree, so $p8gw" && [ "$(p8mine g1 | wc -l | tr -d ' ')" = 1 ] \
+  && ok "check warns that the stop gate will not run for a gated project seat in a plain folder, and gives it no origin note (#408)" \
+  || { bad "check warns that the stop gate will not run for a gated project seat in a plain folder, and gives it no origin note (#408)"; p8mine g1; }
+if [ $p8root = yes ]; then
+  skip "check warns that the stop gate will not run for a gated project seat whose folder cannot be entered (#408)" "a folder of mode 000 can be entered here (a run as root)"
+else
+  printf '%s\n' "$p8o" | grep -qxF "warning: g2: gate_on_stop is set, but its folder ($p8/locked) cannot be entered, so the stop gate will not run on its stops." && [ "$(p8mine g2 | wc -l | tr -d ' ')" = 1 ] \
+    && ok "check warns that the stop gate will not run for a gated project seat whose folder cannot be entered (#408)" \
+    || { bad "check warns that the stop gate will not run for a gated project seat whose folder cannot be entered (#408)"; p8mine g2; }
+fi
+printf '%s\n' "$p8o" | grep -qxF "note: n1: its folder ($p8/other) is in a git repository whose origin (https://example.invalid/other/thing.git) does not contain local/origin.git (repo.github), the match up makes on the main checkout's origin. Most likely the team file names the wrong folder." \
+  && [ "$(p8mine n1 | wc -l | tr -d ' ')" = 1 ] && ok "check notes a project seat in a clone of another repository, naming the folder and its origin (#408)" \
+  || { bad "check notes a project seat in a clone of another repository, naming the folder and its origin (#408)"; p8mine n1; }
+printf '%s\n' "$p8o" | grep -qxF "note: n2: its folder ($p8/noorigin) is in a git repository with no origin, so it is not a clone of local/origin.git (repo.github). Most likely the team file names the wrong folder." \
+  && [ "$(p8mine n2 | wc -l | tr -d ' ')" = 1 ] && ok "check notes a project seat in a repository with no origin (#408)" \
+  || { bad "check notes a project seat in a repository with no origin (#408)"; p8mine n2; }
+printf '%s\n' "$p8o" | grep -F "note: n3: check could not tell whether its folder ($p8/inc) is a clone of local/origin.git (repo.github): " | grep -qF "/inc/.git/config) has an include or includeIf section" \
+  && [ "$(p8mine n3 | wc -l | tr -d ' ')" = 1 ] && ok "check says it could not tell for a project seat whose repository's config has an include section, though its origin matches (#408)" \
+  || { bad "check says it could not tell for a project seat whose repository's config has an include section, though its origin matches (#408)"; p8mine n3; }
+p8x=""; for p8r in c1 c2 f1 l1 b1; do [ -z "$(p8mine $p8r)" ] || p8x="$p8x $p8r"; done
+[ -z "$p8x" ] && ok "check prints neither line for gated project seats in a clone of the team's repository, a worktree of it, a link into it and a bare clone of it (#408)" \
+  || { bad "check prints neither line for gated project seats in a clone of the team's repository, a worktree of it, a link into it and a bare clone of it (#408):$p8x"; for p8r in $p8x; do p8mine $p8r; done; }
+# u1: no gate warning, as the gate gates a .git git cannot read (#118); its origin cannot be told, and the note says why.
+! p8mine u1 | grep -qF "the stop gate will not run" && printf '%s\n' "$p8o" | grep -F "note: u1: check could not tell whether its folder ($p8/unread) is a clone of local/origin.git (repo.github): its .git file (" | grep -qF "/unread/.git) names no git folder." \
+  && ok "a gated project seat whose .git git cannot read gets no gate warning, and a note that check could not tell its origin (#408)" \
+  || { bad "a gated project seat whose .git git cannot read gets no gate warning, and a note that check could not tell its origin (#408)"; p8mine u1; }
+printf '%s\n' "$p8o" | grep -F "note: n4: check could not tell whether its folder ($p8/nul) is a clone of local/origin.git (repo.github): " | grep -qF "/nul/.git/config) holds a NUL byte" \
+  && ok "check says it could not tell for a project seat whose origin's URL holds a NUL byte before the team's, which git does not read (#408)" \
+  || { bad "check says it could not tell for a project seat whose origin's URL holds a NUL byte before the team's, which git does not read (#408)"; p8mine n4; }
+[ $p8ctl = yes ] && [ ! -e "$p8/fsm.marker" ] && ok "check runs no git in a project folder: a clone's core.fsmonitor, which git status runs there, never ran (#408)" \
+  || bad "check runs no git in a project folder: a clone's core.fsmonitor, which git status runs there, never ran (#408) (control ran it: $p8ctl; marker: $([ -e "$p8/fsm.marker" ] && echo written || echo none))"
 e2e_end=warnings # the last line: test/e2e.sh checks that the file ran to here

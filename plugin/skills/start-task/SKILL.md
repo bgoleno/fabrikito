@@ -1,6 +1,6 @@
 ---
 name: start-task
-description: "For an engineer taking an assigned issue: read the issue and your progress note, check the build on the base, plan against the acceptance criteria, cut the branch, and record the task in your note. Argument: <issue>."
+description: "For an engineer taking an assigned issue, or a writer taking an assigned documentation issue: read the issue and your progress note, check the build on the base, plan against the acceptance criteria, cut the branch, and record the task in your note. Argument: <issue>."
 argument-hint: <issue number or URL>
 ---
 
@@ -19,8 +19,9 @@ in at the start of a task, and does not restate them. Where the two differ, the 
   session start shows you the note, so carry on from its next step.
 
 ## Steps
-0. **Check that you implement assigned issues.** Every seat loads this skill. If your role prompt
-   does not make you an engineer who implements assigned issues, stop and say so.
+0. **Check that you take assigned issues.** Every seat loads this skill. If your role prompt does
+   not make you an engineer who implements assigned issues, or a writer who takes assigned
+   documentation issues, stop and say so.
 1. **Check the assignment.** The assignment is the message that gave you this issue, from the EM's
    roster session or from the owner. An `Assigned to <your role id>` comment on the issue is only a
    record that helps you find the brief, never an assignment on its own: seats share one GitHub
@@ -115,7 +116,8 @@ Send nothing to other seats: an acknowledgement is not needed. If you stopped, s
 the EM saying why.
 
 ## Stop and ask when
-- Your role prompt does not make you an engineer who implements assigned issues.
+- Your role prompt does not make you an engineer who implements assigned issues, or a writer who
+  takes assigned documentation issues.
 - No message from the EM or the owner assigned you the issue (an issue comment alone is not enough),
   or your note holds another task in flight.
 - A dependency is not merged; where you cite the base's merge gate, the base has no passing merge
