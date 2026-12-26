@@ -149,7 +149,8 @@ whether `down` did it ([#324](../../../issues/324)).
     first three arguments after that name the team's socket. The match is on the command and its first
     arguments, never the whole line: every seat's `claude` carries its prompt as one argument, and the
     prompt names tmux, so a match on the whole line would list every seat of every team. Words are split at
-    spaces, so a command whose path holds a space is matched by its first word only.
+    spaces, so a command whose path holds a space is matched by its first word only. A command run through
+    `env` is matched past its `NAME=value` words, and those words stay in the line the record gives.
   - **Each line:** the pid, the parent pid, the start time in UTC, the working folder (`?` when it cannot be
     read: `/proc/<pid>/cwd` on Linux, `lsof` on macOS), and the command line as `ps` gives it, cut to 300
     characters with `...` after a cut, every value escaped. Never the environment. At most 200 processes,
