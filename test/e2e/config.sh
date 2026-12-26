@@ -1919,6 +1919,9 @@ mk "" "" ", mcp: inherit"; [ -z "$(a897deny)" ] && [ "$(a897line)" = "    tools:
 reject "a server named after an account tool" "mcp_servers.Artifact: the name is reserved" "" "mcp_servers: { Artifact: { command: x } }"
 reject "a grant of an account tool the team denies" "roles.em.mcp grants 'Artifact', and team deny has \"Artifact\"" "" "$(rule deny Artifact)" ", mcp: [Artifact]"
 reject "a grant of an account tool the role denies" "roles.em.mcp grants 'SendToProject', and roles.em deny has \"SendToProject\"" "" "" ", mcp: [SendToProject], $(rule deny SendToProject)"
+# Name(*) is the whole tool, as the bare name is (Claude Code's permission docs); another specifier narrows it and stays.
+reject "a grant of an account tool the team denies as Name(*)" "roles.em.mcp grants 'Artifact', and team deny has \"Artifact(*)\"" "" "$(rule deny '"Artifact(*)"')" ", mcp: [Artifact]"
+accept "a grant of an account tool beside a deny with another specifier" "" "$(rule deny '"RemoteTrigger(delete *)"')" ", mcp: [RemoteTrigger]"
 # The names are Claude Code's, so a name in another case is not one of them: it is an unknown server.
 reject "an account tool's name in another case" "roles.em.mcp: unknown server 'artifact'" "" "" ", mcp: [artifact]"
 # A team file written before #897: the owner's interim team-level deny on the six names stays valid beside fabrikito's

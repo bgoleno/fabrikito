@@ -530,7 +530,8 @@ Claude Code has built-in tools that act through your claude.ai account without a
 `RemoteTrigger` (start or manage a cloud agent), `SendToProject` and `SendToProjectContext` (send to a
 project). Each is outward-facing, and neither `--strict-mcp-config` nor the `mcp__*` deny reaches them, so
 a seat gets a plain deny on each one by name unless the team file grants it
-([#897](../../../issues/897)):
+([#897](../../../issues/897)). The list is these six names, fixed in fabrikito: an account tool a later
+Claude Code adds is not denied until it is added there, so the default is not a complete list.
 
 - **Granting one.** Name it in the role's `mcp:` list, as written above, beside any servers and `browser`:
   `mcp: [Artifact]`, one line per seat. That seat has no deny on it; the other five stay denied, and so does
@@ -543,9 +544,10 @@ a seat gets a plain deny on each one by name unless the team file grants it
 - **A team file written before this keeps working,** and gets the default at its next `up`. A team-level
   `deny` on these names (the rule to add until fabrikito denied them) stays valid beside fabrikito's own; to
   grant one to a role, take its name out of that `deny` first, since a grant beside a deny of the same name
-  stops `up` and `check`. An `allow` or `ask` of the team's on one of them, in a seat with no grant, is
-  dropped beside the deny, and `check` names each such `allow` in a `note` with the line to add. A deny with a
-  specifier, such as `RemoteTrigger(...)`, beside a grant narrows the tool and is kept.
+  (or of `Name(*)`, which Claude Code reads as the whole tool) stops `up` and `check`. An `allow` or `ask` of
+  the team's on one of them, in a seat with no grant, is dropped beside the deny, and `check` names each such
+  `allow` in a `note` with the line to add. A deny with another specifier, such as `RemoteTrigger(...)`,
+  beside a grant narrows the tool and is kept.
 
 A grant decides what the seat's own session loads when it starts. Like the other rules it is an accident
 guard: it does not limit what a granted server can reach once it runs, nor what a command the seat runs

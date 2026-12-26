@@ -2084,9 +2084,10 @@ class TeamConfig
               "#{BROWSER_GRANT} is the browser tools, and #{ACCOUNT_TOOLS.join(', ')} are Claude Code's account tools)"
         end
         server = n == BROWSER_GRANT ? BROWSER_SERVER : n
-        # An account tool (#897) is covered by a deny of its bare name only: a deny with a specifier, such as
+        # An account tool (#897) is covered by a deny of its bare name, or of Name(*), which Claude Code's
+        # permission docs give as the same rule ("both match the whole tool"). Any other specifier, such as
         # RemoteTrigger(...), narrows the granted tool, as a deny on one tool of a granted server does.
-        covers = ACCOUNT_TOOLS.include?(n) ? ->(r) { r == n } : ->(r) { mcp_deny_covers?(r, server) }
+        covers = ACCOUNT_TOOLS.include?(n) ? ->(r) { [n, "#{n}(*)"].include?(r) } : ->(r) { mcp_deny_covers?(r, server) }
         [['team', team_deny], ["roles.#{id}", role_deny]].each do |source, rules|
           rule = rules.find { |r| covers.call(r) }
           next unless rule
