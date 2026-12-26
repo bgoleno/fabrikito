@@ -127,6 +127,21 @@ rs_runs=$(grep -n -E "system\(|spawn\(|Open3|%x|\`|exec\(" "$rs_rb")
   && ok "lib/resources.rb runs tmux through one function, with -S, list-panes and show-environment only, and names no tmux command that acts" \
   || bad "lib/resources.rb's tmux calls: commands '$rs_cmds', acting lines: $rs_acts; other runs: $rs_runs"
 
+# The sampler's reads do not grow the watcher: 10 rounds of a listing and 2000 reads each of a footprint, a name
+# and a path, after one round to warm up, grow its own footprint by less than 8 MB. On macOS each read writes
+# into a buffer from Fiddle, and one made per call and never freed grew it by about 90 MB here (tl on #885).
+cat > $T/rsgrow.rb <<'RSG'
+require ARGV[0]
+me = Process.pid
+round = lambda { Platform.processes; 2000.times { Platform.footprint(me); Platform.exe_name(me); Platform.exe_path(me) } }
+round.call; GC.start; a = Platform.footprint(me)
+10.times { round.call }; GC.start; b = Platform.footprint(me)
+print a && b ? (b - a) / 1024 : 'unread'
+RSG
+rs_grow=$(ruby --disable-gems $T/rsgrow.rb "$SRC/lib/platform.rb" 2>&1)
+case $rs_grow in ''|*[!0-9-]*) rs_gok=1 ;; *) [ "$rs_grow" -lt 8192 ]; rs_gok=$? ;; esac
+[ $rs_gok = 0 ] && ok "the sampler's reads, repeated, do not grow the watcher's own memory" || bad "the sampler's reads grew the watcher by $rs_grow KB"
+
 # A job stand-in: it takes <n> MB and fills them with bytes that do not compress (macOS counts compressed memory at
 # its compressed size), then waits. Its last argument is a tag the case finds it by.
 cat > $T/rsjob.c <<'RSC'

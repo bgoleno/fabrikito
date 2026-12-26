@@ -469,7 +469,7 @@ module Platform
   def footprint(pid, on = os)
     if on == :macos
       fn = libproc_fn(:rusage) # first: it loads Fiddle
-      buf = Fiddle::Pointer.malloc(256)
+      buf = libproc_buf(:rusage, 256)
       return nil unless fn.call(pid, 0, buf).zero?
 
       buf[72, 8].unpack1('Q')
@@ -500,7 +500,7 @@ module Platform
   def exe_name(pid, on = os)
     if on == :macos
       fn = libproc_fn(:name)
-      buf = Fiddle::Pointer.malloc(256)
+      buf = libproc_buf(:name, 256)
       n = fn.call(pid, buf, 256)
       n.positive? ? buf[0, n].b : nil
     else
@@ -515,7 +515,7 @@ module Platform
   def exe_path(pid, on = os)
     if on == :macos
       fn = libproc_fn(:path)
-      buf = Fiddle::Pointer.malloc(4096)
+      buf = libproc_buf(:path, 4096)
       n = fn.call(pid, buf, 4096)
       n.positive? ? buf[0, n].b : nil
     else
@@ -531,9 +531,9 @@ module Platform
     return {} unless n.positive?
 
     size = (n + 256) * 4
-    buf = Fiddle::Pointer.malloc(size)
+    buf = libproc_buf(:listall, size)
     got = fn.call(buf, size)
-    info = Fiddle::Pointer.malloc(136)
+    info = libproc_buf(:pidinfo, 136)
     buf[0, [got, 0].max * 4].unpack('l*').each_with_object({}) do |pid, h|
       next unless pid.positive? && libproc_fn(:pidinfo).call(pid, 3, 0, info, 136) == 136
 
@@ -576,6 +576,21 @@ module Platform
         path: Fiddle::Function.new(lib['proc_pidpath'], [i, p, i], i) }
     end
     @libproc.fetch(which)
+  end
+
+  # A buffer of at least size bytes for one libproc function to write into, made once and reused (macOS only,
+  # after libproc_fn has loaded Fiddle). Fiddle never frees what Fiddle::Pointer.malloc makes without a free
+  # function, and one made per call grew the watcher by its size at each call, about 1 MB a sample for a team of
+  # 12 seats (tl on #885); with Fiddle::RUBY_FREE it is freed only when the GC runs. The watcher has one thread,
+  # so no buffer is in use twice at once, and each caller reads only what the call wrote. When a larger one is
+  # needed (the pid list, as processes are started), the old one is freed and one of twice its size or more made.
+  def libproc_buf(which, size)
+    @libproc_bufs ||= {}
+    b = @libproc_bufs[which]
+    return b if b && b.size >= size
+
+    Fiddle.free(b.to_i) if b
+    @libproc_bufs[which] = Fiddle::Pointer.malloc(b ? [size, b.size * 2].max : size)
   end
 
   # The command that removes a folder's whole ACL, for a message. On macOS it clears the files in it too,
