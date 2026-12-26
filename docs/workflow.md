@@ -2,7 +2,7 @@
 
 Two rules every seat follows, and what the launcher does to support them: every change starts as an
 issue, and every seat keeps a progress note. Then how a security point found in a review is held on a
-pull request until `sec` clears it, and four rules for a pull request in review.
+pull request until `sec` clears it, and five rules for a pull request in review.
 
 ## Issues first
 
@@ -164,8 +164,20 @@ Where each part lives:
 
 ## A pull request in review
 
-Four rules keep a head that a reviewer has judged from changing under the review, and keep one run
-of the gate per head. They are prompt and skill text: nothing in the launcher enforces them.
+Five rules size review to the risk, keep a head that a reviewer has judged from changing under the
+review, and keep one run of the gate per head. They are prompt and skill text: nothing in the launcher
+enforces them.
+
+- **Review sized to the risk** (the owner's decision, [#254](../../../issues/254)). A change gets one
+  reviewer by default, a tech lead. `qa` or `sec` joins only when the change touches permissions,
+  hooks or merge steps, or a reviewer names a risk with a `Requires:` line; a file on
+  `fabrikito:merge-train`'s list of security-sensitive changes still requires `sec`. The engineering
+  manager names them on the brief's `Reviewers:` line
+  ([`fabrikito:assign`](../plugin/skills/assign/SKILL.md) step 5), and the engineer asks only those.
+  A live check that starts seats in a throwaway team (never the team's own) needs a named risk the
+  test suite cannot reach, and uses the fewest seats that can show it ([`fabrikito:verify-behavior`](../plugin/skills/verify-behavior/SKILL.md)
+  step 5). Reviewers cite the author's gate rather than run it again, and the manager's whole run on
+  the stack stays before every merge: both are in the gate rule below.
 
 - **No push to a judged head without notice.** Once a reviewer has posted READY or PASS at a pull
   request's head, QA or a triage holder (`sec` by default) says it is checking that head, or the

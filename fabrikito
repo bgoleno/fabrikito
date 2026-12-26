@@ -360,9 +360,11 @@ check_role() {
 # seat name's spaces twice and one between, and then its second half is the seat's name as printed and the first
 # the session's (tl on #721). The seat's name holds no '#' (lib/team_config.rb refuses one), so the only character
 # the format reads in it is %, doubled for strftime.
-seat_sid() {
-  local sess out id rest h sp
-  sess=$(session "$1")
+seat_sid() { name_sid "$(session "$1")"; }
+# name_sid <session name>: seat_sid's lookup for a session given by name, which the memory watcher's session
+# (memw_sid, #423) shares.
+name_sid() {
+  local sess=$1 out id rest h sp
   out=$(tmux_call -u display-message -p -t "=$sess:" "#{session_id} #{session_name} ${sess//\%/%%}" 2>/dev/null) || return 1
   id=${out%% *}; rest=${out#* }
   session_id_ok "$id" || return 1
@@ -735,6 +737,72 @@ watch_notice() {
   for r in $ROLES; do alive "$r" && { now=running; break; }; done
   watch_rb notice "$WATCH_DIR" "$now" 2>/dev/null || true
 }
+# The memory watcher (#423, lib/resources.rb, docs/design-resources.md section 4): not the watcher of the server
+# above, and kept apart from it by name and by files (its log is <state>/resources.log, outside <state>/watch). It
+# runs in a tmux session of its own on the team's server, <prefix>-watch, which lib/team_config.rb keeps from
+# every role (the role ids watch and fabrikito, and the session name). It is no seat: its session sets no
+# TEAM_ROLE (so it is no leftover seat to down, and say, view and attach, which act on roles, never reach it), and
+# sets TEAM_MEMORY_WATCH=1 with the team's TEAM_STATE_REAL, TEAM_STATE_HEX and TEAM_GITHUB, which make it this
+# team's (memw_ours).
+MEMW_SESS="$PREFIX-watch"
+# memw_ours <session id>: whether that session is this team's memory watcher: TEAM_MEMORY_WATCH=1, no TEAM_ROLE,
+# its repository this team's, and its state folder this team's (by the hex copy when it has one, as
+# leftover_values reads it). Read by the session's id, never by its name (#461).
+# The team file is not compared, unlike leftover_values: the watcher belongs to the state folder, of which there is
+# one watcher, as of the server watcher. A second team file is kept from this state folder by its record
+# (refuse_state_other_team), and a team file that moved or was renamed and is let in with --state-from-env must
+# still find and stop the watcher its old path started: compared, up could not start one (the session name is
+# taken) and down would leave it running.
+memw_ours() {
+  local env line mw="" st="" hx="" gh="" role=0 mine
+  session_id_ok "$1" || return 1
+  env=$(tmux_call -u show-environment -t "$1" 2>/dev/null) || return 1
+  while IFS= read -r line; do
+    case $line in
+      TEAM_MEMORY_WATCH=*) mw=${line#*=} ;;
+      TEAM_STATE_REAL=*) st=${line#*=} ;;
+      TEAM_STATE_HEX=*) hx=${line#*=} ;;
+      TEAM_GITHUB=*) gh=${line#*=} ;;
+      TEAM_ROLE=*) role=1 ;;
+    esac
+  done <<<"$env"
+  [ -z "$hx" ] || st=$(unhex "$hx" 2>/dev/null) || return 1
+  [ "$mw" = 1 ] && [ $role = 0 ] && [ -n "$st" ] && [ "$gh" = "$GITHUB" ] || return 1
+  [ "$st" = "$STATE" ] && return 0
+  mine=$(real_path "$STATE") || mine=""
+  [ -n "$mine" ] && [ "$st" = "$mine" ]
+}
+# memw_sid: the id of this team's memory watcher session (named exactly <prefix>-watch, and memw_ours); nothing,
+# and status 1, when it is not running.
+memw_sid() { local id; id=$(name_sid "$MEMW_SESS") && memw_ours "$id" && printf '%s\n' "$id"; }
+# memw_pid: the pid of the memory watcher's process, the pane's own: its command execs into ruby (memw_ensure).
+memw_pid() { local id; id=$(memw_sid) && tmux_call list-panes -t "$id:" -F '#{pane_pid}' 2>/dev/null | head -1; }
+# memw_ensure: at the end of up, the memory watcher's session when a seat of the team runs and the session does
+# not. The command typed nowhere: tmux runs it with the default shell's -c, as a constant that holds no byte of a
+# path (the paths go in the session's environment as data, as each seat's TEAM_LAUNCH does, #562). That shell execs
+# bash, and bash execs ruby, so the pane's process is the watcher and the session ends with it. The ruby is the one
+# up runs.
+# The limits are the team file's (limits.watch.interval, #422), read here once: they do not change under a
+# running team (docs/design-resources.md section 3).
+memw_ensure() {
+  local r any=0 ruby iv sreal shex fhex
+  for r in $ROLES; do alive "$r" && { any=1; break; }; done
+  [ "$any" = 1 ] || return 0
+  memw_sid >/dev/null && return 0
+  ruby=$(command -v ruby) && iv=$(cfg watch_interval) || { echo "warning: could not start the memory watcher (ruby or the team file's limits.watch.interval could not be read); $SELF_Q -c $CONFIG_Q up starts it again" >&2; return 0; }
+  sreal=$(real_path "$STATE") || sreal=$STATE
+  shex=$(hex_of "$sreal") || shex=""
+  fhex=$(hex_of "$CONFIG") || fhex=""
+  if tmux_call new-session -d -s "$MEMW_SESS" -c "$STATE" -x 200 -y 20 \
+      -e TEAM_MEMORY_WATCH=1 -e "TEAM_CONFIG=$CONFIG" -e "TEAM_CONFIG_HEX=$fhex" -e "TEAM_SCRIPT=$SELF" ${TEAM_STATE_DIR+-e "TEAM_STATE_DIR=$STATE"} \
+      -e "TEAM_STATE_REAL=$sreal" -e "TEAM_STATE_HEX=$shex" -e "TEAM_GITHUB=$GITHUB" \
+      -e "TEAM_WATCH_RUBY=$ruby" -e "TEAM_WATCH_RB=$HERE/lib/resources.rb" -e "TEAM_WATCH_STATE=$STATE" -e "TEAM_WATCH_INTERVAL=$iv" \
+      "exec bash -c 'exec \"\$TEAM_WATCH_RUBY\" --disable-gems \"\$TEAM_WATCH_RB\" watch'" 2>/dev/null; then
+    echo "start  memory watcher -> tmux session $MEMW_SESS (every ${iv}s; its log: $(log_field "$STATE")/resources.log)"
+  else
+    echo "warning: could not start the memory watcher's session $MEMW_SESS; $SELF_Q -c $CONFIG_Q up starts it again" >&2
+  fi
+}
 # After up's new-session in own mode (#320): the server ends with its last session (exit-empty, tmux's default,
 # set again here as the user's tmux config may turn it off), so down never stops a server itself; its pid goes to
 # <socket folder>/server.pid, for status and for whatever later stops a server that hangs (#310). Written
@@ -775,6 +843,9 @@ out_to() { local f=$1; shift; { "$@" >"$f" 2>&6 6>&-; } 6>&2 2>/dev/null; }
 # launcher. Only in own mode: the default server is the user's, started by them.
 tmux_call_fresh() (
   local v ut tt ct cc=${CLAUDECODE:-}
+  # A seat's marker (#423) names that seat alone: a server started from a seat's shell must not hand it to every
+  # pane of this team, on either kind of server. Each seat's launch script exports its own.
+  unset FABRIKITO_SEAT
   if [ -n "$OWN_SOCK_DIR" ]; then
     # ${TMPDIR:-}: under set -u, bash 4 and later stop at an unset TMPDIR (tl on #593); bash 3.2 lets it through.
     ut=${TMPDIR:-}; tt=${TEAM_TMPDIR:-}; ct=${CLAUDE_CODE_TMPDIR:-}
@@ -1950,6 +2021,12 @@ cmd_up() {
       *) args="$args $a" ;;
     esac
   done
+  # A seat marker up inherits (#423: up run from a seat, for another team or a throwaway one) is another seat's,
+  # and nothing up starts may carry it. The server watcher (watch_ensure) detaches with up's own environment
+  # (Process.daemon), and a process with a seat's marker whose parent is launchd or init is what the memory
+  # watcher will take for that seat's detached job. Dropped here, before up starts anything; each seat's launch
+  # script exports its own.
+  unset FABRIKITO_SEAT
   # Before anything else, tmux included: the refusal must not depend on what a tmux call would do.
   [ "$default_ok" = 1 ] || refuse_default_tmux up "start seats"
   refuse_state_mismatch up "$state_ok"
@@ -2071,6 +2148,11 @@ cmd_up() {
   # Project settings that set where requests go, a credential or a command (#591): the main checkout once, before
   # any seat starts, then each seat below once its folder is there (a worktree is made just before). A warning only.
   cfg project_settings
+  # The seat marker (#423): a FABRIKITO_SEAT in the global environment of a server that already runs (one started
+  # from a seat's shell, or set there by hand) would reach every pane started from now on, so it goes before any
+  # seat starts. Each seat's launch script then exports its own. A server up starts itself has none
+  # (tmux_call_fresh). A server that does not answer has nothing to drop.
+  if tmux_call has-session 2>/dev/null; then tmux_call set-environment -g -u FABRIKITO_SEAT 2>/dev/null || true; fi
   # Roles start in the order given (file order by default).
   for r in $roles; do
     sess=$(session "$r")
@@ -2149,6 +2231,9 @@ cmd_up() {
         echo "# seat's CLAUDE_CODE_TMPDIR out of its server even when TMPDIR was changed or unset since (sec on #644)."
         printf 'export TEAM_TMPDIR=%q\n' "$t"
       fi
+      echo "# The seat's marker (#423, docs/design-resources.md section 4, rule 3): <state folder>:<role>. It is for the"
+      echo "# memory watcher, which will count a process whose parent is launchd as this seat's when its environment holds it."
+      printf 'export FABRIKITO_SEAT=%q\n' "$sreal:$r"
       printf 'claude_bin=%q\n' "$CLAUDE_COPY"
       echo 'if [ -n "$wrapper" ] && [ -x "$wrapper" ]; then run=("$wrapper" "$claude_bin"); else run=("$claude_bin"); fi'
       printf '"${run[@]}"%s --settings %q -n %q \\\n' "$args_q" "$settings" "$sess"
@@ -2211,6 +2296,8 @@ cmd_up() {
   done
   # The watcher of the server the seats run on (#324): started now if none runs, also when no seat started.
   watch_ensure
+  # The memory watcher (#423): started now if a seat runs and its session does not, also when no seat started.
+  memw_ensure
   echo "Attach with: $SELF_Q attach <role>"
   # Show the team: one iTerm tab with every running seat. A failure here never fails `up`.
   if [ "$started" -gt 0 ] && [ "$want_view" = 1 ] && [ "$VIEW_ITERM" = true ] && [ "${TEAM_VIEW:-1}" != 0 ] && [ "$FAB_OS" != macos ]; then
@@ -2461,6 +2548,19 @@ cmd_status() {
     echo "watcher: running, pid $wp (records a stop of the team's tmux server in $(log_field "$WATCH_DIR")/stops)"
   else
     echo "watcher: not running"
+  fi
+  # The memory watcher (#423), a session on the team's server; named so, never only "watcher", which is the line
+  # above. Missing while a seat of the team runs: up starts it again.
+  local mp any=0
+  if mp=$(memw_pid) && [ -n "$mp" ]; then
+    echo "memory watcher: running, pid $mp (session $MEMW_SESS; its log: $(log_field "$STATE")/resources.log)"
+  else
+    for r in $ROLES; do alive "$r" && { any=1; break; }; done
+    if [ $any = 1 ]; then
+      echo "memory watcher: missing: the team is up and its session $MEMW_SESS is not running; $SELF_Q -c $CONFIG_Q up starts it again"
+    else
+      echo "memory watcher: not running (no seat of the team runs)"
+    fi
   fi
   # The team key (#332): whether one exists and since when, never what it is; nothing with message_check off and no key.
   cfg key status
@@ -2874,16 +2974,27 @@ EOF
 # check here was measured and verified live (the diff panel docks beside the transcript, no notice),
 # run that same check again, and at the end put back exactly the size and window-size option it
 # found (tl on #132). While grown, the owner's view of that seat shows a clipped part of the bigger
-# window, for about a second, so a seat whose checks pass is never grown. A window at 110x12 or
-# more is never touched.
+# window until that say ends: a second or so, up to about SAY_LABEL_WAIT seconds more while say waits
+# for a late label (#211). So a seat whose checks pass is never grown. A window at 110x12 or more is
+# never touched.
 SAY_MIN_COLS=110 SAY_MIN_ROWS=12 SAY_COLS=220 SAY_ROWS=50
+# How long say waits for a label drawn late after its paste (#211), and how long another say or a flush
+# waits for the seat's lock (seat_lock). The second must cover the longest hold of the lock by one say,
+# or a sender is refused only because the say before it waited for its label: two checks before the
+# paste with one grow_window (up to about 3 s, once per say, before the paste or during the wait), the
+# label wait (at least SAY_LABEL_WAIT seconds and under one more, plus its last look), the body's paste,
+# 0.5 s and the check before the Enter. That is about 11 s on an idle host; 20 s leaves room for the
+# slower tmux calls of a loaded one, the case #211 is about (tl on #211).
+SAY_LABEL_WAIT=5 SAY_LOCK_WAIT=20
 GROWN_WIN="" GROWN_W="" GROWN_H="" GROWN_OPT="" LOCK_WHY=""
 
 # Grows seat $1's window if it is under SAY_MIN_COLS x SAY_MIN_ROWS and not grown yet, recording
 # what to put back, and waits for Claude Code to redraw at the new size. True only when it grew the
-# window now, so the caller knows a check is worth running again. The traps put it back on every
-# exit but SIGKILL; docs/messaging.md names the recovery for that, under `say`. Bash runs a trap once the command it is
-# waiting for returns, and every tmux call here returns at once.
+# window now, so the caller knows a check is worth running again. It is put back on every exit but
+# SIGKILL: by send_one after the delivery, by this EXIT trap when say ends early, and by say's handler for
+# HUP, INT and TERM (say_interrupted, #147), which cmd_say sets before its first delivery; docs/messaging.md
+# names the recovery for SIGKILL, under `say`. Bash runs a trap once the command it is waiting for returns,
+# and every tmux call here returns at once.
 grow_window() {
   local win w h opt i tg
   [ -z "$GROWN_WIN" ] || return 1
@@ -2901,9 +3012,6 @@ EOF
   opt=$(tmux_call show-options -w -v -t "$win" window-size 2>/dev/null) || opt=""
   GROWN_WIN=$win GROWN_W=$w GROWN_H=$h GROWN_OPT=$opt
   trap 'shrink_window' EXIT
-  trap 'shrink_window; exit 129' HUP
-  trap 'shrink_window; exit 130' INT
-  trap 'shrink_window; exit 143' TERM
   [ "$w" -ge "$SAY_COLS" ] || w=$SAY_COLS
   [ "$h" -ge "$SAY_ROWS" ] || h=$SAY_ROWS
   tmux_call resize-window -t "$win" -x "$w" -y "$h" 2>/dev/null || return 1
@@ -2933,15 +3041,89 @@ shrink_window() {
     tmux_call set-option -w -u -t "$GROWN_WIN" window-size 2>/dev/null || true
   fi
   GROWN_WIN=""
-  trap - EXIT HUP INT TERM
+  # Only grow_window's EXIT trap: HUP, INT and TERM stay with say's handler for the rest of say (#147).
+  trap - EXIT
 }
+
+# say's handler for HUP, INT and TERM (#147, sec on #132): <signal name> <exit status>. cmd_say sets it once, just
+# before its first delivery, and puts the note-only say_noted in its place when it begins its own record, so a say
+# stopped at any point from its first delivery to its record leaves exactly one record: this handler's, or cmd_say's
+# once it is written (tl and sec2 on #859). It puts a grown window back, writes the record with the status
+# INTERRUPTED and "stopped by SIG<name>" as a sixth field, releases the seat's lock, shows what say held for the
+# terminal (#128) and a notice, and exits 128 + the signal's number. For a say all, each seat tried before keeps its
+# own line and the seat in progress gets the INTERRUPTED one; with no seat in progress (before the first, between
+# two, after the last) a line for all gets it, so the log shows that the seats after its last line were not tried.
+# The message may or may not have reached the seat: the signal can land before the paste, during it, or after the
+# Enter. It reads what cmd_say put in the SAY_SIG_ variables, never cmd_say's own locals by name, which send_one and
+# deliver_one shadow (to, body), but for a say all's arrays and the held output (held, heldout), which nothing else
+# names. It prints to fd 6, say's own stderr, which cmd_say keeps there: a trap that runs inside say_send runs under
+# its 2>&7, and would print into the held file, which nobody reads after this (tl on #859). Further signals are
+# ignored while it records, so a second Ctrl-C does not cut the record, and the children it starts inherit that (an
+# ignored signal stays ignored in a subshell, where a caught one is reset). Every step may fail (set -e applies in a
+# trap's action) without stopping the rest.
+SAY_SIG_TO="" SAY_SIG_FROM="" SAY_SIG_MSG="" SAY_SIG_CUR="" SAY_SIG_LATE=""
+say_interrupted() {
+  # rec: written (this handler wrote the record) or failed (it could not).
+  local sig=$1 code=$2 lines="" lb lf ld i=0 last="" rec=written hout=""
+  trap '' HUP INT TERM
+  shrink_window || true
+  if log_unsafe; then
+    rec=failed
+  else
+    if triage_role "$SAY_SIG_TO"; then lb="[body not logged: $SAY_SIG_TO]"
+    elif triage_role "$SAY_SIG_FROM"; then lb="[body not logged: $(log_field "$SAY_SIG_FROM")]"
+    else lb=$(log_field "$SAY_SIG_MSG"); fi
+    lf=$(log_field "$SAY_SIG_FROM") ld=$(date '+%Y-%m-%dT%H:%M:%S')
+    if [ "$SAY_SIG_TO" = all ]; then
+      while [ $i -lt ${#seats[@]} ]; do
+        lines="$lines$ld"$'\t'"$lf"$'\t'"all:${seats[$i]}"$'\t'"${sstats[$i]}"$'\t'"$lb"
+        [ -z "${swhys[$i]}" ] || lines="$lines"$'\t'"$(log_field "${swhys[$i]}")"
+        lines="$lines"$'\n'
+        i=$((i + 1))
+      done
+      # The seat in progress: one the loop had not entered in seats yet (seats is appended to last).
+      [ ${#seats[@]} -eq 0 ] || last=${seats[$((${#seats[@]} - 1))]}
+      if [ -n "$SAY_SIG_CUR" ] && [ "$SAY_SIG_CUR" != "$last" ]; then
+        lines="$lines$ld"$'\t'"$lf"$'\t'"all:$SAY_SIG_CUR"$'\t'"INTERRUPTED"$'\t'"$lb"$'\t'"stopped by SIG$sig"$'\n'
+      else
+        # None in progress: stopped before the first seat was tried, between two, or after the last. One line for
+        # the say all records it, as a refused say all has one (tl on #859).
+        lines="$lines$ld"$'\t'"$lf"$'\t'"all"$'\t'"INTERRUPTED"$'\t'"$lb"$'\t'"stopped by SIG$sig"$'\n'
+      fi
+    else
+      lines="$ld"$'\t'"$lf"$'\t'"$SAY_SIG_TO"$'\t'"INTERRUPTED"$'\t'"$lb"$'\t'"stopped by SIG$sig"$'\n'
+    fi
+    # In one write, as cmd_say's record (log_append, #803); its children inherit the ignored signals.
+    printf '%s' "$lines" | log_append "$LOG" 2>/dev/null || rec=failed
+  fi
+  seat_unlock 2>/dev/null || true
+  # What send_one held for the terminal (#128): the seats cmd_say read already, then what the held file has left.
+  [ -z "$held" ] || hout=$(cat <&8 2>/dev/null) || hout=""
+  [ -z "$heldout" ] || hout="${heldout%$'\n'}${hout:+$'\n'$hout}"
+  [ -z "$hout" ] || printf '%s\n' "$hout" >&6 2>/dev/null || true
+  case $rec in
+    written) echo "say: stopped by SIG$sig before it finished; its record is in the message log, with the status INTERRUPTED (the message may or may not have reached the seat it was delivering to)" >&6 2>/dev/null || true ;;
+    failed) echo "say: stopped by SIG$sig before it finished, and its record could not be written to $(log_field "$LOG") (the message may or may not have reached the seat)" >&6 2>/dev/null || true ;;
+  esac
+  exit "$code"
+}
+
+# cmd_say's action for HUP, INT and TERM while it writes its own record (#147, tl and sec2 on #859): the first
+# signal is noted, <signal name> <exit status>, and ends say once the record is written and shown.
+say_noted() { [ -n "$SAY_SIG_LATE" ] || SAY_SIG_LATE="$1 $2"; }
+# say_quiet <command...>: runs it with HUP, INT and TERM ignored, for the subshells of cmd_say's record. A
+# subshell resets a caught trap to the default action, so say_noted would not keep a Ctrl-C to the terminal's
+# whole process group from killing a field's ruby or the append; an ignored signal stays ignored in every child.
+# Only inside $(...) or ( ): in say's own shell it would ignore them for the rest of say.
+say_quiet() { trap '' HUP INT TERM; "$@"; }
 
 # One say at a time types into a seat (#84): two pastes would mix in one box, and one say's
 # shrink_window could land in the middle of another's delivery. The lock is an flock on
 # <state>/say/<role>.lock, held through file descriptor 9 of this shell (macOS has no flock(1), so
 # perl takes it on the inherited descriptor). The kernel releases it when this shell exits, however
 # it ends, SIGKILL included, so a dead holder leaves no lock behind; the children here close 9 or
-# end at once. Waits up to 8 seconds, then refuses: sets LOCK_WHY and returns 1. It must run in
+# end at once. Waits up to SAY_LOCK_WAIT seconds (see there for why that long), then refuses: sets
+# LOCK_WHY and returns 1. It must run in
 # the calling shell, never in $(...), or the descriptor and the lock would go with the subshell.
 # The path must be a plain file or not there yet (sec on #132): something else could be put there,
 # and opening a FIFO to append blocks with no limit. It is opened read-write, which does not block
@@ -2956,11 +3138,11 @@ seat_lock() {
   # a redirect written on exec itself would stay, and silence the shell's stderr for the rest of the run.
   mkdir -p "$STATE/say" 2>/dev/null && { exec 9<>"$f"; } 2>/dev/null || { LOCK_WHY="could not open $(log_field "$f")"; return 1; }
   rc=0
-  perl -MFcntl=:flock -e 'open(my $f, "+<&=", 9) or exit 70; for (1 .. 80) { exit 0 if flock($f, LOCK_EX | LOCK_NB); select(undef, undef, undef, 0.1) } exit 75' || rc=$?
+  perl -MFcntl=:flock -e 'open(my $f, "+<&=", 9) or exit 70; for (1 .. $ARGV[0]) { exit 0 if flock($f, LOCK_EX | LOCK_NB); select(undef, undef, undef, 0.1) } exit 75' "$((SAY_LOCK_WAIT * 10))" || rc=$?
   [ "$rc" = 0 ] && return 0
   exec 9>&-
   if [ "$rc" = 75 ]; then
-    LOCK_WHY="another say is typing into $1 and did not finish within 8 seconds; try again"
+    LOCK_WHY="another say is typing into $1 and did not finish within $SAY_LOCK_WAIT seconds; try again"
   else
     LOCK_WHY="could not take the lock on $(log_field "$f") (perl exited $rc)"
   fi
@@ -3165,11 +3347,25 @@ deliver_one() {
   # The body goes in only once the box holds just the label (box_has_label, tl on #175), so it cannot
   # go out without it. A small window is grown for this check as for the others. Still open: the label
   # cleared in the moment between this check and the body's paste.
-  sleep 0.5 9>&-
-  st=$(box_state "$to"); ok=1; why=$(box_has_label "$to" "$st" "$label") || ok=0
-  if [ "$ok" = 0 ] && size_may_matter "$st" && grow_window "$to"; then
+  # The label can reach the box late (#211): under load, it was drawn after the one look 0.5 s after its
+  # paste, so say refused, and the label stayed in the box, where every later say took it for text someone
+  # left. So while the box is still empty, say looks again every 0.5 s, for SAY_LABEL_WAIT seconds from the
+  # paste: by time, not by a count of looks, since each look (and a grow_window) takes longer on a loaded
+  # host, and the hold of the seat's lock must stay within SAY_LOCK_WAIT (tl on #211). SECONDS counts whole
+  # seconds, so the wait ends once more than SAY_LABEL_WAIT seconds have passed, and before one more. Any
+  # other reading ends the wait at once, as before: text other than the label (someone typing), dim text, a
+  # dialog. Still empty after the last look, say refuses as before and keeps its paste record, so a label
+  # that comes in later is one flush submits. say sends no key to clear the box: a dialog that came up in
+  # the meantime would take it (tl on #211).
+  local t0=$SECONDS
+  while :; do
+    sleep 0.5 9>&-
     st=$(box_state "$to"); ok=1; why=$(box_has_label "$to" "$st" "$label") || ok=0
-  fi
+    if [ "$ok" = 0 ] && size_may_matter "$st" && grow_window "$to"; then
+      st=$(box_state "$to"); ok=1; why=$(box_has_label "$to" "$st" "$label") || ok=0
+    fi
+    [ "$ok" = 0 ] && [ "${st%%	*}" = empty ] && [ $((SECONDS - t0)) -le "$SAY_LABEL_WAIT" ] || break
+  done
   if [ "$ok" = 0 ]; then
     echo "not delivered: the input box of $to does not show just the message's label after its paste${why:+ ($why)}, so the message was not pasted; text left in input box, if any: it goes out with the next Enter" >&2
     return 1
@@ -3232,6 +3428,52 @@ say_label_line() {
   ruby --disable-gems "$HERE/lib/from_label.rb" line "$1"
 }
 
+# Whether the one other tmux server among say's ancestors hosts no team seat (#322), so that say, run in a pane of
+# it, is the owner's: the owner's own tmux, with the team on a server of its own. Arguments: the pid of the server
+# say addresses, then the pids of the other servers among the ancestors. Status 0 when it is so; otherwise 1, with
+# the reason on stdout. It refuses whenever it cannot tell:
+# - more than one other server is among the ancestors, as when a server runs in the foreground (tmux -D) in a
+#   pane of another: TMUX names only the innermost one. A nested tmux does not do this: its server daemonizes, so
+#   it is the one server among a pane's ancestors, and is judged by its own sessions;
+# - TMUX names no socket: that server cannot be asked what it hosts;
+# - that socket's server cannot list its sessions, or is not the ancestor (its pid differs), as when TMUX was set
+#   by hand or left over from another pane;
+# - its global environment, or the environment of one of its sessions, cannot be read.
+# A session that sets TEAM_ROLE is a seat (up sets it for every seat), of whichever team, and a server whose global
+# environment sets it was started from a seat, which copied its environment there: either way it refuses. The
+# server is asked only through the socket TMUX names, with -S, and only to list sessions and show the global
+# environment and theirs: nothing is written there. Both calls go through tmux_call, as every tmux call of the launcher does,
+# with TMUX_SOCK set to that socket for the call alone (bash restores a variable set before a function's name when
+# the function returns); its checks of the team's own socket folder still run first, and a failed one refuses.
+other_server_holds_no_seat() {
+  local srv=$1 r osock ses opid line sid name env
+  local adv="set TEAM_ROLE to your role id, or run say from a terminal outside tmux"
+  shift
+  [ $# -eq 1 ] || { echo "this runs inside panes of more than one other tmux server (pids $*) than the one say addresses (pid $srv), so say cannot tell whether a team's seat runs there; $adv"; return 1; }
+  r=$1; osock=${TMUX:-}; osock=${osock%%,*}
+  [ -n "$osock" ] || { echo "this runs inside a pane of another tmux server (pid $r) than the one say addresses (pid $srv), and TMUX names no socket for it, so say cannot tell whether a team's seat runs there; $adv"; return 1; }
+  ses=$(TMUX_SOCK=$osock tmux_call list-sessions -F '#{pid} #{session_id} #{session_name}' 2>/dev/null) && [ -n "$ses" ] ||
+    { echo "this runs inside a pane of another tmux server (pid $r) than the one say addresses (pid $srv), and say could not list the sessions of the server at the socket TMUX names ($(log_field "$osock")), so it cannot tell whether a team's seat runs there; $adv"; return 1; }
+  opid=${ses%%$'\n'*}; opid=${opid%% *}
+  [ "$opid" = "$r" ] || { echo "the tmux server at the socket TMUX names ($(log_field "$osock"), pid $(log_field "$opid")) is not the one this runs in (pid $r), so say cannot tell whether a team's seat runs there; $adv"; return 1; }
+  # The server's global environment first (tl on #841): a server started from a seat copies the seat's environment,
+  # TEAM_ROLE included, into it, and every pane there inherits it; show-environment -t shows a session's own only.
+  env=$(TMUX_SOCK=$osock tmux_call show-environment -g 2>/dev/null) ||
+    { echo "say could not read the global environment of the tmux server this runs in (pid $r), so it cannot tell whether a team's seat started it; $adv"; return 1; }
+  case $'\n'$env in *$'\nTEAM_ROLE='*)
+    echo "this runs inside a pane of another tmux server (pid $r) than the one say addresses (pid $srv), whose global environment sets TEAM_ROLE: a team's seat started it; $adv"; return 1 ;;
+  esac
+  while IFS= read -r line; do
+    line=${line#* }; sid=${line%% *}; name=${line#* }
+    env="" && session_id_ok "$sid" && env=$(TMUX_SOCK=$osock tmux_call show-environment -t "$sid" 2>/dev/null) ||
+      { echo "say could not read the environment of session '$(log_field "$name")' on the tmux server this runs in (pid $r), so it cannot tell whether that session is a team's seat; $adv"; return 1; }
+    case $'\n'$env in *$'\nTEAM_ROLE='*)
+      echo "this runs inside a pane of another tmux server (pid $r) than the one say addresses (pid $srv), where a team's seat runs (session '$(log_field "$name")' sets TEAM_ROLE); $adv"; return 1 ;;
+    esac
+  done <<<"$ses"
+  return 0
+}
+
 # The role of the seat this process runs inside, or nothing when it runs outside every seat. Used
 # when TEAM_ROLE is unset (a cleared or rebuilt environment: env -i, a sanitising script), so that
 # say from inside a seat is not labelled [from owner] (#41). It walks this process's ancestors and
@@ -3247,20 +3489,24 @@ say_label_line() {
 #   server above it is taken to be outside tmux);
 # - the tty is a pane of a seat of another team on this server (its session sets TEAM_ROLE, as up
 #   sets it for every seat), which is a seat but has no role in this team to be labelled with;
-# - a tmux server is among the ancestors and it is not the server say addresses (#115): this runs
-#   in a pane of another server, whose seats this server's pane list cannot show. That covers a seat
-#   of any team on any other server, and also the owner's own pane there, who can run say from a
-#   terminal outside tmux instead (TEAM_ROLE=owner is refused). A live-test driver sets
-#   TEAM_ROLE=live-test (test/live-env.sh run does), so this check does not apply to it.
+# - a tmux server is among the ancestors and it is not the server say addresses (#115), unless that
+#   server hosts no team seat, as read by other_server_holds_no_seat (#322): the owner's own tmux, with
+#   the team on a server of its own, is then taken for the owner. A seat of any team on any other server,
+#   and every case where say cannot read that server, are refused; the owner can run say from a terminal
+#   outside tmux instead (TEAM_ROLE=owner is refused). A live-test driver sets TEAM_ROLE=live-test
+#   (test/live-env.sh run does), so this check does not apply to it.
 #
 # This catches mislabelling by accident only, and labels are not authenticated (#29). A process
-# escapes the check whenever, when it runs, none of its ancestors is a tmux server other than the
-# one say addresses and none holds the tty of a seat's pane on that one: a process that leaves the
+# escapes the check whenever, when it runs, no ancestor holds the tty of a seat's pane on the server
+# say addresses and no other tmux server among its ancestors hosts a seat: a process that leaves the
 # session (setsid) and outlives its parent; any background job (`&`, nohup, disown) that outlives
 # the tool call that started it, since its parent exits and it is re-parented to launchd; anything
-# started by launchd or cron; and a command in a new tmux session or window, or a `tmux run-shell`,
+# started by launchd or cron; a command in a new tmux session or window, or a `tmux run-shell`,
 # that a seat starts on the server say addresses, whose ancestor is that server and whose session
-# does not set TEAM_ROLE. All of these are labelled [from owner].
+# does not set TEAM_ROLE; and a command run in a pane of another tmux server that hosts no team seat
+# (#322), whether a seat started that server itself without TEAM_ROLE in its environment (env -u TEAM_ROLE
+# tmux -S <socket> new-session) or it is the owner's own, which a seat can reach as the same user. All of
+# these are labelled [from owner].
 #
 # A pane belongs to a seat when its session has the seat's session name; nothing checks that up
 # started that session (#97). That is deliberate: say delivers to a seat by the same session name,
@@ -3303,11 +3549,9 @@ caller_seat() {
   srv=${panes%%$'\n'*}; srv=${srv%% *}
   if [ -n "$srvs" ]; then
     case $srv in ""|*[!0-9]*) echo "tmux did not report its server's pid, so say cannot tell whether this runs inside a seat; $adv"; return 1 ;; esac
-    for r in $srvs; do
-      [ "$r" = "$srv" ] && continue
-      echo "this runs inside a pane of another tmux server (pid $r) than the one say addresses (pid $srv), whose seats say cannot see; $adv, or run say from a terminal outside tmux"
-      return 1
-    done
+    local other=""
+    for r in $srvs; do [ "$r" = "$srv" ] || other="$other $r"; done
+    [ -z "$other" ] || other_server_holds_no_seat "$srv" $other || return 1
   fi
   # Each line is split at its spaces with parameter expansion, not with read: read drops leading
   # blanks, so a pane with an empty tty would shift the session name into the tty field. The
@@ -3461,6 +3705,17 @@ cmd_say() {
   if [ -n "$held" ]; then
     if { exec 7>"$held" 8<"$held"; } 2>/dev/null; then rm -f "$held"; else rm -f "$held"; held=""; fi
   fi
+  # From here to the record, HUP, INT and TERM go to say_interrupted (#147): what it needs is set first, say's own
+  # stderr among it, kept on fd 6 (see say_interrupted).
+  if [ -z "$why" ]; then
+    SAY_SIG_TO=$to SAY_SIG_FROM=$from SAY_SIG_MSG=$* SAY_SIG_CUR="" SAY_SIG_LATE=""
+    # Not { exec 6>&2; } 2>/dev/null: inside that group fd 2 is /dev/null, so fd 6 would be too. A closed stderr
+    # fails the test (its error goes nowhere), and fd 6 is then /dev/null.
+    if : >&2; then exec 6>&2; else exec 6>/dev/null; fi
+    trap 'say_interrupted HUP 129' HUP
+    trap 'say_interrupted INT 130' INT
+    trap 'say_interrupted TERM 143' TERM
+  fi
   if [ -n "$why" ]; then
     rc=1
   elif [ "$to" = all ]; then
@@ -3470,6 +3725,7 @@ cmd_say() {
     # of it is still shown after the log, in the order it was printed.
     for r in $ROLES; do
       [ "$r" = "$from" ] && continue
+      SAY_SIG_CUR=$r
       sst=delivered; say_send "$r" "$label" "$text" || { sst=NOT-DELIVERED; rc=1; }
       chunk=""; [ -z "$held" ] || chunk=$(cat <&8)
       [ -z "$chunk" ] || heldout="$heldout$chunk"$'\n'
@@ -3481,7 +3737,10 @@ cmd_say() {
           [ -n "$swhy" ] || swhy="?"
         fi
       fi
-      seats[${#seats[@]}]=$r; sstats[${#sstats[@]}]=$sst; swhys[${#swhys[@]}]=$swhy
+      # seats last: say_interrupted reads sstats and swhys for each entry of seats, so a signal between these three
+      # never finds one unset (set -u), and a seat not in seats yet is the one in progress (tl and sec2 on #859).
+      sstats[${#sstats[@]}]=$sst; swhys[${#swhys[@]}]=$swhy; seats[${#seats[@]}]=$r
+      SAY_SIG_CUR=""
     done
   else
     say_send "$to" "$label" "$text" || rc=1
@@ -3492,7 +3751,15 @@ cmd_say() {
   # sixth field, the reasons send_one gave (#289). $to is a role id or all; $from comes from TEAM_ROLE,
   # which nothing validates, so it is escaped too.
   # A failed append must not lose the terminal message in turn, so it is noted, not fatal, here.
-  if log_unsafe; then
+  # From here the record is this one, and a signal is only noted (say_noted): say ends with its status once the
+  # record is written and what it held is shown (tl and sec2 on #859). The handler here would leave no record (it
+  # ends say before this write) or two (if it ran after it). Each subshell below starts with the three signals
+  # ignored (say_quiet), so a Ctrl-C to the terminal's process group cuts neither a field nor the append either,
+  # but in the instant between a subshell's start and its trap.
+  trap 'say_noted HUP 129' HUP
+  trap 'say_noted INT 130' INT
+  trap 'say_noted TERM 143' TERM
+  if (say_quiet log_unsafe); then
     lrc=1
   else
     # A say to or from a security seat, one that holds the triage folder, is logged without its body
@@ -3500,33 +3767,38 @@ cmd_say() {
     # recipient and status, and the marker names the recipient when it is one, else the sender. Refused
     # and failed says count too: the text was typed either way. A say to all is not one to them.
     if triage_role "$to"; then body="[body not logged: $to]"
-    elif triage_role "$from"; then body="[body not logged: $(log_field "$from")]"
-    else body=$(log_field "$*"); fi
+    elif triage_role "$from"; then body="[body not logged: $(say_quiet log_field "$from")]"
+    else body=$(say_quiet log_field "$*"); fi
     # Every field is escaped (each a ruby run) and the whole record built first, then log_append writes it in
     # one write, so another append (the SendMessage hook, another say) lands before or after it, never inside
     # it: not between two parts of a line (sec on #800), nor inside a line over 1 KB, which bash 3.2's printf
     # wrote in 1 KB pieces (#803). A say all that tried the seats is one record of one line per seat.
-    lfrom=$(log_field "$from") ldate=$(date '+%Y-%m-%dT%H:%M:%S')
+    lfrom=$(say_quiet log_field "$from") ldate=$(say_quiet date '+%Y-%m-%dT%H:%M:%S')
     if [ ${#seats[@]} -gt 0 ]; then
       # The body is the same on each: a say to all is not one to a security seat, so all:sec keeps
       # it, as the say all line did.
       lines="" i=0
       while [ $i -lt ${#seats[@]} ]; do
         lines="$lines$ldate"$'\t'"$lfrom"$'\t'"all:${seats[$i]}"$'\t'"${sstats[$i]}"$'\t'"$body"
-        [ -z "${swhys[$i]}" ] || lines="$lines"$'\t'"$(log_field "${swhys[$i]}")"
+        [ -z "${swhys[$i]}" ] || lines="$lines"$'\t'"$(say_quiet log_field "${swhys[$i]}")"
         lines="$lines"$'\n'
         i=$((i + 1))
       done
     else
-      lines="$ldate"$'\t'"$lfrom"$'\t'"$to"$'\t'"$([ "$rc" -eq 0 ] && echo delivered || echo NOT-DELIVERED)"$'\t'"$body"$'\n'
+      # The status without a subshell: one here would start with the signals' default actions (say_quiet).
+      if [ "$rc" -eq 0 ]; then sst=delivered; else sst=NOT-DELIVERED; fi
+      lines="$ldate"$'\t'"$lfrom"$'\t'"$to"$'\t'"$sst"$'\t'"$body"$'\n'
     fi
     # Why the append failed names the log's path, so it is caught and shown escaped, as the note below
     # shows the path (#744).
-    lerr=$(printf '%s' "$lines" | log_append "$LOG" 2>&1) || lrc=$?
-    [ -z "$lerr" ] || printf '%s\n' "$(log_field "$lerr")" >&2
+    lerr=$(trap '' HUP INT TERM; printf '%s' "$lines" | log_append "$LOG" 2>&1) || lrc=$?
+    [ -z "$lerr" ] || printf '%s\n' "$(say_quiet log_field "$lerr")" >&2
   fi
   # Read in full before writing, so that nothing is written to the terminal when nothing was held.
-  [ -z "$held" ] || { out=$(cat <&8); exec 7>&- 8<&-; }
+  [ -z "$held" ] || { out=$(say_quiet cat <&8); exec 7>&- 8<&-; }
+  # The record is written: a signal from here ends say as it would without the handler (#147); one noted
+  # meanwhile ends it below, once what say has to show is shown.
+  trap - HUP INT TERM
   [ -z "$heldout" ] || out="${heldout%$'\n'}${out:+$'\n'$out}"
   if [ -n "$why" ]; then echo "not delivered: $why" >&2; fi
   if [ -n "$out" ]; then printf '%s\n' "$out" >&2; fi
@@ -3535,7 +3807,13 @@ cmd_say() {
   if [ "$lrc" != 0 ]; then
     if [ "$rc" = 0 ]; then out=delivered; elif [ "$to" = all ]; then out="not delivered to every seat"; else out="not delivered"; fi
     echo "say: this say's record could not be written to $(log_field "$LOG")$(log_unsafe && echo ', a symlink, a FIFO or a hard link') (the message was $out)" >&2
-    return 1
+    rc=1
+  fi
+  # A signal noted while the record was written (say_noted) ends say now, with the status the handler gives.
+  if [ -n "$SAY_SIG_LATE" ]; then
+    if [ "$lrc" = 0 ]; then out="; its record is in the message log"; else out=""; fi
+    echo "say: stopped by SIG${SAY_SIG_LATE% *} while it wrote its record$out" >&2 || true
+    exit "${SAY_SIG_LATE#* }"
   fi
   return "$rc"
 }
@@ -3840,6 +4118,14 @@ cmd_migrate() {
       [ -n "$p" ] || continue
       s=$(log_field "$p")
       if alive "$r"; then echo "skip   $r: seat is up; stop it first ($SELF_Q -c $CONFIG_Q down --yes $r)"; continue; fi
+      # [ -d ] is false for a path that is gone and for one migrate cannot look up (#851): a folder above it
+      # this user cannot enter, or macOS's privacy rules for a program started from tmux (#213). Only a path
+      # that is gone, or is there but no folder (as before), is advised git worktree prune: prune drops the
+      # listing of every worktree git cannot see, so it would drop one that is there but unreadable from here.
+      case $(wt_presence "$p") in
+        here|gone) ;;
+        *) echo "skip   $r: cannot tell whether $s is there: migrate cannot look it up from here (a folder above it that this user cannot enter, or one macOS keeps from programs started from tmux). Look at that path from a shell that can read it. Do not run git worktree prune for it: prune drops the listing of every worktree git cannot see, one that is there included"; continue ;;
+      esac
       if [ ! -d "$p" ]; then echo "skip   $r: $s is registered but missing (run: git -C $(shell_q "$REPO") worktree prune)"; continue; fi
       if wt_dirty "$p"; then echo "REFUSE $r: $s has uncommitted or untracked files"; continue; fi
       # The branch name is shown escaped too: git refuses ESC and a newline in a ref name, but takes a
@@ -3925,6 +4211,9 @@ cmd_down() {
       case " $roles " in *" $r "*) kills=1 ;; *) rest=1 ;; esac
     done
     [ -z "$lo" ] || kills=1
+    # The memory watcher's session (#423) is stopped with the last seat, below: a team whose seats are all down
+    # already and whose watcher still runs has that one session left to stop.
+    memw_sid >/dev/null && kills=1
     [ -z "$named" ] || [ -z "$(leftover_sessions)" ] || rest=1
     if [ $rest = 0 ] && [ $kills = 1 ]; then
       if [ -n "${TEAM_ROLE:-}" ]; then who="role $TEAM_ROLE"; else who="a shell with no TEAM_ROLE (the owner's terminal, or a script)"; fi
@@ -3938,6 +4227,16 @@ cmd_down() {
     trap 'exit 130' INT
     trap 'exit 141' PIPE
     trap 'exit 143' TERM
+  fi
+  # The memory watcher (#423) goes first in a down --yes that will leave no seat of the team running (rest=0,
+  # read above before any kill), so that a seat stays the last kill: the seat that runs down may be the last one
+  # killed, and its down then gets a hangup and exits at once (tl on #632, the traps above). A watcher left for
+  # after the seats would then keep running, and in own mode keep the server up. If a seat's kill below fails,
+  # the team is left with seats and no watcher: status says it is missing, and the next up starts it again.
+  local mid
+  if [ $yes -eq 1 ] && [ $rest = 0 ] && mid=$(memw_sid); then
+    tmux_call kill-session -t "$mid"
+    echo "killed the memory watcher ($MEMW_SESS)"
   fi
   # Each seat's session by its id, and only the one named exactly as the seat (seat_t, #709).
   # A seat's address record (#333) goes with --yes, whether or not the seat runs.
@@ -3967,6 +4266,27 @@ cmd_down() {
       echo "would kill $(log_field "$lo_s") (role $(log_field "$lo_r"), started with the team file $(log_field "$(unhex "$lo_fx")"), a seat this team file no longer names); rerun with --yes"
     fi
   done <<<"$lo"
+  # The memory watcher (#423) goes with the team's last seat: once no seat of the team runs, by its session's id
+  # and only while that session is still this team's (memw_sid reads it again here). A down of some seats that
+  # leaves others running leaves it running too. In own mode a session left on the server would keep it up.
+  # A down --yes that left no seat running stopped it above, before the seats; this is the dry run's line, and
+  # the stop for a down that the check above did not cover (a leftover session of an older team file left alone).
+  if mid=$(memw_sid); then
+    # A dry run counts the seats it would stop as stopped.
+    for r in $ROLES; do
+      alive "$r" || continue
+      if [ $yes -eq 0 ]; then case " $roles " in *" $r "*) continue ;; esac; fi
+      mid=""; break
+    done
+    if [ -n "$mid" ]; then
+      if [ $yes -eq 1 ]; then
+        tmux_call kill-session -t "$mid"
+        echo "killed the memory watcher ($MEMW_SESS)"
+      else
+        echo "would kill the memory watcher ($MEMW_SESS) with the last seat; rerun with --yes"
+      fi
+    fi
+  fi
   # A dry run says what --yes would do with the team key, by key_remove's own tests (a linked folder is left alone).
   [ -n "$named" ] || [ $yes -eq 1 ] || cfg key remove --dry-run
   if [ $DOWN_MARKED = 1 ] || [ $DOWN_KEY = 1 ]; then

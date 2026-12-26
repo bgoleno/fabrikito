@@ -189,6 +189,26 @@ The seat's worktree folder is not there, for example because the storage volume 
 the volume. A worktree seat should stop and tell the EM rather than work elsewhere. See
 [The commands](commands.md#the-commands).
 
+### A seat that could read its worktree now gets "Operation not permitted"
+
+macOS only. A seat that worked in its worktree earlier now gets "Operation not permitted" (EPERM) from
+`ls`, git or its Read tool there, while the volume is still mounted. The cause is not known in every case
+([#213](../../../issues/213)).
+- **Confirm it.** Ask the seat to run `ls` in its worktree (with `say`, or attach to it). Check that
+  `mount` lists the volume, so this is not the "(missing)" case above. Listing the folder from your own
+  terminal proves nothing: your terminal has privacy grants the seat does not. Then run `status`: `REPLACED`
+  in the EXE column means the executable the seat runs was swapped under it, which can stop its grants
+  (see [`status` shows `REPLACED`](#status-shows-replaced-or-up-prints-attention--has-been-replaced)).
+- **Recover by restarting the seat.** If the seat can still write its progress note, have it run
+  `/fabrikito:handoff` first. Its commit fails while the folder cannot be read, but its uncommitted
+  changes stay in the worktree. Then run `./fabrikito down --yes <role>` and `./fabrikito up <role>`. A
+  seat that gets the error from its first start lacks the grants altogether: see
+  [the `sessions.claude.wrapper` entry](#a-seat-gets-operation-not-permitted-on-downloads-or-a-removable-volume).
+- **Do not move the work elsewhere.** Do not clone the repository, or work, outside the team's
+  worktrees, not even for a night. The stop gate runs only in the seat's worktree, and the denies that
+  guard a worktree's agent settings do not cover a clone's. A seat in this state should stop and tell
+  the EM.
+
 ### "roles.<id>.workdir.path is not a directory"
 
 A `project` seat's folder is not there, for example because its volume is not mounted. `up`, `migrate`
@@ -240,7 +260,7 @@ gives the reason when it refuses:
 - "is down": the seat is not running. Start it with `up <role>`.
 - "the message is empty or only whitespace": the text given to `say` was empty, often an unset
   variable in a script. Nothing was typed. Check what the caller passes.
-- "another say is typing into <role> and did not finish within 8 seconds": try again. "is not a
+- "another say is typing into <role> and did not finish within 20 seconds": try again. "is not a
   regular file: remove it": something other than a plain file sits at the seat's lock path,
   `.state/<team>/say/<role>.lock`; remove it.
 - "does not show the message after the paste ... text left in input box": no Enter was sent, and
