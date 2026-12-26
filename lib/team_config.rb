@@ -329,7 +329,8 @@ GENERATED_DIRS = %w[settings launch prompts bin setup mcp].freeze
 # Optional tool servers (MCP, #242). A role's mcp key is MCP_INHERIT or a list of names: servers of the top-level
 # mcp_servers key, and BROWSER_GRANT for the browser integration built into Claude Code, whose tools carry the
 # server name BROWSER_SERVER. A server's name goes into permission rules (mcp__<name>__<tool>), so it holds no
-# double underscore, and into the name of no file: a seat's config file is named after its role.
+# double underscore and no underscore at either end, and into the name of no file: a seat's config file is
+# named after its role.
 MCP_INHERIT = 'inherit'
 BROWSER_GRANT = 'browser'
 BROWSER_SERVER = 'claude-in-chrome'
@@ -1961,7 +1962,8 @@ class TeamConfig
 
     how = if !mcp_browser?(id) then ''
           elsif mcp_browser_ask?(id) then ' (ask on its tools)'
-          else ' (no ask on its tools: mcp_no_ask)'
+          # "fabrikito adds no ask": an ask of the team's or the role's own on these tools still applies.
+          else ' (fabrikito adds no ask on its tools: mcp_no_ask)'
           end
     "#{(mcp_granted(id) + (mcp_browser?(id) ? [BROWSER_GRANT] : [])).join(', ')}#{how}"
   end
@@ -1979,12 +1981,43 @@ class TeamConfig
     end
   end
 
+  # An agent given with --agents can carry a server of its own, defined inside its mcpServers, and Claude Code's
+  # documentation says --strict-mcp-config does not hold such a server back (sec on #242; not checked live). args
+  # go to every seat, so the server would load whatever the seat's grant: refused, unless every role says
+  # mcp: inherit. A name in an agent's mcpServers reuses a server the seat has, and stays. A value that is not
+  # JSON is Claude Code's to refuse.
+  def validate_mcp_agents
+    return if roles.each_key.all? { |id| mcp_inherit?(id) }
+
+    a = args
+    a.each_index.map { |i| a[i] == '--agents' ? a[i + 1] : a[i][/\A--agents=(.*)\z/m, 1] }.compact.each do |value|
+      agents = begin
+        JSON.parse(value)
+      rescue JSON::ParserError
+        nil
+      end
+      next unless agents.is_a?(Hash)
+
+      agents.each do |name, definition|
+        own = definition.is_a?(Hash) ? definition['mcpServers'] : nil
+        next unless own.is_a?(Hash) || (own.is_a?(Array) && own.any? { |e| e.is_a?(Hash) })
+
+        die "sessions.claude.args: --agents gives the agent '#{log_field(name)}' a server of its own (a definition inside its " \
+            'mcpServers), which --strict-mcp-config does not hold back, so every seat would load it whatever its grant: ' \
+            "define the server under mcp_servers, grant it with a role's mcp, and leave its name in the agent's mcpServers"
+      end
+    end
+  end
+
   def validate_mcp
+    validate_mcp_agents
     servers = mcp_servers
     servers.each do |name, d|
-      unless name =~ MCP_NAME_RE && !name.include?('__')
-        die "mcp_servers: the name '#{name}' must match #{MCP_NAME_RE.source} and hold no double underscore: " \
-            'a permission rule names its tools mcp__<name>__<tool>'
+      # An underscore at an end is refused with the double one: a server probe_ would have tools named
+      # mcp__probe___<tool>, which a rule on the server probe (mcp__probe__*) matches too.
+      unless name =~ MCP_NAME_RE && !name.include?('__') && !name.start_with?('_') && !name.end_with?('_')
+        die "mcp_servers: the name '#{name}' must match #{MCP_NAME_RE.source}, hold no double underscore and neither start nor " \
+            'end with an underscore: a permission rule names its tools mcp__<name>__<tool>'
       end
       die "mcp_servers.#{name}: the name is reserved (a role's mcp key takes #{MCP_INHERIT}, and #{BROWSER_GRANT} for the browser tools, #{BROWSER_SERVER})" if MCP_RESERVED_NAMES.include?(name)
       unless d.is_a?(Hash) && %w[command url].any? { |k| d[k].is_a?(String) && !d[k].empty? }
@@ -3313,8 +3346,13 @@ class TeamConfig
       # fabrikito gives a seat with no grant it is dropped below, and the seat keeps the deny (#242).
       next if stronger[2] == 'fabrikito' && mcp_rules(id)['deny'].include?(rule)
 
+      # The ask that comes with the browser grant (#242): name the key that takes it away.
+      hint = if stronger[2] == 'fabrikito' && stronger[1] == 'ask' && rule == MCP_BROWSER_RULE
+               ". fabrikito adds that ask with the #{BROWSER_GRANT} grant: to take it away, write mcp_no_ask: [#{BROWSER_GRANT}] under roles.#{id}"
+             else ''
+             end
       die "permission rule #{rule.inspect} in #{source} #{list} has no effect: #{stronger[2]} #{stronger[1]} " \
-          "has the same rule, and Claude Code checks #{stronger[1]} first"
+          "has the same rule, and Claude Code checks #{stronger[1]} first#{hint}"
     end
     PERMISSION_LISTS.map do |list|
       rules = entries.select { |r, l, _| l == list && entries.none? { |r2, l2, _| r2 == r && rank.call(l2) < rank.call(l) } }

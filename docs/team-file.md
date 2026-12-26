@@ -126,8 +126,9 @@ the reference for each key, and the file to copy.
   `/fabrikito down`: write those another way.
 - `mcp_servers` (optional) and `roles.<id>.mcp`: the optional tool servers (MCP) a seat gets
   ([#242](../../../issues/242)). A seat gets none unless its role's `mcp:` names one. `mcp_servers` maps a
-  name (letters, digits, `-` and `_`, no double underscore) to a definition in the shape of an entry of a
-  `.mcp.json` file, with a `command` or a `url`; write `${VAR}` for a secret, never its value. A role's `mcp:`
+  name (letters, digits, `-` and `_`, no double underscore, no underscore at either end) to a definition in
+  the shape of an entry of a `.mcp.json` file, with a `command` or a `url`; write `${VAR}` for a secret,
+  never its value. A role's `mcp:`
   is a list of those names, with `browser` for the browser tools, or the word `inherit` for everything your
   own Claude Code configuration loads. `roles.<id>.mcp_no_ask: [browser]` takes away the ask that comes with
   the `browser` grant. A team file without these keys keeps working, with no server in any seat. `check`

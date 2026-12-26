@@ -495,7 +495,8 @@ tools (Claude in Chrome) where they are on. A seat loads none of them unless the
   seat's own environment. A variable that is not set there is left as the text, and the server still starts
   (on 2.1.316 only the debug log says so).
 - **The browser tools** act in your own browser, signed in as you, so the `browser` grant comes with an ask on
-  them, which holds in every permission mode. `mcp_no_ask: [browser]` on the role takes the ask away.
+  them (an ask on a server's tool held in `bypassPermissions` and in `auto`; it was not checked on the browser
+  tools themselves). `mcp_no_ask: [browser]` on the role takes the ask fabrikito adds away.
 - **One tool of a granted server.** The role's `permissions` take MCP tools as any other: a deny on
   `mcp__tracker__delete_issue` keeps that tool from the seat, and an ask on `mcp__tracker__*` makes the seat
   wait for you before each call.
@@ -506,9 +507,12 @@ tools (Claude in Chrome) where they are on. A seat loads none of them unless the
 - **What stops `up` and `check`:** a name in `mcp:` that `mcp_servers` does not have; a grant beside a deny
   that takes all of that server's tools (`mcp__*` or `mcp__<server>__*`, in the team's `permissions` or the
   role's), since the seat would start the server and have none of its tools; a server named `inherit`,
-  `browser` or `claude-in-chrome`, or with a character outside letters, digits, `-` and `_`, or a double
-  underscore; `mcp_no_ask` without the `browser` grant; and `--mcp-config`, `--strict-mcp-config`, `--chrome`
-  or `--no-chrome` in `args`.
+  `browser` or `claude-in-chrome`, or with a character outside letters, digits, `-` and `_`, a double
+  underscore, or an underscore at either end; `mcp_no_ask` without the `browser` grant; `--mcp-config`,
+  `--strict-mcp-config`, `--chrome` or `--no-chrome` in `args`; and, unless every role says `mcp: inherit`,
+  an `--agents` value in `args` whose agent defines a server inside its `mcpServers`. Claude Code's
+  documentation says `--strict-mcp-config` does not hold back a server passed that way (not checked live), so
+  it would reach every seat: define the server under `mcp_servers` and leave its name in the agent's list.
 
 Checked on Claude Code 2.1.316, with throwaway servers, in seats started by `up` in `bypassPermissions`:
 a granted seat called its server's tool, the seat beside it had no such tool, and an ask on a tool held in

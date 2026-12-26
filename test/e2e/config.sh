@@ -1778,6 +1778,10 @@ reject "mcp_servers that is not a mapping" "'mcp_servers' must be a mapping" "" 
 reject "a server with neither a command nor a url" "mcp_servers.probe must be a mapping with a command or a url" "" "mcp_servers: { probe: { args: [x] } }"
 reject "a server named browser" "mcp_servers.browser: the name is reserved" "" "mcp_servers: { browser: { command: x } }"
 reject "a server name that a permission rule cannot hold" "mcp_servers: the name 'a b' must match" "" 'mcp_servers: { "a b": { command: x } }'
+# A name with an underscore at an end would give tools named mcp__probe___<tool>, which a rule on the server
+# probe (mcp__probe__*) matches too.
+reject "a server name that ends with an underscore" "mcp_servers: the name 'probe_' must match" "" 'mcp_servers: { probe_: { command: x } }'
+reject "a server name that starts with an underscore" "mcp_servers: the name '_probe' must match" "" 'mcp_servers: { _probe: { command: x } }'
 reject "a role that grants a server and denies it" "roles.em.mcp grants 'probe', and roles.em deny has \"mcp__probe__*\"" "" "$MS242" ", mcp: [probe], $(rule deny '"mcp__probe__*"')"
 reject "a grant of a server the team denies by its name" "roles.em.mcp grants 'probe', and team deny has \"mcp__probe\"" "" "$MS242"$'\n'"$(rule deny '"mcp__probe"')" ", mcp: [probe]"
 reject "a team-level mcp__* deny with a grant" "roles.em.mcp grants 'probe', and team deny has \"mcp__*\"" "" "$MS242"$'\n'"$(rule deny '"mcp__*"')" ", mcp: [probe]"
@@ -1791,6 +1795,17 @@ accept "a grant with an ask on the server's tools and a deny on one of them" "" 
 accept "a browser grant with its ask switched off" "" "" ", mcp: [browser], mcp_no_ask: [browser]"
 # A team's ask on mcp__* serves its granted seats, so beside the deny of a seat with no grant it is dropped, not refused.
 accept "a team ask on mcp__* beside a seat with no grant" "" "$(rule ask '"mcp__*"')"
+# An allow on the browser tools beside the ask the browser grant brings has no effect: the message names the key
+# that takes fabrikito's ask away.
+reject "an allow on the browser tools beside the browser grant's ask, naming mcp_no_ask" "write mcp_no_ask: [browser] under roles.em" "" "$(rule allow '"mcp__claude-in-chrome__*"')" ", mcp: [browser]"
+# An agent passed with --agents can carry a server of its own, defined inline. Claude Code's documentation says
+# --strict-mcp-config does not hold such a server back, so it would reach every seat whatever its grant. A name
+# in the agent's mcpServers reuses a server the seat has, and stays.
+AG242='{"r":{"description":"d","prompt":"p","mcpServers":[{"own":{"command":"x"}}]}}'
+reject "--agents with an agent that defines a server inline" "sessions.claude.args: --agents gives the agent 'r' a server of its own" "args: [--agents, '$AG242']"
+reject "--agents=<value> with an agent that defines a server inline" "sessions.claude.args: --agents gives the agent 'r' a server of its own" "args: ['--agents=$AG242']"
+accept "--agents with an agent that names a server" "args: [--agents, '{\"r\":{\"description\":\"d\",\"prompt\":\"p\",\"mcpServers\":[\"probe\"]}}']" "$MS242" ", mcp: [probe]"
+accept "--agents with an inline server when every role says mcp: inherit" "args: [--agents, '$AG242']" "" ", mcp: inherit"
 # m242args: role em's claude arguments on one line. m242rules <list>: its rules, one per line. m242cfg: its MCP
 # config file's text (nothing for a seat that gets no file). m242line: its mcp line in check.
 m242args() { TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/v.yaml claude_args em | tr '\n' ' '; }
@@ -1819,7 +1834,7 @@ mk "" "$MS242" ", mcp: [browser]"; ma=$(m242args); mc=$(m242cfg)
 mk "" "$MS242" ", mcp: [spare, browser], mcp_no_ask: [browser]"; ma=$(m242args)
 [ "$ma" = "--plugin-dir $PLUG --strict-mcp-config --mcp-config=$T/state/mcp/em.json --chrome " ] && ! m242rules ask | grep -q '^mcp__' && ! m242rules deny | grep -q '^mcp__' \
   && m242cfg | ruby -rjson -e 'exit(JSON.parse(STDIN.read)["mcpServers"] == { "spare" => { "type" => "http", "url" => "https://example.test/mcp" } } ? 0 : 1)' \
-  && [ "$(m242line)" = "    mcp  : spare, browser (no ask on its tools: mcp_no_ask)" ] \
+  && [ "$(m242line)" = "    mcp  : spare, browser (fabrikito adds no ask on its tools: mcp_no_ask)" ] \
   && ok "mcp_no_ask: [browser] drops the ask on the browser tools, and a server granted beside the browser has its config file (#242)" || { bad "mcp_no_ask: [browser] drops the ask on the browser tools, and a server granted beside the browser has its config file (#242)"; echo "$ma"; m242rules ask; m242line; }
 # inherit: fabrikito adds nothing, so the seat loads what the user's own configuration gives it. check says it fails open.
 mk "" "$MS242" ", mcp: inherit"; ma=$(m242args); mc=$(m242cfg)
@@ -1832,7 +1847,9 @@ mk "" "$(rule allow '"mcp__puppeteer__*"')"; mn=$(TEAM_STATE_DIR=$T/state $S -c 
 [ "$mn" = "    note : allow has mcp__puppeteer__*, and this seat is granted no server puppeteer, so it has no such tool: add mcp: [puppeteer] under roles.em, with the server under mcp_servers" ] \
   && ok "check: an allow on a server's tools with no grant of it is named, with the line to add (#242)" || { bad "check: an allow on a server's tools with no grant of it is named, with the line to add (#242)"; echo "$mn"; }
 mk "" "$MS242" ", mcp: [probe], $(rule allow '"mcp__probe__*"')"
-! TEAM_STATE_DIR=$T/state $S -c $T/v.yaml check 2>&1 | grep -qF "note : allow has mcp__" && ok "check: an allow on a granted server's tools gets no such note (#242)" || bad "check: an allow on a granted server's tools gets no such note (#242)"
+# check must pass and list the grant: a check that failed outright would print no note either.
+mn=$(TEAM_STATE_DIR=$T/state $S -c $T/v.yaml check 2>&1); mnrc=$?
+[ $mnrc = 0 ] && echo "$mn" | grep -qxF "    mcp  : probe" && ! echo "$mn" | grep -qF "note : allow has mcp__" && ok "check: an allow on a granted server's tools gets no such note (#242)" || { bad "check: an allow on a granted server's tools gets no such note (#242)"; echo "rc=$mnrc"; echo "$mn" | tail -3; }
 # up: the granted seat is started with its config file, and another seat of the same team with none. A file left
 # from an earlier grant is removed, so a seat picks up a change to its grant at its next up.
 m242team() {

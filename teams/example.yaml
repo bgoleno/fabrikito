@@ -231,8 +231,9 @@ permissions:
 # in when the seat starts, from the seat's own environment, and the file `up` writes holds the text
 # ${VAR}. A variable that is not set there is left as that text (on Claude Code 2.1.316, only
 # its debug log says so).
-# A name holds letters, digits, - and _ (no double underscore). `browser` and `inherit` are taken:
-# see `mcp:` under roles. Your account's connectors cannot be defined here.
+# A name holds letters, digits, - and _ (no double underscore, and no underscore at either end).
+# `browser`, `inherit` and `claude-in-chrome` are taken: see `mcp:` under roles. Your account's
+# connectors cannot be defined here.
 # mcp_servers:
 #   docs: { type: http, url: "https://mcp.example.com/mcp" }
 #   tracker:
@@ -334,8 +335,9 @@ permissions:
 # mcp: the optional tool servers this seat gets (#242). Absent: none. A list names servers of
 # mcp_servers (above), and only those load: `mcp: [docs]`. `browser` in the list grants the browser
 # tools (Claude in Chrome: the seat is started with --chrome), which act in your own browser, signed
-# in as you, so fabrikito adds an ask on them (mcp__claude-in-chrome__*) that holds in every
-# permission mode; `mcp_no_ask: [browser]` on the role takes that ask away. `mcp: inherit` (no list)
+# in as you, so fabrikito adds an ask on them (mcp__claude-in-chrome__*; an ask on a server's tool
+# held in bypassPermissions and in auto, and it was not checked on the browser tools themselves);
+# `mcp_no_ask: [browser]` on the role takes that ask away. `mcp: inherit` (no list)
 # leaves the seat as a session you start yourself: every server, plugin server and account connector
 # of your Claude Code configuration, and the browser tools where they are on. It fails open, and it
 # is the only way to give a seat an account connector: connectors cannot be granted one at a time,
