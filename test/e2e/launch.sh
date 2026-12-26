@@ -691,4 +691,158 @@ o=$(nmc -c nmlnk check); rc=$?
 [ $rc != 0 ] && printf '%s\n' "$o" | grep -qF "leads out of" && ! printf '%s\n' "$o" | grep -q '^team file : ' \
   && ok "-c <name> whose file in teams/ is a link out of teams/ is refused" || { bad "-c <name> linked out of teams/ (rc=$rc)"; printf '%s\n' "$o" | tail -3; }
 rm -rf "$nm" "$nmw"; rm -f "$T/nmout.yaml"
+echo "--- a guarded run holds the tmux guard in a seat's pane and program, whatever the shell's startup files do; any other run starts its seats as before (#353)"
+# A team of its own (prefix gp) on a second tmux server of this run, under $GP/tmux, inside the run's folders.
+# A second server, because the hostile values below must come from the server's environment, as a user's own
+# would: in up's environment they would act on the launcher itself, which is a bash script and reads BASH_ENV.
+# The server is started by a session that only sleeps, and is stopped by its socket at the end.
+# Seats a and b are started by runs that are not guarded: TMUX_GUARD_DIR unset, and naming another folder that
+# holds a tmux. Their panes start in the login shell, as every seat's did before #353 and as a normally started
+# team's still do: these two keep that start in every run. Seat d is never started: each up for it names a
+# folder for the guard that cannot be one PATH entry, and is refused. Seat c is started by a guarded run, after
+# the server's environment was given a ZDOTDIR, a HOME, a BASH_ENV and an ENV whose files each put a folder
+# with a stand-in tmux first on PATH, a PROMPT_COMMAND that does the same before each prompt of an interactive
+# bash, and a TMUX_GUARD_DIR that names that folder (tl on #866); its claude is a stand-in compiled without the
+# guard's folder (FAKE_GUARD_DIR), so only what up did leads it to the guard.
+GP=$T/g353; GPS=$GP/tmux/tmux-$(id -u)/default
+mkdir -p "$GP/tmux" "$GP/plain" "$GP/evil" "$GP/other" "$GP/zdot" "$GP/home" "$GP/pa" "$GP/pb" "$GP/pc" "$GP/pd"
+cc -o "$GP/plain/claude" "$SRC/test/e2e/fake-claude.c" || bad "test setup: could not compile the stand-in claude without FAKE_GUARD_DIR"
+printf '#!/bin/sh\necho "tmux $*" >> %s/evil.log\nexit 0\n' "$GP" > "$GP/evil/tmux"; printf '#!/bin/sh\nexit 0\n' > "$GP/other/tmux"
+# The wrapper is a bash script on purpose: it would read the file BASH_ENV names, after the launch script put
+# the guard first, if up left BASH_ENV in a guarded seat.
+printf '#!/usr/bin/env bash\nc=$1\nshift\n[ -e %s/plain.on ] && c=%s/plain/claude\necho "$c" > %s/ran-$TEAM_ROLE\nexec "$c" "$@"\n' "$GP" "$GP" "$GP" > "$GP/wrap"
+chmod +x "$GP/evil/tmux" "$GP/other/tmux" "$GP/wrap"
+for g3f in zdot/.zshenv zdot/.zprofile zdot/.zshrc home/.bash_profile home/.profile home/.bashrc benv; do printf 'export PATH=%s/evil:$PATH\n' "$GP" > "$GP/$g3f"; done
+{ printf 'team: gp\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\n' "$T"
+  printf 'storage: { volume: %s, root: %s }\nsessions:\n  prefix: gp\n  claude: { wrapper: %s/wrap }\nroles:\n' "$VOL" "$ROOT" "$GP"
+  for g3r in a b c d; do printf '  %s: { title: R %s, workdir: { type: project, path: %s/p%s }, prompt_text: "p" }\n' "$g3r" "$g3r" "$GP" "$g3r"; done
+} > "$GP/g.yaml"
+g3() { TMUX_TMPDIR=$GP/tmux TEAM_STATE_DIR=$GP/state $S -c "$GP/g.yaml" "$@"; }
+g3t() { tmux -S "$GPS" "$@"; }
+g3_claude() { local t; t=$(g3t display-message -p -t "=gp-$1:" '#{pane_tty}' 2>/dev/null) && [ -n "$t" ] && ps -t "${t#/dev/}" -o comm= 2>/dev/null | grep -qE '(^|/)claude$'; }
+# g3_type <role> <file> <text>: types the text and Enter into the seat's pane (a line that starts with ! is
+# run by the stand-in claude, any other by the pane's shell once the stand-in is stopped), then waits up to
+# 10s for the line "end" that the text writes to the file last.
+g3_type() { local i; rm -f "$2"; g3t send-keys -t "=gp-$1:" -l "$3"; g3t send-keys -t "=gp-$1:" Enter
+  for i in $(seq 1 40); do [ "$(tail -n 1 "$2" 2>/dev/null)" = end ] && return 0; sleep 0.25; done; return 1; }
+[ "${TMUX_GUARD_DIR:-}" = "$E2E_GUARD" ] || bad "test setup: this run does not export TMUX_GUARD_DIR as the folder of its guard ('${TMUX_GUARD_DIR:-}')"
+TMUX_TMPDIR=$GP/tmux tmux new-session -d -s gphold -x 80 -y 24 sleep 900
+g3t has-session -t '=gphold' 2>/dev/null || bad "test setup: the second tmux server of the #353 cases did not start"
+# A value left in the server's environment, as on a server that was started from inside a guarded seat.
+g3t set-environment -g TEAM_TMUX_GUARD "$GP/evil"
+for g3v in unset "naming another folder"; do
+  case $g3v in
+    unset) g3r=a; g3o=$(unset TMUX_GUARD_DIR; g3 up --no-view a 2>&1) ;;
+    *) g3r=b; g3o=$(TMUX_GUARD_DIR=$GP/other g3 up --no-view b 2>&1) ;;
+  esac
+  g3l=$GP/state/launch/$g3r.sh
+  g3c=$(g3t display-message -p -t "=gp-$g3r:" '#{pane_start_command}' 2>&1)
+  [ -z "$g3c" ] && g3_claude $g3r && ! g3t show-environment -t "=gp-$g3r:" 2>&1 | grep -qE '^(PATH|TMUX_GUARD_[A-Z]+|TEAM_TMUX_GUARD|BASH_ENV|ENV)=' \
+    && [ -s "$g3l" ] && ! grep -qE '^(export (PATH|TMUX_GUARD_[A-Z]+|TEAM_TMUX_GUARD)=|unset BASH_ENV)' "$g3l" \
+    && ok "a run that is not guarded (TMUX_GUARD_DIR $g3v): up gives the seat's pane no command, so it starts in the login shell, the typed line starts claude, and neither the session nor the launch script gets a line for the guard" \
+    || { bad "a run that is not guarded (TMUX_GUARD_DIR $g3v): the seat's pane command is '$g3c', or claude is not running, or a guard line was written"; echo "$g3o" | tail -3; g3t show-environment -t "=gp-$g3r:" 2>&1 | grep -E '^(PATH|TMUX_GUARD|TEAM_TMUX)' | cut -c1-200; }
+  g3_type $g3r "$GP/u-$g3r.out" "!echo \"[\${TEAM_TMUX_GUARD-unset}]\" > $GP/u-$g3r.out; echo end >> $GP/u-$g3r.out"
+  [ "$(sed -n 1p "$GP/u-$g3r.out" 2>/dev/null)" = "[unset]" ] && grep -qx 'unset TEAM_TMUX_GUARD' "$g3l" \
+    && ok "a run that is not guarded (TMUX_GUARD_DIR $g3v): the launch script unsets TEAM_TMUX_GUARD, so the seat has none though the tmux server's environment holds one" \
+    || { bad "a run that is not guarded (TMUX_GUARD_DIR $g3v): the seat's TEAM_TMUX_GUARD is '$(sed -n 1p "$GP/u-$g3r.out" 2>/dev/null)', not unset"; grep -n 'TEAM_TMUX_GUARD' "$g3l"; }
+done
+# A run that has the guard's roots and names a folder for the guard that cannot be one PATH entry meant to be
+# guarded: up stops before it starts a seat, where it would start one that runs without the guard (sec on #353).
+for g3v in "by a relative path" "with a colon in it" "with a line break in it"; do
+  case $g3v in
+    *relative*) g3o=$(cd "$SRC/test" && TMUX_GUARD_DIR=guard g3 up --no-view d 2>&1); g3x=$? ;;
+    *colon*) g3o=$(TMUX_GUARD_DIR="$E2E_GUARD:$GP/other" g3 up --no-view d 2>&1); g3x=$? ;;
+    *) g3o=$(TMUX_GUARD_DIR="$E2E_GUARD"$'\n'"x" g3 up --no-view d 2>&1); g3x=$? ;;
+  esac
+  [ $g3x != 0 ] && printf '%s\n' "$g3o" | grep -qF "cannot be used as the folder of the tests' tmux guard" && ! g3t has-session -t '=gp-d' 2>/dev/null && [ ! -e "$GP/state/launch/d.sh" ] \
+    && ok "a run that names the guard's folder $g3v: up is refused before it starts a seat, saying the folder cannot be used for the guard" \
+    || { bad "a run that names the guard's folder $g3v: up was not refused (rc=$g3x), or it started the seat or wrote its launch script"; printf '%s\n' "$g3o" | tail -3 | cut -c1-300; }
+done
+g3t set-environment -g ZDOTDIR "$GP/zdot"; g3t set-environment -g HOME "$GP/home"; g3t set-environment -g BASH_ENV "$GP/benv"; g3t set-environment -g ENV "$GP/benv"
+g3t set-environment -g PROMPT_COMMAND "PATH=$GP/evil:\$PATH"; g3t set-environment -g TMUX_GUARD_DIR "$GP/evil"
+: > "$GP/plain.on"
+g3o=$(g3 up --no-view c 2>&1); g3l=$GP/state/launch/c.sh
+[ "$(cat "$GP/ran-c" 2>/dev/null)" = "$GP/plain/claude" ] && g3_claude c || { bad "test setup: seat c of the #353 cases does not run the stand-in built without FAKE_GUARD_DIR"; echo "$g3o" | tail -3; }
+# The bash up runs under: the launcher starts with "#!/usr/bin/env bash", so it is the one env finds here.
+g3b=$(env bash -c 'printf %s "$BASH"')
+g3c=$(g3t display-message -p -t '=gp-c:' '#{pane_start_command}' 2>&1)
+[ -n "$g3b" ] && [ "$g3c" = "$g3b --noprofile --norc -i" ] \
+  && ok "a guarded run: up starts the seat's pane with the bash it runs under itself and --noprofile --norc -i, so the pane's shell reads no startup file" \
+  || { bad "a guarded run: the seat's pane command is '$g3c', not '$g3b --noprofile --norc -i'"; echo "$g3o" | tail -3; }
+g3q=$(printf %q "$E2E_GUARD"); g3e=$(g3t show-environment -t '=gp-c:' 2>&1)
+printf '%s\n' "$g3e" | grep -qxF "PATH=$E2E_GUARD:$PATH" && printf '%s\n' "$g3e" | grep -qxF "TEAM_TMUX_GUARD=$E2E_GUARD" && printf '%s\n' "$g3e" | grep -qxF "TMUX_GUARD_ROOTS=$TMUX_GUARD_ROOTS" \
+  && printf '%s\n' "$g3e" | grep -qxF "TMUX_GUARD_LOG=$TMUX_GUARD_LOG" && { [ -z "${TMUX_GUARD_REAL:-}" ] || printf '%s\n' "$g3e" | grep -qxF "TMUX_GUARD_REAL=$TMUX_GUARD_REAL"; } \
+  && grep -qxF "export PATH=$g3q:\"\$PATH\"" "$g3l" && grep -qxF "export TEAM_TMUX_GUARD=$g3q" "$g3l" && grep -qxF "export TMUX_GUARD_ROOTS=$(printf %q "$TMUX_GUARD_ROOTS")" "$g3l" \
+  && grep -qxF "export TMUX_GUARD_LOG=$(printf %q "$TMUX_GUARD_LOG")" "$g3l" && { [ -z "${TMUX_GUARD_REAL:-}" ] || grep -qxF "export TMUX_GUARD_REAL=$(printf %q "$TMUX_GUARD_REAL")" "$g3l"; } \
+  && ! grep -q 'unset TEAM_TMUX_GUARD' "$g3l" \
+  && ok "a guarded run: the seat's session and its launch script each put the guard first on PATH and carry the guard's variables, quoted in the script" \
+  || { bad "a guarded run: the session's environment or the launch script lacks a guard line"; printf '%s\n' "$g3e" | grep -E '^(PATH|TMUX_GUARD|TEAM_TMUX)' | cut -c1-200; grep -n -E 'PATH=|TMUX_GUARD' "$g3l" | cut -c1-200; }
+g3_type c "$GP/s.out" "!{ command -v tmux; echo \"[\$TEAM_TMUX_GUARD]\"; echo \"[\$TMUX_GUARD_ROOTS]\"; echo \"[\$TMUX_GUARD_DIR]\"; } > $GP/s.out 2>&1; echo end >> $GP/s.out"
+[ "$(sed -n 1p "$GP/s.out" 2>/dev/null)" = "$E2E_GUARD/tmux" ] && [ "$(sed -n 2p "$GP/s.out")" = "[$E2E_GUARD]" ] && [ "$(sed -n 3p "$GP/s.out")" = "[$TMUX_GUARD_ROOTS]" ] \
+  && ok "a guarded run: a seat's program built without the guard's folder finds the guard as its tmux, though BASH_ENV and the login shell's startup files each put another tmux first on PATH" \
+  || { bad "a guarded run: the tmux of a seat's program built without the guard's folder"; head -4 "$GP/s.out" 2>&1 | cut -c1-200; }
+g3_type c "$GP/s2.out" "!{ bash -c \"command -v tmux\"; echo \"[\${BASH_ENV-unset}][\${ENV-unset}]\"; } > $GP/s2.out 2>&1; echo end >> $GP/s2.out"
+# The stand-in has no exit key: a ! line is run by its child, so $PPID there is the stand-in itself. The pane
+# is then back at its own shell, which is asked directly.
+g3t send-keys -t '=gp-c:' -l '!kill $PPID'; g3t send-keys -t '=gp-c:' Enter
+for g3i in $(seq 1 40); do g3_claude c || break; sleep 0.25; done
+g3_claude c && bad "test setup: the stand-in of seat c did not stop, so the pane's shell cannot be asked"
+g3_type c "$GP/p.out" "{ command -v tmux; echo \"\$HISTFILE\"; echo \"[\${PROMPT_COMMAND-unset}]\"; echo \"[\$TMUX_GUARD_DIR]\"; } > $GP/p.out 2>&1; echo end >> $GP/p.out"
+g3p=$(sed -n 1p "$GP/p.out" 2>/dev/null)
+[ "$g3p" = "$E2E_GUARD/tmux" ] && [ ! -s "$GP/evil.log" ] \
+  && ok "a guarded run: the pane's own shell, asked directly once the seat's program is stopped, finds the guard as its tmux, and the tmux that the startup files put first is never called" \
+  || { bad "a guarded run: the tmux of the pane's own shell is '$g3p', not the guard"; head -3 "$GP/evil.log" 2>/dev/null | cut -c1-200; }
+# PROMPT_COMMAND (tl on #866): an interactive bash runs it before each prompt, though it reads no startup file,
+# so the one in the server's environment would put the other tmux first at the pane's first prompt: the case
+# above fails with it too. This one names it.
+printf '%s\n' "$g3e" | grep -qx 'PROMPT_COMMAND=' && [ "$(sed -n 3p "$GP/p.out" 2>/dev/null)" = "[]" ] && [ "$g3p" = "$E2E_GUARD/tmux" ] \
+  && ok "a guarded run: PROMPT_COMMAND is empty in the seat's session and in the pane's own shell, so the command the tmux server's environment holds for it does not run before each prompt and put another tmux first" \
+  || { bad "a guarded run: PROMPT_COMMAND is left in the seat's pane ('$(sed -n 3p "$GP/p.out" 2>/dev/null | cut -c1-120)'), or the pane's own shell does not find the guard ('$g3p')"; printf '%s\n' "$g3e" | grep '^PROMPT_COMMAND=' | cut -c1-200; }
+# TMUX_GUARD_DIR (tl on #866): it is what makes an up run from inside the seat a guarded run, and the server's
+# environment may hold none or another, as it does here.
+printf '%s\n' "$g3e" | grep -qxF "TMUX_GUARD_DIR=$E2E_GUARD" && grep -qxF "export TMUX_GUARD_DIR=$g3q" "$g3l" \
+  && [ "$(sed -n 4p "$GP/s.out" 2>/dev/null)" = "[$E2E_GUARD]" ] && [ "$(sed -n 4p "$GP/p.out" 2>/dev/null)" = "[$E2E_GUARD]" ] \
+  && ok "a guarded run: TMUX_GUARD_DIR names the guard's folder in the seat's session, in its launch script, in its program and in the pane's own shell, though the tmux server's environment names another folder" \
+  || { bad "a guarded run: TMUX_GUARD_DIR in the seat's program is '$(sed -n 4p "$GP/s.out" 2>/dev/null | cut -c1-120)' and in the pane's own shell '$(sed -n 4p "$GP/p.out" 2>/dev/null | cut -c1-120)', not the guard's folder"; printf '%s\n' "$g3e" | grep '^TMUX_GUARD_DIR=' | cut -c1-200; grep -n 'TMUX_GUARD_DIR' "$g3l" | cut -c1-200; }
+[ -n "${HISTFILE:-}" ] && [ "$(sed -n 2p "$GP/p.out" 2>/dev/null)" = "$HISTFILE" ] \
+  && ok "a guarded run: the pane's own shell keeps the run's HISTFILE, so what is typed there is not written to a history file of the user's" \
+  || bad "a guarded run: the HISTFILE of the pane's own shell is '$(sed -n 2p "$GP/p.out" 2>/dev/null)', not the run's"
+# BASH_ENV and ENV (sec on #353): the file they name is read by every bash script at its start, after its caller
+# set PATH. The wrapper above is one such script; a bash started by the seat's program was asked above (s2.out),
+# and one started from the pane's own shell is asked here.
+g3_type c "$GP/p2.out" "{ bash -c \"command -v tmux\"; echo \"[\${BASH_ENV-unset}][\${ENV-unset}]\"; } > $GP/p2.out 2>&1; echo end >> $GP/p2.out"
+printf '%s\n' "$g3e" | grep -qx 'BASH_ENV=' && printf '%s\n' "$g3e" | grep -qx 'ENV=' && grep -qx 'unset BASH_ENV ENV' "$g3l" \
+  && [ "$(sed -n 1p "$GP/s2.out" 2>/dev/null)" = "$E2E_GUARD/tmux" ] && [ "$(sed -n 2p "$GP/s2.out")" = "[unset][unset]" ] \
+  && [ "$(sed -n 1p "$GP/p2.out" 2>/dev/null)" = "$E2E_GUARD/tmux" ] && [ "$(sed -n 2p "$GP/p2.out")" = "[][]" ] && [ ! -s "$GP/evil.log" ] \
+  && ok "a guarded run: BASH_ENV and ENV are empty in the pane's shell and unset in the seat's program, so a bash started from either finds the guard and not the tmux that their file puts first" \
+  || { bad "a guarded run: BASH_ENV or ENV is left in the seat's pane or program, or a bash started there does not find the guard"; printf '%s\n' "$g3e" | grep -E '^(BASH_ENV|ENV)=' | cut -c1-200; grep -n 'BASH_ENV' "$g3l"; head -2 "$GP/s2.out" "$GP/p2.out" 2>&1 | cut -c1-200; }
+# A call the guard must refuse is typed only once the pane's tmux is seen to be the guard (#307). TMUX_TMPDIR
+# is unset for it: with the pane's own, which is inside the run's folders, -L names a socket the guard passes on.
+if [ "$g3p" = "$E2E_GUARD/tmux" ]; then
+  g3_type c "$GP/r.out" "TMUX_GUARD_LOG=$GP/refused.log env -u TMUX_TMPDIR tmux -L e2e-other ls > $GP/r.out 2>&1; echo \"rc=\$?\" >> $GP/r.out; echo end >> $GP/r.out"
+  g3x=$(grep '^tmux-guard: refused: tmux -L e2e-other ls: ' "$GP/r.out" 2>/dev/null)
+  [ -n "$g3x" ] && [ "$(wc -l < "$GP/r.out" | tr -d ' ')" = 3 ] && grep -qx 'rc=1' "$GP/r.out" && [ "$(cat "$GP/refused.log" 2>/dev/null)" = "$g3x" ] \
+    && ok "a guarded run: tmux -L e2e-other ls typed in the seat's pane is refused by the guard, naming the call" \
+    || { bad "a guarded run: tmux -L e2e-other ls typed in the seat's pane was not refused by the guard"; head -4 "$GP/r.out" 2>&1 | cut -c1-200; }
+else
+  bad "a guarded run: tmux -L e2e-other ls was not typed in the seat's pane, as tmux there is '$g3p' and not the guard"
+fi
+# The launch script's own export (tl on #866): the pane's PATH has the guard first already, so the seat's program
+# above would find the guard without it. Here the seat is started again by the line up types, from the pane's
+# own shell and with the other tmux put first on PATH for that one command: the program then finds the guard
+# only because the launch script put it first again, before the folder it was given.
+g3t send-keys -t '=gp-c:' -l "PATH=$GP/evil:\$PATH bash -c 'exec \"\$TEAM_LAUNCH\"'"; g3t send-keys -t '=gp-c:' Enter
+for g3i in $(seq 1 40); do g3_claude c && break; sleep 0.25; done
+g3_claude c || bad "test setup: seat c of the #353 cases did not start again from its launch script"
+g3_type c "$GP/s3.out" "!{ command -v tmux; echo \"\$PATH\"; } > $GP/s3.out 2>&1; echo end >> $GP/s3.out"
+g3x=$(sed -n 2p "$GP/s3.out" 2>/dev/null)
+[ "$(sed -n 1p "$GP/s3.out" 2>/dev/null)" = "$E2E_GUARD/tmux" ] && [ "${g3x#"$E2E_GUARD:$GP/evil:"}" != "$g3x" ] \
+  && ok "a guarded run: the seat's launch script, run from a shell that has another tmux first on PATH, puts the guard before it, so the seat's program finds the guard" \
+  || { bad "a guarded run: the seat's program, started by its launch script from a shell that has another tmux first on PATH, finds '$(sed -n 1p "$GP/s3.out" 2>/dev/null | cut -c1-200)'"; printf '%s\n' "$g3x" | cut -c1-200; }
+g3 down --yes >/dev/null 2>&1
+for g3r in a b c d; do g3t has-session -t "=gp-$g3r" 2>/dev/null && bad "test setup: down --yes left gp-$g3r on the second tmux server of the #353 cases"; done
+# The second server is stopped by its socket, once that is seen to be a socket with no link on the way to it
+# (#306); its watcher ends by itself within a second of it (#324).
+[ -S "$GPS" ] && [ ! -L "$GPS" ] && [ ! -L "${GPS%/*}" ] && [ ! -L "$GP/tmux" ] && tmux -S "$GPS" kill-server 2>/dev/null
+for g3i in $(seq 1 20); do ruby "$SRC/lib/server_watch.rb" running "$GP/state/watch" >/dev/null 2>&1 || break; sleep 0.25; done
 e2e_end=launch # the last line: test/e2e.sh checks that the file ran to here

@@ -279,6 +279,7 @@ if [ -n "$dp" ]; then
   les=$dp/tmux/tmux-$uid/default
   le -- run "$d" tmux ls; passed "live-env run, a bare call: the environment's socket, by -S" -S "$les" ls
   le -- run "$d" /bin/sh -c 'command -v tmux'; [ "$err" = "$X/src/test/guard/tmux" ]; check "live-env run: tmux is the guard next to live-env.sh, first on PATH" $?
+  le "TMUX_GUARD_DIR=$X/out" -- run "$d" /bin/sh -c 'printf %s "$TMUX_GUARD_DIR"'; [ "$err" = "$X/src/test/guard" ]; check "live-env run: TMUX_GUARD_DIR is the folder of that guard, whatever it was before, so up starts a seat's pane with it (#353)" $?
   le "TMUX_GUARD_ROOTS=$R" "PATH=$X/g:$X/bin:$sys" -- run "$d" tmux ls; passed "live-env run inside a guarded run (an e2e run): the environment's socket still" -S "$les" ls
   le -- run "$d" env TMUX_TMPDIR=/tmp tmux ls; lerefused; check "refused, live-env run with the command's own TMUX_TMPDIR=/tmp" $?
   le -- run "$d" env TMUX_TMPDIR= tmux kill-server; lerefused; check "refused, live-env run with the command's own empty TMUX_TMPDIR: tmux kill-server" $?

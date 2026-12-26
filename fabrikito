@@ -2042,6 +2042,21 @@ cmd_up() {
   if [ -n "${TEAM_STATE_DIR+set}" ] && config_in_teams; then
     echo "ATTENTION the state folder comes from TEAM_STATE_DIR in the environment, not from the team file $(log_field "$CONFIG"), which is in $(log_field "$HERE/teams")/ (where real teams are kept): settings, prompts, notes and the message log go there, and the seats' rules are computed from it. If that is not meant: stop the seats this up starts ($SELF_Q -c $CONFIG_Q down --yes, from this same shell and with the same flags), unset TEAM_STATE_DIR, and run up again."
   fi
+  # A guarded run (#353): a run of the tests under their tmux guard (test/guard/tmux), which test/e2e.sh and
+  # test/live-env.sh run put first on PATH and name in TMUX_GUARD_DIR. Only when all of it holds: the guard's
+  # roots are set, the folder is one whole absolute PATH entry (no colon, no line break or other control
+  # character), and the tmux this up itself finds is the file in it. Then each seat's pane, its program and its
+  # tool calls are given the guard first on PATH, whatever the user's shell startup files do to PATH. Any other
+  # run, a normally started team first of all, starts its seats as it always did.
+  # A run that has the roots and names a folder that cannot be one PATH entry is stopped here, before any seat
+  # is started (sec on #353): it meant to be guarded, and its seats would run without the guard.
+  local guard=""
+  if [ -n "${TMUX_GUARD_ROOTS:-}" ] && [ -n "${TMUX_GUARD_DIR:-}" ]; then
+    case $TMUX_GUARD_DIR in
+      *:* | *[[:cntrl:]]* | [!/]*) die "TMUX_GUARD_DIR ($(log_field "$TMUX_GUARD_DIR")) cannot be used as the folder of the tests' tmux guard: it must be an absolute path with no colon and no control character. No seat was started, as its tmux would not be the guard. Start the run through test/live-env.sh run, or unset TMUX_GUARD_DIR for a run without the guard." ;;
+      *) if a=$(command -v tmux 2>/dev/null) && [ "$a" -ef "$TMUX_GUARD_DIR/tmux" ]; then guard=$TMUX_GUARD_DIR; fi ;;
+    esac
+  fi
   roles=${args:-$ROLES}
   command -v tmux >/dev/null || die "tmux not found$(host_hint tmux)"
   resolve_claude || die "$CLAUDE_ERR"
@@ -2231,6 +2246,24 @@ cmd_up() {
         echo "# seat's CLAUDE_CODE_TMPDIR out of its server even when TMPDIR was changed or unset since (sec on #644)."
         printf 'export TEAM_TMPDIR=%q\n' "$t"
       fi
+      if [ -n "$guard" ]; then
+        echo '# A guarded run (#353): the tmux guard of the tests is first on PATH again here, after whatever the'
+        echo "# pane's shell and the bash that runs this script read at startup. TEAM_TMUX_GUARD names its folder to"
+        echo '# the session start hook, which puts it first for the Bash tool too (lib/session_start.sh).'
+        echo '# BASH_ENV and ENV name a file that every bash or sh script the seat runs would read at its start, after'
+        echo '# this export: unset, so that no such file puts another tmux first (sec on #353).'
+        echo 'unset BASH_ENV ENV'
+        printf 'export PATH=%q:"$PATH"\n' "$guard"
+        printf 'export TEAM_TMUX_GUARD=%q\n' "$guard"
+        echo '# TMUX_GUARD_DIR too: an up run from inside this seat is then a guarded run as well (#353).'
+        printf 'export TMUX_GUARD_DIR=%q\n' "$guard"
+        printf 'export TMUX_GUARD_ROOTS=%q\n' "$TMUX_GUARD_ROOTS"
+        [ -z "${TMUX_GUARD_REAL+set}" ] || printf 'export TMUX_GUARD_REAL=%q\n' "$TMUX_GUARD_REAL"
+        [ -z "${TMUX_GUARD_LOG+set}" ] || printf 'export TMUX_GUARD_LOG=%q\n' "$TMUX_GUARD_LOG"
+      else
+        echo '# No guarded run (#353): the seat must not take the mark of one from the tmux server it starts on.'
+        echo 'unset TEAM_TMUX_GUARD'
+      fi
       echo "# The seat's marker (#423, docs/design-resources.md section 4, rule 3): <state folder>:<role>. It is for the"
       echo "# memory watcher, which will count a process whose parent is launchd as this seat's when its environment holds it."
       printf 'export FABRIKITO_SEAT=%q\n' "$sreal:$r"
@@ -2260,10 +2293,34 @@ cmd_up() {
     # environment as data, and the typed line is a constant that holds no byte of it. Single quotes keep that
     # line as it is in sh, bash, zsh and fish (fish takes no variable as a command name, so the line does not
     # run "$TEAM_LAUNCH" itself); the bash it starts expands the variable once, quoted, and becomes the script.
+    # A guarded run (#353) gives the pane a command of its own, as separate arguments so that no shell reads
+    # them: the bash up runs under, reading no startup file, where the user's login shell would build PATH again
+    # from its own and lose the guard. The guard is first on PATH there and its variables come with it. PATH is
+    # set twice: tmux gives the first pane of a session made this way the PATH of the client that asked for it,
+    # whatever -e says (seen on tmux 3.4 and 3.8a), and -e is what the session's later panes get.
+    # BASH_ENV and ENV are emptied for the pane: the file they name is read by the bash that the typed line
+    # starts, by the launch script and by every bash or sh script run from the pane, each time after PATH was
+    # set, so it could put another tmux first (sec on #353). The launch script unsets them for the seat.
+    # PROMPT_COMMAND is emptied too: the pane's bash is interactive and runs it before each prompt, whatever
+    # --noprofile and --norc keep it from reading, so one left in the tmux server's environment could put
+    # another tmux first there (tl on #866). A function exported into that environment is not held: bash
+    # imports it whatever these options say, and one named for any command could stand in for it, not only
+    # one named tmux (docs/testing.md, The tmux guard). TMUX_GUARD_DIR goes to the seat so that an up run
+    # from inside it is guarded as well, where the server's environment may hold none or another.
     address_clear "$r"
-    tmux_call_fresh new-session -d -s "$sess" -c "$dir" -x 220 -y 50 \
-      -e "TEAM_ROLE=$r" -e "TEAM_CONFIG=$CONFIG" -e "TEAM_SCRIPT=$SELF" ${TEAM_STATE_DIR+-e "TEAM_STATE_DIR=$STATE"} \
-      -e "TEAM_STATE_REAL=$sreal" -e "TEAM_STATE_HEX=$shex" -e "TEAM_CONFIG_HEX=$fhex" -e "TEAM_GITHUB=$GITHUB" -e "TEAM_LAUNCH=$launch"
+    if [ -n "$guard" ]; then
+      PATH="$guard:$PATH" tmux_call_fresh new-session -d -s "$sess" -c "$dir" -x 220 -y 50 \
+        -e "TEAM_ROLE=$r" -e "TEAM_CONFIG=$CONFIG" -e "TEAM_SCRIPT=$SELF" ${TEAM_STATE_DIR+-e "TEAM_STATE_DIR=$STATE"} \
+        -e "TEAM_STATE_REAL=$sreal" -e "TEAM_STATE_HEX=$shex" -e "TEAM_CONFIG_HEX=$fhex" -e "TEAM_GITHUB=$GITHUB" -e "TEAM_LAUNCH=$launch" \
+        -e "PATH=$guard:$PATH" -e "TEAM_TMUX_GUARD=$guard" -e "TMUX_GUARD_DIR=$guard" -e "TMUX_GUARD_ROOTS=$TMUX_GUARD_ROOTS" \
+        -e BASH_ENV= -e ENV= -e PROMPT_COMMAND= \
+        ${TMUX_GUARD_REAL+-e "TMUX_GUARD_REAL=$TMUX_GUARD_REAL"} ${TMUX_GUARD_LOG+-e "TMUX_GUARD_LOG=$TMUX_GUARD_LOG"} \
+        "$BASH" --noprofile --norc -i
+    else
+      tmux_call_fresh new-session -d -s "$sess" -c "$dir" -x 220 -y 50 \
+        -e "TEAM_ROLE=$r" -e "TEAM_CONFIG=$CONFIG" -e "TEAM_SCRIPT=$SELF" ${TEAM_STATE_DIR+-e "TEAM_STATE_DIR=$STATE"} \
+        -e "TEAM_STATE_REAL=$sreal" -e "TEAM_STATE_HEX=$shex" -e "TEAM_CONFIG_HEX=$fhex" -e "TEAM_GITHUB=$GITHUB" -e "TEAM_LAUNCH=$launch"
+    fi
     # A pid file that could not be written stops up (#790), but only once this seat is started: its session
     # is made, and one left at a shell would be skipped by the next up as a seat that exists. That stop also
     # skips what up does after its loop (the check for a seat held at a startup dialog, and watch_ensure), so
