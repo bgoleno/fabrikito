@@ -217,9 +217,10 @@ ROOT="Projects/_teamtest-$e2e_vname"; VOL=${TEST_VOLUME:-}
 # messaging socket (#75). This is the one list of what is cleared; add any new launcher variable here.
 # It runs before anything below exports a TEAM_* variable (TEAM_VIEW=0), or it would clear it.
 # FABRIKITO_* and the old FACTORY_* (#273): run under run-exclusive (#214), the run inherits its lock's variables; nothing in it may
-# take or skip the real lock, so the run has a lock of its own in $T. It is named under the old variable too:
-# these tests are also run on a lib from before the rename (a red run), which reads only the old name and
-# would otherwise fall back to the real lock and wait there behind the run it is part of (it happened).
+# take or skip the real lock, so the run has a lock of its own in $T. It is named under the old variable too,
+# which no lib since 0.5.0 reads (#911): these tests may still be run on a lib from before the rename (a red
+# run), which reads only the old name and would otherwise fall back to the real lock and wait there behind the
+# run it is part of (it happened).
 # E2E_LOCK_PID, E2E_LOCK_TREE and E2E_NO_LOCK (#309, above): a test/e2e.sh that a case starts must not skip
 # its lock step because this run did, nor be held to this run's tree. Nor run part of its cases because this
 # run does (E2E_AREAS, #429: read above, before the lock step). (GIT_* is not in this list: it was

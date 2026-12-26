@@ -8,7 +8,6 @@ together in one iTerm tab. Read `README.md` for the overview, `docs/` for use, a
 ## Layout
 - `fabrikito`: the launcher (bash). Commands: check, up, view, titles, status, say, flush, attach, migrate, down,
   run-exclusive.
-- `factory.sh`: the deprecated old name of the launcher (#261), a shim that prints a notice and execs `fabrikito`. Remove it after one release.
 - `lib/team_config.rb`: parses and validates a team YAML file for the script (system ruby, no gems).
 - `lib/from_label.rb`: the one reading of a `[from ...]` label, shared by the team file's kickoff check and
   `say`'s message check (#663).
@@ -54,8 +53,8 @@ together in one iTerm tab. Read `README.md` for the overview, `docs/` for use, a
   must print nothing. For a binary file `git grep` prints only `Binary file <path> matches`, which the
   last `grep` keeps: check such a file by hand. `<names>` is one pattern, `a|b|c`: your login and your name, your e-mail address,
   the user name in your home folder's path, each drive name, and the name of each other project you run
-  a team for (fabrikito's former name, `software-factory`, which the code keeps for the old lock folder,
-  #273, is not one). The `sed` removes the one allowed form, the repository's own URL, and only where the
+  a team for (fabrikito's former name, `software-factory`, which the docs and tests keep for the old lock
+  folder, #273, is not one). The `sed` removes the one allowed form, the repository's own URL, and only where the
   repository name ends there, so a name elsewhere on that line, or in a URL to `fabrikito-<x>`, still
   prints. Run the same `grep -i -E "<names>"` on the commit message too. Report the result as "name scan:
   nothing printed", never with your values filled in: they are what the scan looks for. The scan covers
@@ -65,7 +64,7 @@ together in one iTerm tab. Read `README.md` for the overview, `docs/` for use, a
   names at least one issue and links each issue it completes with its own `Closes #<n>` (one PR may close
   several issues; `Refs #<n>` for an issue it does not complete), and fills in
   `.github/pull_request_template.md`.
-- Gates: `bash -c 'rc=0; for f in "$@"; do bash -n "$f" || rc=1; done; exit $rc' gate fabrikito factory.sh lib/*.sh test/*.sh test/e2e/*.sh test/guard/tmux`,
+- Gates: `bash -c 'rc=0; for f in "$@"; do bash -n "$f" || rc=1; done; exit $rc' gate fabrikito lib/*.sh test/*.sh test/e2e/*.sh test/guard/tmux`,
   `bash -c 'rc=0; for f in "$@"; do ruby -c "$f" || rc=1; done; exit $rc' gate lib/*.rb`
   (one check for each file: `bash -n a b` and `ruby -c a b` check only `a`), `test/lint-portable.sh` (no
   platform form such as `stat -f` or `sed -i` outside `lib/platform.sh` and `lib/platform.rb` unless the line

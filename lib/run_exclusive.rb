@@ -17,13 +17,11 @@
 # another file instead (the e2e uses its own).
 #
 # The old names (#273): before the rename the folder was software-factory/ and the variables
-# FACTORY_RUN_LOCK and FACTORY_RUN_EXCLUSIVE_HELD. In 0.4.0 the old variables are still read
-# (the new one wins when both are set), and a run on the default lock also holds the old default lock
-# and writes the old holder record and variable, so that a checkout that still has the old names
-# excludes this one, and the other way round, and nests with it. It takes the old lock through the old
-# lock's own queue, after the new one, so no run of either version is passed there. Remove the
-# fallback, and the old folder with it, in the release after 0.4.0 (docs/gate.md). The old folder is
-# macOS's only (Platform.legacy_lock_dir): no Linux host ever had a lock there (#378).
+# FACTORY_RUN_LOCK and FACTORY_RUN_EXCLUSIVE_HELD. 0.4.0 still read them and also held the old default
+# lock; 0.5.0 does neither (#911). A 0.4.0 run takes this same default lock (and its slot files) first, so
+# it and a run of this version still exclude each other through it, and a 0.4.0 run nested in this one
+# finds its parent by FABRIKITO_RUN_EXCLUSIVE_HELD, the variable it reads first. Only a checkout from
+# before 0.4.0, which knows the old lock alone, no longer waits for this version, nor this version for it.
 #
 # A host may let more than one run hold the lock at once (#559): run-exclusive.slots in the lock's folder
 # holds the number (1 when absent), and FABRIKITO_RUN_SLOTS may only lower it. Each place is a lock file
@@ -94,28 +92,20 @@ die("usage: fabrikito run-exclusive [--try] -- <command> [args...]", 64) if args
 # two apart has the command mark that it started (lib/stop_gate.sh does).
 TRY_BUSY = 75
 
-lock_var = ENV["FABRIKITO_RUN_LOCK"].to_s.empty? ? "FACTORY_RUN_LOCK" : "FABRIKITO_RUN_LOCK"
-lock = ENV[lock_var].to_s
+lock = ENV["FABRIKITO_RUN_LOCK"].to_s
 # A relative path would name a different lock in each caller's folder (tl on #240).
-die("#{lock_var} must be an absolute path, not #{lock}", 64) unless lock.empty? || lock.start_with?("/")
-legacy = nil
+die("FABRIKITO_RUN_LOCK must be an absolute path, not #{lock}", 64) unless lock.empty? || lock.start_with?("/")
 default_lock = lock.empty?
 if default_lock
   home = (Etc.getpwuid(Process.uid).dir rescue nil).to_s
   die("cannot find this user's home folder in the user database, so there is no place for the lock") if home.empty?
   lock = File.join(Platform.lock_dir(home), "run-exclusive.lock")
-  # Its normal path, like the new lock's below and like an older checkout's own name for it: the nesting
-  # check compares the two as strings, and a home folder given with a "." or a doubled slash inside
-  # would otherwise make an old-name run inside this one wait for its parent for good (tl on #361).
-  old = Platform.legacy_lock_dir(home)
-  legacy = utf8(File.expand_path(File.join(old, "run-exclusive.lock"))) if old
 end
 # File.expand_path, not the Pathname spelling team_config.rb uses for configured paths (#442): on macOS it
 # leaves some invisible characters (U+200C-U+200F, U+202A-U+202E, U+FEFF) out of a FABRIKITO_RUN_LOCK that
 # holds one, but every fabrikito, an older checkout too, spells the lock this way, and one lock is shared only
-# when all of them name it alike. The home folder of the legacy lock above comes from the user database.
+# when all of them name it alike.
 lock = utf8(File.expand_path(lock))
-legacy_holder = legacy && "#{legacy}.holder"
 slots_file = File.join(File.dirname(lock), "run-exclusive.slots")
 
 # How many runs may hold the lock at once (#559). The host file run-exclusive.slots in the lock's folder
@@ -214,21 +204,11 @@ def who(rec)
   "#{shown(rec["who"])} (pid #{rec["pid"]}, in #{shown(rec["cwd"])}), holding since #{shown(rec["since"])}: #{shown(rec["cmd"])}"
 end
 
-# The holder of a lock as a waiting run reports it. In 0.4.0 the holder of the new default lock also
-# takes the old-name lock (#273), and while it waits for that one its record says so: it holds the new
-# lock but has not started its command, which can take a whole run of an older checkout. A waiting run
-# then says so and names who holds the old-name lock, rather than reporting a plain holder that seems
-# hung (#390). old_lock: the old-name lock, on the default lock only (nil for a lock named by a
-# variable, whose holder never takes the old one). This part goes with the old names after 0.4.0.
-def holder_shown(holder, old_lock)
-  rec = record(holder)
-  plain = who(rec)
-  return plain unless old_lock && holder_alive?(rec) && rec["waiting_for_old_lock"] == true
-  old = record("#{old_lock}.holder")
-  # The two records are read one after the other. If the holder took the old lock and wrote both in
-  # between, the old record is its own: it is not waiting any more, so it reads as a plain holder (tl on #441).
-  return plain if old.is_a?(Hash) && old["pid"] == rec["pid"]
-  "#{plain}. It has not started its command yet: it is waiting for the old-name lock (#{old_lock}, the lock of a checkout from before the rename), held by #{who(old)}"
+# The holder of a lock as a waiting run reports it. A 0.4.0 holder of the default lock may still be waiting for
+# the old-name lock before it starts its command (#273, #390); this version no longer knows that lock (#911), so
+# it reports such a holder as it reports any other.
+def holder_shown(holder)
+  who(record(holder))
 end
 
 # Nesting: a run-exclusive inside the command of another (a gate script that calls it again) would wait
@@ -236,11 +216,11 @@ end
 # inner call on the same lock runs its command directly, but only while the record names that pid and
 # that pid is alive. The variable alone is not enough: anything the command leaves running (a tmux
 # server started under the lock) keeps it for every shell it starts later, and those would then skip
-# the lock for good (tl on #214). The old variable FACTORY_RUN_EXCLUSIVE_HELD counts too (#273), for a
-# holder that has the old names: its lock is this one when FACTORY_RUN_LOCK named it, or the old default.
+# the lock for good (tl on #214). The old variable FACTORY_RUN_EXCLUSIVE_HELD, which 0.4.0 also read, is
+# not read (#911): a 0.4.0 parent sets this one too.
 # With more than one run at once (#559) the parent may hold any slot of the lock: the lock file itself
 # (slot 1) or <lock>.<n> (slot n), so the variable may name either (tl on #559). slots: whether a slot
-# file counts; the old-name lock has none.
+# file counts.
 # A slot file is matched as bytes, not by a pattern made from the lock's path: ruby 2.6 cannot build one
 # from a path that is not valid UTF-8, and would end the run in a stack trace before lock_dir! could
 # refuse the folder with its message (tl on #568).
@@ -258,8 +238,7 @@ def held_by_parent?(value, lk, slots = false)
 end
 
 # --slots and --holders run nothing, so they never nest: they go on to the folder's checks below (sec on #717).
-if !show_slots && !show_holders && [[ENV["FABRIKITO_RUN_EXCLUSIVE_HELD"], lock, true], [ENV["FACTORY_RUN_EXCLUSIVE_HELD"], lock, true], [ENV["FACTORY_RUN_EXCLUSIVE_HELD"], legacy, false]]
-   .any? { |value, lk, s| lk && held_by_parent?(value, lk, s) }
+if !show_slots && !show_holders && held_by_parent?(ENV["FABRIKITO_RUN_EXCLUSIVE_HELD"], lock, true)
   begin
     exec([args[0], args[0]], *args[1..-1])
   rescue SystemCallError => e
@@ -290,8 +269,8 @@ def lock_dir!(dir, parents = false)
   die("#{dir} is a symlink or not a folder, and the lock is never taken through one: remove that exact path") if st.symlink? || !st.directory?
   # The user's own and closed to others, as the queue is (#392): whoever can write in the folder can
   # replace the lock file with another, and a run that opened the new one would not wait for a run that
-  # holds the old one. Checked for every lock folder this run takes a lock in: the variable's, the
-  # default one and the old-name one. A folder made above is owner-only and passes.
+  # holds the old one. Checked for every lock folder this run takes a lock in: the variable's or the
+  # default one. A folder made above is owner-only and passes.
   if st.uid != Process.uid
     die("#{dir} is owned by another user, and the lock is never taken in it: name a lock in a folder of your own with FABRIKITO_RUN_LOCK, or have that folder moved aside")
   end
@@ -344,8 +323,8 @@ def open_bits(st, group)
   group ? (bits & 0o002) | (group[1] == 'w' ? 0o020 : 0) : bits
 end
 
-# A folder for a command in a message, quoted for a shell, to be pasted: macOS's default and old-name
-# folders are under "Application Support". Shellwords.escape raises on a name that is not UTF-8 (a Linux
+# A folder for a command in a message, quoted for a shell, to be pasted: macOS's default folder is under
+# "Application Support". Shellwords.escape raises on a name that is not UTF-8 (a Linux
 # filesystem takes one), and the refusal would end in a stack trace (see utf8 above), so such a name is
 # quoted as bytes. A valid name is not: quoting a letter's bytes one by one splits it on the screen, and
 # what the screen shows is what gets pasted.
@@ -406,9 +385,8 @@ end
 # has ended can name a pid the system has since given to another process (sec on #712). Every slot file
 # there is tried, not only the slots in force: a run that took slot 5 under a higher number keeps it after the
 # number is lowered. The number is still read through slots_in_force, so a file it refuses is refused here
-# too. On the default lock the old-name lock (#273) is tried as well, since an older checkout's run holds only
-# that one: whether or not the new folder is there, and with its own folder checked as the run checks it (sec on
-# #717). Each file is opened for writing, as the run opens it: where flock is emulated with POSIX locks (Linux on
+# too. The old-name lock of a checkout from before 0.4.0 is not tried (#911): pause moves a team of this
+# version, whose runs never take it. Each file is opened for writing, as the run opens it: where flock is emulated with POSIX locks (Linux on
 # NFS), an exclusive lock needs that (tl on #717). Exits 1 with the error on stderr when it cannot tell.
 if show_holders
   files = []
@@ -426,10 +404,6 @@ if show_holders
       die("cannot list #{dir}: #{e.message}")
     end
     files = [lock] + names
-  end
-  if legacy && (File.lstat(File.dirname(legacy)) rescue nil)
-    lock_dir!(File.dirname(legacy))
-    files << legacy
   end
   files.each do |s|
     begin
@@ -461,9 +435,10 @@ end
 lock_dir!(File.dirname(lock), default_lock)
 # The slots (#559): slot 1 is the lock file itself, slots 2..N are <lock>.2 ... <lock>.N, each a lock of
 # its own with a holder record next to it. Read after the folder's checks, as the file is in that folder.
-# A waiting run tries slots 2..N before slot 1 (tl on #559): on the default lock slot 1's holder also
-# takes the old-name lock (below), so it is the slot that can wait on an older checkout's run. Taken
-# last, it is not left holding up a free slot 2 while it waits there. With 1 the list is the lock alone,
+# A waiting run tries slots 2..N before slot 1 (tl on #559): on the default lock a 0.4.0 run in slot 1 also
+# takes the old-name lock (#273), so slot 1 is the one whose holder can wait on a checkout from before 0.4.0.
+# Taken last, it is not left holding up a free slot 2 while it waits there. This version takes no old-name
+# lock (#911), but keeps the order, which a 0.4.0 run on the same host still relies on. With 1 the list is the lock alone,
 # and everything runs as before. A slot above a lowered number is not tried; a run that took it under a
 # higher number keeps it until it ends.
 begin
@@ -644,8 +619,8 @@ def try_for(lock, files)
 end
 
 # Says why a --try run did not take the lock, and ends it with TRY_BUSY, having run nothing.
-def try_busy(what, lock, files, old_lock, queued)
-  held = files.reverse.map { |s| holder_shown("#{s}.holder", s == lock ? old_lock : nil) }.join("; and by ")
+def try_busy(what, lock, files, queued)
+  held = files.reverse.map { |s| holder_shown("#{s}.holder") }.join("; and by ")
   line = queued.zero? ? "held by #{held}" : "#{queued} run#{queued == 1 ? " is" : "s are"} waiting for it, and it is held by #{held}"
   say "busy: #{what} (#{lock}) is not free now: #{line}. The command was not run"
   exit TRY_BUSY
@@ -654,14 +629,11 @@ end
 # Waits for one lock in the order of its queue (#283), and returns the open file with the lock on it,
 # whether this run had to wait, and the file it holds. files: the lock's slot files in the order they
 # are tried (#559), the lock itself alone when there is one slot; the queue is the lock's own, one for
-# all its slots. old_name: the lock is the old default lock (#273), and the messages say so. old_lock:
-# the old-name lock that the holder of the lock itself (slot 1) may still be waiting for (holder_shown),
-# or nil. on_wait: called once, when this run finds it must wait, before its first "waiting for" line.
-def wait_for(lock, files, started, old_name, old_lock = nil, on_wait = nil)
-  what = old_name ? "the old-name lock" : "the lock"
+# all its slots.
+def wait_for(lock, files, started)
   at_once = files.size > 1 ? ", #{files.size} runs at once" : ""
   held_by = lambda do
-    files.reverse.map { |s| holder_shown("#{s}.holder", s == lock ? old_lock : nil) }.join("; and by ")
+    files.reverse.map { |s| holder_shown("#{s}.holder") }.join("; and by ")
   end
   waited = false
   reminded = Time.now
@@ -700,11 +672,10 @@ def wait_for(lock, files, started, old_name, old_lock = nil, on_wait = nil)
     now = Time.now
     line = n.zero? ? "" : "; #{n} earlier run#{n == 1 ? " is" : "s are"} waiting ahead of this one"
     if !waited
-      on_wait.call if on_wait
-      say "waiting for #{what} (#{lock}#{at_once}), held by #{held_by.call}#{line}#{old_name ? " (the lock of a checkout from before the rename)" : ""}"
+      say "waiting for the lock (#{lock}#{at_once}), held by #{held_by.call}#{line}"
       waited = true
     elsif now - reminded >= REMIND
-      say "still waiting#{old_name ? " for #{what}" : ""}, since #{started.strftime("%H:%M:%S")} (#{(now - started).round}s), for #{held_by.call}#{line}"
+      say "still waiting, since #{started.strftime("%H:%M:%S")} (#{(now - started).round}s), for #{held_by.call}#{line}"
       reminded = now
     end
     sleep LOCK_POLL
@@ -717,18 +688,12 @@ end
 started = Time.now
 if try
   f, mine, queued = try_for(lock, slot_files)
-  try_busy("the lock", lock, slot_files, legacy, queued) unless mine
+  try_busy("the lock", lock, slot_files, queued) unless mine
   waited = false
 else
-  f, waited, mine = wait_for(lock, slot_files, started, false, legacy)
+  f, waited, mine = wait_for(lock, slot_files, started)
 end
 holder = "#{mine}.holder"
-# Only slot 1's holder, the lock file itself, takes the old-name lock (tl on #559): at most one run of
-# this version is in the old queue, as before, and an older checkout's run, which knows only the old lock,
-# stands in slot 1's place. So at most the set number of runs run at once on a host with both versions.
-legacy = nil unless mine == lock
-legacy_holder = legacy && "#{legacy}.holder"
-legacy_f = nil
 
 me = Process.pid
 rec = {
@@ -740,12 +705,9 @@ rec = {
   "cwd" => utf8(Dir.pwd).scrub,
   "cmd" => utf8(args.join(" ")).scrub[0, 300],
 }
-# Each record is written as soon as its lock is held. The new one therefore exists while this run still
-# waits for the old lock, which can be a whole run of an older checkout: a run of this version that
-# waits for the new lock meanwhile is told who holds it, not "an unknown holder" (tl on #361).
+# The record is written as soon as its lock is held (tl on #361).
 # Written to a temporary name and renamed: rename replaces a link at the record's name rather than
-# writing through it, and a waiter never reads half a record. The old record (#273) is the same record:
-# an old-name run nested in this command, and an old-name waiter, read it at the old name.
+# writing through it, and a waiter never reads half a record.
 recorded = []
 write_record = lambda do |path|
   tmp = "#{path}.#{me}"
@@ -762,62 +724,14 @@ write_record = lambda do |path|
     recorded.each { |h| File.unlink(h) rescue nil }
     recorded.clear
     f.close
-    legacy_f.close if legacy_f
     die("could not write the holder record #{path} (#{e.message}), so the command was not run: remove that exact path if it is not a regular file, or make room, then run again")
   end
 end
-# A run that ends before its command started (a signal while it waits for the old lock, a refusal of
-# the old folder) takes its record with it. It still holds the lock the record is for, so the record at
-# that name can only be its own. At the normal end the records are removed further down, under the lock.
+# A run that ends before its command started (a signal, a refusal) takes its record with it. It still
+# holds the lock the record is for, so the record at that name can only be its own. At the normal end the
+# record is removed further down, under the lock.
 at_exit { recorded.each { |h| File.unlink(h) rescue nil } }
 write_record.call(holder)
-
-# In 0.4.0 (#273; the release after 0.4.0 is to remove it) a run on the default lock also holds the old
-# default lock, taken after the new one, so that a checkout with the old names, which knows only the old
-# file, waits for this run and this run waits for it. The old file has a queue of its own, the older
-# checkout's (#283), and this run takes a place in it like any run of that checkout: it passes none of
-# them, and those that come later wait behind it. Its place dates from now, not from its arrival: runs
-# of an older checkout that came in while it waited for the new lock go first.
-# The place in the old queue is taken only once the new lock is held, never before (tl on #273). A run
-# with a place in the old queue while it still waited for the new lock could stand there ahead of the
-# run that holds the new lock: each would wait for the other for good, with every run on the host
-# behind them. This way only one run of this version is ever in the old queue, and runs of an older
-# checkout never wait for the new lock, so there is no cycle. Waiting here keeps the new lock: no other
-# run of this version gets past it, and that includes a run stopped here (Ctrl-Z), which a waiter
-# elsewhere in a queue would not hold up (docs/gate.md).
-if legacy
-  lock_dir!(File.dirname(legacy), true)
-  lock_file!(legacy)
-  # While this run waits for the old lock it holds the new one but has not started its command, and the
-  # new record says so for the runs waiting for the new lock (holder_shown, #390). The record says it only
-  # once the old lock is found busy, from wait_for: a run that takes a free old lock is never reported as
-  # waiting for it, however long its checks of the old folder above take (tl on #441). Goes with the old
-  # names after 0.4.0.
-  mark_waiting = lambda do
-    rec["waiting_for_old_lock"] = true
-    write_record.call(holder)
-  end
-  if try
-    # --try (#236) takes the old-name lock as it took the new one, now or not at all, and passes no run in
-    # the old queue either. Busy: the new record goes while the new lock is still held, so it can only be
-    # this run's, and then the new lock is let go. Nothing has run.
-    legacy_f, got_old, queued = try_for(legacy, [legacy])
-    unless got_old
-      recorded.each { |h| File.unlink(h) rescue nil }
-      recorded.clear
-      f.close
-      try_busy("the old-name lock", legacy, [legacy], nil, queued)
-    end
-  else
-    legacy_f, legacy_waited, = wait_for(legacy, [legacy], started, true, nil, mark_waiting)
-    waited ||= legacy_waited
-  end
-  # Both locks are held: the new record no longer says this run waits. It is rewritten before the old
-  # record is written, so the two are not both on disk with the new one still saying it waits (a waiting
-  # run that reads them in between can still pair them: holder_shown leaves that out).
-  write_record.call(holder) if rec.delete("waiting_for_old_lock")
-  write_record.call(legacy_holder)
-end
 say "got the lock after #{(Time.now - started).round}s" if waited
 locked = f.stat
 
@@ -830,9 +744,6 @@ locked = f.stat
 # this run cannot tell the two apart. A command that cleans up on a signal must not let the second one
 # cut its cleanup short (test/e2e.sh's on_exit ignores them).
 env = { "FABRIKITO_RUN_EXCLUSIVE_HELD" => "#{mine}:#{me}" }
-# The old variable too (#273), naming the old lock: a command that runs a checkout with the old names
-# finds its parent through it.
-env["FACTORY_RUN_EXCLUSIVE_HELD"] = "#{legacy || mine}:#{me}"
 # A background job that touches the terminal gets TTIN or TTOU sent to its whole group, and this run
 # stops with its command. It must: the shell would otherwise see a job still running, and fg would hand
 # over the terminal without continuing the command. So it stays an ordinary stopped job, and from another
@@ -844,7 +755,7 @@ begin
   spawning = false
   pass_on.call(pending) if pending
 rescue SystemCallError => e
-  [holder, legacy_holder].compact.each { |h| File.unlink(h) rescue nil }
+  (File.unlink(holder) rescue nil)
   die("cannot run #{args[0]}: #{e.message}", 127)
 end
 status = nil
@@ -867,5 +778,4 @@ end
 recorded.each { |h| File.unlink(h) rescue nil }
 recorded.clear
 f.close
-legacy_f.close if legacy_f
 exit(status.exited? ? status.exitstatus : 128 + (status.termsig || 0))

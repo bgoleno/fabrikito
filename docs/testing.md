@@ -45,7 +45,7 @@ that calls the helper exported a function named `tmux`.
 
 `run` also gives the environment a run lock of its own ([#348](../../../issues/348)): `FABRIKITO_RUN_LOCK`
 names `$d/lock/run-exclusive.lock`, whatever the caller had, and so does the old name `FACTORY_RUN_LOCK`,
-which a release from before the rename reads. A `run-exclusive` inside the environment, such as the gate a
+which only a release from before the rename still reads ([#911](../../../issues/911)). A `run-exclusive` inside the environment, such as the gate a
 throwaway seat runs, then never takes a ticket in, or holds, the host's real lock
 ([One heavy run at a time](gate.md#one-heavy-run-at-a-time)), where it would wait behind the real team's
 runs. Sessions on the environment's tmux server, a throwaway team's seats among them, have the variables
@@ -254,12 +254,10 @@ On Linux:
   free, and the runs behind it wait with it. A waiting run names who holds each place. The e2e's own lock step and `fabrikito run-exclusive` follow the same
   number; a run started inside one that holds a place (a gate calling it again) takes no second place,
   and `E2E_NO_LOCK=1` still runs without the lock.
-- In 0.4.0 only one place also takes the old-name lock of a checkout from before the rename
-  ([#273](../../../issues/273)): a run of such a checkout fills that place, so the total stays within the
-  number. A run of 0.3.0 reads no number: its runs still go one at a time among themselves. Such a run
-  started inside a run of this version that holds the second place or above (a gate of an older
-  checkout, say) does not see that it is nested: it waits for the old-name lock while its parent keeps
-  that place. The same holds for a branch of 0.4.0 from before this setting.
+- A 0.4.0 run takes the same places as a run of this version, and in place 1 it also takes the old-name
+  lock of a checkout from before the rename ([#273](../../../issues/273)). This version takes no old-name
+  lock ([#911](../../../issues/911)), so a run of a checkout from before 0.4.0 does not count against the
+  number. A run of 0.3.0 reads no number: its runs still go one at a time among themselves.
 - A number lowered while runs hold the places above it does not end them: they finish, and no run that
   starts afterwards takes those places. A run already waiting when it was lowered keeps the number it
   read when it started, and may still take one of them.

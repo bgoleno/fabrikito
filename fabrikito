@@ -59,7 +59,7 @@
 set -euo pipefail
 
 # This file may be run through a symlink (relative or absolute, a chain of links, from any folder, #263):
-# follow the links to the real file before looking for lib/ next to it, as factory.sh does. A path that
+# follow the links to the real file before looking for lib/ next to it. A path that
 # loops is refused: the shell cannot start such a link at all, so the limit is a guard, not a case that
 # an e2e run can reach.
 src=${BASH_SOURCE[0]} hops=0
@@ -871,7 +871,8 @@ tmux_call_fresh() (
         CLAUDE_CODE_SESSION_ID | CLAUDE_CODE_SESSION_ATTENDED | CLAUDE_CODE_MESSAGING_SOCKET) unset "$v" ;;
         CLAUDE_CODE_MESSAGING_TOKEN | CLAUDE_CODE_DISABLE_AUTO_MEMORY) unset "$v" ;;
         # A run-exclusive holder's marker (lib/run_exclusive.rb, held_by_parent?): it counts while that pid lives,
-        # whoever carries it, so every seat's run-exclusive would skip the host lock (tl on #593).
+        # whoever carries it, so every seat's run-exclusive would skip the host lock (tl on #593). The old name is
+        # read by no run-exclusive since 0.5.0 (#911), but a 0.4.0 run still sets it, and an older checkout's reads it.
         FABRIKITO_RUN_EXCLUSIVE_HELD | FACTORY_RUN_EXCLUSIVE_HELD) unset "$v" ;;
         # The user's claude.ai sign-in, which Claude Code's docs name as theirs to set: it stays.
         CLAUDE_CODE_OAUTH_*) ;;
@@ -3176,8 +3177,8 @@ seat_unlock() { exec 9>&-; }
 #                 default) keeps no body in it (#227, #492): flush then matches only the label.
 #   <state>/say-refusals.log   time, sender, receiver and class of each refusal, with no text and no
 #                 hash: one write per line, appended
-SAY_RESEND_WINDOW=${FABRIKITO_SAY_RESEND_WINDOW:-${FACTORY_SAY_RESEND_WINDOW:-300}}   # seconds a refused text stays refused while the box still holds text (FACTORY_SAY_*, the old names, are read in 0.4.0 only: #273)
-SAY_NOTICE_COUNT=${FABRIKITO_SAY_NOTICE_COUNT:-${FACTORY_SAY_NOTICE_COUNT:-3}}   # refusals to one seat before status shows a notice
+SAY_RESEND_WINDOW=${FABRIKITO_SAY_RESEND_WINDOW:-300}   # seconds a refused text stays refused while the box still holds text (the old names of both, read in 0.4.0, are no longer read: #911)
+SAY_NOTICE_COUNT=${FABRIKITO_SAY_NOTICE_COUNT:-3}       # refusals to one seat before status shows a notice
 SAY_SEEN_MAX=8                                         # refused texts remembered per seat
 # A value that is not a whole number would make every comparison below fail quietly and turn the feature
 # off (tl on #292), so it falls back to the default.

@@ -33,7 +33,8 @@
 # That is expected, not a bug: to check the owner label from such a pane, run say with env -u TEAM_ROLE.
 #
 # run also gives the environment a run lock of its own (#348): FABRIKITO_RUN_LOCK, and the old name
-# FACTORY_RUN_LOCK that a release from before the rename reads (#273), both name <dir>/lock/run-exclusive.lock,
+# FACTORY_RUN_LOCK that only a release from before the rename still reads (#273; 0.5.0 does not, #911), so that
+# such a release run inside the environment stays off the host's lock too. Both name <dir>/lock/run-exclusive.lock,
 # whatever the caller had. A run-exclusive inside the environment (a throwaway seat's gate, say) then never
 # takes a ticket in, or holds, the host's real lock, where it would wait behind the real team's runs.
 # run-exclusive makes the lock/ folder, owner-only, in <dir>, which is the caller's alone; down removes it.

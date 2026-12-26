@@ -2637,7 +2637,9 @@ class TeamConfig
   # checkout there also gets a deny on each checkout's .state, which covers a pinned team's state reached through a
   # link there; a team that runs from one gets none, as its own notes may be reached that way (#219, #264). Like every
   # Edit deny, an accident guard: git, and a shell command that writes another way, are not stopped.
-  RELEASE_GLOBS = %w[*/fabrikito */factory.sh */lib/** */roles/** */plugin/** */teams/** */projects/**].freeze
+  # */factory.sh stays although 0.5.0 removed that file (#911): a checkout of 0.4.0 or earlier still has it, it runs
+  # that checkout's launcher, and a pinned team or an old script may still call it.
+  RELEASE_GLOBS =%w[*/fabrikito */factory.sh */lib/** */roles/** */plugin/** */teams/** */projects/**].freeze
 
   # The folder as an absolute path, or nil without the key. A value that is no absolute path stops here, so that no
   # command writes rules from it, validate or not. The form is state:'s (state_form?: /..., ~ or ~/..., no ..), so a
@@ -2881,7 +2883,9 @@ class TeamConfig
       # #781): the first is the spelling a seat would use through a linked folder.
       @path, *TeamConfig.host_path_for(@path), *TeamConfig.host_path_of(@path),
       *([prompts_common_path, prompts_project_path] + roles.values.map { |r| r['prompt'] && expand(r['prompt']) }).compact,
-      # the launcher itself, and the wrapper it runs claude through
+      # the launcher itself, and the wrapper it runs claude through. factory.sh, the launcher's old name, is no
+      # longer in the install (#911), but a script written for 0.4.0 may still call it there, so a seat may not
+      # write one in its place.
       File.join(INSTALL, 'fabrikito'), File.join(INSTALL, 'factory.sh'), File.join(INSTALL, 'lib', '**'), File.join(INSTALL, 'roles', '**'),
       # fabrikito's plugin, which every seat loads at its next start
       File.join(PLUGIN_DIR, '**'),
