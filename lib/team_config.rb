@@ -336,10 +336,13 @@ BROWSER_GRANT = 'browser'
 BROWSER_SERVER = 'claude-in-chrome'
 MCP_NAME_RE = /\A[A-Za-z0-9_-]+\z/.freeze
 # Claude Code's built-in account tools (#897): they act through the user's claude.ai account (publish a page, write
-# to its data or comments, start a cloud agent, send to a project), so they are outward-facing. They are not
-# servers: neither --strict-mcp-config nor the mcp__* deny reaches them, so a seat gets a plain deny on each one
-# its role's mcp list does not name. A name here is the tool's own, as a permission rule names it.
-ACCOUNT_TOOLS = %w[Artifact ArtifactData ArtifactComments RemoteTrigger SendToProject SendToProjectContext].freeze
+# to its data or comments, start a cloud agent, send to a project, read and write a design-system project), so
+# they are outward-facing. They are not servers: neither --strict-mcp-config nor the mcp__* deny reaches them, so a
+# seat gets a plain deny on each one its role's mcp list does not name. A name here is the tool's own, as a
+# permission rule names it. The list is fixed: an account tool a later Claude Code adds is not denied until it is
+# added here (DesignSync was found by sec's review of #897's pull request).
+ACCOUNT_TOOLS = %w[Artifact ArtifactData ArtifactComments RemoteTrigger SendToProject SendToProjectContext
+                   DesignSync].freeze
 MCP_RESERVED_NAMES = ([MCP_INHERIT, BROWSER_GRANT, BROWSER_SERVER] + ACCOUNT_TOOLS).freeze
 # What fabrikito denies itself: every optional server's tools for a seat with no grant, and the browser's for a
 # seat granted servers but not the browser. Beside the flags, so that a flag whose meaning changes in a later

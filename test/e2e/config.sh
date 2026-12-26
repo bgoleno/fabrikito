@@ -1899,24 +1899,29 @@ grep -qxF 'mcp_servers:' $T/exm/t.yaml && grep -qxF '    mcp: [docs]' $T/exm/t.y
 # deny reaches them. A seat gets a plain deny on each unless its role's mcp list names it, as it names browser.
 # What Claude Code does with that deny in the seats' mode is a live check, recorded on the pull request.
 echo "--- built-in account tools (#897)"
-AT897="Artifact ArtifactData ArtifactComments RemoteTrigger SendToProject SendToProjectContext"
+AT897="Artifact ArtifactData ArtifactComments RemoteTrigger SendToProject SendToProjectContext DesignSync"
 # a897deny <names...>: the names of AT897 that role em's settings deny, in AT897's order, on one line.
 a897deny() { local d n out=""; d=$(m242rules deny); for n in $AT897; do echo "$d" | grep -qxF "$n" && out="$out $n"; done; echo "${out# }"; }
 a897line() { TEAM_STATE_DIR=$T/state $S -c $T/v.yaml check 2>&1 | grep -E '^    tools: '; }
-A897NONE="    tools: none (the account tools Artifact, ArtifactData, ArtifactComments, RemoteTrigger, SendToProject and SendToProjectContext are denied by name)"
+A897NONE="    tools: none (the account tools Artifact, ArtifactData, ArtifactComments, RemoteTrigger, SendToProject, SendToProjectContext and DesignSync are denied by name)"
 mk ""; [ "$(a897deny)" = "$AT897" ] && [ "$(a897line)" = "$A897NONE" ] && [ "$(m242line)" = "    mcp  : none (no optional tool server and no browser tools: --strict-mcp-config, --no-chrome, deny on mcp__*)" ] \
   && ok "a seat with no grant has a deny on each built-in account tool by name, and check lists its tools as none (#897)" || { bad "a seat with no grant has a deny on each built-in account tool by name, and check lists its tools as none (#897)"; a897deny; a897line; }
 mk "" "" ", mcp: [Artifact]"; ma=$(m242args); mc=$(m242cfg)
-[ "$(a897deny)" = "ArtifactData ArtifactComments RemoteTrigger SendToProject SendToProjectContext" ] && [ "$ma" = "--plugin-dir $PLUG --strict-mcp-config --no-chrome " ] && [ -z "$mc" ] \
+[ "$(a897deny)" = "ArtifactData ArtifactComments RemoteTrigger SendToProject SendToProjectContext DesignSync" ] && [ "$ma" = "--plugin-dir $PLUG --strict-mcp-config --no-chrome " ] && [ -z "$mc" ] \
   && m242rules deny | grep -qxF 'mcp__*' && [ "$(a897line)" = "    tools: Artifact" ] && [ "$(m242line)" = "    mcp  : none (no optional tool server and no browser tools: --strict-mcp-config, --no-chrome, deny on mcp__*)" ] \
-  && ok "a role's mcp list grants one account tool: no deny on it, the other five denied, no server config, mcp__* still denied, and check lists it (#897)" || { bad "a role's mcp list grants one account tool: no deny on it, the other five denied, no server config, mcp__* still denied, and check lists it (#897)"; echo "$ma"; a897deny; a897line; m242line; }
+  && ok "a role's mcp list grants one account tool: no deny on it, the other six denied, no server config, mcp__* still denied, and check lists it (#897)" || { bad "a role's mcp list grants one account tool: no deny on it, the other six denied, no server config, mcp__* still denied, and check lists it (#897)"; echo "$ma"; a897deny; a897line; m242line; }
 mk "" "$MS242" ", mcp: [probe, RemoteTrigger, browser]"; ma=$(m242args)
-[ "$(a897deny)" = "Artifact ArtifactData ArtifactComments SendToProject SendToProjectContext" ] && [ "$ma" = "--plugin-dir $PLUG --strict-mcp-config --mcp-config=$T/state/mcp/em.json --chrome " ] \
+[ "$(a897deny)" = "Artifact ArtifactData ArtifactComments SendToProject SendToProjectContext DesignSync" ] && [ "$ma" = "--plugin-dir $PLUG --strict-mcp-config --mcp-config=$T/state/mcp/em.json --chrome " ] \
   && m242cfg | ruby -rjson -e 'exit(JSON.parse(STDIN.read)["mcpServers"].keys == ["probe"] ? 0 : 1)' && [ "$(a897line)" = "    tools: RemoteTrigger" ] && [ "$(m242line)" = "    mcp  : probe, browser (ask on its tools)" ] \
   && ok "an account tool granted beside a server and the browser: the config file holds the server only, and check lists each on its line (#897)" || { bad "an account tool granted beside a server and the browser: the config file holds the server only, and check lists each on its line (#897)"; echo "$ma"; a897deny; a897line; m242line; }
 mk "" "" ", mcp: inherit"; [ -z "$(a897deny)" ] && [ "$(a897line)" = "    tools: inherit (fabrikito denies none of the account tools; only this seat's deny rules limit them)" ] \
   && ok "mcp: inherit adds no deny on the account tools, and check says so (#897)" || { bad "mcp: inherit adds no deny on the account tools, and check says so (#897)"; a897deny; a897line; }
+# DesignSync (reads and writes a design-system project through the account; sec on #897's pull request) is one of
+# them: denied with no grant (the first case), and granted like the others.
+mk "" "" ", mcp: [DesignSync]"; [ "$(a897deny)" = "Artifact ArtifactData ArtifactComments RemoteTrigger SendToProject SendToProjectContext" ] && [ -z "$(m242cfg)" ] && [ "$(a897line)" = "    tools: DesignSync" ] \
+  && ok "a role's mcp list grants DesignSync: no deny on it, the other account tools denied, no server config, and check lists it (#897)" || { bad "a role's mcp list grants DesignSync: no deny on it, the other account tools denied, no server config, and check lists it (#897)"; a897deny; a897line; }
 reject "a server named after an account tool" "mcp_servers.Artifact: the name is reserved" "" "mcp_servers: { Artifact: { command: x } }"
+reject "a server named DesignSync" "mcp_servers.DesignSync: the name is reserved" "" "mcp_servers: { DesignSync: { command: x } }"
 reject "a grant of an account tool the team denies" "roles.em.mcp grants 'Artifact', and team deny has \"Artifact\"" "" "$(rule deny Artifact)" ", mcp: [Artifact]"
 reject "a grant of an account tool the role denies" "roles.em.mcp grants 'SendToProject', and roles.em deny has \"SendToProject\"" "" "" ", mcp: [SendToProject], $(rule deny SendToProject)"
 # Name(*) is the whole tool, as the bare name is (Claude Code's permission docs); another specifier narrows it and stays.
@@ -1924,7 +1929,7 @@ reject "a grant of an account tool the team denies as Name(*)" "roles.em.mcp gra
 accept "a grant of an account tool beside a deny with another specifier" "" "$(rule deny '"RemoteTrigger(delete *)"')" ", mcp: [RemoteTrigger]"
 # The names are Claude Code's, so a name in another case is not one of them: it is an unknown server.
 reject "an account tool's name in another case" "roles.em.mcp: unknown server 'artifact'" "" "" ", mcp: [artifact]"
-# A team file written before #897: the owner's interim team-level deny on the six names stays valid beside fabrikito's
+# A team file written before #897: the owner's interim team-level deny on the account tools stays valid beside fabrikito's
 # own, and an allow or ask on one in a seat with no grant is dropped, not refused, and named by check with the line to add.
 # (An allow with a specifier, RemoteTrigger(*), is not the deny's text, so it stays in the file, where the deny wins.)
 mk "" "permissions: { deny: [$(echo $AT897 | tr ' ' ',')] }"; out=$(TEAM_STATE_DIR=$T/state $S -c $T/v.yaml check 2>&1); rc=$?

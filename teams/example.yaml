@@ -347,8 +347,9 @@ permissions:
 # mcp_servers, and a grant beside a deny on all of that server's tools (`mcp__*` or
 # `mcp__<server>__*`, here or in the team's permissions), stop `up` and `check`.
 # Claude Code's built-in account tools (#897) are granted in the same list: `Artifact` (publish a
-# page), `ArtifactData`, `ArtifactComments`, `RemoteTrigger` (cloud agents), `SendToProject` and
-# `SendToProjectContext` act through your claude.ai account without a tool server, so every seat's
+# page), `ArtifactData`, `ArtifactComments`, `RemoteTrigger` (cloud agents), `SendToProject`,
+# `SendToProjectContext` and `DesignSync` (design-system projects) act through your claude.ai account
+# without a tool server, so every seat's
 # settings deny each one by name unless its role's `mcp:` names it: `mcp: [Artifact]`, or beside
 # servers, `mcp: [docs, Artifact]`. `mcp: inherit` adds no deny on them. `check` lists each seat's
 # on its `tools:` line. A team-level deny on these names (the interim rule) can stay, except on a

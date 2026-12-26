@@ -107,7 +107,7 @@ can change any prompt.
   seat picks up a change at its next `up`
   ([Safety](docs/safety.md#tool-servers-a-seat-is-granted)).
 - Claude Code's built-in account tools (`Artifact`, `ArtifactData`, `ArtifactComments`, `RemoteTrigger`,
-  `SendToProject`, `SendToProjectContext`) publish, write or send through your claude.ai account, so every
+  `SendToProject`, `SendToProjectContext`, `DesignSync`) publish, write or send through your claude.ai account, so every
   seat's settings deny each one unless the team file grants it: name it in the role's `mcp:` list, one line
   per seat. `check` lists each seat's on its `tools:` line
   ([Safety](docs/safety.md#account-tools-a-seat-is-granted)).

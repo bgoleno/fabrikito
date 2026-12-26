@@ -528,13 +528,14 @@ any other version.
 Claude Code has built-in tools that act through your claude.ai account without a tool server: `Artifact`
 (publish a page), `ArtifactData` and `ArtifactComments` (write to a page's data and comments),
 `RemoteTrigger` (start or manage a cloud agent), `SendToProject` and `SendToProjectContext` (send to a
-project). Each is outward-facing, and neither `--strict-mcp-config` nor the `mcp__*` deny reaches them, so
-a seat gets a plain deny on each one by name unless the team file grants it
-([#897](../../../issues/897)). The list is these six names, fixed in fabrikito: an account tool a later
-Claude Code adds is not denied until it is added there, so the default is not a complete list.
+project), and `DesignSync` (read, create and write a design-system project). Each is outward-facing, and
+neither `--strict-mcp-config` nor the `mcp__*` deny reaches them, so a seat gets a plain deny on each one by
+name unless the team file grants it ([#897](../../../issues/897)). The list is these seven names, fixed in
+fabrikito: an account tool a later Claude Code adds is not denied until it is added there, so the default is
+not a complete list.
 
 - **Granting one.** Name it in the role's `mcp:` list, as written above, beside any servers and `browser`:
-  `mcp: [Artifact]`, one line per seat. That seat has no deny on it; the other five stay denied, and so does
+  `mcp: [Artifact]`, one line per seat. That seat has no deny on it; the other six stay denied, and so does
   every tool server the list does not name. The names are Claude Code's, in its case: `artifact` is not one,
   and stops `up` and `check` as an unknown server. No server may be named after one.
 - **`check`** shows each seat's account tools on its `tools:` line, under its `mcp  :` line: `none`, the
@@ -550,8 +551,9 @@ Claude Code adds is not denied until it is added there, so the default is not a 
   beside a grant narrows the tool and is kept.
 - **What the deny does,** seen live in `bypassPermissions` (Claude Code 2.1.316): a tool denied by name is not
   in the session at all. It is not in the tool list, and a tool search finds no match for it, so the seat
-  cannot call it. A seat granted `Artifact` and `RemoteTrigger` had both, and only those two of the six. In
-  print mode (`claude -p`) Claude Code offers none of the `Artifact` tools, whatever the grant.
+  cannot call it. A seat granted `Artifact` and `RemoteTrigger` had both, and only those two of the six
+  checked. In print mode (`claude -p`) Claude Code offers none of the `Artifact` tools, whatever the grant.
+  `DesignSync` was added to the list after that run and was not run live; its deny is the same plain rule.
 
 A grant decides what the seat's own session loads when it starts. Like the other rules it is an accident
 guard: it does not limit what a granted server can reach once it runs, nor what a command the seat runs
