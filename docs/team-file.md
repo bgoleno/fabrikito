@@ -57,7 +57,9 @@ the reference for each key, and the file to copy.
 - `message_check` (optional, [#332](../../../issues/332)): `off` (the default, and when absent), `warn` or
   `enforce`. With `warn`, `up` makes a team key in `<state>/key/` before any seat starts, and a full `down`
   removes it; a seat's message to a teammate goes out tagged with it ([#333](../../../issues/333),
-  [Tagged messages](messaging.md#tagged-messages)), and no message is checked yet. `check` shows the mode
+  [Tagged messages](messaging.md#tagged-messages)), and each seat checks every peer's message as it arrives,
+  marking it verified or not and blocking none ([#334](../../../issues/334),
+  [Checked on arrival](messaging.md#checked-on-arrival)). `check` shows the mode
   on its `messages` line when it is not `off`, and `status` says whether a key exists and since when.
   Every command refuses a value that is no mode (YAML reads a bare `on` or `yes` as `true`, which is
   refused; a bare `off` is `off`). `check` and `up` also refuse `enforce`, and a key folder or file that is
