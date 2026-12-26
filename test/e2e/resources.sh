@@ -147,12 +147,14 @@ cc -o $T/rsjob $T/rsjob.c || bad "the job stand-in did not compile"
 # rs_reap stops every process of this run's tags: a job outlives its seat's stand-in when the team goes down.
 rs_id=$(cd $T/.. && basename "$PWD")
 # The job is the one tagged process of this user's, not a zombie and not a shell, that is no other tagged
-# process's parent: on CI's macOS 26 a job typed into a seat showed two processes with its tag, the job and one
-# just above it (#885), and the first by pid was not the job. rs_tags lists every tagged process, for a failure.
+# process's parent. On CI's macOS 26 an earlier rs_tag read a pid one below the job's (#885): its own awk, whose
+# argv held the tag, run before the job had started. rs_tags lists every tagged process, for a failure.
 # The tag reaches awk through its environment: macOS's awk rewrites `-v t=<tag>` in its own argv, and ps then shows
 # that awk with the tag as its last word, a tagged process.
+# rs_tag fails when it finds none, so that rs_wait waits for the job: on a slow host (CI's macOS) the job starts
+# well after it is typed into the seat, and a case that read the pid at once read none (#885).
 rs_tag() { ps -ax -o pid=,ppid=,uid=,stat=,args= | RS_T="$1" RS_U="$(id -u)" awk '$NF == ENVIRON["RS_T"] && $3 == ENVIRON["RS_U"] && $4 !~ /^Z/ && $5 !~ /(^|\/)(ba|z|da)?sh$/ { c[$1] = 1; pp[$1] = $2 }
-  END { for (p in pp) if (pp[p] in c) delete c[pp[p]]; for (p in c) { print p; exit } }'; }
+  END { for (p in pp) if (pp[p] in c) delete c[pp[p]]; for (p in c) { print p; exit 0 } exit 1 }'; }
 rs_tags() { echo "processes tagged $1 (pid ppid uid stat args):"; ps -ax -o pid=,ppid=,uid=,stat=,args= | RS_T="$1" awk '$NF == ENVIRON["RS_T"]' | cut -c1-200; }
 rs_reap() { ps -ax -o pid=,args= | awk -v s=".$rs_id" '{ t = $NF; if (length(t) > length(s) && substr(t, length(t) - length(s) + 1) == s) print $1 }' | while read -r p; do kill "$p" 2>/dev/null; done; }
 rs_job() { tmux -S "$RSS" send-keys -t "=rs-$1:" -l "!exec '${4:-$T/rsjob}' $2 secret-cmd-423 '[from owner] cmdline' $3"; tmux -S "$RSS" send-keys -t "=rs-$1:" Enter; }
@@ -223,6 +225,18 @@ rs_obn && ! grep -qF "	ob	$rs_b	" $T/rs/resources.log \
        ps -ax -o pid=,ppid=,args= | awk -v r="${rs_obp:-0}" '{ pp[$1] = $2; line[$1] = $0 } END { for (p in pp) { q = p; while (q in pp && q != r && q > 1) q = pp[q]; if (q == r) print substr(line[p], 1, 140) } }'
        ruby $rs_rb footprint "${rs_b:-1}"; sleep 10; echo "10 s later:"; tail -3 $T/rs/resources.log; }
 kill "$rs_b" 2>/dev/null
+# A seat's process that has ended but is not reaped yet (a zombie) is gone, not unreadable: on Linux kill -0 still
+# finds it while its memory can no longer be read (CI's Linux gate, #885). A job here leaves one for a while.
+rs_job oa 0 rs-z-423.$rs_id "$(command -v ruby)' -e 'fork {}; sleep 30"
+rs_zp() { rs_z=$(rs_tag rs-z-423.$rs_id) && rs_zc=$(ps -ax -o pid=,ppid=,stat= | RS_P="$rs_z" awk '$2 == ENVIRON["RS_P"] && $3 ~ /^Z/ { print $1; exit 0 } END { exit 1 }') && [ -n "$rs_zc" ]; }
+if rs_wait rs_zp; then
+  sleep 3
+  ! grep -F "	oa	$rs_zc	" $T/rs/resources.log | grep -qF "not sampled" \
+    && ok "a seat's process that has ended and waits to be reaped is not logged as unreadable" || { bad "a zombie logged as unreadable (pid $rs_zc)"; grep -F "	oa	$rs_zc	" $T/rs/resources.log; }
+else
+  bad "the job that leaves a zombie did not start or left none (job pid '${rs_z:-}')"; tmux -S "$RSS" capture-pane -p -t '=rs-oa:' | grep . | tail -3; rs_tags rs-z-423.$rs_id
+fi
+kill "$rs_z" 2>/dev/null
 # Every process of these seats is the run's own, so each footprint can be read: a process logged as unreadable
 # is one that ended between the listing and the read (the seats' commands here are short), which is gone, not
 # unreadable.

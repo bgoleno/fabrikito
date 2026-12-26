@@ -222,10 +222,11 @@ module Resources
     [prot, jobs]
   end
 
-  # Whether the pid no longer exists. Another user's process (EPERM) exists.
+  # Whether the pid no longer exists, or has ended and waits to be reaped (a zombie: kill -0 finds it, but it holds
+  # no memory to read). Another user's process (EPERM) exists.
   def gone?(pid)
     Process.kill(0, pid)
-    false
+    Platform.zombie?(pid)
   rescue Errno::ESRCH
     true
   rescue SystemCallError

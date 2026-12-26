@@ -483,6 +483,18 @@ module Platform
     nil
   end
 
+  # Whether a process has ended but not been reaped yet (a zombie). Linux: the state in /proc/<pid>/stat is Z or X;
+  # such a process has no memory left, so its smaps_rollup cannot be read while kill -0 still finds it. macOS: false,
+  # since proc_pidinfo fails for a zombie, so processes never lists one, and proc_pid_rusage reads it as 0.
+  def zombie?(pid, on = os)
+    return false if on == :macos
+
+    stat = File.binread("/proc/#{Integer(pid)}/stat")
+    %w[Z X].include?(stat[(stat.rindex(')') + 2), 1])
+  rescue SystemCallError, ArgumentError, TypeError
+    false
+  end
+
   # A process's executable name as bytes (binary), or nil: macOS proc_name (the program file's name, up to 32
   # bytes), Linux /proc/<pid>/comm (up to 15). It may hold any byte, a newline included: a caller escapes it.
   def exe_name(pid, on = os)
