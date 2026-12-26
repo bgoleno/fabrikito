@@ -2729,8 +2729,11 @@ class TeamConfig
     # submitted, so it is the log's content under another name: the same deny, for the same seats
     # (sec on #292). say and flush run as the launcher, not through a seat's Read tool.
     say = File.join(state_dir, 'say')
+    # The records of the team's tmux server's stops (#325) hold cut command lines of the user's processes, other
+    # teams' among them: the EM and the owner read them, as they do the log (owner decision on #325).
+    stops = File.join(state_dir, 'watch', 'stops')
     spell = ->(f) { [spelled(f), real_path(f)].uniq.map { |p| glob_escape(p) } }
-    spell.call(log).map { |e| "Read(/#{e})" } + spell.call(say).map { |e| "Read(/#{e}/**)" }
+    spell.call(log).map { |e| "Read(/#{e})" } + [say, stops].flat_map { |d| spell.call(d).map { |e| "Read(/#{e}/**)" } }
   end
 
   # A `permissions:` mapping (team level or a role's), checked. `where` names it in errors.
@@ -2836,6 +2839,11 @@ class TeamConfig
       File.join(state_dir, 'messages-trace.log'),
       # the memory watcher's log (#423), a record of what it saw and did, as the message log is of messages
       File.join(state_dir, 'resources.log'),
+      # the state folder's records no seat writes (#325): the watcher's folder (its lock, the server it watches, down's
+      # mark and the records of stops), the team's own tmux folder (its socket and server.pid), say's records and its
+      # refusal log. A seat cannot then remove say/box-* or say/paste-*: on a new host the owner's terminal does.
+      File.join(state_dir, 'watch', '**'), File.join(state_dir, 'tmux', '**'), File.join(state_dir, 'say', '**'),
+      File.join(state_dir, 'say-refusals.log'),
       # the record of the team file that started the state folder (#646): what lets a throwaway run in, or not
       state_record_path,
       # the team file, its host file (#768: it sets the wrapper and the state folder; denied whether or not it
@@ -3324,7 +3332,7 @@ class TeamConfig
       memo = if mem.empty? then ''
              else ", Edit deny on the repository's auto-memory folder#{own.empty? ? '' : " and on that of #{log_field(own.first)}"} (#{mem.size} spellings)"
              end
-      log = (merged['deny'] & logs).empty? ? '' : ', Read deny on the message log'
+      log = (merged['deny'] & logs).empty? ? '' : ', Read deny on the message log, say\'s records and the records of the tmux server\'s stops'
       triage = if triage_holder?(id) then ', Edit and Read allow on the triage record folder'
                elsif id == LOG_READER then ', Read allow and Edit deny on the triage record folder'
                else ', Edit and Read deny on the triage record folder'

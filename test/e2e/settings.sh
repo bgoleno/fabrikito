@@ -4,12 +4,12 @@
 # Uses the running seats. Restarts em.
 echo "--- generated settings"
 # The user's rules, in team-then-role order, without duplicates. Rules the launcher adds itself
-# (Edit denies on its own files, the Read rules on the log, say's records (#212) and the triage folder, the Read denies
+# (Edit denies on its own files, the Read rules on the log, say's records (#212), the records of the tmux server's stops (#325) and the triage folder, the Read denies
 # on the log, triage records, notes and team key (#332) of secstate, the e2e's other team beside $T/state, #197, the
 # Bash denies on tmux kill-server and kill-session, #308, with their short forms and pkill and killall tmux, #358, and the Read denies on the team file's own default
 # folder <install>/.state/tt (its key folder too, #332), which is not the folder in use: this run names its state folder in TEAM_STATE_DIR)
 # are checked separately, so they are left out of these lists.
-perms() { ruby -rjson -e 'p = JSON.parse(File.read(ARGV[0]))["permissions"] || {}; %w[deny ask allow].each { |k| l = (p[k] || []).reject { |r| r.start_with?("Edit(//", "Bash(git push ", "Bash(git -C ", "Bash(tmux ", "Bash(env ", "Bash(pkill ", "Bash(killall ") || r =~ %r{\ARead\(//.*/state/(messages\.log|(triage|say)/\*\*)\)\z} || r =~ %r{\ARead\(//.*/secstate/(messages\.log|(triage|notes|key)/\*\*)\)\z} || r =~ %r{\ARead\(//.*/\.state/tt/(messages\.log|(triage|notes|say|key)/\*\*)\)\z} }; puts "#{k}=#{l.join(" | ")}" }; puts "disable=#{p["disableBypassPermissionsMode"]}"' "$1" 2>&1; }
+perms() { ruby -rjson -e 'p = JSON.parse(File.read(ARGV[0]))["permissions"] || {}; %w[deny ask allow].each { |k| l = (p[k] || []).reject { |r| r.start_with?("Edit(//", "Bash(git push ", "Bash(git -C ", "Bash(tmux ", "Bash(env ", "Bash(pkill ", "Bash(killall ") || r =~ %r{\ARead\(//.*/state/(messages\.log|(triage|say|watch/stops)/\*\*)\)\z} || r =~ %r{\ARead\(//.*/secstate/(messages\.log|(triage|notes|key)/\*\*)\)\z} || r =~ %r{\ARead\(//.*/\.state/tt/(messages\.log|(triage|notes|say|key)/\*\*)\)\z} }; puts "#{k}=#{l.join(" | ")}" }; puts "disable=#{p["disableBypassPermissionsMode"]}"' "$1" 2>&1; }
 # rules <file> <deny|ask|allow>: one rule per line
 rules() { ruby -rjson -e 'puts((JSON.parse(File.read(ARGV[0]))["permissions"] || {})[ARGV[1]] || [])' "$1" "$2"; }
 want_em='deny=Read(//**/.env) | Bash(touch tt-deny*)
@@ -671,6 +671,25 @@ for sp in "$RT" "$T"; do
   echo "$w2deny" | grep -qxF "Read(/$sp/state/say/**)" || sd="$sd w2-not-denied($sp)"
 done
 [ -z "$sd" ] && ok "say's record folder: Read denied to w1 and w2 (both spellings), readable by em" || { bad "say record read rules:$sd"; }
+# The state folder's records no seat writes (#325): the watcher's folder, the team's own tmux folder (socket and
+# server.pid), say's records and its refusal log get an Edit deny on every seat, em included, in both spellings.
+# The record of a stop (watch/stops/) holds cut command lines of the user's processes (owner decision on #325): a
+# Read deny on it for every seat but em, as for the message log.
+srd=""
+for sp in "$RT" "$T"; do
+  for r in em w1 w2; do
+    srdd=$(if [ $r = w2 ]; then echo "$w2deny"; else rules $T/state/settings/$r.json deny; fi)
+    for rule in "Edit(/$sp/state/watch/**)" "Edit(/$sp/state/tmux/**)" "Edit(/$sp/state/say/**)" "Edit(/$sp/state/say-refusals.log)"; do
+      printf '%s\n' "$srdd" | grep -qxF "$rule" || srd="$srd $r-lacks:$rule"
+    done
+    case $r in
+      em) printf '%s\n' "$srdd" | grep -qxF "Read(/$sp/state/watch/stops/**)" && srd="$srd em-denied-stops($sp)" ;;
+      *) printf '%s\n' "$srdd" | grep -qxF "Read(/$sp/state/watch/stops/**)" || srd="$srd $r-not-denied-stops($sp)" ;;
+    esac
+  done
+done
+[ -z "$srd" ] && ok "watch/, tmux/, say/ and say-refusals.log: Edit denied to every seat (both spellings); the stop records in watch/stops/: Read denied to w1 and w2, readable by em (#325)" \
+  || bad "the state records' denies (#325):$srd"
 # check names the Read deny for the seats that have it, and keeps it out of the protected-path count.
 # w1's team and role denies hold no Edit rule, so its protected paths are its Edit denies but the notes
 # and the auto-memory folder (#112) and the triage folder (#138), which check names on their own, and the one

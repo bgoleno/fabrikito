@@ -136,7 +136,28 @@ whether `down` did it ([#324](../../../issues/324)).
   (`watcher: running, pid <n>`).
 - **Where the record is.** `<state>/watch/stops/<time>.txt`, owner-only, one file per stop: the time the
   watcher saw it, its check interval (how much earlier the stop may have come), the socket, the server's
-  pid and start time, how long it ran, the team file, and the class.
+  pid and start time, how long it ran, the team file, and the class. Every seat's settings deny editing
+  `<state>/watch/`, and every seat but the EM reading `stops/`, since a snapshot holds other processes'
+  command lines (the owner's decision on [#325](../../../issues/325)): a seat looking into a stop asks the EM for the lines.
+- **The process snapshot** ([#325](../../../issues/325)). The record of an `unexpected` stop ends with a
+  `processes:` line and one line per process: what was running a moment after the stop. It never says who
+  made the call: tmux logs no `kill-server`, and the process that made it is usually gone by then. What is
+  left is the script still running and the folder it runs in, which names the seat. The record of when is
+  written first and again with the snapshot, so a listing that hangs or fails leaves it whole.
+  - **Which processes:** the user's own whose command is `tmux`, `fabrikito` (or `factory.sh`), `test/e2e.sh`
+    or `test/live-env.sh` (also when a shell or an interpreter runs it, as for a stand-in script), or whose
+    first three arguments after that name the team's socket. The match is on the command and its first
+    arguments, never the whole line: every seat's `claude` carries its prompt as one argument, and the
+    prompt names tmux, so a match on the whole line would list every seat of every team. Words are split at
+    spaces, so a command whose path holds a space is matched by its first word only.
+  - **Each line:** the pid, the parent pid, the start time in UTC, the working folder (`?` when it cannot be
+    read: `/proc/<pid>/cwd` on Linux, `lsof` on macOS), and the command line as `ps` gives it, cut to 300
+    characters with `...` after a cut, every value escaped. Never the environment. At most 200 processes,
+    then a line saying how many more matched.
+  - **Its limit:** 5 seconds for the whole snapshot. A listing that takes longer is stopped, and the record
+    says `processes: not listed: the process listing did not finish within 5 s`; one that cannot run says
+    `processes: not listed: ps could not run`; with no match, `processes: none of the user's processes matched`.
+    An `expected` stop has no snapshot.
 - **What each class means.**
   - `expected`: `down` stopped the last of the team's seats, and the server ended with them. The record
     names who ran `down`: a role (from `TEAM_ROLE`), or a shell with no `TEAM_ROLE` (your terminal, or a
@@ -325,8 +346,9 @@ The move, end to end:
    `./fabrikito pause --yes` checks that every seat's note is there and its work is pushed, and that no
    run of the team's holds the run lock, then runs `down` and writes a resume record for each worktree
    seat in `resume/`: its branch, head, base and remote ([Commands](commands.md#the-commands)).
-3. **Carry the state folder** to the new host, without `bin/`, `say/box-*` and `say/paste-*`. With
-   `rsync`, from the old host:
+3. **Carry the state folder** to the new host, without `bin/`, `say/box-*` and `say/paste-*`. If those
+   two were carried anyway, remove them from your own terminal before the first `up`, not from a seat: every
+   seat's settings deny editing `say/` ([#325](../../../issues/325)). With `rsync`, from the old host:
 
    ```sh
    rsync -a --exclude '/bin/' --exclude '/say/box-*' --exclude '/say/paste-*' \

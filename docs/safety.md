@@ -90,6 +90,14 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   yet submitted, #212), for every seat but the role with id `em`: the log holds every `SendMessage` in full. A
   team with no `em` role has the deny on every seat. This is an accident guard, not a boundary: every
   seat runs as the same OS user (#29), and a command that reads the file some other way is not stopped;
+- an `Edit` deny, for every seat, on the state folder's records that only fabrikito writes
+  ([#325](../../../issues/325)): the watcher's folder `watch/` (its lock, the server it watches, `down`'s
+  mark and the records of the tmux server's stops), the team's own tmux folder `tmux/` (its socket and
+  `server.pid`), `say/` and `say-refusals.log`, in both spellings. A record of a stop can hold a snapshot of
+  the user's processes, cut command lines of other teams' among them, so `watch/stops/` also has a `Read`
+  deny for every seat but the role with id `em`, as the message log has (the owner's decision on #325). A
+  seat can no longer remove `say/box-*` or `say/paste-*`: on a new host your own terminal does
+  ([Moving a team to another host](how-it-works.md#moving-a-team-to-another-host));
 - rules on the security-triage record folder, `.state/<team>/triage/` (#138), where the
   `fabrikito:security-triage` skill has a security seat write its records. A record can hold an unfixed
   medium-or-higher finding. The folder is outside every working directory, so without a rule each

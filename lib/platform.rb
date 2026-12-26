@@ -446,6 +446,83 @@ module Platform
     s.empty? ? nil : s
   end
 
+  # A command's output, read for at most secs seconds and max bytes: nil when it could not start, :timeout when
+  # it had not ended by then. The command runs in a process group of its own, and a KILL to that group stops it and
+  # whatever it started, so a listing that hangs outlives no caller (#325). Its standard error is dropped.
+  def run_limited(env, argv, secs, max = 4 << 20)
+    io = IO.popen(env, argv, err: File::NULL, pgroup: true)
+    out = +''
+    deadline = Time.now + secs
+    loop do
+      left = deadline - Time.now
+      if left <= 0 || !IO.select([io], nil, nil, left)
+        begin
+          Process.kill('KILL', -io.pid)
+        rescue SystemCallError
+          nil
+        end
+        io.close
+        return :timeout
+      end
+      begin
+        out << io.read_nonblock(65_536)
+        out = out.byteslice(0, max) if out.bytesize > max
+      rescue IO::WaitReadable
+        next
+      rescue EOFError
+        break
+      end
+    end
+    io.close
+    out
+  rescue SystemCallError, IOError
+    nil
+  end
+
+  # The user's own processes as ps lists them, in the C locale with start times in UTC, for the snapshot in the
+  # record of a stop (#325): [pid, parent pid, start, command line] each, the command line as ps gives it (-ww: not cut
+  # to a width), never the environment. ps prints the same columns on macOS and on Linux's procps. nil when ps could not
+  # run or failed, :timeout when it had not ended within secs.
+  def processes(secs)
+    out = run_limited({ 'LC_ALL' => 'C', 'TZ' => 'UTC0' }, ['ps', '-A', '-ww', '-o', 'uid=,pid=,ppid=,lstart=,args='], secs)
+    return out unless out.is_a?(String)
+
+    uid = Process.uid.to_s
+    out.b.each_line.map do |l|
+      # uid pid ppid, then lstart's five fields ("Sat Dec 13 05:31:02 2026"), then the command line as it is.
+      f = l.chomp.sub(/\A\s+/, '').split(/\s+/, 9)
+      next unless f.size == 9 && f[0] == uid && f[1] =~ /\A\d+\z/ && f[2] =~ /\A\d+\z/
+
+      [f[1].to_i, f[2].to_i, "#{f[3..7].join(' ')} UTC", f[8]]
+    end.compact
+  end
+
+  # Each process's working folder, a Hash of pid to path, for the pids given, within secs seconds; a pid whose folder
+  # cannot be read is not in it. Linux: the /proc/<pid>/cwd link. macOS: lsof, one call for every pid (-F: p<pid> and
+  # n<path> lines). {} when lsof does not end in time (#325).
+  def proc_cwds(pids, secs, on = os)
+    return {} if pids.empty?
+
+    if on == :linux
+      return pids.each_with_object({}) do |p, h|
+        h[p] = File.readlink("/proc/#{p}/cwd")
+      rescue SystemCallError
+        nil
+      end
+    end
+    lsof = File.executable?('/usr/sbin/lsof') ? '/usr/sbin/lsof' : 'lsof'
+    out = run_limited({ 'LC_ALL' => 'C' }, [lsof, '-w', '-a', '-d', 'cwd', '-p', pids.join(','), '-Fn'], secs)
+    return {} unless out.is_a?(String)
+
+    cur = nil
+    out.b.each_line.each_with_object({}) do |l, h|
+      l = l.chomp
+      if l.start_with?('p') then cur = l[1..-1].to_i
+      elsif l.start_with?('n') && cur then h[cur] ||= l[1..-1]
+      end
+    end
+  end
+
   # The command that removes a folder's whole ACL, for a message. On macOS it clears the files in it too,
   # the lock file's included, since a file's own ACL can let others remove it.
   def acl_clear(on = os)
