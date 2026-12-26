@@ -3742,7 +3742,7 @@ class TeamConfig
   def warnings
     held_message_warnings + merge_warnings + triage_warnings + state_warnings + note_deny_warnings + release_warnings + memory_warnings + limit_warnings +
       git_dir_warnings +
-      project_settings_warnings + workdir_warnings
+      project_settings_warnings + workdir_warnings + project_folder_warnings
   end
 
   # Two project roles on one folder (#411): allowed, as a project folder is not made or set up by up, but
@@ -3752,6 +3752,253 @@ class TeamConfig
       "note: roles.#{o} and roles.#{id} work in one folder (#{log_field(workdir(o))}): their seats share every file in it, " \
         'uncommitted work included.'
     end
+  end
+
+  # A project seat's folder against the stop gate and the team's repository (#408). Both are read from files, as
+  # #memory_root reads a checkout, so check runs nothing in a folder fabrikito does not own (no git, whose config
+  # there can name programs to run, core.fsmonitor among them) and writes nothing there.
+  # - A role with gate_on_stop whose stops lib/stop_gate.sh would let through ungated gets a warning: its folder
+  #   cannot be entered (the gate's cd fails), or neither its path as configured nor its real path has a .git in it
+  #   or in a folder above. The gate asks git first, which reads the real path, and on a failure walks the path it
+  #   entered by (dotgit); a .git git cannot read is gated (#118), so it gets no warning. If the gate's rule for "in
+  #   a repository" changes, this must follow it.
+  # - A project seat whose folder is in a repository gets a note when origin's URL does not contain repo.github, the
+  #   match up makes on the main checkout's origin (setup_refusal in fabrikito), or when there is no origin; and a
+  #   note that check could not tell when the repository's config cannot be read for sure (#origin_url), never a pass.
+  def project_folder_warnings
+    roles.keys.select { |id| workdir_type(id) == 'project' }.flat_map do |id|
+      [project_gate_warning(id, workdir(id)), project_origin_note(id, workdir(id))].compact
+    end
+  end
+
+  def project_gate_warning(id, dir)
+    return nil unless gate_on_stop?(id)
+
+    unless File.directory?(dir) && File.executable?(dir)
+      return "warning: #{id}: gate_on_stop is set, but its folder (#{log_field(dir)}) cannot be entered, so the stop gate will not run on its stops."
+    end
+    return nil if [dir, real_path_or_bytes(dir)].uniq.any? { |p| dot_git_above?(p) }
+
+    "warning: #{id}: gate_on_stop is set, but its folder (#{log_field(dir)}) is not in a git work tree, so the stop gate will not run " \
+      'on its stops: lib/stop_gate.sh lets a stop through ungated outside a repository.'
+  rescue SystemCallError, ArgumentError, EncodingError => e
+    "warning: #{id}: check could not tell whether the stop gate runs on its stops (#{log_field(dir)}: #{log_field(e.message)})."
+  end
+
+  # Whether path p or a folder above it holds a .git of any kind, a link that leads nowhere included, as the stop
+  # gate's dotgit tests it ([ -e ] || [ -L ]), or is itself a bare repository's folder: git answers there (rev-parse
+  # exits 0), so the gate runs (sec2 on #886).
+  def dot_git_above?(path)
+    d = path
+    loop do
+      g = File.join(d, '.git')
+      return true if File.exist?(g) || File.symlink?(g) || bare_git_dir?(d)
+      return false if File.dirname(d) == d
+
+      d = File.dirname(d)
+    end
+  end
+
+  def project_origin_note(id, dir)
+    return nil unless File.directory?(dir)
+
+    # The real path, as git reads it.
+    found = repo_git_dirs(real_path_or_bytes(dir))
+    return nil if found.nil?
+
+    gd, common, why = found
+    url, why = origin_url(gd, common) unless why
+    gh = "#{log_field(github)} (repo.github)"
+    return "note: #{id}: check could not tell whether its folder (#{log_field(dir)}) is a clone of #{gh}: #{why}." if why
+    if url.nil?
+      return "note: #{id}: its folder (#{log_field(dir)}) is in a git repository with no origin, so it is not a clone of #{gh}. " \
+             'Most likely the team file names the wrong folder.'
+    end
+    return nil if url.b.include?(github.b)
+
+    "note: #{id}: its folder (#{log_field(dir)}) is in a git repository whose origin (#{log_field(url)}) does not contain #{gh}, " \
+      "the match up makes on the main checkout's origin. Most likely the team file names the wrong folder."
+  rescue SystemCallError, ArgumentError, EncodingError => e
+    "note: #{id}: check could not tell whether its folder (#{log_field(dir)}) is a clone of #{log_field(github)} (repo.github): " \
+      "#{log_field(e.message)}."
+  end
+
+  # The git folders of the repository dir is in, found by reading .git files from dir up as #memory_root does: nil
+  # outside any repository, else [git folder, common git folder, nil], or [nil, nil, why] when they cannot be told.
+  # A .git folder git would pass over (one that is not a repository) is taken as the repository, and its config is
+  # then not there: check says it could not tell, never that the folder is outside a repository.
+  def repo_git_dirs(dir)
+    d = dir
+    loop do
+      g = File.join(d, '.git')
+      return git_dirs_from(g) if File.directory?(g)
+      return git_dirs_from_file(d, g) if File.file?(g)
+      return [nil, nil, "its .git (#{log_field(g)}) is neither a folder nor a file"] if File.exist?(g) || File.symlink?(g)
+      return git_dirs_from(d) if bare_git_dir?(d)
+      return nil if File.dirname(d) == d
+
+      d = File.dirname(d)
+    end
+  end
+
+  # A bare repository's folder, as git's discovery takes one after the folder's own .git: HEAD, objects and refs in it.
+  def bare_git_dir?(dir)
+    File.file?(File.join(dir, 'HEAD')) && File.directory?(File.join(dir, 'objects')) && File.directory?(File.join(dir, 'refs'))
+  end
+
+  # The bytes of path when it is a regular file, else nil. Opened without waiting (a FIFO put there after a test would
+  # hold check), and the file opened is the one tested (sec2 on #886).
+  def plain_file_bytes(path)
+    File.open(path, File::RDONLY | File::NONBLOCK) { |f| f.stat.file? ? f.read.b : nil }
+  end
+
+  def git_dirs_from_file(dir, g)
+    # The gitdir line as #git_dir_line reads it, from the file opened as plain_file_bytes opens one.
+    text = plain_file_bytes(g).to_s.force_encoding(Encoding::UTF_8)
+    gd = text.valid_encoding? ? text[/\Agitdir: *([^\r\n]+)/, 1] : nil
+    return [nil, nil, "its .git file (#{log_field(g)}) names no git folder"] if gd.nil?
+
+    gd = joined(dir, gd)
+    return [nil, nil, "its .git file (#{log_field(g)}) names a git folder that is not there (#{log_field(gd)})"] unless File.directory?(gd)
+
+    git_dirs_from(gd)
+  end
+
+  # A worktree's git folder has a commondir file naming the repository's, where its config is.
+  def git_dirs_from(gd)
+    cf = File.join(gd, 'commondir')
+    return [gd, gd, nil] unless File.exist?(cf) || File.symlink?(cf)
+    text = plain_file_bytes(cf)
+    return [nil, nil, "its git folder's commondir (#{log_field(cf)}) is not a plain file"] if text.nil?
+
+    text.force_encoding(Encoding::UTF_8)
+    return [nil, nil, "its git folder's commondir file (#{log_field(cf)}) is not valid UTF-8"] unless text.valid_encoding?
+
+    [gd, joined(gd, text.strip), nil]
+  end
+
+  # origin's URL as `git remote get-url origin` gives it (what up's setup_refusal compares), read from the
+  # repository's config as git reads it (#git_config_entries): [url, nil], [nil, nil] for no origin URL, or
+  # [nil, why]. git reads the common config, then the worktree's config.worktree when extensions.worktreeConfig is
+  # on, and get-url gives the first url. Only the repository's own files are read: a remote.origin.url in the owner's
+  # global or system config is not seen (git reads those first), nor a url.<base>.insteadOf there, which get-url
+  # applies, so a rewrite there can turn a match into a note or a note into a match (tl on #886). An empty url, which
+  # newer git takes as clearing the list, is a why.
+  def origin_url(gd, common)
+    entries, why = git_config_entries(File.join(common, 'config'))
+    return [nil, why] if why
+
+    wt = entries.select { |s, _, k, _| s == 'extensions' && k == 'worktreeconfig' }.map { |e| git_bool(e[3]) }.last
+    return [nil, "its config (#{log_field(File.join(common, 'config'))}) sets extensions.worktreeConfig to a value check cannot read"] if wt == :bad
+
+    wf = File.join(gd, 'config.worktree')
+    if wt && (File.exist?(wf) || File.symlink?(wf))
+      more, why = git_config_entries(wf)
+      return [nil, why] if why
+
+      entries += more
+    end
+    urls = entries.select { |s, sub, k, _| s == 'remote' && sub == 'origin' && k == 'url' }.map { |e| e[3] }
+    return [nil, 'its config gives remote.origin.url an empty value or none'] if urls.any? { |u| u.nil? || u.empty? }
+
+    [urls.first, nil]
+  end
+
+  GIT_CONFIG_HEADER = /\A\[([A-Za-z0-9.-]+)(?:[ \t]+"((?:[^"\\]|\\.)*)")?\]/n.freeze
+
+  # The entries of a git config file, read as git's config parser reads one, for what #origin_url needs:
+  # [[section, subsection, key, value], ...], with section and key in lower case and the subsection as written (a
+  # legacy [section.sub] header gives it in lower case, as git does), and a nil value for a key without '='. Or
+  # [nil, why] for a file it does not read for sure: one that is not there or not a plain file (a FIFO would hold
+  # check), an include or includeIf section (another file, or a condition), a url.<base>.insteadOf (it rewrites
+  # origin's URL), or a line or value it cannot read (a value continued on the next line among them).
+  def git_config_entries(file)
+    where = "its config (#{log_field(file)})"
+    return [nil, "#{where} is not there"] unless File.exist?(file) || File.symlink?(file)
+
+    text = plain_file_bytes(file)
+    return [nil, "#{where} is not a plain file"] if text.nil?
+    # git ends a value at a NUL byte, so text after one would be read here and not there (sec2 on #886).
+    return [nil, "#{where} holds a NUL byte"] if text.include?("\0".b)
+
+    text = text.byteslice(3..-1) if text.start_with?("\xEF\xBB\xBF".b)
+    out = []
+    sec = sub = nil
+    text.split("\n").each do |raw|
+      line = raw.chomp("\r").sub(/\A[ \t\v\f]+/n, '')
+      while (m = line.match(GIT_CONFIG_HEADER))
+        sec = m[1].downcase
+        if m[2]
+          sub = m[2].gsub(/\\(.)/n, '\1')
+        else
+          sec, sub = sec.split('.', 2)
+        end
+        return [nil, "#{where} has an include or includeIf section, which check does not follow"] if %w[include includeif].include?(sec)
+
+        line = m.post_match.sub(/\A[ \t]+/n, '')
+      end
+      next if line.empty? || line.start_with?('#', ';')
+
+      m = line.match(/\A([A-Za-z][A-Za-z0-9-]*)[ \t]*(?:=(.*))?\z/n)
+      return [nil, "#{where} has a line check cannot read"] if m.nil? || sec.nil?
+
+      key = m[1].downcase
+      val = m[2] && git_config_value(m[2])
+      return [nil, "#{where} has a value check cannot read (key #{log_field(key)})"] if val == :bad
+      return [nil, "#{where} has a url.<base>.insteadOf rule, which can rewrite origin's URL"] if sec == 'url' && key == 'insteadof'
+
+      out << [sec, sub, key, val]
+    end
+    [out, nil]
+  rescue SystemCallError, IOError => e
+    [nil, "#{where} cannot be read: #{log_field(e.message)}"]
+  end
+
+  # A config value as git's parse_value reads it: leading white space skipped, white space outside quotes kept as
+  # one space each, but not at the end, "..." quotes, the escapes \\ \" \n \t \b, and # or ; outside quotes ending
+  # it. :bad for what git refuses, and for a value continued on the next line, which this does not read.
+  def git_config_value(raw)
+    s = raw.b.sub(/\A[ \t]+/n, '')
+    v = ''.b
+    space = 0
+    quote = false
+    i = 0
+    while i < s.bytesize
+      c = s.byteslice(i)
+      i += 1
+      if !quote && [' ', "\t"].include?(c)
+        space += 1 unless v.empty?
+        next
+      end
+      break if !quote && ['#', ';'].include?(c)
+
+      v << (' ' * space)
+      space = 0
+      if c == '\\'
+        return :bad if i >= s.bytesize
+
+        e = s.byteslice(i)
+        i += 1
+        v << ({ 't' => "\t", 'n' => "\n", 'b' => "\b", '\\' => '\\', '"' => '"' }[e] || (return :bad))
+      elsif c == '"'
+        quote = !quote
+      else
+        v << c
+      end
+    end
+    quote ? :bad : v
+  end
+
+  # A git config boolean as git_config_bool reads it, or :bad.
+  def git_bool(val)
+    return true if val.nil?
+
+    s = val.downcase
+    return true if %w[true yes on].include?(s)
+    return false if ['false', 'no', 'off', ''].include?(s)
+    return s.to_i != 0 if s =~ /\A-?[0-9]+\z/
+
+    :bad
   end
 
   # The Edit denies on the main checkout's git hooks and config name <repo.path>/.git/... (#590, #599).
