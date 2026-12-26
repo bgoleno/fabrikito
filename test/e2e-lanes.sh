@@ -5,8 +5,10 @@
 #   test/e2e-lanes.sh [e2e.sh]     the file to test; test/e2e.sh next to this one if not given
 #
 # It runs the file under test from a scratch tree where every area is a stub that makes one case of its own, with
-# stand-ins that record and run nothing: a tmux first on PATH (behind the tree's tmux guard), and the tree's
-# fabrikito and test/live-env.sh. So it starts no tmux server and can run alone, on old code too:
+# stand-ins that record and run nothing: a tmux first on PATH (behind the tree's tmux guard), the tree's
+# test/live-env.sh, and its fabrikito, which records each call and runs the command of a run-exclusive one. The
+# tree has the two scanners a narrowed run calls (#760), so every lane, a narrowed run itself, passes when its
+# stubs do. So it starts no tmux server and can run alone, on old code too:
 #   git show <base>:test/e2e.sh > "$TMPDIR/old-e2e.sh" && test/e2e-lanes.sh "$TMPDIR/old-e2e.sh"
 # Each run is E2E_NO_LOCK=1: the stub tree's fabrikito runs nothing, and a run of a few seconds needs no place in
 # the host's queue.
@@ -22,6 +24,7 @@ trap 'rm -rf "$X"' EXIT
 mkdir -p "$X/bin" "$X/src/test/e2e" "$X/vol"
 cp "$UNDER" "$X/src/test/e2e.sh" || exit 2
 cp "$SRC/test/e2e/fake-claude.c" "$X/src/test/e2e/fake-claude.c" || exit 2
+cp "$SRC/test/e2e-removes.sh" "$SRC/test/e2e-pid-names.sh" "$X/src/test/" || exit 2
 mkdir "$X/src/test/guard" && cp "$SRC/test/guard/tmux" "$X/src/test/guard/tmux" && chmod +x "$X/src/test/guard/tmux" || exit 2
 # stubs [<area> <its text>]: every area a stub making the one case "stub <area>", but the one named, which is that text.
 stubs() {
@@ -35,7 +38,7 @@ stubs() {
   [ $# -eq 0 ] || printf '%s\ne2e_end=%s\n' "$2" "$1" > "$X/src/test/e2e/$1.sh"
 }
 printf '#!/bin/sh\nexit 1\n' > "$X/bin/tmux"
-printf '#!/bin/sh\nexit 0\n' > "$X/src/fabrikito"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/fabrikito.calls"\n[ "$1" = run-exclusive ] && [ "$2" = -- ] && { shift 2; exec "$@"; }\nexit 0\n' "$X" > "$X/src/fabrikito"
 printf '#!/bin/sh\nexit 0\n' > "$X/src/test/live-env.sh"
 chmod +x "$X/bin/tmux" "$X/src/fabrikito" "$X/src/test/live-env.sh"
 el_path=$X/bin:$PATH
@@ -59,11 +62,60 @@ check "the whole stub run passes, one area after another (exit $r1)" "$([ "$r1" 
 run E2E_JOBS=3; r2=$rc; lane_result=$(result); lane_passes=$(passes)
 [ "$r2" = 0 ] && printf '%s\n' "$lane_result" | grep -q '(E2E_JOBS=3: 3 lanes)$'; st=$?; check "E2E_JOBS=3 runs in three lanes and passes, and its RESULT line says so ($lane_result)" $st
 [ "$r2" = 0 ] || show
+[ "$(printf '%s\n' "$out" | grep -cE '^=== lane [0-9] of 3 \(owns: [^;]+; exit 0\)$')" = 3 ]; st=$?; check "each of the three lanes exits 0 and owns an area" $st
 [ -n "$seq_passes" ] && [ "$lane_passes" = "$seq_passes" ]; st=$?; check "the laned run prints the same sorted set of PASS lines as the whole run" $st
 [ -n "$(count "$seq_result")" ] && [ "$(count "$lane_result")" = "$(count "$seq_result")" ]; st=$?; check "the laned run counts as many passes as the whole run ($(count "$lane_result") and $(count "$seq_result"))" $st
 # An area many need (launch: say, settings and the areas they lead to) runs in more than one lane, and counts once.
 [ "$(printf '%s\n' "$lane_passes" | grep -cxF 'PASS stub launch')" = 1 ] && [ "$(printf '%s\n' "$out" | grep -c '^=== lane ')" = 3 ]; st=$?; check "an area that lanes run only as needed is counted once, in the lane that owns it" $st
 [ "$(printf '%s\n' "$lane_passes" | grep -cxF 'PASS nothing in this run called osascript, so no iTerm window was opened')" = 1 ]; st=$?; check "the closing checks every lane makes are counted once" $st # portable-ok: the text of the closing check every lane makes, not a call
+
+echo "--- a narrowed run in lanes"
+stubs
+run E2E_AREAS="guard view"; n_result=$(result); n_passes=$(passes)
+run E2E_AREAS="guard view" E2E_JOBS=2; r3=$rc
+[ "$r3" = 0 ] && [ -n "$n_passes" ] && [ "$(passes)" = "$n_passes" ] && [ "$(count "$(result)")" = "$(count "$n_result")" ] \
+  && [ "$(printf '%s\n' "$out" | grep -c '^PASS a narrowed run scans test/e2e.sh and every area file')" = 2 ]; st=$?
+check "a narrowed run in two lanes counts the two scans of a narrowed run once, as one shell does ($(result); one shell: $n_result)" $st
+[ "$st" = 0 ] || show
+run E2E_AREAS=watcher E2E_JOBS=5; w_out=$out
+run E2E_AREAS=watcher; w_one=$(passes); out=$w_out
+[ -n "$w_one" ] && [ "$(passes)" = "$w_one" ] && ! printf '%s\n' "$out" | grep -qE '^  lane [0-9]+ owns: *($| \()' \
+  && ! printf '%s\n' "$out" | grep -q '(owns: ;'; st=$?
+check "a lane the split would leave with no area is not started, so it cannot run the whole suite ($(result))" $st
+[ "$st" = 0 ] || show
+
+echo "--- failures a lane reports"
+stubs ownserver 'bad "stub ownserver fails"'
+run E2E_JOBS=3
+[ "$rc" != 0 ] && printf '%s\n' "$(result)" | grep -q ' fail=1 ' && [ "$(printf '%s\n' "$out" | grep -cxF 'FAIL stub ownserver fails')" = 1 ]; st=$?
+check "a FAIL in an area a lane owns is shown and counted once ($(result))" $st
+# launch fails where it runs only as needed: its own lane passes it, the lanes that need it do not.
+stubs launch 'case " $e2e_asked " in "  " | *" launch "*) ok "stub launch" ;; *) bad "stub launch, run as needed" ;; esac'
+run E2E_JOBS=3
+[ "$rc" != 0 ] && printf '%s\n' "$out" | grep -q '^FAIL lane [0-9] (owns: .*) counts fail=1 in its RESULT line, 1 of them in what this run does not count' \
+  && printf '%s\n' "$(result)" | grep -q ' fail=[1-9]'; st=$?
+check "a FAIL in an area a lane runs only as needed fails the laned run ($(result))" $st
+[ "$st" = 0 ] || show
+stubs
+cp "$X/src/test/e2e-pid-names.sh" "$X/pid-names.keep" && printf '#!/bin/sh\necho "a planted finding"\nexit 1\n' > "$X/src/test/e2e-pid-names.sh"
+run E2E_JOBS=3
+[ "$rc" != 0 ] && printf '%s\n' "$out" | grep -q '^FAIL lane [0-9] (owns: .*) counts fail=1 in its RESULT line' && printf '%s\n' "$(result)" | grep -q ' fail=[1-9]'; st=$?
+check "a FAIL in the scans of a narrowed run, which a whole laned run does not count from its lanes, fails it ($(result))" $st
+[ "$st" = 0 ] || show
+mv "$X/pid-names.keep" "$X/src/test/e2e-pid-names.sh"
+# ownserver and config, the two heaviest areas, go to two lanes.
+stubs ownserver 'ok "stub one name in two lanes"'; printf 'ok "stub one name in two lanes"\ne2e_end=config\n' > "$X/src/test/e2e/config.sh"
+run E2E_JOBS=3
+[ "$rc" != 0 ] && printf '%s\n' "$out" | grep -qxF 'FAIL two or more lanes print this name (give each its own, or a PASS-line diff cannot tell them apart): stub one name in two lanes'; st=$?
+check "a name two lanes print fails the laned run" $st
+
+echo "--- the run lock"
+stubs
+: > "$X/fabrikito.calls"
+run E2E_NO_LOCK= E2E_JOBS=3
+[ "$rc" = 0 ] && [ "$(grep -c '^run-exclusive ' "$X/fabrikito.calls")" = 1 ] && printf '%s\n' "$(result)" | grep -q '(E2E_JOBS=3: 3 lanes)$'; st=$?
+check "a laned run takes the run lock once, and its lanes none ($(grep -c '^run-exclusive ' "$X/fabrikito.calls") call(s))" $st
+[ "$st" = 0 ] || show
 
 echo "--- a lane that ends without a RESULT line"
 stubs ownserver 'echo "stub ownserver stops the run"; exit 3'

@@ -133,15 +133,19 @@ fi
 # E2E_NO_LOCK=1 and E2E_LANE, which says which lane it is (both cleared with the launcher's variables below).
 # What the driver prints and counts, so a laned run reports the PASS lines a whole run does, each once:
 # - each area's lines from the lane that owns it; an area a lane runs only because an owned one needs it is not
-#   counted there (a FAIL in it is shown, marked, and counted in its own lane);
+#   counted there (a FAIL in it is shown, marked, and makes that lane one failure more, below);
 # - the lines before the first area and after the last (setup and closing checks, which every lane makes) from
 #   the first lane, and a FAIL among them from any lane;
-# - never the scans a narrowed run adds (#760): a whole run's own areas make them.
-# A lane that ends without a RESULT line (a crash, an abort, a kill) is one failure more, as is one that exits
-# non-zero with fail=0, and a name two lanes print (#163). The lanes are filled heaviest first, each area into the
-# lane where it, with what it needs that the lane does not run yet, adds the least; e2e_lane_seconds gives each
+# - the scans a narrowed run adds (#760) from the first lane when the laned run is narrowed too, as one shell
+#   would make them; in a whole laned run, never (its own live and exclusive areas make them), and a FAIL there
+#   is shown, marked, and makes that lane one failure more.
+# No failure a lane reports is dropped: a lane whose RESULT line counts more failures than the driver counted from
+# it is one failure more, as is one that ends without a RESULT line (a crash, an abort, a kill), one that exits
+# non-zero with none of its failures counted, and a name two lanes print (#163). The lanes are filled heaviest
+# first, each area into the lane where it, with what it needs, makes the least; e2e_lane_seconds gives each
 # area's weight, measured on one whole run (it only balances the lanes: a stale or missing number costs speed,
-# never a case, as every area of AREAS is given to a lane).
+# never a case, as every area of AREAS is given to a lane). A lane the split leaves with no area is not started:
+# an empty E2E_AREAS would make it a whole run.
 e2e_jobs=${E2E_JOBS:-1}
 case $e2e_jobs in *[!0-9]* | 0*) echo "E2E_JOBS must be a whole number of 1 or more, not '$e2e_jobs'" >&2; exit 64 ;; esac
 e2e_lane_seconds() {
@@ -163,26 +167,31 @@ e2e_with_needs() {
 }
 e2e_cost() { local a c=0; for a in $(e2e_with_needs "$@"); do c=$((c + $(e2e_lane_seconds "$a"))); done; echo $c; }
 # e2e_fold: one lane's log, as the driver prints and counts it (above). awk, with own (its areas), first (1 for the
-# first lane), lane, and counts and names (files it writes: "<pass> <fail> <skip> <1 when a RESULT line ended it>",
-# and the names it counted, one per line).
+# first lane), narrowed (1 when the laned run is), lane, and counts and names (files it writes: "<pass> <fail>
+# <skip> <1 when a RESULT line ended it> <the fail= of that line>", and the names it counted, one per line).
+# The RESULT line taken is the last, and only when no area, end-of-areas or section line follows it: one a case
+# echoes from a nested run, with the lane's own cases going on after it, is not the lane's end.
 e2e_fold='
 BEGIN { sec = "pre"; n = split(own, o, " "); for (i = 1; i <= n; i++) mine[o[i]] = 1 }
+/^(=== area |=== end of areas|--- )/ { hdr = NR }
 /^=== area / { a = $3; sec = (a in mine) ? "own" : "need"; if (sec == "own") print; next }
 /^=== end of areas/ { sec = "post"; next }
-/^--- the text of test\/e2e.sh and every area file \(a narrowed run\)$/ { sec = "scan"; next }
+/^--- the text of test\/e2e.sh and every area file \(a narrowed run\)$/ { sec = "scan"; if (first == 1 && narrowed == 1) print; next }
 sec == "scan" && /^--- / { sec = "post" }
-sec == "scan" { next }
-/^RESULT pass=[0-9]* fail=[0-9]*/ { res = 1; rline = $0; next }
+/^RESULT pass=[0-9]* fail=[0-9]*/ { rnr = NR; rline = $0; next }
 { k = ""; if ($0 ~ /^PASS /) k = "p"; else if ($0 ~ /^FAIL /) k = "f"; else if ($0 ~ /^skip: /) k = "s" }
 function count() { if (k == "p") P++; else if (k == "f") F++; else if (k == "s") S++
   if (k == "p" || k == "f") print substr($0, 6) > names }
 sec == "own" { print; count(); next }
-sec == "need" { if (k == "f") print "  (lane " lane ", " a " run as needed: counted in its own lane) " $0; next }
+sec == "need" { if (k == "f") print "  (lane " lane ", " a " run as needed: not counted here) " $0; next }
+sec == "scan" && first == 1 && narrowed == 1 { print; count(); next }
+sec == "scan" { if (k == "f") print "  (lane " lane ", the scans of a narrowed run: not counted here) " $0; next }
 first == 1 { print; count(); next }
 k == "f" { print; count() }
-END { lf = rline; sub(/.* fail=/, "", lf); sub(/[^0-9].*/, "", lf); print P + 0, F + 0, S + 0, res + 0, lf + 0 > counts }'
+END { res = (rnr > 0 && rnr > hdr); lf = res ? rline : ""; sub(/.* fail=/, "", lf); sub(/[^0-9].*/, "", lf)
+  print P + 0, F + 0, S + 0, res + 0, lf + 0 > counts }'
 e2e_drive() {
-  local run= nl i j a w best bc c d t0=$SECONDS p=0 f=0 s=0 rc cnt x lp lf ls lres llf note=
+  local run= nl i j a w best bc c d t0=$SECONDS p=0 f=0 s=0 rc cnt x lp lf ls lres llf note= nar=0
   local -a own=() pid=()
   for a in $AREAS; do case " ${e2e_set:-$AREAS} " in *" $a "*) run="$run $a" ;; esac; done
   nl=$(echo $run | wc -w | tr -d ' '); [ "$nl" -le "$e2e_jobs" ] || nl=$e2e_jobs
@@ -194,6 +203,9 @@ e2e_drive() {
   done
   # Each lane runs its areas in AREAS order, whatever order they were given in.
   for ((i = 0; i < nl; i++)); do x=; for a in $AREAS; do case " ${own[i]} " in *" $a "*) x="$x $a" ;; esac; done; own[i]=${x# }; done
+  # A lane left with no area is not started: an empty E2E_AREAS is the whole suite. The others close up.
+  j=0; for ((i = 0; i < nl; i++)); do [ -n "${own[i]}" ] || continue; own[j]=${own[i]}; j=$((j + 1)); done; nl=$j
+  [ "$run" = " $AREAS" ] || { nar=1; note="; narrowed by E2E_AREAS: ran only$run"; }
   d=$(mktemp -d "$e2e_tmp/team-e2e-lanes.XXXX") || { echo "cannot make a folder for the lanes' logs under $e2e_tmp" >&2; exit 2; }
   # A stop of the driver stops every lane, and each lane's own exit trap removes what it made.
   trap 'trap "" TERM INT HUP; [ ${#pid[@]} -gt 0 ] && kill "${pid[@]}" 2>/dev/null; wait 2>/dev/null; rm -rf "$d"; echo "ABORTED: the laned run was stopped (its lanes were stopped too)" >&2; exit 143' TERM INT HUP
@@ -212,15 +224,19 @@ e2e_drive() {
   : > "$d/names"
   for ((i = 0; i < nl; i++)); do
     rc=0; wait "${pid[i]}" || rc=$?
+    # Waited for, its pid is no longer the lane's: the trap above must not signal whatever takes it next.
+    unset 'pid[i]'
     echo "=== lane $((i + 1)) of $nl (owns: ${own[i]}; exit $rc)"
-    awk -v own="${own[i]}" -v first=$([ "$i" = 0 ] && echo 1 || echo 0) -v lane=$((i + 1)) -v counts="$d/$i.counts" -v names="$d/$i.names" "$e2e_fold" "$d/$i.log"
+    awk -v own="${own[i]}" -v first=$([ "$i" = 0 ] && echo 1 || echo 0) -v narrowed=$nar -v lane=$((i + 1)) -v counts="$d/$i.counts" -v names="$d/$i.names" "$e2e_fold" "$d/$i.log"
     read -r lp lf ls lres llf < "$d/$i.counts"
     p=$((p + lp)); f=$((f + lf)); s=$((s + ls)); cat "$d/$i.names" >> "$d/names"
     if [ "$lres" != 1 ]; then
       echo "  the last lines of lane $((i + 1)):"; tail -n 15 "$d/$i.log" | sed 's/^/  | /'
       echo "FAIL lane $((i + 1)) (owns: ${own[i]}) ended without a RESULT line (exit $rc): not every case ran"; f=$((f + 1))
-    elif [ "$rc" != 0 ] && [ "$llf" = 0 ]; then
-      echo "FAIL lane $((i + 1)) (owns: ${own[i]}) exited $rc although its RESULT line says fail=0"; f=$((f + 1))
+    elif [ "$llf" -gt "$lf" ]; then
+      echo "FAIL lane $((i + 1)) (owns: ${own[i]}) counts fail=$llf in its RESULT line, $((llf - lf)) of them in what this run does not count from it (an area it ran as needed, or the scans of a narrowed run, marked above)"; f=$((f + 1))
+    elif [ "$rc" != 0 ] && [ "$lf" = 0 ]; then
+      echo "FAIL lane $((i + 1)) (owns: ${own[i]}) exited $rc with none of its failures counted (its RESULT line says fail=$llf)"; f=$((f + 1))
     fi
   done
   trap - TERM INT HUP
@@ -230,7 +246,6 @@ e2e_drive() {
     f=$((f + $(printf '%s\n' "$x" | wc -l)))
   fi
   rm -rf "$d"
-  [ "$run" = " $AREAS" ] || note="; narrowed by E2E_AREAS: ran only$run"
   echo "test/e2e.sh: the laned run took $((SECONDS - t0))s"
   echo "RESULT pass=$p fail=$f$([ "$s" -gt 0 ] && echo " skip=$s") (E2E_JOBS=$e2e_jobs: $nl lanes$note)"
   [ "$f" -eq 0 ] && [ "$p" -gt 0 ]
