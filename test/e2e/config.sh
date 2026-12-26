@@ -223,6 +223,18 @@ mk "auto_memory: true" "" ", auto_memory: false"
 [ "$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/v.yaml settings em | am)" = 'false "1"' ] && ok "auto memory: a role's auto_memory: false wins over sessions.claude.auto_memory: true" || bad "auto memory: role override"
 mk "auto_memory: true"
 $S -c $T/v.yaml check >/dev/null 2>&1 && [ "$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/v.yaml settings em | am)" = 'nil nil' ] && ok "auto memory: sessions.claude.auto_memory: true turns it back on for every seat" || bad "auto memory: team switch"
+# Agent teams (#12): an experimental Claude Code feature, off in every seat unless the team file turns it on for the
+# team (sessions.claude.agent_teams) or a role, the role's key winning. On: the env variable 1 and teammateMode
+# in-process, so teammates never split the seat's own tmux pane. Off: the variable 0, which outranks one the owner set.
+at12() { TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/v.yaml settings em | ruby -rjson -e 's = JSON.parse(STDIN.read); puts [s.dig("env", "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS").inspect, s["teammateMode"].inspect].join(" ")'; }
+reject "a non-boolean sessions.claude.agent_teams" "sessions.claude.agent_teams must be true or false" "agent_teams: maybe"
+reject "a non-boolean roles.<id>.agent_teams" "roles.em.agent_teams must be true or false" "" "" ", agent_teams: 1"
+mk "" "" ", agent_teams: true"
+$S -c $T/v.yaml check >/dev/null 2>&1 && [ "$(at12)" = '"1" "in-process"' ] && ok "agent teams: a role's agent_teams: true sets env CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 and teammateMode in-process (#12)" || { bad "agent teams: role on (#12)"; at12; }
+mk "agent_teams: true"
+[ "$(at12)" = '"1" "in-process"' ] && ok "agent teams: sessions.claude.agent_teams: true turns it on for every seat (#12)" || { bad "agent teams: team on (#12)"; at12; }
+mk "agent_teams: true" "" ", agent_teams: false"
+[ "$(at12)" = '"0" nil' ] && ok "agent teams: a role's agent_teams: false wins over sessions.claude.agent_teams: true: env 0, no teammateMode (#12)" || { bad "agent teams: role off over team on (#12)"; at12; }
 REPO_EXTRA='gate: "true"' reject "a non-boolean gate_on_stop" "gate_on_stop must be true or false" "" "" ", gate_on_stop: yes please"
 REPO_EXTRA='gate: ""' reject "an empty gate" "repo.gate must be a non-empty command" ""
 REPO_EXTRA='gate: "true", gate_timeout: 0' reject "a zero gate_timeout" "repo.gate_timeout must be a positive whole number of seconds" ""
