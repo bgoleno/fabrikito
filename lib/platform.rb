@@ -446,6 +446,138 @@ module Platform
     s.empty? ? nil : s
   end
 
+  # The memory watcher's reads of the host's processes (#423, docs/design-resources.md sections 4 and 8), with no
+  # gem, no privilege and no ps: on macOS through libproc, which system Ruby 2.6 calls through Fiddle; on Linux
+  # from /proc. A process this user may not read (another user's, or one that has exited) is left out, or its
+  # value is nil, "not sampled": never 0.
+  #
+  # processes: { pid => [ppid, pgid, uid, start] } of every process it can read. start is the process's start
+  # time as a string, compared only for equality: a reused pid has another one. macOS: proc_pidinfo's
+  # PROC_PIDTBSDINFO (struct proc_bsdinfo: pid, ppid and uid among its first twelve 32-bit fields, pgid at byte
+  # 100, the start time's seconds and microseconds at 120, 136 bytes in all). Linux: /proc/<pid>/stat (ppid,
+  # pgrp and starttime, in clock ticks since boot, after the command's name, which is in parentheses and may hold
+  # any character), and the owner of /proc/<pid>.
+  def processes(on = os)
+    on == :macos ? mac_processes : linux_processes
+  end
+
+  # A process's physical footprint in bytes, or nil when it cannot be read. macOS: proc_pid_rusage's
+  # ri_phys_footprint (RAM, compressed memory and swap the process uses, at byte 72 of rusage_info_v0), what
+  # footprint(1) reports. Linux: Pss + SwapPss of /proc/<pid>/smaps_rollup (its share of RAM and of swap, so a
+  # page shared by a seat's processes is counted once in all); nil when the file cannot be read or lacks either
+  # field (tl on #423).
+  def footprint(pid, on = os)
+    if on == :macos
+      fn = libproc_fn(:rusage) # first: it loads Fiddle
+      buf = Fiddle::Pointer.malloc(256)
+      return nil unless fn.call(pid, 0, buf).zero?
+
+      buf[72, 8].unpack1('Q')
+    else
+      text = File.read("/proc/#{Integer(pid)}/smaps_rollup")
+      pss = text[/^Pss:\s+(\d+) kB$/, 1]
+      swap = text[/^SwapPss:\s+(\d+) kB$/, 1]
+      pss && swap ? (pss.to_i + swap.to_i) * 1024 : nil
+    end
+  rescue SystemCallError, ArgumentError
+    nil
+  end
+
+  # Whether a process has ended but not been reaped yet (a zombie). Linux: the state in /proc/<pid>/stat is Z or X;
+  # such a process has no memory left, so its smaps_rollup cannot be read while kill -0 still finds it. macOS: false,
+  # since proc_pidinfo fails for a zombie, so processes never lists one, and proc_pid_rusage reads it as 0.
+  def zombie?(pid, on = os)
+    return false if on == :macos
+
+    stat = File.binread("/proc/#{Integer(pid)}/stat")
+    %w[Z X].include?(stat[(stat.rindex(')') + 2), 1])
+  rescue SystemCallError, ArgumentError, TypeError
+    false
+  end
+
+  # A process's executable name as bytes (binary), or nil: macOS proc_name (the program file's name, up to 32
+  # bytes), Linux /proc/<pid>/comm (up to 15). It may hold any byte, a newline included: a caller escapes it.
+  def exe_name(pid, on = os)
+    if on == :macos
+      fn = libproc_fn(:name)
+      buf = Fiddle::Pointer.malloc(256)
+      n = fn.call(pid, buf, 256)
+      n.positive? ? buf[0, n].b : nil
+    else
+      s = File.binread("/proc/#{Integer(pid)}/comm")
+      s.end_with?("\n") ? s[0..-2] : s
+    end
+  rescue SystemCallError, ArgumentError
+    nil
+  end
+
+  # A process's executable path as bytes (binary), or nil: macOS proc_pidpath, Linux /proc/<pid>/exe.
+  def exe_path(pid, on = os)
+    if on == :macos
+      fn = libproc_fn(:path)
+      buf = Fiddle::Pointer.malloc(4096)
+      n = fn.call(pid, buf, 4096)
+      n.positive? ? buf[0, n].b : nil
+    else
+      File.readlink("/proc/#{Integer(pid)}/exe").b
+    end
+  rescue SystemCallError, ArgumentError
+    nil
+  end
+
+  def mac_processes
+    fn = libproc_fn(:listall)
+    n = fn.call(nil, 0)
+    return {} unless n.positive?
+
+    size = (n + 256) * 4
+    buf = Fiddle::Pointer.malloc(size)
+    got = fn.call(buf, size)
+    info = Fiddle::Pointer.malloc(136)
+    buf[0, [got, 0].max * 4].unpack('l*').each_with_object({}) do |pid, h|
+      next unless pid.positive? && libproc_fn(:pidinfo).call(pid, 3, 0, info, 136) == 136
+
+      s = info[0, 136]
+      w = s.unpack('L12')
+      next unless w[3] == pid
+
+      sec, usec = s[120, 16].unpack('Q2')
+      h[pid] = [w[4], s[100, 4].unpack1('L'), w[5], "#{sec}.#{format('%06d', usec)}"]
+    end
+  end
+
+  def linux_processes
+    Dir.children('/proc').each_with_object({}) do |d, h|
+      next unless d =~ /\A[1-9][0-9]*\z/
+
+      begin
+        stat = File.binread("/proc/#{d}/stat")
+        f = stat[(stat.rindex(')') + 2)..-1].split(' ')
+        h[d.to_i] = [f[1].to_i, f[2].to_i, File.stat("/proc/#{d}").uid, f[19]]
+      rescue SystemCallError, NoMethodError, TypeError
+        next
+      end
+    end
+  rescue SystemCallError
+    {}
+  end
+
+  # libproc's functions, made once (macOS only).
+  def libproc_fn(which)
+    @libproc ||= begin
+      require 'fiddle'
+      lib = Fiddle.dlopen('/usr/lib/libproc.dylib')
+      i = Fiddle::TYPE_INT
+      p = Fiddle::TYPE_VOIDP
+      { listall: Fiddle::Function.new(lib['proc_listallpids'], [p, i], i),
+        pidinfo: Fiddle::Function.new(lib['proc_pidinfo'], [i, i, Fiddle::TYPE_LONG_LONG, p, i], i),
+        rusage: Fiddle::Function.new(lib['proc_pid_rusage'], [i, i, p], i),
+        name: Fiddle::Function.new(lib['proc_name'], [i, p, i], i),
+        path: Fiddle::Function.new(lib['proc_pidpath'], [i, p, i], i) }
+    end
+    @libproc.fetch(which)
+  end
+
   # The command that removes a folder's whole ACL, for a message. On macOS it clears the files in it too,
   # the lock file's included, since a file's own ACL can let others remove it.
   def acl_clear(on = os)

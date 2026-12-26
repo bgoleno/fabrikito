@@ -178,15 +178,40 @@ above: its name, its session and its files are its own.
   session's name (the role id `watch`, or a `roles.<id>.session` of `<prefix>-watch`).
 - **What `status` says.** `memory watcher: running, pid <n> (session <prefix>-watch; ...)`. While a seat of
   the team runs and the session does not, `status` says the memory watcher is missing, and the next `up`
-  starts it again. `down` stops it with the team's last seat; a `down` of some seats leaves it running.
+  starts it again. When a `remain-on-exit` kept its session after the watcher ended, `status` says it stopped,
+  and the next `up` ends that session and starts it again. `down` stops it with the team's last seat; a `down`
+  of some seats leaves it running.
 - **Its record.** `<state>/resources.log`, outside `<state>/watch`. Each line holds the time, the seat, a
   process id, an executable's name, a size and the action, tab-separated, each field escaped as the message
   log's fields are. Seats' settings deny `Edit` on it, as on the message log.
-- **What it does so far.** It logs its start and its stop, and wakes every `limits.watch.interval`. It reads
-  no process, sends no notice and signals nothing yet. The limits `check` prints are not enforced yet.
+- **What it does so far.** It logs its start, each seat's limits in force (worked out when `up` starts it,
+  so they do not change under a running team) and its stop. Every `limits.watch.interval` it samples each
+  seat's processes, and tells a seat once when one of its jobs passes 80% of the job limit, or the seat
+  passes 80% of its own limit. It stops nothing and signals no process yet: the limits `check` prints are
+  not enforced yet.
+- **Which processes are a seat's.** Those under the seat's pane, the walk stopping at a tmux server (a
+  private server a seat starts, and what runs under it, are not counted). The chain from the pane's shell
+  down to the seat's `claude` (the launch script and the wrapper between them) is the seat's own; each
+  other child of one of those, with everything under it, is a job. A seat where no `claude` is found has no
+  job. A process is sized by its physical footprint: on macOS what `footprint` reports (RAM, compressed
+  memory and swap), read through `libproc`; on Linux its `Pss` plus `SwapPss` from `smaps_rollup`. One it
+  cannot read is logged once as not sampled and counts for nothing.
+- **What it reads of the team's server.** It finds the seats by reading the team's tmux server, and acts on
+  no session: it runs tmux only as `list-panes` and `show-environment`, always with `-S` the server its
+  session runs on, through the server's own executable. A session counts as a seat only when its
+  environment is this team's (the state folder, the repository) and its `TEAM_ROLE` is one of the team's
+  roles; a session whose environment cannot be read is no seat, and a role that two sessions claim is not
+  sampled, and the log says so.
+- **Its notices.** They go through `say`, labelled `[from fabrikito]`, and name a job by its process id and
+  its executable's name only, escaped on one line and cut to 64 characters, never by its command line.
+  `say` takes the label `fabrikito` only from a process on this team's watch session's pane, refusing it,
+  with the reason, from anywhere else or when that session cannot be read; no seat can be sent to as
+  `fabrikito`. Like every label, it is set by whoever runs `say` ([#29](../../../issues/29)): the check keeps a seat or a script
+  from sending as `fabrikito` by mistake, and authenticates nothing. A notice `say` could not deliver is
+  logged, and tried again at the next interval.
 - **The seat marker.** Each seat's launch script exports `FABRIKITO_SEAT=<state folder>:<role>`, where the
   state folder is its real path. It is for a job that has detached from its seat (the design's section 4,
-  rule 3); the memory watcher does not read it yet. `up` drops an inherited `FABRIKITO_SEAT` before it starts a server or a seat: it leaves it out of
+  rule 3); the memory watcher does not read it yet (it counts only what runs under a seat's pane). `up` drops an inherited `FABRIKITO_SEAT` before it starts a server or a seat: it leaves it out of
   the environment of a server it starts, and removes it from the global environment of one that already
   runs. A team started from a seat's shell then carries its own seats' markers, not the starting seat's.
 
