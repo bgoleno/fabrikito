@@ -268,6 +268,25 @@ rs_obn && ! grep -qF "	ob	$rs_b	" $T/rs/resources.log \
        ps -ax -o pid=,ppid=,args= | awk -v r="${rs_obp:-0}" '{ pp[$1] = $2; line[$1] = $0 } END { for (p in pp) { q = p; while (q in pp && q != r && q > 1) q = pp[q]; if (q == r) print substr(line[p], 1, 140) } }'
        ruby $rs_rb footprint "${rs_b:-1}"; sleep 10; echo "10 s later:"; tail -3 $T/rs/resources.log; }
 kill "$rs_b" 2>/dev/null
+# A notice say does not deliver is tried again ten minutes later, not at each interval: say logs each send it
+# refuses in messages.log (tl on #885). ob's box holds text, typed and not submitted, so say refuses; the job takes
+# its memory 3 s after it starts, once ob is back under its limit, so the seat's notice is armed again. In 5 s more,
+# at 1 s intervals, one try.
+tmux -S "$RSS" send-keys -t '=rs-ob:' -l "!exec sh -c 'sleep 3; exec $T/rsjob 112 rs-r-423.$rs_id'"; tmux -S "$RSS" send-keys -t '=rs-ob:' Enter
+tmux -S "$RSS" send-keys -t '=rs-ob:' -l "draft-423"
+rs_obr() { grep -F "	ob	-	-	" $T/rs/resources.log | grep -qF "notice not delivered"; }
+if rs_waitl rs_obr; then
+  sleep 5
+  rs_rt1=$(grep -F "	ob	-	-	" $T/rs/resources.log | grep -cF "notice not delivered")
+  rs_rt2=$(grep -F "your seat uses" $T/rs/messages.log | grep -cF "	ob	NOT-DELIVERED	")
+  [ "$rs_rt1" = 1 ] && [ "$rs_rt2" = 1 ] && grep -F "	ob	-	-	" $T/rs/resources.log | grep -qF "notice not delivered, tried again in 10 minutes: seat past 80%" \
+    && ok "a notice say does not deliver is tried again ten minutes later, not at each interval" \
+    || { bad "a refused notice was tried $rs_rt1 times in resources.log, $rs_rt2 in messages.log"; grep -F "	ob	" $T/rs/resources.log | tail -4; }
+else
+  bad "no refused notice for ob, whose box holds text"; tail -4 $T/rs/resources.log; tmux -S "$RSS" capture-pane -p -t '=rs-ob:' | grep . | tail -3; rs_tags rs-r-423.$rs_id
+fi
+tmux -S "$RSS" send-keys -t '=rs-ob:' C-u
+rs_r=$(rs_tag rs-r-423.$rs_id) && kill "$rs_r" 2>/dev/null
 # A seat's process that has ended but is not reaped yet (a zombie) is gone, not unreadable: on Linux kill -0 still
 # finds it while its memory can no longer be read (CI's Linux gate, #885). A job here leaves one for a while.
 rs_job oa 0 rs-z-423.$rs_id "$(command -v ruby)' -e 'fork {}; sleep 30"

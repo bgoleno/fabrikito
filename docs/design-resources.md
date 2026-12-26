@@ -392,7 +392,7 @@ run, server or browser until a notice says the hold is lifted. Stop any job you 
 ```
 
 The EM gets every stop and every hold, and puts what it means for the work in its notes for the owner.
-When `say` cannot deliver (the seat's input box is busy), the watcher tries again at the next interval,
+When `say` cannot deliver (the seat's input box is busy), the watcher tries again ten minutes later,
 and the notice is in the log meanwhile. A stop never waits for the seat to read its notice.
 
 ## 6. The terminal's scrollback

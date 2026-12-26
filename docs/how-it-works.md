@@ -208,7 +208,8 @@ above: its name, its session and its files are its own.
   with the reason, from anywhere else or when that session cannot be read; no seat can be sent to as
   `fabrikito`. Like every label, it is set by whoever runs `say` ([#29](../../../issues/29)): the check keeps a seat or a script
   from sending as `fabrikito` by mistake, and authenticates nothing. A notice `say` could not deliver is
-  logged, and tried again at the next interval.
+  logged, and tried again ten minutes later (not at each interval: `say` logs each refused send in
+  `messages.log`).
 - **The seat marker.** Each seat's launch script exports `FABRIKITO_SEAT=<state folder>:<role>`, where the
   state folder is its real path. It is for a job that has detached from its seat (the design's section 4,
   rule 3); the memory watcher does not read it yet (it counts only what runs under a seat's pane). `up` drops an inherited `FABRIKITO_SEAT` before it starts a server or a seat: it leaves it out of

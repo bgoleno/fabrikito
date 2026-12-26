@@ -47,6 +47,11 @@ module Resources
   TMUX_READS = %w[list-panes show-environment].freeze
   NAME_MAX = 64
   NOTICE_AT = 0.8
+  # A notice say did not deliver is tried again after this many seconds, not at each interval: say writes a line
+  # to messages.log, which the owner and the EM read, for each send it refuses, and a seat's box that holds text
+  # refuses every one (#212), 720 lines an hour at the default interval (tl on #885). Ten minutes, the cadence
+  # #423 gives a job that comes back.
+  RETRY_AFTER = 600
 
   module_function
 
@@ -253,12 +258,14 @@ module Resources
     [false, e.message]
   end
 
+  # noted[key] is true once the notice is delivered, and the time to try it again after a refusal (RETRY_AFTER).
   def notify(cfg, noted, key, role, pid, name, size, what, text)
-    return if noted[key]
+    now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    return if noted[key] == true || (noted[key] && now < noted[key])
 
     ok, said = tell(cfg, role, text)
-    noted[key] = true if ok
-    log(cfg[:state], role, pid, name, fmt_size(size), ok ? "notice: #{what}" : "notice not delivered, tried again next interval: #{what}: #{said}")
+    noted[key] = ok || now + RETRY_AFTER
+    log(cfg[:state], role, pid, name, fmt_size(size), ok ? "notice: #{what}" : "notice not delivered, tried again in #{RETRY_AFTER / 60} minutes: #{what}: #{said}")
   end
 
   # One sample: each seat's size and its jobs' sizes, and the notices they call for.
