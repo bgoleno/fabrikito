@@ -5,11 +5,11 @@
 echo "--- generated settings"
 # The user's rules, in team-then-role order, without duplicates. Rules the launcher adds itself
 # (Edit denies on its own files, the Read rules on the log, say's records (#212) and the triage folder, the Read denies
-# on the log, triage records and notes of secstate, the e2e's other team beside $T/state, #197, the
+# on the log, triage records, notes and team key (#332) of secstate, the e2e's other team beside $T/state, #197, the
 # Bash denies on tmux kill-server and kill-session, #308, with their short forms and pkill and killall tmux, #358, and the Read denies on the team file's own default
-# folder <install>/.state/tt, which is not the folder in use: this run names its state folder in TEAM_STATE_DIR)
+# folder <install>/.state/tt (its key folder too, #332), which is not the folder in use: this run names its state folder in TEAM_STATE_DIR)
 # are checked separately, so they are left out of these lists.
-perms() { ruby -rjson -e 'p = JSON.parse(File.read(ARGV[0]))["permissions"] || {}; %w[deny ask allow].each { |k| l = (p[k] || []).reject { |r| r.start_with?("Edit(//", "Bash(git push ", "Bash(git -C ", "Bash(tmux ", "Bash(env ", "Bash(pkill ", "Bash(killall ") || r =~ %r{\ARead\(//.*/state/(messages\.log|(triage|say)/\*\*)\)\z} || r =~ %r{\ARead\(//.*/secstate/(messages\.log|triage/\*\*|notes/\*\*)\)\z} || r =~ %r{\ARead\(//.*/\.state/tt/(messages\.log|(triage|notes|say)/\*\*)\)\z} }; puts "#{k}=#{l.join(" | ")}" }; puts "disable=#{p["disableBypassPermissionsMode"]}"' "$1" 2>&1; }
+perms() { ruby -rjson -e 'p = JSON.parse(File.read(ARGV[0]))["permissions"] || {}; %w[deny ask allow].each { |k| l = (p[k] || []).reject { |r| r.start_with?("Edit(//", "Bash(git push ", "Bash(git -C ", "Bash(tmux ", "Bash(env ", "Bash(pkill ", "Bash(killall ") || r =~ %r{\ARead\(//.*/state/(messages\.log|(triage|say)/\*\*)\)\z} || r =~ %r{\ARead\(//.*/secstate/(messages\.log|(triage|notes|key)/\*\*)\)\z} || r =~ %r{\ARead\(//.*/\.state/tt/(messages\.log|(triage|notes|say|key)/\*\*)\)\z} }; puts "#{k}=#{l.join(" | ")}" }; puts "disable=#{p["disableBypassPermissionsMode"]}"' "$1" 2>&1; }
 # rules <file> <deny|ask|allow>: one rule per line
 rules() { ruby -rjson -e 'puts((JSON.parse(File.read(ARGV[0]))["permissions"] || {})[ARGV[1]] || [])' "$1" "$2"; }
 want_em='deny=Read(//**/.env) | Bash(touch tt-deny*)
@@ -41,6 +41,10 @@ for p in "$RT/state/settings/**" "$RT/state/launch/**" "$RT/state/prompts/**" "$
   rules $T/state/settings/w1.json deny | grep -qxF "Edit(/$p)" || missing="$missing $p"
 done
 [ -z "$missing" ] && ok "w1.json: Edit deny on every protected path" || { bad "protected paths missing:$missing"; rules $T/state/settings/w1.json deny; }
+# The memory watcher's log (#423), a record no seat may rewrite, as the message log is: denied to every seat
+# (em and w1 here: this up refuses w2, so it writes no w2.json).
+missing=""; for r in em w1; do rules $T/state/settings/$r.json deny | grep -qxF "Edit(/$RT/state/resources.log)" || missing="$missing $r"; done
+[ -z "$missing" ] && ok "every seat's settings deny Edit on <state>/resources.log, the memory watcher's log" || { bad "resources.log Edit deny missing for:$missing"; rules $T/state/settings/w1.json deny | grep -F state/; }
 # The repository's auto-memory folder, which the owner's own sessions load (#108): denied for every
 # seat with auto memory off (em, w1), in both spellings of the repo path ($T runs through a link, and
 # Claude Code names the folder after the path), and not for w2 (auto_memory: true).
@@ -577,6 +581,12 @@ noenv=""; for r in em w1; do ruby -rjson -e 'exit(JSON.parse(File.read(ARGV[0]))
 # is off in every seat unless the team file turns it on (w2 has auto_memory: true).
 grep -qx "em CLAUDE_CODE_DISABLE_AUTO_MEMORY=1" $T/env.log && grep -qx "w1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1" $T/env.log && ok "auto memory: em and w1 run with CLAUDE_CODE_DISABLE_AUTO_MEMORY=1" || { bad "auto memory: seat environment"; grep AUTO_MEMORY $T/env.log; }
 [ "$(am < $T/state/settings/em.json)" = 'false "1"' ] && [ "$(am < $T/state/settings/w1.json)" = 'false "1"' ] && ok "auto memory: off by default in the generated settings (autoMemoryEnabled false, env CLAUDE_CODE_DISABLE_AUTO_MEMORY=1)" || { bad "auto memory: default settings"; am < $T/state/settings/em.json; am < $T/state/settings/w1.json; }
+# Agent teams (#12) are off in every seat the team file does not turn them on for: the variable is 0 in the seat's
+# settings, which outrank the owner's, so a 1 in the owner's settings or shell does not reach the seat; no teammateMode.
+at12f=""; for r in em w1; do
+  [ "$(ruby -rjson -e 's = JSON.parse(File.read(ARGV[0])); puts [s.dig("env", "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS").inspect, s.key?("teammateMode")].join(" ")' $T/state/settings/$r.json)" = '"0" false' ] || at12f="$at12f $r"
+done
+[ -z "$at12f" ] && ok "agent teams: off by default in em's and w1's generated settings (env CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=0, no teammateMode) (#12)" || bad "agent teams: default settings (#12):$at12f"
 $S -c $T/team.yaml check >/dev/null 2>&1 && [ "$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/team.yaml settings w2 | am)" = 'nil nil' ] && ok "auto memory: auto_memory: true leaves both unset, so Claude Code's own settings decide" || { bad "auto memory: w2 settings"; TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/team.yaml settings w2; }
 grep -qx "export CLAUDE_CODE_DISABLE_AUTO_MEMORY=1" $T/state/launch/em.sh && grep -qx "export CLAUDE_CODE_DISABLE_AUTO_MEMORY=1" $T/state/launch/w1.sh && ok "auto memory: the launch script exports the variable" || { bad "auto memory: launch scripts"; grep -H AUTO_MEMORY $T/state/launch/*.sh; }
 echo "$chk" | grep -qE "^em .* off +- " && echo "$chk" | grep -qE "^w1 .* off +on-stop " && echo "$chk" | grep -qE "^w2 .* \(inherit\) +- " && ok "check: MEMORY column (off for em and w1, (inherit) for w2)" || { bad "check MEMORY column"; echo "$chk" | grep -E "^(ROLE|em|w1|w2) "; }

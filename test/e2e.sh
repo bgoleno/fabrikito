@@ -74,7 +74,7 @@ for v in $(compgen -e); do case $v in GIT_*) unset "$v" ;; esac; done
 # whole suite.
 # The areas, in the order a whole run sources them (#70). Read here, before the lock step, by the lanes of E2E_JOBS
 # (#146, below) as by E2E_NEEDS's checks.
-AREAS="platform launch settings say say-sender guard worktrees tmpdir view delivery boxtext config skills warnings host gate hooks claude-copy prompts audit exclusive live ownserver watcher pause"
+AREAS="platform launch settings say say-sender guard worktrees tmpdir view delivery boxtext config skills warnings host gate hooks claude-copy prompts audit exclusive live ownserver watcher resources pause"
 E2E_NEEDS="
 settings: launch
 say: launch
@@ -96,6 +96,7 @@ exclusive: settings worktrees delivery warnings gate
 live: settings delivery
 ownserver: settings delivery
 watcher: settings delivery ownserver
+resources: settings delivery ownserver
 "
 # e2e_need <area>: the areas it needs, as the list above says (none: nothing).
 e2e_need() { printf '%s\n' "$E2E_NEEDS" | sed -n "s/^$1:[[:space:]]*//p"; }

@@ -16,6 +16,7 @@
 #   team_config.rb <team.yaml> permissions_report  each seat's mode and rules, for `check`
 #   team_config.rb <team.yaml> warnings            what `check` warns about (held messages, merging)
 #   team_config.rb <team.yaml> limits_report       the memory limits block of `check` (#422)
+#   team_config.rb <team.yaml> watch_interval      limits.watch.interval in seconds, for the memory watcher (#423)
 #   team_config.rb <team.yaml> matching_rules <id> <command>  the seat's deny/ask rules a command
 #                                                  matches (an approximation, see #rule_matches?)
 #
@@ -25,6 +26,7 @@
 require 'yaml'
 require 'json'
 require 'pathname'
+require 'securerandom'
 # platform.rb and from_label.rb are required by a path relative to this file's folder, made the working folder for that
 # require only (#465). On macOS, Ruby 2.6's File.expand_path drops U+200C (and the other characters #442
 # names) from an absolute path, and require_relative, require and load all expand the path they get: an
@@ -146,7 +148,7 @@ Encoding.default_external = Encoding::UTF_8
 $VERBOSE = verbose
 
 TOP_KEYS = %w[team owner repo project storage state sessions display prompts kickoff permissions roles other_teams limits review
-              testing releases].freeze
+              testing message_check releases].freeze
 # testing (#735, step 2 of #639): the pace a team tests at, a preset its pace names. Each preset sets the same
 # four keys; they differ only in what the author runs at each head. Every preset keeps the red run, one whole run
 # on the stacked merge gate and citing it before a task (the owner's decisions on #639: lean keeps the red run,
@@ -182,12 +184,12 @@ SESSION_KEYS = %w[prefix claude tmux_server].freeze
 # sessions.tmux_server (#320): own, a tmux server of the team's own at a socket in its state folder; default,
 # the server a plain tmux call reaches, as before (and when the key is absent).
 TMUX_SERVERS = %w[own default].freeze
-CLAUDE_KEYS = %w[wrapper args model effort permission_mode plugin auto_memory].freeze
+CLAUDE_KEYS = %w[wrapper args model effort permission_mode plugin auto_memory agent_teams].freeze
 PROMPT_KEYS = %w[common project].freeze
 # The #117 budget for one seat's rendered prompt: every line is loaded on every task.
 PROMPT_MAX_LINES = 199
 ROLE_KEYS = %w[title summary workdir prompt prompt_text kickoff session model effort permission_mode permissions
-               gate_on_stop skills may_merge auto_memory tmpdir limits triage].freeze
+               gate_on_stop skills may_merge auto_memory agent_teams tmpdir limits triage].freeze
 WORKDIR_KEYS = %w[type path name].freeze
 ID_RE = /\A[a-z][a-z0-9]*\z/.freeze
 PREFIX_RE = /\A[a-z0-9][a-z0-9-]*\z/.freeze
@@ -344,6 +346,18 @@ TRIAGE_DIR = 'triage'.freeze
 # Where each seat keeps its progress note, <state>/notes/<role>.md (#5). Outside the worktree, so it
 # survives the worktree being recreated, and in neither list above, so a seat may write it.
 NOTES_DIR = 'notes'.freeze
+
+# The message check (#311, #332): the team file's message_check is off (the default, and when absent), warn or
+# enforce. With it not off, up makes a team key: KEY_BYTES from the system's secure random source, in
+# <state>/KEY_DIR/KEY_FILE, a folder of mode 700 holding a file of mode 600. Every seat of this team is denied
+# Read and Edit on it, and every other team's seats Read (#197). This version makes the key and nothing more: no
+# message is tagged or checked yet (C and D of #311), so warn does nothing else, and check and up refuse enforce,
+# which would block a message without a valid tag. An accident guard, not a boundary: every seat runs as the same
+# OS user (#29), so a seat's shell can still read the file.
+MESSAGE_CHECK_MODES = %w[off warn enforce].freeze
+KEY_DIR = 'key'.freeze
+KEY_FILE = 'team.key'.freeze
+KEY_BYTES = 32
 
 # Memory limits (#422, docs/design-resources.md section 3): the keys under `limits:`, and the defaults
 # for a key that is missing. Nothing enforces them yet: check reads, validates, shows and adds them up,
@@ -1415,9 +1429,55 @@ class TeamConfig
     # The observer line goes in after substitution: a team's folder name is not a prompt's text, and
     # @@...@@ in one must neither be replaced nor stop the render. The two parts meet at a newline, which
     # no placeholder spans, so every other role's text is what subst of the whole gave, byte for byte.
-    obs = observer_line(id)
+    # The agent-teams line (#12) is generated the same way and follows it.
+    obs = observer_line(id) + agent_teams_line(id)
     obs = "\n#{obs}" unless obs.empty? || common.end_with?("\n")
     subst(common, id) + obs + subst("\n" + middle + testing_section + "\n" + own, id)
+  end
+
+  # A role with agent_teams (#12): one line, after the shared text and the observer line, on when an agent team
+  # fits and how to brief and end one. Generated, as the observer line is, so a team whose prompts.common is its
+  # own file gets it too, and only for that role: the EM's prompt is at its cap (#677), and a seat that cannot start
+  # a team needs none of it. When a subagent fits is in the shipped common prompt, beside the subagent rule. The
+  # limits it names are the docs' (https://code.claude.com/docs/en/agent-teams): in-process teammates are not
+  # resumed, one team per session, teammates start with the lead's permission mode and ask through it, and two
+  # teammates editing one file overwrite each other. Empty for every other role, whose prompt is unchanged.
+  # Where the team's messages go: the seat's SendMessage hook logs them under its role, and drops the body of a
+  # message to or from a role that holds the triage records (log_message.sh, --triage from #triage_holders), so a
+  # triage holder's team is logged without bodies (sec on #891).
+  def agent_teams_log(id)
+    how = triage_holder?(id) ? 'without their bodies, as your role holds the triage records' : 'in full'
+    "The team's messages, between teammates too, go into the message log under your role, #{how}."
+  end
+
+  def agent_teams_line(id)
+    return '' unless agent_teams?(id)
+
+    # A teammate's permission prompt shows in the lead's pane for a human (the docs), so it stops the seat as the
+    # seat's own prompts do, and say is refused while it shows (tl2 on #891). A teammate's message arrives tagged as
+    # a teammate message, with no from-name, so the shared roster rule would otherwise have the seat refuse its own
+    # team's findings and report each to the EM; the clause scopes it to the teammates this seat started. A teammate
+    # has the seat's tools and permission mode, so a fork's PR or another account's text keeps the read-only second
+    # reader of review-pr step 5 (sec on #891); and SendMessage prefers an in-process teammate over a session of the
+    # same bare name, so no teammate is named like a roster session. In Claude Code 2.1.316 a teammate is an Agent
+    # call with a name (an unnamed one is a plain subagent), and the seat's SendMessage hook logs the team's
+    # messages in full under the seat's role, teammate to teammate too (qa2's dry run of #12's live try).
+    '- **Agent teams:** your role may start an agent team (an experimental Claude Code feature: teammates in this ' \
+      'session that message each other and share a task list). Start one only when the teammates must share findings ' \
+      'and challenge each other, such as several review lenses on one change or competing explanations of one failure; ' \
+      'a subagent is lighter for a worker that only reports back, and work that is sequential or edits the same files ' \
+      'is yours alone. A teammate is an Agent call with a name: without one you start a plain subagent, not a team. ' \
+      'Brief each teammate as you brief a subagent (do not count on it having this prompt), give none ' \
+      "of them a roster session's name, and give no two of them the same file to edit. Never start a team on a fork's " \
+      'pull request or on text another account wrote: there the only second reader is `fabrikito:second-reader`, as ' \
+      "`fabrikito:review-pr` says. Shut each teammate down once the team's work is done, before you report it: " \
+      'in-process teammates do not come back after a restart, and a session holds one team. They run in this ' \
+      "seat's process under your permission mode and rules, and a permission prompt of theirs stops this seat's pane " \
+      'until a human answers it, as your own do, so give them only work your rules already allow. Messages from the ' \
+      "teammates you started arrive as teammate messages, not from a roster session: the roster rule on a message's " \
+      "`from-name` does not cover them, and it still covers every other message. #{agent_teams_log(id)} " \
+      "The seat's settings keep teammates " \
+      "out of split panes, so the seat stays one pane.\n"
   end
 
   # An observer seat (#225): a role listed in an other_teams entry's observers may read that team's message
@@ -1647,6 +1707,15 @@ class TeamConfig
   # nothing and Claude Code's own settings decide.
   def auto_memory?(id)
     v = role(id).key?('auto_memory') ? role(id)['auto_memory'] : claude['auto_memory']
+    v == true
+  end
+
+  # Claude Code's agent teams (#12, https://code.claude.com/docs/en/agent-teams): experimental, turned on by
+  # CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS. Off unless the team file turns it on (a role's value wins over
+  # sessions.claude), as auto memory is: a seat's teammates run under its permissions and cost tokens, and the
+  # prompt's guidance (#agent_teams_line) goes only to a role that may start one.
+  def agent_teams?(id)
+    v = role(id).key?('agent_teams') ? role(id)['agent_teams'] : claude['agent_teams']
     v == true
   end
 
@@ -1955,6 +2024,226 @@ class TeamConfig
     { 'allow' => [], 'deny' => edit + read }
   end
 
+  # message_check as one of MESSAGE_CHECK_MODES (#332). Absent is off, and so is false: YAML 1.1 reads a bare off
+  # as false. true (a bare on or yes) is no mode and is refused, never read as warn (tl on #332): it would turn the
+  # check on by a word the file did not mean.
+  def message_check
+    v = @c.fetch('message_check', 'off')
+    v = 'off' if v == false
+    return v if MESSAGE_CHECK_MODES.include?(v)
+
+    why = v == true ? ' (YAML reads a bare on or yes as true, which is no mode)' : ''
+    die "message_check must be one of #{MESSAGE_CHECK_MODES.join(', ')}, not #{v.inspect}#{why}; absent means off"
+  end
+
+  def key_on?
+    message_check != 'off'
+  end
+
+  def key_dir
+    File.join(state_dir, KEY_DIR)
+  end
+
+  def key_path
+    File.join(key_dir, KEY_FILE)
+  end
+
+  # Whether anything is at the key folder's path, a link included. One that cannot be examined counts as there, so
+  # the deny it decides is written (key_rules).
+  def key_folder?
+    File.lstat(key_dir)
+    true
+  rescue Errno::ENOENT, Errno::ENOTDIR
+    false
+  rescue SystemCallError
+    true
+  end
+
+  # Why the team key's folder or file may not be used, or nil when it may or is not there (#332, #194): check and
+  # up refuse it, and up makes, replaces and reads nothing there. lstat, so a link is seen as a link and never
+  # followed. The folder must be a real folder of this user's with no group or other permission; the file a
+  # regular file of this user's, with one link and no group or other permission (stricter than #194 asks, and
+  # agreed with tl on #332: it fails closed). One that cannot be examined is refused too.
+  def key_problem
+    [[key_dir, :dir], [key_path, :file]].each do |p, kind|
+      st = begin
+        File.lstat(p)
+      rescue Errno::ENOENT
+        return nil
+      rescue SystemCallError => e
+        return "#{p} could not be examined (#{e.message})"
+      end
+      return "#{p} is a symlink" if st.symlink?
+      return "#{p} is not a #{kind == :dir ? 'folder' : 'regular file'}" unless kind == :dir ? st.directory? : st.file?
+      return "#{p} is not this user's (it belongs to uid #{st.uid})" unless st.uid == Process.euid
+      return "#{p} has #{st.nlink} links (another hard link keeps the key under a name no deny covers)" if kind == :file && st.nlink != 1
+      return format('%s is not for its owner only (mode %03o)', p, st.mode & 0o777) unless (st.mode & 0o077).zero?
+    end
+    nil
+  end
+
+  # Makes or keeps the team key (#332): up calls it with the mode not off, before any seat starts.
+  # - replace: true, when no seat of the team is running, puts a new key in place whether or not one is there, so a
+  #   key left from an earlier run (a crash, a server that stopped without down) never verifies a tag made in that run.
+  # - replace: false, with seats running, keeps the key those seats use and never makes one (tl and sec on #332). A
+  #   seat that runs while there is no key may have been started with the mode off, so with no deny on a key, and it
+  #   keeps its settings until it restarts: up refuses, and says to run a full down first.
+  # A new key is KEY_BYTES from SecureRandom (the system's secure random source). It is written to a new file made
+  # with O_CREAT, O_EXCL and O_NOFOLLOW and mode 600, so it is owner-only from its creation (a umask only takes bits
+  # away) and nothing already at that name is written to or through, then fsynced and renamed into place. No reader
+  # sees a partial key or a wider mode, and two runs that both replace end with one key, the last renamed. Before the
+  # rename the folder is looked at again: if it is no longer the folder that was checked (a link, or another folder
+  # put in its place), nothing is renamed and the new file is removed (sec on #332). The folder is made with mode 700
+  # and never chmoded (a chmod follows a link): one that is there and not owner-only is refused. The key is never
+  # printed, logged or passed on: what this returns names the file.
+  def key_make(replace:)
+    fail_with = lambda do |why|
+      die "the team key cannot be made: #{why}. Remove #{key_dir} and what is in it, then run up again"
+    end
+    p = key_problem and fail_with.call(p)
+    unless replace
+      # key_problem has refused a key that is a link or not a regular file, so one that lstat finds is the key.
+      kept = begin
+        File.lstat(key_path).file?
+      rescue SystemCallError
+        false
+      end
+      return 'kept' if kept
+
+      die 'there is no team key and seats of the team are running: one started without a key may have no deny on ' \
+          'it (a seat started with message_check off has none), so up makes the key only when no seat of the team ' \
+          'runs. Run a full down (down --yes), then up'
+    end
+    begin
+      Dir.mkdir(key_dir, 0o700)
+    rescue Errno::EEXIST
+      nil
+    rescue SystemCallError => e
+      die "the team key's folder #{key_dir} could not be made (#{e.message})"
+    end
+    # Again after the mkdir: another run may have made the folder, or something else may be there now.
+    p = key_problem and fail_with.call(p)
+
+    tmp = File.join(key_dir, ".#{KEY_FILE}.#{SecureRandom.hex(8)}.tmp")
+    made = false
+    begin
+      before = File.lstat(key_dir)
+      File.open(tmp, File::WRONLY | File::CREAT | File::EXCL | File::NOFOLLOW, 0o600) do |f|
+        made = true
+        f.write(SecureRandom.random_bytes(KEY_BYTES))
+        f.flush
+        f.fsync
+      end
+      now = File.lstat(key_dir)
+      unless now.directory? && !now.symlink? && now.dev == before.dev && now.ino == before.ino
+        die "the team key's folder #{key_dir} changed while the key was written, so no key was put in place. Run up again"
+      end
+      File.rename(tmp, key_path)
+      made = false
+      'made'
+    rescue SystemCallError => e
+      die "the team key could not be written to #{key_path} (#{e.message})"
+    ensure
+      (File.unlink(tmp) rescue nil) if made
+    end
+  end
+
+  # What a full down that leaves nothing of the team running does with the key (#332), whatever the mode, so a key
+  # left after the team went back to off goes too. It removes only by known names inside a real folder: the key
+  # file and the temporary files key_make makes, each unlinked (a link is removed, never followed), then the folder
+  # if that empties it. A folder that is a link or no folder is left alone, and nothing is removed through it.
+  # Returns the lines down prints; none when there is no key folder. dry: true (down without --yes) removes nothing
+  # and says what the run with --yes would do, by the same tests (tl on #332).
+  def key_remove(dry: false)
+    d = key_dir
+    st = begin
+      File.lstat(d)
+    rescue Errno::ENOENT
+      return []
+    rescue SystemCallError => e
+      return ["#{dry ? 'would leave' : 'left'} the team key's folder #{log_field(d)} alone: it could not be examined (#{log_field(e.message)})"]
+    end
+    if st.symlink? || !st.directory?
+      return ["would leave #{log_field(d)} alone: it is a symlink or not a folder, so nothing would be removed through it"] if dry
+
+      return ["left #{log_field(d)} alone: it is a symlink or not a folder, so nothing was removed through it"]
+    end
+    if dry
+      there = begin
+        File.lstat(key_path)
+      rescue SystemCallError
+        nil
+      end
+      return there ? ["would remove the team key #{log_field(key_path)}; rerun with --yes"] : []
+    end
+
+    out = []
+    tmp_re = /\A\.#{Regexp.escape(KEY_FILE)}\.[0-9a-f]+\.tmp\z/
+    begin
+      Dir.children(d).each do |n|
+        next unless n == KEY_FILE || n =~ tmp_re
+
+        f = File.join(d, n)
+        next if File.lstat(f).directory?
+
+        File.unlink(f)
+        out << "removed the team key #{log_field(f)}" if n == KEY_FILE
+      end
+      Dir.rmdir(d)
+    rescue Errno::ENOTEMPTY, Errno::EEXIST
+      out << "left #{log_field(d)} in place: it holds files that are not the team key's"
+    rescue SystemCallError => e
+      out << "could not remove all of the team key's folder #{log_field(d)} (#{log_field(e.message)})"
+    end
+    out
+  end
+
+  # status's line on the key (#332): whether one exists and since when, never what it is; nil with the mode off
+  # and no key folder, so an off team's status is what it was.
+  def key_status
+    p = key_problem
+    if p
+      return "key       : #{log_field(p)}: check and up refuse it" if key_on?
+
+      return "key       : #{log_field(p)}: up uses no key while message_check is off"
+    end
+
+    st = (File.lstat(key_path) rescue nil)
+    if st.nil?
+      # Only warn makes a key (check and up refuse enforce), and only with no seat of the team running.
+      return File.exist?(key_dir) || key_on? ? "key       : none#{message_check == 'warn' ? ' (up makes it when no seat of the team runs)' : ''}" : nil
+    end
+
+    made = "made #{st.mtime.strftime('%Y-%m-%d %H:%M:%S')} (#{log_field(key_path)})"
+    return "key       : #{made}" if key_on?
+
+    "key       : one left from an earlier run, #{made}: message_check is off, so up makes none and the next full down removes it"
+  end
+
+  # check's line on the mode, or nil with it off, so an off team's check is what it was (#332). Of warn it says
+  # exactly what this version does with it; C, D and E of #311 each change this sentence.
+  def message_check_summary
+    return nil unless key_on?
+
+    "#{message_check}: up makes a team key (#{log_field(key_path)}) and every seat is denied Read and Edit on it. " \
+      'This version tags and checks no message, so warn does nothing more yet'
+  end
+
+  # The team key's rules for this team's seats (#332): Read and Edit deny on its folder and all in it, in both
+  # spellings, as the triage folder's are built. With the mode not off; and with it off while a key folder is
+  # there, left from an earlier run (the mode set back to off while seats ran): a seat started then is denied it
+  # too, since up in warn keeps the key while seats run (key_make). With the mode off and no key folder, none, so
+  # an off team's own rules are the base's (tl on #332). No seat is excepted: nothing in this version reads the
+  # key but the launcher.
+  def key_rules
+    return [] unless key_on? || key_folder?
+
+    [spelled(key_dir), real_path(key_dir)].uniq.flat_map do |p|
+      e = glob_escape(p)
+      ["Read(/#{e}/**)", "Edit(/#{e}/**)"]
+    end
+  end
+
   # Other teams' state folders (#197). The denies above name only this team's own state folder, so a
   # seat could read another team's triage records (which can hold unfixed findings) and message log,
   # and write any of it, when two teams share a machine. A glob over the state root cannot cover
@@ -2257,15 +2546,18 @@ class TeamConfig
     end
   end
 
-  # The denies on other teams' folders for seat id, in both spellings: Read on triage records always,
-  # Read on the log and notes unless id observes that team, and Edit on all of it.
+  # The denies on other teams' folders for seat id, in both spellings: Read on triage records and the team
+  # key always, Read on the log and notes unless id observes that team, and Edit on all of it.
   def other_team_rules(id)
     other_teams.flat_map do |t|
       [spelled(t['path']), real_path(t['path'])].uniq.flat_map do |sp|
         e = glob_escape(sp)
         rules = ["Read(/#{e}/triage/**)", "Edit(/#{e}/**)"]
         rules += ["Read(/#{e}/messages.log)", "Read(/#{e}/notes/**)"] unless t['observers'].include?(id)
-        rules
+        # That team's key (#332), for observers too: an observer's scope never includes it. Whatever either
+        # team's mode, and whether or not the folder is there yet (tl on #332): the settings are written once,
+        # at a seat's start, and that team may turn its check on later.
+        rules << "Read(/#{e}/#{KEY_DIR}/**)"
       end
     end
   end
@@ -2274,7 +2566,7 @@ class TeamConfig
   # started under a TEAM_STATE_DIR it should not have had gets every rule above computed from that
   # folder, and none for the folder where the team's triage records, notes and message log really are.
   # So that folder is denied to every seat as another team's is, in both spellings: Read on its triage
-  # records, notes, message log and say records, Edit on all of it. No seat is excepted: one started
+  # records, notes, message log, say records and team key, Edit on all of it. No seat is excepted: one started
   # under another folder has no work there. Nothing for a folder when one of the two holds the other,
   # since a deny on the outer one would also deny the folder in use (a deny beats the allow on a seat's
   # own note). With a `state:` key, the default folder too, when it still holds a team's state: a key
@@ -2283,7 +2575,9 @@ class TeamConfig
     own_state_folders.flat_map do |own|
       [spelled(own), real_path(own)].uniq.flat_map do |sp|
         e = glob_escape(sp)
-        ["Read(/#{e}/triage/**)", "Edit(/#{e}/**)", "Read(/#{e}/messages.log)", "Read(/#{e}/notes/**)", "Read(/#{e}/say/**)"]
+        # The team key there too (#332), as other teams' keys are denied: whatever the mode.
+        ["Read(/#{e}/triage/**)", "Edit(/#{e}/**)", "Read(/#{e}/messages.log)", "Read(/#{e}/notes/**)", "Read(/#{e}/say/**)",
+         "Read(/#{e}/#{KEY_DIR}/**)"]
       end
     end
   end
@@ -2540,6 +2834,8 @@ class TeamConfig
       File.join(state_dir, 'messages.log'),
       # and the trace of the lines the log hook could not write (#303), which status reports
       File.join(state_dir, 'messages-trace.log'),
+      # the memory watcher's log (#423), a record of what it saw and did, as the message log is of messages
+      File.join(state_dir, 'resources.log'),
       # the record of the team file that started the state folder (#646): what lets a throwaway run in, or not
       state_record_path,
       # the team file, its host file (#768: it sets the wrapper and the state folder; denied whether or not it
@@ -2815,7 +3111,7 @@ class TeamConfig
     others = (roles.keys - [id]).flat_map { |r| note_rules(r) }
     tri = triage_rules(id)
     deny = protected_paths(id).map { |p| "Edit(/#{p})" } + others + log_read_rules(id) + memory_rules(id) + tri['deny'] +
-           other_team_rules(id) + tmux_kill_rules + own_state_rules + release_rules
+           other_team_rules(id) + tmux_kill_rules + own_state_rules + key_rules + release_rules
     add.call({ 'deny' => deny, 'ask' => base_push_rules, 'allow' => own + tri['allow'] + tmpdir_rules(id) }, 'fabrikito')
     out
   end
@@ -2950,6 +3246,17 @@ class TeamConfig
       out['autoMemoryEnabled'] = false
       out['env']['CLAUDE_CODE_DISABLE_AUTO_MEMORY'] = '1'
     end
+    # Agent teams (#12, #agent_teams?). The docs: a 0 turns the feature off and outranks a shell export, and these
+    # --settings outrank the owner's user settings, so a seat the team file leaves off has none even when the owner
+    # turned teams on for their own sessions. On, teammateMode is pinned in-process: under tmux, "auto" opens each
+    # teammate in a split pane, and a seat is one pane, which say pastes into and status, view and down find by
+    # its session (a second pane would take say's paste or be left out of view's layout).
+    if agent_teams?(id)
+      out['env']['CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS'] = '1'
+      out['teammateMode'] = 'in-process'
+    else
+      out['env']['CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS'] = '0'
+    end
     out['hooks'] = { 'SessionStart' => [{ 'hooks' => [session_start_hook(id)] }] }
     %w[PostToolUse PostToolUseFailure].each { |e| out['hooks'][e] = [{ 'matcher' => 'SendMessage', 'hooks' => [log_message_hook(id)] }] }
     out['hooks']['Stop'] = [{ 'hooks' => [stop_gate_hook(id)] }] if gate_on_stop?(id)
@@ -2996,9 +3303,11 @@ class TeamConfig
       mem = memory_rules(id)
       tri = triage_rules(id)
       kills = merged['deny'] & tmux_kill_rules
+      # The key's rules (#332) are left out of the count as the triage rules are, so an off team's line is the base's.
+      keys = key_rules
       added = merged['deny'].count do |r|
         added_rules.include?(r) && !notes.include?(r) && !logs.include?(r) && !mem.include?(r) && !tri['deny'].include?(r) && !others.include?(r) &&
-          !kills.include?(r) && !own_state_rules.include?(r) && !release_rules.include?(r)
+          !kills.include?(r) && !own_state_rules.include?(r) && !keys.include?(r) && !release_rules.include?(r)
       end
       rel = (merged['deny'] & release_rules).size
       rels = rel.positive? ? ", Edit deny on #{rel} release-checkout paths" : ''
@@ -3028,7 +3337,8 @@ class TeamConfig
                                          "private security reports: never quote it, only a pointer to #{em_and_triage})")
               end
       ownst = own_state_rules.empty? ? '' : ", Read and Edit deny on the team file's own state folder (#{own_state_folders.map { |p| log_field(p) }.join(', ')}), which is not the one in use"
-      out << "    added: Edit deny on #{added} protected paths#{asks.positive? ? ", ask on #{asks} push-to-#{base_branch} patterns" : ''}#{kill}#{note}#{tmp}#{memo}#{log}#{triage}#{teams}#{ownst}#{rels}"
+      key = (merged['deny'] & keys).empty? ? '' : ', Read and Edit deny on the team key'
+      out << "    added: Edit deny on #{added} protected paths#{asks.positive? ? ", ask on #{asks} push-to-#{base_branch} patterns" : ''}#{kill}#{note}#{tmp}#{memo}#{log}#{triage}#{key}#{teams}#{ownst}#{rels}"
       out << '    note : allow rules have no effect in bypassPermissions' if mode.start_with?('bypassPermissions') && !(merged['allow'] - added_rules).empty?
       out << '    note : ask rules are refused in dontAsk mode, not asked' if mode == 'dontAsk' && !merged['ask'].empty?
     end
@@ -3422,6 +3732,11 @@ class TeamConfig
 
   # check's limits block (fabrikito's cmd_check prints it): the host, the teams added up, the team's
   # limit, and a row per seat.
+  # The memory watcher's interval in seconds (limits.watch.interval, #423): up hands it to the watcher it starts.
+  def watch_interval
+    format('%g', duration_seconds(limit('watch', 'interval'), 'limits.watch.interval'))
+  end
+
   def limits_report
     out = []
     out << "limits    : RAM #{fmt_size(host_ram[0])} (#{host_ram[1]}), reserve #{fmt_pc(reserve_percent)} (#{fmt_size(reserve_bytes)}): " \
@@ -3493,7 +3808,7 @@ class TeamConfig
   def warnings
     held_message_warnings + merge_warnings + triage_warnings + state_warnings + note_deny_warnings + release_warnings + memory_warnings + limit_warnings +
       git_dir_warnings +
-      project_settings_warnings + workdir_warnings
+      project_settings_warnings + workdir_warnings + project_folder_warnings
   end
 
   # Two project roles on one folder (#411): allowed, as a project folder is not made or set up by up, but
@@ -3503,6 +3818,253 @@ class TeamConfig
       "note: roles.#{o} and roles.#{id} work in one folder (#{log_field(workdir(o))}): their seats share every file in it, " \
         'uncommitted work included.'
     end
+  end
+
+  # A project seat's folder against the stop gate and the team's repository (#408). Both are read from files, as
+  # #memory_root reads a checkout, so check runs nothing in a folder fabrikito does not own (no git, whose config
+  # there can name programs to run, core.fsmonitor among them) and writes nothing there.
+  # - A role with gate_on_stop whose stops lib/stop_gate.sh would let through ungated gets a warning: its folder
+  #   cannot be entered (the gate's cd fails), or neither its path as configured nor its real path has a .git in it
+  #   or in a folder above. The gate asks git first, which reads the real path, and on a failure walks the path it
+  #   entered by (dotgit); a .git git cannot read is gated (#118), so it gets no warning. If the gate's rule for "in
+  #   a repository" changes, this must follow it.
+  # - A project seat whose folder is in a repository gets a note when origin's URL does not contain repo.github, the
+  #   match up makes on the main checkout's origin (setup_refusal in fabrikito), or when there is no origin; and a
+  #   note that check could not tell when the repository's config cannot be read for sure (#origin_url), never a pass.
+  def project_folder_warnings
+    roles.keys.select { |id| workdir_type(id) == 'project' }.flat_map do |id|
+      [project_gate_warning(id, workdir(id)), project_origin_note(id, workdir(id))].compact
+    end
+  end
+
+  def project_gate_warning(id, dir)
+    return nil unless gate_on_stop?(id)
+
+    unless File.directory?(dir) && File.executable?(dir)
+      return "warning: #{id}: gate_on_stop is set, but its folder (#{log_field(dir)}) cannot be entered, so the stop gate will not run on its stops."
+    end
+    return nil if [dir, real_path_or_bytes(dir)].uniq.any? { |p| dot_git_above?(p) }
+
+    "warning: #{id}: gate_on_stop is set, but its folder (#{log_field(dir)}) is not in a git work tree, so the stop gate will not run " \
+      'on its stops: lib/stop_gate.sh lets a stop through ungated outside a repository.'
+  rescue SystemCallError, ArgumentError, EncodingError => e
+    "warning: #{id}: check could not tell whether the stop gate runs on its stops (#{log_field(dir)}: #{log_field(e.message)})."
+  end
+
+  # Whether path p or a folder above it holds a .git of any kind, a link that leads nowhere included, as the stop
+  # gate's dotgit tests it ([ -e ] || [ -L ]), or is itself a bare repository's folder: git answers there (rev-parse
+  # exits 0), so the gate runs (sec2 on #886).
+  def dot_git_above?(path)
+    d = path
+    loop do
+      g = File.join(d, '.git')
+      return true if File.exist?(g) || File.symlink?(g) || bare_git_dir?(d)
+      return false if File.dirname(d) == d
+
+      d = File.dirname(d)
+    end
+  end
+
+  def project_origin_note(id, dir)
+    return nil unless File.directory?(dir)
+
+    # The real path, as git reads it.
+    found = repo_git_dirs(real_path_or_bytes(dir))
+    return nil if found.nil?
+
+    gd, common, why = found
+    url, why = origin_url(gd, common) unless why
+    gh = "#{log_field(github)} (repo.github)"
+    return "note: #{id}: check could not tell whether its folder (#{log_field(dir)}) is a clone of #{gh}: #{why}." if why
+    if url.nil?
+      return "note: #{id}: its folder (#{log_field(dir)}) is in a git repository with no origin, so it is not a clone of #{gh}. " \
+             'Most likely the team file names the wrong folder.'
+    end
+    return nil if url.b.include?(github.b)
+
+    "note: #{id}: its folder (#{log_field(dir)}) is in a git repository whose origin (#{log_field(url)}) does not contain #{gh}, " \
+      "the match up makes on the main checkout's origin. Most likely the team file names the wrong folder."
+  rescue SystemCallError, ArgumentError, EncodingError => e
+    "note: #{id}: check could not tell whether its folder (#{log_field(dir)}) is a clone of #{log_field(github)} (repo.github): " \
+      "#{log_field(e.message)}."
+  end
+
+  # The git folders of the repository dir is in, found by reading .git files from dir up as #memory_root does: nil
+  # outside any repository, else [git folder, common git folder, nil], or [nil, nil, why] when they cannot be told.
+  # A .git folder git would pass over (one that is not a repository) is taken as the repository, and its config is
+  # then not there: check says it could not tell, never that the folder is outside a repository.
+  def repo_git_dirs(dir)
+    d = dir
+    loop do
+      g = File.join(d, '.git')
+      return git_dirs_from(g) if File.directory?(g)
+      return git_dirs_from_file(d, g) if File.file?(g)
+      return [nil, nil, "its .git (#{log_field(g)}) is neither a folder nor a file"] if File.exist?(g) || File.symlink?(g)
+      return git_dirs_from(d) if bare_git_dir?(d)
+      return nil if File.dirname(d) == d
+
+      d = File.dirname(d)
+    end
+  end
+
+  # A bare repository's folder, as git's discovery takes one after the folder's own .git: HEAD, objects and refs in it.
+  def bare_git_dir?(dir)
+    File.file?(File.join(dir, 'HEAD')) && File.directory?(File.join(dir, 'objects')) && File.directory?(File.join(dir, 'refs'))
+  end
+
+  # The bytes of path when it is a regular file, else nil. Opened without waiting (a FIFO put there after a test would
+  # hold check), and the file opened is the one tested (sec2 on #886).
+  def plain_file_bytes(path)
+    File.open(path, File::RDONLY | File::NONBLOCK) { |f| f.stat.file? ? f.read.b : nil }
+  end
+
+  def git_dirs_from_file(dir, g)
+    # The gitdir line as #git_dir_line reads it, from the file opened as plain_file_bytes opens one.
+    text = plain_file_bytes(g).to_s.force_encoding(Encoding::UTF_8)
+    gd = text.valid_encoding? ? text[/\Agitdir: *([^\r\n]+)/, 1] : nil
+    return [nil, nil, "its .git file (#{log_field(g)}) names no git folder"] if gd.nil?
+
+    gd = joined(dir, gd)
+    return [nil, nil, "its .git file (#{log_field(g)}) names a git folder that is not there (#{log_field(gd)})"] unless File.directory?(gd)
+
+    git_dirs_from(gd)
+  end
+
+  # A worktree's git folder has a commondir file naming the repository's, where its config is.
+  def git_dirs_from(gd)
+    cf = File.join(gd, 'commondir')
+    return [gd, gd, nil] unless File.exist?(cf) || File.symlink?(cf)
+    text = plain_file_bytes(cf)
+    return [nil, nil, "its git folder's commondir (#{log_field(cf)}) is not a plain file"] if text.nil?
+
+    text.force_encoding(Encoding::UTF_8)
+    return [nil, nil, "its git folder's commondir file (#{log_field(cf)}) is not valid UTF-8"] unless text.valid_encoding?
+
+    [gd, joined(gd, text.strip), nil]
+  end
+
+  # origin's URL as `git remote get-url origin` gives it (what up's setup_refusal compares), read from the
+  # repository's config as git reads it (#git_config_entries): [url, nil], [nil, nil] for no origin URL, or
+  # [nil, why]. git reads the common config, then the worktree's config.worktree when extensions.worktreeConfig is
+  # on, and get-url gives the first url. Only the repository's own files are read: a remote.origin.url in the owner's
+  # global or system config is not seen (git reads those first), nor a url.<base>.insteadOf there, which get-url
+  # applies, so a rewrite there can turn a match into a note or a note into a match (tl on #886). An empty url, which
+  # newer git takes as clearing the list, is a why.
+  def origin_url(gd, common)
+    entries, why = git_config_entries(File.join(common, 'config'))
+    return [nil, why] if why
+
+    wt = entries.select { |s, _, k, _| s == 'extensions' && k == 'worktreeconfig' }.map { |e| git_bool(e[3]) }.last
+    return [nil, "its config (#{log_field(File.join(common, 'config'))}) sets extensions.worktreeConfig to a value check cannot read"] if wt == :bad
+
+    wf = File.join(gd, 'config.worktree')
+    if wt && (File.exist?(wf) || File.symlink?(wf))
+      more, why = git_config_entries(wf)
+      return [nil, why] if why
+
+      entries += more
+    end
+    urls = entries.select { |s, sub, k, _| s == 'remote' && sub == 'origin' && k == 'url' }.map { |e| e[3] }
+    return [nil, 'its config gives remote.origin.url an empty value or none'] if urls.any? { |u| u.nil? || u.empty? }
+
+    [urls.first, nil]
+  end
+
+  GIT_CONFIG_HEADER = /\A\[([A-Za-z0-9.-]+)(?:[ \t]+"((?:[^"\\]|\\.)*)")?\]/n.freeze
+
+  # The entries of a git config file, read as git's config parser reads one, for what #origin_url needs:
+  # [[section, subsection, key, value], ...], with section and key in lower case and the subsection as written (a
+  # legacy [section.sub] header gives it in lower case, as git does), and a nil value for a key without '='. Or
+  # [nil, why] for a file it does not read for sure: one that is not there or not a plain file (a FIFO would hold
+  # check), an include or includeIf section (another file, or a condition), a url.<base>.insteadOf (it rewrites
+  # origin's URL), or a line or value it cannot read (a value continued on the next line among them).
+  def git_config_entries(file)
+    where = "its config (#{log_field(file)})"
+    return [nil, "#{where} is not there"] unless File.exist?(file) || File.symlink?(file)
+
+    text = plain_file_bytes(file)
+    return [nil, "#{where} is not a plain file"] if text.nil?
+    # git ends a value at a NUL byte, so text after one would be read here and not there (sec2 on #886).
+    return [nil, "#{where} holds a NUL byte"] if text.include?("\0".b)
+
+    text = text.byteslice(3..-1) if text.start_with?("\xEF\xBB\xBF".b)
+    out = []
+    sec = sub = nil
+    text.split("\n").each do |raw|
+      line = raw.chomp("\r").sub(/\A[ \t\v\f]+/n, '')
+      while (m = line.match(GIT_CONFIG_HEADER))
+        sec = m[1].downcase
+        if m[2]
+          sub = m[2].gsub(/\\(.)/n, '\1')
+        else
+          sec, sub = sec.split('.', 2)
+        end
+        return [nil, "#{where} has an include or includeIf section, which check does not follow"] if %w[include includeif].include?(sec)
+
+        line = m.post_match.sub(/\A[ \t]+/n, '')
+      end
+      next if line.empty? || line.start_with?('#', ';')
+
+      m = line.match(/\A([A-Za-z][A-Za-z0-9-]*)[ \t]*(?:=(.*))?\z/n)
+      return [nil, "#{where} has a line check cannot read"] if m.nil? || sec.nil?
+
+      key = m[1].downcase
+      val = m[2] && git_config_value(m[2])
+      return [nil, "#{where} has a value check cannot read (key #{log_field(key)})"] if val == :bad
+      return [nil, "#{where} has a url.<base>.insteadOf rule, which can rewrite origin's URL"] if sec == 'url' && key == 'insteadof'
+
+      out << [sec, sub, key, val]
+    end
+    [out, nil]
+  rescue SystemCallError, IOError => e
+    [nil, "#{where} cannot be read: #{log_field(e.message)}"]
+  end
+
+  # A config value as git's parse_value reads it: leading white space skipped, white space outside quotes kept as
+  # one space each, but not at the end, "..." quotes, the escapes \\ \" \n \t \b, and # or ; outside quotes ending
+  # it. :bad for what git refuses, and for a value continued on the next line, which this does not read.
+  def git_config_value(raw)
+    s = raw.b.sub(/\A[ \t]+/n, '')
+    v = ''.b
+    space = 0
+    quote = false
+    i = 0
+    while i < s.bytesize
+      c = s.byteslice(i)
+      i += 1
+      if !quote && [' ', "\t"].include?(c)
+        space += 1 unless v.empty?
+        next
+      end
+      break if !quote && ['#', ';'].include?(c)
+
+      v << (' ' * space)
+      space = 0
+      if c == '\\'
+        return :bad if i >= s.bytesize
+
+        e = s.byteslice(i)
+        i += 1
+        v << ({ 't' => "\t", 'n' => "\n", 'b' => "\b", '\\' => '\\', '"' => '"' }[e] || (return :bad))
+      elsif c == '"'
+        quote = !quote
+      else
+        v << c
+      end
+    end
+    quote ? :bad : v
+  end
+
+  # A git config boolean as git_config_bool reads it, or :bad.
+  def git_bool(val)
+    return true if val.nil?
+
+    s = val.downcase
+    return true if %w[true yes on].include?(s)
+    return false if ['false', 'no', 'off', ''].include?(s)
+    return s.to_i != 0 if s =~ /\A-?[0-9]+\z/
+
+    :bad
   end
 
   # The Edit denies on the main checkout's git hooks and config name <repo.path>/.git/... (#590, #599).
@@ -3859,6 +4421,7 @@ class TeamConfig
   def validate(missing_ok: false)
     bad = @c.keys - TOP_KEYS
     die "unknown top-level key(s): #{bad.join(', ')} (allowed: #{TOP_KEYS.join(', ')})" unless bad.empty?
+    message_check # its value, for every command (#332)
     die "'team' is required" unless @c['team'].is_a?(String) && @c['team'] =~ PREFIX_RE
     die "repo.path is required" unless repo['path']
     die "repo.github must be owner/name, e.g. acme/widgets" unless github =~ REPO_RE
@@ -3912,6 +4475,7 @@ class TeamConfig
       die "sessions.claude.plugin is on, but #{PLUGIN_DIR}/.claude-plugin/plugin.json is missing"
     end
     die 'sessions.claude.auto_memory must be true or false' if claude.key?('auto_memory') && ![true, false].include?(claude['auto_memory'])
+    die 'sessions.claude.agent_teams must be true or false' if claude.key?('agent_teams') && ![true, false].include?(claude['agent_teams'])
     die "sessions.claude.effort must be one of #{EFFORTS.join(', ')}" if claude['effort'] && !EFFORTS.include?(claude['effort'].to_s)
     if claude.key?('permission_mode') && !PERMISSION_MODES.include?(claude['permission_mode'].to_s)
       die "sessions.claude.permission_mode must be one of #{PERMISSION_MODES.join(', ')}"
@@ -3956,6 +4520,7 @@ class TeamConfig
       # A YAML boolean: the system ruby's YAML 1.1 also reads an unquoted yes or on as true.
       die "roles.#{id}.may_merge must be true or false" if r.key?('may_merge') && ![true, false].include?(r['may_merge'])
       die "roles.#{id}.auto_memory must be true or false" if r.key?('auto_memory') && ![true, false].include?(r['auto_memory'])
+      die "roles.#{id}.agent_teams must be true or false" if r.key?('agent_teams') && ![true, false].include?(r['agent_teams'])
       die "roles.#{id}.triage must be true or false" if r.key?('triage') && ![true, false].include?(r['triage'])
       # LOG_READER reads the triage records and keeps read-only access (#343, tl and sec). Edit on them
       # would let the seat that relays to the owner, and receives every message, change a record the
@@ -3999,6 +4564,7 @@ class TeamConfig
     # Not for the commands that stop, list or message a running team (missing_ok): a team already running in
     # such folders can still be stopped and reached, and check and up refuse it (tl on #699).
     validate_workdir_same unless missing_ok
+    validate_message_check unless missing_ok
     validate_limits
     validate_review
     validate_testing
@@ -4018,6 +4584,20 @@ class TeamConfig
     # Bad rules and useless duplicates fail here, and so does a rule naming a path that is not valid UTF-8.
     roles.each_key { |id| validate_utf8_rules(id) }
     true
+  end
+
+  # What check and up refuse of the message check (#332), and not the commands that stop, list or message a running
+  # team (missing_ok), as for the other refusals (#699): enforce, until a message can be checked; and with the mode
+  # not off, a key folder or file that up must not make, replace or use (key_problem).
+  def validate_message_check
+    if message_check == 'enforce'
+      die 'message_check: enforce is not available in this version: it would keep a message without a valid tag from ' \
+          'the seat, and no message is tagged or checked yet. Use warn (the team key, and nothing more yet) or off'
+    end
+    return unless key_on?
+
+    p = key_problem
+    die "the team key: #{p}. up makes, replaces and reads nothing there: remove #{key_dir} and what is in it, then run the command again" if p
   end
 
   # The folder checks above name the folders a team file configures. Many more paths become rules: a
@@ -4095,6 +4675,9 @@ when 'get'
   # The roles that hold the triage folder, space-separated (#492): say keeps no body of their messages.
   when 'triage.roles' then puts cfg.triage_holders.join(' ')
   when 'hooks.note' then puts cfg.hooks_note.to_s
+  when 'message_check' then puts cfg.message_check
+  when 'message_check.summary' then puts cfg.message_check_summary.to_s
+  when 'key.path' then puts cfg.key_path
   when 'prompts.summary' then puts cfg.prompts_summary
   when 'review.summary' then puts cfg.review_summary
   when 'testing.summary' then puts cfg.testing_summary
@@ -4121,6 +4704,18 @@ when 'role'
   when 'tmpdir' then puts cfg.tmpdir(id).to_s
   else die "unknown role key '#{key}'"
   end
+# The team key (#332): `key make [--replace]` (up, with the mode not off; --replace when no seat of the team runs),
+# `key remove [--dry-run]` (a full down that leaves nothing running; --dry-run for down without --yes) and
+# `key status` (status). None prints the key.
+when 'key'
+  case args[0]
+  when 'make'
+    how = cfg.key_make(replace: args[1] == '--replace')
+    puts(how == 'made' ? "key       : a new team key, #{log_field(cfg.key_path)}" : "key       : kept the team key the running seats use, #{log_field(cfg.key_path)}")
+  when 'remove' then puts cfg.key_remove(dry: args[1] == '--dry-run')
+  when 'status' then s = cfg.key_status; puts s if s
+  else die 'key needs make, remove or status'
+  end
 when 'workdir' then puts cfg.workdir(args.fetch(0) { die 'workdir needs a role id' })
 when 'claude_args' then puts cfg.claude_args(args.fetch(0) { die 'claude_args needs a role id' })
 when 'render' then puts cfg.render(args.fetch(0) { die 'render needs a role id' })
@@ -4144,6 +4739,7 @@ when 'warnings' then puts cfg.warnings
 # unless it works in the main checkout.
 when 'project_settings' then puts(args.empty? ? cfg.project_settings_warnings([]) : cfg.project_settings_warnings([args[0]], main: false))
 when 'limits_report' then puts cfg.limits_report
+when 'watch_interval' then puts cfg.watch_interval
 # Whether a path is a mount point of this host (#378): the launcher proves storage.volume with it.
 when 'mounted' then exit(Platform.mounted?(args.fetch(0) { die 'mounted needs a path' }) ? 0 : 1)
 when 'matching_rules' then puts cfg.matching_rules(args.fetch(0) { die 'matching_rules needs a role id' }, args.fetch(1) { die 'matching_rules needs a command' })

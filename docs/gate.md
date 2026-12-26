@@ -18,6 +18,10 @@ Roles without the switch never run it. The example gives it to the engineers and
 - Only the seat's configured working tree is checked. Work left in another tree, such as a worktree
   Claude Code made for a subagent or for `EnterWorktree` under `<repo>/.claude/worktrees/`, is not
   gated.
+- A seat whose configured folder cannot be entered, or is not in a git work tree, is never gated: the
+  hook lets its stops through. `check` warns about a project seat with `gate_on_stop` in such a folder,
+  and notes a project folder whose repository's `origin` does not name `repo.github`, reading the
+  folder's `.git` and config as files, so it runs nothing there ([#408](../../../issues/408)).
 - The gate catches mistakes, not a seat that edits the gate. It runs the scripts in the seat's own tree
   (a Makefile, test scripts), at the stop and outside Claude Code's permission rules: no prompt, no
   deny or ask rule, no auto-mode classifier. A seat that changes those files decides whether its gate

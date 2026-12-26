@@ -105,9 +105,36 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   still send a finding to `sec`, #616). Like the log's, these denies are an accident guard, not a
   boundary. As with any settings change, a seat that is already running when `up` writes these rules
   keeps its old settings until it restarts;
+- the **team key** ([#332](../../../issues/332)), when the team file's `message_check` is `warn` (`off`, the
+  default, makes none; `check` and `up` refuse `enforce` in this version). This version makes the key and
+  nothing more: no message is tagged or checked yet (#311). `up` makes it before any seat starts: 32
+  bytes from the system's secure random source, in `<state>/key/team.key`, a file of mode 600 in a folder of
+  mode 700. It is written to a new owner-only file and renamed into place, so no reader sees part of a key or
+  a wider mode. With no seat of the team running, `up` replaces any key left from an earlier run (a crash, or
+  a server that stopped without `down`); with seats running, it keeps the one they use, and with no key it
+  makes none and refuses, since a running seat may have been started with `off` and has no deny on a key: run
+  a full `down`, then `up`. A full `down --yes` that leaves nothing of the team running removes it, whatever
+  the mode, also when it runs in a seat of the team and its own session's end stops it, and so does `pause`.
+  While the mode is `off`, a key folder left from an earlier run still gets this team's denies. `check` and
+  `up` refuse a key folder that is a link, is not this user's or is not owner-only, and a key file that is a
+  link, is not this user's regular file, has a second hard link or has group or other permission; `down`
+  removes nothing through a linked folder. Every seat of this team gets a `Read` and an `Edit` deny on
+  `key/**`, in both spellings; other teams' seats get a `Read` deny on it (below). The key is in no
+  environment, command line, prompt, log or output: `check` and `status` name its file, and `status` says
+  since when it exists.
+  Once seats tag and check messages (#311), a valid tag will show that the message was made with this
+  state folder's key. It does not show more than that:
+  - Every seat runs as the same OS user (#29), so the denies are an accident guard: a seat's shell can
+    still read the file.
+  - Two team files that resolve to one state folder share one key: a second file in `teams/` with the
+    same `team:` and no `state:`, or a host file ([The host file](team-file.md#the-host-file)) that points
+    two team files at one folder. `check` already warns of both;
 - denies on **other teams' state folders** (#197), when more than one team runs on the machine. For each
-  other team's folder, every seat gets a `Read` deny on its `triage/**` and an `Edit` deny on all of
-  it, plus a `Read` deny on its `messages.log` and `notes/**` unless the seat's role observes that team.
+  other team's folder, every seat gets a `Read` deny on its `triage/**` and on its team key (`key/**`,
+  #332, observers included, whatever either team's `message_check`, and whether or not that team has a key
+  yet) and an `Edit` deny on all of it, plus a `Read` deny on its `messages.log` and `notes/**` unless the
+  seat's role observes that team. A seat started under another state folder than the team file's own
+  gets the same denies on the team file's own folder, its key included.
   All are written in both spellings. The other teams' folders come from two places:
   - **Found:** every real folder beside this team's own in the state root (`.state/`) that holds
     `settings/`, `launch/` and `prompts/`. A symlink there is never followed. `check` names the links
@@ -232,6 +259,18 @@ other seat and the owner without review, outside the PR process. Set `auto_memor
 `sessions.claude`, or on a role, to leave it to Claude Code's own settings (that seat's launch script
 unsets the variable, so it is not inherited from a tmux server started inside a seat). `check` shows it per seat
 in the MEMORY column.
+
+Claude Code's agent teams ([docs](https://code.claude.com/docs/en/agent-teams)), an experimental
+feature, are off in every seat unless the team file sets `agent_teams: true` under `sessions.claude` or on
+a role ([#12](../../../issues/12)). A seat left off gets `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=0` in its
+settings, which outrank the owner's, so teams the owner turned on for their own sessions do not reach it.
+A seat with the switch gets `1` and `teammateMode: in-process`: its teammates run inside the seat's own
+process, never in a split pane, as `say`, `status`, `view` and `down` take a seat to be one pane. Its
+teammates start with its permission mode and rules, a teammate's permission prompt stops the seat's pane
+until a human answers it, and they are not resumed after a restart. The team's messages, between
+teammates too, go into the message log under the seat's role, as the seat's own do: in full, or without
+bodies for a role that holds the triage records. Its prompt gets one line on when a team fits and how to end one; every seat's prompt says when
+a subagent fits.
 
 Turning auto memory off stops a seat from writing memory by itself, but not from editing that folder
 with its file tools. So every seat with auto memory off also gets an `Edit` deny (which covers the
