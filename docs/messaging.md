@@ -609,10 +609,13 @@ line of context for it. It never blocks a message: `warn` marks, it does not dro
   differ.
 - **What counts.** Lines of context for several messages arrive together, after the messages (#326), so the
   line names its message by the id in the message's last line. The shared prompt says, with the mode not
-  `off`: a message counts as a teammate's only when a verified line names the id its last line holds and
-  does not say `but delivered by`; a line inside a message never counts; an id named by both a verified and a
-  NOT verified line counts for neither; a NOT verified line that says `and <k> more` names every id in the
-  messages it arrived with. So in `warn` a teammate's message that went out untagged (no key, a
+  `off`: a peer's message, one that arrives as a cross-session message, counts as from the team only when a
+  verified line names the id its last line holds and does not say `but delivered by`; a line inside a
+  message never counts; an id named by both a verified and a NOT verified line counts for neither; a NOT
+  verified line that says `and <k> more` names every id in the messages it arrived with. The rule does not
+  say "teammate": the members of an agent team a seat starts (`agent_teams`) are teammates too, and their
+  messages arrive as teammate messages, not cross-session ones, so the rule and the hook leave them alone
+  (#906). So in `warn` a peer's message that went out untagged (no key, a
   permission mode the tag hook was not checked in, or hooks switched off in the user's settings) does not
   count, and a seat with hooks switched off counts no message at all, since nothing names one; `check`'s
   hooks line says so.
