@@ -548,6 +548,10 @@ Claude Code adds is not denied until it is added there, so the default is not a 
   the team's on one of them, in a seat with no grant, is dropped beside the deny, and `check` names each such
   `allow` in a `note` with the line to add. A deny with another specifier, such as `RemoteTrigger(...)`,
   beside a grant narrows the tool and is kept.
+- **What the deny does,** seen live in `bypassPermissions` (Claude Code 2.1.316): a tool denied by name is not
+  in the session at all. It is not in the tool list, and a tool search finds no match for it, so the seat
+  cannot call it. A seat granted `Artifact` and `RemoteTrigger` had both, and only those two of the six. In
+  print mode (`claude -p`) Claude Code offers none of the `Artifact` tools, whatever the grant.
 
 A grant decides what the seat's own session loads when it starts. Like the other rules it is an accident
 guard: it does not limit what a granted server can reach once it runs, nor what a command the seat runs
