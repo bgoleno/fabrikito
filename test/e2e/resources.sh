@@ -228,7 +228,7 @@ kill "$rs_b" 2>/dev/null
 # A seat's process that has ended but is not reaped yet (a zombie) is gone, not unreadable: on Linux kill -0 still
 # finds it while its memory can no longer be read (CI's Linux gate, #885). A job here leaves one for a while.
 rs_job oa 0 rs-z-423.$rs_id "$(command -v ruby)' -e 'fork {}; sleep 30"
-rs_zp() { rs_z=$(rs_tag rs-z-423.$rs_id) && rs_zc=$(ps -ax -o pid=,ppid=,stat= | RS_P="$rs_z" awk '$2 == ENVIRON["RS_P"] && $3 ~ /^Z/ { print $1; exit 0 } END { exit 1 }') && [ -n "$rs_zc" ]; }
+rs_zp() { rs_z=$(rs_tag rs-z-423.$rs_id) && rs_zc=$(ps -ax -o pid=,ppid=,stat= | RS_P="$rs_z" awk '$2 == ENVIRON["RS_P"] && $3 ~ /^Z/ { f = 1; print $1; exit } END { exit !f }') && [ -n "$rs_zc" ]; }
 if rs_wait rs_zp; then
   sleep 3
   ! grep -F "	oa	$rs_zc	" $T/rs/resources.log | grep -qF "not sampled" \
