@@ -7,7 +7,7 @@ together in one iTerm tab. Read `README.md` for the overview, `docs/` for use, a
 
 ## Layout
 - `fabrikito`: the launcher (bash). Commands: check, up, view, titles, status, say, flush, attach, migrate, down,
-  run-exclusive.
+  pause, notify, run-exclusive.
 - `factory.sh`: the deprecated old name of the launcher (#261), a shim that prints a notice and execs `fabrikito`. Remove it after one release.
 - `lib/team_config.rb`: parses and validates a team YAML file for the script (system ruby, no gems).
 - `lib/from_label.rb`: the one reading of a `[from ...]` label, shared by the team file's kickoff check and
@@ -20,6 +20,8 @@ together in one iTerm tab. Read `README.md` for the overview, `docs/` for use, a
 - `lib/resources.rb`: the memory watcher (#423), which `up` runs in the team's `<prefix>-watch` session; its
   record is `<state>/resources.log`. Not the watcher of the server above.
 - `lib/screen_bounds.js`: usable area of the screen a point is on, for sizing the iTerm window.
+- `lib/message_tag.sh`, `lib/message_tag.rb`: the message check's tag (#333): the hooks a seat has when `message_check` is
+  not off, which tag a message to a teammate with the team key and keep each seat's messaging address.
 - `roles/`: generic prompts. `teams/example.yaml`: documented example team file.
 - `test/e2e.sh`: end-to-end test with a stand-in `claude`, a private tmux server and a throwaway repo: the entry point,
   with the shared setup, count and cleanup.

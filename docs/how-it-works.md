@@ -13,13 +13,14 @@ This page shows how the parts fit together. Each section links to the page with 
 
 | Part | What it is |
 |---|---|
-| `fabrikito` | The launcher. Every command (`check`, `up`, `view`, `titles`, `status`, `say`, `flush`, `attach`, `migrate`, `down`) is a function in it. `run-exclusive` hands over to `lib/run_exclusive.rb` before any team file is read. |
+| `fabrikito` | The launcher. Every command (`check`, `up`, `view`, `titles`, `status`, `say`, `flush`, `attach`, `migrate`, `down`, `pause`, `notify`) is a function in it. `run-exclusive` hands over to `lib/run_exclusive.rb` before any team file is read. |
 | `lib/run_exclusive.rb` | `fabrikito run-exclusive`: runs one heavy command at a time on the host, or as many at once as `run-exclusive.slots` allows. See [One heavy run at a time](gate.md#one-heavy-run-at-a-time). |
 | `lib/team_config.rb` | Reads and validates the team file, and generates what each seat is started with: its prompt, kickoff, settings (permission rules and hooks) and claude flags. `fabrikito` calls it for every value. |
 | `lib/from_label.rb` | Reads a `[from ...]` label as a reader sees it (look-alike letters, invisible and blank characters). The team file's check of a kickoff and `prompts.project` and `say`'s check of a message line share it. See [Messaging](messaging.md). |
 | `lib/notify.rb` | The owner's notifier ([#830](../../../issues/830)): the team file's `notify` key, the record `up` keeps of it, and what `fabrikito notify` checks, sends and logs. Mixed into the team file's reader. |
 | `lib/platform.sh` | The platform layer: sets `FAB_OS` (`macos` or `linux`) and `FAB_ARCH` (the machine, from `uname -m`) and holds a function for each operation whose form differs between macOS and Linux (`stat`, `date`, the SHA-256 tool, in-place `sed`, copies, a process's executable and working folder). `fabrikito` loads it first and refuses any other platform. |
 | `lib/platform.rb` | The platform layer's Ruby half: the platform, the mount table, whether a path is mounted, the removable-volume roots, path folding, the run lock's folder and the host's id. |
+| `lib/message_tag.sh`, `lib/message_tag.rb` | The message check's tag ([#333](../../../issues/333)), hooks a seat has when the team file's `message_check` is not `off`: a message to a teammate goes out with a tag line made with the team key, and each seat records its messaging address. See [Tagged messages](messaging.md#tagged-messages). |
 | `lib/session_start.sh` | A `SessionStart` hook: shows a seat its progress note and the state of its working directory. |
 | `lib/log_message.sh` | A `PostToolUse` and `PostToolUseFailure` hook on `SendMessage`: writes each message a seat sends to the message log. |
 | `lib/stop_gate.sh` | A `Stop` hook: runs the repository's gate when a seat ends a turn with uncommitted work. |
@@ -223,6 +224,7 @@ hook is installed into your own settings.
 | `SessionStart` | `lib/session_start.sh` | At startup, on resume, after `/clear` and after a compaction (no matcher). | Every seat. |
 | `PostToolUse` and `PostToolUseFailure`, matcher `SendMessage` | `lib/log_message.sh` | After each `SendMessage` the seat sends, whether it succeeded or failed. | Every seat. |
 | `Stop` | `lib/stop_gate.sh` | Each time the seat ends a turn. | Only roles with `gate_on_stop: true`. |
+| `PreToolUse`, matcher `SendMessage`; `SessionStart` (no matcher) and `SessionEnd` | `lib/message_tag.sh` | Before each `SendMessage`, it adds the tag line to a message to a teammate, when it can make one. At each session start it records the seat's messaging address, and at the session's end it removes that record if it is this session's. | Every seat, when `message_check` is not `off` ([Tagged messages](messaging.md#tagged-messages)). |
 
 - **`session_start.sh`** prints the seat's progress note, its branch, its uncommitted files and its
   last 10 commits, and Claude Code adds that to the seat's context. So a seat that restarts, or loses

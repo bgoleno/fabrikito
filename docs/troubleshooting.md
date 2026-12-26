@@ -278,6 +278,19 @@ A refused message is logged as `NOT-DELIVERED`. If `say` refuses every seat afte
 the update has changed how the input box is drawn, and `fabrikito` needs updating. See
 [`say`](messaging.md#say).
 
+### `status` says "NOTICE the last notification failed"
+
+The owner's notifier ([#830](../../../issues/830)) did not get a message to you: the program exited with a
+status other than 0 or hit `notify.timeout`, or `fabrikito notify` refused the program or the message, or
+found no record of the notifier. The notice names the PR, the reason, the time and the status. Read
+`<state>/notify/log` for every failed send, and `<state>/notify/output` for what the program printed the
+last time it ran (cut to 4 KiB). Test the program by hand from a terminal, with a message of your own as
+its last argument and the fixed environment it runs with (`notify` in
+[The team file](team-file.md#its-parts)). A changed `notify:` takes effect only at the next `up` of a role
+with `may_merge: true` run from outside every seat. The same PR, head and reason is tried again at most
+once an hour, and the notice shows until a later notification is sent. See
+[`notify`](commands.md#the-commands) and [The owner's notifier](safety.md#the-owners-notifier).
+
 ## After a Claude Code update
 
 ### `status` shows `REPLACED`, or `up` prints "ATTENTION ... has been replaced"
