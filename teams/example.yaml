@@ -146,6 +146,8 @@ display:
                               # menu bar or Dock); keep: leave the window size alone
   idle_after: 30m             # status lists a seat whose note says working among the seats without
                               # work once it has been idle this long (s, m or h; docs/commands.md)
+  idle_recheck: 60m           # with idle_on_stop (on em, below), how long after its reminder showed a
+                              # blocked seat it shows it again (docs/workflow.md)
 
 prompts:
   common: ../roles/common.md   # prepended to every seat's prompt. Placeholders: @@TEAM@@ @@OWNER@@
@@ -282,7 +284,10 @@ permissions:
 # Optional per role: `gate_on_stop:` (see repo.gate), `model:`, `effort:` and `permission_mode:` (override sessions.claude),
 # `permissions:` (added to the team's), `session:` (tmux name; no `.`, `:` or `#`, and no `$` first), `kickoff:` (first message),
 # `skills:` (skills to name in the seat's prompt, below), `may_merge:` (below), `triage:` (below),
-# `limits:` (memory, above).
+# `limits:` (memory, above), `idle_on_stop:` (below).
+# idle_on_stop: true (em below) sends that seat's stop back once with the list of seats without work whenever
+# the list holds an entry it has not been shown; with nothing new the stop goes through. A reminder: it fails
+# open, messages no seat and types into none. Off by default. See docs/workflow.md.
 # triage: true names a role that holds the security-triage record folder (<state>/triage/): it may read
 # and write the records there, as the role with id sec does by default. Add it to a second security seat
 # (same prompt and skills as sec, another id). triage: false takes the folder from sec. em reads the
@@ -312,6 +317,7 @@ roles:
   em:
     title: Engineering Manager
     effort: medium
+    idle_on_stop: true
     summary: owns the board, assigns work, the owner's single contact
     workdir: { type: project, path: /path/to/your/checkout }
     prompt: ../roles/em.md

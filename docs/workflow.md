@@ -98,13 +98,47 @@ manager's context:
   `idle but owes`.
 
 This is a rule in two prompts and a skill, not a mechanism: the launcher does not read the line, and
-nothing reminds the manager to check. What the check cannot see:
+nothing reminds the manager to check unless its role has `idle_on_stop` ([below](#the-reminder-on-the-managers-stop)).
+What the check cannot see:
 
 - **A stale line.** The line is the seat's own account. A seat that stopped without rewriting its note
   still reads `working`, and is not listed.
 - **Work the seat was never told about.** `free` and `waiting` say what the seat knows. Only the
   manager knows what is unassigned.
 - **A seat that is down.** The list covers seats that are up.
+
+### The reminder on the manager's stop
+
+With `idle_on_stop: true` on a role (`teams/example.yaml` sets it on `em`; off by default), that seat gets a
+`Stop` hook of its own, `lib/idle_stop.sh` ([#317](../../../issues/317), the design in
+[#312](../../../issues/312)). When the seat ends a turn, the hook reads `status --idle`'s list, leaves out
+the seat's own role, and compares each entry (the seat, its class, the time it has been idle since) with
+what it has shown before, kept in `<state>/idle/<role>`:
+
+- **Something new** sends the stop back once, with the whole list and fixed advice: assign each seat work or
+  write in the note why not, and for a blocked seat, check what it waits on. Each line of the list gives the
+  seat, its class and how long it has been idle, never what the seat waits on: that is the seat's own text,
+  and a Stop hook's reason reaches the manager as hook feedback, which Claude Code has the model treat as the
+  user's. `status --idle` shows it, as the output of a command the manager runs. An entry is new when the
+  seat was not shown it: a seat newly in the list, a seat idle since a new time, or a seat in a new class.
+  A `blocked` entry is new again once `display.idle_recheck` (default `60m`) has passed since it was shown,
+  so a block that has lifted gets a second look.
+- **Nothing new:** it prints nothing and the stop goes through, at no cost.
+- **A stop already sent back** goes through, so it never sends the same stop back twice. Claude Code marks a
+  stop that any `Stop` hook sent back, the gate's too, so while the gate sends stops back the reminder waits,
+  and shows what is new at a later stop.
+- **A seat that leaves the list** is dropped from the record, so it is shown again when it comes back, even
+  with the same entry (a seat with no turn record, restarted and stuck again).
+- **Any failure** lets the stop through: status failing or slower than 10 seconds, a record that is a link,
+  input it cannot read. It is a reminder, not a safety control, so it fails open, unlike the gate's hook.
+
+It only reads: it messages no seat and types into no pane, and the text it sends back is fixed text and
+computed values. A seat with `gate_on_stop` too has both hooks, each in a group of its own, and each works
+without the other. Seats are denied `Edit` on `<state>/idle/`.
+
+What it does not cover: a moment when the manager is idle and nothing arrives (the whole team asleep, or a
+seat that stops without reporting). The hook runs only when the manager ends a turn, so the list is then
+seen at its next turn, or by whoever runs `status`. A timer or watcher that wakes the manager is left out.
 
 ## Held security points
 

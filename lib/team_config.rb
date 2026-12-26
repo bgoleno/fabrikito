@@ -161,7 +161,7 @@ TESTING_DEFAULT_PACE = 'balanced'
 # would be another key here, with its folder in REVIEW_FOLDERS.
 REVIEW_KEYS = %w[knowledge].freeze
 REVIEW_FOLDERS = { 'knowledge' => 'plugin/skills/knowledge/' }.freeze
-DISPLAY_KEYS = %w[iterm primary window idle_after].freeze
+DISPLAY_KEYS = %w[iterm primary window idle_after idle_recheck].freeze
 PROJECT_KEYS = %w[name url].freeze
 EFFORTS = %w[low medium high xhigh max].freeze
 REPO_KEYS = %w[path github base gate gate_timeout gate_max_blocks bootstrap copy docs_repos].freeze
@@ -178,7 +178,7 @@ PROMPT_KEYS = %w[common project].freeze
 # The #117 budget for one seat's rendered prompt: every line is loaded on every task.
 PROMPT_MAX_LINES = 199
 ROLE_KEYS = %w[title summary workdir prompt prompt_text kickoff session model effort permission_mode permissions
-               gate_on_stop skills may_merge auto_memory tmpdir limits triage].freeze
+               gate_on_stop idle_on_stop skills may_merge auto_memory tmpdir limits triage].freeze
 WORKDIR_KEYS = %w[type path name].freeze
 ID_RE = /\A[a-z][a-z0-9]*\z/.freeze
 PREFIX_RE = /\A[a-z0-9][a-z0-9-]*\z/.freeze
@@ -310,9 +310,10 @@ GENERATED_DIRS = %w[settings launch prompts bin setup started].freeze
 
 # Folders under the state folder that hooks write, and seats must not: the gate's failure counter
 # lives in gate/, so a seat that could edit it could switch its own gate off; turns/ holds each seat's
-# turn state (#315, lib/turn_state.rb), which status shows. Protected like GENERATED_DIRS, but not
-# regenerated per start.
-HOOK_DIRS = %w[gate turns].freeze
+# turn state (#315, lib/turn_state.rb), which status shows; idle/ holds what the EM's reminder has shown (#317,
+# lib/idle_stop.rb), so a seat that could edit it could keep the reminder quiet. Protected like GENERATED_DIRS, but
+# not regenerated per start.
+HOOK_DIRS = %w[gate turns idle].freeze
 
 # The one role that may read messages.log. The log holds every native message in full, private
 # reports to the EM among them, so every other seat gets a Read deny on it (the owner's decision on
@@ -799,6 +800,14 @@ class TeamConfig
   def idle_after
     s = duration_seconds(display.key?('idle_after') ? display['idle_after'] : '30m', 'display.idle_after').to_i
     die "display.idle_after: #{display['idle_after']} is under 1 minute" if s < 60
+    s
+  end
+
+  # display.idle_recheck (#317): how long after the EM's reminder showed a blocked seat it shows that seat again, so
+  # a block that has lifted gets a second look, in whole seconds. 60 minutes by default.
+  def idle_recheck
+    s = duration_seconds(display.key?('idle_recheck') ? display['idle_recheck'] : '60m', 'display.idle_recheck').to_i
+    die "display.idle_recheck: #{display['idle_recheck']} is under 1 minute" if s < 60
     s
   end
 
@@ -1948,6 +1957,26 @@ class TeamConfig
   # is listed whatever its note says, as "no turn record" with the note's reason: nothing shows it is in a turn.
   # The ages are computed; the only text from a seat's file is the waiting reason, cut and escaped above.
   def idle_seats(ids)
+    rows = idle_entries(ids)
+    return [] if rows.empty?
+
+    ['Seats without work (up and idle, and the progress note does not say working):'] + rows.map { |e| idle_line(e) }
+  end
+
+  # The same seats as idle_seats, for the EM's reminder on its Stop (#317, lib/idle_stop.rb): one tab-separated line
+  # each, the role, its class, the time it has been idle since (seconds since the epoch; 0 with no turn record) and
+  # the line status shows. The class and that time are what the reminder compares with what it has shown.
+  def idle_seats_tsv(ids)
+    idle_entries(ids).map { |e| [e[:id], e[:kind], e[:since], idle_line(e)].join("\t") }
+  end
+
+  def idle_line(e)
+    format('  %-5s %-12s %s', e[:id], e[:col], e[:why])
+  end
+
+  # The entries behind idle_seats, in the order given: { id:, kind:, since:, col:, why: }. kind is the class of the
+  # entry: no-record, says-working, or the note's reason (available, blocked, no-status, not-read).
+  def idle_entries(ids)
     Dir.chdir(__dir__) { require './turn_state' }
     now = Time.now.to_i
     dir = TurnState.dir_of(state_dir)
@@ -1957,33 +1986,35 @@ class TeamConfig
       false
     end
     limit = idle_after
-    lines = ids.select { |id| roles.key?(id) }.map do |id|
+    ids.select { |id| roles.key?(id) }.map do |id|
       rec = safe ? TurnState.read(File.join(dir, id)) : nil
       why = note_reason(note_first_line(note_path(id)))
       unless rec.is_a?(Hash) && rec[:since] <= now && rec[:last] <= now
-        next ['?', "no turn record (note: #{why == :working ? 'says working' : why})"]
+        next { id: id, kind: 'no-record', since: 0, col: '?', why: "no turn record (note: #{why == :working ? 'says working' : why})" }
       end
 
       if rec[:state] == 'idle'
-        age = now - rec[:since]
-        col = "idle #{TurnState.age(age)}"
+        since = rec[:since]
+        col = "idle #{TurnState.age(now - since)}"
       elsif rec[:state] == 'working' && now - rec[:last] > TurnState::STALE
-        age = now - rec[:last]
-        col = "no event #{TurnState.age(age)}"
+        since = rec[:last]
+        col = "no event #{TurnState.age(now - since)}"
       else
         # In a turn, or any other state: waiting at a permission prompt (#863, the EM's call on #316) has work and
         # is blocked on a person, which the TURN column already shows, so it is never a seat without work.
         next nil
       end
-      next nil if why == :working && age <= limit
+      next nil if why == :working && now - since <= limit
 
-      [col, why == :working ? "says working, #{col}" : why]
-    end
-    rows = ids.select { |id| roles.key?(id) }.zip(lines).reject { |_, l| l.nil? }
-    return [] if rows.empty?
+      { id: id, kind: idle_kind(why), since: since, col: col, why: why == :working ? "says working, #{col}" : why }
+    end.compact
+  end
 
-    ['Seats without work (up and idle, and the progress note does not say working):'] +
-      rows.map { |id, (col, why)| format('  %-5s %-12s %s', id, col, why) }
+  def idle_kind(why)
+    return 'says-working' if why == :working
+    return 'blocked' if why.start_with?('blocked on:')
+
+    { 'available' => 'available', 'no Status line' => 'no-status', 'note not read' => 'not-read' }.fetch(why, 'other')
   end
 
   # Edit allow on everything in the seat's own temp folder (roles.<id>.tmpdir, #252), in both
@@ -2829,6 +2860,19 @@ class TeamConfig
     role(id)['gate_on_stop'] == true
   end
 
+  def idle_on_stop?(id)
+    role(id)['idle_on_stop'] == true
+  end
+
+  # The EM's reminder on its Stop (#317), for a role with idle_on_stop: when the list of seats without work holds an
+  # entry this seat has not been shown, lib/idle_stop.sh sends its stop back once with the list. It reads the list
+  # from status --idle, so it is told fabrikito and the team file, and the state folder status is to read. A
+  # reminder, not a gate: it fails open. 15s is a backstop; status takes well under a second.
+  def idle_stop_hook(id)
+    { 'type' => 'command', 'command' => File.join(INSTALL, 'lib', 'idle_stop.sh'),
+      'args' => [File.join(INSTALL, 'fabrikito'), @path, state_dir, id, idle_recheck.to_s], 'timeout' => 15 }
+  end
+
   # The Stop hook that runs the gate when a seat with gate_on_stop ends a turn with uncommitted
   # changes. Exec form (args): each argument reaches the script as written, with no shell quoting.
   # The hook's own timeout is a backstop; the script enforces the gate's.
@@ -2916,6 +2960,8 @@ class TeamConfig
     out['hooks'] = { 'SessionStart' => [{ 'hooks' => [session_start_hook(id)] }] }
     %w[PostToolUse PostToolUseFailure].each { |e| out['hooks'][e] = [{ 'matcher' => 'SendMessage', 'hooks' => [log_message_hook(id)] }] }
     out['hooks']['Stop'] = [{ 'hooks' => [stop_gate_hook(id)] }] if gate_on_stop?(id)
+    # The EM's reminder (#317): a Stop group of its own, after the gate's, so neither depends on the other.
+    (out['hooks']['Stop'] ||= []) << { 'hooks' => [idle_stop_hook(id)] } if idle_on_stop?(id)
     # The turn-state recorder (#315), after each event's other groups: PostToolUse with no matcher, so every tool
     # call of the main conversation counts (a subagent's carry an agent_id, which the recorder ignores). A tool
     # call that fails fires PostToolUseFailure instead of PostToolUse, and a turn that ends on an API error (a rate
@@ -3714,6 +3760,7 @@ class TeamConfig
     die "display.window must be 'full' or 'keep'" unless %w[full keep].include?(view_window)
     die "display.primary '#{view_primary}' is not a role id (roles: #{roles.keys.join(' ')})" unless roles.key?(view_primary)
     idle_after
+    idle_recheck
     bad = claude.keys - CLAUDE_KEYS
     die "unknown key(s) under 'sessions.claude': #{bad.join(', ')}" unless bad.empty?
     die 'repo.gate must be a non-empty command' if repo.key?('gate') && !(repo['gate'].is_a?(String) && !repo['gate'].strip.empty?)
@@ -3776,6 +3823,7 @@ class TeamConfig
       die "roles.#{id}.effort must be one of #{EFFORTS.join(', ')}" if r['effort'] && !EFFORTS.include?(r['effort'].to_s)
       die "roles.#{id}.model must be a non-empty string" if r.key?('model') && r['model'].to_s.strip.empty?
       die "roles.#{id}.gate_on_stop must be true or false" if r.key?('gate_on_stop') && ![true, false].include?(r['gate_on_stop'])
+      die "roles.#{id}.idle_on_stop must be true or false" if r.key?('idle_on_stop') && ![true, false].include?(r['idle_on_stop'])
       die "roles.#{id}.gate_on_stop needs repo.gate (the command to run)" if r['gate_on_stop'] == true && gate.nil?
       validate_skills(id, r['skills']) if r.key?('skills')
       # A YAML boolean: the system ruby's YAML 1.1 also reads an unquoted yes or on as true.
@@ -3890,8 +3938,9 @@ when 'start_drift'
   lines = cfg.start_drift(args)
   puts lines unless lines.empty?
 when 'idle_seats'
-  # status (#316): the seats it found up, in roster order. puts of an empty list would print an empty line.
-  lines = cfg.idle_seats(args)
+  # status (#316): the seats it found up, in roster order. puts of an empty list would print an empty line. With
+  # --tsv first, the machine form the EM's reminder reads (#317).
+  lines = args.first == '--tsv' ? cfg.idle_seats_tsv(args.drop(1)) : cfg.idle_seats(args)
   puts lines unless lines.empty?
 when 'get'
   key = args.fetch(0) { die 'get needs a key' }
