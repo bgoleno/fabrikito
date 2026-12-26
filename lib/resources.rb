@@ -271,10 +271,14 @@ module Resources
   # One sample: each seat's size and its jobs' sizes, and the notices they call for.
   def sample(cfg, cache, noted, unsampled)
     seats = seats(cfg, cache)
+    # Logged once until the server can be read again: a failure that lasts (the tmux recorded at the start gone
+    # after an upgrade) would add a line at every interval (tl on #885).
     unless seats
-      log(cfg[:state], '-', '-', '-', '-', 'the team\'s tmux server could not be read: nothing sampled')
+      log(cfg[:state], '-', '-', '-', '-', 'the team\'s tmux server could not be read: nothing sampled until it can be') unless unsampled[:server]
+      unsampled[:server] = true
       return
     end
+    unsampled.delete(:server)
     procs = Platform.processes
     kids = children_of(procs)
     seats.each do |role, roots|

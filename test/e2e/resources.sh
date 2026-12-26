@@ -217,6 +217,16 @@ rs_wait rs_wpid >/dev/null
 rs_waitl grep -qF "	oa	-	-	-	limits: seat 1.0 GB, job 128 MB" $T/rs/resources.log \
   && grep -qF "	ob	-	-	-	limits: seat 128 MB, job 1.0 GB" $T/rs/resources.log \
   && ok "the memory watcher logs each seat's limits in force when it starts" || { bad "the watcher's limits lines"; ow_show; cat $T/rs/resources.log; }
+# A server it cannot read, for as long as it lasts, is logged once, not at each interval (tl on #885): a watcher
+# of its own, given the team's tmux server's pid (so its tmux is found) and a socket where no server runs.
+rs_spid=$(tmux -S "$RSS" display-message -p '#{pid}' 2>/dev/null); mkdir -p $T/rsns
+TEAM_WATCH_STATE=$T/rsns TEAM_WATCH_INTERVAL=1 TEAM_WATCH_LIMITS=oa:1:1 TMUX="$T/rsns/no-server,$rs_spid,0" TEAM_STATE_REAL=$T/rsns TEAM_GITHUB=local/rsns \
+  TEAM_SCRIPT=/nonexistent TEAM_CONFIG=/nonexistent ruby --disable-gems "$rs_rb" watch 2>$T/rsns/err & rs_nsp=$!
+rs_wait grep -qsF "could not be read" $T/rsns/resources.log; sleep 3.5
+kill $rs_nsp 2>/dev/null; wait $rs_nsp 2>/dev/null
+[ -n "$rs_spid" ] && [ "$(grep -cF "the team's tmux server could not be read" $T/rsns/resources.log)" = 1 ] \
+  && ok "a tmux server the watcher cannot read is logged once while it lasts" \
+  || { bad "an unreadable server was logged $(grep -cF "could not be read" $T/rsns/resources.log 2>/dev/null) times (server pid '$rs_spid')"; cat $T/rsns/resources.log $T/rsns/err 2>/dev/null | tail -4; }
 
 # say takes the label fabrikito only from the watch session's own pane (tl's ruling 1); fabrikito is no recipient.
 owr $T/rs env TEAM_ROLE=fabrikito $S -c $T/rs.yaml say oa from-test-shell-423; rs_r1=$rc; rs_o1=$out

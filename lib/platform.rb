@@ -493,7 +493,7 @@ module Platform
 
     stat = File.binread("/proc/#{Integer(pid)}/stat")
     %w[Z X].include?(stat[(stat.rindex(')') + 2), 1])
-  rescue SystemCallError, ArgumentError, TypeError
+  rescue SystemCallError, ArgumentError, TypeError, NoMethodError # NoMethodError: a stat with no ')' (tl on #885)
     false
   end
 
