@@ -23,6 +23,8 @@
 #   migrate [role...]          remove clean worktrees that are not under the configured storage
 #                              volume, so `up` recreates them there (stop the seat first)
 #   down --yes [role...]       kill seats (worktrees are kept)
+#   notify <PR> <head> <reason> tell the owner, through the notifier up recorded (notify: in the team file), that a
+#                              PR needs them or was merged; from a seat whose role has may_merge: true (docs/commands.md)
 #   pause [--yes] [--force]    stop the whole team so it can resume on another host: refuses while a seat has
 #                              work not pushed or no Status: note, or a run of the team's holds the run lock;
 #                              then runs down and writes a resume record per worktree seat (docs/commands.md)
@@ -295,7 +297,7 @@ cfg() { ruby "$RB" "$CONFIG" "$@"; }
 # stops up, migrate and check, which would make or start something there or say all is well, but not
 # the commands that stop, list or message a running team: they warn and go on (#410).
 case ${1:-} in
-  down | status | say | flush | attach | view | titles) cfg validate --missing-project-ok ;;
+  down | status | say | flush | attach | view | titles | notify) cfg validate --missing-project-ok ;;
   *) cfg validate ;;
 esac
 
@@ -1908,6 +1910,9 @@ cmd_check() {
   prompts_warn=$(cfg get prompts.warning)
   [ -z "$prompts_warn" ] || echo "$prompts_warn"
   echo "reviews   : $(cfg get review.summary)"
+  # The owner's notifier (#830): its program and time limit. Every seat has an Edit deny on the program.
+  notify_s=$(cfg get notify.summary)
+  if [ "$notify_s" = none ]; then echo "notify    : none"; else echo "notify    : $notify_s, with an Edit deny on the program in every seat"; fi
   hooks_note=$(cfg get hooks.note)
   [ -z "$hooks_note" ] || echo "hooks     : $hooks_note"
   echo "bootstrap : ${BOOTSTRAP:-none}$([ -n "$BOOTSTRAP" ] && echo ' (run in each new worktree before its seat starts)')"
@@ -2281,6 +2286,12 @@ cmd_up() {
     tmux_call send-keys -t "$tg" "bash -c 'exec \"\$TEAM_LAUNCH\"'" Enter
     echo "start  $r: $(title "$r") -> tmux session $sess ($(log_field "$dir"))"
     started=$((started + 1))
+    # The owner's notifier (#830): up records it for a role with may_merge: true, and every send uses that record.
+    # Only from outside every seat: a seat that follows a notice and restarts such a role must not change it.
+    if [ "$(cfg role "$r" may_merge)" = true ]; then
+      if in_seat; then echo "notify $r: up runs inside a seat, or cannot tell that it does not, so the notifier it recorded before is left as it is: to record it, run up of $r from a terminal outside tmux"
+      else cfg notify_write_record || exit 1; fi
+    fi
     [ -z "$pidw" ] || die "$pidw"
     sleep 1
   done
@@ -2567,6 +2578,8 @@ cmd_status() {
   address_notices
   watch_notice
   trace_notice
+  # The last notification that failed (#830), until a later one is sent.
+  cfg notify_notice || true
 }
 
 # One notice when the SendMessage hook left lines in its trace (#303): lines it did not write to the message
@@ -3620,6 +3633,63 @@ sender_refusal() {
   echo "TEAM_ROLE '$(log_field "$1")' is not a role id of this team (roles: $ROLES); set it to your role id"
 }
 
+# Whether this shell is inside a seat (#830): TEAM_ROLE or TEAM_CONFIG set when fabrikito started (team_shell),
+# or say's walk up this process's ancestors (caller_seat, #41) finds a seat or cannot tell. up from inside a seat
+# leaves the notifier record as it is. Part B of the merge policy (#828) uses this same test, so it is the one
+# place to change.
+in_seat() {
+  # team_shell, not TEAM_CONFIG itself: fabrikito exports TEAM_CONFIG for the seats it starts, before this runs.
+  [ -z "$team_shell" ] || return 0
+  local r
+  r=$(caller_seat) || return 0
+  [ -n "$r" ]
+}
+
+# fabrikito notify <PR> <head> <reason> (#830): runs the notifier up recorded, with a message the launcher writes.
+# Only from a seat whose role has may_merge: true (TEAM_ROLE), as an accident guard; part B narrows it to
+# merge.roles. lib/notify.rb checks the arguments, the record, its program (by the rule check uses) and the
+# message, and keeps the once-per-key record and the failure log; this runs the program, with no shell, stdin
+# from /dev/null, in / (outside every worktree), its output into a file, in a process group of its own that the
+# time limit stops whole (run_group_limited).
+cmd_notify() {
+  local r=${TEAM_ROLE:-} plan st=0 st_rc=0 tmo="" msg="" devino="" line i=0 out res
+  local -a argv=()
+  [ $# -eq 3 ] || die "usage: $SELF_Q -c $CONFIG_Q notify <PR> <head> <reason>"
+  [ -n "$r" ] || die "notify is run by a seat whose role has may_merge: true, and TEAM_ROLE is not set"
+  case " $ROLES " in *" $r "*) ;; *) die "notify: TEAM_ROLE '$(log_field "$r")' is not a role of this team" ;; esac
+  [ "$(cfg role "$r" may_merge)" = true ] || die "notify: role $r does not have may_merge: true, so it may not notify the owner"
+  # The record and the once-per-key ledger are the team's, in its state folder: a TEAM_STATE_DIR or a -c that
+  # disagrees with the seat's own is refused, not followed (as up, down, migrate and pause refuse it).
+  refuse_state_mismatch notify 0
+  # A seat's shell has TEAM_CONFIG, as it has TEAM_ROLE (up sets both in every seat's session): without it, a -c
+  # could name any team file, and with it the state folder whose record would run.
+  [ -n "$SEAT_CONFIG" ] || die "notify is run by a seat whose role has may_merge: true, and TEAM_CONFIG is not set (a seat's shell has it)"
+  if [ "$(real_path "$SEAT_CONFIG" 2>/dev/null)" != "$(real_path "$CONFIG" 2>/dev/null)" ]; then
+    die "notify: the team file given, $(log_field "$CONFIG"), is not this seat's own ($(log_field "$SEAT_CONFIG"), TEAM_CONFIG as the seat started): notify uses the seat's team, so run it without -c"
+  fi
+  plan=$(cfg notify_prepare "$1" "$2" "$3") || st=$?
+  case $st in
+    0) ;;
+    3) printf '%s\n' "$plan"; return 0 ;;
+    4) printf '%s\n' "$plan" >&2; exit 1 ;;
+    *) exit 1 ;;
+  esac
+  # The time limit, the message, the program's device and inode, then its real path and its arguments, one per line.
+  while IFS= read -r line; do
+    case $i in 0) tmo=$line ;; 1) msg=$line ;; 2) devino=$line ;; *) argv+=("$line") ;; esac
+    i=$((i + 1))
+  done <<<"$plan"
+  case $tmo in '' | *[!0-9]*) die "notify: the plan from lib/notify.rb has no time limit" ;; esac
+  [ ${#argv[@]} -gt 0 ] || die "notify: the plan from lib/notify.rb names no program"
+  out=$(mktemp "${TMPDIR:-/tmp}/fabrikito-notify.XXXXXX") || die "could not make a temporary file for the notifier's output"
+  case $devino in *[!0-9:]* | '' | *:*:*) die "notify: the plan from lib/notify.rb has no device and inode for the program" ;; esac
+  res=$(cd / && run_group_limited "$tmo" "$out" "$devino" "${argv[@]}" "$msg")
+  case $res in timeout) st=timeout ;; "exit "*) st=${res#exit } ;; *) st=unknown ;; esac
+  cfg notify_done "$1" "$2" "$3" "$st" "$out" || st_rc=$?
+  rm -f "$out"
+  return "$st_rc"
+}
+
 cmd_say() {
   # Before anything else, tmux, caller_seat and the log included (#105).
   if [ "${1:-}" = --default-socket ]; then shift; else refuse_default_tmux say "type into seats"; fi
@@ -4649,5 +4719,6 @@ case "${1:-}" in
   migrate) shift; cmd_migrate "$@" ;;
   down) shift; cmd_down "$@" ;;
   pause) shift; cmd_pause "$@" ;;
-  *) sed -n '3,44p' "$0" | sed 's/^# \{0,1\}//'; exit 64 ;;
+  notify) shift; cmd_notify "$@" ;;
+  *) sed -n '3,46p' "$0" | sed 's/^# \{0,1\}//'; exit 64 ;;
 esac

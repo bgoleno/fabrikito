@@ -275,6 +275,32 @@ Options:
   beside that one ([#263](../../../issues/263)).
 - `run-exclusive` takes the command after `--`, as an argument list. See
   [One heavy run at a time](gate.md#one-heavy-run-at-a-time) for the lock and what it covers.
+- `notify <PR> <head> <reason>` ([#830](../../../issues/830)) tells the owner, through the notifier
+  `up` recorded from the team file's `notify:` ([The team file](team-file.md#its-parts)), that a pull request
+  needs them or was merged. Part A of the merge policy ([#828](../../../issues/828)).
+  - **Who runs it:** a seat whose role has `may_merge: true` (`TEAM_ROLE`), from its own shell, which has
+    `TEAM_CONFIG` too; anyone else is refused, as an accident guard. The record and the once-per-key ledger are
+    the seat's team's: a `-c` or `TEAM_STATE_DIR` that disagrees with them is refused.
+  - **Its arguments:** `<PR>` is the number, `<head>` the full 40-character commit SHA, and `<reason>` one
+    of `gate-change`, `breaking-change`, `merge-rules`, `sec-needed`, `outside-author`, `reviewers-unclear`,
+    `owner-question`, `check-failed`, `policy-off` or `merged`. Anything else is refused.
+  - **The message** is written by the launcher, never the caller:
+    `<owner/repo> PR #<n> at <7-char head> <fixed text for the reason>`, for example
+    `acme/widgets PR #12 at 0123456 needs you: the gate changes`. It holds no title, branch, team name or
+    path. A message that is not one line of printable ASCII, is over 200 characters, or starts with `-` is
+    not sent.
+  - **How it runs:** the recorded program and its arguments, then the message as one more argument, with no
+    shell; stdin from `/dev/null`, in `/`, with its output kept, cut to 4 KiB, in
+    `<state>/notify/output`. At `notify.timeout` the program and everything it started (its process group)
+    are stopped (a child that leaves the group with `setsid` is not). The program is checked again before each
+    send, by the rule `check` uses.
+  - **Once per PR, head and reason:** a later call for the same three sends nothing, says so, and exits 0.
+    The mark is written once a send succeeds, so two calls for one key at the same moment can both send: the
+    one seat that merges is the caller it is made for.
+  - **A failure** (an exit status other than 0, the time limit, a program or message refused, no record) is
+    logged in `<state>/notify/log` with the time, PR, head, reason and status, and `notify` exits 1. That key
+    is tried again at most once an hour. `status` prints a `NOTICE` naming the last failed send until a later
+    one succeeds.
 
 ## Which team file
 
