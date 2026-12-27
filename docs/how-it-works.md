@@ -355,6 +355,7 @@ The move, end to end:
    key it may set:
    - `repo.path`, `storage.volume`, `storage.root` and `state`;
    - `sessions.claude.wrapper`;
+   - `releases`, the folder of release checkouts on this host ([Pinned releases](pinned-release.md));
    - each seat's `roles.<id>.tmpdir`;
    - each `project` seat's `roles.<id>.workdir.path`: the team file's path is the old host's folder,
      which may be missing on the new host, or be another folder at the same path there;

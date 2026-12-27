@@ -99,12 +99,22 @@ folder above it cannot be entered by this user, or macOS keeps it from programs 
 [A seat gets "Operation not permitted"](#a-seat-gets-operation-not-permitted-on-downloads-or-a-removable-volume)).
 The worktree may still be there. Look at the path from a shell that
 can read it, and do not run `git worktree prune` for it: prune would drop the listing of a worktree that
-is there.
+is there. `migrate` meets the same case on a line `skip <role>: cannot tell whether <path> is there`, and
+removes nothing for that seat; the same advice holds.
 
 ### `up` stops: "cannot list the worktrees ... (needs git 2.36 or later)"
 
 The launcher reads worktree paths with `git worktree list -z`, which git 2.36 added. Update git. See
 [Requirements](commands.md#requirements).
+
+### A command stops: "refusing to ...: TMUX_TMPDIR (...) is not a folder"
+
+The team runs on the default tmux server (`sessions.tmux_server: default`), `TMUX` names no socket, and
+`TMUX_TMPDIR` names
+something that is there but is no folder, such as a file. tmux itself fails every call that names no
+socket then, so `check`, `up` and every command that reaches the server refuse before any tmux call
+([#605](../../../issues/605)). Point `TMUX_TMPDIR` at a folder, or unset it to use the server under
+`/tmp`.
 
 ### `up` stops: "claude not found on PATH" or "could not read the version"
 
