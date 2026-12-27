@@ -2410,6 +2410,10 @@ cmd_titles() {
 # Every pane is opened with the team's own iTerm2 profile when cmd_view names one (VIEW_PROFILE, #427), and
 # with the user's default profile otherwise. The name is the profile writer's (lib/iterm_profile.rb): fabrikito-
 # and the team's id, which holds lower-case letters, digits and - only, so it is a whole AppleScript string.
+# The first command, which opens the window or the tab, is the only one in a try: its handler raises the error
+# again with VIEW_NOTHING before it, the mark of a run that opened nothing. A split names the profile too, and
+# a failure of one comes after something was opened, so it stays outside and its error has no mark (tl on #843).
+VIEW_NOTHING='fabrikito: the view opened nothing'
 view_script() {
   local first=$1 n r rows i a b p='default profile'
   [ -z "${VIEW_PROFILE:-}" ] || p="profile \"$VIEW_PROFILE\""
@@ -2417,12 +2421,16 @@ view_script() {
   n=$#
   rows=$(((n + 1) / 2))
   echo 'tell application "iTerm2"'
-  echo '  if (count of windows) = 0 then'
-  echo "    set w to (create window with $p)"
-  echo '  else'
-  echo '    set w to current window'
-  echo "    tell w to create tab with $p"
-  echo '  end if'
+  echo '  try'
+  echo '    if (count of windows) = 0 then'
+  echo "      set w to (create window with $p)"
+  echo '    else'
+  echo '      set w to current window'
+  echo "      tell w to create tab with $p"
+  echo '    end if'
+  echo '  on error m number n'
+  echo "    error \"$VIEW_NOTHING: \" & m number n"
+  echo '  end try'
   echo '  tell w'
   echo '    set s0 to current session of current tab'
   if [ "$n" -gt 0 ]; then
@@ -2634,15 +2642,16 @@ cmd_view() {
   # iTerm2 loads a new file of its DynamicProfiles folder a moment after it appears, not at the rename, and the
   # script's first command (create window, or create tab) fails on a profile name iTerm2 does not know yet,
   # before anything is opened: so the first view after the profile was written could fail outright (tl on #843).
-  # A run that failed and named the team's profile in what it said is run again, a second apart, five times at
-  # most. Then view says so and opens the panes with the default profile, as it does wherever the profile cannot
-  # be used. Any other failure ends view as before, with no second run: only a run known to have opened nothing
-  # is repeated.
+  # A run that failed at that first command (its error has the script's own mark, VIEW_NOTHING) and named the
+  # team's profile in what it said is run again, a second apart, five times at most. Then view says so and opens
+  # the panes with the default profile, as it does wherever the profile cannot be used. Any other failure ends
+  # view as before, with no second run: only a run known to have opened nothing is repeated. The profile's name
+  # alone does not say that: a split names it too, and fails after the window or the tab is there.
   tries=0
   while ! wid=$(run_osa -e "$(view_script "$@")"); do
     if [ -z "$VIEW_PROFILE" ]; then echo "$wid" >&2; return 1; fi
     case $wid in
-      *"$VIEW_PROFILE"*) ;;
+      *"$VIEW_NOTHING"*"$VIEW_PROFILE"*) ;;
       *) echo "$wid" >&2; return 1 ;;
     esac
     tries=$((tries + 1))

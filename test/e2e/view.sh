@@ -169,12 +169,23 @@ VP_CASES=(
   "view opens the panes with the default profile, and says so, when iTerm2 still does not know the team's profile after a bounded number of tries"
   "view does not run its script again after a failure that does not name the team's profile"
   "a down of the whole team that a HUP ends at its first kill has removed the team's profile and its record"
+  "view --print: the script marks a failure of its first command, which opened nothing, and no later command is inside that mark"
+  "view does not run its script again after a failure that names the team's profile and is not marked as one that opened nothing"
 )
 if [ "$FAB_OS" = macos ] && [ -n "$vpd" ]; then
   vp=$(HOME=$VH $S -c $T/team.yaml view --print 2>&1); rc=$?
   [ $rc -eq 0 ] && [ "$(echo "$vp" | grep -c 'with profile "fabrikito-tt"')" = 7 ] && ! echo "$vp" | grep -q 'default profile' && echo "$vp" | grep -qxF -- "-- file: $vpd/fabrikito-tt.json" \
     && echo "$vp" | grep -qF '"Unlimited Scrollback":false,"Scrollback Lines":1000' && [ "$(echo "$vp" | grep -c 'write text')" = 6 ] && [ -z "$(ls -A "$vpd")" ] \
     && ok "${VP_CASES[0]}" || { bad "${VP_CASES[0]} (rc=$rc)"; echo "$vp" | head -6 | cut -c1-200; ls -A "$vpd"; }
+  # The mark (tl on #843): the script's first command, which opens the window or the tab, is the only one inside
+  # a try, whose handler raises the error again with the mark before it. A split names the profile too, and a
+  # failure of one comes after something was opened: it is outside the try, so its error carries no mark.
+  # Counted: the two commands that open inside the try, no split or typed command inside it, no command that
+  # opens outside it, the handler's line, one try.
+  vpm=$(echo "$vp" | awk '/^  try$/ { t = 1; next } /^  end try$/ { t = 0; e++; next }
+    t && /create (window|tab) with/ { c++ } t && /split|write text/ { s++ } !t && /create (window|tab) with/ { o++ }
+    t && /^    error "fabrikito: the view opened nothing: " & m number n$/ { k++ } END { print c + 0, s + 0, o + 0, k + 0, e + 0 }')
+  [ "$vpm" = "2 0 0 1 1" ] && ok "${VP_CASES[13]}" || { bad "${VP_CASES[13]} ($vpm)"; echo "$vp" | head -14 | cut -c1-200; }
   sed 's#^storage:#display: { scrollback: 250 }\nstorage:#' $T/team.yaml > $T/team7.yaml
   vp=$(HOME=$VH $S -c $T/team7.yaml view --print 2>&1); rc=$?
   [ $rc -eq 0 ] && echo "$vp" | grep -qF '"Scrollback Lines":250' && [ "$(echo "$vp" | grep -c 'with profile "fabrikito-tt"')" = 7 ] && [ -z "$(ls -A "$vpd")" ] && ok "${VP_CASES[1]}" || { bad "${VP_CASES[1]} (rc=$rc)"; echo "$vp" | head -4 | cut -c1-200; }
@@ -225,7 +236,10 @@ if [ "$FAB_OS" = macos ] && [ -n "$vpd" ]; then
     # A second stand-in of these cases' own, which answers as its mode file says and keeps each script it is
     # given: "first" fails its first call as iTerm2 does for a profile it has not loaded yet (iTerm2 loads a new
     # file of the folder a moment after it appears), "named" fails every script that names the team's profile,
-    # "other" fails every call with another error, and any other mode answers a window id. vpv <mode> runs view
+    # "other" fails every call with another error, "late" fails every call as a command after the first would
+    # (the same words, which name the profile, and no mark), and any other mode answers a window id. In "first"
+    # and "named" the error has the mark before it only when the script it was given holds the handler that puts
+    # it there, as osascript's own would. vpv <mode> runs view
     # with it in a process group of its own, which a time limit ends whole (status 124): a view that waited on
     # something would hold the run, and so would a child of it that outlived it with the case's pipe open.
     mkdir -p $T/vosa2
@@ -233,10 +247,12 @@ if [ "$FAB_OS" = macos ] && [ -n "$vpd" ]; then
 #!/bin/sh
 m=\$(cat $T/vosa2/mode); n=\$(cat $T/vosa2/\$m.n 2>/dev/null || echo 0); n=\$((n + 1)); echo \$n > $T/vosa2/\$m.n
 printf '%s\n' "\$@" > $T/vosa2/\$m.script.\$n
+k=; ! grep -qF 'error "fabrikito: the view opened nothing: " & m number n' $T/vosa2/\$m.script.\$n || k='fabrikito: the view opened nothing: '
 case \$m in
-  first) [ \$n -gt 1 ] || { echo "42:95: execution error: iTerm got an error: No profile exists named 'fabrikito-tv' (1)" >&2; exit 1; } ;;
-  named) ! grep -q 'with profile "fabrikito-tv"' $T/vosa2/\$m.script.\$n || { echo "42:95: execution error: iTerm got an error: No profile exists named 'fabrikito-tv' (1)" >&2; exit 1; } ;;
+  first) [ \$n -gt 1 ] || { echo "42:95: execution error: \${k}iTerm got an error: No profile exists named 'fabrikito-tv' (1)" >&2; exit 1; } ;;
+  named) ! grep -q 'with profile "fabrikito-tv"' $T/vosa2/\$m.script.\$n || { echo "42:95: execution error: \${k}iTerm got an error: No profile exists named 'fabrikito-tv' (1)" >&2; exit 1; } ;;
   other) echo "execution error: Not authorized to send Apple events to iTerm. (-1743)" >&2; exit 1 ;;
+  late) echo "212:260: execution error: iTerm got an error: No profile exists named 'fabrikito-tv' (1)" >&2; exit 1 ;;
 esac
 echo 4242
 X
@@ -263,6 +279,12 @@ X
     out=$(vpv other 2>&1); rc=$?
     [ $rc -eq 1 ] && echo "$out" | grep -qF "Not authorized" && ! echo "$out" | grep -q "opened an iTerm tab" && [ "$(cat $T/vosa2/other.n 2>/dev/null)" = 1 ] \
       && ok "${VP_CASES[11]}" || { bad "${VP_CASES[11]} (rc=$rc, $(cat $T/vosa2/other.n 2>/dev/null) call(s))"; echo "$out" | tail -3; }
+    # A failure after the first command (a split, when the profile went away in the middle of the script) left
+    # a window or a tab open: a second run would open another. One call, the error shown, exit 1.
+    out=$(vpv late 2>&1); rc=$?
+    [ $rc -eq 1 ] && echo "$out" | grep -qF "No profile exists named 'fabrikito-tv'" && ! echo "$out" | grep -qE "opened an iTerm tab|^warning: " && [ "$(cat $T/vosa2/late.n 2>/dev/null)" = 1 ] \
+      && [ "$(vpc late.script.1 'with profile "fabrikito-tv"')" = 2 ] \
+      && ok "${VP_CASES[14]}" || { bad "${VP_CASES[14]} (rc=$rc, $(cat $T/vosa2/late.n 2>/dev/null) call(s))"; echo "$out" | tail -3; }
     # A down that one of the team's own seats runs is ended when its own session is killed (a HUP). The stand-in
     # passes every tmux call on to the run's own tmux and sends that HUP after the kill, as the watcher area's
     # does. The profile and its record are gone all the same: down removes them before it kills a seat (tl on #843).
@@ -277,7 +299,7 @@ X
     vps "" down --yes >/dev/null 2>&1
   else
     bad "${VP_CASES[7]} (rc=$rc), or the throwaway home does not give the throwaway DynamicProfiles folder: view is not run"; echo "$out" | tail -3
-    for x in 3 4 5 6 8 9 10 11 12; do bad "${VP_CASES[$x]} (not run)"; done
+    for x in 3 4 5 6 8 9 10 11 12 14; do bad "${VP_CASES[$x]} (not run)"; done
     TEAM_STATE_DIR=$T/state-vp $S -c $T/v.yaml down --yes >/dev/null 2>&1
   fi
 elif [ "$FAB_OS" = macos ]; then

@@ -537,9 +537,11 @@ an iTerm2 profile of the team's own, `fabrikito-<team id>`, which keeps `display
 - iTerm2 loads a new file of that folder a moment after it appears, so at a team's first view, and at
   the first one after a `down` of the whole team, it may not know the profile yet. When iTerm2 answers
   that it has no profile of that name, `view` waits a second and runs its script again, up to five
-  times. Nothing was opened by a run that failed so: the script's first command is the one that names
-  the profile. If iTerm2 still has none, `view` says so and opens the panes with your default profile.
-  Any other failure of the script ends `view` as before, without a second run.
+  times. It does so only when the script's first command failed, the one that opens the window or the
+  tab: the script marks that failure itself (`fabrikito: the view opened nothing`), and nothing was
+  opened by such a run. If iTerm2 still has none, `view` says so and opens the panes with your default
+  profile. Any other failure of the script ends `view` as before, without a second run, a later
+  command that names the profile included.
 - A `down --yes` of the whole team (no role named) removes the file, by its exact path, before it
   stops the first seat: a `down` that one of the team's own seats runs ends when that seat is stopped.
   It removes only a profile that `view` recorded writing (the path, in the state folder's
