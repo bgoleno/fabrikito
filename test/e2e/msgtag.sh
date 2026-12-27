@@ -507,8 +507,20 @@ n333hn="with message_check: warn and every hook switched off in the user's setti
 [ "$o" = "hooks     : disableAllHooks is true in $mt/cfgoff/settings.json, so em gets no session-start note, no SendMessage logging and no message tag from the next up (a gated seat turns hooks back on for its gate)" ] \
   && ok "$n333hn" || { bad "$n333hn"; echo "$o"; }
 for m in plan manual; do
-  reject "message_check: warn for a seat in permission mode $m, which the tag hook was not checked in (#333)" "message_check: warn is not available for em, which runs in permission mode $m" "permission_mode: $m" "message_check: warn"
+  reject "message_check: warn for a seat in permission mode $m, where the tag hook tags nothing (#333)" "message_check: warn is not available for em, which runs in permission mode $m" "permission_mode: $m" "message_check: warn"
 done
+# The reason of that refusal: plan was checked live (QA on #877) and the changed input alone is not sent there, so
+# its refusal says so; manual was never checked, so its answer there is still not known (tl on #923).
+mk "permission_mode: plan" "message_check: warn"; o=$($S -c $T/v.yaml check 2>&1); rc=$?
+mk "permission_mode: manual" "message_check: warn"; o2=$($S -c $T/v.yaml check 2>&1); rc2=$?
+n915pr="check's refusal for a seat in plan mode says the tag hook's changed input alone is not sent there, not that its answer is not known; for manual it is still not known (#915, tl on #923)"
+if [ $rc -ne 0 ] && printf '%s\n' "$o" | grep -qF "message_check: warn is not available for em, which runs in permission mode plan: in plan mode the tag hook's changed input alone is not sent, since plan mode reviews the call as auto mode does, so the hook tags nothing there. Set another permission mode for em, or message_check: off" \
+  && ! printf '%s\n' "$o" | grep -F "is not available for em" | grep -qF "not known" \
+  && [ $rc2 -ne 0 ] && printf '%s\n' "$o2" | grep -qF "message_check: warn is not available for em, which runs in permission mode manual: the tag hook was checked in bypassPermissions, default, auto, acceptEdits, dontAsk only, and what its answer does in manual is not known. Set another permission mode for em, or message_check: off"; then
+  ok "$n915pr"
+else
+  bad "$n915pr (rc=$rc rc2=$rc2)"; printf '%s\n' "$o" "$o2" | grep -F "is not available for em"
+fi
 reject "message_check: warn for a seat in plan mode by sessions.claude.args (#333)" "message_check: warn is not available for em, which runs in permission mode plan" 'args: ["--permission-mode", "plan"]' "message_check: warn"
 reject "message_check: warn for a seat in auto mode with a deny rule on SendMessage (#333)" 'in auto mode with the deny rule "SendMessage"' "permission_mode: auto" "message_check: warn
 $(rule deny '"SendMessage"')"
