@@ -9,6 +9,33 @@ case "$(git -C $T/repo worktree list)" in *"$VOL/$ROOT/team-w2"*) ok "w2 recreat
 # w2 (auto_memory: true) starts only now: its launch script and environment leave auto memory alone.
 [ -f $T/state/launch/w2.sh ] && ! grep -q "export CLAUDE_CODE_DISABLE_AUTO_MEMORY" $T/state/launch/w2.sh && grep -qx "unset CLAUDE_CODE_DISABLE_AUTO_MEMORY" $T/state/launch/w2.sh && grep -qx "w2 CLAUDE_CODE_DISABLE_AUTO_MEMORY=unset" $T/env.log && ok "auto memory: w2 (auto_memory: true) runs without the variable: its launch script unsets it, whatever the tmux server holds" || { bad "auto memory: w2 launch"; grep AUTO_MEMORY $T/env.log; grep -H AUTO_MEMORY $T/state/launch/w2.sh 2>&1; }
 echo "--- status"; $S -c $T/team.yaml status | cut -c1-150
+echo "--- a claude process in a seat's worktree, off its pane (#928)"
+# A Claude Code background session (agent view) runs under a per-user supervisor, off the seat's pane and with no
+# terminal. Its stand-in: a copy of sleep named claude, started in w2's worktree in a session of its own (setsid), so
+# it has no terminal either. w2 is up, and its pane's own claude works in the same worktree: it is never named.
+bgw=$VOL/$ROOT/team-w2 bgx=$T/bg928
+mkdir -p "$bgx" && cp /bin/sleep "$bgx/claude"
+bgs0=$($S -c $T/team.yaml status 2>&1); bgd0=$($S -c $T/team.yaml down w2 2>&1)
+perl -MPOSIX -e 'POSIX::setsid(); chdir(shift) or exit 1; exec @ARGV' "$bgw" "$bgx/claude" 120 </dev/null >/dev/null 2>&1 &
+bgpid=$!
+for bgi in 1 2 3 4 5 6 7 8 9 10; do
+  case $(ps -o comm= -p "$bgpid" 2>/dev/null) in *claude) break ;; esac
+  sleep 0.5
+done
+bgs1=$($S -c $T/team.yaml status 2>&1); bgd1=$($S -c $T/team.yaml down w2 2>&1); bgy1=$($S -c $T/team.yaml down w1 2>&1)
+kill "$bgpid" 2>/dev/null; wait "$bgpid" 2>/dev/null
+rm -f "$bgx/claude"; rmdir "$bgx" 2>/dev/null
+bgwhat="w2: claude process $bgpid works in its worktree, with no terminal: a Claude Code background session (agent view)."
+bgend="Claude Code's own \`claude agents\` lists background sessions, and \`claude stop <id>\` ends one."
+bgx=""
+printf '%s\n' "$bgs0" "$bgd0" | grep -q 'claude process' && bgx="$bgx [a line with no such process: $(printf '%s\n' "$bgs0" "$bgd0" | grep 'claude process' | tr '\n' '|')]"
+printf '%s\n' "$bgs1" | grep -qxF "NOTICE $bgwhat Status, say and down do not reach it. $bgend" || bgx="$bgx [status: $(printf '%s\n' "$bgs1" | grep -E 'NOTICE|claude process' | tr '\n' '|')]"
+printf '%s\n' "$bgd1" | grep -qxF "note: $bgwhat down --yes would not stop it. $bgend" || bgx="$bgx [down: $(printf '%s' "$bgd1" | tr '\n' '|')]"
+[ "$(printf '%s\n' "$bgs1" | grep -c 'claude process')" = 1 ] || bgx="$bgx [status names more than that process]"
+! printf '%s\n' "$bgy1" | grep -q 'claude process' || bgx="$bgx [down w1 names w2's process: $(printf '%s' "$bgy1" | tr '\n' '|')]"
+tmux has-session -t '=tt-w2:' 2>/dev/null || bgx="$bgx [w2 is not up]"
+[ -z "$bgx" ] && ok "status names a claude process at work in a seat's worktree off its pane, with no terminal, as a background session, and down says it would not stop it; with no such process neither says anything, and the pane's own claude is never named (#928)" \
+  || bad "a claude process in a seat's worktree off its pane (#928):$bgx"
 echo "--- dirty legacy is refused"
 $S -c $T/team.yaml down --yes w1 >/dev/null; $S -c $T/team.yaml migrate w1 2>&1 | grep -c "removed 0" | grep -q 1 && true
 rm -rf "$VOL/$ROOT/team-w1.tmp" 2>/dev/null
