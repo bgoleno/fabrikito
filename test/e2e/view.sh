@@ -333,6 +333,16 @@ for x in 10000 4321; do
   vht=$(tmux display-message -p -t '=tv-em:' '#{pane_tty}' 2>/dev/null); vhe=$(ps -t "${vht#/dev/}" -o comm= 2>/dev/null | grep -cE '(^|/)claude$')
   [ $rc -eq 0 ] && [ "$vhp" = $x ] && [ "$vhn" = 1 ] && [ "$vhe" = 1 ] \
     && ok "up gives the seat's pane a history of $x lines ($([ $x = 10000 ] && echo "the default" || echo "display.history")), in a session of one pane that runs the seat" || { bad "the seat's pane history, wanted $x (rc=$rc): $vhp, $vhn pane(s), $vhe claude process(es) on $vht"; echo "$out" | tail -3; }
+  # A guarded run (#353), which every up of this run is: where tmux gives the session's first pane no limit of
+  # its own (3.4), the seat runs in a pane up made after it, and that pane is started as the first is, by the bash
+  # up runs under, reading no startup file, so the guard stays first on PATH in the pane's own shell. Where the
+  # first pane takes the limit (3.8) up makes no other pane, and the same holds of the first.
+  if [ $x = 4321 ]; then
+    vhc=$(tmux display-message -p -t '=tv-em:' '#{pane_start_command}' 2>&1); vhb=$(env bash -c 'printf %s "$BASH"')
+    [ "${TMUX_GUARD_DIR:-}" = "$E2E_GUARD" ] && [ -n "$vhb" ] && [ "$vhc" = "$vhb --noprofile --norc -i" ] \
+      && ok "a guarded run: the pane the seat runs in with a display.history of its own is started by the bash up runs under with --noprofile --norc -i, whether it is the session's first pane or one up made for the limit" \
+      || bad "a guarded run: the command of the pane the seat runs in with display.history is '$vhc', not '$vhb --noprofile --norc -i'"
+  fi
   TEAM_STATE_DIR=$T/state-vh $S -c $T/v.yaml down --yes >/dev/null 2>&1
 done
 vhg1=$(tmux show-options -g history-limit 2>&1)

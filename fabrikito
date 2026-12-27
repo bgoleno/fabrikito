@@ -2357,7 +2357,7 @@ cmd_up() {
       continue
     fi
     # Before the launch line is typed: where the limit needs a new pane, that pane is the one the seat runs in.
-    seat_history "$r" "$tg" "$dir"
+    seat_history "$r" "$tg" "$dir" "$guard"
     apply_title "$r"
     tmux_call send-keys -t "$tg" "bash -c 'exec \"\$TEAM_LAUNCH\"'" Enter
     echo "start  $r: $(title "$r") -> tmux session $sess ($(log_field "$dir"))"
@@ -2402,7 +2402,7 @@ cmd_up() {
   fi
 }
 
-# seat_history <role> <target> <folder>: the lines of history the seat's pane keeps (display.history, #427).
+# seat_history <role> <target> <folder> <guard>: the lines of history the seat's pane keeps (display.history, #427).
 # tmux keeps a pane's history in memory, and a seat prints for days, so each seat's session has a limit of its
 # own. It is set on the session, never with -g: a global option would change every other session of a server
 # the team may not own (the user's default one). A pane takes its limit when it is made, and tmux differs on
@@ -2411,20 +2411,36 @@ cmd_up() {
 # now that the option is set, in the same folder and with the session's environment, and the first pane, a
 # shell nothing has been typed into yet, is closed. A failure warns and never stops the seat: a seat with
 # tmux's default history is better than no seat.
+# In a guarded run (#353; <guard> is the folder of the tests' tmux guard, empty in any other run) the new pane
+# is started as up starts the session's first: by the bash up runs under, reading no startup file, with the
+# guard first on PATH. Without that it would start in the login shell, which builds PATH again, and the seat
+# would run in a pane that lost the guard. PATH is set for the call as it is there, since tmux gives a pane
+# made for a client that is not attached that client's PATH; the guard's other values are in the session's
+# environment already (the -e of new-session), which every later pane of the session gets.
 seat_history() {
-  local r=$1 tg=$2 dir=$3 have first
+  local r=$1 tg=$2 dir=$3 guard=${4:-} have first
   [ -n "$SEAT_HISTORY" ] || return 0
   if tmux_call set-option -t "$tg" history-limit "$SEAT_HISTORY" 2>/dev/null; then
     have=$(tmux_call display-message -p -t "$tg" '#{history_limit}' 2>/dev/null) || have=""
     [ "$have" != "$SEAT_HISTORY" ] || return 0
     if first=$(tmux_call display-message -p -t "$tg" '#{pane_id}' 2>/dev/null) && [ -n "$first" ] \
-      && tmux_call split-window -d -t "$tg" -c "$dir" 2>/dev/null; then
+      && seat_history_pane "$tg" "$dir" "$guard" 2>/dev/null; then
       tmux_call kill-pane -t "$first" 2>/dev/null || true
       have=$(tmux_call display-message -p -t "$tg" '#{history_limit}' 2>/dev/null) || have=""
       [ "$have" != "$SEAT_HISTORY" ] || return 0
     fi
   fi
   echo "warning: $r: could not set the pane's history to $SEAT_HISTORY lines (display.history); it keeps tmux's own limit${have:+ ($have lines)}" >&2
+}
+
+# seat_history_pane <target> <folder> <guard>: the pane seat_history makes once the limit is set. The command
+# goes to tmux as separate arguments, as the first pane's does in cmd_up, so that no shell reads it.
+seat_history_pane() {
+  if [ -n "$3" ]; then
+    PATH="$3:$PATH" tmux_call split-window -d -t "$1" -c "$2" "$BASH" --noprofile --norc -i
+  else
+    tmux_call split-window -d -t "$1" -c "$2"
+  fi
 }
 
 # Make tmux set the terminal title for this seat while a client is attached, so a pane header (iTerm

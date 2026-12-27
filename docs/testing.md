@@ -507,7 +507,9 @@ to be guarded and cannot be: `up` stops there, before it starts a seat, and says
   reads the file they name at its start, after its caller set `PATH`, so that file could put another tmux
   first. `PROMPT_COMMAND` is empty there too: an interactive
   bash runs it before each prompt, startup files or none, so one left in the tmux server's environment
-  could do the same.
+  could do the same. Where `up` makes the seat another pane for its history limit (`display.history`, on
+  a tmux that gives a session's first pane no limit of its own, seen on 3.4), that pane is started with
+  the same command and the same `PATH`, and takes the other values from the session's environment.
 - **The seat's program.** The launch script unsets `BASH_ENV` and `ENV` and exports the guard first on
   `PATH` again, with the guard's variables, `TEAM_TMUX_GUARD` (the guard's folder) and `TMUX_GUARD_DIR`
   (the same folder: an `up` run from inside the seat is then a guarded run too).
