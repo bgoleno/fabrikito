@@ -288,13 +288,19 @@ X
     # A down that one of the team's own seats runs is ended when its own session is killed (a HUP). The stand-in
     # passes every tmux call on to the run's own tmux and sends that HUP after the kill, as the watcher area's
     # does. The profile and its record are gone all the same: down removes them before it kills a seat (tl on #843).
+    # The stand-in sends the HUP at the first kill of all, which is the memory watcher's when it runs (#423: down
+    # stops it before the seats), so the removal is checked against every kill, not the seats' only. That down
+    # stopped one session of the team and no more is the count before and after: the seat or the watcher.
     vpt=$(command -v tmux); mkdir -p $T/vhup
     printf '#!/bin/sh\n"%s" "$@"; rc=$?\ncase " $* " in *" kill-session "*) kill -HUP $PPID ;; esac\nexit $rc\n' "$vpt" > $T/vhup/tmux; chmod +x $T/vhup/tmux
+    vpk() { tmux list-sessions -F '#{session_name}' 2>/dev/null | grep -c -E '^tv-(em|watch)$'; }
     vpb=0; [ -f "$vpd/fabrikito-tv.json" ] && [ -f $vpr ] && tmux has-session -t '=tv-em' 2>/dev/null && vpb=1
+    vpk0=$(vpk)
     mk "" "display: { window: keep }"
     out=$(HOME=$VH PATH=$T/vhup:$PATH TEAM_STATE_DIR=$T/state-vp $S -c $T/v.yaml down --yes 2>&1); rc=$?
-    [ $vpb = 1 ] && [ $rc -eq 129 ] && ! tmux has-session -t '=tv-em' 2>/dev/null && [ ! -e "$vpd/fabrikito-tv.json" ] && [ ! -e $vpr ] && [ -z "$(ls -A "$vpd")" ] \
-      && ok "${VP_CASES[12]}" || { bad "${VP_CASES[12]} (rc=$rc, before: $vpb)"; echo "$out" | tail -3; ls -A "$vpd" $T/state-vp; }
+    vpk1=$(vpk)
+    [ $vpb = 1 ] && [ $rc -eq 129 ] && [ $((vpk0 - vpk1)) = 1 ] && [ ! -e "$vpd/fabrikito-tv.json" ] && [ ! -e $vpr ] && [ -z "$(ls -A "$vpd")" ] \
+      && ok "${VP_CASES[12]}" || { bad "${VP_CASES[12]} (rc=$rc, before: $vpb, the team's sessions: $vpk0 then $vpk1)"; echo "$out" | tail -3; ls -A "$vpd" $T/state-vp; tmux list-sessions -F '#{session_name}' 2>/dev/null | grep -E '^tv-'; }
     # Whatever that left (a seat, or on a failure the profile) goes with a down that nothing ends.
     vps "" down --yes >/dev/null 2>&1
   else
