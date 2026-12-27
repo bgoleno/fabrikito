@@ -57,7 +57,9 @@ the reference for each key, and the file to copy.
 - `message_check` (optional, [#332](../../../issues/332)): `off` (the default, and when absent), `warn` or
   `enforce`. With `warn`, `up` makes a team key in `<state>/key/` before any seat starts, and a full `down`
   removes it; a seat's message to a teammate goes out tagged with it ([#333](../../../issues/333),
-  [Tagged messages](messaging.md#tagged-messages)), and no message is checked yet. `check` shows the mode
+  [Tagged messages](messaging.md#tagged-messages)), and each seat checks every peer's message as it arrives,
+  marking it verified or not and blocking none ([#334](../../../issues/334),
+  [Checked on arrival](messaging.md#checked-on-arrival)). `check` shows the mode
   on its `messages` line when it is not `off`, and `status` says whether a key exists and since when.
   Every command refuses a value that is no mode (YAML reads a bare `on` or `yes` as `true`, which is
   refused; a bare `off` is `off`). `check` and `up` also refuse `enforce`, and a key folder or file that is
@@ -73,9 +75,14 @@ the reference for each key, and the file to copy.
   [Safety](safety.md) says what the key proves and what it does not.
 - `sessions`: tmux name prefix, an optional claude `wrapper`, `args`, and an optional default `model`,
   `effort` and `permission_mode`. Unset means the flag is omitted and the seat inherits
-  `~/.claude/settings.json`. `check` and `up` refuse a prompt in `args` (`-p`, `--print`, `--prefill`,
+  `~/.claude/settings.json`. `sessions.claude.auto_memory` (default `false`: Claude Code's auto memory
+  is off in every seat) and `sessions.claude.agent_teams` (default `false`: Claude Code's experimental
+  agent teams are off in every seat, [#12](../../../issues/12)) take `true` or `false`; a role's own
+  `auto_memory` or `agent_teams` overrides them for its seat ([Safety](safety.md) says what each one
+  sets). `check` and `up` refuse a prompt in `args` (`-p`, `--print`, `--prefill`,
   `--cloud`, a word that is no flag's value, or an item over two lines): it would reach every seat as its first turn with no label, as if the owner had
-  typed it. They also refuse a line break in a `model` value, which reaches claude the same way. `sessions.claude.plugin` (default `true`) loads the fabrikito plugin into
+  typed it. They also refuse any control character (a line break, a carriage return, a tab, an escape) in an
+  `args` item or a `model` value, which reaches claude the same way ([#154](../../../issues/154)). `sessions.claude.plugin` (default `true`) loads the fabrikito plugin into
   every seat: see [The fabrikito plugin](plugin.md). Two teams on one tmux server need two prefixes:
   `up` stores its state folder and `repo.github` in each session it starts, and `up`, `down`, `say`,
   `flush`, `attach`, `view` and `titles` stop at a session whose stored state folder or repository is
@@ -340,6 +347,8 @@ file ([#768](../../../issues/768)), which is git-ignored as every file in `teams
   - a key outside the list (`team:` among them);
   - a role the team file does not have;
   - a `workdir.path` for a seat that is not a project seat;
+  - a key with no value;
+  - a host file that is not a regular file;
   - a file that cannot be read, or a text that does not parse, each named with the step that failed.
 
   An empty host file sets nothing.
@@ -438,6 +447,12 @@ one folder included), the team's state folder, the repository or any seat's work
 or holds the worktree folder (inside it, beside the worktrees, is fine), and as every command loads the
 team file, one with such an overlap is refused by all of them after the upgrade, `say` and `down`
 included: run `check` with the new version before a restart ([#300](../../../issues/300)).
+
+With the key set, the seat's hard rule 6 in `roles/common.md` also lets it run `rm -rf` in its own temp
+folder ([#244](../../../issues/244)): on a path in it named in full, with no `..`, that is no link and goes
+through none, never by a pattern, and never the folder itself or its `claude/` itself (where Claude Code keeps the
+seat's live scratchpads and task output). This is prompt text, not a permission rule. A seat without the
+key gets rule 6 as before.
 
 `up` makes the folder and its `claude/`, owner-only, before it starts anything, for each seat it is about
 to start. It refuses if the volume is not mounted, the same as for a worktree, and creates nothing: `mkdir`

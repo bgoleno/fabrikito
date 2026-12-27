@@ -67,8 +67,8 @@ for qc in FE0F:EFB88F 0600:D880; do
 done
 logged w2 NOT-DELIVERED $'not utf-8: \x9b, \xff' 'not utf-8: \x9B, \xFF' "a message that is not valid UTF-8"
 # Every copy of the escape class gives the same text on the same input, and escapes the Unicode format category by
-# category (#653): fabrikito's log_field, lib/team_config.rb's log_field, lib/log_message.sh's field and
-# lib/server_watch.rb's esc, on every code point of the BMP and plane 1, and U+E0000-U+E01EF (all but U+0000, which
+# category (#653): fabrikito's log_field, lib/team_config.rb's log_field, lib/log_message.sh's field,
+# lib/server_watch.rb's esc and lib/message_check.rb's field (#334), on every code point of the BMP and plane 1, and U+E0000-U+E01EF (all but U+0000, which
 # no argument can hold, and the surrogates), in chunks an argument can hold. Escaped must be exactly: the backslash,
 # the C0 and C1 controls and DEL, what #396, #613 and #619 named that is not Cf (U+034F, the Hangul fillers,
 # U+180B-U+180F, U+2028, U+2029, the unassigned tags), and every Cf character of Unicode 17.0 but the prepended
@@ -81,15 +81,16 @@ ruby --disable-gems -e 'cps = (1..0xD7FF).to_a + (0xE000..0x1FFFF).to_a + (0xE00
   cps.each_slice(16384).with_index { |c, i| File.binwrite(format("%s/in.%02d", ARGV[0], i), c.pack("U*")) }' -- $c653
 sed -n '/^def log_field(s)/,/^end/p' $SRC/lib/team_config.rb > $c653/tc.rb
 { echo 'module LM; module_function'; sed -n '/^  def field(s)/,/^  end/p' $SRC/lib/log_message.sh; echo 'end'; } > $c653/lm.rb
+{ echo 'module MC; module_function'; sed -n '/^  def field(s)/,/^  end/p' $SRC/lib/message_check.rb; echo 'end'; } > $c653/mc.rb
 for f in $c653/in.*; do (eval "$(sed -n '/^log_field() {/,/^}/p' "$SRC/fabrikito")"; log_field "$(cat $f; printf .)") > $f.fab; done
-c653o=$(ruby --disable-gems -e 'load ARGV[0]; load ARGV[1]; require ARGV[2]
+c653o=$(ruby --disable-gems -e 'load ARGV[0]; load ARGV[1]; require ARGV[2]; load ARGV[4]
   want = [0x5C, 1..0x1F, 0x7F..0x9F, 0xAD, 0x34F, 0x61C, 0x115F, 0x1160, 0x180B..0x180F, 0x200B..0x200F, 0x2028..0x202E,
           0x2060..0x2064, 0x2066..0x206F, 0x3164, 0xFEFF, 0xFFA0, 0xFFF9..0xFFFB, 0x13430..0x1343F, 0x1BCA0..0x1BCA3,
           0x1D173..0x1D17A, 0xE0000..0xE007F].flat_map { |r| Array(r) }
   bad = []
   Dir[ARGV[3] + "/in.??"].sort.each do |f|
     s = File.binread(f).force_encoding("UTF-8") + "."
-    outs = { "fabrikito" => File.binread(f + ".fab").force_encoding("UTF-8"), "team_config" => log_field(s), "log_message" => LM.field(s), "server_watch" => ServerWatch.esc(s) }
+    outs = { "fabrikito" => File.binread(f + ".fab").force_encoding("UTF-8"), "team_config" => log_field(s), "log_message" => LM.field(s), "server_watch" => ServerWatch.esc(s), "message_check" => MC.field(s) }
     outs.each { |k, o| bad << "#{File.basename(f)}: #{k} differs from fabrikito" unless o == outs["fabrikito"] }
     got = []; back = "".b
     outs["fabrikito"].scan(/\\\\|\\[nrt]|(?:\\x\h\h)+|./m) do |t|
@@ -102,9 +103,9 @@ c653o=$(ruby --disable-gems -e 'load ARGV[0]; load ARGV[1]; require ARGV[2]
     (got - exp).uniq.first(5).each { |c| bad << format("U+%04X escaped", c) }
     (exp - got).uniq.first(5).each { |c| bad << format("U+%04X left raw", c) }
   end
-  puts bad.first(12)' -- $c653/tc.rb $c653/lm.rb $SRC/lib/server_watch.rb $c653 2>&1)
+  puts bad.first(12)' -- $c653/tc.rb $c653/lm.rb $SRC/lib/server_watch.rb $c653 $c653/mc.rb 2>&1)
 [ -z "$c653o" ] && [ "$(ls $c653/in.?? | wc -l | tr -d ' ')" = 8 ] \
-  && ok "log_field, team_config, log_message.sh and server_watch escape every code point alike: the Unicode format category less the prepended marks (U+1D173 and U+13439 escaped, U+0600 and U+0890 not), as by name (#653)" \
+  && ok "log_field, team_config, log_message.sh, server_watch and message_check escape every code point alike: the Unicode format category less the prepended marks (U+1D173 and U+13439 escaped, U+0600 and U+0890 not), as by name (#653)" \
   || bad "the copies of the escape class (#653): $(printf '%s' "$c653o" | tr '\n' ';' | LC_ALL=C cut -c1-600)"
 # say delivers a message body with control bytes as plain text. What the seat receives for one say is two
 # pastes (the label, then the body) and the Enter: four ESC, all of them the paste marks, and one CR, the
