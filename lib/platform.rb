@@ -486,15 +486,28 @@ module Platform
     nil
   end
 
-  # Whether a process has ended but not been reaped yet (a zombie). Linux: the state in /proc/<pid>/stat is Z or X;
-  # such a process has no memory left, so its smaps_rollup cannot be read while kill -0 still finds it. macOS: false,
-  # since proc_pidinfo fails for a zombie, so processes never lists one, and proc_pid_rusage reads it as 0.
-  def zombie?(pid, on = os)
+  # Whether a process is ending or has ended but not been reaped yet (a zombie). Linux: the state in /proc/<pid>/stat
+  # is Z or X, or its flags (the 9th field) hold PF_EXITING (0x4). Either way it has no memory left, so its
+  # smaps_rollup cannot be read (ESRCH) while kill -0 still finds it. The ending case lasts while the kernel unmaps
+  # the process's memory, before it is a zombie: for a process with a large heap that is long enough for a sample to
+  # fall in (CI's Linux gate, #885). PF_EXITING is set before the memory is dropped, so a read of the stat after a
+  # failed read of smaps_rollup sees it. macOS: false, since proc_pidinfo fails for a zombie, so process_table never
+  # lists one, and proc_pid_rusage reads it as 0.
+  PF_EXITING = 0x4
+  def exiting?(pid, on = os)
     return false if on == :macos
 
-    stat = File.binread("/proc/#{Integer(pid)}/stat")
-    %w[Z X].include?(stat[(stat.rindex(')') + 2), 1])
-  rescue SystemCallError, ArgumentError, TypeError, NoMethodError # NoMethodError: a stat with no ')' (tl on #885)
+    stat_exiting?(File.binread("/proc/#{Integer(pid)}/stat"))
+  rescue SystemCallError, ArgumentError, TypeError
+    false
+  end
+
+  # The reading of exiting? for the text of a /proc/<pid>/stat: the name, in parentheses, may hold ')' and spaces,
+  # so the fields are those after its last ')'.
+  def stat_exiting?(stat)
+    f = stat[(stat.rindex(')') + 2)..-1].split(' ')
+    %w[Z X].include?(f[0]) || (Integer(f[6], 10) & PF_EXITING) != 0
+  rescue ArgumentError, TypeError, NoMethodError # NoMethodError: a stat with no ')' (tl on #885)
     false
   end
 

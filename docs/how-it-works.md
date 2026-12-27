@@ -227,7 +227,8 @@ above: its name, its session and its files are its own.
   other child of one of those, with everything under it, is a job. A seat where no `claude` is found has no
   job. A process is sized by its physical footprint: on macOS what `footprint` reports (RAM, compressed
   memory and swap), read through `libproc`; on Linux its `Pss` plus `SwapPss` from `smaps_rollup`. One it
-  cannot read is logged once as not sampled and counts for nothing.
+  cannot read is logged once as not sampled and counts for nothing. A process that is ending, or has ended
+  and waits to be reaped, holds no memory and is not logged.
 - **What it reads of the team's server.** It finds the seats by reading the team's tmux server, and acts on
   no session: it runs tmux only as `list-panes` and `show-environment`, always with `-S` the server its
   session runs on, through the server's own executable. A session counts as a seat only when its

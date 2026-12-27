@@ -176,6 +176,36 @@ rs_grow=$(ruby --disable-gems $T/rsgrow.rb "$SRC/lib/platform.rb" 2>&1)
 case $rs_grow in ''|*[!0-9-]*) rs_gok=1 ;; *) [ "$rs_grow" -lt 8192 ]; rs_gok=$? ;; esac
 [ $rs_gok = 0 ] && ok "the sampler's reads, repeated, do not grow the watcher's own memory" || bad "the sampler's reads grew the watcher by $rs_grow KB"
 
+# A process that is ending is gone, as a zombie is (CI's Linux gate, #885): on Linux the kernel drops a process's
+# memory before it is a zombie, and while it unmaps a large heap kill -0 finds it, its state is R and its
+# smaps_rollup gives ESRCH; its stat's flags hold PF_EXITING. Each stat below is read as the kernel writes it, the
+# name in parentheses holding ')' and spaces. Then, on Linux, a child with a heap is killed and watched until it is
+# a zombie: each time kill -0 finds it and its footprint cannot be read, exiting? must say so. Whether a read falls
+# in the ending window, before the zombie, depends on timing; the stat lines do not.
+cat > $T/rsexit.rb <<'RSX'
+require ARGV[0]
+want = { '42 (r) b) R 1 42 42 0 -1 4194560 0' => false, '42 (r) b) R 1 42 42 0 -1 4194564 0' => true,
+         '42 (x) Z 1 42 42 0 -1 0 0' => true, '42 (x) X 1 42 42 0 -1 0 0' => true, '42 (x) S 1' => false, 'no name' => false }
+miss = want.reject { |s, w| Platform.stat_exiting?(s) == w }.keys.map(&:inspect)
+if Platform.os == :linux
+  r, w = IO.pipe
+  kid = fork { r.close; s = 'x' * (300 << 20); s.setbyte(0, 1); w.write('1'); w.close; sleep 60 }
+  w.close; r.read(1); Process.kill('TERM', kid)
+  stat = ->(p) { File.binread("/proc/#{p}/stat") rescue '' } # portable-ok: in the Linux branch only
+  loop do
+    break if stat.call(kid) =~ /\) [ZX] /
+    next if Platform.footprint(kid)
+    next if Platform.exiting?(kid)
+    miss << "pid #{kid} unreadable but not exiting: #{stat.call(kid)[/\) .*/]}"
+    break
+  end
+  Process.wait(kid)
+end
+print miss.empty? ? 'ok' : miss.join('; ')
+RSX
+rs_ex=$(ruby --disable-gems $T/rsexit.rb "$SRC/lib/platform.rb" 2>&1)
+[ "$rs_ex" = ok ] && ok "a process that is ending, its memory gone before it is a zombie, reads as exiting" || bad "exiting? misread: $rs_ex"
+
 # A ruby that cannot load Fiddle with RubyGems off (Homebrew's ruby 4.0, tl on #885), here a preload that refuses
 # it: the sampler's macOS read raises an error the watcher catches, and on macOS the watcher logs that it samples
 # nothing and stays up. Before, the LoadError ended it with no line in its log. On Linux the sampler needs no

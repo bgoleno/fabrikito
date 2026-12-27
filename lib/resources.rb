@@ -227,11 +227,12 @@ module Resources
     [prot, jobs]
   end
 
-  # Whether the pid no longer exists, or has ended and waits to be reaped (a zombie: kill -0 finds it, but it holds
-  # no memory to read). Another user's process (EPERM) exists.
+  # Whether the pid no longer exists, is ending, or has ended and waits to be reaped (a zombie). kill -0 finds an
+  # ending process or a zombie, but neither holds memory to read (Platform.exiting?). Another user's process (EPERM)
+  # exists.
   def gone?(pid)
     Process.kill(0, pid)
-    Platform.zombie?(pid)
+    Platform.exiting?(pid)
   rescue Errno::ESRCH
     true
   rescue SystemCallError
@@ -293,8 +294,8 @@ module Resources
       _prot, jobs = jobs_of(procs, kids, mine, roots)
       mine.each do |p|
         k = "#{p}:#{procs[p][3]}"
-        # A process that ended after the listing (a seat runs many short commands) is gone, not unreadable: it
-        # counts for nothing and is not logged.
+        # A process that ended after the listing (a seat runs many short commands), or is ending, is gone, not
+        # unreadable: it counts for nothing and is not logged.
         next if unsampled[k] || Platform.footprint(p) || gone?(p)
 
         unsampled[k] = true
