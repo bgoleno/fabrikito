@@ -555,6 +555,10 @@ not a complete list.
   cannot call it. A seat granted `Artifact` and `RemoteTrigger` had both, and only those two of the six
   checked. In print mode (`claude -p`) Claude Code offers none of the `Artifact` tools, whatever the grant.
   `DesignSync` was added to the list after that run and was not run live; its deny is the same plain rule.
+- **A known gap: the `Agent` tool's remote isolation.** Where an account offers it, the `Agent` tool can start
+  its agent remotely, as a cloud agent, through the account. The deny rules match tool names, not a tool's
+  options, so this default does not block it: a seat that is allowed the `Agent` tool can use it. It was not
+  checked live. This is the owner's decision on #897: the gap is named here, and no rule is added for it.
 
 A grant decides what the seat's own session loads when it starts. Like the other rules it is an accident
 guard: it does not limit what a granted server can reach once it runs, nor what a command the seat runs
