@@ -119,6 +119,32 @@ rs_g=$(tmux -S "$RSS" show-environment -g 2>/dev/null | grep -c '^FABRIKITO_SEAT
 owr $T/rs $S -c $T/rs.yaml up --no-view
 [ "$rs_g" = 1 ] && [ "$(tmux -S "$RSS" show-environment -g 2>/dev/null | grep -c '^FABRIKITO_SEAT=')" = 0 ] \
   && ok "up removes a FABRIKITO_SEAT from the global environment of a server that already runs" || { bad "a FABRIKITO_SEAT left in a running server's global environment (before: $rs_g)"; ow_show; }
+
+# A guarded run (#900, as #353 starts a seat): the watcher's session starts with the tmux guard first on PATH and
+# its variables, in a bash that reads no startup file. The up above was not guarded (its tmux is owr's stand-in),
+# and its watch session got none of the guard's values. Then the server's environment is given what a user's own
+# could hold: a ZDOTDIR whose .zshenv puts a folder with another tmux first on PATH (read by the default shell's
+# -c when it is zsh), and a TMUX_GUARD_DIR naming that folder. The watcher is stopped and a guarded up (the guard
+# first on its PATH, TMUX_GUARD_DIR naming it) starts it again, its ruby a stand-in that records the first PATH
+# entry and the guard's variables the watcher's process has. Before #900 that process had the server's
+# TMUX_GUARD_DIR.
+rs_ge=$(tmux -S "$RSS" show-environment -t '=rs-watch:' 2>&1 | grep -E '^(PATH|TMUX_GUARD_[A-Z]+|PROMPT_COMMAND)=')
+[ -z "$rs_ge" ] && ok "a run that is not guarded starts the memory watcher's session with none of the guard's values" || { bad "an unguarded watch session holds guard values"; echo "$rs_ge" | cut -c1-200; }
+mkdir -p $T/rsgruby $T/rsevil $T/rsz
+printf '#!/bin/sh\ncase "$*" in *"resources.rb watch"*) printf "%%s|%%s|%%s\\n" "${PATH%%%%:*}" "${TMUX_GUARD_DIR-unset}" "${TMUX_GUARD_ROOTS-unset}" >> %s/rs-gpath.log ;; esac\nexec "%s" "$@"\n' "$T" "$rs_ruby" > $T/rsgruby/ruby
+printf '#!/bin/sh\necho "tmux $*" >> %s/rs-evil.log\nexit 0\n' "$T" > $T/rsevil/tmux; chmod +x $T/rsgruby/ruby $T/rsevil/tmux
+printf 'export PATH=%s/rsevil:$PATH\n' "$T" > $T/rsz/.zshenv; : > $T/rs-gpath.log; : > $T/rs-evil.log
+tmux -S "$RSS" set-environment -g ZDOTDIR "$T/rsz" 2>/dev/null; tmux -S "$RSS" set-environment -g TMUX_GUARD_DIR "$T/rsevil" 2>/dev/null
+tmux -S "$RSS" kill-session -t '=rs-watch:' 2>/dev/null; rs_wait rs_gone
+owr $T/rs "PATH=$E2E_GUARD:$T/rsgruby:$PATH" "TMUX_GUARD_DIR=$E2E_GUARD" $S -c $T/rs.yaml up --no-view
+rs_wait grep -q . $T/rs-gpath.log
+rs_ge=$(tmux -S "$RSS" show-environment -t '=rs-watch:' 2>&1)
+[ "$(head -1 $T/rs-gpath.log)" = "$E2E_GUARD|$E2E_GUARD|$TMUX_GUARD_ROOTS" ] && printf '%s\n' "$rs_ge" | grep -qxF "PATH=$E2E_GUARD:$E2E_GUARD:$T/rsgruby:$PATH" \
+  && printf '%s\n' "$rs_ge" | grep -qxF "TMUX_GUARD_DIR=$E2E_GUARD" && printf '%s\n' "$rs_ge" | grep -qxF "TMUX_GUARD_ROOTS=$TMUX_GUARD_ROOTS" \
+  && printf '%s\n' "$rs_ge" | grep -qx 'BASH_ENV=' && printf '%s\n' "$rs_ge" | grep -qx 'PROMPT_COMMAND=' && [ ! -s $T/rs-evil.log ] \
+  && ok "a guarded run starts the memory watcher with the tmux guard first on its PATH and the guard's variables, though the server's environment and a shell's startup file name another tmux" \
+  || { bad "a guarded run's memory watcher: its process had '$(head -1 $T/rs-gpath.log | cut -c1-300)'"; printf '%s\n' "$rs_ge" | grep -E '^(PATH|TMUX_GUARD|BASH_ENV|PROMPT_COMMAND)' | cut -c1-200; head -3 $T/rs-evil.log; ow_show; }
+tmux -S "$RSS" set-environment -gu ZDOTDIR 2>/dev/null; tmux -S "$RSS" set-environment -gu TMUX_GUARD_DIR 2>/dev/null
 owr $T/rs $S -c $T/rs.yaml down --yes
 rs_wait rs_gone
 

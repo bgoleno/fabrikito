@@ -812,10 +812,18 @@ memw_pid() {
 # session's environment: a non-interactive bash, the -c shell when bash is the default and the bash it execs,
 # sources the file BASH_ENV names before its command; ENV is the same for an interactive sh, emptied too (sec on
 # #885).
+# A guarded run (#353; $1, cmd_up's guard: the tmux guard's folder, or nothing): the session starts as a seat's
+# pane does there (#900). Its command is given as separate arguments, which no shell reads: the bash up runs
+# under, with --noprofile --norc, where the default shell's -c would read its own startup files (zsh's .zshenv)
+# and could put another tmux first on PATH. The guard is first on PATH, set twice as for a seat (the first pane
+# of a session gets the PATH of the client that asked for it, whatever -e says), and the guard's variables come
+# with it, so a tmux the watcher, or a say it runs, finds is the guard. PROMPT_COMMAND is emptied as for a seat,
+# though this bash is not interactive and does not run it. Any other run starts the watcher as before.
 # The limits are the team file's (limits.watch.interval and each seat's, #422), read here once: they do not change
 # under a running team (docs/design-resources.md section 3).
 memw_ensure() {
-  local r any=0 ruby iv lim sreal shex fhex mid mrc
+  local guard=${1:-} r any=0 ruby iv lim sreal shex fhex mid mrc
+  local -a senv
   for r in $ROLES; do alive "$r" && { any=1; break; }; done
   [ "$any" = 1 ] || return 0
   if mid=$(memw_sid); then
@@ -830,11 +838,19 @@ memw_ensure() {
   sreal=$(real_path "$STATE") || sreal=$STATE
   shex=$(hex_of "$sreal") || shex=""
   fhex=$(hex_of "$CONFIG") || fhex=""
-  if tmux_call new-session -d -s "$MEMW_SESS" -c "$STATE" -x 200 -y 20 \
-      -e TEAM_MEMORY_WATCH=1 -e BASH_ENV= -e ENV= -e "TEAM_CONFIG=$CONFIG" -e "TEAM_CONFIG_HEX=$fhex" -e "TEAM_SCRIPT=$SELF" ${TEAM_STATE_DIR+-e "TEAM_STATE_DIR=$STATE"} \
-      -e "TEAM_STATE_REAL=$sreal" -e "TEAM_STATE_HEX=$shex" -e "TEAM_GITHUB=$GITHUB" \
-      -e "TEAM_WATCH_RUBY=$ruby" -e "TEAM_WATCH_RB=$HERE/lib/resources.rb" -e "TEAM_WATCH_STATE=$STATE" -e "TEAM_WATCH_INTERVAL=$iv" -e "TEAM_WATCH_LIMITS=$lim" \
-      "exec bash -c 'exec \"\$TEAM_WATCH_RUBY\" --disable-gems --disable=rubyopt \"\$TEAM_WATCH_RB\" watch'" 2>/dev/null; then
+  senv=(-e TEAM_MEMORY_WATCH=1 -e BASH_ENV= -e ENV= -e "TEAM_CONFIG=$CONFIG" -e "TEAM_CONFIG_HEX=$fhex" -e "TEAM_SCRIPT=$SELF" ${TEAM_STATE_DIR+-e "TEAM_STATE_DIR=$STATE"}
+    -e "TEAM_STATE_REAL=$sreal" -e "TEAM_STATE_HEX=$shex" -e "TEAM_GITHUB=$GITHUB"
+    -e "TEAM_WATCH_RUBY=$ruby" -e "TEAM_WATCH_RB=$HERE/lib/resources.rb" -e "TEAM_WATCH_STATE=$STATE" -e "TEAM_WATCH_INTERVAL=$iv" -e "TEAM_WATCH_LIMITS=$lim")
+  local cmd='exec "$TEAM_WATCH_RUBY" --disable-gems --disable=rubyopt "$TEAM_WATCH_RB" watch' st=0
+  if [ -n "$guard" ]; then
+    PATH="$guard:$PATH" tmux_call new-session -d -s "$MEMW_SESS" -c "$STATE" -x 200 -y 20 "${senv[@]}" \
+      -e "PATH=$guard:$PATH" -e "TMUX_GUARD_DIR=$guard" -e "TMUX_GUARD_ROOTS=$TMUX_GUARD_ROOTS" -e PROMPT_COMMAND= \
+      ${TMUX_GUARD_REAL+-e "TMUX_GUARD_REAL=$TMUX_GUARD_REAL"} ${TMUX_GUARD_LOG+-e "TMUX_GUARD_LOG=$TMUX_GUARD_LOG"} \
+      "$BASH" --noprofile --norc -c "$cmd" 2>/dev/null || st=1
+  else
+    tmux_call new-session -d -s "$MEMW_SESS" -c "$STATE" -x 200 -y 20 "${senv[@]}" "exec bash -c '$cmd'" 2>/dev/null || st=1
+  fi
+  if [ $st = 0 ]; then
     echo "start  memory watcher -> tmux session $MEMW_SESS (every ${iv}s; its log: $(log_field "$STATE")/resources.log)"
   else
     echo "warning: could not start the memory watcher's session $MEMW_SESS; $SELF_Q -c $CONFIG_Q up starts it again" >&2
@@ -2415,7 +2431,7 @@ cmd_up() {
   # The watcher of the server the seats run on (#324): started now if none runs, also when no seat started.
   watch_ensure
   # The memory watcher (#423): started now if a seat runs and its session does not, also when no seat started.
-  memw_ensure
+  memw_ensure "$guard"
   echo "Attach with: $SELF_Q attach <role>"
   # Show the team: one iTerm tab with every running seat. A failure here never fails `up`.
   if [ "$started" -gt 0 ] && [ "$want_view" = 1 ] && [ "$VIEW_ITERM" = true ] && [ "${TEAM_VIEW:-1}" != 0 ] && [ "$FAB_OS" != macos ]; then
