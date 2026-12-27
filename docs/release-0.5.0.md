@@ -30,7 +30,8 @@ notices, what to do when you upgrade, and what the release still does not do. Th
 - **Hear when a PR needs you.** A `notify` key names a program that a seat allowed to merge runs to tell
   you a PR needs you or was merged, and `status` says when a send failed.
 - **Seats tag their messages to each other.** With `message_check: warn`, each message from a seat to a
-  teammate carries a tag made with the team's key, the first step toward checking who sent it.
+  teammate carries a tag made with the team's key, and the seat that receives it is told whether the tag
+  verified.
 - **A machine account for the seats.** A new page explains running the seats under a separate GitHub
   account, and what changes for merging.
 
@@ -219,8 +220,8 @@ beside the running one. The same holds for a move back to `default`.
 **A `message_check` key and a team key** ([#332](../../../issues/332))
 
 - `message_check: off | warn | enforce` in the team file; absent is `off`. `warn` makes the team key and
-  tags each seat's messages to teammates ([#333](../../../issues/333), below). No seat checks a tag yet,
-  and `check` and `up` refuse `enforce`. Any
+  tags each seat's messages to teammates, and each seat checks the tag of each message that arrives
+  ([#333](../../../issues/333), [#334](../../../issues/334), below). `check` and `up` refuse `enforce`. Any
   other value, a bare `on` or `yes` included, is refused by every command. `check` prints a `messages`
   line only when the mode is not `off`, saying what `warn` does in this version.
 - With the mode not `off`, `up` makes a 32-byte key in `<state>/key/team.key` (mode 600, in a folder of
@@ -238,8 +239,8 @@ beside the running one. The same holds for a move back to `default`.
 **Seats tag their messages to teammates** ([#333](../../../issues/333))
 
 - With `message_check: warn`, a hook in each seat's settings adds one last line to a message to a
-  teammate: `[fabrikito tag v1 team=<team> role=<role> sent=<time> mac=<32 hex digits>]`, an HMAC-SHA256
-  made with the team key. No seat checks a tag yet. The sending seat sees only its own text, and a
+  teammate: `[fabrikito tag v1 team=<team> role=<role> sent=<time> mac=<32 hex digits>]`, the first 32 hex
+  digits of an HMAC-SHA256 made with the team key. The sending seat sees only its own text, and a
   message to anyone else (a subagent, an outside session, another team's seat) goes out untouched.
 - At every session start each seat records its messaging address in `<state>/addresses/<role>`, and at
   the session's end it removes that record if it is its own. The hook reads the records to tell a
@@ -248,6 +249,22 @@ beside the running one. The same holds for a move back to `default`.
   does not review, and `check` names each such seat. `check` and `up` refuse the message check for a seat
   set to a permission mode other than `bypassPermissions`, `default` or `auto`, and for a seat in auto
   mode with a `deny` or `ask` rule on `SendMessage` ([Tagged messages](messaging.md#tagged-messages)).
+
+**Each seat checks the tag of each message that arrives** ([#334](../../../issues/334))
+
+- With `message_check: warn`, each seat's `UserPromptSubmit` hook (`lib/message_check.sh`) checks the tag
+  of each peer's message that arrives and adds one line of context for it: `verified`, with the sender's
+  role and team, the time sent and who delivered it, or `NOT verified`, with why (no tag, a tag that does
+  not match, a tag that names no role of this team). It never blocks a message. Typed input, `say`, the
+  kickoff and Claude Code's own notices get no line.
+- The tag binds neither the recipient nor an age, so a message sent again or forwarded whole still
+  verifies; the line then says it was delivered by another session than the one of the role the tag names.
+  The shared prompt says a message counts as a teammate's only when a verified line names it and does not
+  say so, so in `warn` a teammate's message that went out untagged does not count.
+- Each message that does not verify, and each check that fails, is one line in
+  `<state>/message-check.log`, never with the text. Seats are denied `Edit` on it, and `status` shows a
+  notice with the count and the time of the last line. The sender is told nothing
+  ([Checked on arrival](messaging.md#checked-on-arrival)).
 
 **The owner's notifier** ([#830](../../../issues/830))
 
