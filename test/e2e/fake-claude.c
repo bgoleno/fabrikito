@@ -139,6 +139,13 @@ static void endpaste(void) {
 }
 int main(int n, char **v) {
   if (n == 2 && !strcmp(v[1], "--version")) { char *fv = getenv("FAKE_VERSION"); printf("%s (Claude Code)\n", fv ? fv : "9.9.9"); return 0; }
+  /* Each frame goes out in one write, by draw()'s fflush at its end (#910). On a terminal, stdout is
+     line-buffered, so a frame went out one line at a time, the screen cleared first. A look by say
+     between two of those writes found no input box ("the screen no longer ends with the input box"),
+     and on a loaded runner the stand-in can be descheduled between them. With one write, a look sees
+     the old frame or the new one, apart from the pty's own split of a long frame (1024 bytes at a time
+     on macOS). The buffer holds the largest frame: the history and the box text (64 KB each), with room. */
+  { static char out[1 << 18]; setvbuf(stdout, out, _IOFBF, sizeof out); }
 #ifdef FAKE_GUARD_DIR
   /* The tmux guard of the tests (#307, test/guard/tmux) first on PATH, for whatever a ! line runs. A seat's
      pane runs a login shell, whose profile builds PATH again with the system's folders first, so the guard
