@@ -237,7 +237,11 @@ the reference for each key, and the file to copy.
 - `skills` (per role): skills to name in that seat's prompt, each a name (`plugin:name` for a plugin's
   skill) with an optional note on when to use it. They are listed after the role's prompt with a note
   that a skill may not be installed; naming one installs nothing. The example team lists commonly
-  useful ones from the superpowers plugin and Claude Code's bundled skills.
+  useful ones from the superpowers plugin and Claude Code's bundled skills. `check`, and `up` for each seat
+  it starts, warn about a `fabrikito:<name>` entry that the fabrikito plugin the team runs has no skill
+  folder for (`plugin/skills/<name>/SKILL.md`), as when a team on an older release names a newer skill,
+  and about every `fabrikito:` entry when `sessions.claude.plugin` is off. A warning does not stop a start.
+  Other names are not checked ([#294](../../../issues/294)).
 - `testing` (optional): the pace the team tests at, and overrides of its single keys. See [Testing](#testing).
 - `notify` (optional, [#830](../../../issues/830)): the owner's notifier, the command `fabrikito notify` runs to
   tell the owner that a PR needs them or was merged ([Commands](commands.md), `notify`). Part A of the merge
