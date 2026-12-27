@@ -7,9 +7,11 @@ Each seat starts with a generated settings file, `.state/<team>/settings/<role>.
 role's (team first; a role can add or tighten a rule, never loosen one), plus what fabrikito adds:
 
 - an `Edit` deny on the files that would change a seat's next start or its live rules: the generated
-  settings, launchers and prompts, the message log and its trace (`messages-trace.log`, [#303](../../../issues/303)) and the gate's state, the team file, its
+  settings, launchers and prompts, the record of the files each seat was started with
+  ([#331](../../../issues/331)), the message log and its trace (`messages-trace.log`, [#303](../../../issues/303)) and the gate's state, the team file, its
   host file (`<team>.host.yaml`, [#768](../../../issues/768), whether or not there is one yet) and its prompts, the launcher (`fabrikito`, `lib/`, `roles/`, `plugin/`), any plugin given with `--plugin-dir`
-  in `args`, and the claude `wrapper` (its whole `.app` bundle, if it is in one), the main checkout's `.mcp.json`, `.claude/settings.json`,
+  in `args`, and the claude `wrapper` (its whole `.app` bundle, if it is in one), the owner's notifier (`notify.command`'s program, and the
+  record of it under `<state>/notify/`, [#830](../../../issues/830)), the main checkout's `.mcp.json`, `.claude/settings.json`,
   `.claude/settings.local.json`, `.claude/CLAUDE.md`, and `.claude/hooks/`, `rules/`, `skills/`,
   `agents/` and `commands/` (not the root `CLAUDE.md`, which is project work), its `.git/hooks/`,
   `.git/config`, `.git/config.worktree`, each `.git/worktrees/*/config.worktree`, `commondir` and `gitdir`,
@@ -90,6 +92,14 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   yet submitted, #212), for every seat but the role with id `em`: the log holds every `SendMessage` in full. A
   team with no `em` role has the deny on every seat. This is an accident guard, not a boundary: every
   seat runs as the same OS user (#29), and a command that reads the file some other way is not stopped;
+- an `Edit` deny, for every seat, on the state folder's records that only fabrikito writes
+  ([#325](../../../issues/325)): the watcher's folder `watch/` (its lock, the server it watches, `down`'s
+  mark and the records of the tmux server's stops), the team's own tmux folder `tmux/` (its socket and
+  `server.pid`), `say/` and `say-refusals.log`, in both spellings. A record of a stop can hold a snapshot of
+  the user's processes, cut command lines of other teams' among them, so `watch/stops/` also has a `Read`
+  deny for every seat but the role with id `em`, as the message log has (the owner's decision on #325). A
+  seat can no longer remove `say/box-*` or `say/paste-*`: on a new host your own terminal does
+  ([Moving a team to another host](how-it-works.md#moving-a-team-to-another-host));
 - rules on the security-triage record folder, `.state/<team>/triage/` (#138), where the
   `fabrikito:security-triage` skill has a security seat write its records. A record can hold an unfixed
   medium-or-higher finding. The folder is outside every working directory, so without a rule each
@@ -106,8 +116,12 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   boundary. As with any settings change, a seat that is already running when `up` writes these rules
   keeps its old settings until it restarts;
 - the **team key** ([#332](../../../issues/332)), when the team file's `message_check` is `warn` (`off`, the
-  default, makes none; `check` and `up` refuse `enforce` in this version). This version makes the key and
-  nothing more: no message is tagged or checked yet (#311). `up` makes it before any seat starts: 32
+  default, makes none; `check` and `up` refuse `enforce` in this version). Seats tag their messages to
+  teammates with it ([#333](../../../issues/333), [Tagged messages](messaging.md#tagged-messages)), and each
+  seat checks every peer's message as it arrives and marks it verified or not, blocking none
+  ([#334](../../../issues/334), [Checked on arrival](messaging.md#checked-on-arrival)). In auto mode the tag hook allows those sends, so auto mode does not review
+  them, and `check` names each such seat. Every seat gets an `Edit` deny on the address records the tag
+  hook trusts (`<state>/addresses/**`), not a `Read` one. `up` makes the key before any seat starts: 32
   bytes from the system's secure random source, in `<state>/key/team.key`, a file of mode 600 in a folder of
   mode 700. It is written to a new owner-only file and renamed into place, so no reader sees part of a key or
   a wider mode. With no seat of the team running, `up` replaces any key left from an earlier run (a crash, or
@@ -122,8 +136,8 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   `key/**`, in both spellings; other teams' seats get a `Read` deny on it (below). The key is in no
   environment, command line, prompt, log or output: `check` and `status` name its file, and `status` says
   since when it exists.
-  Once seats tag and check messages (#311), a valid tag will show that the message was made with this
-  state folder's key. It does not show more than that:
+  A valid tag shows that the message was made with this state folder's key (once seats check tags, #311).
+  It does not show more than that:
   - Every seat runs as the same OS user (#29), so the denies are an accident guard: a seat's shell can
     still read the file.
   - Two team files that resolve to one state folder share one key: a second file in `teams/` with the
@@ -277,7 +291,10 @@ with its file tools. So every seat with auto memory off also gets an `Edit` deny
 Write tool too) on the repository's auto-memory folder, in every config folder and both spellings of
 the main checkout's path ([#108](../../../issues/108)). Claude Code names the folder after that path, with
 every non-alphanumeric character turned into `-`; a name over 200 characters is matched by its first
-200 and a `*`, because Claude Code appends a hash to it. As with the other denies, Bash redirects, `tee`
+200 and a `*`, because Claude Code appends a hash to it. When `projects/`, the folder under it or its
+`memory/` is a link, the deny also names the folder where the link leads ([#498](../../../issues/498); for a name cut
+to 200 characters, only a link at `projects/` is followed), and
+`check`'s `added:` line counts the spellings. As with the other denies, Bash redirects, `tee`
 and `cp` into the folder are stopped too, and a script that opens the file itself is not (checked on
 Claude Code 2.1.314). `check` names the deny in each seat's `added:` line.
 
@@ -413,6 +430,9 @@ What the rules cannot do:
   force-pushing their own branches; only the EM is asked.
 - Any process running as this user can type into a seat's pane, so an ask rule guards against
   accidents. It is not a gate that only the owner can pass.
+- The EM merges only on the owner's word given as its own session's input, with no `[from …]` label
+  (`roles/em.md`). That guards against relayed and mislabelled messages, not against impersonation:
+  any process running as the owner's user can type into the EM's pane ([#918](../../../issues/918)).
 - Seats act with the owner's GitHub rights, so they can change a ruleset or branch protection through
   the API. No rule here stops that (an ask that matched it would also stall seats reading the
   settings); [#29](../../../issues/29) tracks the fix. Running the seats under a separate GitHub
@@ -460,6 +480,15 @@ with the key and never its value ([#591](../../../issues/591)):
 
 That list is not every way a settings file changes a seat (`env` alone can change what the seat's own commands run,
 through `PATH` for one), so a file they do not name still needs the review.
+
+## The owner's notifier
+
+`notify:` in the team file ([#830](../../../issues/830)) names a program that runs as your user, unattended, whenever a seat with `may_merge: true` runs `fabrikito notify`. What fabrikito checks, and what it leaves to you:
+
+- **The program is checked, its arguments are not.** `check`, `up` and every send refuse a program that is not an absolute path to a regular executable file, or whose real path is inside a folder a seat writes. The arguments after it are passed as they are: none should name a file seats can write, such as a config file in a worktree, or a seat could change what the notifier does.
+- **Every seat can read the team file, and arguments show in `ps`.** A credential (a token, a private topic) goes in a wrapper script that reads it from the keychain, never in the argv.
+- **Its output is readable by every seat.** What the program prints is kept, cut to 4 KiB, in `<state>/notify/output`, which every seat can read: a program should print nothing it would not show a seat.
+- **What runs is what `up` recorded.** A changed `notify:` takes effect only at the next `up` of a role with `may_merge: true` run from outside every seat. The record is under the state folder, with an `Edit` deny for every seat. Seats run as your user, so this guards against accidents and relayed text, not against a process that sets out to change it.
 
 ## Second security seat
 

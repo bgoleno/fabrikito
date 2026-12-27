@@ -144,6 +144,8 @@ The reference lives in [`docs/`](docs/README.md). Start with [How it works](docs
 | [How work is tracked](docs/workflow.md) | The issues-first rule, progress notes and held security points. |
 | [The gate](docs/gate.md) | How a seat is held to the repository's checks, and one heavy run at a time. |
 | [Safety](docs/safety.md) | What the permission rules cover, and what they cannot do. |
+| [A machine account for the seats](docs/machine-account.md) | Run the seats under a separate GitHub machine account: the token, your steps, and what changes for merging. |
+| [A rented Linux host](docs/rented-linux-host.md) | Run a team on a Linux machine you rent for a period of work: what persists, credentials, `pause` and resuming. |
 | [The fabrikito plugin](docs/plugin.md) | How fabrikito's skills reach every seat. |
 | [Knowledge pages](docs/knowledge.md) | What a knowledge page is, where a fact belongs, and how a page is read, proposed and reviewed. |
 | [Pinned releases](docs/pinned-release.md) | Run a team from a checkout fixed at a release. |
