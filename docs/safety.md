@@ -430,6 +430,9 @@ What the rules cannot do:
   force-pushing their own branches; only the EM is asked.
 - Any process running as this user can type into a seat's pane, so an ask rule guards against
   accidents. It is not a gate that only the owner can pass.
+- The EM merges only on the owner's word given as its own session's input, with no `[from …]` label
+  (`roles/em.md`). That guards against relayed and mislabelled messages, not against impersonation:
+  any process running as the owner's user can type into the EM's pane ([#918](../../../issues/918)).
 - Seats act with the owner's GitHub rights, so they can change a ruleset or branch protection through
   the API. No rule here stops that (an ask that matched it would also stall seats reading the
   settings); [#29](../../../issues/29) tracks the fix. Running the seats under a separate GitHub
