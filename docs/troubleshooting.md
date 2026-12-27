@@ -188,11 +188,13 @@ read, means a change could not be seen for that seat (an earlier release started
 ### `status` says "claude process ... works in its worktree", or `down` says it does not stop it
 
 A claude process is at work in that seat's worktree, and it is not the one on the seat's pane
-([#928](../../../issues/928)). "With no terminal" is almost always a Claude Code background session:
-the seat, or someone, used agent view (`/bg`, the detach key on an empty prompt, or `claude --bg`), and
-the session moved to a supervisor that runs it apart from any terminal. It keeps working after its pane
-and the team's tmux server are gone. A line that names a terminal is another claude session started from
-a terminal in that folder.
+([#928](../../../issues/928)). "A Claude Code background session" means the seat, or someone, used agent
+view (`/bg`, the detach key on an empty prompt, or `claude --bg`), and the session moved to Claude Code's
+supervisor, which runs it apart from the pane. `status` calls a process that when it has no terminal, when
+its name has a `bg-` word, or when it runs under Claude Code's `bg-pty-host`, which gives each background
+session a terminal of its own (seen on Claude Code 2.1.316: a seat moved with `/bg` ran as `claude
+bg-spare` under one). It keeps working after its pane and the team's tmux server are gone. A line that
+says "another claude session" names a terminal: a claude session started from a terminal in that folder.
 
 - What it means for the team: `status`'s table, `say` and `down` look at the seat's pane only, so they
   do not see it. A message from `say` goes to the pane, not to it, and `down` leaves it running. Two
@@ -202,8 +204,9 @@ a terminal in that folder.
   Not its `--append-system-prompt`, which carries the team instructions: a background session may work
   without the team's hard rules in its context. A session started with `claude --bg` starts as a new
   session in that folder would, with none of the seat's flags.
-- How to end one: `claude agents` lists the background sessions (and attaches to one), and
-  `claude stop <id>` ends one. fabrikito ends none itself, since the owner keeps background sessions
+- How to end one: `claude agents` lists the sessions (`claude agents --json` too, with each one's id, pid
+  and working folder; the seats' own interactive sessions are listed as well), and `claude stop <id>` ends
+  one. Match the pid in the notice to find its id. fabrikito ends none itself, since the owner keeps background sessions
   allowed. To keep a team from using agent view, set `disableAgentView: true` in settings that apply to
   its seats, or `CLAUDE_CODE_DISABLE_AGENT_VIEW=1` in their environment.
 

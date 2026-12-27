@@ -260,8 +260,9 @@ Options:
     earlier release started, until it is restarted, or one whose record was removed. So is a seat whose
     record cannot be read.
 - `status` prints a `NOTICE` for each claude process at work in a seat's worktree that is not on the seat's
-  pane ([#928](../../../issues/928)): with no terminal, a Claude Code background session (agent view), which
-  its table, `say` and `down` do not reach. `down` names the same processes for the seats it stops, and says it
+  pane ([#928](../../../issues/928)). It is called a Claude Code background session (agent view) when it has
+  no terminal or runs under Claude Code's `bg-pty-host` (as a session moved with `/bg` does), and another claude
+  session, with its terminal, otherwise. The table, `say` and `down` do not reach either. `down` names the same processes for the seats it stops, and says it
   does not stop them. Only seats whose workdir is a worktree, and only this user's processes named `claude`,
   are looked at, in one `lsof` call (macOS) or from `/proc` (Linux). Nothing is stopped
   ([Troubleshooting](troubleshooting.md)).

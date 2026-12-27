@@ -2877,16 +2877,30 @@ seat_claude_pid() {
 # one line each, "<role> <pid> <tty>" (tty as ps gives it: ?? or ? for none), for each role given whose workdir is
 # a worktree. A Claude Code background session (agent view: /bg, the detach key, claude --bg) runs under a per-user
 # supervisor, off the pane and with no terminal, so status, say and down do not reach it; this finds it by its
-# working folder instead. A claude process is named as seat_claude_pid names one (the last part of comm), this
-# user's only. The seat's own pane is left out by its tty, for a seat that is up and this team's (BG_OWN, set by
-# the caller: a session with the seat's name that is another team's has no pane of ours). Status 0 with nothing
-# when no claude process runs off a pane; otherwise cwd_list's status when it gave no answer (2, or 4 for no
-# lsof). A seat whose worktree path cannot be matched in that list (cwd_form) gets a line "<role> unmatched -". It only
-# reads: ps, lsof or /proc, and display-message for each pane's tty.
+# working folder instead. A claude process is one whose name (comm) is claude, a path ending in /claude, or claude
+# and a word (Claude Code names its background processes "claude bg-spare", "claude bg-pty-host"), this user's
+# only. A "bg-pty-host" is left out: it holds the terminal of the session below it, which is the one named. Seen on
+# Claude Code 2.1.316 (#928): a session moved with /bg runs as "claude bg-spare" under a "claude bg-pty-host", one
+# started there by the supervisor as the claude executable's path under one, each on a terminal of the host's own.
+# So the kind is "bg" (a background session) when the parent is such a host, the name has a bg- word, or there is no
+# terminal; else "term" (another claude session, on a terminal of its own). The seat's own pane is left out by its
+# tty, for a seat that is up and this team's (BG_OWN, set by the caller: a session with the seat's name that is
+# another team's has no pane of ours). Lines "<role> <pid> <tty> <kind>". Status 0 with nothing when no claude process
+# runs; otherwise cwd_list's status when it gave no answer (2, or 4 for no lsof). A seat whose worktree path cannot be
+# matched in that list (cwd_form) gets a line "<role> unmatched - -". It only reads: ps, lsof or /proc, and
+# display-message for each pane's tty.
 bg_sessions() {
   local r d p cands snap rc=0 users pid t tg tty
-  cands=$(ps -U "$(id -u)" -o pid=,tty=,comm= 2>/dev/null |
-    awk '{ p = $1; t = $2; sub(/^[ \t]*[0-9]+[ \t]+[^ \t]+[ \t]+/, ""); if ($0 ~ /(^|\/)claude(\.exe)?$/) print p, t }')
+  cands=$(ps -U "$(id -u)" -o pid=,ppid=,tty=,comm= 2>/dev/null |
+    awk '{ p = $1; pp[p] = $2; t[p] = $3; c = $0; sub(/^[ \t]*[0-9]+[ \t]+[0-9]+[ \t]+[^ \t]+[ \t]+/, "", c); n[p] = c; o[++k] = p }
+      END {
+        for (i = 1; i <= k; i++) {
+          p = o[i]; c = n[p]
+          if (c !~ /(^|\/)claude(\.exe)?([ \t]|$)/ || c ~ /[ \t]bg-pty-h/) continue
+          kind = (n[pp[p]] ~ /[ \t]bg-pty-h/ || c ~ /[ \t]bg-/ || t[p] ~ /^\?+$/) ? "bg" : "term"
+          print p, t[p], kind
+        }
+      }')
   [ -n "$cands" ] || return 0
   snap=$(cwd_list) || return $?
   for r in "$@"; do
@@ -2894,7 +2908,7 @@ bg_sessions() {
     d=$(workdir "$r")
     [ -d "$d" ] || continue
     rc=0; p=$(cwd_form "$d") || rc=$?
-    [ "$rc" -eq 0 ] || { echo "$r unmatched -"; continue; }
+    [ "$rc" -eq 0 ] || { echo "$r unmatched - -"; continue; }
     users=$(printf '%s\n' "$snap" | cwd_match "$p") || continue
     [ -n "$users" ] || continue
     tty=""
@@ -2903,34 +2917,35 @@ bg_sessions() {
     esac
     tty=${tty#/dev/}
     for pid in $users; do
-      t=$(printf '%s\n' "$cands" | awk -v p="$pid" '$1 == p { print $2; exit }')
+      t=$(printf '%s\n' "$cands" | awk -v p="$pid" '$1 == p { print $2, $3; exit }')
       [ -n "$t" ] || continue
-      [ -z "$tty" ] || [ "$t" != "$tty" ] || continue
+      [ -z "$tty" ] || [ "${t% *}" != "$tty" ] || continue
       echo "$r $pid $t"
     done
   done
 }
 
-# bg_line <role> <pid> <tty> <what down does>: the words for one of bg_sessions' lines.
+# bg_line <role> <pid> <tty> <kind> <what down does>: the words for one of bg_sessions' lines.
 bg_line() {
   local how
-  case $3 in '??' | '?' | '-' | '') how="with no terminal: a Claude Code background session (agent view)" ;; *) how="on $(log_field "$3"), not the seat's pane" ;; esac
-  echo "$1: claude process $2 works in its worktree, $how. $4 Claude Code's own \`claude agents\` lists background sessions, and \`claude stop <id>\` ends one."
+  if [ "$4" = bg ]; then how="off its pane: a Claude Code background session (agent view)"
+  else how="on $(log_field "$3"), not the seat's pane: another claude session"; fi
+  echo "$1: claude process $2 works in its worktree, $how. $5 Claude Code's own \`claude agents\` lists background sessions, and \`claude stop <id>\` ends one."
 }
 
 # bg_report <lead> <what down does> <bg_sessions' status> <its lines>: one line for each process bg_sessions found,
 # after <lead> (NOTICE in status, note: in down), and a note for a seat it could not look in, or for no answer.
 bg_report() {
-  local r p t
+  local r p t k
   if [ "$3" -ne 0 ]; then
     echo "note: could not look for claude processes in the seats' worktrees that are off their panes (background sessions, which down does not stop): $(cwd_why "$3")"
     return 0
   fi
-  while read -r r p t; do
+  while read -r r p t k; do
     case $p in
       '') ;;
       unmatched) echo "note: $r: could not look for claude processes in its worktree that are off its pane: $(cwd_why 3)" ;;
-      *) echo "$1 $(bg_line "$r" "$p" "$t" "$2")" ;;
+      *) echo "$1 $(bg_line "$r" "$p" "$t" "$k" "$2")" ;;
     esac
   done <<<"$4"
 }
