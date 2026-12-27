@@ -534,6 +534,13 @@ tools (Claude in Chrome) where they are on. A seat loads none of them unless the
   one that does not parse as JSON (a trailing comma, an unpaired surrogate escape, more than 100 levels of
   nesting) or is not a JSON object, and one with an `mcpServers` that holds a definition at the top of the value,
   beside the agents (so no agent can be named `mcpServers`).
+- **What does not stop a running team.** `down`, `status`, `say`, `flush`, `attach`, `view`, `titles` and
+  `notify` read no MCP data: only `up` writes a seat's MCP config. When the file of a running team gains a
+  value this check refuses (a grant, a server's name or definition, `mcp_no_ask`, an `--agents` value), they
+  print the first such refusal as a `warning:` and go on, so the team can still be listed, messaged and
+  stopped ([#933](../../../issues/933)). `up`, `migrate` and `check` refuse it as before. One of the four flags
+  in `args`, and a key of the wrong shape (an `mcp:` that is neither `inherit` nor a list, an `mcp_servers`
+  that is not a mapping), still stop every command, as any other refusal of the team file does.
 
 Checked on Claude Code 2.1.316, with throwaway servers, in seats started by `up` in `bypassPermissions`:
 a granted seat called its server's tool, the seat beside it had no such tool, and an ask on a tool held in
