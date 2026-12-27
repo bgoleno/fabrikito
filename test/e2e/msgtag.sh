@@ -663,13 +663,15 @@ printf '%s\n' "$wd" | grep -qxF "Edit(/$mts/addresses/**)" && ! printf '%s\n' "$
 # The check on arrival (#334): with warn, a UserPromptSubmit group of its own holding only the check, told the mode,
 # the key's path, the failure record, the team and the roster; Edit denied on the record, not Read. With off, none.
 # The turn state's recorder (#315) adds a UserPromptSubmit group of its own after the event's other groups, in
-# every seat, so the check's group is the first, the only one naming the check, and holds the check alone; with
-# off, the event's only groups are the recorder's.
+# every seat, so with warn the event has exactly two groups, the check's first and holding the check alone, then
+# the recorder's alone; with off, exactly the recorder's.
 mk "" "message_check: warn"; w=$(mtcfg); mk "" "message_check: off"; o=$(mtcfg)
 n334st="with message_check: warn a seat's settings run the check on arrival on UserPromptSubmit, in a group of its own, told the mode, the key's path, the failure record, the team and the roster; with off, not at all (#334)"
-printf '%s' "$w" | ruby -rjson -e 'g = JSON.parse(STDIN.read)["hooks"]["UserPromptSubmit"]; exit 1 unless g.is_a?(Array) && g[0].keys == ["hooks"] && g[0]["hooks"].size == 1 && g.count { |x| x.to_s.include?("message_check") } == 1 && g[0].to_s.include?("message_check")' \
+n334rb='g = JSON.parse(STDIN.read)["hooks"]["UserPromptSubmit"]; c = ARGV.map { |s| s == "check" ? "message_check.sh" : "turn_state.sh" }
+exit 1 unless g.is_a?(Array) && g.size == c.size && g.zip(c).all? { |x, s| x.keys == ["hooks"] && x["hooks"].size == 1 && x["hooks"][0]["command"].to_s.include?(s) }'
+printf '%s' "$w" | ruby -rjson -e "$n334rb" check turn \
   && printf '%s\n' "$(printf '%s' "$w" | mthooks)" | grep -qxF "UserPromptSubmit  message_check.sh warn $mts/key/team.key $mts/message-check.log tv tv-em=em 10" \
-  && ! printf '%s' "$o" | grep -qE 'message_check|message-check' && [ -z "$(printf '%s' "$o" | mthooks | grep '^UserPromptSubmit ' | grep -v ' turn_state\.sh ')" ] && ok "$n334st" || { bad "$n334st"; printf '%s' "$w" | mthooks | grep -F UserPrompt; }
+  && ! printf '%s' "$o" | grep -qE 'message_check|message-check' && printf '%s' "$o" | ruby -rjson -e "$n334rb" turn && ok "$n334st" || { bad "$n334st"; printf '%s' "$w" | mthooks | grep -F UserPrompt; }
 wd=$(printf '%s' "$w" | ruby -rjson -e 'puts JSON.parse(STDIN.read).dig("permissions", "deny")'); od=$(printf '%s' "$o" | ruby -rjson -e 'puts JSON.parse(STDIN.read).dig("permissions", "deny")')
 n334ed="with message_check: warn every seat is denied Edit on the check's failure record, not Read; with it off, neither (#334)"
 printf '%s\n' "$wd" | grep -qxF "Edit(/$mts/message-check.log)" && ! printf '%s\n' "$wd" | grep -qF "Read(/$mts/message-check" && ! printf '%s\n' "$od" | grep -qF "message-check" && ok "$n334ed" || { bad "$n334ed"; printf '%s\n' "$wd" | grep message-check; }
