@@ -97,10 +97,15 @@ printf '#!/bin/sh\ncase "$1" in */server_watch.rb) [ "$2" = start ] && printf "%
 # The same up carries a RUBYOPT that loads a file recording each ruby's script: the server starts with it, so the
 # watcher's pane has it too. The server watcher's line shows that it reached a ruby; the watcher's must not be there.
 printf 'File.open(%s, "a") { |f| f.puts $0 }\n' "\"$T/rs-ropt.log\"" > $T/rsopt.rb; : > $T/rs-ropt.log
-owr $T/rs env FABRIKITO_SEAT=/elsewhere/state:zz "RUBYOPT=-r$T/rsopt.rb" "PATH=$T/rsruby:$T/owtmux:$PATH" $S -c $T/rs.yaml up --no-view
+# And a BASH_ENV and an ENV naming a file that records whether the bash sourcing it is in the watch session
+# (TEAM_MEMORY_WATCH, which only that session has): up's own bash and the seats' source it, the watcher's must not.
+printf 'echo "${TEAM_MEMORY_WATCH:+watch}${TEAM_MEMORY_WATCH:-other}" >> %s/rs-benv.log\n' "$T" > $T/rsbenv.sh; : > $T/rs-benv.log
+owr $T/rs env FABRIKITO_SEAT=/elsewhere/state:zz "RUBYOPT=-r$T/rsopt.rb" "BASH_ENV=$T/rsbenv.sh" "ENV=$T/rsbenv.sh" "PATH=$T/rsruby:$T/owtmux:$PATH" $S -c $T/rs.yaml up --no-view
 rs_wait rs_wpid >/dev/null; sleep 1
 grep -q 'server_watch\.rb$' $T/rs-ropt.log && ! grep -q 'resources\.rb$' $T/rs-ropt.log \
   && ok "the memory watcher runs with no RUBYOPT of the environment it starts in, which another ruby of up's took" || { bad "the memory watcher and RUBYOPT"; cat $T/rs-ropt.log; ow_show; }
+grep -qx other $T/rs-benv.log && ! grep -qx watch $T/rs-benv.log \
+  && ok "the memory watcher's shells source no BASH_ENV of the environment it starts in, which up's own bash did" || { bad "the memory watcher and BASH_ENV"; sort $T/rs-benv.log | uniq -c; }
 rs_wait grep -q '^ob ' $T/rs-marker.log
 rs_g=$(tmux -S "$RSS" show-environment -g 2>/dev/null | grep -c '^FABRIKITO_SEAT=')
 grep -qxF "oa $RSR:oa" $T/rs-marker.log && grep -qxF "ob $RSR:ob" $T/rs-marker.log && ! grep -qF elsewhere $T/rs-marker.log && [ "$rs_g" = 0 ] \

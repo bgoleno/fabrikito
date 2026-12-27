@@ -808,7 +808,10 @@ memw_pid() {
 # bash, and bash execs ruby, so the pane's process is the watcher and the session ends with it. The ruby is the one
 # up runs. --disable=rubyopt: the pane has the server's environment, so a RUBYOPT there (from the shell that started
 # the server, or a set-environment -g) would load code into the watcher, which reads every seat's processes now and
-# signals them in a later part of #423 (sec2 on #876).
+# signals them in a later part of #423 (sec2 on #876). For the same reason BASH_ENV and ENV are set empty in the
+# session's environment: a non-interactive bash, the -c shell when bash is the default and the bash it execs,
+# sources the file BASH_ENV names before its command; ENV is the same for an interactive sh, emptied too (sec on
+# #885).
 # The limits are the team file's (limits.watch.interval and each seat's, #422), read here once: they do not change
 # under a running team (docs/design-resources.md section 3).
 memw_ensure() {
@@ -828,7 +831,7 @@ memw_ensure() {
   shex=$(hex_of "$sreal") || shex=""
   fhex=$(hex_of "$CONFIG") || fhex=""
   if tmux_call new-session -d -s "$MEMW_SESS" -c "$STATE" -x 200 -y 20 \
-      -e TEAM_MEMORY_WATCH=1 -e "TEAM_CONFIG=$CONFIG" -e "TEAM_CONFIG_HEX=$fhex" -e "TEAM_SCRIPT=$SELF" ${TEAM_STATE_DIR+-e "TEAM_STATE_DIR=$STATE"} \
+      -e TEAM_MEMORY_WATCH=1 -e BASH_ENV= -e ENV= -e "TEAM_CONFIG=$CONFIG" -e "TEAM_CONFIG_HEX=$fhex" -e "TEAM_SCRIPT=$SELF" ${TEAM_STATE_DIR+-e "TEAM_STATE_DIR=$STATE"} \
       -e "TEAM_STATE_REAL=$sreal" -e "TEAM_STATE_HEX=$shex" -e "TEAM_GITHUB=$GITHUB" \
       -e "TEAM_WATCH_RUBY=$ruby" -e "TEAM_WATCH_RB=$HERE/lib/resources.rb" -e "TEAM_WATCH_STATE=$STATE" -e "TEAM_WATCH_INTERVAL=$iv" -e "TEAM_WATCH_LIMITS=$lim" \
       "exec bash -c 'exec \"\$TEAM_WATCH_RUBY\" --disable-gems --disable=rubyopt \"\$TEAM_WATCH_RB\" watch'" 2>/dev/null; then
