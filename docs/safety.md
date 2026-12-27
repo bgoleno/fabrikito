@@ -7,7 +7,8 @@ Each seat starts with a generated settings file, `.state/<team>/settings/<role>.
 role's (team first; a role can add or tighten a rule, never loosen one), plus what fabrikito adds:
 
 - an `Edit` deny on the files that would change a seat's next start or its live rules: the generated
-  settings, launchers and prompts, the message log and its trace (`messages-trace.log`, [#303](../../../issues/303)) and the gate's state, the team file, its
+  settings, launchers and prompts, the record of the files each seat was started with
+  ([#331](../../../issues/331)), the message log and its trace (`messages-trace.log`, [#303](../../../issues/303)) and the gate's state, the team file, its
   host file (`<team>.host.yaml`, [#768](../../../issues/768), whether or not there is one yet) and its prompts, the launcher (`fabrikito`, `lib/`, `roles/`, `plugin/`), any plugin given with `--plugin-dir`
   in `args`, and the claude `wrapper` (its whole `.app` bundle, if it is in one), the owner's notifier (`notify.command`'s program, and the
   record of it under `<state>/notify/`, [#830](../../../issues/830)), the main checkout's `.mcp.json`, `.claude/settings.json`,
@@ -91,6 +92,14 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   yet submitted, #212), for every seat but the role with id `em`: the log holds every `SendMessage` in full. A
   team with no `em` role has the deny on every seat. This is an accident guard, not a boundary: every
   seat runs as the same OS user (#29), and a command that reads the file some other way is not stopped;
+- an `Edit` deny, for every seat, on the state folder's records that only fabrikito writes
+  ([#325](../../../issues/325)): the watcher's folder `watch/` (its lock, the server it watches, `down`'s
+  mark and the records of the tmux server's stops), the team's own tmux folder `tmux/` (its socket and
+  `server.pid`), `say/` and `say-refusals.log`, in both spellings. A record of a stop can hold a snapshot of
+  the user's processes, cut command lines of other teams' among them, so `watch/stops/` also has a `Read`
+  deny for every seat but the role with id `em`, as the message log has (the owner's decision on #325). A
+  seat can no longer remove `say/box-*` or `say/paste-*`: on a new host your own terminal does
+  ([Moving a team to another host](how-it-works.md#moving-a-team-to-another-host));
 - rules on the security-triage record folder, `.state/<team>/triage/` (#138), where the
   `fabrikito:security-triage` skill has a security seat write its records. A record can hold an unfixed
   medium-or-higher finding. The folder is outside every working directory, so without a rule each
