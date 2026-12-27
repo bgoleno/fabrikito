@@ -11,12 +11,13 @@ case "$(git -C $T/repo worktree list)" in *"$VOL/$ROOT/team-w2"*) ok "w2 recreat
 echo "--- status"; $S -c $T/team.yaml status | cut -c1-150
 echo "--- a claude process in a seat's worktree, off its pane (#928)"
 # A Claude Code background session (agent view) runs under a per-user supervisor, off the seat's pane and with no
-# terminal. Its stand-in: a copy of sleep named claude, started in w2's worktree in a session of its own (setsid), so
-# it has no terminal either. w2 is up, and its pane's own claude works in the same worktree: it is never named.
+# terminal. Its stand-in: a program named claude that sleeps, started in w2's worktree in a session of its own
+# (setsid), so it has no terminal either. Compiled, not a copy of /bin/sleep, which macOS kills at its start (137).
+# w2 is up, and its pane's own claude works in the same worktree: it is never named.
 bgw=$VOL/$ROOT/team-w2 bgx=$T/bg928
-mkdir -p "$bgx" && cp /bin/sleep "$bgx/claude"
+mkdir -p "$bgx" && printf '#include <unistd.h>\nint main(void) { sleep(120); return 0; }\n' > "$bgx/s.c" && cc -o "$bgx/claude" "$bgx/s.c"
 bgs0=$($S -c $T/team.yaml status 2>&1); bgd0=$($S -c $T/team.yaml down w2 2>&1)
-perl -MPOSIX -e 'POSIX::setsid(); chdir(shift) or exit 1; exec @ARGV' "$bgw" "$bgx/claude" 120 </dev/null >/dev/null 2>&1 &
+perl -MPOSIX -e 'POSIX::setsid(); chdir(shift) or exit 1; exec @ARGV' "$bgw" "$bgx/claude" </dev/null >/dev/null 2>&1 &
 bgpid=$!
 for bgi in 1 2 3 4 5 6 7 8 9 10; do
   case $(ps -o comm= -p "$bgpid" 2>/dev/null) in *claude) break ;; esac
@@ -24,7 +25,7 @@ for bgi in 1 2 3 4 5 6 7 8 9 10; do
 done
 bgs1=$($S -c $T/team.yaml status 2>&1); bgd1=$($S -c $T/team.yaml down w2 2>&1); bgy1=$($S -c $T/team.yaml down w1 2>&1)
 kill "$bgpid" 2>/dev/null; wait "$bgpid" 2>/dev/null
-rm -f "$bgx/claude"; rmdir "$bgx" 2>/dev/null
+rm -f "$bgx/claude" "$bgx/s.c"; rmdir "$bgx" 2>/dev/null
 bgwhat="w2: claude process $bgpid works in its worktree, with no terminal: a Claude Code background session (agent view)."
 bgend="Claude Code's own \`claude agents\` lists background sessions, and \`claude stop <id>\` ends one."
 bgx=""
