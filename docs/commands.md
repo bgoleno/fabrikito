@@ -259,6 +259,12 @@ Options:
   - A running seat with no record is named too, because a change could not be seen for it: a seat that an
     earlier release started, until it is restarted, or one whose record was removed. So is a seat whose
     record cannot be read.
+- `status` prints a `NOTICE` for each claude process at work in a seat's worktree that is not on the seat's
+  pane ([#928](../../../issues/928)): with no terminal, a Claude Code background session (agent view), which
+  its table, `say` and `down` do not reach. `down` names the same processes for the seats it stops, and says it
+  does not stop them. Only seats whose workdir is a worktree, and only this user's processes named `claude`,
+  are looked at, in one `lsof` call (macOS) or from `/proc` (Linux). Nothing is stopped
+  ([Troubleshooting](troubleshooting.md)).
 - `up` starts no seat in an existing worktree where a process is already at work: a seat of the same
   team on another tmux server looks down from here, and a second session would start in its worktree.
   It asks `lsof` once, with a time limit (on Linux it reads `/proc` instead: see [Linux](#linux)),

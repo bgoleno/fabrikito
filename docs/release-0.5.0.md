@@ -292,6 +292,15 @@ beside the running one. The same holds for a move back to `default`.
 - Every seat's prompt now says when a subagent fits and when the seat does the work itself
   ([Safety](safety.md)).
 
+**A seat's background session is named** ([#928](../../../issues/928))
+
+- `status` prints a `NOTICE` for each claude process at work in a seat's worktree that is not on the
+  seat's pane, with its pid: with no terminal, it is a Claude Code background session (agent view:
+  `/bg`, the detach key, `claude --bg`), which `say` and `down` do not reach. `down` says, for each seat
+  it stops or would stop, that it does not stop such a process. Both name Claude Code's own
+  `claude agents` and `claude stop <id>`. Notices only: nothing is stopped, and agent view stays allowed
+  ([Troubleshooting](troubleshooting.md), [Safety](safety.md)).
+
 **The memory watcher's session** ([#423](../../../issues/423), first part)
 
 - `up` starts a session `<prefix>-watch` on the team's server when a seat of the team runs and that

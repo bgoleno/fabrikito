@@ -185,6 +185,33 @@ read, means a change could not be seen for that seat (an earlier release started
 `<state>/started/` was removed or replaced): a restart of the seat writes a new record. See
 [Commands](commands.md).
 
+### `status` says "claude process ... works in its worktree", or `down` says it does not stop it
+
+A claude process is at work in that seat's worktree, and it is not the one on the seat's pane
+([#928](../../../issues/928)). "With no terminal" is almost always a Claude Code background session:
+the seat, or someone, used agent view (`/bg`, the detach key on an empty prompt, or `claude --bg`), and
+the session moved to a supervisor that runs it apart from any terminal. It keeps working after its pane
+and the team's tmux server are gone. A line that names a terminal is another claude session started from
+a terminal in that folder.
+
+- What it means for the team: `status`'s table, `say` and `down` look at the seat's pane only, so they
+  do not see it. A message from `say` goes to the pane, not to it, and `down` leaves it running. Two
+  agents may now share one worktree.
+- What carries over to a session moved with `/bg` or the detach key: per Claude Code's docs, its
+  `--settings` (so the seat's permission rules), the MCP flags, `--plugin-dir` and the permission mode.
+  Not its `--append-system-prompt`, which carries the team instructions: a background session may work
+  without the team's hard rules in its context. A session started with `claude --bg` starts as a new
+  session in that folder would, with none of the seat's flags.
+- How to end one: `claude agents` lists the background sessions (and attaches to one), and
+  `claude stop <id>` ends one. fabrikito ends none itself, since the owner keeps background sessions
+  allowed. To keep a team from using agent view, set `disableAgentView: true` in settings that apply to
+  its seats, or `CLAUDE_CODE_DISABLE_AGENT_VIEW=1` in their environment.
+
+`status` looks only in the worktrees of the seats whose workdir is a worktree, and names only this user's
+processes that Claude Code runs as `claude`. A note that it "could not look" means `lsof` (macOS) or
+`/proc` (Linux) gave no answer, or the worktree's path cannot be matched in its list. See
+[Safety](safety.md).
+
 ### `up` warns "no watcher of the team's tmux server is running"
 
 The watcher of the team's last run was still running when `up` started, and had not ended after `up` waited
