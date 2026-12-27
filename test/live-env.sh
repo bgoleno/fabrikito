@@ -21,10 +21,12 @@
 # are). run and down refuse a folder that new did not make, or whose tmux folder resolves to /tmp,
 # where tmux keeps the default server. A command that sets its own TMUX, TMUX_TMPDIR, -L or -S is held
 # by the tmux guard (test/guard/tmux, #307), which run puts first on PATH: a tmux call gets through only
-# to a socket inside <dir>, and any other fails with a message that names it. Outside its reach: a
-# command that runs tmux by its full path or changes PATH; the seats of a team started in <dir>, whose
-# panes run a login shell that builds PATH again, with the real tmux first; and worktrees a throwaway
-# team made on a volume (down --yes keeps them).
+# to a socket inside <dir>, and any other fails with a message that names it. The seats of a team started
+# in <dir> are held too (#353): run names the guard's folder in TMUX_GUARD_DIR, and up then starts each
+# seat's pane in a bash that reads no startup file, with the guard first on PATH, and puts it first again
+# for the seat's program and its Bash tool. Outside its reach: a command that runs tmux by its full path
+# or sets its own PATH; a shell a person starts by hand in a seat's pane, whose startup files build PATH
+# again; and worktrees a throwaway team made on a volume (down --yes keeps them).
 #
 # run sets TEAM_ROLE=live-test, the driver label (#115): say run through it sends as [from live-test],
 # whichever seat drives the test, and never as [from owner]. say refuses that label on the default
@@ -131,7 +133,9 @@ own_socket_dir() {
 guard_on() {
   local g=$LE_DIR/guard
   [ -f "$g/tmux" ] && [ -x "$g/tmux" ] || die "the tmux guard is missing: $g/tmux"
-  export PATH=$g:$PATH TMUX_GUARD_ROOTS=$1
+  # TMUX_GUARD_DIR tells up where the guard is: with it, up starts each seat's pane in a bash that reads no
+  # startup file, the guard first on its PATH, so the seat's tmux is the guard whatever the user's profile does (#353).
+  export PATH=$g:$PATH TMUX_GUARD_ROOTS=$1 TMUX_GUARD_DIR=$g
   [ "$(command -v tmux)" = "$g/tmux" ] || die "tmux here is '$(command -v tmux)', not the guard $g/tmux (a function or an alias named tmux, or a PATH that does not start with the guard's folder): refusing to go on without the guard"
 }
 
