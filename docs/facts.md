@@ -126,7 +126,8 @@ Say these as the docs say them. Do not strengthen them.
 - **Messages between permission classes are held by default.** The launcher sets no
   `crossSessionInbound`, and with no such setting in force Claude Code holds a message between a seat
   in `bypassPermissions` and a seat in any other mode: it waits for a human in the receiver's pane, and
-  is dropped if nobody answers. `check` warns when the team file's seats fall into both classes. Source:
+  is dropped if nobody answers. `check` warns when the team file's seats fall into both classes, and
+  reports the value in force for a seat where a settings file it reads sets one. Source:
   [Which messages are held](messaging.md#which-messages-are-held).
 - **Running seats do not know a seat added later.** A seat's roster is written into its prompt when it
   starts, so after a role is added to the team file the seats already running do not know it, and will
