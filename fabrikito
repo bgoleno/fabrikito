@@ -2534,10 +2534,12 @@ cmd_view() {
 # progress note does not say working, or says it while idle past display.idle_after (lib/team_config.rb idle_seats
 # decides and writes the lines). Nothing when there is none. Read from files and has-session only: no seat is
 # asked anything. When the lines cannot be worked out it says so, and returns 1: an empty section would read as
-# "every seat has work".
+# "every seat has work". A session with a seat's name that is another team's (foreign_session) is left out: its turn
+# record and note here are not that session's, and the table's NOTICE names it. foreign_session only reads (one
+# show-environment for a session that is there), as the table's own loop does.
 idle_section() {
   local r up="" out
-  for r in $ROLES; do alive "$r" && up="$up $r"; done
+  for r in $ROLES; do alive "$r" && [ -z "$(foreign_session "$r")" ] && up="$up $r"; done
   [ -n "$up" ] || return 0
   # shellcheck disable=SC2086 # the role list is split on purpose
   out=$(cfg idle_seats $up 2>/dev/null) || { echo "Seats without work: could not be worked out (lib/team_config.rb idle_seats failed)"; return 1; }

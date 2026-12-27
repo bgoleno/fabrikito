@@ -593,13 +593,33 @@ printf '%s\n' "$swk" | grep -qxE '  em +idle 2m +note not read' && [ $swrc = 0 ]
 # The threshold: display.idle_after in the team file; one it cannot read stops check.
 sed 's#^storage:#display: { idle_after: 10m }\nstorage:#' $T/team.yaml > $T/team-sw.yaml
 sed 's#^storage:#display: { idle_after: soon }\nstorage:#' $T/team.yaml > $T/team-sw-bad.yaml
+sed 's#^storage:#display: { idle_after: 30s }\nstorage:#' $T/team.yaml > $T/team-sw-short.yaml
 swrec em idle 905; swnote em "Status: working: https://example.invalid/pr/2"
 swo=$($S -c $T/team-sw.yaml status --idle 2>&1); swl=$swo
 swo=$($S -c $T/team-sw-bad.yaml check 2>&1); swrc=$?
+swos=$($S -c $T/team-sw-short.yaml check 2>&1); swrcs=$?
 printf '%s\n' "$swl" | grep -qxE '  em +idle 15m +says working, idle 15m' && [ $swrc != 0 ] && printf '%s\n' "$swo" | grep -qF 'display.idle_after' \
-  && ok "status (#316): display.idle_after sets when a seat that says working is listed (10m: idle 15m is), and check refuses a value it cannot read" \
-  || { bad "status (#316): display.idle_after (check rc=$swrc)"; printf '%s\n' "$swl" "$swo" | head -8; }
-rm -f "$T/team-sw.yaml" "$T/team-sw-bad.yaml"
+  && [ $swrcs != 0 ] && printf '%s\n' "$swos" | grep -qF 'display.idle_after: 30s is under 1 minute' \
+  && ok "status (#316): display.idle_after sets when a seat that says working is listed (10m: idle 15m is), and check refuses a value it cannot read or one under a minute" \
+  || { bad "status (#316): display.idle_after (check rc=$swrc, rc=$swrcs for 30s)"; printf '%s\n' "$swl" "$swo" "$swos" | head -12; }
+rm -f "$T/team-sw.yaml" "$T/team-sw-bad.yaml" "$T/team-sw-short.yaml"
+# A session with a seat's name that is another team's (tl on #889): the turn record and note here are not its own, so
+# the section leaves it out, and the table's NOTICE names it. em's session is made another team's by a state folder
+# copy that is no hex (foreign_session), then given its own copy back.
+swrec em idle 7300; swnote em "Status: free"; swm="" swms="" swm2=""
+swfh=$(tmux show-environment -t '=tt-em:' TEAM_STATE_HEX 2>/dev/null)
+case $swfh in
+  TEAM_STATE_HEX=?*)
+    tmux set-environment -t '=tt-em:' TEAM_STATE_HEX zz
+    swi; swm=$swo; swms=$($S -c $T/team.yaml status 2>&1)
+    tmux set-environment -t '=tt-em:' TEAM_STATE_HEX "${swfh#TEAM_STATE_HEX=}"
+    swi; swm2=$swo ;;
+  *) swm="[em's session has no TEAM_STATE_HEX: $swfh]" ;;
+esac
+[ -z "$swm" ] && printf '%s\n' "$swms" | grep -q '^NOTICE em: ' && ! printf '%s\n' "$swms" | grep -q 'Seats without work' \
+  && printf '%s\n' "$swm2" | grep -qxE '  em +idle 2h +available' \
+  && ok "status (#316): a session with a seat's name that is another team's is left out of the section, with the table's NOTICE for it, and the seat is listed again once the session is the team's own" \
+  || { bad "status (#316): another team's session in the section"; printf '%s\n' "$swm" "---" "$swms" "---" "$swm2" | head -20; }
 for r in $(ruby $SRC/lib/team_config.rb $T/team.yaml ids); do
   rm -f "$SWT/$r" "$SWN/$r.md"
   if [ -e "$T/sw-kept-$r.md" ]; then mv "$T/sw-kept-$r.md" "$SWN/$r.md"; fi

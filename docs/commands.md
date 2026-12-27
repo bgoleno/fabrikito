@@ -315,10 +315,12 @@ Options:
     fires no event, so the record cannot vouch that it is working. A seat with no record (`?`) is listed
     whatever its note says, as `no turn record (note: <reason>)`. A seat that is down is never listed, and
     neither is a seat waiting at a permission prompt ([#863](../../../issues/863)): it has work and is blocked
-    on a person, which its TURN column already shows.
+    on a person, which its TURN column already shows. A session with a seat's name that is another team's
+    is not listed either: the record and note here are not its own, and the table's `NOTICE` names it.
   - The `<text>` is another seat's: `status` prints at most 200 characters of it (`...` after a cut),
     escaped as the message log escapes a field. A note that is a link or anything but a regular file is not
-    read, and reads `note not read`.
+    read, and reads `note not read`. The seat's session-start hook does read through a link, so it does not
+    ask that seat for a Status line: replace the link with the note itself.
   - What it cannot see. The note is the seat's own account: a line it did not rewrite is stale, and it
     cannot name work the seat was never told about. A seat that says `free` while a pull request waits on
     its verdict is listed as available (`team-status` marks it `idle but owes`). It sees what the TURN column
