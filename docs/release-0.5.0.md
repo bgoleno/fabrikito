@@ -5,6 +5,31 @@ this page grows as changes merge to `main`. It says what changed after the tag `
 notices, what to do when you upgrade, and what the release still does not do. The latest release is
 0.4.0 ([Release notes: 0.4.0](release-0.4.0.md), [Project facts](facts.md#status)).
 
+## Highlights
+
+<!-- written to be copied to a public page as it is: no links, paths or names; update at the last pass before the tag -->
+
+- **A team can run on a tmux server of its own.** With `sessions.tmux_server: own`, the seats run on a
+  server at a socket in the team's state folder, so a `tmux kill-server` aimed at another server leaves
+  them running. A record says when the team's server stopped, and whether `down` did it.
+- **Move a team to another host.** `fabrikito pause --yes` checks that every seat's work is pushed, stops
+  the team and writes a record for each worktree seat; `up` on the new host resumes each one from it. A host file
+  beside the team file gives each host its own paths, and a new page covers running a team on a rented
+  Linux machine.
+- **Testing at a pace you choose.** Every seat's prompt has a Testing section that says what is run
+  before a task, at each change and before a merge. The `testing` key picks one of three paces,
+  thorough, balanced or lean, and a team's merge gate may be a CI run.
+- **Review sized to the risk.** A change gets one reviewer by default, and QA or security joins when the
+  change touches permissions, hooks or merge steps. The manager balances the work across the seats and
+  ends every message to you with what waits on you.
+- **More guardrails.** `check` and `up` refuse a prompt hidden in the claude arguments, warn about project
+  settings that redirect a seat or run commands, and refuse a team file or state folder path with a
+  control character in it. Seats' file tools are denied more of the repository's git
+  files, and, with a `releases` key, the code of the release checkouts. Claude Code's agent teams are off in every seat unless the team
+  file turns them on.
+- **A machine account for the seats.** A new page explains running the seats under a separate GitHub
+  account, and what changes for merging.
+
 ## When you upgrade
 
 Nothing is required so far for most teams. A team file without the new key `sessions.tmux_server`
