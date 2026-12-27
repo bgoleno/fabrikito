@@ -492,6 +492,83 @@ else
   bad "test/live-env.sh new failed"
 fi
 
+# down's removal and a writer that the stop of the servers ends (#930). The team's memory watcher (#423,
+# lib/resources.rb) writes its stop line when its session ends, opening <state>/resources.log with create, and
+# nothing orders that write and down's rm: when the open lands after rm has unlinked the log and before it removes
+# state/, the log is made again, rm fails with "Directory not empty" and the folder stays. With a real team that
+# order is rare (0 of 310 runs), so here it is forced: the real watcher, started by hand on the environment's
+# state folder with no tmux, and a stand-in rm first on PATH (down puts only the guard's folder before it). On its
+# first call for the environment's folder (OW930_ENV) the stand-in unlinks the log, sends the watcher its HUP,
+# waits for the stop line in the log made again, removes the rest as rm would have, and fails as rm does. Every
+# other call is the real rm (OW930_RM). With OW930_MODE=never it removes nothing of that folder and fails each
+# time. Each call for the folder is one line in OW930_LOG.
+ow930_rm=$(command -v rm); mkdir -p $T/ow930bin
+cat > $T/ow930bin/rm <<'OW930'
+#!/bin/bash
+last=; for a; do last=$a; done
+[ "$last" = "$OW930_ENV" ] || exec "$OW930_RM" "$@"
+echo call >> "$OW930_LOG"
+if [ "${OW930_MODE:-}" = never ]; then echo "rm: $last/state: Directory not empty" >&2; exit 1; fi
+[ ! -e "$OW930_MARK" ] || exec "$OW930_RM" "$@"
+: > "$OW930_MARK"
+"$OW930_RM" -f "$last/state/resources.log"
+kill -HUP "$OW930_PID"
+i=0; while ! grep -q 'memory watcher stopped' "$last/state/resources.log" 2>/dev/null && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+if grep -q 'memory watcher stopped' "$last/state/resources.log" 2>/dev/null; then echo written > "$OW930_MARK"; fi
+for e in "$last"/* "$last"/.[!.]* "$last"/state/* "$last"/state/.[!.]*; do
+  case $e in "$last/state" | "$last/state/resources.log") continue ;; esac
+  if [ -e "$e" ] || [ -L "$e" ]; then "$OW930_RM" -rf "$e"; fi
+done
+echo "rm: $last/state: Directory not empty" >&2
+exit 1
+OW930
+chmod 755 $T/ow930bin/rm
+# ow930_down <environment>: down with the stand-in rm, for that environment's folder as down resolves it.
+ow930_down() {
+  : > $T/ow930.log
+  ow930_out=$(PATH=$T/ow930bin:$PATH OW930_RM=$ow930_rm OW930_ENV=$(cd "$1" && pwd -P) OW930_LOG=$T/ow930.log OW930_MARK=$T/ow930.mark OW930_PID=${ow930_p:-} OW930_MODE=${ow930_mode:-} $LE down "$1" 2>&1); ow930_rc=$?
+  ow930_n=$(grep -c . $T/ow930.log)
+}
+if le6=$($LE new 2>/dev/null) && [ -d "$le6" ]; then
+  OW_LE=$le6 # for the exit trap of test/e2e.sh, should the run stop before the folder is gone
+  TEAM_WATCH_STATE=$(cd "$le6" && pwd -P)/state TEAM_WATCH_INTERVAL=60 ruby $SRC/lib/resources.rb watch >/dev/null 2>&1 &
+  ow930_p=$!
+  ow930_i=0; while ! grep -q 'memory watcher started' "$le6/state/resources.log" 2>/dev/null && [ $ow930_i -lt 100 ]; do sleep 0.1; ow930_i=$((ow930_i + 1)); done
+  grep -q 'memory watcher started' "$le6/state/resources.log" 2>/dev/null || bad "test setup: the memory watcher started by hand wrote no start line in $le6/state/resources.log"
+  ow930_mode=; ow930_down "$le6"
+  [ "$(cat $T/ow930.mark 2>/dev/null)" = written ] || bad "test setup: the memory watcher's stop line did not land once the removal had begun (down rc=$ow930_rc, $ow930_n calls of rm)"
+  [ $ow930_rc = 0 ] && [ ! -e "$le6" ] && ok "test/live-env.sh down removes the folder and exits 0 when the memory watcher writes its stop line once the removal has begun (#930)" \
+    || { bad "test/live-env.sh down with the memory watcher's stop line written during the removal (rc=$ow930_rc, $ow930_n calls of rm)"; printf '%s\n' "$ow930_out" | head -20; [ ! -e "$le6" ] || ls -lanR "$le6" 2>&1 | head -30; }
+  # Two calls: the one the write spoiled and one more. down does not wait on after nothing is left.
+  [ "$ow930_n" = 2 ] && ok "test/live-env.sh down ends its removal with the first try that leaves nothing (#930)" || bad "test/live-env.sh down called rm $ow930_n times for the folder, not 2"
+  # A folder that was left goes with a down that has the real rm. The stand-in took its mark and its tmux/ with
+  # the rest, and down refuses a folder without them, so they are put back first. The watcher ended at its HUP;
+  # one still running is stopped once its state folder is gone, so that it writes nothing.
+  if [ -d "$le6" ]; then
+    [ -d "$le6/tmux" ] || mkdir "$le6/tmux"; [ -f "$le6/.live-env" ] || : > "$le6/.live-env"
+    $LE down "$le6" >/dev/null 2>&1
+    [ ! -e "$le6" ] || bad "test setup: $le6 is still there after a down with the real rm"
+  fi
+  kill -0 "$ow930_p" 2>/dev/null && kill "$ow930_p" 2>/dev/null; wait "$ow930_p" 2>/dev/null
+  OW_LE=
+else
+  bad "test/live-env.sh new failed (#930, the stop line during the removal)"
+fi
+# A folder that down cannot remove (#930): it exits non-zero and names what is left, after a number of tries that
+# has an end. The stand-in rm removes nothing here, each time.
+if le7=$($LE new 2>/dev/null) && [ -d "$le7" ]; then
+  OW_LE=$le7
+  echo kept > "$le7/state/ow930-kept"
+  ow930_p=; ow930_mode=never; ow930_t=$SECONDS; ow930_down "$le7"; ow930_t=$((SECONDS - ow930_t)); ow930_mode=
+  [ $ow930_rc -ne 0 ] && [ -f "$le7/state/ow930-kept" ] && printf '%s\n' "$ow930_out" | grep -qF "state/ow930-kept" && [ "$ow930_n" -ge 2 ] && [ $ow930_t -le 20 ] \
+    && ok "test/live-env.sh down that cannot remove the folder exits non-zero and names what is left, after a bounded number of tries (#930)" \
+    || { bad "test/live-env.sh down where rm removes nothing (rc=$ow930_rc, $ow930_n calls of rm, $ow930_t seconds)"; printf '%s\n' "$ow930_out" | head -20; }
+  $LE down "$le7" >/dev/null 2>&1; OW_LE=
+  [ ! -e "$le7" ] || bad "test setup: $le7 is still there after a down with the real rm"
+else
+  bad "test/live-env.sh new failed (#930, a folder that cannot be removed)"
+fi
+
 # check says so when another team file in teams/ has the same team:, which means the same state folder and,
 # in own mode, the same server.
 # TEAM_STATE_DIR names a folder of the run, as in the cases above. With none, check's state folder was the
