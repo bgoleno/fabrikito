@@ -170,17 +170,25 @@ module Platform
     s.chars.chunk(&:valid_encoding?).map { |ok, cs| ok ? cs.join.unicode_normalize(:nfc).downcase : cs.join }.join
   end
 
-  # A git ref name as a case-insensitive volume may compare it (#793): canonical decomposition, Unicode case
-  # folding (downcase(:fold), which folds letters outside ASCII and takes a few to ASCII ones), then decomposition
-  # again, since folding can give a character that decomposes. A volume folds by letter case (APFS, exFAT) or by
-  # normalization (APFS) or both, so this errs toward taking two names as one. No locale is read, unlike awk's
-  # tolower, which folds no letter outside ASCII under LC_ALL=C and normalizes in no locale. nil for a name that is
-  # not valid UTF-8, which has no such form. fold above stays as it is: the overlap checks compare paths with it.
+  # The code points HFS+ leaves out of a name when it compares names: the ones git's next_hfs_char (utf8.c) skips,
+  # which spelled's comment in lib/team_config.rb lists too. Two names that differ only by these are one file on
+  # HFS+ (#823). APFS keeps them (checked on #820).
+  HFS_IGNORED = /[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/.freeze
+
+  # A git ref name as a case-insensitive volume may compare it (#793, #823): canonical decomposition, the code points
+  # HFS+ ignores left out, upper case, Unicode case folding (downcase(:fold), which folds letters outside ASCII and
+  # takes a few to ASCII ones), then decomposition again, since folding can give a character that decomposes. The
+  # upper-case step is for a volume that compares through an up-case table: it takes dotless i (U+0131) to I, so to
+  # i, where folding alone keeps it apart (in Ruby 2.6's tables U+0131 is the one code point whose fold differs from
+  # its upper case's fold). A volume folds by letter case (APFS, exFAT, HFS+) or by normalization (APFS) or both, so
+  # this errs toward taking two names as one. No locale is read, unlike awk's tolower, which folds no letter outside
+  # ASCII under LC_ALL=C and normalizes in no locale. nil for a name that is not valid UTF-8, which has no such form.
+  # fold above stays as it is: the overlap checks compare paths with it.
   def name_fold(name)
     s = name.to_s.dup.force_encoding(Encoding::UTF_8)
     return nil unless s.valid_encoding?
 
-    s.unicode_normalize(:nfd).downcase(:fold).unicode_normalize(:nfd)
+    s.unicode_normalize(:nfd).gsub(HFS_IGNORED, '').upcase.downcase(:fold).unicode_normalize(:nfd)
   end
 
   # The first of <names> that is not <name> byte for byte and has its name_fold, or nil. A name of <names> that is
@@ -195,6 +203,13 @@ module Platform
   # An example of a storage volume on this platform, for messages: a removable drive's mount point.
   def volume_example(on = os)
     on == :macos ? '/Volumes/MyDrive' : '/mnt/data'
+  end
+
+  # The folder of Claude Code's file-based managed settings: managed-settings.json and the managed-settings.d
+  # folder beside it (https://code.claude.com/docs/en/managed-settings, "Where each mechanism stores the policy").
+  # check reads crossSessionInbound there (#826).
+  def managed_settings_dir(on = os)
+    on == :macos ? '/Library/Application Support/ClaudeCode' : '/etc/claude-code'
   end
 
   # The folder of the host's run lock (lib/run_exclusive.rb) under a home folder.
@@ -429,6 +444,103 @@ module Platform
     end
     s = out.to_s.strip.squeeze(' ')
     s.empty? ? nil : s
+  end
+
+  # A command's output, read for at most secs seconds and max bytes: nil when it could not start (or, with
+  # check, ended with a status other than 0), :timeout when it had not ended by then. The command runs in a
+  # process group of its own, and a KILL to that group stops it and whatever it started, so a listing that hangs
+  # outlives no caller (#325). Its standard error is dropped.
+  # Nothing here waits for the command after the deadline: Process.detach reaps it in a thread whenever it ends.
+  # A process in uninterruptible sleep (a ps reading /proc of a process stuck on a dead mount) does not die on
+  # the KILL until its kernel call returns, and closing a popen IO would wait for it with no limit (the pitfall
+  # lib/log_message.sh's run_until notes; tl on #903). A detach thread does not hold the caller at its exit.
+  def run_limited(env, argv, secs, max = 4 << 20, check: false)
+    r, w = IO.pipe
+    pid = Process.spawn(env, *argv, in: File::NULL, out: w, err: File::NULL, pgroup: true)
+    w.close
+    waiter = Process.detach(pid)
+    out = String.new # binary, as read_nonblock gives each piece
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + secs
+    stop = lambda do
+      begin
+        Process.kill('KILL', -pid)
+      rescue SystemCallError
+        nil
+      end
+      :timeout
+    end
+    loop do
+      left = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      return stop.call if left <= 0 || !IO.select([r], nil, nil, left)
+
+      c = r.read_nonblock(65_536, exception: false)
+      break if c.nil?
+      next if c == :wait_readable
+
+      out << c
+      out = out.byteslice(0, max) if out.bytesize > max
+    end
+    # The output has ended; the status comes within what is left of the limit, or the command is given up.
+    left = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    return stop.call unless left.positive? && waiter.join(left)
+    return nil if check && !waiter.value.success?
+
+    out
+  rescue SystemCallError, IOError
+    nil
+  ensure
+    [r, w].each { |io| io.close if io && !io.closed? }
+  end
+
+  # The user's own processes as ps lists them, in the C locale with start times in UTC, for the snapshot in the
+  # record of a stop (#325): [pid, parent pid, start, command line] each, the command line as ps gives it (-ww: not cut
+  # to a width), never the environment. ps prints the same columns on macOS and on Linux's procps. nil when ps could not
+  # run or failed, :timeout when it had not ended within secs.
+  def processes(secs)
+    out = run_limited({ 'LC_ALL' => 'C', 'TZ' => 'UTC0' }, ['ps', '-A', '-ww', '-o', 'uid=,pid=,ppid=,lstart=,args='], secs, check: true)
+    return out unless out.is_a?(String)
+
+    uid = Process.uid.to_s
+    out.b.each_line.map do |l|
+      # uid pid ppid, then lstart's five fields ("Sat Dec 13 05:31:02 2026"), then the command line as it is.
+      f = l.chomp.sub(/\A\s+/, '').split(/\s+/, 9)
+      next unless f.size == 9 && f[0] == uid && f[1] =~ /\A\d+\z/ && f[2] =~ /\A\d+\z/
+
+      [f[1].to_i, f[2].to_i, "#{f[3..7].join(' ')} UTC", f[8]]
+    end.compact
+  end
+
+  # Each process's working folder, a Hash of pid to path, for the pids given, within secs seconds; a pid whose folder
+  # cannot be read is not in it. Linux: the /proc/<pid>/cwd link. macOS: lsof, one call for every pid (-F: p<pid> and
+  # n<path> lines). Each within secs: on Linux the pids not reached by then are left out, and {} when lsof does not
+  # end in time (#325).
+  def proc_cwds(pids, secs, on = os)
+    return {} if pids.empty?
+
+    if on == :linux
+      # One readlink each, with the deadline checked between them: a pid not reached in time is left out (#325).
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + secs
+      return pids.each_with_object({}) do |p, h|
+        break h if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+
+        begin
+          h[p] = File.readlink("/proc/#{p}/cwd")
+        rescue SystemCallError
+          nil
+        end
+      end
+    end
+    lsof = File.executable?('/usr/sbin/lsof') ? '/usr/sbin/lsof' : 'lsof'
+    out = run_limited({ 'LC_ALL' => 'C' }, [lsof, '-w', '-a', '-d', 'cwd', '-p', pids.join(','), '-Fn'], secs)
+    return {} unless out.is_a?(String)
+
+    cur = nil
+    out.b.each_line.each_with_object({}) do |l, h|
+      l = l.chomp
+      if l.start_with?('p') then cur = l[1..-1].to_i
+      elsif l.start_with?('n') && cur then h[cur] ||= l[1..-1]
+      end
+    end
   end
 
   # The command that removes a folder's whole ACL, for a message. On macOS it clears the files in it too,
