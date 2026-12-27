@@ -295,6 +295,15 @@ permissions:
 # check prints the effective settings, each override marked (override).
 # testing: { pace: balanced }
 
+# notify (optional): the owner's notifier (#830), the command fabrikito notify runs to tell you a PR needs you
+# or was merged: the program, then its arguments, with no shell; the message is added as the last argument. The
+# program must be an absolute path outside every folder a seat writes (check refuses it otherwise). Every seat can
+# read this file, and arguments show in ps: put a token or a private topic in a wrapper script that reads it
+# from the keychain, never here. See docs/team-file.md and docs/commands.md.
+# notify:
+#   command: [/usr/local/bin/notify-owner, --topic, team]
+#   timeout: 20
+
 # Seats start in this order. Each needs: title, workdir, and one of `prompt` (a file) or
 # `prompt_text` (inline). `summary` is the line shown in the roster every seat sees.
 # To remove or rename a role, or change sessions.prefix or a role's `session`, run `down` before the

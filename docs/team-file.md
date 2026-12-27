@@ -75,9 +75,14 @@ the reference for each key, and the file to copy.
   [Safety](safety.md) says what the key proves and what it does not.
 - `sessions`: tmux name prefix, an optional claude `wrapper`, `args`, and an optional default `model`,
   `effort` and `permission_mode`. Unset means the flag is omitted and the seat inherits
-  `~/.claude/settings.json`. `check` and `up` refuse a prompt in `args` (`-p`, `--print`, `--prefill`,
+  `~/.claude/settings.json`. `sessions.claude.auto_memory` (default `false`: Claude Code's auto memory
+  is off in every seat) and `sessions.claude.agent_teams` (default `false`: Claude Code's experimental
+  agent teams are off in every seat, [#12](../../../issues/12)) take `true` or `false`; a role's own
+  `auto_memory` or `agent_teams` overrides them for its seat ([Safety](safety.md) says what each one
+  sets). `check` and `up` refuse a prompt in `args` (`-p`, `--print`, `--prefill`,
   `--cloud`, a word that is no flag's value, or an item over two lines): it would reach every seat as its first turn with no label, as if the owner had
-  typed it. They also refuse a line break in a `model` value, which reaches claude the same way. `sessions.claude.plugin` (default `true`) loads the fabrikito plugin into
+  typed it. They also refuse any control character (a line break, a carriage return, a tab, an escape) in an
+  `args` item or a `model` value, which reaches claude the same way ([#154](../../../issues/154)). `sessions.claude.plugin` (default `true`) loads the fabrikito plugin into
   every seat: see [The fabrikito plugin](plugin.md). Two teams on one tmux server need two prefixes:
   `up` stores its state folder and `repo.github` in each session it starts, and `up`, `down`, `say`,
   `flush`, `attach`, `view` and `titles` stop at a session whose stored state folder or repository is
@@ -233,6 +238,30 @@ the reference for each key, and the file to copy.
   that a skill may not be installed; naming one installs nothing. The example team lists commonly
   useful ones from the superpowers plugin and Claude Code's bundled skills.
 - `testing` (optional): the pace the team tests at, and overrides of its single keys. See [Testing](#testing).
+- `notify` (optional, [#830](../../../issues/830)): the owner's notifier, the command `fabrikito notify` runs to
+  tell the owner that a PR needs them or was merged ([Commands](commands.md), `notify`). Part A of the merge
+  policy ([#828](../../../issues/828)).
+  ```yaml
+  notify:
+    command: [/usr/local/bin/notify-owner, --topic, team]   # the program, then its arguments: no shell
+    timeout: 20                                               # seconds, 1 to 120; 20 when absent
+  ```
+  - `command` is a list of strings, none empty, with no NUL or newline. The message is added as one more
+    argument, the last.
+  - **Its environment is a fixed one:** `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, `LANG`, and `HOME` as the user
+    database gives it for your account, and nothing else of the seat's that runs `fabrikito notify`. A wrapper
+    that reads a credential from the keychain names its tools by their full paths, or finds them on that `PATH`.
+  - **Where the program may be:** `check` and `up` refuse a program that is not an absolute path to a
+    regular executable file with one name, or whose real path is inside a seat's working folder, the worktree
+    folder, the main checkout, the state folder, a seat's temp folder or a system temp folder (`/tmp`,
+    `/var/folders`, `TMPDIR` and the like): a seat writes there, so it could change what
+    runs as the owner's notifier. A link from elsewhere into one of those is refused too. Every seat gets an
+    `Edit` deny on the program the team file names and on the one `up` recorded, each as written and by its
+    real path. A send runs the real path it checked, and only while it is still that file.
+  - **What is used:** what `up` recorded when it last started a role with `may_merge: true` from outside
+    every seat, never the team file as it is now. A changed `notify:` takes effect at the next such `up`.
+  - `check` shows `notify    : <program> (<timeout>s), with an Edit deny on the program in every seat`, or
+    `notify    : none`. The host file may not set it.
 
 ## Testing
 
@@ -318,6 +347,8 @@ file ([#768](../../../issues/768)), which is git-ignored as every file in `teams
   - a key outside the list (`team:` among them);
   - a role the team file does not have;
   - a `workdir.path` for a seat that is not a project seat;
+  - a key with no value;
+  - a host file that is not a regular file;
   - a file that cannot be read, or a text that does not parse, each named with the step that failed.
 
   An empty host file sets nothing.
@@ -416,6 +447,12 @@ one folder included), the team's state folder, the repository or any seat's work
 or holds the worktree folder (inside it, beside the worktrees, is fine), and as every command loads the
 team file, one with such an overlap is refused by all of them after the upgrade, `say` and `down`
 included: run `check` with the new version before a restart ([#300](../../../issues/300)).
+
+With the key set, the seat's hard rule 6 in `roles/common.md` also lets it run `rm -rf` in its own temp
+folder ([#244](../../../issues/244)): on a path in it named in full, with no `..`, that is no link and goes
+through none, never by a pattern, and never the folder itself or its `claude/` itself (where Claude Code keeps the
+seat's live scratchpads and task output). This is prompt text, not a permission rule. A seat without the
+key gets rule 6 as before.
 
 `up` makes the folder and its `claude/`, owner-only, before it starts anything, for each seat it is about
 to start. It refuses if the volume is not mounted, the same as for a worktree, and creates nothing: `mkdir`
