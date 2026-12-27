@@ -47,10 +47,11 @@ gstatus() {
 gstatus "with TMUX_TMPDIR naming a folder that is not there" env TMUX_TMPDIR=$T/no-such-dir
 gstatus "with TMUX naming the socket in /tmp" env TMUX=$GDEF,1,0
 # A stand-in seat. The guard's variables reach it through the run's tmux server, and TMUX names the run's
-# socket in its pane. Its PATH does not: the pane runs a login shell, whose profile builds PATH again with
-# the system's folders first, so the stand-in claude puts the guard first on its own PATH when it starts
-# (test/e2e.sh, where it is compiled). The script runs as a seat's command would (a submitted ! line), and
-# calls tmux only once it has seen that its tmux is the guard.
+# socket in its pane. The guard is first on its PATH twice over: up starts the pane of a guarded run in a
+# bash that reads no startup file and puts the guard first again in the launch script (#353; the cases that
+# show it alone, and a seat started in the login shell, are in test/e2e/launch.sh), and the stand-in claude
+# puts it first on its own PATH when it starts (test/e2e.sh, where it is compiled). The script runs as a
+# seat's command would (a submitted ! line), and calls tmux only once it has seen that its tmux is the guard.
 cat > $T/gseat.sh <<G
 { command -v tmux
   if [ "\$(command -v tmux)" = "$SRC/test/guard/tmux" ]; then
