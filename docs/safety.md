@@ -108,8 +108,9 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   keeps its old settings until it restarts;
 - the **team key** ([#332](../../../issues/332)), when the team file's `message_check` is `warn` (`off`, the
   default, makes none; `check` and `up` refuse `enforce` in this version). Seats tag their messages to
-  teammates with it ([#333](../../../issues/333), [Tagged messages](messaging.md#tagged-messages)), and no
-  message is checked yet (#311). In auto mode the tag hook allows those sends, so auto mode does not review
+  teammates with it ([#333](../../../issues/333), [Tagged messages](messaging.md#tagged-messages)), and each
+  seat checks every peer's message as it arrives and marks it verified or not, blocking none
+  ([#334](../../../issues/334), [Checked on arrival](messaging.md#checked-on-arrival)). In auto mode the tag hook allows those sends, so auto mode does not review
   them, and `check` names each such seat. Every seat gets an `Edit` deny on the address records the tag
   hook trusts (`<state>/addresses/**`), not a `Read` one. `up` makes the key before any seat starts: 32
   bytes from the system's secure random source, in `<state>/key/team.key`, a file of mode 600 in a folder of
@@ -281,7 +282,10 @@ with its file tools. So every seat with auto memory off also gets an `Edit` deny
 Write tool too) on the repository's auto-memory folder, in every config folder and both spellings of
 the main checkout's path ([#108](../../../issues/108)). Claude Code names the folder after that path, with
 every non-alphanumeric character turned into `-`; a name over 200 characters is matched by its first
-200 and a `*`, because Claude Code appends a hash to it. As with the other denies, Bash redirects, `tee`
+200 and a `*`, because Claude Code appends a hash to it. When `projects/`, the folder under it or its
+`memory/` is a link, the deny also names the folder where the link leads ([#498](../../../issues/498); for a name cut
+to 200 characters, only a link at `projects/` is followed), and
+`check`'s `added:` line counts the spellings. As with the other denies, Bash redirects, `tee`
 and `cp` into the folder are stopped too, and a script that opens the file itself is not (checked on
 Claude Code 2.1.314). `check` names the deny in each seat's `added:` line.
 

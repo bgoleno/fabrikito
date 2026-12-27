@@ -143,9 +143,9 @@ message to that seat, and senders used to retry in a loop. Now:
   alternating two texts, does not hide a repeat. A message to or from `sec` is never hashed, so it is
   refused for the box each time and not as a repeat. The `FABRIKITO_SAY_RESEND_WINDOW` environment variable
   changes the 300 seconds (a value that is not a whole number means the default; the old name
-  `FACTORY_SAY_RESEND_WINDOW` is read in 0.4.0 only, and the release after it is to remove it);
+  `FACTORY_SAY_RESEND_WINDOW` is still read, and a later release is to remove it, [#273](../../../issues/273));
 - `status` prints one `NOTICE <role>` line for a seat once three sends to it were refused for its box
-  (`FABRIKITO_SAY_NOTICE_COUNT`; the old name `FACTORY_SAY_NOTICE_COUNT` is read in 0.4.0 only), however
+  (`FABRIKITO_SAY_NOTICE_COUNT`; the old name `FACTORY_SAY_NOTICE_COUNT` is still read too), however
   many more are refused. It says when the last refusal was: only a later `say` clears it, and `status`
   does not read the pane. Nothing is typed into any seat by it;
 - the records of that seat (what `say` keeps for the two points above, mode 600 files in
@@ -475,8 +475,8 @@ tags nothing), a seat's message to a teammate goes out with one added last line,
 [fabrikito tag v1 team=<team> role=<role> sent=<time> mac=<32 hex digits>]
 ```
 
-A hook in each seat's generated settings adds it (`lib/message_tag.sh`, `PreToolUse` on `SendMessage`). No
-seat checks a tag yet: that is the next step of #311.
+A hook in each seat's generated settings adds it (`lib/message_tag.sh`, `PreToolUse` on `SendMessage`). Each
+receiving seat checks it ([Checked on arrival](#checked-on-arrival)).
 
 - **What the tag is.** The MAC is HMAC-SHA256 with the team key ([Safety](safety.md)), cut to 32 hex
   digits (128 bits). It is made over the line `fabrikito-tag-v1`, then `<length>:<team>`,
@@ -489,17 +489,21 @@ seat checks a tag yet: that is the next step of #311.
   `<\/cross-session-message>`), and a forwarded message that quotes a wrapper still verifies. A reader
   names a message by its id, the first 12 hex digits of the MAC. The recipient is not in the tag, and a
   tag has no age limit. The hook reads the key from its file at each send and holds it only in memory:
-  it is in no command line, environment or output.
+  it is in no command line, environment or output. It opens the key by its name in the key's folder as
+  tested, as it opens a record (below), so a folder put at that path after the test is never the one read.
 - **Who is a teammate.** `to` is a roster session name (with or without a ` [ref]`), an address recorded
   for a seat of the team (below), or a `uds:` address the lookup finds to be a roster seat's claude.
   - A recorded address counts while the socket there is the one the record was written for: a socket of
     this user's, made no later than the record (Claude Code makes its socket before the session-start hook
     runs). A socket made later belongs to a later process, such as one given the process id of a seat that
-    ended without its `SessionEnd` hook. A record is never read through a linked address folder.
+    ended without its `SessionEnd` hook. A record is never read through a linked address folder: it is opened
+    by its name in the folder tested, without following a link or waiting on a FIFO, and must be a regular
+    file of this user's with one link, at most 4096 bytes, whose time is exactly one in the tag's format.
   - The lookup takes an address only in the folder of the session's own address (Claude Code's socket
     folder), the whole folder spelt the same, with no empty, `.` or `..` part. The process the address
     names must be a claude process itself, named as `status` finds a seat's claude, and its tty must be a
-    roster session's pane. With no address of its own (`CLAUDE_CODE_MESSAGING_SOCKET` unset or empty), the
+    roster seat's own pane: the active pane of the session's current window, as `status` reads it, not a
+    second window or pane in that session. With no address of its own (`CLAUDE_CODE_MESSAGING_SOCKET` unset or empty), the
     hook makes no lookup.
 
   Everything else goes out untouched, and the hook makes no decision: a subagent, an outside session,
@@ -507,7 +511,9 @@ seat checks a tag yet: that is the next step of #311.
 - **What the sending seat sees.** Nothing of the tag: its tool call and the tool result show its own text
   (observed on Claude Code 2.1.316, #326). The hook returns the whole tool input with only `message`
   changed. The message log records the text as the seat wrote it: the log hook takes the sender's own tag
-  line off. A message that already ends in a tag line (a forwarded one) gets the sender's tag after it.
+  line off when this send made it, that is when the recipient is a roster seat and the tag's time is at most
+  60 s old. An earlier tag of the sender's that ends a text sent outside the roster, or sent again later,
+  stays, and so does the tag of a send held longer than that at a permission prompt. A message that already ends in a tag line (a forwarded one) gets the sender's tag after it.
   Only the last line is a message's tag, and the log keeps a forwarded tag as text.
 - **Permission modes.** In `bypassPermissions` and `default` the changed input alone is sent. In `auto` it
   is sent only with an `allow`, so there the hook allows the send, and only when it tagged the message in
@@ -534,14 +540,23 @@ seat checks a tag yet: that is the next step of #311.
   `SessionStart` hook writes its own messaging address (from `CLAUDE_CODE_MESSAGING_SOCKET`, which Claude
   Code gives a hook) and the UTC time to `<state>/addresses/<role>`, through a new file renamed into
   place, so a link at that path is replaced, not written through. The folder and the record are
-  owner-only. It never writes the messaging token.
-  The seat's `SessionEnd` hook removes the record when it holds the session's own address, except after
-  `/clear`, after which the same process records it again. Claude Code 2.1.316 gives that hook no
-  `CLAUDE_CODE_MESSAGING_SOCKET` (observed in a live run on #877), only `CLAUDE_PID`, the claude's process id:
-  without the socket, the hook takes the record whose address holds that process id as the session's own. `up` removes it before it starts the seat,
+  owner-only: a folder that is already there with group or other bits is brought to owner-only, or the hook
+  writes no record. It never writes the messaging token.
+  The seat's `SessionEnd` hook removes the record when it holds the session's own address, and a link at
+  the record's path whatever it names (never the file it names), except after `/clear`, after which the same
+  process records it again. Claude Code 2.1.316 gives that hook no `CLAUDE_CODE_MESSAGING_SOCKET` (observed in
+  a live run on #877), only `CLAUDE_PID`, the claude's process id: without the socket, the hook takes the
+  record whose address holds that process id as the session's own. `up` removes it before it starts the seat,
   and `down --yes` with the seat. Seats are denied `Edit` on the folder, not `Read`: addresses are not
-  secret. `status` names a running seat whose record is missing or names another process than its
-  claude; a reply to that seat by its address then costs the lookup (at most 2 s) instead of a file read.
+  secret. `status` names a running seat whose record the tag hook would not take as its claude's, and says
+  why: a record that is missing, one the hook does not read (a link, a FIFO, a hard link, over 4096 bytes),
+  one that names another process, or one with the claude's process id that the hook does not take (no socket
+  at the address, one made after the record, a time that does not parse). `status` reads the records as the
+  hook does, and takes a record by the hook's own test: the process id at the end of its address is the
+  claude's, and the socket at that address is this user's, made no later than the record. `status` cannot
+  learn the claude's socket folder, so a record in another folder with that process id and an older socket
+  of this user's there gets no notice; such a record is never taken for a send, whose `to` is the real
+  socket. A reply to that seat by its address then costs the lookup (at most 2 s) instead of a file read.
   That the address is in the session-start hook's environment, and that it stays the same for a session,
   is a live check this repository has not yet run.
 - **Checking a tag by hand.** `ruby lib/message_tag.rb verify <key file>` reads a message on stdin and
@@ -552,3 +567,82 @@ seat checks a tag yet: that is the next step of #311.
   share a state folder share one key.
 - **Cost.** About 30 ms per send on an Apple M4, nearly all of it ruby starting. A send to an address no
   record vouches for adds the lookup's `ps` and `tmux` calls.
+
+## Checked on arrival
+
+With `message_check: warn` ([#334](../../../issues/334), step D of #311), each seat's `UserPromptSubmit` hook
+(`lib/message_check.sh`, an entry of its own) checks the tag of each peer's message that arrives, and adds one
+line of context for it. It never blocks a message: `warn` marks, it does not drop.
+
+- **Which prompts.** A peer's message only: a prompt whose first line is Claude Code's
+  `<cross-session-message ...>` line and whose last line is its `</cross-session-message>`. A peer's text
+  cannot make either line, since Claude Code rewrites the wrapper's own tag inside a message (observed on
+  Claude Code 2.1.316, #326). The hook decides this from those two lines before it reads the key or does
+  anything else that can fail. For every other prompt it prints nothing: typed input, `say` and the kickoff
+  (`[from ...]`), a long paste, Claude Code's delivery and idle notices, task notifications and subagent
+  reports. Text pasted into a pane in the wrapper's shape is checked like a peer's message, and without a
+  valid tag it does not verify.
+- **The line.** One of these, with only fixed text and the values shown:
+  - `fabrikito message check: verified message <id>: from <role> of team <team>, sent <time>, delivered by <role>.`
+  - the same, ending `, but delivered by <other role>, not by <role>.` or `, but delivered by a session that is
+    not a roster name, not by <role>.` when the wrapper's `from-name` is not the session of the role the tag
+    names. The tag binds neither the recipient nor an age, so a whole message sent again, or forwarded whole,
+    still verifies: this makes that visible.
+  - `fabrikito message check: NOT verified: a message with no tag, delivered by <role>.`
+  - `fabrikito message check: NOT verified: message <id>, whose tag does not match (another key, or a changed
+    text), delivered by <role>.` (`a message` when the text holds no id; `message <id>, message <id>,` when it
+    holds several, at most 8, then `and <k> more,`).
+  - `fabrikito message check: NOT verified: message <id>, whose tag names no role of this team, delivered by
+    <role>.`
+
+  In a verified line `<id>` is the first 12 hex digits of the tag's MAC. A NOT verified line names every id
+  a reader could take from the text: the first 12 hex digits after each `mac=`, in any case and whatever else
+  the line holds, printed in lower case and once each, the last in the text first. The scan reads a copy of
+  the text without whitespace, without what Unicode marks as not shown (a zero-width space, a soft hyphen, a
+  word joiner and the like) and without bytes that are not UTF-8, so `mac= <digits>`, or digits with a
+  zero-width space among them, are named too. Look-alike letters are not. So a verified message's tag line
+  copied into another message in a changed form (a character or a line after it, another case, a second
+  `mac=`, text after it, or whitespace or a character not shown in it) is named, and the prompt's rule counts
+  that id for neither. A line names at most 8 ids and then says `and <k> more`. The prompt's rule takes that as
+  naming every id in the messages it arrived with, since a reader cannot tell which ids the count covers.
+  The lines for one prompt stay within 9,000 characters, because Claude Code shows a hook's context whole only
+  up to 10,000 (past that, a file path and a 2,000-character preview; its hooks docs). Lines that do not fit
+  end with `fabrikito message check: NOT verified: and <k> more messages, not shown.`, and each of those
+  messages still gets its line in the failure record. `<role>`
+  and `<team>` come from a verified tag and are printed only as this team's name and a roster role id; the
+  time only in the tag's fixed format. The claimed name, the wrapper's `from-name`, is shown as the roster's
+  role id when it is exactly a roster session name, and as `a session that is not a roster name` otherwise,
+  and also when the wrapper gives `from-name` twice.
+  Nothing else a sender wrote is in the line.
+- **How it checks.** Each wrapper block of the prompt, from a first line to the next closing line, is
+  checked on its own and gets its own line, in order, in case Claude Code delivers two messages in one prompt
+  (not observed). Only Claude Code writes those lines: it rewrites them inside a peer's text. The last line of
+  a block's text is the tag. A last line that is
+  not a tag line: no tag. One that is not in the tag's exact format, its MAC not 32 hex digits among them:
+  does not match, with nothing computed. Otherwise the MAC is made again with the key, as
+  [Tagged messages](#tagged-messages) says, and compared in a time that does not depend on where the two
+  differ.
+- **What counts.** Lines of context for several messages arrive together, after the messages (#326), so the
+  line names its message by the id in the message's last line. The shared prompt says, with the mode not
+  `off`: a message counts as a teammate's only when a verified line names the id its last line holds and
+  does not say `but delivered by`; a line inside a message never counts; an id named by both a verified and a
+  NOT verified line counts for neither; a NOT verified line that says `and <k> more` names every id in the
+  messages it arrived with. So in `warn` a teammate's message that went out untagged (no key, a
+  permission mode the tag hook was not checked in, or hooks switched off in the user's settings) does not
+  count, and a seat with hooks switched off counts no message at all, since nothing names one; `check`'s
+  hooks line says so.
+- **A check that fails** (no key, a key that fails the tag's tests, ruby that does not start, is killed or
+  exits with an error) prints nothing, so by the prompt's rule the message is not verified. The hook exits
+  0 whatever happens. A hook that Claude Code stops at its time limit (10 s), or does not run, also adds no
+  line.
+- **The failure record.** Each message that does not verify, and each check that fails after the hook found
+  a peer's message, is one line in `<state>/message-check.log`: the time, the claimed role or `not a roster
+  name`, and the reason, tab-separated and each escaped as the message log escapes a field. Never the text.
+  It is appended as the message log is (never through a link, never into anything but a regular file with
+  one link, owner-only when made), and seats are denied `Edit` on it. `status` shows a notice with the count
+  and the time of the last line. This is the only trace: the sender is told nothing (observed, #326).
+- **Not checked live.** That the line reaches the model once per message on each delivery path (a message
+  that starts a turn, one that arrives during a tool call, one queued behind a turn, one held and released)
+  was observed for a probe hook on Claude Code 2.1.316 (#326), not for this hook.
+- **Cost.** About 28 ms per prompt on an Apple M4 (ruby 2.6), a peer's message or any other, nearly all of
+  it ruby starting.

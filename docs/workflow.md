@@ -92,6 +92,17 @@ reads only the first line of each note and treats it as data, because it is anot
 example team's EM kickoff has the manager run the check at session start, report it to the owner and
 write those entries, and then wait for the owner before it messages a seat or assigns work.
 
+Balancing the team's load is one of the manager's top responsibilities ([#834](../../../issues/834)). A
+seat whose own kind of work ran out (a reviewer with no pull request, QA with no head to check) gets a
+small, ready item in its own area, which its brief marks `outside its usual role:` and another seat
+reviews. Where two or more seats share a kind of review, the manager spreads it among them. The skill's
+**Load** report gives each seat that is up as `working`, `waiting on <the named thing>` or `free`, and
+flags a reviewer named on more open pull requests than every other of its kind
+(`reviewer load: <role id> on <n> open PRs, <role id> on <m>`). Every message from the manager to the
+owner ends with `Waiting on you:` and each ask open now that a rule or skill reserves for the owner,
+written as the line the owner would type, or with `Waiting on you: nothing.`
+([#872](../../../issues/872)).
+
 The skill has two depths, because reading every open pull request at each change costs too much of the
 manager's context:
 
@@ -146,8 +157,10 @@ the shape of it:
 - **Markers stay.** No seat deletes or edits a marker, even one posted by mistake: `sec` checks that
   it is a mistake and clears it with the same line. Deleting a marker clears nothing. The merge train
   stops when a marker it saw earlier in the same run, or one that a verdict, QA report or clearance
-  refers to, is gone or changed. It does not yet remember markers from one run to the next
-  ([#207](../../../issues/207)).
+  refers to, is gone or changed. It keeps no record from one run to the next, so a marker deleted
+  between runs stops it only through a reference to it in a verdict, QA report or clearance (a
+  `held point:` line or a clearance line); `sec`'s own verdict gives that line too, as the other
+  reviewers' do ([#207](../../../issues/207)).
 - **Order is by id, never by time.** Where the merge train decides which comment is the latest, it
   compares comment ids or review ids, because GitHub can give a later comment an earlier time. A
   comment id and a review id cannot be compared with each other, so where the result turns on which
@@ -171,7 +184,9 @@ enforces them.
 - **Review sized to the risk** (the owner's decision, [#254](../../../issues/254)). A change gets one
   reviewer by default, a tech lead. `qa` or `sec` joins only when the change touches permissions,
   hooks or merge steps, or a reviewer names a risk with a `Requires:` line; a file on
-  `fabrikito:merge-train`'s list of security-sensitive changes still requires `sec`. The engineering
+  `fabrikito:merge-train`'s list of security-sensitive changes still requires `sec`. Where the
+  team file names other triage holders, one of them counts ([#616](../../../issues/616)), and a renamed
+  file counts by its old path as well as its new one ([#556](../../../issues/556)). The engineering
   manager names them on the brief's `Reviewers:` line
   ([`fabrikito:assign`](../plugin/skills/assign/SKILL.md) step 5), and the engineer asks only those.
   A live check that starts seats in a throwaway team (never the team's own) needs a named risk the
