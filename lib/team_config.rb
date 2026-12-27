@@ -2146,19 +2146,38 @@ class TeamConfig
   # An agent given with --agents can carry a server of its own, defined inside its mcpServers, and Claude Code's
   # documentation says --strict-mcp-config does not hold such a server back (sec on #242; not checked live). args
   # go to every seat, so the server would load whatever the seat's grant: refused, unless every role says
-  # mcp: inherit. A name in an agent's mcpServers reuses a server the seat has, and stays. A value that is not
-  # JSON is Claude Code's to refuse.
+  # mcp: inherit. A name in an agent's mcpServers reuses a server the seat has, and stays.
+  #
+  # A value this check cannot read is refused too, not skipped (#905): Claude Code reads the value with another
+  # parser, which takes some values that ruby's refuses (sec on #242: an unpaired surrogate escape, nesting deeper
+  # than ruby's 100 levels; JSON::NestingError is a JSON::ParserError), so a skipped value could carry a server
+  # past the check. Claude Code stops on a value that is not a JSON object (args cannot hold --print, with which it
+  # would read the value as a file's name), so this refuses nothing it would start with, except JSON that only
+  # its parser takes. An mcpServers at the top of the value, beside the agents, reads here as an agent of that
+  # name: one that holds a definition is refused as well, since what Claude Code makes of it was not checked.
   def validate_mcp_agents
-    return if roles.each_key.all? { |id| mcp_inherit?(id) }
+    strict = roles.each_key.find { |id| !mcp_inherit?(id) }
+    return unless strict
 
     a = args
     a.each_index.map { |i| a[i] == '--agents' ? a[i + 1] : a[i][/\A--agents=(.*)\z/m, 1] }.compact.each do |value|
+      shown = log_field(value.length > 40 ? "#{value[0, 40]}..." : value)
+      unread = "so fabrikito cannot check its agents for a server of their own, and roles.#{log_field(strict)} does not " \
+               'say mcp: inherit: write the value as one JSON object, with no trailing comma and at most 100 levels deep'
       agents = begin
         JSON.parse(value)
       rescue JSON::ParserError
-        nil
+        die "sessions.claude.args: the --agents value '#{shown}' does not parse as JSON, #{unread}"
       end
-      next unless agents.is_a?(Hash)
+      die "sessions.claude.args: the --agents value '#{shown}' is JSON but not an object, #{unread}" unless agents.is_a?(Hash)
+
+      whole = agents['mcpServers']
+      if whole.is_a?(Hash) || (whole.is_a?(Array) && whole.any? { |e| e.is_a?(Hash) })
+        die 'sessions.claude.args: --agents has an mcpServers for the whole value, beside its agents, that holds a ' \
+            'definition: it may be a server that --strict-mcp-config does not hold back, so every seat would load it ' \
+            "whatever its grant, and roles.#{log_field(strict)} does not say mcp: inherit. Define the server under " \
+            "mcp_servers, grant it with a role's mcp, and name it in an agent's mcpServers"
+      end
 
       agents.each do |name, definition|
         own = definition.is_a?(Hash) ? definition['mcpServers'] : nil

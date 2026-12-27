@@ -1806,6 +1806,37 @@ reject "--agents with an agent that defines a server inline" "sessions.claude.ar
 reject "--agents=<value> with an agent that defines a server inline" "sessions.claude.args: --agents gives the agent 'r' a server of its own" "args: ['--agents=$AG242']"
 accept "--agents with an agent that names a server" "args: [--agents, '{\"r\":{\"description\":\"d\",\"prompt\":\"p\",\"mcpServers\":[\"probe\"]}}']" "$MS242" ", mcp: [probe]"
 accept "--agents with an inline server when every role says mcp: inherit" "args: [--agents, '$AG242']" "" ", mcp: inherit"
+# A value the check cannot read is refused, not skipped (#905): Claude Code's parser (Node) accepts some values
+# that ruby's refuses, and a skipped value went to every seat unchecked. Three such kinds, each with an inline
+# server: a trailing comma (which Node refuses too), and the two sec found that Node accepts, an unpaired
+# surrogate escape and nesting deeper than ruby's 100 levels. A value that is JSON and no object (a list, a
+# file's name) cannot name an agent either. The message names the key and a role that does not say mcp: inherit.
+AGC905='{"r":{"description":"d","prompt":"p","mcpServers":[{"own":{"command":"x"}}],}}'
+AGS905='{"r":{"description":"\ud800","prompt":"p","mcpServers":[{"own":{"command":"x"}}]}}'
+AGN905=$(ruby -e 'print %({"r":{"description":"d","prompt":"p","x":) + "[" * 101 + "]" * 101 + %(,"mcpServers":[{"own":{"command":"x"}}]}})')
+reject "--agents with a value that does not parse as JSON, a trailing comma (#905)" "sessions.claude.args: the --agents value" "args: [--agents, '$AGC905']"
+reject "--agents=<value> with a value that does not parse as JSON (#905)" "does not parse as JSON" "args: ['--agents=$AGC905']"
+reject "--agents with a value that does not parse, naming a role that does not say mcp: inherit (#905)" "roles.em does not say mcp: inherit" "args: [--agents, '$AGC905']"
+reject "--agents with a value that holds an unpaired surrogate escape (#905)" "does not parse as JSON" "args: [--agents, '$AGS905']"
+reject "--agents with a value nested deeper than 100 levels (#905)" "does not parse as JSON" "args: [--agents, '$AGN905']"
+reject "--agents with a file's name as its value (#905)" "does not parse as JSON" "args: [--agents, agents.json]"
+reject "--agents with a list as its value (#905)" "is JSON but not an object" "args: [--agents, '[{\"own\":{\"command\":\"x\"}}]']"
+accept "--agents with a value that does not parse when every role says mcp: inherit (#905)" "args: [--agents, '$AGC905']" "" ", mcp: inherit"
+# mcpServers written as a mapping: inside an agent it was refused before #905 and had no case (sec on #242); at the
+# top of the value, beside the agents, it was not refused.
+reject "--agents with an agent whose mcpServers is a mapping (#905)" "sessions.claude.args: --agents gives the agent 'r' a server of its own" "args: [--agents, '{\"r\":{\"description\":\"d\",\"prompt\":\"p\",\"mcpServers\":{\"own\":{\"command\":\"x\"}}}}']"
+reject "--agents with mcpServers as a mapping for the whole value (#905)" "sessions.claude.args: --agents has an mcpServers for the whole value" "args: [--agents, '{\"mcpServers\":{\"own\":{\"command\":\"x\"}},\"r\":{\"description\":\"d\",\"prompt\":\"p\"}}']"
+# A value the check can read, with no server in it, starts as before: check passes and the seat gets it unchanged.
+AGOK905='{"r":{"description":"d","prompt":"p"}}'
+accept "--agents with an agent that has no server (#905)" "args: [--agents, '$AGOK905']"
+[ "$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/v.yaml claude_args em | sed -n '1,2p' | tr '\n' ' ')" = "--agents $AGOK905 " ] \
+  && ok "a seat gets an --agents value with no server as the team file wrote it (#905)" || { bad "a seat gets an --agents value with no server as the team file wrote it (#905)"; TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/v.yaml claude_args em | sed -n '1,3p'; }
+# up refuses it as check does, before it starts or writes anything.
+mk "args: [--agents, '$AGC905']"; out=$(TEAM_STATE_DIR=$T/state-905 $S -c $T/v.yaml up --no-view 2>&1); rc=$?
+[ $rc != 0 ] && echo "$out" | grep -qF "sessions.claude.args: the --agents value" && ! tmux has-session -t '=tv-em:' 2>/dev/null && [ ! -e $T/state-905/launch ] \
+  && ok "up refuses an --agents value that does not parse before it starts or writes anything (#905)" || { bad "up with an --agents value that does not parse (rc=$rc)"; echo "$out" | tail -2; }
+# An up that was not refused (the code before #905) started the seat: stop it, so later cases find no session of theirs taken.
+! tmux has-session -t '=tv-em:' 2>/dev/null || TEAM_STATE_DIR=$T/state-905 $S -c $T/v.yaml down --yes >/dev/null 2>&1
 # m242args: role em's claude arguments on one line. m242rules <list>: its rules, one per line. m242cfg: its MCP
 # config file's text (nothing for a seat that gets no file). m242line: its mcp line in check.
 m242args() { TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/v.yaml claude_args em | tr '\n' ' '; }

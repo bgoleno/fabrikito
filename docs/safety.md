@@ -530,6 +530,10 @@ tools (Claude in Chrome) where they are on. A seat loads none of them unless the
   an `--agents` value in `args` whose agent defines a server inside its `mcpServers`. Claude Code's
   documentation says `--strict-mcp-config` does not hold back a server passed that way (not checked live), so
   it would reach every seat: define the server under `mcp_servers` and leave its name in the agent's list.
+  Under the same condition, an `--agents` value that fabrikito cannot read is refused, not passed on unchecked:
+  one that does not parse as JSON (a trailing comma, an unpaired surrogate escape, more than 100 levels of
+  nesting) or is not a JSON object, and one with an `mcpServers` that holds a definition at the top of the value,
+  beside the agents (so no agent can be named `mcpServers`).
 
 Checked on Claude Code 2.1.316, with throwaway servers, in seats started by `up` in `bypassPermissions`:
 a granted seat called its server's tool, the seat beside it had no such tool, and an ask on a tool held in
