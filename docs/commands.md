@@ -117,6 +117,8 @@ cp teams/example.yaml teams/team.yaml     then edit it: repo, project, storage, 
                                           (never one a running process works in)
 ./fabrikito down --yes [role...]         kill seats (worktrees are kept)
 ./fabrikito pause --yes [--force]        check the team, then stop it so it can resume on another host
+./fabrikito notify <PR> <head> <reason>  tell the owner, through the notifier up recorded, that a PR
+                                          needs them or was merged (a seat with may_merge: true runs it)
 ./fabrikito run-exclusive -- <command>   run a heavy command (a gate, an e2e run) one at a time on this
                                           host (or as many at once as run-exclusive.slots allows),
                                           waiting for the run before it (needs no team file)
