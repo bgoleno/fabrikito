@@ -279,7 +279,7 @@ module Resources
       return
     end
     unsampled.delete(:server)
-    procs = Platform.processes
+    procs = Platform.process_table
     kids = children_of(procs)
     seats.each do |role, roots|
       if roots == :twice

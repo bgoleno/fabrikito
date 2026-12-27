@@ -453,13 +453,14 @@ module Platform
   # from /proc. A process this user may not read (another user's, or one that has exited) is left out, or its
   # value is nil, "not sampled": never 0.
   #
-  # processes: { pid => [ppid, pgid, uid, start] } of every process it can read. start is the process's start
+  # process_table: { pid => [ppid, pgid, uid, start] } of every process it can read. Not named processes: that is
+  # the ps listing for the record of a server stop (#903, #325), which this replaces nowhere. start is the process's start
   # time as a string, compared only for equality: a reused pid has another one. macOS: proc_pidinfo's
   # PROC_PIDTBSDINFO (struct proc_bsdinfo: pid, ppid and uid among its first twelve 32-bit fields, pgid at byte
   # 100, the start time's seconds and microseconds at 120, 136 bytes in all). Linux: /proc/<pid>/stat (ppid,
   # pgrp and starttime, in clock ticks since boot, after the command's name, which is in parentheses and may hold
   # any character), and the owner of /proc/<pid>.
-  def processes(on = os)
+  def process_table(on = os)
     on == :macos ? mac_processes : linux_processes
   end
 

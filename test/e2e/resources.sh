@@ -135,7 +135,7 @@ rs_runs=$(grep -n -E "system\(|spawn\(|Open3|%x|\`|exec\(" "$rs_rb")
 cat > $T/rsgrow.rb <<'RSG'
 require ARGV[0]
 me = Process.pid
-round = lambda { Platform.processes; 2000.times { Platform.footprint(me); Platform.exe_name(me); Platform.exe_path(me) } }
+round = lambda { Platform.process_table; 2000.times { Platform.footprint(me); Platform.exe_name(me); Platform.exe_path(me) } }
 round.call; GC.start; a = Platform.footprint(me)
 10.times { round.call }; GC.start; b = Platform.footprint(me)
 print a && b ? (b - a) / 1024 : 'unread'
