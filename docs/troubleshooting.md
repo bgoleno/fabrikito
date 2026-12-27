@@ -86,10 +86,35 @@ example. Stop the seat, then run `./fabrikito migrate <role>`, which removes tha
 or untracked files, a branch checked out, or commits that are not in the base, and any worktree a
 running process works in: move that work by hand first. See [The commands](commands.md#the-commands).
 
+When the message goes on "registered but not on disk", no worktree with that name is there: the
+repository only still lists one, as a checkout copied from another host lists that host's worktrees.
+`migrate` has nothing to move then. If the path is on a volume that is not mounted, mount it and run
+the same `up` command again. Otherwise first list what prune would drop, with
+`git -C <the project's checkout> worktree prune -n -v`: it drops the listing of every worktree git cannot
+see. If it names only worktrees that are gone, run `git -C <the project's checkout> worktree prune`, then
+the same `up` command again.
+
+When the message goes on "up cannot tell whether it is on disk", `up` could not look the path up: a
+folder above it cannot be entered by this user, or macOS keeps it from programs started from tmux (see
+[A seat gets "Operation not permitted"](#a-seat-gets-operation-not-permitted-on-downloads-or-a-removable-volume)).
+The worktree may still be there. Look at the path from a shell that
+can read it, and do not run `git worktree prune` for it: prune would drop the listing of a worktree that
+is there. `migrate` meets the same case on a line `skip <role>: cannot tell whether <path> is there`, and
+removes nothing for that seat; the same advice holds.
+
 ### `up` stops: "cannot list the worktrees ... (needs git 2.36 or later)"
 
 The launcher reads worktree paths with `git worktree list -z`, which git 2.36 added. Update git. See
 [Requirements](commands.md#requirements).
+
+### A command stops: "refusing to ...: TMUX_TMPDIR (...) is not a folder"
+
+The team runs on the default tmux server (`sessions.tmux_server: default`), `TMUX` names no socket, and
+`TMUX_TMPDIR` names
+something that is there but is no folder, such as a file. tmux itself fails every call that names no
+socket then, so `check`, `up` and every command that reaches the server refuse before any tmux call
+([#605](../../../issues/605)). Point `TMUX_TMPDIR` at a folder, or unset it to use the server under
+`/tmp`.
 
 ### `up` stops: "claude not found on PATH" or "could not read the version"
 
@@ -147,6 +172,19 @@ restarted or the watcher was not running. A team that `down` stopped gets no not
 `status` says that `down` stopped the seats and, once that server has ended too, that it has since ended. See
 [The watcher of the tmux server](how-it-works.md#the-watcher-of-the-tmux-server).
 
+### `status` or `check` says a seat "was started with files that have changed since"
+
+The team file, its host file or a prompt file it names is not what it was when `up` started that seat. The
+line names which. The seat still runs with the roster, prompt and permission rules of its start, and nothing
+restarts it. When you want the seat to run with the files as they are now, stop and start it with the two
+commands the line gives: `down --yes <role>`, then `up <role>`. If the change was not meant, put the file
+back as it was and the line goes away. After an update of the launcher the line can name every seat: a team
+file that names the launcher's `roles/*.md` as its prompts, as `teams/example.yaml` does, has those files
+compared too. A line that says `up` left no record, or that the record cannot be
+read, means a change could not be seen for that seat (an earlier release started it, or the record in
+`<state>/started/` was removed or replaced): a restart of the seat writes a new record. See
+[Commands](commands.md).
+
 ### `up` warns "no watcher of the team's tmux server is running"
 
 The watcher of the team's last run was still running when `up` started, and had not ended after `up` waited
@@ -173,6 +211,26 @@ rule. Claude Code could not parse the command, so it matched the rule against th
 The seat's worktree folder is not there, for example because the storage volume is not mounted. Mount
 the volume. A worktree seat should stop and tell the EM rather than work elsewhere. See
 [The commands](commands.md#the-commands).
+
+### A seat that could read its worktree now gets "Operation not permitted"
+
+macOS only. A seat that worked in its worktree earlier now gets "Operation not permitted" (EPERM) from
+`ls`, git or its Read tool there, while the volume is still mounted. The cause is not known in every case
+([#213](../../../issues/213)).
+- **Confirm it.** Ask the seat to run `ls` in its worktree (with `say`, or attach to it). Check that
+  `mount` lists the volume, so this is not the "(missing)" case above. Listing the folder from your own
+  terminal proves nothing: your terminal has privacy grants the seat does not. Then run `status`: `REPLACED`
+  in the EXE column means the executable the seat runs was swapped under it, which can stop its grants
+  (see [`status` shows `REPLACED`](#status-shows-replaced-or-up-prints-attention--has-been-replaced)).
+- **Recover by restarting the seat.** If the seat can still write its progress note, have it run
+  `/fabrikito:handoff` first. Its commit fails while the folder cannot be read, but its uncommitted
+  changes stay in the worktree. Then run `./fabrikito down --yes <role>` and `./fabrikito up <role>`. A
+  seat that gets the error from its first start lacks the grants altogether: see
+  [the `sessions.claude.wrapper` entry](#a-seat-gets-operation-not-permitted-on-downloads-or-a-removable-volume).
+- **Do not move the work elsewhere.** Do not clone the repository, or work, outside the team's
+  worktrees, not even for a night. The stop gate runs only in the seat's worktree, and the denies that
+  guard a worktree's agent settings do not cover a clone's. A seat in this state should stop and tell
+  the EM.
 
 ### "roles.<id>.workdir.path is not a directory"
 
@@ -225,7 +283,7 @@ gives the reason when it refuses:
 - "is down": the seat is not running. Start it with `up <role>`.
 - "the message is empty or only whitespace": the text given to `say` was empty, often an unset
   variable in a script. Nothing was typed. Check what the caller passes.
-- "another say is typing into <role> and did not finish within 8 seconds": try again. "is not a
+- "another say is typing into <role> and did not finish within 20 seconds": try again. "is not a
   regular file: remove it": something other than a plain file sits at the seat's lock path,
   `.state/<team>/say/<role>.lock`; remove it.
 - "does not show the message after the paste ... text left in input box": no Enter was sent, and
@@ -242,6 +300,19 @@ gives the reason when it refuses:
 A refused message is logged as `NOT-DELIVERED`. If `say` refuses every seat after a Claude Code update,
 the update has changed how the input box is drawn, and `fabrikito` needs updating. See
 [`say`](messaging.md#say).
+
+### `status` says "NOTICE the last notification failed"
+
+The owner's notifier ([#830](../../../issues/830)) did not get a message to you: the program exited with a
+status other than 0 or hit `notify.timeout`, or `fabrikito notify` refused the program or the message, or
+found no record of the notifier. The notice names the PR, the reason, the time and the status. Read
+`<state>/notify/log` for every failed send, and `<state>/notify/output` for what the program printed the
+last time it ran (cut to 4 KiB). Test the program by hand from a terminal, with a message of your own as
+its last argument and the fixed environment it runs with (`notify` in
+[The team file](team-file.md#its-parts)). A changed `notify:` takes effect only at the next `up` of a role
+with `may_merge: true` run from outside every seat. The same PR, head and reason is tried again at most
+once an hour, and the notice shows until a later notification is sent. See
+[`notify`](commands.md#the-commands) and [The owner's notifier](safety.md#the-owners-notifier).
 
 ## After a Claude Code update
 

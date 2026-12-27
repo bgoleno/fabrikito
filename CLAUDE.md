@@ -7,17 +7,24 @@ together in one iTerm tab. Read `README.md` for the overview, `docs/` for use, a
 
 ## Layout
 - `fabrikito`: the launcher (bash). Commands: check, up, view, titles, status, say, flush, attach, migrate, down,
-  run-exclusive.
+  pause, notify, run-exclusive.
 - `factory.sh`: the deprecated old name of the launcher (#261), a shim that prints a notice and execs `fabrikito`. Remove it after one release.
 - `lib/team_config.rb`: parses and validates a team YAML file for the script (system ruby, no gems).
 - `lib/from_label.rb`: the one reading of a `[from ...]` label, shared by the team file's kickoff check and
   `say`'s message check (#663).
+- `lib/notify.rb`: the owner's notifier (#830): the team file's `notify` key, the record `up` keeps of it, and what
+  `fabrikito notify` checks, sends and logs. Mixed into `TeamConfig`.
 - `lib/run_exclusive.rb`: `fabrikito run-exclusive`, one heavy command at a time on the host (#214).
 - `lib/server_watch.rb`: the watcher `up` starts, one per state folder, that records when the team's tmux
   server stopped and whether `down` did it (#324).
+- `lib/resources.rb`: the memory watcher (#423), which `up` runs in the team's `<prefix>-watch` session; its
+  record is `<state>/resources.log`. Not the watcher of the server above.
 - `lib/screen_bounds.js`: usable area of the screen a point is on, for sizing the iTerm window.
 - `lib/iterm_profile.rb`: the one writer of a team's iTerm2 profile, which bounds the scrollback of the
   view's panes (#427). The folder is an argument, so a test writes a throwaway one, never the user's.
+- `lib/message_tag.sh`, `lib/message_tag.rb`: the message check's tag (#333): the hooks a seat has when `message_check` is
+  not off, which tag a message to a teammate with the team key (and, in a seat the team file sets to auto mode, allow
+  that send) and keep each seat's messaging address.
 - `roles/`: generic prompts. `teams/example.yaml`: documented example team file.
 - `test/e2e.sh`: end-to-end test with a stand-in `claude`, a private tmux server and a throwaway repo: the entry point,
   with the shared setup, count and cleanup.

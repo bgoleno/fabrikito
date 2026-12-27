@@ -332,6 +332,56 @@ ow_one "$s2" && ! echo "$out" | grep -qF "TEAM_ROLE 'live-test'" && grep -F hell
 owsrv=$(tmux -S "$s2" display-message -p -t '=o2-oa:' '#{pid}' 2>/dev/null); owpane=$(tmux -S "$s2" display-message -p -t '=o2-oa:' '#{pane_id}' 2>/dev/null)
 owr $T/ow2 "TMUX=$s2,$owsrv,0" "TMUX_PANE=$owpane" TEAM_ROLE=oa $S -c $T/ow2.yaml say ob hello-from-oa-320
 ow_one "$s2" && grep -F hello-from-oa-320 $T/ow2/messages.log | cut -f2-3 | grep -qx "oa	ob" && ok "say from inside a seat on the team's own server sends as that seat, on its socket" || { bad "say from inside a seat in own mode"; ow_show; tail -2 $T/ow2/messages.log; }
+# say from a pane of another tmux server (#322): the owner's own tmux, here a server at a socket in this run's
+# folder, O. o2's seats run on their own server, s2. say runs inside a pane of O, so O is among its ancestors, and
+# TMUX names O's socket, as tmux sets it in every pane. say reads O's sessions through that socket: with no team
+# seat there it sends as owner; with one, or when it cannot read them, it refuses.
+owo=$OWT/owo/s; mkdir -p -m 700 $OWT/owo
+env -u TEAM_ROLE tmux -S "$owo" new-session -d -s owo-base "sleep 600"
+# ow322 <name> [<env argument>...]: say ob hello-<name>-322 with TEAM_ROLE unset, in a new session on O, given
+# those env arguments, with OW322_PRE (a folder and a colon) put first on its PATH when set; waits up to 30s for it
+# to end, and sets rc and out.
+ow322() { local n=$1 i; shift; rm -f "$T/ow322.rc" "$T/ow322.out"
+  tmux -S "$owo" new-session -d -s "ow322-$n" "env -u TEAM_ROLE $* PATH='${OW322_PRE:-}$PATH' TMUX_GUARD_ROOTS='$T_TOP' TEAM_STATE_DIR='$T/ow2' TEAM_VIEW=0 '$S' -c '$T/ow2.yaml' say ob 'hello-$n-322' > '$T/ow322.out' 2>&1; echo \$? > '$T/ow322.rc'"
+  for i in $(seq 1 150); do [ -s "$T/ow322.rc" ] && break; sleep 0.2; done
+  rc=$(cat "$T/ow322.rc" 2>/dev/null); out=$(cat "$T/ow322.out" 2>/dev/null); }
+# ow322_log <name>: the sender, receiver and outcome logged for that message.
+ow322_log() { grep -F "hello-$1-322" $T/ow2/messages.log | cut -f2-4; }
+ow322 owner
+[ "$rc" = 0 ] && [ "$(ow322_log owner)" = "owner	ob	delivered" ] \
+  && ok "say from a pane of a tmux server with no team seat (the owner's own tmux) sends as owner to a team on its own server" || { bad "say from the owner's own tmux (rc=$rc)"; echo "$out"; tail -2 $T/ow2/messages.log; }
+# A seat of another team on that server: a session there sets TEAM_ROLE, as up sets it for every seat.
+tmux -S "$owo" new-session -d -s owo-seat -e TEAM_ROLE=xx "sleep 600"
+ow322 seat
+[ "$rc" != 0 ] && [ "$(ow322_log seat)" = "?	ob	NOT-DELIVERED" ] && echo "$out" | grep -qF "where a team's seat runs (session 'owo-seat' sets TEAM_ROLE)" && echo "$out" | grep -qF "terminal outside tmux" \
+  && ok "say from a pane of another tmux server where a team's seat runs is refused, naming that session" || { bad "say from a server with a seat (rc=$rc)"; echo "$out"; }
+tmux -S "$owo" kill-session -t '=owo-seat' 2>/dev/null
+# When say cannot tell, it refuses: TMUX unset, TMUX naming a socket with no server, and TMUX naming the team's
+# own server, whose pid is not the ancestor's.
+ow322 notmux -u TMUX
+[ "$rc" != 0 ] && [ "$(ow322_log notmux)" = "?	ob	NOT-DELIVERED" ] && echo "$out" | grep -qF "TMUX names no socket" \
+  && ok "say from a pane of another tmux server with TMUX unset is refused: it cannot tell what that server hosts" || { bad "say from another server with TMUX unset (rc=$rc)"; echo "$out"; }
+ow322 nosock "TMUX=$OWT/owo/none,1,0"
+[ "$rc" != 0 ] && [ "$(ow322_log nosock)" = "?	ob	NOT-DELIVERED" ] && echo "$out" | grep -qF "could not list the sessions of the server" \
+  && ok "say from a pane of another tmux server whose socket TMUX names cannot be read is refused" || { bad "say with a TMUX socket that cannot be read (rc=$rc)"; echo "$out"; }
+ow322 wrongsock "TMUX=$s2,1,0"
+[ "$rc" != 0 ] && [ "$(ow322_log wrongsock)" = "?	ob	NOT-DELIVERED" ] && echo "$out" | grep -qF "is not the one this runs in" \
+  && ok "say from a pane of another tmux server, with TMUX naming a different server, is refused" || { bad "say with TMUX naming another server (rc=$rc)"; echo "$out"; }
+# TEAM_ROLE in O's global environment (tl on #841): a server a seat starts copies the seat's environment, TEAM_ROLE
+# included, into its global environment, which show-environment -t does not show. say reads that too, and refuses.
+tmux -S "$owo" set-environment -g TEAM_ROLE xx
+ow322 global
+tmux -S "$owo" set-environment -gu TEAM_ROLE
+[ "$rc" != 0 ] && [ "$(ow322_log global)" = "?	ob	NOT-DELIVERED" ] && echo "$out" | grep -qF "whose global environment sets TEAM_ROLE" \
+  && ok "say from a pane of another tmux server whose global environment sets TEAM_ROLE (one a seat started) is refused" || { bad "say from a server with TEAM_ROLE in its global environment (rc=$rc)"; echo "$out"; }
+# A session on O whose environment cannot be read: a stand-in tmux first on PATH fails show-environment -t on O's
+# socket alone, and runs the tmux it found on PATH (the guard) for every other call.
+mkdir -p $T/ow322bin
+printf '#!/bin/sh\nif [ "$1" = -S ] && [ "$2" = "%s" ]; then for a; do [ "$a" = -t ] && exit 1; done; fi\nexec %s "$@"\n' "$owo" "$(command -v tmux)" > $T/ow322bin/tmux; chmod 755 $T/ow322bin/tmux
+OW322_PRE=$T/ow322bin: ow322 noenv
+[ "$rc" != 0 ] && [ "$(ow322_log noenv)" = "?	ob	NOT-DELIVERED" ] && echo "$out" | grep -qF "say could not read the environment of session '" && echo "$out" | grep -qF "' on the tmux server this runs in" \
+  && ok "say from a pane of another tmux server whose sessions' environment cannot be read is refused" || { bad "say with a session environment that cannot be read (rc=$rc)"; echo "$out"; }
+[ -S "$owo" ] && tmux -S "$owo" kill-server 2>/dev/null
 
 # A state path with a space and a quote: the team starts there, and the view's command reaches its server.
 ow_yaml $T/ow4.yaml o4 o4 own
@@ -420,10 +470,22 @@ if le5=$($LE new 2>/dev/null) && [ -d "$le5" ]; then
   # The environment's own run lock and its live-test label reach that server, as they reach the private one (#348, #115).
   case $(TMUX_GUARD_ROOTS=$le5 tmux -S "$s5" show-environment -g FABRIKITO_RUN_LOCK 2>&1) in FABRIKITO_RUN_LOCK=*/lock/run-exclusive.lock) ow_lk=1 ;; *) ow_lk= ;; esac
   [ -n "$ow_lk" ] && [ "$(TMUX_GUARD_ROOTS=$le5 tmux -S "$s5" show-environment -g TEAM_ROLE 2>&1)" = TEAM_ROLE=live-test ] && ok "a live test's run lock and its live-test label reach the team's own server" || bad "the live test's variables on o5's server: $(TMUX_GUARD_ROOTS=$le5 tmux -S "$s5" show-environment -g 2>&1 | grep -E '^(FABRIKITO_RUN_LOCK|TEAM_ROLE)=' | tr '\n' ' ')"
-  $LE down "$le5" >/dev/null 2>&1; OW_LE=
-  for i in 1 2 3 4 5 6; do [ -n "$p5" ] && kill -0 "$p5" 2>/dev/null || break; sleep 0.5; done
-  if [ -n "$p5" ] && ! kill -0 "$p5" 2>/dev/null && [ ! -e "$le5" ]; then ok "test/live-env.sh down stops the team's own server before it removes the folder"
-  else bad "test/live-env.sh down left the team's own server (pid $p5) or the folder"
+  # What down printed and its status are kept for the failure below: they say why a folder was left (#908).
+  ow5_out=$($LE down "$le5" 2>&1); ow5_rc=$?; OW_LE=
+  # Up to 30 seconds for the server's process to end, and no longer than it takes. It was 3 seconds, which is
+  # short for a loaded CI runner: one failure there could not be told from a down that does not stop it (#908).
+  ow5_i=0; while [ -n "$p5" ] && kill -0 "$p5" 2>/dev/null && [ $ow5_i -lt 60 ]; do sleep 0.5; ow5_i=$((ow5_i + 1)); done
+  # What was left, by name: the server, the folder, or both (#908). The process's state is shown with it, since
+  # a process that has ended and waits for its parent still answers kill -0.
+  ow5_left=
+  if [ -z "$p5" ]; then ow5_left="a server whose pid was never read"
+  elif kill -0 "$p5" 2>/dev/null; then ow5_left="the server (pid $p5, alive after $((ow5_i / 2)) seconds: $(ps -p "$p5" -o stat= -o comm= 2>&1 | tr -s ' \n' ' '))"; fi
+  [ ! -e "$le5" ] || ow5_left="${ow5_left:+$ow5_left, and }the folder $le5"
+  if [ -z "$ow5_left" ]; then ok "test/live-env.sh down stops the team's own server before it removes the folder"
+  else bad "test/live-env.sh down (rc=$ow5_rc) left $ow5_left"
+    [ -z "$ow5_out" ] || printf '%s\n' "$ow5_out" | head -20
+    # The folder's listing, with numbers for the owner and group (-n), not names.
+    [ ! -e "$le5" ] || ls -lanR "$le5" 2>&1 | head -60
     # Only the server just seen alive, and still a tmux: a pid that has ended may be another process's by now.
     [ -n "$p5" ] && kill -0 "$p5" 2>/dev/null && ps -p "$p5" -o comm= 2>/dev/null | grep -q tmux && kill "$p5" 2>/dev/null; fi
 else
