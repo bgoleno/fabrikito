@@ -282,8 +282,10 @@ beside the running one. The same holds for a move back to `default`.
   kickoff and Claude Code's own notices get no line.
 - The tag binds neither the recipient nor an age, so a message sent again or forwarded whole still
   verifies; the line then says it was delivered by another session than the one of the role the tag names.
-  The shared prompt says a message counts as a teammate's only when a verified line names it and does not
-  say so, so in `warn` a teammate's message that went out untagged does not count.
+  The shared prompt says a peer's message, one that arrives as a cross-session message, counts as from the
+  team only when a verified line names it and does not say so, so in `warn` a peer's message that went out
+  untagged does not count. Messages from the members of an agent team a seat starts arrive as teammate
+  messages, not cross-session ones, and the rule and the hook leave them alone ([#906](../../../issues/906)).
 - Each message that does not verify, and each check that fails, is one line in
   `<state>/message-check.log`, never with the text. Seats are denied `Edit` on it, and `status` shows a
   notice with the count and the time of the last line. The sender is told nothing
@@ -928,6 +930,11 @@ beside the running one. The same holds for a move back to `default`.
 
 **For contributors**
 
+- In a guarded run (`TMUX_GUARD_DIR` with `TMUX_GUARD_ROOTS`, which `test/e2e.sh` and `test/live-env.sh run` export), `up` starts
+  each seat's pane in a bash that reads no startup file, with the tmux guard first on its `PATH`, and puts
+  the guard first again in the launch script and, through the session start hook, for the Bash tool, so a
+  seat of a live test cannot reach the real tmux server by a login shell's `PATH`
+  ([#353](../../../issues/353)). A team started normally is unchanged.
 - The end-to-end test's plugin check requires a `tools` line in each agent's frontmatter, since an agent
   without one gets every tool, and passes only tools that read (`Read`, `Grep`, `Glob`) unless the check
   lists more for that agent's file. It also refuses a load-time shell form in an agent file, and anything
