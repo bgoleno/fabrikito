@@ -11,9 +11,29 @@ reject "a tmpdir that is the volume itself" "must be a folder inside storage.vol
 reject "a relative tmpdir" "roles.em.tmpdir must be an absolute path" "" "" ", tmpdir: tmp/tv/em"
 reject "a tmpdir that is not a string" "roles.em.tmpdir must be an absolute path" "" "" ", tmpdir: 5"
 reject "an empty tmpdir" "roles.em.tmpdir must be an absolute path" "" "" ", tmpdir: "
-reject "a tmpdir that does not name the team" "must name the team and the role as folders" "" "" ", tmpdir: $TD/em"
-reject "a tmpdir that does not name the role" "must name the team and the role as folders" "" "" ", tmpdir: $TD/tv"
-reject "a tmpdir with the names only inside a longer folder name" "must name the team and the role as folders" "" "" ", tmpdir: $TD/xtv/emx"
+TL_FORM="must end in /<team>/<role>, here /tv/em: for example $VOL/tmp/tv/em"
+reject "a tmpdir that does not name the team" "roles.em.tmpdir ($TD/em) $TL_FORM" "" "" ", tmpdir: $TD/em"
+reject "a tmpdir that does not name the role" "roles.em.tmpdir ($TD/tv) $TL_FORM" "" "" ", tmpdir: $TD/tv"
+reject "a tmpdir with the names only inside a longer folder name" "roles.em.tmpdir ($TD/xtv/emx) $TL_FORM" "" "" ", tmpdir: $TD/xtv/emx"
+# The layout (#251): the path ends in the team, then the role. With the two names anywhere, team tv's role em
+# and a team em's role tv could both name .../em/tv, and a folder below the seat's own was taken as its own.
+reject "a tmpdir naming the role, then the team (#251)" "roles.em.tmpdir ($TD/em/tv) $TL_FORM" "" "" ", tmpdir: $TD/em/tv"
+reject "a tmpdir with a folder below the team and the role (#251)" "roles.em.tmpdir ($TD/tv/em/x) $TL_FORM" "" "" ", tmpdir: $TD/tv/em/x"
+reject "a tmpdir with the team and the role apart (#251)" "roles.em.tmpdir ($TD/tv/x/em) $TL_FORM" "" "" ", tmpdir: $TD/tv/x/em"
+# A role named as its team (tv in team tv) names the team folder twice, not once: $TD/tv names both names.
+mk "" "" ", tmpdir: $TD/tv/em"
+echo "  tv: { title: T, workdir: { type: project, path: $T/proj }, prompt_text: \"p\", tmpdir: \"$TD/tv\" }" >> $T/v.yaml
+out=$($S -c $T/v.yaml check 2>&1); rc=$?
+[ $rc -ne 0 ] && echo "$out" | grep -qF "roles.tv.tmpdir ($TD/tv) must end in /<team>/<role>, here /tv/tv:" && [ ! -e "$TD" ] \
+  && ok "rejects a tmpdir of a role named as its team that is the team's folder, so it cannot hold the other roles' folders (#251)" || { bad "a role named as its team (rc=$rc)"; echo "$out" | tail -2; }
+# Its own folder below the team's, .../tv/tv, is the layout, and check takes it (tl on #813), making nothing.
+mk "" "" ", tmpdir: $TD/tv/em"
+echo "  tv: { title: T, workdir: { type: project, path: $T/proj }, prompt_text: \"p\", tmpdir: \"$TD/tv/tv\" }" >> $T/v.yaml
+out=$($S -c $T/v.yaml check 2>&1); rc=$?
+[ $rc -eq 0 ] && echo "$out" | grep -qxF "  tv    $TD/tv/tv" && [ ! -e "$TD" ] \
+  && ok "accepts the tmpdir .../tv/tv of a role named as its team, and makes nothing (#251)" || { bad "a role named as its team, in its own folder (rc=$rc)"; echo "$out" | tail -3; }
+# The path is shown escaped: a control character in it reaches the terminal as \xHH.
+reject "a tmpdir with a control character, shown escaped (#251)" 'roles.em.tmpdir ('"$TD"'/a\x01b) must end in' "" "" ", tmpdir: \"$TD/a\\u0001b\""
 # up refuses it too, before any seat starts, and makes nothing.
 # Not under $T: a run's TMPDIR may be on TEST_VOLUME, and then that path is inside the volume.
 mk "" "" ", tmpdir: /tmp/sf-e2e-out-$e2e_vname/tv/em"
@@ -103,16 +123,18 @@ TEAM_STATE_DIR=$T/state-tu $S -c $T/td-un.yaml down --yes w2 >/dev/null 2>&1
 out=$($S -c $T/td-un.yaml check 2>&1); rc=$?
 [ $rc -eq 0 ] && echo "$out" | grep -qF "not mounted" && echo "$out" | grep -qxF "  w1    $T/td-unmounted/tmp/ta/w1" && [ -z "$(ls -A $T/td-unmounted)" ] && ok "check on an unmounted volume shows the folder, says not mounted and creates nothing" || { bad "check with the volume not mounted (rc=$rc)"; echo "$out" | tail -2; }
 # A symlink on the volume that leads off it. /tmp is on another volume than any TEST_VOLUME that is a
-# real mount. A check of the path as written passes this; a mkdir -p would write through the link.
+# real mount. A check of the path as written passes this; a mkdir -p would write through the link. Since
+# #251 the walk of the path refuses the link itself, before the volume is asked, so the refusal names it.
 TOFF=sf-e2e-off-$e2e_vname
+TLNK="$TD/lnk is not a real folder (a symlink, or not a folder) on the path of temp folder $TD/lnk/$TOFF/ta/w1"
 mkdir -p "$TD" && ln -s /tmp "$TD/lnk"
 td_team ta "$TD/lnk/$TOFF/ta/w1"
 out=$($S -c $T/td-ta.yaml check 2>&1); rc=$?
-[ $rc -ne 0 ] && echo "$out" | grep -qF "not on the storage volume" && ok "check refuses a tmpdir that a symlink leads off the volume" || { bad "check with a symlink off the volume (rc=$rc)"; echo "$out" | tail -2; }
+[ $rc -ne 0 ] && echo "$out" | grep -qF "$TLNK" && ok "check refuses a tmpdir that a symlink leads off the volume" || { bad "check with a symlink off the volume (rc=$rc)"; echo "$out" | tail -2; }
 # td-ta's own state folder: state-tu is td-un's, and up refuses another team file in a TEAM_STATE_DIR whose
 # record names another (#694). These ups are refused for the temp folder, as before.
 out=$(TEAM_STATE_DIR=$T/state-ta $S -c $T/td-ta.yaml up --no-view 2>&1); rc=$?
-[ $rc -ne 0 ] && echo "$out" | grep -qF "not on the storage volume" && [ ! -e /tmp/$TOFF ] && ! tmux has-session -t '=ta-w1' 2>/dev/null && ok "up refuses a tmpdir that a symlink leads off the volume, and writes nothing through it" || { bad "up with a symlink off the volume (rc=$rc)"; echo "$out" | tail -2; rm -rf "/tmp/$TOFF"; }
+[ $rc -ne 0 ] && echo "$out" | grep -qF "$TLNK" && [ ! -e /tmp/$TOFF ] && ! tmux has-session -t '=ta-w1' 2>/dev/null && ok "up refuses a tmpdir that a symlink leads off the volume, and writes nothing through it" || { bad "up with a symlink off the volume (rc=$rc)"; echo "$out" | tail -2; rm -rf "/tmp/$TOFF"; }
 rm "$TD/lnk"
 # A link at the folder or at its claude/, even one that stays on the volume: mkdir -p and chmod follow it.
 TL=$TD/ta/w1; rm -rf "$TL"; mkdir -p "$TD/keep" "$TD/ta"; chmod 755 "$TD/keep"
@@ -126,6 +148,36 @@ out=$(TEAM_STATE_DIR=$T/state-ta $S -c $T/td-ta.yaml up --no-view 2>&1); rc=$?
 out=$($S -c $T/td-ta.yaml check 2>&1); rc=$?
 [ $rc -ne 0 ] && echo "$out" | grep -qF "$TL/claude is not a real folder" && ok "check refuses a symlink at the temp folder's claude/" || { bad "check with a link at claude/ (rc=$rc)"; echo "$out" | tail -2; }
 rm "$TL/claude"; rm -rf "$TD"; ! tmux has-session -t '=ta-w1' 2>/dev/null || tmux kill-session -t '=ta-w1'
+# A link in any folder above the temp folder, below the volume (#251): mkdir -p and chmod follow it as they
+# follow one at the folder, so the seat's folder would be wherever it leads, another team's included, while
+# check shows the path as written. check and up refuse it, naming the link, and nothing reaches its target.
+# Here the target is another folder on the volume, so the mount check passes it.
+mkdir -p "$TD/pl" "$TD/other"; chmod 755 "$TD/other"; ln -s "$TD/other" "$TD/pl/ta"
+td_team ta "$TD/pl/ta/w1"
+out=$(TEAM_STATE_DIR=$T/state-ta $S -c $T/td-ta.yaml check 2>&1); rc=$?
+[ $rc -ne 0 ] && echo "$out" | grep -qF "$TD/pl/ta is not a real folder" && [ -z "$(ls -A "$TD/other")" ] \
+  && ok "check refuses a tmpdir with a symlink in a parent folder that leads to another folder on the volume, naming the link (#251)" || { bad "check with a link in a parent of the temp folder (rc=$rc)"; echo "$out" | tail -2; ls -la "$TD/other"; }
+out=$(TEAM_STATE_DIR=$T/state-ta $S -c $T/td-ta.yaml up --no-view 2>&1); rc=$?
+[ $rc -ne 0 ] && echo "$out" | grep -qF "$TD/pl/ta is not a real folder" && [ -z "$(ls -A "$TD/other")" ] && [ "$(fs_mode "$TD/other")" = 755 ] \
+  && ! tmux has-session -t '=ta-w1' 2>/dev/null && ! grep -rqF "$TD/other" $T/state-ta \
+  && ok "up refuses it too, before it writes any settings: no folder, mode or file reaches the link's target, and no seat starts (#251)" || { bad "up with a link in a parent of the temp folder (rc=$rc)"; echo "$out" | tail -2; ls -la "$TD/other"; grep -rlF "$TD/other" $T/state-ta; }
+# The allow rule never names a link's target either, for a team file read without check (settings alone).
+TEAM_STATE_DIR=$T/state-ta ruby $SRC/lib/team_config.rb $T/td-ta.yaml settings w1 > $T/td-pl.json 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -qF "Edit(/$TD/pl/ta/w1/**)" $T/td-pl.json && ! grep -qF "$TD/other" $T/td-pl.json \
+  && ok "the settings of a seat whose tmpdir has a link in a parent folder hold no allow on the link's target (#251)" || { bad "settings with a link in a parent of the temp folder (rc=$rc)"; grep -F "Edit(" $T/td-pl.json; }
+rm "$TD/pl/ta"
+# A dangling link, and a plain file, partway up the path: check refuses each, naming it, where it passed with
+# rc 0 and left up to stop at "cannot create" (#251). Nothing is made, at the link's target or anywhere.
+ln -s "$TD/nowhere" "$TD/pl/ta"
+td_team ta "$TD/pl/ta/w1"
+out=$(TEAM_STATE_DIR=$T/state-ta $S -c $T/td-ta.yaml check 2>&1); rc=$?
+[ $rc -ne 0 ] && echo "$out" | grep -qF "$TD/pl/ta is not a real folder" && [ ! -e "$TD/nowhere" ] \
+  && ok "check refuses a tmpdir with a dangling symlink partway up its path, naming it, and makes nothing (#251)" || { bad "check with a dangling link in the path (rc=$rc)"; echo "$out" | tail -2; }
+rm "$TD/pl/ta"; echo plain > "$TD/pl/ta"
+out=$(TEAM_STATE_DIR=$T/state-ta $S -c $T/td-ta.yaml check 2>&1); rc=$?
+[ $rc -ne 0 ] && echo "$out" | grep -qF "$TD/pl/ta is not a real folder" && [ "$(cat "$TD/pl/ta")" = plain ] \
+  && ok "check refuses a tmpdir with a plain file partway up its path, naming it, and leaves the file as it was (#251)" || { bad "check with a plain file in the path (rc=$rc)"; echo "$out" | tail -2; }
+rm -rf "$TD"; ! tmux has-session -t '=ta-w1' 2>/dev/null || tmux kill-session -t '=ta-w1'
 
 echo "--- temp folders: repo.bootstrap runs with the role's TMPDIR"
 # An install writes temp files, and with the caller's TMPDIR they could land on the internal disk (#253).
@@ -167,11 +219,34 @@ a1=$(tdz_allow w1); a3=$(tdz_allow w3)
 ! echo "$a1" | grep -q 'tz/w2' && [ "$(tdz_allow w2)" = "Edit(/$TD/tz/w2/**)" ] && ok "a seat gets no allow on another role's temp folder in the same team" || { bad "allow on another role's tmpdir"; echo "$a1"; }
 [ -z "$a3" ] && ok "a seat without a tmpdir gets no temp folder allow" || { bad "allow without tmpdir"; echo "$a3"; }
 sed_inplace 's/^team: tz/team: ty/' $T/td-tz.yaml; sed_inplace "s#$TD/tz/#$TD/ty/#g" $T/td-tz.yaml
-! TEAM_STATE_DIR=$T/state-tz ruby $SRC/lib/team_config.rb $T/td-tz.yaml settings w1 | grep -qF "$TD/tz/" && ok "a second team's seat gets no allow on the first team's temp folder" || bad "allow on another team's tmpdir"
+# Settings first shown made, with the seat's own allow in them, so the absence below is not that of a
+# settings that failed (#337).
+s2=$(TEAM_STATE_DIR=$T/state-tz ruby $SRC/lib/team_config.rb $T/td-tz.yaml settings w1); rc=$?
+[ $rc -eq 0 ] && [ "$(printf '%s' "$s2" | ruby -rjson -e 'puts JSON.parse(STDIN.read).dig("permissions","allow").grep(/tmp\/t[yz]\//)')" = "Edit(/$TD/ty/w1/**)" ] \
+  && ! printf '%s' "$s2" | grep -qF "$TD/tz/" && ok "a second team's seat gets no allow on the first team's temp folder" || { bad "allow on another team's tmpdir (rc=$rc)"; printf '%s' "$s2" | grep -F "Edit(" | head -5; }
 tdz_team
 out=$(TEAM_STATE_DIR=$T/state-tz $S -c $T/td-tz.yaml check 2>&1)
 echo "$out" | grep -F 'added:' | sed -n 1p | grep -qF "Edit allow on its own temp folder ($TD/tz/w1)" && ! echo "$out" | grep -F 'added:' | sed -n 3p | grep -qF "own temp folder" && ok "check shows the temp folder allow for a seat that has one, and not for one that has none" || { bad "check shows the tmpdir allow"; echo "$out" | grep -F 'added:'; }
 rm -rf "$TD/tz" "$TD/ty" 2>/dev/null
+# A tmpdir with a space, and one with glob characters (#337): both are accepted. The allow rule escapes the
+# glob characters, so it covers that one folder; up makes that folder, as written, and the seat has it as
+# TMPDIR. A folder the glob would match, beside it, stays as it was.
+td_odd() { # td_odd <what> <folder holding tz/w1> <the allow rule's spelling of that folder>
+  local what=$1 f="$2/tz/w1" out rc s a
+  td_team tz "$f"; rm -rf "$TD"; mkdir -p "$TD/gxx/tz/w1"; chmod 755 "$TD/gxx/tz/w1" # gxx: what g*[x]? matches
+  out=$(TEAM_STATE_DIR=$T/state-tz $S -c $T/td-tz.yaml check 2>&1); rc=$?
+  s=$(TEAM_STATE_DIR=$T/state-tz ruby $SRC/lib/team_config.rb $T/td-tz.yaml settings w1)
+  a=$(printf '%s' "$s" | ruby -rjson -e 'puts JSON.parse(STDIN.read).dig("permissions","allow").grep(/\/tz\/w1\//)')
+  [ $rc -eq 0 ] && echo "$out" | grep -qxF "  w1    $f" && [ "$a" = "Edit(/$3/tz/w1/**)" ] \
+    && ok "a tmpdir with $what is accepted by check, and its allow rule is that folder alone, escaped (#337)" || { bad "a tmpdir with $what: check and the allow (rc=$rc)"; echo "$out" | tail -2; echo "$a"; }
+  out=$(TEAM_STATE_DIR=$T/state-tz $S -c $T/td-tz.yaml up --no-view 2>&1); rc=$?
+  [ $rc -eq 0 ] && [ "$(fs_mode "$f")" = 700 ] && [ "$(fs_mode "$TD/gxx/tz/w1")" = 755 ] && [ -z "$(ls -A "$TD/gxx/tz/w1")" ] && td_ask tz-w1 $T/td-odd.out && [ "$(td_line $T/td-odd.out 1)" = "$f" ] \
+    && ok "up makes the tmpdir with $what as written, owner-only, the seat has it as TMPDIR, and a folder its glob would match is untouched (#337)" || { bad "up with a tmpdir with $what (rc=$rc)"; echo "$out" | tail -2; ls -la "$TD"; cat $T/td-odd.out 2>/dev/null; }
+  TEAM_STATE_DIR=$T/state-tz $S -c $T/td-tz.yaml down --yes >/dev/null 2>&1; rm -f "$T/td-odd.out"
+}
+td_odd "a space" "$TD/s p" "$TD/s p"
+td_odd "glob characters" "$TD/g*[x]?" "$TD/g\\*\\[x\\]\\?"
+rm -rf "$TD"
 
 echo "--- temp folders: a tmpdir overlaps nothing else of the team (#300)"
 # A seat gets an Edit allow on everything in its temp folder (#252), so the folder may not be, hold or sit
@@ -193,12 +268,21 @@ tdo() {
 }
 tdo_w2() { echo "  w2: { title: W, workdir: { type: $1 }, prompt_text: \"p\"${2:+, tmpdir: \"$2\"} }"; }
 TW=$VOL/$ROOT
-tdo "a tmpdir inside another role's tmpdir" "$TD/tv/em" "$(tdo_w2 "project, path: $T/proj" "$TD/tv/em/w2")" "" \
-  "roles.w2.tmpdir ($TD/tv/em/w2) is, holds or sits inside roles.em.tmpdir ($TD/tv/em)"
-tdo "a tmpdir that holds another role's tmpdir" "$TD/tv/w2/em" "$(tdo_w2 "project, path: $T/proj" "$TD/tv/w2")" "" \
-  "roles.w2.tmpdir ($TD/tv/w2) is, holds or sits inside roles.em.tmpdir ($TD/tv/w2/em)"
-tdo "two roles that name one folder as their tmpdir" "$TD/tv/em/w2" "$(tdo_w2 "project, path: $T/proj" "$TD/tv/em/w2")" "" \
-  "roles.w2.tmpdir ($TD/tv/em/w2) is, holds or sits inside roles.em.tmpdir ($TD/tv/em/w2)"
+# Each tmpdir below ends in /tv/<role>, as the layout asks (#251), so that what refuses it is the overlap.
+tdo "a tmpdir inside another role's tmpdir" "$TD/tv/em" "$(tdo_w2 "project, path: $T/proj" "$TD/tv/em/tv/w2")" "" \
+  "roles.w2.tmpdir ($TD/tv/em/tv/w2) is, holds or sits inside roles.em.tmpdir ($TD/tv/em)"
+tdo "a tmpdir that holds another role's tmpdir" "$TD/tv/w2/tv/em" "$(tdo_w2 "project, path: $T/proj" "$TD/tv/w2")" "" \
+  "roles.w2.tmpdir ($TD/tv/w2) is, holds or sits inside roles.em.tmpdir ($TD/tv/w2/tv/em)"
+# Two roles can no longer name one folder: the layout gives each its own last folder, so the second is
+# refused for its layout before any overlap is looked at (#251).
+tdo "two roles that name one folder as their tmpdir" "$TD/tv/em" "$(tdo_w2 "project, path: $T/proj" "$TD/tv/em")" "" \
+  "roles.w2.tmpdir ($TD/tv/em) must end in /<team>/<role>, here /tv/w2:"
+# Through a link they still can: w2's $TD/tv/w2 fits the layout and is a link to em's folder. The overlap check
+# compares real paths, so it refuses w2 as the same folder as em's (tl on #813), before check walks the path.
+mkdir -p "$TD/tv/em" && ln -s "$TD/tv/em" "$TD/tv/w2"
+tdo "two roles whose tmpdirs are one folder through a link, as the same folder (#251)" "$TD/tv/em" "$(tdo_w2 "project, path: $T/proj" "$TD/tv/w2")" "" \
+  "roles.w2.tmpdir ($TD/tv/w2) is, holds or sits inside roles.em.tmpdir ($TD/tv/em)"
+rm "$TD/tv/w2"; rmdir "$TD/tv/em" "$TD/tv"
 # The state folder of these is beside the worktree folder, not in it: a state folder inside it is refused for
 # that, whether the key or TEAM_STATE_DIR names it.
 TS=$VOL/_teamtest-state-$e2e_vname

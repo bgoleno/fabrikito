@@ -4,7 +4,7 @@
 # generated settings (#39). It appends one line per native message to the team's messages.log in
 # say's format (docs/messaging.md, "The message log"): time, sender role, recipient, outcome, message.
 #
-#   log_message.sh [--tmux-socket=<path>] <log file> <sender role> [--triage=<role>,...] [<session>=<role> ...]
+#   log_message.sh [--tmux-socket=<path>] <log file> <sender role> [--triage=<role>,...] [--message-tag=<team>] [<session>=<role> ...]
 #
 # The hook input (JSON) arrives on stdin: tool_input.to and tool_input.message, and tool_response
 # (PostToolUse) or error (PostToolUseFailure). The outcome is "sent" when SendMessage put the message
@@ -61,12 +61,23 @@ elif . "${0%/*}/platform.sh" 2>/dev/null && . "${0%/*}/tmux_socket.sh" 2>/dev/nu
 fi
 # The source is ASCII (escapes, not characters): outside a UTF-8 locale ruby reads -e as US-ASCII.
 # Its output goes nowhere; its error output and then its status are kept in err for the trace (#303).
-err=$(exec 2>&1; ruby --disable-gems -rjson -e '
+# RUBYOPT is ignored (--disable=rubyopt, which ruby 2.6 has, #808): with -d in it ruby prints every exception
+# it raises, rescued ones included, and a JSON parse error quotes the text it could not parse, so the first
+# line of that output, which the trace keeps, could hold the tool response (sec on #802). It stops a -r there
+# too, but not RUBYLIB or PATH, which still choose what a require loads and which ruby runs, as for any command.
+err=$(exec 2>&1; ruby --disable-gems --disable=rubyopt -rjson -e '
   $tmux_sock, log, from, *pairs = ARGV
   # Every link resolved, as the launcher names it (real_path in fabrikito): the same path for one socket.
   $tmux_sock = (File.realpath($tmux_sock) rescue (File.join(File.realpath(File.dirname($tmux_sock)), File.basename($tmux_sock)) rescue $tmux_sock)) unless $tmux_sock.empty?
   triage = ["sec"]
   triage = pairs.shift.sub("--triage=", "").split(",") if pairs.first.to_s.start_with?("--triage=")
+  # --message-tag=<team> (#333): with message_check not off, the tag hook adds one last line to a message to a
+  # teammate, and this hook is given the changed text (#326, 4.4). The log keeps the text as the seat wrote it: a
+  # last line that is a tag of this team and this sender, made in this send (below), is taken off, with the newline
+  # before it. A tag of anyone else stays, as text (a forwarded message keeps the tag it came with).
+  tagteam = pairs.first.to_s.start_with?("--message-tag=") ? pairs.shift.sub("--message-tag=", "") : nil
+  # How old, in seconds, a tag by the sender may be and still be one this send made (#888).
+  TAG_AGE = 60
   roles = {}
   pairs.each { |p| s, r = p.split("=", 2); roles[s] = r if s && r }
   stamp = Time.now.strftime("%Y-%m-%dT%H:%M:%S")
@@ -202,9 +213,22 @@ err=$(exec 2>&1; ruby --disable-gems -rjson -e '
   # message that spells the placeholder cannot pass for a subscription.
   watch = inp["notify_when_idle"] == true && (inp["message"].nil? || inp["message"] == "")
   outcome = "NOTIFY-WHEN-IDLE" if watch && outcome == "sent"
-  msg = watch ? "<no message: notify when idle>" : field(text(inp["message"]))
+  raw = text(inp["message"])
   name = to.sub(/ \[[^\]]*\]\z/, "")
-  rcpt = roles[name] || uds_role(to, roles) || to
+  mate = roles[name] || uds_role(to, roles)
+  rcpt = mate || to
+  # The tag line is taken off only when this send made it (sec on #877): the recipient is a roster seat, as the tag
+  # hook tags only a message to a teammate, and its time is that of this send, at most TAG_AGE seconds before now, as the
+  # tag hook ran just before the send. An earlier tag by the sender that ends a text sent outside the roster, or
+  # sent again later, stays. A send held longer than that (a permission prompt) keeps its tag line in the log too.
+  if tagteam && mate && inp["message"].is_a?(String)
+    head, sep, last = raw.b.rpartition("\n")
+    tagre = /\A\[fabrikito tag v1 team=#{Regexp.escape(tagteam.b)} role=#{Regexp.escape(from.b)} sent=(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)Z mac=[0-9a-f]{32}\]\z/n
+    m = sep == "\n" ? tagre.match(last) : nil
+    sent = m ? (Time.utc(*m.captures.map(&:to_i)) rescue nil) : nil
+    raw = head.force_encoding("UTF-8") if sent && (Time.now.to_i - sent.to_i).between?(-1, TAG_AGE)
+  end
+  msg = watch ? "<no message: notify when idle>" : field(raw)
   # A message to or from a security seat is logged without its body (#227): it can hold an unfixed
   # finding, which hard rule 5 keeps to sec and the EM, and the log is readable by more than they are
   # (the observer role, a copy kept elsewhere). The line keeps time, sender, recipient and outcome, so
@@ -240,13 +264,18 @@ rc=${err##*$'\n'} err=${err%$'\n'*}
 . "${0%/*}/platform.sh" 2>/dev/null || exit 0
 case $log in */*) tf=${log%/*}/messages-trace.log ;; *) tf=messages-trace.log ;; esac
 # Each field as plain text: every byte outside printable ASCII (a tab, a newline, an escape) becomes ?, so the
-# trace line stays one line of four fields and holds nothing that acts on a terminal.
-plain() { printf '%s' "$1" | LC_ALL=C tr -c ' -~' '?' | LC_ALL=C cut -c1-200; }
+# trace line stays one line of four fields and holds nothing that acts on a terminal. A backslash becomes \\, as
+# ruby's field writes it (#808), so printf %b of a field cannot turn text such as \x1B into the byte. The cut
+# comes before the doubling, as ruby's trace cuts before it escapes, so a \\ is never cut in two.
+plain() { printf '%s' "$1" | LC_ALL=C tr -c ' -~' '?' | LC_ALL=C cut -c1-200 | LC_ALL=C sed 's/\\/\\\\/g'; }
 if [ "$rc" -gt 128 ] && sig=$(kill -l $((rc - 128)) 2>/dev/null); then why=signal detail="SIG${sig#SIG}, ruby status $rc"
 else why=ruby-failed detail="status $rc"; fi
 [ -z "$err" ] || detail="$detail: ${err%%$'\n'*}"
 # The log's guards in shell (as say's log_unsafe): no symlink, no FIFO, and a regular file with one link if
-# it is there. The check and the append are two steps, as in say: the gap is documented there.
+# it is there. The check and the append are two steps, as flush's are, so a link or a FIFO put at the trace in
+# the moment between them is written through or waited on (up to the hook's timeout). say closed its own gap by
+# appending through ruby (log_append, #803); this writer runs because ruby did not exit 0, so it does not count
+# on ruby. docs/messaging.md (The message log) names the gap (#808).
 [ -d "${tf%/*}" ] || [ "$tf" = messages-trace.log ] || exit 0
 [ ! -L "$tf" ] && [ ! -p "$tf" ] || exit 0
 [ ! -e "$tf" ] || { [ -f "$tf" ] && [ "$(fs_links "$tf")" = 1 ]; } || exit 0

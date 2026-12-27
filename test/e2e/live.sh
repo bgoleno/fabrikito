@@ -385,6 +385,11 @@ sw_probe() {
   case $1 in
     has-session) swt has-session -t '=swa' ;;
     show-environment) swt show-environment -t '=swa' >/dev/null ;;
+    # up's set-environment -g -u FABRIKITO_SEAT (#423): the set and the removal both land on the -S server only.
+    set-environment) tmux -S $SWB set-environment -g SW319 b && swt set-environment -g SW319 a \
+      && [ "$(tmux -S $SWA show-environment -g SW319)" = SW319=a ] && [ "$(tmux -S $SWB show-environment -g SW319)" = SW319=b ] \
+      && swt set-environment -g -u SW319 && ! tmux -S $SWA show-environment -g SW319 >/dev/null 2>&1 \
+      && [ "$(tmux -S $SWB show-environment -g SW319)" = SW319=b ] && tmux -S $SWB set-environment -g -u SW319 ;;
     list-sessions) l=$(swt list-sessions -F '#{session_name}') && echo "$l" | grep -qx swa && ! echo "$l" | grep -qx swb ;;
     new-session) swt new-session -d -s swn -x 80 -y 20 && tmux -S $SWA has-session -t '=swn' && ! tmux -S $SWB has-session -t '=swn' 2>/dev/null ;;
     send-keys) rm -f "$SWKEYS"; swt send-keys -t '=swa:' C-u "echo sw-319-keys > $SWKEYS" Enter || return 1

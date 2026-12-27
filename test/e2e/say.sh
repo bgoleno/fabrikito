@@ -67,8 +67,8 @@ for qc in FE0F:EFB88F 0600:D880; do
 done
 logged w2 NOT-DELIVERED $'not utf-8: \x9b, \xff' 'not utf-8: \x9B, \xFF' "a message that is not valid UTF-8"
 # Every copy of the escape class gives the same text on the same input, and escapes the Unicode format category by
-# category (#653): fabrikito's log_field, lib/team_config.rb's log_field, lib/log_message.sh's field and
-# lib/server_watch.rb's esc, on every code point of the BMP and plane 1, and U+E0000-U+E01EF (all but U+0000, which
+# category (#653): fabrikito's log_field, lib/team_config.rb's log_field, lib/log_message.sh's field,
+# lib/server_watch.rb's esc and lib/message_check.rb's field (#334), on every code point of the BMP and plane 1, and U+E0000-U+E01EF (all but U+0000, which
 # no argument can hold, and the surrogates), in chunks an argument can hold. Escaped must be exactly: the backslash,
 # the C0 and C1 controls and DEL, what #396, #613 and #619 named that is not Cf (U+034F, the Hangul fillers,
 # U+180B-U+180F, U+2028, U+2029, the unassigned tags), and every Cf character of Unicode 17.0 but the prepended
@@ -81,15 +81,16 @@ ruby --disable-gems -e 'cps = (1..0xD7FF).to_a + (0xE000..0x1FFFF).to_a + (0xE00
   cps.each_slice(16384).with_index { |c, i| File.binwrite(format("%s/in.%02d", ARGV[0], i), c.pack("U*")) }' -- $c653
 sed -n '/^def log_field(s)/,/^end/p' $SRC/lib/team_config.rb > $c653/tc.rb
 { echo 'module LM; module_function'; sed -n '/^  def field(s)/,/^  end/p' $SRC/lib/log_message.sh; echo 'end'; } > $c653/lm.rb
+{ echo 'module MC; module_function'; sed -n '/^  def field(s)/,/^  end/p' $SRC/lib/message_check.rb; echo 'end'; } > $c653/mc.rb
 for f in $c653/in.*; do (eval "$(sed -n '/^log_field() {/,/^}/p' "$SRC/fabrikito")"; log_field "$(cat $f; printf .)") > $f.fab; done
-c653o=$(ruby --disable-gems -e 'load ARGV[0]; load ARGV[1]; require ARGV[2]
+c653o=$(ruby --disable-gems -e 'load ARGV[0]; load ARGV[1]; require ARGV[2]; load ARGV[4]
   want = [0x5C, 1..0x1F, 0x7F..0x9F, 0xAD, 0x34F, 0x61C, 0x115F, 0x1160, 0x180B..0x180F, 0x200B..0x200F, 0x2028..0x202E,
           0x2060..0x2064, 0x2066..0x206F, 0x3164, 0xFEFF, 0xFFA0, 0xFFF9..0xFFFB, 0x13430..0x1343F, 0x1BCA0..0x1BCA3,
           0x1D173..0x1D17A, 0xE0000..0xE007F].flat_map { |r| Array(r) }
   bad = []
   Dir[ARGV[3] + "/in.??"].sort.each do |f|
     s = File.binread(f).force_encoding("UTF-8") + "."
-    outs = { "fabrikito" => File.binread(f + ".fab").force_encoding("UTF-8"), "team_config" => log_field(s), "log_message" => LM.field(s), "server_watch" => ServerWatch.esc(s) }
+    outs = { "fabrikito" => File.binread(f + ".fab").force_encoding("UTF-8"), "team_config" => log_field(s), "log_message" => LM.field(s), "server_watch" => ServerWatch.esc(s), "message_check" => MC.field(s) }
     outs.each { |k, o| bad << "#{File.basename(f)}: #{k} differs from fabrikito" unless o == outs["fabrikito"] }
     got = []; back = "".b
     outs["fabrikito"].scan(/\\\\|\\[nrt]|(?:\\x\h\h)+|./m) do |t|
@@ -102,9 +103,9 @@ c653o=$(ruby --disable-gems -e 'load ARGV[0]; load ARGV[1]; require ARGV[2]
     (got - exp).uniq.first(5).each { |c| bad << format("U+%04X escaped", c) }
     (exp - got).uniq.first(5).each { |c| bad << format("U+%04X left raw", c) }
   end
-  puts bad.first(12)' -- $c653/tc.rb $c653/lm.rb $SRC/lib/server_watch.rb $c653 2>&1)
+  puts bad.first(12)' -- $c653/tc.rb $c653/lm.rb $SRC/lib/server_watch.rb $c653 $c653/mc.rb 2>&1)
 [ -z "$c653o" ] && [ "$(ls $c653/in.?? | wc -l | tr -d ' ')" = 8 ] \
-  && ok "log_field, team_config, log_message.sh and server_watch escape every code point alike: the Unicode format category less the prepended marks (U+1D173 and U+13439 escaped, U+0600 and U+0890 not), as by name (#653)" \
+  && ok "log_field, team_config, log_message.sh, server_watch and message_check escape every code point alike: the Unicode format category less the prepended marks (U+1D173 and U+13439 escaped, U+0600 and U+0890 not), as by name (#653)" \
   || bad "the copies of the escape class (#653): $(printf '%s' "$c653o" | tr '\n' ';' | LC_ALL=C cut -c1-600)"
 # say delivers a message body with control bytes as plain text. What the seat receives for one say is two
 # pastes (the label, then the body) and the Enter: four ESC, all of them the paste marks, and one CR, the
@@ -632,4 +633,77 @@ if [ $rc = 0 ] && [ "$(tail -c +$((k0 + 1)) $T/keys-w1.log | keytext)" = "[from 
   ok "say delivers a label inside a line, after \"> \", in backticks, and a word like [fromage] byte for byte, as before (#514)"
 else bad "say with a label inside a line (#514) (rc=$rc)"; tail -c +$((k0 + 1)) $T/keys-w1.log | od -c | head -8; printf '%s\n' "$line" | cut -c1-200
   tmux send-keys -t '=tt-w1:' Enter; sleep 1; fi
+# A label whose paste reaches the box late (#211). Under load the label once came into the box after say had
+# looked for it, so say refused, the label stayed there, and every later say to that seat was refused as a box
+# that holds text. Here w1's stand-in is stopped (SIGSTOP) while say pastes: the pane keeps showing the empty
+# box, the paste waits unread in the terminal, and the label is drawn only when the stand-in runs again. The
+# stand-in is found as say finds claude, by the pane's tty. Every path runs kill -CONT, so w1 never stays stopped.
+lt_pid() { ps -t "$(tmux display-message -p -t '=tt-w1:' '#{pane_tty}' | sed 's#^/dev/##')" -o pid=,comm= |
+  awk '{ p = $1; sub(/^[ \t]*[0-9]+[ \t]+/, ""); if ($0 ~ /(^|\/)claude$/) { print p; exit } }'; }
+lpid=$(lt_pid)
+# Late by about 2 s: say waits for the label, delivers the message whole, and the next say is delivered too.
+# The 2 s count from the label's paste, not from the start of say, which on a loaded host can itself take
+# that long: say writes its paste record just before the paste, so the stand-in runs again 2 s after the
+# record holds this message (at most 20 s of looking, should say refuse before its paste). The size of w1's
+# key log right before the CONT shows the stop took: the stand-in read nothing of the paste until then.
+k0=$(wc -c < $T/keys-w1.log | tr -d ' '); n=$(wc -l < $T/state/messages.log)
+lrc=x; lrc2=x; rm -f "$T/lt-k"
+if [ -n "$lpid" ] && kill -STOP "$lpid"; then
+  { i=0; until grep -qF "LATE211 two seconds" "$T/state/say/paste-w1" 2>/dev/null || [ $i -ge 200 ]; do sleep 0.1; i=$((i + 1)); done
+    sleep 2; wc -c < $T/keys-w1.log | tr -d ' ' > $T/lt-k; kill -CONT "$lpid"; } & lcp=$!
+  lout=$(TEAM_ROLE=em $S -c $T/team.yaml say w1 "LATE211 two seconds" 2>&1); lrc=$?
+  wait $lcp; kill -CONT "$lpid" 2>/dev/null; sleep 1
+  lout2=$(TEAM_ROLE=em $S -c $T/team.yaml say w1 "LATE211 next" 2>&1); lrc2=$?; sleep 1
+fi
+line=$(tail -n +$((n + 1)) $T/state/messages.log); lkc=$(cat $T/lt-k 2>/dev/null)
+[ "$lrc" = 0 ] && [ "$lrc2" = 0 ] && [ "$lkc" = "$k0" ] && [ "$(tail -c +$((k0 + 1)) $T/keys-w1.log | keytext)" = "[from em] LATE211 two seconds"$'\r'"[from em] LATE211 next"$'\r' ] \
+  && [ "$(printf '%s\n' "$line" | cut -f3-5)" = "w1	delivered	LATE211 two seconds
+w1	delivered	LATE211 next" ] && [ ! -e $T/state/say/paste-w1 ] \
+  && ok "say waits for a label whose paste reaches the box about 2 s late, delivers the message whole, and the next say to that seat is delivered (#211)" \
+  || { bad "say with a label late by about 2 s (#211) (pid=$lpid rc=$lrc rc2=$lrc2 keys before the CONT=$lkc of $k0)"; echo "$lout" | tail -2; echo "$lout2" | tail -2
+       tail -c +$((k0 + 1)) $T/keys-w1.log | od -c | head -6; tmux send-keys -t '=tt-w1:' C-u; sleep 1; rm -f "$T/state/say/paste-w1" "$T/state/say/box-w1"; }
+# Later than say waits: say refuses with the reason it gave before, sends no key to clear the box, and keeps its
+# record of the paste, so when the label comes in flush submits it and the next say is delivered. After the
+# CONT the case waits for the label to be drawn (up to 10 s), not a fixed time: a flush that ran on a box still
+# empty would drop the record (tl on #882).
+k0=$(wc -c < $T/keys-w1.log | tr -d ' ')
+lrc=x; frc=x; lrc2=x; lbox=x
+if [ -n "$lpid" ] && kill -STOP "$lpid"; then
+  lout=$(TEAM_ROLE=em $S -c $T/team.yaml say w1 "LATE211 past the wait" 2>&1); lrc=$?
+  kill -CONT "$lpid"
+  i=0; until lbox=$(tmux capture-pane -p -t '=tt-w1:' | grep -c -E '\[from em\] *$') || [ $i -ge 100 ]; do sleep 0.1; i=$((i + 1)); done # the box's line: the label alone
+  [ -s $T/state/say/paste-w1 ] && lrec=1 || lrec=0
+  lk=$(tail -c +$((k0 + 1)) $T/keys-w1.log | keytext)
+  fout=$(TEAM_ROLE=em $S -c $T/team.yaml flush w1 2>&1); frc=$?; sleep 1
+  lout2=$(TEAM_ROLE=em $S -c $T/team.yaml say w1 "LATE211 after the flush" 2>&1); lrc2=$?; sleep 1
+fi
+kill -CONT "$lpid" 2>/dev/null
+[ "$lrc" = 1 ] && echo "$lout" | grep -qF "the box is empty after the label's paste" && [ "$lbox" = 1 ] && [ "$lrec" = 1 ] && [ "$lk" = "[from em] " ] \
+  && [ "$frc" = 0 ] && [ "$lrc2" = 0 ] && [ "$(tail -c +$((k0 + 1)) $T/keys-w1.log | keytext)" = "[from em] "$'\r'"[from em] LATE211 after the flush"$'\r' ] \
+  && ok "a label that reaches the box after say stops waiting is refused with no key sent to clear it, its paste record is kept, flush submits it, and the next say is delivered (#211)" \
+  || { bad "say with a label later than its wait (#211) (rc=$lrc box=$lbox rec=$lrec flush=$frc rc2=$lrc2)"; echo "$lout" | tail -2; echo "$fout" | tail -2
+       tail -c +$((k0 + 1)) $T/keys-w1.log | od -c | head -6; tmux send-keys -t '=tt-w1:' C-u; sleep 1; rm -f "$T/state/say/paste-w1" "$T/state/say/box-w1"; }
+# A second say to w1, started while the first waits for its late label, waits for the seat's lock and is
+# delivered after the first, not refused: the lock's wait covers the label's wait (SAY_LOCK_WAIT, tl on #882).
+# The stand-in runs again 4 s after the first say's paste, near the end of its wait (5 to 6 s), and the second
+# say was started before that, once the first held the lock (its paste record holds its message).
+k0=$(wc -c < $T/keys-w1.log | tr -d ' '); n=$(wc -l < $T/state/messages.log)
+lrc=x; lrc2=x; lkc=x; rm -f "$T/lt-a.rc" "$T/lt-b.rc" "$T/lt-a.out" "$T/lt-b.out"
+if [ -n "$lpid" ] && kill -STOP "$lpid"; then
+  { TEAM_ROLE=em $S -c $T/team.yaml say w1 "LATE211 first of two" > $T/lt-a.out 2>&1; echo $? > $T/lt-a.rc; } & la=$!
+  i=0; until grep -qF "LATE211 first of two" "$T/state/say/paste-w1" 2>/dev/null || [ $i -ge 200 ]; do sleep 0.1; i=$((i + 1)); done
+  { TEAM_ROLE=em $S -c $T/team.yaml say w1 "LATE211 second of two" > $T/lt-b.out 2>&1; echo $? > $T/lt-b.rc; } & lb=$!
+  sleep 4; lkc=$(wc -c < $T/keys-w1.log | tr -d ' '); kill -CONT "$lpid"
+  wait $la; wait $lb; sleep 1
+  lrc=$(cat $T/lt-a.rc 2>/dev/null); lrc2=$(cat $T/lt-b.rc 2>/dev/null)
+fi
+kill -CONT "$lpid" 2>/dev/null
+line=$(tail -n +$((n + 1)) $T/state/messages.log)
+[ "$lrc" = 0 ] && [ "$lrc2" = 0 ] && [ "$lkc" = "$k0" ] \
+  && [ "$(tail -c +$((k0 + 1)) $T/keys-w1.log | keytext)" = "[from em] LATE211 first of two"$'\r'"[from em] LATE211 second of two"$'\r' ] \
+  && [ "$(printf '%s\n' "$line" | cut -f3-5)" = "w1	delivered	LATE211 first of two
+w1	delivered	LATE211 second of two" ] && [ ! -e $T/state/say/paste-w1 ] \
+  && ok "a second say started while the first waits for its late label waits for the seat's lock and is delivered after the first (#211)" \
+  || { bad "a second say during a late label's wait (#211) (rc=$lrc rc2=$lrc2 keys before the CONT=$lkc of $k0)"; tail -2 $T/lt-a.out; tail -2 $T/lt-b.out
+       tail -c +$((k0 + 1)) $T/keys-w1.log | od -c | head -6; tmux send-keys -t '=tt-w1:' C-u; sleep 1; rm -f "$T/state/say/paste-w1" "$T/state/say/box-w1"; }
 e2e_end=say # the last line: test/e2e.sh checks that the file ran to here
