@@ -60,8 +60,9 @@ Code is still to come (issue #382).
 You write a team file for your project and run `./fabrikito up`. On macOS, a new iTerm tab opens with the manager's
 seat on the left at full height, since it is the one you talk to, and the other seats in rows beside it.
 You tell the manager what you want. It turns the request into issues with acceptance criteria and hands
-each to a seat as a written brief. The engineers work in their own worktrees and open pull requests, the
-tech lead reviews them, QA checks the behavior, and the security seat looks at what is sensitive. You read
+each to a seat as a written brief. The engineers work in their own worktrees and open pull requests, and a
+tech lead reviews each one. QA and the security seat join only when the change calls for it, so a small
+docs fix waits on one review while a change to permissions or hooks gets a second look. You read
 the summaries the manager gives you and merge. You can type into any seat, from the tab or with
 `./fabrikito say <role> "..."`, and you can start only the seats a task needs, to keep the cost down
 ([Right-sizing a team](docs/right-sizing.md)).
@@ -77,12 +78,16 @@ can change any prompt.
    definition of done, branch, tools, boundaries and reviewers.
 3. **Pull request.** The engineer works on a branch in its worktree, runs the whole gate, and opens a PR
    with `Closes #<n>`. A seat held by `gate_on_stop` is also stopped at the gate.
-4. **Review.** The tech lead reviews every PR against each issue it closes and gives one verdict at an
+4. **Review.** A tech lead reviews every PR against each issue it closes and gives one verdict at an
    exact commit, `READY at <sha>` or `CHANGES NEEDED`.
-5. **Verification.** QA runs the behavior in a throwaway environment and reports pass, fail or could not
-   check, with evidence. The security seat reviews what is security-sensitive. A security point found in a
-   review is sent privately to the security seat, and the PR gets a marker that the merge procedure
-   treats as a hold until that seat clears it.
+5. **QA and security, when the risk calls for them.** Review is sized to the risk: QA or the security
+   seat joins only when the change touches permissions, hooks or merge steps, or a reviewer names a risk on
+   a `Requires:` line, and a file on the merge procedure's list of security-sensitive changes always needs
+   the security seat ([A pull request in review](docs/workflow.md#a-pull-request-in-review)). The manager
+   names the reviewers on the brief; like step 1, this is prompt and skill text. QA runs the new tests red on the old code and green on the PR, starts seats in
+   a throwaway team only for a risk the test suite cannot reach, and reports pass, fail or could not check,
+   with evidence. A security point found in any review is sent privately to the security seat, and the PR
+   gets a marker that the merge procedure treats as a hold until that seat clears it.
 6. **Your merge.** The owner merges. The manager merges only a PR the owner told it to: by a
    `/fabrikito:merge-train` the owner typed in its pane, or under a standing instruction the owner gave
    there. A seat cannot start the skill itself, and a message from another session does not count.
@@ -138,6 +143,8 @@ The reference lives in [`docs/`](docs/README.md). Start with [How it works](docs
 | [How work is tracked](docs/workflow.md) | The issues-first rule, progress notes and held security points. |
 | [The gate](docs/gate.md) | How a seat is held to the repository's checks, and one heavy run at a time. |
 | [Safety](docs/safety.md) | What the permission rules cover, and what they cannot do. |
+| [A machine account for the seats](docs/machine-account.md) | Run the seats under a separate GitHub machine account: the token, your steps, and what changes for merging. |
+| [A rented Linux host](docs/rented-linux-host.md) | Run a team on a Linux machine you rent for a period of work: what persists, credentials, `pause` and resuming. |
 | [The fabrikito plugin](docs/plugin.md) | How fabrikito's skills reach every seat. |
 | [Knowledge pages](docs/knowledge.md) | What a knowledge page is, where a fact belongs, and how a page is read, proposed and reviewed. |
 | [Pinned releases](docs/pinned-release.md) | Run a team from a checkout fixed at a release. |

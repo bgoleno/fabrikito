@@ -4,12 +4,12 @@
 # Uses the running seats. Restarts em.
 echo "--- generated settings"
 # The user's rules, in team-then-role order, without duplicates. Rules the launcher adds itself
-# (Edit denies on its own files, the Read rules on the log, say's records (#212) and the triage folder, the Read denies
+# (Edit denies on its own files, the Read rules on the log, say's records (#212), the records of the tmux server's stops (#325) and the triage folder, the Read denies
 # on the log, triage records, notes and team key (#332) of secstate, the e2e's other team beside $T/state, #197, the
 # Bash denies on tmux kill-server and kill-session, #308, with their short forms and pkill and killall tmux, #358, and the Read denies on the team file's own default
 # folder <install>/.state/tt (its key folder too, #332), which is not the folder in use: this run names its state folder in TEAM_STATE_DIR)
 # are checked separately, so they are left out of these lists.
-perms() { ruby -rjson -e 'p = JSON.parse(File.read(ARGV[0]))["permissions"] || {}; %w[deny ask allow].each { |k| l = (p[k] || []).reject { |r| r.start_with?("Edit(//", "Bash(git push ", "Bash(git -C ", "Bash(tmux ", "Bash(env ", "Bash(pkill ", "Bash(killall ") || r =~ %r{\ARead\(//.*/state/(messages\.log|(triage|say)/\*\*)\)\z} || r =~ %r{\ARead\(//.*/secstate/(messages\.log|(triage|notes|key)/\*\*)\)\z} || r =~ %r{\ARead\(//.*/\.state/tt/(messages\.log|(triage|notes|say|key)/\*\*)\)\z} }; puts "#{k}=#{l.join(" | ")}" }; puts "disable=#{p["disableBypassPermissionsMode"]}"' "$1" 2>&1; }
+perms() { ruby -rjson -e 'p = JSON.parse(File.read(ARGV[0]))["permissions"] || {}; %w[deny ask allow].each { |k| l = (p[k] || []).reject { |r| r.start_with?("Edit(//", "Bash(git push ", "Bash(git -C ", "Bash(tmux ", "Bash(env ", "Bash(pkill ", "Bash(killall ") || r =~ %r{\ARead\(//.*/state/(messages\.log|(triage|say|watch/stops)/\*\*)\)\z} || r =~ %r{\ARead\(//.*/secstate/(messages\.log|(triage|notes|key)/\*\*)\)\z} || r =~ %r{\ARead\(//.*/\.state/tt/(messages\.log|(triage|notes|say|key)/\*\*)\)\z} }; puts "#{k}=#{l.join(" | ")}" }; puts "disable=#{p["disableBypassPermissionsMode"]}"' "$1" 2>&1; }
 # rules <file> <deny|ask|allow>: one rule per line
 rules() { ruby -rjson -e 'puts((JSON.parse(File.read(ARGV[0]))["permissions"] || {})[ARGV[1]] || [])' "$1" "$2"; }
 want_em='deny=Read(//**/.env) | Bash(touch tt-deny*)
@@ -581,6 +581,12 @@ noenv=""; for r in em w1; do ruby -rjson -e 'exit(JSON.parse(File.read(ARGV[0]))
 # is off in every seat unless the team file turns it on (w2 has auto_memory: true).
 grep -qx "em CLAUDE_CODE_DISABLE_AUTO_MEMORY=1" $T/env.log && grep -qx "w1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1" $T/env.log && ok "auto memory: em and w1 run with CLAUDE_CODE_DISABLE_AUTO_MEMORY=1" || { bad "auto memory: seat environment"; grep AUTO_MEMORY $T/env.log; }
 [ "$(am < $T/state/settings/em.json)" = 'false "1"' ] && [ "$(am < $T/state/settings/w1.json)" = 'false "1"' ] && ok "auto memory: off by default in the generated settings (autoMemoryEnabled false, env CLAUDE_CODE_DISABLE_AUTO_MEMORY=1)" || { bad "auto memory: default settings"; am < $T/state/settings/em.json; am < $T/state/settings/w1.json; }
+# Agent teams (#12) are off in every seat the team file does not turn them on for: the variable is 0 in the seat's
+# settings, which outrank the owner's, so a 1 in the owner's settings or shell does not reach the seat; no teammateMode.
+at12f=""; for r in em w1; do
+  [ "$(ruby -rjson -e 's = JSON.parse(File.read(ARGV[0])); puts [s.dig("env", "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS").inspect, s.key?("teammateMode")].join(" ")' $T/state/settings/$r.json)" = '"0" false' ] || at12f="$at12f $r"
+done
+[ -z "$at12f" ] && ok "agent teams: off by default in em's and w1's generated settings (env CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=0, no teammateMode) (#12)" || bad "agent teams: default settings (#12):$at12f"
 $S -c $T/team.yaml check >/dev/null 2>&1 && [ "$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/team.yaml settings w2 | am)" = 'nil nil' ] && ok "auto memory: auto_memory: true leaves both unset, so Claude Code's own settings decide" || { bad "auto memory: w2 settings"; TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/team.yaml settings w2; }
 grep -qx "export CLAUDE_CODE_DISABLE_AUTO_MEMORY=1" $T/state/launch/em.sh && grep -qx "export CLAUDE_CODE_DISABLE_AUTO_MEMORY=1" $T/state/launch/w1.sh && ok "auto memory: the launch script exports the variable" || { bad "auto memory: launch scripts"; grep -H AUTO_MEMORY $T/state/launch/*.sh; }
 echo "$chk" | grep -qE "^em .* off +- " && echo "$chk" | grep -qE "^w1 .* off +on-stop " && echo "$chk" | grep -qE "^w2 .* \(inherit\) +- " && ok "check: MEMORY column (off for em and w1, (inherit) for w2)" || { bad "check MEMORY column"; echo "$chk" | grep -E "^(ROLE|em|w1|w2) "; }
@@ -665,6 +671,25 @@ for sp in "$RT" "$T"; do
   echo "$w2deny" | grep -qxF "Read(/$sp/state/say/**)" || sd="$sd w2-not-denied($sp)"
 done
 [ -z "$sd" ] && ok "say's record folder: Read denied to w1 and w2 (both spellings), readable by em" || { bad "say record read rules:$sd"; }
+# The state folder's records no seat writes (#325): the watcher's folder, the team's own tmux folder (socket and
+# server.pid), say's records and its refusal log get an Edit deny on every seat, em included, in both spellings.
+# The record of a stop (watch/stops/) holds cut command lines of the user's processes (owner decision on #325): a
+# Read deny on it for every seat but em, as for the message log.
+srd=""
+for sp in "$RT" "$T"; do
+  for r in em w1 w2; do
+    srdd=$(if [ $r = w2 ]; then echo "$w2deny"; else rules $T/state/settings/$r.json deny; fi)
+    for rule in "Edit(/$sp/state/watch/**)" "Edit(/$sp/state/tmux/**)" "Edit(/$sp/state/say/**)" "Edit(/$sp/state/say-refusals.log)"; do
+      printf '%s\n' "$srdd" | grep -qxF "$rule" || srd="$srd $r-lacks:$rule"
+    done
+    case $r in
+      em) printf '%s\n' "$srdd" | grep -qxF "Read(/$sp/state/watch/stops/**)" && srd="$srd em-denied-stops($sp)" ;;
+      *) printf '%s\n' "$srdd" | grep -qxF "Read(/$sp/state/watch/stops/**)" || srd="$srd $r-not-denied-stops($sp)" ;;
+    esac
+  done
+done
+[ -z "$srd" ] && ok "watch/, tmux/, say/ and say-refusals.log: Edit denied to every seat (both spellings); the stop records in watch/stops/: Read denied to w1 and w2, readable by em (#325)" \
+  || bad "the state records' denies (#325):$srd"
 # check names the Read deny for the seats that have it, and keeps it out of the protected-path count.
 # w1's team and role denies hold no Edit rule, so its protected paths are its Edit denies but the notes
 # and the auto-memory folder (#112) and the triage folder (#138), which check names on their own, and the one
@@ -1076,7 +1101,7 @@ snap() { (cd "$1" && find . -exec perl -e 'for (@ARGV) { my @s = lstat; printf "
 tmux kill-session -t '=ts-sec' 2>/dev/null
 cpd=$(cd $T/secstate && ls -d bin/claude-*/ 2>/dev/null | head -1); cpd=${cpd%/}
 [ -n "$cpd" ] || bad "no claude copy folder under $T/secstate/bin to test"
-for sd in triage notes settings launch prompts bin setup gate $cpd; do
+for sd in triage notes settings launch prompts bin setup started gate $cpd; do
   sn=$T/sentinel-${sd//\//-}; mkdir -p $sn && echo keep > $sn/kept.md && chmod 755 $sn; before=$(snap $sn)
   had=; if [ -e $T/secstate/$sd ]; then had=1; mv $T/secstate/$sd $T/secstate/$sd.real; fi
   ln -s $sn $T/secstate/$sd

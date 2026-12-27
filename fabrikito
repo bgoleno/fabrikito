@@ -23,6 +23,8 @@
 #   migrate [role...]          remove clean worktrees that are not under the configured storage
 #                              volume, so `up` recreates them there (stop the seat first)
 #   down --yes [role...]       kill seats (worktrees are kept)
+#   notify <PR> <head> <reason> tell the owner, through the notifier up recorded (notify: in the team file), that a
+#                              PR needs them or was merged; from a seat whose role has may_merge: true (docs/commands.md)
 #   pause [--yes] [--force]    stop the whole team so it can resume on another host: refuses while a seat has
 #                              work not pushed or no Status: note, or a run of the team's holds the run lock;
 #                              then runs down and writes a resume record per worktree seat (docs/commands.md)
@@ -295,7 +297,7 @@ cfg() { ruby "$RB" "$CONFIG" "$@"; }
 # stops up, migrate and check, which would make or start something there or say all is well, but not
 # the commands that stop, list or message a running team: they warn and go on (#410).
 case ${1:-} in
-  down | status | say | flush | attach | view | titles) cfg validate --missing-project-ok ;;
+  down | status | say | flush | attach | view | titles | notify) cfg validate --missing-project-ok ;;
   *) cfg validate ;;
 esac
 
@@ -1903,7 +1905,7 @@ install_line() {
 }
 
 cmd_check() {
-  local r on="not mounted" d real users how t fs fs_type fs_warn="" fs_note=""
+  local r on="not mounted" d real users how t fs fs_type fs_warn="" fs_note="" own
   volume_ok && on="mounted"
   # Linux (docs/design-linux.md, section 3): the volume's file-system type, and two warnings, neither a
   # refusal. A volume that is / is always mounted, so the line says the proof can detect no missing disk.
@@ -1940,6 +1942,9 @@ cmd_check() {
   prompts_warn=$(cfg get prompts.warning)
   [ -z "$prompts_warn" ] || echo "$prompts_warn"
   echo "reviews   : $(cfg get review.summary)"
+  # The owner's notifier (#830): its program and time limit. Every seat has an Edit deny on the program.
+  notify_s=$(cfg get notify.summary)
+  if [ "$notify_s" = none ]; then echo "notify    : none"; else echo "notify    : $notify_s, with an Edit deny on the program in every seat"; fi
   hooks_note=$(cfg get hooks.note)
   [ -z "$hooks_note" ] || echo "hooks     : $hooks_note"
   echo "bootstrap : ${BOOTSTRAP:-none}$([ -n "$BOOTSTRAP" ] && echo ' (run in each new worktree before its seat starts)')"
@@ -2040,6 +2045,14 @@ EOF
   echo
   cfg permissions_report
   cfg warnings
+  # The running seats of this team whose team file or prompt files changed since their start (#331), as
+  # status names them. A notice, not a finding: check still ends with valid.
+  own=""
+  for r in $ROLES; do
+    alive "$r" || continue
+    [ -n "$(foreign_session "$r")" ] || own="$own $r"
+  done
+  drift_notices $own
   echo "valid."
 }
 
@@ -2201,6 +2214,13 @@ cmd_up() {
       case " $UP_REFUSED " in *" $r "*) continue ;; esac
     fi
     [ -d "$dir" ] || die "working directory $dir does not exist"
+    # What this seat is started with (#331): digests of the team file and of the prompt files it names, for
+    # status and check to compare with the files there later (drift_notices). Written before this seat's
+    # settings, prompt and launch script are made from those files, so a change that lands between the two
+    # gives a notice, not none (what up read before this line, the roster and the seat's folder, is not held
+    # to that), and only for a seat that is started: one that runs keeps the record of its own start (the
+    # skip above).
+    cfg write_start_record "$r" || exit 1
     cfg project_settings "$r"
     args_q=""
     while IFS= read -r a; do args_q="$args_q $(printf '%q' "$a")"; done < <(cfg claude_args "$r")
@@ -2292,6 +2312,7 @@ cmd_up() {
     # environment as data, and the typed line is a constant that holds no byte of it. Single quotes keep that
     # line as it is in sh, bash, zsh and fish (fish takes no variable as a command name, so the line does not
     # run "$TEAM_LAUNCH" itself); the bash it starts expands the variable once, quoted, and becomes the script.
+    address_clear "$r"
     tmux_call_fresh new-session -d -s "$sess" -c "$dir" -x 220 -y 50 \
       -e "TEAM_ROLE=$r" -e "TEAM_CONFIG=$CONFIG" -e "TEAM_SCRIPT=$SELF" ${TEAM_STATE_DIR+-e "TEAM_STATE_DIR=$STATE"} \
       -e "TEAM_STATE_REAL=$sreal" -e "TEAM_STATE_HEX=$shex" -e "TEAM_CONFIG_HEX=$fhex" -e "TEAM_GITHUB=$GITHUB" -e "TEAM_LAUNCH=$launch"
@@ -2312,6 +2333,12 @@ cmd_up() {
     tmux_call send-keys -t "$tg" "bash -c 'exec \"\$TEAM_LAUNCH\"'" Enter
     echo "start  $r: $(title "$r") -> tmux session $sess ($(log_field "$dir"))"
     started=$((started + 1))
+    # The owner's notifier (#830): up records it for a role with may_merge: true, and every send uses that record.
+    # Only from outside every seat: a seat that follows a notice and restarts such a role must not change it.
+    if [ "$(cfg role "$r" may_merge)" = true ]; then
+      if in_seat; then echo "notify $r: up runs inside a seat, or cannot tell that it does not, so the notifier it recorded before is left as it is: to record it, run up of $r from a terminal outside tmux"
+      else cfg notify_write_record || exit 1; fi
+    fi
     [ -z "$pidw" ] || die "$pidw"
     sleep 1
   done
@@ -2523,7 +2550,7 @@ cmd_view() {
 }
 
 cmd_status() {
-  local r sess where d dq pid
+  local r sess where d dq pid own=""
   # The team's own server (#320): its socket, and whether a server answers there, with its pid. has-session
   # comes first, so with no server status still makes no call but has-session and each seat's lookup (see below).
   if [ -n "$OWN_SOCK_DIR" ]; then
@@ -2563,8 +2590,11 @@ cmd_status() {
   # holds status to that).
   for r in $ROLES; do
     alive "$r" || continue
-    d=$(foreign_session "$r"); [ -z "$d" ] || echo "NOTICE $r: $d"
+    d=$(foreign_session "$r"); if [ -z "$d" ]; then own="$own $r"; else echo "NOTICE $r: $d"; fi
   done
+  # This team's running seats whose team file or prompt files changed since their start (#331). No tmux call
+  # more: the loop above already asked which sessions are this team's.
+  drift_notices $own
   # This team's seats that the team file no longer names (#412): down --yes stops them.
   local lo_id lo_r lo_fx lo_s
   while IFS=$'\t' read -r lo_id lo_r lo_fx lo_s; do
@@ -2600,8 +2630,32 @@ cmd_status() {
   fi
   # The team key (#332): whether one exists and since when, never what it is; nothing with message_check off and no key.
   cfg key status
+  address_notices
+  check_notice
   watch_notice
   trace_notice
+  # The last notification that failed (#830), until a later one is sent.
+  cfg notify_notice || true
+}
+
+# One notice when the message check left lines in its failure record (#334): peers' messages that did not verify on
+# arrival, or whose check failed, each with the claimed role and why, never the text. It gives their count and the
+# time of the last, and where the file is. This is the only trace of them: the sender is told nothing. Only a regular
+# file is read, never through a link and never a FIFO, and what is printed is escaped. The count and the last line's
+# time come from one open, without following a link and without waiting, of a file whose own stat says it is regular,
+# so a link or a FIFO put there after the test is not read (sec on #894; trace_notice tests and reads in two steps).
+check_notice() {
+  local t="$STATE/message-check.log" out n last
+  [ -f "$t" ] && [ ! -L "$t" ] && [ -s "$t" ] || return 0
+  out=$(ruby --disable-gems -e 'File.open(ARGV[0], File::RDONLY | File::NOFOLLOW | File::NONBLOCK) do |f|
+      exit 1 unless f.stat.file?
+      f.binmode; n = 0; last = "".b
+      f.each_line { |l| n += 1; last = l }
+      print n, "\t", last.chomp.split("\t", 2)[0].to_s
+    end' -- "$t" 2>/dev/null) || return 0
+  n=${out%%$'\t'*}; last=${out#*$'\t'}
+  [ "${n:-0}" -gt 0 ] 2>/dev/null || return 0
+  echo "NOTICE message check: $n peer message(s) did not verify on arrival or could not be checked, the last at $(log_field "$last"): see $(log_field "$t") (docs/messaging.md, Checked on arrival)"
 }
 
 # One notice when the SendMessage hook left lines in its trace (#303): lines it did not write to the message
@@ -2614,6 +2668,30 @@ trace_notice() {
   n=$(wc -l < "$t" 2>/dev/null | tr -d ' ') && [ -n "$n" ] || return 0
   last=$(tail -n 1 "$t" 2>/dev/null | cut -f1)
   echo "NOTICE message log: $n line(s) in the trace of the SendMessage hook, each a call it did not log and why, the last at $(log_field "$last"): see $(log_field "$t") (docs/messaging.md, The message log)"
+}
+
+# drift_notices <role>...: one notice for each of these seats whose files changed since up started it (#331).
+# The caller names the running seats of this team: a seat that is down has nothing to differ from the files,
+# and another team's session was not started from this state folder. lib/team_config.rb compares each seat's
+# record (<state>/started/<role>, which up writes: write_start_record) with the files now there, and says
+# what differs. A running seat with no record, or with one that cannot be read, is named too: for it a change
+# cannot be seen. This only reads and prints: no seat is stopped, restarted or typed into, and neither a
+# notice nor a comparison that fails changes the status of the command.
+drift_notices() {
+  local out id kind what again
+  [ $# -gt 0 ] || return 0
+  out=$(cfg start_drift "$@") || { echo "NOTICE the files the running seats were started with could not be compared with the files there now (see the message above)"; return 0; }
+  [ -n "$out" ] || return 0
+  while IFS=$'\t' read -r id kind what; do
+    again="$SELF_Q -c $CONFIG_Q down --yes $id, then $SELF_Q -c $CONFIG_Q up $id"
+    case $kind in
+      changed) printf 'NOTICE %s: it was started with files that have changed since (%s). It still runs with what it was started with, and nothing restarts it. To start it with the files as they are now: %s\n' "$id" "$what" "$again" ;;
+      none) printf 'NOTICE %s: up left no record of the files it was started with (an earlier release started it, or the record was removed), so a change to them cannot be seen. A restart writes one: %s\n' "$id" "$again" ;;
+      unreadable) printf 'NOTICE %s: the record of the files it was started with cannot be read (%s), so a change to them cannot be seen. A restart writes a new one: %s\n' "$id" "$what" "$again" ;;
+    esac
+  done <<EOF
+$out
+EOF
 }
 
 # One notice per seat whose input box refused SAY_NOTICE_COUNT or more sends (#212), for the owner or the
@@ -2744,16 +2822,74 @@ ensure_claude_copy() {
 # when no claude runs in the pane, "?" when it cannot be told (exe_of_pid: lsof on macOS, /proc on
 # Linux, comparing device and inode, since both keep naming the old path after a replacement).
 seat_exe() {
-  local tty pid exe tg
-  tg=$(seat_t "$1") || { echo "?"; return; }
-  tty=$(tmux_call display-message -p -t "$tg" '#{pane_tty}' 2>/dev/null) || { echo "?"; return; }
+  local pid exe
+  pid=$(seat_claude_pid "$1")
+  case $? in
+    0) ;;
+    2) echo "-"; return ;;
+    *) echo "?"; return ;;
+  esac
+  exe=$(exe_of_pid "$pid") && [ -n "$exe" ] || { echo "?"; return; }
+  echo "$exe"
+}
+
+# seat_claude_pid <role>: the pid of the claude process on the seat's pane. Exits 2 when no claude runs there, 1
+# when it cannot be told (no session of exactly the seat's name, or tmux gave no tty).
+seat_claude_pid() {
+  local tty pid tg
+  tg=$(seat_t "$1") || return 1
+  tty=$(tmux_call display-message -p -t "$tg" '#{pane_tty}' 2>/dev/null) || return 1
   # The whole of comm, not awk's second field: on macOS comm is the executable's path, and the team's copy is
   # under the state folder, whose path may hold a space or a tab (#505).
   pid=$(ps -t "${tty#/dev/}" -o pid=,comm= |
     awk '{ p = $1; sub(/^[ \t]*[0-9]+[ \t]+/, ""); if ($0 ~ /(^|\/)claude(\.exe)?$/) { print p; exit } }')
-  [ -n "$pid" ] || { echo "-"; return; }
-  exe=$(exe_of_pid "$pid") && [ -n "$exe" ] || { echo "?"; return; }
-  echo "$exe"
+  [ -n "$pid" ] || return 2
+  echo "$pid"
+}
+
+# address_clear <role>: the seat's address record (#333), which its SessionStart hook writes and the tag hook
+# trusts, removed when up starts the seat and when down --yes stops it, so a record does not outlive the process id
+# it names. Never through a linked folder; a link at the record's path is removed, not followed. Nothing is printed.
+address_clear() {
+  [ -n "${ADDR_DIR:-}" ] || ADDR_DIR=$(cfg get state.address_dir) || return 0
+  [ -d "$ADDR_DIR" ] && [ ! -L "$ADDR_DIR" ] || return 0
+  [ -e "$ADDR_DIR/$1" ] || [ -L "$ADDR_DIR/$1" ] || return 0
+  rm -f -- "$ADDR_DIR/$1" 2>/dev/null || true
+}
+
+# address_notices: with message_check not off, one notice for each running seat whose address record (#333) the tag
+# hook would not take as its claude's: replies to that seat by its address then cost the tag hook's fallback lookup
+# (sec on #311, section 2). lib/message_tag.rb reads every record as the hook does (MessageTag.record and recorded:
+# never through a link, never from a FIFO, in one open), so status and the hook agree (sec on #877). A record passes
+# only when the hook takes it and its address is uds:<folder>/<the seat's claude's pid>.sock. It only reads.
+address_notices() {
+  local r cp pairs="" out role kind pid why a f tail
+  [ "$(cfg get message_check)" != off ] || return 0
+  [ -n "${ADDR_DIR:-}" ] || ADDR_DIR=$(cfg get state.address_dir) || return 0
+  for r in $ROLES; do
+    alive "$r" || continue
+    cp=$(seat_claude_pid "$r") || continue
+    pairs="$pairs $r=$cp"
+  done
+  [ -n "$pairs" ] || return 0
+  # Role ids and process ids only, so the words split as meant. Each line: role, kind, why, address (tab-separated;
+  # why is never empty, and the address holds no control character).
+  out=$(ruby --disable-gems "$HERE/lib/message_tag.rb" notices "$ADDR_DIR" $pairs 2>/dev/null) \
+    || { echo "NOTICE address: the seats' address records could not be checked (docs/messaging.md, Tagged messages)"; return 0; }
+  tail="the seat records its own at its next session start (docs/messaging.md, Tagged messages)"
+  while IFS=$'\t' read -r role kind why a; do
+    [ -n "$role" ] || continue
+    f=$ADDR_DIR/$role
+    pid=" $pairs "; pid=${pid#* $role=}; pid=${pid%% *}
+    case $kind in
+      none) echo "NOTICE address $role: no record of its messaging address at $(log_field "$f"); its SessionStart hook writes one (docs/messaging.md, Tagged messages)" ;;
+      unread) echo "NOTICE address $role: its record at $(log_field "$f") is not one the tag hook reads ($(log_field "$why")); $tail" ;;
+      other)
+        if [ -n "$a" ]; then echo "NOTICE address $role: its record names $(log_field "$a"), not the address of its claude (pid $pid); $tail"
+        else echo "NOTICE address $role: its record holds an address with a control character, not the address of its claude (pid $pid); $tail"; fi ;;
+      untaken) echo "NOTICE address $role: its record names $(log_field "$a"), with the process id of its claude, but the tag hook does not take it ($(log_field "$why")); $tail" ;;
+    esac
+  done <<< "$out"
 }
 
 # True when a claude process is attached to the seat's terminal. The pane's own command name is
@@ -2977,9 +3113,11 @@ GROWN_WIN="" GROWN_W="" GROWN_H="" GROWN_OPT="" LOCK_WHY=""
 
 # Grows seat $1's window if it is under SAY_MIN_COLS x SAY_MIN_ROWS and not grown yet, recording
 # what to put back, and waits for Claude Code to redraw at the new size. True only when it grew the
-# window now, so the caller knows a check is worth running again. The traps put it back on every
-# exit but SIGKILL; docs/messaging.md names the recovery for that, under `say`. Bash runs a trap once the command it is
-# waiting for returns, and every tmux call here returns at once.
+# window now, so the caller knows a check is worth running again. It is put back on every exit but
+# SIGKILL: by send_one after the delivery, by this EXIT trap when say ends early, and by say's handler for
+# HUP, INT and TERM (say_interrupted, #147), which cmd_say sets before its first delivery; docs/messaging.md
+# names the recovery for SIGKILL, under `say`. Bash runs a trap once the command it is waiting for returns,
+# and every tmux call here returns at once.
 grow_window() {
   local win w h opt i tg
   [ -z "$GROWN_WIN" ] || return 1
@@ -2997,9 +3135,6 @@ EOF
   opt=$(tmux_call show-options -w -v -t "$win" window-size 2>/dev/null) || opt=""
   GROWN_WIN=$win GROWN_W=$w GROWN_H=$h GROWN_OPT=$opt
   trap 'shrink_window' EXIT
-  trap 'shrink_window; exit 129' HUP
-  trap 'shrink_window; exit 130' INT
-  trap 'shrink_window; exit 143' TERM
   [ "$w" -ge "$SAY_COLS" ] || w=$SAY_COLS
   [ "$h" -ge "$SAY_ROWS" ] || h=$SAY_ROWS
   tmux_call resize-window -t "$win" -x "$w" -y "$h" 2>/dev/null || return 1
@@ -3029,8 +3164,81 @@ shrink_window() {
     tmux_call set-option -w -u -t "$GROWN_WIN" window-size 2>/dev/null || true
   fi
   GROWN_WIN=""
-  trap - EXIT HUP INT TERM
+  # Only grow_window's EXIT trap: HUP, INT and TERM stay with say's handler for the rest of say (#147).
+  trap - EXIT
 }
+
+# say's handler for HUP, INT and TERM (#147, sec on #132): <signal name> <exit status>. cmd_say sets it once, just
+# before its first delivery, and puts the note-only say_noted in its place when it begins its own record, so a say
+# stopped at any point from its first delivery to its record leaves exactly one record: this handler's, or cmd_say's
+# once it is written (tl and sec2 on #859). It puts a grown window back, writes the record with the status
+# INTERRUPTED and "stopped by SIG<name>" as a sixth field, releases the seat's lock, shows what say held for the
+# terminal (#128) and a notice, and exits 128 + the signal's number. For a say all, each seat tried before keeps its
+# own line and the seat in progress gets the INTERRUPTED one; with no seat in progress (before the first, between
+# two, after the last) a line for all gets it, so the log shows that the seats after its last line were not tried.
+# The message may or may not have reached the seat: the signal can land before the paste, during it, or after the
+# Enter. It reads what cmd_say put in the SAY_SIG_ variables, never cmd_say's own locals by name, which send_one and
+# deliver_one shadow (to, body), but for a say all's arrays and the held output (held, heldout), which nothing else
+# names. It prints to fd 6, say's own stderr, which cmd_say keeps there: a trap that runs inside say_send runs under
+# its 2>&7, and would print into the held file, which nobody reads after this (tl on #859). Further signals are
+# ignored while it records, so a second Ctrl-C does not cut the record, and the children it starts inherit that (an
+# ignored signal stays ignored in a subshell, where a caught one is reset). Every step may fail (set -e applies in a
+# trap's action) without stopping the rest.
+SAY_SIG_TO="" SAY_SIG_FROM="" SAY_SIG_MSG="" SAY_SIG_CUR="" SAY_SIG_LATE=""
+say_interrupted() {
+  # rec: written (this handler wrote the record) or failed (it could not).
+  local sig=$1 code=$2 lines="" lb lf ld i=0 last="" rec=written hout=""
+  trap '' HUP INT TERM
+  shrink_window || true
+  if log_unsafe; then
+    rec=failed
+  else
+    if triage_role "$SAY_SIG_TO"; then lb="[body not logged: $SAY_SIG_TO]"
+    elif triage_role "$SAY_SIG_FROM"; then lb="[body not logged: $(log_field "$SAY_SIG_FROM")]"
+    else lb=$(log_field "$SAY_SIG_MSG"); fi
+    lf=$(log_field "$SAY_SIG_FROM") ld=$(date '+%Y-%m-%dT%H:%M:%S')
+    if [ "$SAY_SIG_TO" = all ]; then
+      while [ $i -lt ${#seats[@]} ]; do
+        lines="$lines$ld"$'\t'"$lf"$'\t'"all:${seats[$i]}"$'\t'"${sstats[$i]}"$'\t'"$lb"
+        [ -z "${swhys[$i]}" ] || lines="$lines"$'\t'"$(log_field "${swhys[$i]}")"
+        lines="$lines"$'\n'
+        i=$((i + 1))
+      done
+      # The seat in progress: one the loop had not entered in seats yet (seats is appended to last).
+      [ ${#seats[@]} -eq 0 ] || last=${seats[$((${#seats[@]} - 1))]}
+      if [ -n "$SAY_SIG_CUR" ] && [ "$SAY_SIG_CUR" != "$last" ]; then
+        lines="$lines$ld"$'\t'"$lf"$'\t'"all:$SAY_SIG_CUR"$'\t'"INTERRUPTED"$'\t'"$lb"$'\t'"stopped by SIG$sig"$'\n'
+      else
+        # None in progress: stopped before the first seat was tried, between two, or after the last. One line for
+        # the say all records it, as a refused say all has one (tl on #859).
+        lines="$lines$ld"$'\t'"$lf"$'\t'"all"$'\t'"INTERRUPTED"$'\t'"$lb"$'\t'"stopped by SIG$sig"$'\n'
+      fi
+    else
+      lines="$ld"$'\t'"$lf"$'\t'"$SAY_SIG_TO"$'\t'"INTERRUPTED"$'\t'"$lb"$'\t'"stopped by SIG$sig"$'\n'
+    fi
+    # In one write, as cmd_say's record (log_append, #803); its children inherit the ignored signals.
+    printf '%s' "$lines" | log_append "$LOG" 2>/dev/null || rec=failed
+  fi
+  seat_unlock 2>/dev/null || true
+  # What send_one held for the terminal (#128): the seats cmd_say read already, then what the held file has left.
+  [ -z "$held" ] || hout=$(cat <&8 2>/dev/null) || hout=""
+  [ -z "$heldout" ] || hout="${heldout%$'\n'}${hout:+$'\n'$hout}"
+  [ -z "$hout" ] || printf '%s\n' "$hout" >&6 2>/dev/null || true
+  case $rec in
+    written) echo "say: stopped by SIG$sig before it finished; its record is in the message log, with the status INTERRUPTED (the message may or may not have reached the seat it was delivering to)" >&6 2>/dev/null || true ;;
+    failed) echo "say: stopped by SIG$sig before it finished, and its record could not be written to $(log_field "$LOG") (the message may or may not have reached the seat)" >&6 2>/dev/null || true ;;
+  esac
+  exit "$code"
+}
+
+# cmd_say's action for HUP, INT and TERM while it writes its own record (#147, tl and sec2 on #859): the first
+# signal is noted, <signal name> <exit status>, and ends say once the record is written and shown.
+say_noted() { [ -n "$SAY_SIG_LATE" ] || SAY_SIG_LATE="$1 $2"; }
+# say_quiet <command...>: runs it with HUP, INT and TERM ignored, for the subshells of cmd_say's record. A
+# subshell resets a caught trap to the default action, so say_noted would not keep a Ctrl-C to the terminal's
+# whole process group from killing a field's ruby or the append; an ignored signal stays ignored in every child.
+# Only inside $(...) or ( ): in say's own shell it would ignore them for the rest of say.
+say_quiet() { trap '' HUP INT TERM; "$@"; }
 
 # One say at a time types into a seat (#84): two pastes would mix in one box, and one say's
 # shrink_window could land in the middle of another's delivery. The lock is an flock on
@@ -3562,6 +3770,63 @@ watch_sender_refusal() {
   [ "${pane%% *}" = 0 ] && [ "${pane#* * }" = "$tty" ] || echo "TEAM_ROLE 'fabrikito' is the memory watcher's, for its notices from its own session's pane ($MEMW_SESS), and this say runs on another terminal ($(log_field "$tty"))"
 }
 
+# Whether this shell is inside a seat (#830): TEAM_ROLE or TEAM_CONFIG set when fabrikito started (team_shell),
+# or say's walk up this process's ancestors (caller_seat, #41) finds a seat or cannot tell. up from inside a seat
+# leaves the notifier record as it is. Part B of the merge policy (#828) uses this same test, so it is the one
+# place to change.
+in_seat() {
+  # team_shell, not TEAM_CONFIG itself: fabrikito exports TEAM_CONFIG for the seats it starts, before this runs.
+  [ -z "$team_shell" ] || return 0
+  local r
+  r=$(caller_seat) || return 0
+  [ -n "$r" ]
+}
+
+# fabrikito notify <PR> <head> <reason> (#830): runs the notifier up recorded, with a message the launcher writes.
+# Only from a seat whose role has may_merge: true (TEAM_ROLE), as an accident guard; part B narrows it to
+# merge.roles. lib/notify.rb checks the arguments, the record, its program (by the rule check uses) and the
+# message, and keeps the once-per-key record and the failure log; this runs the program, with no shell, stdin
+# from /dev/null, in / (outside every worktree), its output into a file, in a process group of its own that the
+# time limit stops whole (run_group_limited).
+cmd_notify() {
+  local r=${TEAM_ROLE:-} plan st=0 st_rc=0 tmo="" msg="" devino="" line i=0 out res
+  local -a argv=()
+  [ $# -eq 3 ] || die "usage: $SELF_Q -c $CONFIG_Q notify <PR> <head> <reason>"
+  [ -n "$r" ] || die "notify is run by a seat whose role has may_merge: true, and TEAM_ROLE is not set"
+  case " $ROLES " in *" $r "*) ;; *) die "notify: TEAM_ROLE '$(log_field "$r")' is not a role of this team" ;; esac
+  [ "$(cfg role "$r" may_merge)" = true ] || die "notify: role $r does not have may_merge: true, so it may not notify the owner"
+  # The record and the once-per-key ledger are the team's, in its state folder: a TEAM_STATE_DIR or a -c that
+  # disagrees with the seat's own is refused, not followed (as up, down, migrate and pause refuse it).
+  refuse_state_mismatch notify 0
+  # A seat's shell has TEAM_CONFIG, as it has TEAM_ROLE (up sets both in every seat's session): without it, a -c
+  # could name any team file, and with it the state folder whose record would run.
+  [ -n "$SEAT_CONFIG" ] || die "notify is run by a seat whose role has may_merge: true, and TEAM_CONFIG is not set (a seat's shell has it)"
+  if [ "$(real_path "$SEAT_CONFIG" 2>/dev/null)" != "$(real_path "$CONFIG" 2>/dev/null)" ]; then
+    die "notify: the team file given, $(log_field "$CONFIG"), is not this seat's own ($(log_field "$SEAT_CONFIG"), TEAM_CONFIG as the seat started): notify uses the seat's team, so run it without -c"
+  fi
+  plan=$(cfg notify_prepare "$1" "$2" "$3") || st=$?
+  case $st in
+    0) ;;
+    3) printf '%s\n' "$plan"; return 0 ;;
+    4) printf '%s\n' "$plan" >&2; exit 1 ;;
+    *) exit 1 ;;
+  esac
+  # The time limit, the message, the program's device and inode, then its real path and its arguments, one per line.
+  while IFS= read -r line; do
+    case $i in 0) tmo=$line ;; 1) msg=$line ;; 2) devino=$line ;; *) argv+=("$line") ;; esac
+    i=$((i + 1))
+  done <<<"$plan"
+  case $tmo in '' | *[!0-9]*) die "notify: the plan from lib/notify.rb has no time limit" ;; esac
+  [ ${#argv[@]} -gt 0 ] || die "notify: the plan from lib/notify.rb names no program"
+  out=$(mktemp "${TMPDIR:-/tmp}/fabrikito-notify.XXXXXX") || die "could not make a temporary file for the notifier's output"
+  case $devino in *[!0-9:]* | '' | *:*:*) die "notify: the plan from lib/notify.rb has no device and inode for the program" ;; esac
+  res=$(cd / && run_group_limited "$tmo" "$out" "$devino" "${argv[@]}" "$msg")
+  case $res in timeout) st=timeout ;; "exit "*) st=${res#exit } ;; *) st=unknown ;; esac
+  cfg notify_done "$1" "$2" "$3" "$st" "$out" || st_rc=$?
+  rm -f "$out"
+  return "$st_rc"
+}
+
 cmd_say() {
   # Before anything else, tmux, caller_seat and the log included (#105).
   if [ "${1:-}" = --default-socket ]; then shift; else refuse_default_tmux say "type into seats"; fi
@@ -3647,6 +3912,17 @@ cmd_say() {
   if [ -n "$held" ]; then
     if { exec 7>"$held" 8<"$held"; } 2>/dev/null; then rm -f "$held"; else rm -f "$held"; held=""; fi
   fi
+  # From here to the record, HUP, INT and TERM go to say_interrupted (#147): what it needs is set first, say's own
+  # stderr among it, kept on fd 6 (see say_interrupted).
+  if [ -z "$why" ]; then
+    SAY_SIG_TO=$to SAY_SIG_FROM=$from SAY_SIG_MSG=$* SAY_SIG_CUR="" SAY_SIG_LATE=""
+    # Not { exec 6>&2; } 2>/dev/null: inside that group fd 2 is /dev/null, so fd 6 would be too. A closed stderr
+    # fails the test (its error goes nowhere), and fd 6 is then /dev/null.
+    if : >&2; then exec 6>&2; else exec 6>/dev/null; fi
+    trap 'say_interrupted HUP 129' HUP
+    trap 'say_interrupted INT 130' INT
+    trap 'say_interrupted TERM 143' TERM
+  fi
   if [ -n "$why" ]; then
     rc=1
   elif [ "$to" = all ]; then
@@ -3656,6 +3932,7 @@ cmd_say() {
     # of it is still shown after the log, in the order it was printed.
     for r in $ROLES; do
       [ "$r" = "$from" ] && continue
+      SAY_SIG_CUR=$r
       sst=delivered; say_send "$r" "$label" "$text" || { sst=NOT-DELIVERED; rc=1; }
       chunk=""; [ -z "$held" ] || chunk=$(cat <&8)
       [ -z "$chunk" ] || heldout="$heldout$chunk"$'\n'
@@ -3667,7 +3944,10 @@ cmd_say() {
           [ -n "$swhy" ] || swhy="?"
         fi
       fi
-      seats[${#seats[@]}]=$r; sstats[${#sstats[@]}]=$sst; swhys[${#swhys[@]}]=$swhy
+      # seats last: say_interrupted reads sstats and swhys for each entry of seats, so a signal between these three
+      # never finds one unset (set -u), and a seat not in seats yet is the one in progress (tl and sec2 on #859).
+      sstats[${#sstats[@]}]=$sst; swhys[${#swhys[@]}]=$swhy; seats[${#seats[@]}]=$r
+      SAY_SIG_CUR=""
     done
   else
     say_send "$to" "$label" "$text" || rc=1
@@ -3678,7 +3958,15 @@ cmd_say() {
   # sixth field, the reasons send_one gave (#289). $to is a role id or all; $from comes from TEAM_ROLE,
   # which nothing validates, so it is escaped too.
   # A failed append must not lose the terminal message in turn, so it is noted, not fatal, here.
-  if log_unsafe; then
+  # From here the record is this one, and a signal is only noted (say_noted): say ends with its status once the
+  # record is written and what it held is shown (tl and sec2 on #859). The handler here would leave no record (it
+  # ends say before this write) or two (if it ran after it). Each subshell below starts with the three signals
+  # ignored (say_quiet), so a Ctrl-C to the terminal's process group cuts neither a field nor the append either,
+  # but in the instant between a subshell's start and its trap.
+  trap 'say_noted HUP 129' HUP
+  trap 'say_noted INT 130' INT
+  trap 'say_noted TERM 143' TERM
+  if (say_quiet log_unsafe); then
     lrc=1
   else
     # A say to or from a security seat, one that holds the triage folder, is logged without its body
@@ -3686,33 +3974,38 @@ cmd_say() {
     # recipient and status, and the marker names the recipient when it is one, else the sender. Refused
     # and failed says count too: the text was typed either way. A say to all is not one to them.
     if triage_role "$to"; then body="[body not logged: $to]"
-    elif triage_role "$from"; then body="[body not logged: $(log_field "$from")]"
-    else body=$(log_field "$*"); fi
+    elif triage_role "$from"; then body="[body not logged: $(say_quiet log_field "$from")]"
+    else body=$(say_quiet log_field "$*"); fi
     # Every field is escaped (each a ruby run) and the whole record built first, then log_append writes it in
     # one write, so another append (the SendMessage hook, another say) lands before or after it, never inside
     # it: not between two parts of a line (sec on #800), nor inside a line over 1 KB, which bash 3.2's printf
     # wrote in 1 KB pieces (#803). A say all that tried the seats is one record of one line per seat.
-    lfrom=$(log_field "$from") ldate=$(date '+%Y-%m-%dT%H:%M:%S')
+    lfrom=$(say_quiet log_field "$from") ldate=$(say_quiet date '+%Y-%m-%dT%H:%M:%S')
     if [ ${#seats[@]} -gt 0 ]; then
       # The body is the same on each: a say to all is not one to a security seat, so all:sec keeps
       # it, as the say all line did.
       lines="" i=0
       while [ $i -lt ${#seats[@]} ]; do
         lines="$lines$ldate"$'\t'"$lfrom"$'\t'"all:${seats[$i]}"$'\t'"${sstats[$i]}"$'\t'"$body"
-        [ -z "${swhys[$i]}" ] || lines="$lines"$'\t'"$(log_field "${swhys[$i]}")"
+        [ -z "${swhys[$i]}" ] || lines="$lines"$'\t'"$(say_quiet log_field "${swhys[$i]}")"
         lines="$lines"$'\n'
         i=$((i + 1))
       done
     else
-      lines="$ldate"$'\t'"$lfrom"$'\t'"$to"$'\t'"$([ "$rc" -eq 0 ] && echo delivered || echo NOT-DELIVERED)"$'\t'"$body"$'\n'
+      # The status without a subshell: one here would start with the signals' default actions (say_quiet).
+      if [ "$rc" -eq 0 ]; then sst=delivered; else sst=NOT-DELIVERED; fi
+      lines="$ldate"$'\t'"$lfrom"$'\t'"$to"$'\t'"$sst"$'\t'"$body"$'\n'
     fi
     # Why the append failed names the log's path, so it is caught and shown escaped, as the note below
     # shows the path (#744).
-    lerr=$(printf '%s' "$lines" | log_append "$LOG" 2>&1) || lrc=$?
-    [ -z "$lerr" ] || printf '%s\n' "$(log_field "$lerr")" >&2
+    lerr=$(trap '' HUP INT TERM; printf '%s' "$lines" | log_append "$LOG" 2>&1) || lrc=$?
+    [ -z "$lerr" ] || printf '%s\n' "$(say_quiet log_field "$lerr")" >&2
   fi
   # Read in full before writing, so that nothing is written to the terminal when nothing was held.
-  [ -z "$held" ] || { out=$(cat <&8); exec 7>&- 8<&-; }
+  [ -z "$held" ] || { out=$(say_quiet cat <&8); exec 7>&- 8<&-; }
+  # The record is written: a signal from here ends say as it would without the handler (#147); one noted
+  # meanwhile ends it below, once what say has to show is shown.
+  trap - HUP INT TERM
   [ -z "$heldout" ] || out="${heldout%$'\n'}${out:+$'\n'$out}"
   if [ -n "$why" ]; then echo "not delivered: $why" >&2; fi
   if [ -n "$out" ]; then printf '%s\n' "$out" >&2; fi
@@ -3721,7 +4014,13 @@ cmd_say() {
   if [ "$lrc" != 0 ]; then
     if [ "$rc" = 0 ]; then out=delivered; elif [ "$to" = all ]; then out="not delivered to every seat"; else out="not delivered"; fi
     echo "say: this say's record could not be written to $(log_field "$LOG")$(log_unsafe && echo ', a symlink, a FIFO or a hard link') (the message was $out)" >&2
-    return 1
+    rc=1
+  fi
+  # A signal noted while the record was written (say_noted) ends say now, with the status the handler gives.
+  if [ -n "$SAY_SIG_LATE" ]; then
+    if [ "$lrc" = 0 ]; then out="; its record is in the message log"; else out=""; fi
+    echo "say: stopped by SIG${SAY_SIG_LATE% *} while it wrote its record$out" >&2 || true
+    exit "${SAY_SIG_LATE#* }"
   fi
   return "$rc"
 }
@@ -4147,7 +4446,9 @@ cmd_down() {
     echo "killed the memory watcher ($MEMW_SESS)"
   fi
   # Each seat's session by its id, and only the one named exactly as the seat (seat_t, #709).
+  # A seat's address record (#333) goes with --yes, whether or not the seat runs.
   for r in $roles; do
+    [ $yes -eq 0 ] || address_clear "$r"
     tg=$(seat_t "$r") || continue
     if [ $yes -eq 1 ]; then
       tmux_call kill-session -t "$tg"
@@ -4555,5 +4856,6 @@ case "${1:-}" in
   migrate) shift; cmd_migrate "$@" ;;
   down) shift; cmd_down "$@" ;;
   pause) shift; cmd_pause "$@" ;;
-  *) sed -n '3,44p' "$0" | sed 's/^# \{0,1\}//'; exit 64 ;;
+  notify) shift; cmd_notify "$@" ;;
+  *) sed -n '3,46p' "$0" | sed 's/^# \{0,1\}//'; exit 64 ;;
 esac

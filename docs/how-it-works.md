@@ -13,12 +13,14 @@ This page shows how the parts fit together. Each section links to the page with 
 
 | Part | What it is |
 |---|---|
-| `fabrikito` | The launcher. Every command (`check`, `up`, `view`, `titles`, `status`, `say`, `flush`, `attach`, `migrate`, `down`) is a function in it. `run-exclusive` hands over to `lib/run_exclusive.rb` before any team file is read. |
+| `fabrikito` | The launcher. Every command (`check`, `up`, `view`, `titles`, `status`, `say`, `flush`, `attach`, `migrate`, `down`, `pause`, `notify`) is a function in it. `run-exclusive` hands over to `lib/run_exclusive.rb` before any team file is read. |
 | `lib/run_exclusive.rb` | `fabrikito run-exclusive`: runs one heavy command at a time on the host, or as many at once as `run-exclusive.slots` allows. See [One heavy run at a time](gate.md#one-heavy-run-at-a-time). |
 | `lib/team_config.rb` | Reads and validates the team file, and generates what each seat is started with: its prompt, kickoff, settings (permission rules and hooks) and claude flags. `fabrikito` calls it for every value. |
 | `lib/from_label.rb` | Reads a `[from ...]` label as a reader sees it (look-alike letters, invisible and blank characters). The team file's check of a kickoff and `prompts.project` and `say`'s check of a message line share it. See [Messaging](messaging.md). |
+| `lib/notify.rb` | The owner's notifier ([#830](../../../issues/830)): the team file's `notify` key, the record `up` keeps of it, and what `fabrikito notify` checks, sends and logs. Mixed into the team file's reader. |
 | `lib/platform.sh` | The platform layer: sets `FAB_OS` (`macos` or `linux`) and `FAB_ARCH` (the machine, from `uname -m`) and holds a function for each operation whose form differs between macOS and Linux (`stat`, `date`, the SHA-256 tool, in-place `sed`, copies, a process's executable and working folder). `fabrikito` loads it first and refuses any other platform. |
 | `lib/platform.rb` | The platform layer's Ruby half: the platform, the mount table, whether a path is mounted, the removable-volume roots, path folding, the run lock's folder and the host's id. |
+| `lib/message_tag.sh`, `lib/message_tag.rb` | The message check's tag ([#333](../../../issues/333)), hooks a seat has when the team file's `message_check` is not `off`: a message to a teammate goes out with a tag line made with the team key, and each seat records its messaging address. See [Tagged messages](messaging.md#tagged-messages). |
 | `lib/session_start.sh` | A `SessionStart` hook: shows a seat its progress note and the state of its working directory. |
 | `lib/log_message.sh` | A `PostToolUse` and `PostToolUseFailure` hook on `SendMessage`: writes each message a seat sends to the message log. |
 | `lib/stop_gate.sh` | A `Stop` hook: runs the repository's gate when a seat ends a turn with uncommitted work. |
@@ -136,7 +138,37 @@ whether `down` did it ([#324](../../../issues/324)).
   (`watcher: running, pid <n>`).
 - **Where the record is.** `<state>/watch/stops/<time>.txt`, owner-only, one file per stop: the time the
   watcher saw it, its check interval (how much earlier the stop may have come), the socket, the server's
-  pid and start time, how long it ran, the team file, and the class.
+  pid and start time, how long it ran, the team file, and the class. Every seat's settings deny editing
+  `<state>/watch/`, and every seat but the EM reading `stops/`, since a snapshot holds other processes'
+  command lines (the owner's decision on [#325](../../../issues/325)): a seat looking into a stop asks the EM for the lines.
+- **The process snapshot** ([#325](../../../issues/325)). The record of an `unexpected` stop ends with a
+  `processes:` line and one line per process: what was running a moment after the stop. It never says who
+  made the call: tmux logs no `kill-server`, and the process that made it is usually gone by then. What is
+  left is the script still running and the folder it runs in, which names the seat. The record of when is
+  written first and again with the snapshot, so a listing that hangs or fails leaves it whole.
+  - **Which processes:** the user's own whose command is `tmux`, `fabrikito` (or `factory.sh`), `test/e2e.sh`
+    or `test/live-env.sh` (also when a shell or an interpreter runs it, as for a stand-in script), or whose
+    first three arguments after that name the team's socket. The match is on the command and its first
+    arguments, never the whole line: every seat's `claude` carries its prompt as one argument, and the
+    prompt names tmux, so a match on the whole line would list every seat of every team. Words are split at
+    spaces, so a command whose path holds a space is matched by its first word only. A command run through
+    `env` is matched past its `NAME=value` words, and those words stay in the line the record gives. Under a
+    shell or an interpreter, only words that start with `-` are skipped, so an option's value is taken for the
+    command (`bash -o pipefail ./fabrikito` is matched as `pipefail`, and not listed).
+  - **Each line:** the pid, the parent pid, the start time in UTC, the working folder (`?` when it cannot be
+    read: `/proc/<pid>/cwd` on Linux, `lsof` on macOS), and the command line as `ps` gives it, cut to 300
+    characters with `...` after a cut, every value escaped. Never the environment. At most 200 processes,
+    then a line saying how many more matched. On macOS, `ps` and `lsof` run in the C locale and print a
+    character outside ASCII in their own escaped forms (`é` as `M-CM-)` from `ps`, `\xc3\xa9` from `lsof`),
+    so such a path shows in that form, and a socket path holding one is matched by name only.
+  - **Its limit:** 5 seconds for the whole snapshot, the working folders included. A listing that takes longer
+    is stopped (a KILL to its process group; the watcher does not wait for it to end), and the record says
+    `processes: not listed: the process listing did not finish within 5 s`; one that cannot run or fails
+    says `processes: not listed: ps could not run or failed`; any other error, `processes: not listed: the
+    snapshot failed (<error>)`; with no match, `processes: none of the user's processes matched`. A working
+    folder not read in time is `?`. An `expected` stop has no snapshot.
+  - **While it is taken** (well under a second on a normal host, 5 seconds at most), the watcher still holds
+    its lock, so a `status` or an `up` in that moment does not yet show the stop's notice; the next one does.
 - **What each class means.**
   - `expected`: `down` stopped the last of the team's seats, and the server ended with them. The record
     names who ran `down`: a role (from `TEAM_ROLE`), or a shell with no `TEAM_ROLE` (your terminal, or a
@@ -248,6 +280,7 @@ hook is installed into your own settings.
 | `SessionStart` | `lib/session_start.sh` | At startup, on resume, after `/clear` and after a compaction (no matcher). | Every seat. |
 | `PostToolUse` and `PostToolUseFailure`, matcher `SendMessage` | `lib/log_message.sh` | After each `SendMessage` the seat sends, whether it succeeded or failed. | Every seat. |
 | `Stop` | `lib/stop_gate.sh` | Each time the seat ends a turn. | Only roles with `gate_on_stop: true`. |
+| `PreToolUse`, matcher `SendMessage`; `SessionStart` (no matcher) and `SessionEnd` | `lib/message_tag.sh` | Before each `SendMessage`, it adds the tag line to a message to a teammate, when it can make one, and in a seat the team file sets to auto mode it also allows that send, which auto mode then does not review: the one hook here that approves a call. At each session start it records the seat's messaging address, and at the session's end it removes that record if it is this session's. | Every seat, when `message_check` is not `off` ([Tagged messages](messaging.md#tagged-messages)). |
 
 - **`session_start.sh`** prints the seat's progress note, its branch, its uncommitted files and its
   last 10 commits, and Claude Code adds that to the seat's context. So a seat that restarts, or loses
@@ -322,7 +355,7 @@ carried to another host.
 | Kind | Files | On another host |
 |---|---|---|
 | Written by the seats and the team | `notes/` (the progress notes), `messages.log`, `messages-trace.log` and `say-refusals.log`, `triage/` (the security-triage records), `resume/` (the records `pause` writes, one per worktree seat), and any plans or records the team keeps in the folder | Moves as it is. A seat finds its note there, as after a restart. |
-| Made again by `up` | `launch/`, `prompts/` and `settings/` (rewritten at every start), `setup/` (the mark that a worktree's `repo.copy` and `repo.bootstrap` ran, which names that worktree's real path), `gate/` (the stop gate's count for each session) and `team-file` (the record of the team file that started the folder, [#646](../../../issues/646)) | Need not move. `up` writes them again. A worktree `up` makes is always set up; the mark counts only for a worktree that is already there, and a mark naming a path on the old host matches none here. A `team-file` record naming the team file's path on the old host is no obstacle in the folder that team file names itself (its `state:`, or the default): `check` and `status` do not read it, and `up` records the file's path on this host. In that folder only a `say` or `flush` labelled `live-test` reads it, and that one is refused there anyway. A run that `TEAM_STATE_DIR` points at the folder reads such a record as another team file's, and is refused there until `up` has run once with the team file. |
+| Made again by `up` | `launch/`, `prompts/` and `settings/` (rewritten at every start), `started/` (for each seat, the digests of the team file and the prompt files it was started with, which `status` and `check` compare with the files there now, [#331](../../../issues/331)), `setup/` (the mark that a worktree's `repo.copy` and `repo.bootstrap` ran, which names that worktree's real path), `gate/` (the stop gate's count for each session) and `team-file` (the record of the team file that started the folder, [#646](../../../issues/646)) | Need not move. `up` writes them again. A worktree `up` makes is always set up; the mark counts only for a worktree that is already there, and a mark naming a path on the old host matches none here. A `team-file` record naming the team file's path on the old host is no obstacle in the folder that team file names itself (its `state:`, or the default): `check` and `status` do not read it, and `up` records the file's path on this host. In that folder only a `say` or `flush` labelled `live-test` reads it, and that one is refused there anyway. A run that `TEAM_STATE_DIR` points at the folder reads such a record as another team file's, and is refused there until `up` has run once with the team file. |
 | About the old seats, left as they are | `say/box-<role>` and `say/paste-<role>` (`say`'s records of a seat's input box that held text, and of a paste not yet submitted) | Leave them out of the copy, or remove them by those names before the first `up`. `up` does not touch them: only a delivered `say` or a `flush` to that seat removes them. A record carried with the folder describes the old host's seat, so `status` can show a NOTICE of a full input box, with a hint to flush it, for the new seat that never held that text. The rest of `say/` is its locks, which need not move. |
 | This host's only | `bin/claude-<version>-<os>-<machine>/` (the team's copy of claude), `watch/` (the watcher's records: the tmux server's pid, down's mark), `tmux/` (the socket of the team's own server, and `server.pid`), and the run lock's files when `FABRIKITO_RUN_LOCK` names one in this folder (`<lock>`, `<lock>.holder`, `<lock>.queue/`) | Need not move. A copy of claude from a host of another platform is ignored: each copy names the platform it is for, and `up` makes this host's own. A copy from another host of the same platform is at this host's own path, so `up` checks it as any copy there: it uses it if it is the shared file byte for byte, and otherwise stops with no seat started on it, until it is removed ([Updating Claude Code](updating-claude-code.md)). Leave `bin/` out of the copy. The watcher's and the run lock's records hold this host's id beside each pid, and a record from another host names no process here: `status` and `up` give no notice of another host's server, and a waiting run names no holder from another host. A socket or `server.pid` left in `tmux/` names no server here, as after a crash. |
 
@@ -351,8 +384,9 @@ The move, end to end:
    `./fabrikito pause --yes` checks that every seat's note is there and its work is pushed, and that no
    run of the team's holds the run lock, then runs `down` and writes a resume record for each worktree
    seat in `resume/`: its branch, head, base and remote ([Commands](commands.md#the-commands)).
-3. **Carry the state folder** to the new host, without `bin/`, `say/box-*` and `say/paste-*`. With
-   `rsync`, from the old host:
+3. **Carry the state folder** to the new host, without `bin/`, `say/box-*` and `say/paste-*`. If those
+   two were carried anyway, remove them from your own terminal before the first `up`, not from a seat: every
+   seat's settings deny editing `say/` ([#325](../../../issues/325)). With `rsync`, from the old host:
 
    ```sh
    rsync -a --exclude '/bin/' --exclude '/say/box-*' --exclude '/say/paste-*' \
@@ -380,6 +414,7 @@ The move, end to end:
    key it may set:
    - `repo.path`, `storage.volume`, `storage.root` and `state`;
    - `sessions.claude.wrapper`;
+   - `releases`, the folder of release checkouts on this host ([Pinned releases](pinned-release.md));
    - each seat's `roles.<id>.tmpdir`;
    - each `project` seat's `roles.<id>.workdir.path`: the team file's path is the old host's folder,
      which may be missing on the new host, or be another folder at the same path there;
