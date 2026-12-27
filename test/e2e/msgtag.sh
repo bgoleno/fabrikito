@@ -236,7 +236,7 @@ n915a=$(sed -n 's/^  INPUT_MODES = %w\[\(.*\)\]\.freeze$/\1/p' $SRC/lib/message_
 [ -z "$n915" ] && ok "acceptEdits and dontAsk get the changed input alone, never an allow, by name and by a recorded address, in warn, in enforce and in a seat not set to auto, and the tag verifies; check's modes are the hook's (#915)" \
   || bad "acceptEdits and dontAsk get the changed input alone, never an allow, by name and by a recorded address, in warn, in enforce and in a seat not set to auto, and the tag verifies; check's modes are the hook's (#915):$n915"
 # Auto mode in a seat its team file does not set to auto (no --auto-allowed: a mode from Claude Code's own settings,
-# or one switched into in the session): no allow, and no tag, as for a mode the hook was not checked in. The other
+# or one switched into in the session): no allow, and no tag, as for a mode outside INPUT_MODES. The other
 # modes of such a seat are tagged as before.
 mtin tt-em "in auto, not set by the team file" auto; MT_AUTO= mtrun; o1=$out; r1=$rc; MT_AUTO= MT_MODE=enforce mtrun
 n333am="in auto mode, a seat its team file does not set to auto gets no answer in warn and a deny in enforce, never an allow (#333)"

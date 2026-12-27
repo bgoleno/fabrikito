@@ -532,9 +532,9 @@ receiving seat checks it ([Checked on arrival](#checked-on-arrival)).
   to auto mode with a `deny` or `ask` rule on `SendMessage`: whether the hook's `allow` overrides such a
   rule has not been checked. `check` reads the team file's rules only, not those in Claude Code's own
   settings files. A seat whose mode is inherited from Claude Code's own settings is not refused; the hook
-  tags nothing in a mode it was not checked in, and allows nothing in auto mode.
+  tags nothing in a mode outside the five it tags in, and allows nothing in auto mode.
 - **A tag that cannot be made:** no key; a key that is a link, a FIFO, not this user's, not owner-only,
-  hard-linked or not 32 bytes, or in a folder that is a link, not this user's or not owner-only; a mode the hook was not checked in; or auto mode in a seat the team file
+  hard-linked or not 32 bytes, or in a folder that is a link, not this user's or not owner-only; a mode outside the five the hook tags in; or auto mode in a seat the team file
   does not set to it. In `warn` the message goes out
   untagged. In `enforce`, which `check` and `up` refuse in this version, the send is denied with the
   reason, which the seat sees, and so is a send whose hook fails (its ruby killed, missing or exiting with
@@ -632,7 +632,7 @@ line of context for it. It never blocks a message: `warn` marks, it does not dro
   does not say `but delivered by`; a line inside a message never counts; an id named by both a verified and a
   NOT verified line counts for neither; a NOT verified line that says `and <k> more` names every id in the
   messages it arrived with. So in `warn` a teammate's message that went out untagged (no key, a
-  permission mode the tag hook was not checked in, or hooks switched off in the user's settings) does not
+  permission mode outside the five the tag hook tags in, or hooks switched off in the user's settings) does not
   count, and a seat with hooks switched off counts no message at all, since nothing names one; `check`'s
   hooks line says so.
 - **A check that fails** (no key, a key that fails the tag's tests, ruby that does not start, is killed or
