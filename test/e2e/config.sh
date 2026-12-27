@@ -1050,7 +1050,7 @@ echo "--- suggested commands quote every path, and a path resolves against the c
 # name holds a space and a ', with a team file in its teams/ folder (the checkout's own path can hold neither:
 # the run refuses one at entry). A copy, not a link: a link to the file is the real install (#263).
 q_d="$T/q it's"; QS="$q_d/inst/fabrikito"; QF="$q_d/inst/teams/team.yaml"; QL="$q_d/inst/test/live-env.sh"
-mkdir -p "$q_d/inst/teams" "$q_d/tf" $T/qproj && cp $SRC/fabrikito "$QS" && cp $SRC/factory.sh "$q_d/inst/factory.sh"
+mkdir -p "$q_d/inst/teams" "$q_d/tf" $T/qproj && cp $SRC/fabrikito "$QS"
 for p in lib roles plugin test; do ln -s $SRC/$p "$q_d/inst/$p"; done
 sed -e 's/^team: tcp$/team: tq/' -e 's/prefix: tcp }/prefix: tq }/' $T/cp.yaml > "$QF"
 echo "  b: { title: B, workdir: { type: project, path: $T/qproj }, prompt_text: \"p\" }" >> "$QF"
@@ -1116,7 +1116,7 @@ qsrc=$(sed -E 's/shell_q "\$(SELF|CONFIG|REPO|HERE\/test\/live-env\.sh)"//g; s/T
 [ -z "$qsrc" ] && ok "no message in the launcher's source names the launcher, the team file after -c, the live-test helper or repo.path after git -C unquoted" \
   || { bad "the launcher's source prints a path unquoted in a suggested command"; echo "$qsrc" | cut -c1-150; }
 # Control: in plain folders the same two lines of up print what they printed before, character for character.
-mkdir -p $T/cda/inst/teams && cp $SRC/fabrikito $T/cda/inst/fabrikito && cp $SRC/factory.sh $T/cda/inst/factory.sh
+mkdir -p $T/cda/inst/teams && cp $SRC/fabrikito $T/cda/inst/fabrikito
 for p in lib roles plugin test; do ln -s $SRC/$p $T/cda/inst/$p; done
 sed -e 's/^team: tcp$/team: tqp/' -e 's/prefix: tcp }/prefix: tqp }/' $T/cp.yaml > $T/cda/inst/teams/team.yaml
 out=$(TEAM_STATE_DIR=$T/state-qp $T/cda/inst/fabrikito up --no-view 2>&1); rc=$?
@@ -1146,9 +1146,6 @@ out=$(cd $T/cda && CDPATH=$T/cdb inst/fabrikito -c $T/cda/sub/t.yaml check 2>&1)
 cd_ok sub/t.yaml && ok "a launcher called by a relative path with CDPATH exported finds its own folder, not one CDPATH names" || { bad "a launcher called by a relative path with CDPATH exported (rc=$rc)"; echo "$out" | tail -3 | cut -c1-300; }
 out=$(cd $T/cda && CDPATH=$T/cdb lnk/fab -c $T/cda/sub/t.yaml check 2>&1); rc=$?
 cd_ok sub/t.yaml && ok "a launcher called through a relative link with CDPATH exported resolves the link from its own folder" || { bad "a launcher called through a relative link with CDPATH exported (rc=$rc)"; echo "$out" | tail -3 | cut -c1-300; }
-out=$(cd $T/cda && CDPATH=$T/cdb inst/factory.sh -c $T/cda/sub/t.yaml check 2>&1); rc=$?
-cd_ok sub/t.yaml && echo "$out" | grep -qxF "factory.sh is deprecated; use fabrikito" \
-  && ok "factory.sh called by a relative path with CDPATH exported finds fabrikito next to it" || { bad "factory.sh called by a relative path with CDPATH exported (rc=$rc)"; echo "$out" | tail -3 | cut -c1-300; }
 # A team file path that starts with a dash is a path, never an option of cd, dirname or basename.
 out=$(cd $T/cda && $S -c -t/t.yaml check 2>&1); rc=$?
 cd_ok -t/t.yaml && ok "check reads a relative team file in a folder whose name starts with a dash" || { bad "check of a team file in a folder whose name starts with a dash (rc=$rc)"; echo "$out" | tail -3; }
