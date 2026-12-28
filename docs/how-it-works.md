@@ -210,9 +210,11 @@ above: its name, its session and its files are its own.
   session's name (the role id `watch`, or a `roles.<id>.session` of `<prefix>-watch`).
 - **What `status` says.** `memory watcher: running, pid <n> (session <prefix>-watch; ...)`. While a seat of
   the team runs and the session does not, `status` says the memory watcher is missing, and the next `up`
-  starts it again. When a `remain-on-exit` kept its session after the watcher ended, `status` says it stopped,
-  and the next `up` ends that session and starts it again. `down` stops it with the team's last seat; a `down`
-  of some seats leaves it running.
+  starts it again. When a `remain-on-exit` kept its session after the watcher ended, or another window opened
+  there keeps the session after the watcher's own pane is gone, `status` says it stopped, and the next `up` ends
+  that session (with any other window in it) and starts it again. `up` records the watcher's pane id in its
+  session's environment (`TEAM_WATCH_PANE`), and that pane alone is the watcher's. `down` stops it with the
+  team's last seat; a `down` of some seats leaves it running.
 - **Its record.** `<state>/resources.log`, outside `<state>/watch`. Each line holds the time, the seat, a
   process id, an executable's name, a size and the action, tab-separated, each field escaped as the message
   log's fields are. Seats' settings deny `Edit` on it, as on the message log.
@@ -228,7 +230,8 @@ above: its name, its session and its files are its own.
   job. A process is sized by its physical footprint: on macOS what `footprint` reports (RAM, compressed
   memory and swap), read through `libproc`; on Linux its `Pss` plus `SwapPss` from `smaps_rollup`. One it
   cannot read is logged once as not sampled and counts for nothing. A process that is ending, or has ended
-  and waits to be reaped, holds no memory and is not logged.
+  and waits to be reaped, holds no memory and is not logged. On Linux that means every thread of it: a
+  process whose main thread has ended while another runs is sized through that other thread.
 - **What it reads of the team's server.** It finds the seats by reading the team's tmux server, and acts on
   no session: it runs tmux only as `list-panes` and `show-environment`, always with `-S` the server its
   session runs on, through the server's own executable. A session counts as a seat only when its

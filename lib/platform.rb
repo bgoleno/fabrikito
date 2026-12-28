@@ -469,6 +469,10 @@ module Platform
   # footprint(1) reports. Linux: Pss + SwapPss of /proc/<pid>/smaps_rollup (its share of RAM and of swap, so a
   # page shared by a seat's processes is counted once in all); nil when the file cannot be read or lacks either
   # field (tl on #423).
+  # A process whose main thread has ended while another thread runs (sec on #885): its leader has no memory of its
+  # own, so its smaps_rollup gives ESRCH while the other threads still hold the process's memory. The memory is
+  # read then through another thread's task/<tid>/smaps_rollup: the threads share it, so the first that reads is
+  # the process's.
   def footprint(pid, on = os)
     if on == :macos
       fn = libproc_fn(:rusage) # first: it loads Fiddle
@@ -477,29 +481,69 @@ module Platform
 
       buf[72, 8].unpack1('Q')
     else
-      text = File.read("/proc/#{Integer(pid)}/smaps_rollup")
-      pss = text[/^Pss:\s+(\d+) kB$/, 1]
-      swap = text[/^SwapPss:\s+(\d+) kB$/, 1]
-      pss && swap ? (pss.to_i + swap.to_i) * 1024 : nil
+      pid = Integer(pid)
+      size = smaps_rollup("/proc/#{pid}/smaps_rollup")
+      return size if size
+
+      linux_tids(pid).each do |t|
+        next if t == pid
+
+        size = smaps_rollup("/proc/#{pid}/task/#{t}/smaps_rollup")
+        return size if size
+      end
+      nil
     end
   rescue SystemCallError, ArgumentError
     nil
   end
 
-  # Whether a process is ending or has ended but not been reaped yet (a zombie). Linux: the state in /proc/<pid>/stat
-  # is Z or X, or its flags (the 9th field) hold PF_EXITING (0x4). Either way it has no memory left, so its
-  # smaps_rollup cannot be read (ESRCH) while kill -0 still finds it. The ending case lasts while the kernel unmaps
-  # the process's memory, before it is a zombie: for a process with a large heap that is long enough for a sample to
-  # fall in (CI's Linux gate, #885). PF_EXITING is set before the memory is dropped, so a read of the stat after a
-  # failed read of smaps_rollup sees it. macOS: false, since proc_pidinfo fails for a zombie, so process_table never
-  # lists one, and proc_pid_rusage reads it as 0.
+  # The bytes of Pss + SwapPss in a smaps_rollup file, or nil when it cannot be read or lacks either field.
+  def smaps_rollup(path)
+    text = File.read(path)
+    pss = text[/^Pss:\s+(\d+) kB$/, 1]
+    swap = text[/^SwapPss:\s+(\d+) kB$/, 1]
+    pss && swap ? (pss.to_i + swap.to_i) * 1024 : nil
+  rescue SystemCallError
+    nil
+  end
+
+  # The thread ids of a Linux process (/proc/<pid>/task), or none when they cannot be read.
+  def linux_tids(pid)
+    Dir.children("/proc/#{Integer(pid)}/task").map { |t| Integer(t, 10) rescue nil }.compact
+  rescue SystemCallError
+    []
+  end
+
+  # Whether a process is ending or has ended but not been reaped yet (a zombie). Linux: every thread of it (its
+  # task/<tid>/stat) has state Z or X, or flags (the 9th field) holding PF_EXITING (0x4). Either way it has no memory
+  # left, so its smaps_rollup cannot be read (ESRCH) while kill -0 still finds it. The ending case lasts while the
+  # kernel unmaps the process's memory, before it is a zombie: for a process with a large heap that is long enough
+  # for a sample to fall in (CI's Linux gate, #885). PF_EXITING is set before the memory is dropped, so a read of
+  # the stat after a failed read of smaps_rollup sees it.
+  # Every thread, not the leader only: a leader whose main thread has ended reads as Z, with PF_EXITING, while its
+  # other threads run and hold its memory (sec on #885). footprint, read first, tries each thread; a thread it could
+  # not read has dropped the memory, so its flag is set, or it is gone, by the time this reads it. A process, or a
+  # thread, with no /proc entry left (ENOENT, or ESRCH while it is removed) was reaped after kill -0 found it, and is
+  # gone (tl on #885).
+  # macOS: false, since proc_pidinfo fails for a zombie, so process_table never lists one, and proc_pid_rusage
+  # reads it as 0.
   PF_EXITING = 0x4
   def exiting?(pid, on = os)
     return false if on == :macos
 
-    stat_exiting?(File.binread("/proc/#{Integer(pid)}/stat"))
+    pid = Integer(pid)
+    Dir.children("/proc/#{pid}/task").all? { |t| task_exiting?(pid, t) }
+  rescue Errno::ENOENT, Errno::ESRCH
+    true
   rescue SystemCallError, ArgumentError, TypeError
     false
+  end
+
+  # Whether one thread of a process is ending or gone (exiting?).
+  def task_exiting?(pid, tid)
+    stat_exiting?(File.binread("/proc/#{pid}/task/#{tid}/stat"))
+  rescue Errno::ENOENT, Errno::ESRCH
+    true
   end
 
   # The reading of exiting? for the text of a /proc/<pid>/stat: the name, in parentheses, may hold ')' and spaces,
