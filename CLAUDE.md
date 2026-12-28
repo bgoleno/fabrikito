@@ -8,7 +8,6 @@ together in one iTerm tab. Read `README.md` for the overview, `docs/` for use, a
 ## Layout
 - `fabrikito`: the launcher (bash). Commands: check, up, view, titles, status, say, flush, attach, migrate, down,
   pause, notify, run-exclusive.
-- `factory.sh`: the deprecated old name of the launcher (#261), a shim that prints a notice and execs `fabrikito`. Remove it after one release.
 - `lib/team_config.rb`: parses and validates a team YAML file for the script (system ruby, no gems).
 - `lib/from_label.rb`: the one reading of a `[from ...]` label, shared by the team file's kickoff check and
   `say`'s message check (#663).
@@ -35,6 +34,9 @@ together in one iTerm tab. Read `README.md` for the overview, `docs/` for use, a
 - `test/e2e-entry.sh`: checks what `test/e2e.sh` refuses at entry (a volume, temp or checkout path with
   whitespace, a glob character, a colon or shell syntax) and that its git commands act on its own throwaway
   repositories only. Recording stand-ins, so it can run alone; one e2e case runs it.
+- `test/e2e-lanes.sh`: checks `E2E_JOBS` (#146): a laned run counts each area once, in the lane that owns it, and
+  fails for any failure a lane reports that it does not count, or a lane with no RESULT
+  line. Stub areas and stand-ins, so it can run alone; one e2e case runs it.
 - `test/e2e-removes.sh`: checks that no `rm`, `rmdir` or `git worktree remove` in the e2e files it is given
   takes an expansion without quotes (#760). It reads the files and runs nothing of them. `test/e2e-entry.sh`
   runs it on `test/e2e.sh` and every area file; a run narrowed by `E2E_AREAS` runs it as one case of its own.
@@ -57,8 +59,8 @@ together in one iTerm tab. Read `README.md` for the overview, `docs/` for use, a
   must print nothing. For a binary file `git grep` prints only `Binary file <path> matches`, which the
   last `grep` keeps: check such a file by hand. `<names>` is one pattern, `a|b|c`: your login and your name, your e-mail address,
   the user name in your home folder's path, each drive name, and the name of each other project you run
-  a team for (fabrikito's former name, `software-factory`, which the code keeps for the old lock folder,
-  #273, is not one). The `sed` removes the one allowed form, the repository's own URL, and only where the
+  a team for (fabrikito's former name, `software-factory`, which the docs and tests keep for the old lock
+  folder, #273, is not one). The `sed` removes the one allowed form, the repository's own URL, and only where the
   repository name ends there, so a name elsewhere on that line, or in a URL to `fabrikito-<x>`, still
   prints. Run the same `grep -i -E "<names>"` on the commit message too. Report the result as "name scan:
   nothing printed", never with your values filled in: they are what the scan looks for. The scan covers
@@ -68,7 +70,7 @@ together in one iTerm tab. Read `README.md` for the overview, `docs/` for use, a
   names at least one issue and links each issue it completes with its own `Closes #<n>` (one PR may close
   several issues; `Refs #<n>` for an issue it does not complete), and fills in
   `.github/pull_request_template.md`.
-- Gates: `bash -c 'rc=0; for f in "$@"; do bash -n "$f" || rc=1; done; exit $rc' gate fabrikito factory.sh lib/*.sh test/*.sh test/e2e/*.sh test/guard/tmux`,
+- Gates: `bash -c 'rc=0; for f in "$@"; do bash -n "$f" || rc=1; done; exit $rc' gate fabrikito lib/*.sh test/*.sh test/e2e/*.sh test/guard/tmux`,
   `bash -c 'rc=0; for f in "$@"; do ruby -c "$f" || rc=1; done; exit $rc' gate lib/*.rb`
   (one check for each file: `bash -n a b` and `ruby -c a b` check only `a`), `test/lint-portable.sh` (no
   platform form such as `stat -f` or `sed -i` outside `lib/platform.sh` and `lib/platform.rb` unless the line
@@ -100,9 +102,12 @@ General facts about tmux, bash, ruby, macOS and iTerm are knowledge pages, in
   the run's folders fails with `tmux-guard: refused`. A case that means to reach another server names that
   folder in `TMUX_GUARD_ROOTS`, and a command run with `env -i` passes the variable on.
 - A seat's pane runs a login shell, which builds `PATH` again (`pages/login-shell-rebuilds-path.md`): a
-  stand-in first on the `PATH` of `up` is not first in the seat. The stand-in `claude` of the e2e puts the
-  tmux guard first itself; a case that makes a call the guard must refuse checks `command -v tmux` first
-  and does not make the call otherwise (#307).
+  stand-in first on the `PATH` of `up` is not first in the seat. Only in a guarded run (`TMUX_GUARD_DIR`,
+  which `test/e2e.sh` and `test/live-env.sh run` export) does `up` start the pane in a bash that reads no
+  startup file, with the tmux guard first, and put it first again in the launch script and, through the
+  session start hook, for the Bash tool (#353); a team started normally is unchanged. The stand-in `claude`
+  of the e2e also puts the guard first itself; a case that makes a call the guard must refuse checks
+  `command -v tmux` first and does not make the call otherwise (#307).
 - bash 3.2 runs the EXIT trap in a pipeline or background child (`pages/bash32-exit-trap-in-pipeline-child.md`):
   the e2e's trap checks it is the top shell by pid (`e2e_top` in `test/e2e.sh`).
 - `pane_current_command` names a launcher's bash (`pages/tmux-pane-command-under-launcher.md`): claude runs
