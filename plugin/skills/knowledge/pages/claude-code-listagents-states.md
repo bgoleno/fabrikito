@@ -31,8 +31,8 @@ The row's `tmux <session>:@<window>.%<pane>` names no tmux server: sessions on t
 With two throwaway sessions in folders you made for them, on a tmux server of their own if you use tmux,
 call `ListAgents` from a third session while you:
 
-- ask the first to run a command of a few minutes in the foreground. The Bash tool refuses a `sleep` on its
-  own, so use another command that waits, such as `ruby -e 'sleep 240'`. It is `busy` throughout;
+- ask the first to run a command of a few minutes that does real work, in the foreground. It is `busy`
+  throughout;
 - ask it to run the same command in the background and end its turn. It is `shell`. Message it, and it
   answers. Once the command ends it is `idle`;
 - ask the second to run a command its permission mode asks about. It is `waiting` until the prompt is
