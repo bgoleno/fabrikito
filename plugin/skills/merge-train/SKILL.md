@@ -407,7 +407,9 @@ nothing outside its scratch clone. Use it to see what a real run would do.
          nothing, as a green rerun is no evidence: stop before any merge and report it;
        - its RESULT line, the first the job's log prints (a job may print it again with its minutes),
          `gh run view -R <repo> --log --job <job databaseId> | grep -o 'RESULT pass=.*' | head -n 1`,
-         names no narrowing.
+         names no narrowing. A run in lanes is the whole suite: a line that names its lanes and no
+         narrowing (for this launcher, `(E2E_JOBS=3: 3 lanes)`) counts as the whole run, while one that
+         names a narrowing (`narrowed by E2E_AREAS: ...`) never does.
 
        Keep each run's URL, its RESULT line and its minutes. A run that failed is a failed whole run:
        classify it, then find the PR at fault (below). A run that was cancelled, or ended with no

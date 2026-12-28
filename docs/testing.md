@@ -146,12 +146,19 @@ push to a `stack/` branch ([#732](../../../issues/732)), and by
 hand (`gh workflow run linux.yml --ref <branch>`). Its check, `gate`, is required before a merge to
 `main`.
 
-The job gives the end-to-end test a time limit of 205 minutes (`E2E_MINUTES` in the workflow file): the
-slowest green run on record 1.4 times over, for a slow runner, with room for the suite to grow. The
-measurements it rests on are in a comment beside it ([#689](../../../issues/689), [#787](../../../issues/787)).
+The job runs the end-to-end test in lanes ([A run in lanes](#a-run-in-lanes), [#936](../../../issues/936)):
+`E2E_JOBS` in the workflow file says how many. It is one run, under one run lock, with one `RESULT` line
+that names its lanes, and it is the whole suite: the whole run a merge gate cites. In one shell the run
+had grown past the job's time limit's margin.
+
+The job gives the end-to-end test a time limit of 205 minutes (`E2E_MINUTES` in the workflow file): set
+for the run in one shell, the slowest green run on record 1.4 times over, for a slow runner, with room
+for the suite to grow, and now a backstop. The measurements it rests on are in a comment beside it
+([#689](../../../issues/689), [#787](../../../issues/787), [#936](../../../issues/936)).
 A run that reaches the limit fails the check, but
 it is not a failing case. The job then shows an error, `e2e stopped before its RESULT line`, among the
-check's annotations and in its summary. The error names the limit, the area the run was in, and how many
+check's annotations and in its summary. The error names the limit, the area the run was in (in a laned
+run, the area each stopped lane was in, as the run prints them once its lanes have stopped), and how many
 `FAIL` lines it had printed until then. The same error, with the exit status in place of the limit, shows
 a run that ended some other way before its `RESULT` line. A check that failed with a `RESULT` line and no
 such error failed on its cases: look for its `FAIL` lines. The job as a whole has a limit too, 215 minutes
@@ -183,12 +190,14 @@ attached at `/Volumes/fab-e2e`. With Homebrew it installs tmux, and GNU `timeout
 puts `/usr/bin` and `/bin` first on `PATH`, so the launcher runs on the system ruby. The time limit is
 this job's own: 240 minutes for the end-to-end test (`E2E_MINUTES`), found the same way as the Linux
 job's, with the measurements it rests on in a comment beside it, and 250 for the job as a whole
-(`timeout-minutes`). It works as the Linux job's does
-and shows the same error ([On Linux](#on-linux)).
+(`timeout-minutes`). It runs in lanes as the Linux job does ([#936](../../../issues/936)), works as the
+Linux job's does and shows the same error ([On Linux](#on-linux)).
 The job also shows three notices among the check's annotations: the result line with the minutes the run
-took, the second each area started at, and how long the job waited for a runner.
+took, the second each area started at (lane by lane, each from its lane's start), and how long the job
+waited for a runner.
 
-A whole run there takes about two hours. GitHub runs 5 macOS jobs at once for an account on its Free, Pro
+In one shell a whole run there had grown to about three and a half hours by late December 2026, close
+to the time limit; in lanes it takes much less ([#936](../../../issues/936)). GitHub runs 5 macOS jobs at once for an account on its Free, Pro
 and Team plans, so a sixth waits until one ends. A newer head of a pull request cancels the run for its
 older head. A push to a `stack/` branch cancels only an older run on the same branch, so two stacks
 pushed at once both run.
@@ -467,8 +476,12 @@ E2E_JOBS=4 env -u TMUX TEST_VOLUME=/Volumes/YourDrive test/e2e.sh
 
   A laned run of the whole suite prints the same sorted set of PASS lines as a run in one shell of the same commit.
 - **Load:** n lanes run n runs' worth of seats, tmux servers and git work at once. Under heavy load a case can
-  fail for time alone ([#101](../../../issues/101), [The one failure to rerun](#the-one-failure-to-rerun)), so
-  a laned run's FAIL is checked by a run in one shell before it counts against a change.
+  fail for time alone ([#101](../../../issues/101), [The one failure to rerun](#the-one-failure-to-rerun)).
+  A laned run's FAIL counts as a FAIL in a run in one shell does: both CI jobs run in lanes, and their run is
+  the whole run a merge gate cites ([#936](../../../issues/936)).
+- **Stopped:** a laned run stopped from outside (TERM, as a CI job's time limit sends, INT or HUP) stops its
+  lanes, then still prints each lane's lines, with `stopped in area <area>` in the header of a lane it
+  stopped, and ends with `ABORTED: the laned run was stopped ...` and no `RESULT` line.
 
 `test/e2e-lanes.sh` checks the split, the counting, each way a lane fails the run, and the run lock taken once,
 with stub areas and the stand-ins of `test/e2e-exit-trap.sh`, so it starts no tmux server; the `live` area
