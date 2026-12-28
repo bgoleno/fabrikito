@@ -75,7 +75,8 @@ can change any prompt.
 1. **Issue.** No change starts without a GitHub issue; the manager files one when it is missing. This is a
    rule in the shared prompt, not something the launcher enforces ([How work is tracked](docs/workflow.md)).
 2. **Assignment.** The manager assigns one issue to one seat as a brief: issue, objective, deliverable and
-   definition of done, branch, tools, boundaries and reviewers.
+   definition of done, branch, needs (what must be on the base before the work can start), tools,
+   boundaries and reviewers.
 3. **Pull request.** The engineer works on a branch in its worktree, runs the whole gate, and opens a PR
    with `Closes #<n>`. A seat held by `gate_on_stop` is also stopped at the gate.
 4. **Review.** A tech lead reviews every PR against each issue it closes and gives one verdict at an
