@@ -140,7 +140,9 @@ jobs:
         # and prints one RESULT line for all of them that names the lanes, the whole run a merge gate cites
         # (docs/testing.md, A run in lanes). In one shell the step had grown to 208 minutes at the median of
         # the 48 runs from 2026-12-26 to 12-27, and two were cut off at the limit with no failing case.
-        # The lane count rests on this job's runs with 2 and 3 lanes on #936's pull request.
+        # On #936's pull request the step took 112 minutes with 3 lanes (at bf76fd1) and 146 with 2 (at
+        # cfeeab9), 47% and 61% of the limit, with no failing case of their own and no #101 flake. Three, the
+        # faster, leave the most room for the suite to grow, and the 7 GB runner held them.
         #
         # The time limit (#702, raised by #787) stays a backstop. In the last 53 green runs (2026-12-16 to
         # 12-21) the e2e step took 134.5 minutes at the median and 156.6 at the slowest (run 50665302760, at
@@ -154,7 +156,7 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           E2E_MINUTES: 240
-          E2E_JOBS: 2
+          E2E_JOBS: 3
         run: |
           export TMPDIR=/tmp/fab-e2e-tmp
           mkdir -p "$TMPDIR"

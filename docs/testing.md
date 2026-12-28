@@ -149,7 +149,8 @@ hand (`gh workflow run linux.yml --ref <branch>`). Its check, `gate`, is require
 The job runs the end-to-end test in lanes ([A run in lanes](#a-run-in-lanes), [#936](../../../issues/936)):
 `E2E_JOBS` in the workflow file says how many. It is one run, under one run lock, with one `RESULT` line
 that names its lanes, and it is the whole suite: the whole run a merge gate cites. In one shell the run
-had grown past the job's time limit's margin.
+had grown past the job's time limit's margin; with 2 lanes it took 90 minutes on #936's pull request, where 3
+took 96.
 
 The job gives the end-to-end test a time limit of 205 minutes (`E2E_MINUTES` in the workflow file): set
 for the run in one shell, the slowest green run on record 1.4 times over, for a slow runner, with room
@@ -197,7 +198,8 @@ took, the second each area started at (lane by lane, each from its lane's start)
 waited for a runner.
 
 In one shell a whole run there had grown to about three and a half hours by late December 2026, close
-to the time limit; in lanes it takes much less ([#936](../../../issues/936)). GitHub runs 5 macOS jobs at once for an account on its Free, Pro
+to the time limit; with 3 lanes it took 112 minutes on #936's pull request, where 2 took 146
+([#936](../../../issues/936)). GitHub runs 5 macOS jobs at once for an account on its Free, Pro
 and Team plans, so a sixth waits until one ends. A newer head of a pull request cancels the run for its
 older head. A push to a `stack/` branch cancels only an older run on the same branch, so two stacks
 pushed at once both run.
