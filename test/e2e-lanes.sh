@@ -124,6 +124,27 @@ run E2E_JOBS=3
   && printf '%s\n' "$(result)" | grep -q ' fail=[1-9]'; st=$?; check "a lane that ends without a RESULT line fails the laned run, and is counted as a failure ($(result))" $st
 [ "$rc" != 0 ] || show
 
+echo "--- a laned run stopped from outside (TERM, as CI's time limit sends)"
+# watcher's stub waits until the test stops the run; every other lane ends first. The driver must still show
+# what each lane ran and where the stopped one was, then say it was stopped, with no RESULT line.
+stubs watcher 'ok "stub watcher started"; : > "$TEST_VOLUME/watcher.waiting"; sleep 120 & wait $!; ok "stub watcher ran to its end"'
+rm -f "$X/vol/watcher.waiting"
+env -u LIVE_D -u TD -u E2E_AREAS PATH="$el_path" TEST_VOLUME="$X/vol" E2E_NO_LOCK=1 E2E_JOBS=3 "$BASH" "$X/src/test/e2e.sh" > "$X/stopped.out" 2>&1 &
+el_pid=$!
+for i in $(seq 1 120); do [ -e "$X/vol/watcher.waiting" ] && break; sleep 0.5; done
+sleep 3 # the other lanes end in under a second
+kill -TERM "$el_pid" 2>/dev/null; rc=0; wait "$el_pid" || rc=$?
+out=$(cat "$X/stopped.out")
+[ "$rc" = 143 ] && ! printf '%s\n' "$out" | grep -q '^RESULT ' && printf '%s\n' "$out" | grep -q '^ABORTED: the laned run was stopped'; st=$?
+check "a stopped laned run exits 143, says it was stopped, and prints no RESULT line (exit $rc)" $st
+printf '%s\n' "$out" | grep -qxF 'PASS stub platform' && printf '%s\n' "$out" | grep -qxF 'PASS stub watcher started' \
+  && ! printf '%s\n' "$out" | grep -qF 'stub watcher ran to its end' \
+  && printf '%s\n' "$out" | grep -qE '^=== lane [0-9] of 3 \(owns: [^)]*watcher[^)]*; stopped in area watcher\)$'; st=$?
+check "a stopped laned run shows the lines each lane printed, and the area each stopped lane was in" $st
+[ "$st" = 0 ] || show
+el_left=$(ps -axo command | grep -F "$X/" | grep -v grep | grep -c 'sleep 120')
+[ "$el_left" = 0 ]; st=$?; check "a stopped laned run leaves no process of its lanes ($el_left left)" $st
+
 echo "--- E2E_JOBS refused"
 stubs
 for v in 0 x 2a; do

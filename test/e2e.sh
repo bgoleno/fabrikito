@@ -144,17 +144,19 @@ fi
 # it is one failure more, as is one that ends without a RESULT line (a crash, an abort, a kill), one that exits
 # non-zero with none of its failures counted, and a name two lanes print (#163). The lanes are filled heaviest
 # first, each area into the lane where it, with what it needs, makes the least; e2e_lane_seconds gives each
-# area's weight, measured on one whole run (it only balances the lanes: a stale or missing number costs speed,
-# never a case, as every area of AREAS is given to a lane). A lane the split leaves with no area is not started:
+# area's weight: the seconds it took in one whole run of CI's macOS job (#936: run 52144695687, 2026-12-27; pause
+# holds the closing checks too). It only balances the lanes: a stale or missing number costs speed,
+# never a case, as every area of AREAS is given to a lane. A lane the split leaves with no area is not started:
 # an empty E2E_AREAS would make it a whole run.
 e2e_jobs=${E2E_JOBS:-1}
 case $e2e_jobs in *[!0-9]* | 0*) echo "E2E_JOBS must be a whole number of 1 or more, not '$e2e_jobs'" >&2; exit 64 ;; esac
 e2e_lane_seconds() {
   case $1 in
-    platform) echo 20 ;; launch) echo 280 ;; settings) echo 390 ;; say) echo 310 ;; say-sender) echo 120 ;; guard) echo 15 ;;
-    worktrees) echo 70 ;; tmpdir) echo 300 ;; view) echo 10 ;; delivery) echo 440 ;; boxtext) echo 280 ;; config) echo 780 ;;
-    skills) echo 40 ;; warnings) echo 260 ;; host) echo 40 ;; gate) echo 10 ;; hooks) echo 15 ;; claude-copy) echo 460 ;;
-    prompts) echo 50 ;; audit) echo 5 ;; exclusive) echo 170 ;; live) echo 360 ;; ownserver) echo 820 ;; watcher) echo 370 ;;
+    platform) echo 35 ;; launch) echo 635 ;; settings) echo 730 ;; say) echo 535 ;; say-sender) echo 180 ;; guard) echo 25 ;;
+    worktrees) echo 145 ;; tmpdir) echo 550 ;; view) echo 15 ;; delivery) echo 845 ;; boxtext) echo 475 ;; config) echo 1920 ;;
+    skills) echo 65 ;; warnings) echo 685 ;; host) echo 80 ;; drift) echo 335 ;; gate) echo 25 ;; hooks) echo 60 ;;
+    msgtag) echo 255 ;; claude-copy) echo 790 ;; prompts) echo 95 ;; audit) echo 5 ;; exclusive) echo 205 ;; live) echo 605 ;;
+    ownserver) echo 1435 ;; watcher) echo 575 ;; resources) echo 120 ;; notify) echo 175 ;; pause) echo 1350 ;;
     *) echo 120 ;;
   esac
 }
@@ -192,7 +194,7 @@ k == "f" { print; count() }
 END { res = (rnr > 0 && rnr > hdr); lf = res ? rline : ""; sub(/.* fail=/, "", lf); sub(/[^0-9].*/, "", lf)
   print P + 0, F + 0, S + 0, res + 0, lf + 0 > counts }'
 e2e_drive() {
-  local run= nl i j a w best bc c d t0=$SECONDS p=0 f=0 s=0 rc cnt x lp lf ls lres llf note= nar=0
+  local run= nl i j a w best bc c d t0=$SECONDS p=0 f=0 s=0 rc cnt x lp lf ls lres llf note= nar=0 ns=0 stop=0
   local -a own=() pid=()
   for a in $AREAS; do case " ${e2e_set:-$AREAS} " in *" $a "*) run="$run $a" ;; esac; done
   nl=$(echo $run | wc -w | tr -d ' '); [ "$nl" -le "$e2e_jobs" ] || nl=$e2e_jobs
@@ -208,10 +210,13 @@ e2e_drive() {
   j=0; for ((i = 0; i < nl; i++)); do [ -n "${own[i]}" ] || continue; own[j]=${own[i]}; j=$((j + 1)); done; nl=$j
   [ "$run" = " $AREAS" ] || { nar=1; note="; narrowed by E2E_AREAS: ran only$run"; }
   d=$(mktemp -d "$e2e_tmp/team-e2e-lanes.XXXX") || { echo "cannot make a folder for the lanes' logs under $e2e_tmp" >&2; exit 2; }
-  # A stop of the driver stops every lane, and each lane's own exit trap removes what it made.
-  trap 'trap "" TERM INT HUP; [ ${#pid[@]} -gt 0 ] && kill "${pid[@]}" 2>/dev/null; wait 2>/dev/null; rm -rf "$d"; echo "ABORTED: the laned run was stopped (its lanes were stopped too)" >&2; exit 143' TERM INT HUP
+  # A stop of the driver (TERM, as CI's time limit sends, INT or HUP) stops every lane not yet waited for, and
+  # each lane's own exit trap removes what it made. The driver then still shows each lane's lines, and where a
+  # stopped lane was, so a run cut off by a time limit says how far it got (#936), and ends with no RESULT line.
+  trap 'stop=1; trap "" TERM INT HUP; for j in "${!pid[@]}"; do kill "${pid[j]}" 2>/dev/null; done' TERM INT HUP
   echo "test/e2e.sh: a laned run (E2E_JOBS=$e2e_jobs): $nl lanes at once, under this run's lock"
   for ((i = 0; i < nl; i++)); do
+    [ "$stop" = 0 ] || break
     x=; for a in $(e2e_with_needs ${own[i]}); do case " ${own[i]} " in *" $a "*) ;; *) x="$x $a" ;; esac; done
     echo "  lane $((i + 1)) owns: ${own[i]}${x:+ (and runs, as needed:$x)}"
     : > "$d/$i.names"
@@ -220,18 +225,27 @@ e2e_drive() {
     # that sends INT to a process it starts then finds it ignored (hooks.sh, #303). perl puts both back to their
     # defaults, by its full path, before the lane starts.
     E2E_LANE="$((i + 1)) of $nl" E2E_NO_LOCK=1 E2E_AREAS="${own[i]}" env -u E2E_JOBS /usr/bin/perl -e '$SIG{INT} = $SIG{QUIT} = "DEFAULT"; exec @ARGV or exit 127' "$BASH" "$SRC/test/e2e.sh" > "$d/$i.log" 2>&1 < /dev/null &
-    pid[i]=$!
+    pid[i]=$!; ns=$((i + 1))
   done
   : > "$d/names"
-  for ((i = 0; i < nl; i++)); do
+  for ((i = 0; i < ns; i++)); do
     rc=0; wait "${pid[i]}" || rc=$?
+    # A stop ends that wait early, with the lane still going until the trap's TERM ends it: wait for the lane.
+    while [ "$stop" = 1 ] && kill -0 "${pid[i]}" 2>/dev/null; do rc=0; wait "${pid[i]}" || rc=$?; done
     # Waited for, its pid is no longer the lane's: the trap above must not signal whatever takes it next.
     unset 'pid[i]'
-    echo "=== lane $((i + 1)) of $nl (owns: ${own[i]}; exit $rc)"
+    if [ "$stop" = 1 ] && ! grep -q '^RESULT pass=' "$d/$i.log"; then
+      x=$(grep '^=== area ' "$d/$i.log" | tail -n 1); x=${x#=== area }; x=${x%% *}
+      echo "=== lane $((i + 1)) of $nl (owns: ${own[i]}; stopped in area ${x:-none yet})"
+    else
+      echo "=== lane $((i + 1)) of $nl (owns: ${own[i]}; exit $rc)"
+    fi
     awk -v own="${own[i]}" -v first=$([ "$i" = 0 ] && echo 1 || echo 0) -v narrowed=$nar -v lane=$((i + 1)) -v counts="$d/$i.counts" -v names="$d/$i.names" "$e2e_fold" "$d/$i.log"
     read -r lp lf ls lres llf < "$d/$i.counts"
     p=$((p + lp)); f=$((f + lf)); s=$((s + ls)); cat "$d/$i.names" >> "$d/names"
-    if [ "$lres" != 1 ]; then
+    if [ "$lres" != 1 ] && [ "$stop" = 1 ]; then
+      echo "  the last lines of lane $((i + 1)):"; tail -n 15 "$d/$i.log" | sed 's/^/  | /'
+    elif [ "$lres" != 1 ]; then
       echo "  the last lines of lane $((i + 1)):"; tail -n 15 "$d/$i.log" | sed 's/^/  | /'
       echo "FAIL lane $((i + 1)) (owns: ${own[i]}) ended without a RESULT line (exit $rc): not every case ran"; f=$((f + 1))
     elif [ "$llf" -gt "$lf" ]; then
@@ -241,6 +255,11 @@ e2e_drive() {
     fi
   done
   trap - TERM INT HUP
+  if [ "$stop" = 1 ]; then
+    rm -rf "$d"
+    echo "ABORTED: the laned run was stopped (its lanes were stopped too) after $((SECONDS - t0))s: pass=$p fail=$f skip=$s in the lines above" >&2
+    return 143
+  fi
   x=$(LC_ALL=C sort "$d/names" | LC_ALL=C uniq -d)
   if [ -n "$x" ]; then
     printf '%s\n' "$x" | sed 's/^/FAIL two or more lanes print this name (give each its own, or a PASS-line diff cannot tell them apart): /'
