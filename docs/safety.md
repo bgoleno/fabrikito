@@ -435,6 +435,9 @@ What the rules cannot do:
   force-pushing their own branches; only the EM is asked.
 - Any process running as this user can type into a seat's pane, so an ask rule guards against
   accidents. It is not a gate that only the owner can pass.
+- The EM merges only on the owner's word given as its own session's input, with no `[from …]` label
+  (`roles/em.md`). That guards against relayed and mislabelled messages, not against impersonation:
+  any process running as the owner's user can type into the EM's pane ([#918](../../../issues/918)).
 - Seats act with the owner's GitHub rights, so they can change a ruleset or branch protection through
   the API. No rule here stops that (an ask that matched it would also stall seats reading the
   settings); [#29](../../../issues/29) tracks the fix. Running the seats under a separate GitHub
@@ -531,9 +534,9 @@ tools (Claude in Chrome) where they are on. A seat loads none of them unless the
   documentation says `--strict-mcp-config` does not hold back a server passed that way (not checked live), so
   it would reach every seat: define the server under `mcp_servers` and leave its name in the agent's list.
   Under the same condition, an `--agents` value that fabrikito cannot read is refused, not passed on unchecked:
-  one that does not parse as JSON (a trailing comma, an unpaired surrogate escape, more than 100 levels of
-  nesting) or is not a JSON object, and one with an `mcpServers` that holds a definition at the top of the value,
-  beside the agents (so no agent can be named `mcpServers`).
+  one that does not parse as JSON (a trailing comma, an unpaired high surrogate escape, more than 100 levels
+  of nesting) or is not a JSON object, and one with an `mcpServers` that holds a definition at the top of the
+  value, beside the agents (so no agent can be named `mcpServers`).
 - **What does not stop a running team.** `down`, `status`, `say`, `flush`, `attach`, `view`, `titles` and
   `notify` read no MCP data: only `up` writes a seat's MCP config. When the file of a running team gains a
   value this check refuses (a grant, a server's name or definition, `mcp_no_ask`, an `--agents` value), they

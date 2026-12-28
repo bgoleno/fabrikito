@@ -59,7 +59,7 @@
 set -euo pipefail
 
 # This file may be run through a symlink (relative or absolute, a chain of links, from any folder, #263):
-# follow the links to the real file before looking for lib/ next to it, as factory.sh does. A path that
+# follow the links to the real file before looking for lib/ next to it. A path that
 # loops is refused: the shell cannot start such a link at all, so the limit is a guard, not a case that
 # an e2e run can reach.
 src=${BASH_SOURCE[0]} hops=0
@@ -872,7 +872,8 @@ tmux_call_fresh() (
         CLAUDE_CODE_SESSION_ID | CLAUDE_CODE_SESSION_ATTENDED | CLAUDE_CODE_MESSAGING_SOCKET) unset "$v" ;;
         CLAUDE_CODE_MESSAGING_TOKEN | CLAUDE_CODE_DISABLE_AUTO_MEMORY) unset "$v" ;;
         # A run-exclusive holder's marker (lib/run_exclusive.rb, held_by_parent?): it counts while that pid lives,
-        # whoever carries it, so every seat's run-exclusive would skip the host lock (tl on #593).
+        # whoever carries it, so every seat's run-exclusive would skip the host lock (tl on #593). The old name is
+        # read by no run-exclusive since 0.5.0 (#911), but a 0.4.0 run still sets it, and an older checkout's reads it.
         FABRIKITO_RUN_EXCLUSIVE_HELD | FACTORY_RUN_EXCLUSIVE_HELD) unset "$v" ;;
         # The user's claude.ai sign-in, which Claude Code's docs name as theirs to set: it stays.
         CLAUDE_CODE_OAUTH_*) ;;
@@ -2056,6 +2057,21 @@ cmd_up() {
   if [ -n "${TEAM_STATE_DIR+set}" ] && config_in_teams; then
     echo "ATTENTION the state folder comes from TEAM_STATE_DIR in the environment, not from the team file $(log_field "$CONFIG"), which is in $(log_field "$HERE/teams")/ (where real teams are kept): settings, prompts, notes and the message log go there, and the seats' rules are computed from it. If that is not meant: stop the seats this up starts ($SELF_Q -c $CONFIG_Q down --yes, from this same shell and with the same flags), unset TEAM_STATE_DIR, and run up again."
   fi
+  # A guarded run (#353): a run of the tests under their tmux guard (test/guard/tmux), which test/e2e.sh and
+  # test/live-env.sh run put first on PATH and name in TMUX_GUARD_DIR. Only when all of it holds: the guard's
+  # roots are set, the folder is one whole absolute PATH entry (no colon, no line break or other control
+  # character), and the tmux this up itself finds is the file in it. Then each seat's pane, its program and its
+  # tool calls are given the guard first on PATH, whatever the user's shell startup files do to PATH. Any other
+  # run, a normally started team first of all, starts its seats as it always did.
+  # A run that has the roots and names a folder that cannot be one PATH entry is stopped here, before any seat
+  # is started (sec on #353): it meant to be guarded, and its seats would run without the guard.
+  local guard=""
+  if [ -n "${TMUX_GUARD_ROOTS:-}" ] && [ -n "${TMUX_GUARD_DIR:-}" ]; then
+    case $TMUX_GUARD_DIR in
+      *:* | *[[:cntrl:]]* | [!/]*) die "TMUX_GUARD_DIR ($(log_field "$TMUX_GUARD_DIR")) cannot be used as the folder of the tests' tmux guard: it must be an absolute path with no colon and no control character. No seat was started, as its tmux would not be the guard. Start the run through test/live-env.sh run, or unset TMUX_GUARD_DIR for a run without the guard." ;;
+      *) if a=$(command -v tmux 2>/dev/null) && [ "$a" -ef "$TMUX_GUARD_DIR/tmux" ]; then guard=$TMUX_GUARD_DIR; fi ;;
+    esac
+  fi
   roles=${args:-$ROLES}
   command -v tmux >/dev/null || die "tmux not found$(host_hint tmux)"
   resolve_claude || die "$CLAUDE_ERR"
@@ -2191,6 +2207,8 @@ cmd_up() {
     # skip above).
     cfg write_start_record "$r" || exit 1
     cfg project_settings "$r"
+    # A fabrikito: skill the seat lists and cannot load (#294), as check names it. A warning only.
+    cfg skill_warnings "$r"
     args_q=""
     while IFS= read -r a; do args_q="$args_q $(printf '%q' "$a")"; done < <(cfg claude_args "$r")
 
@@ -2265,6 +2283,24 @@ cmd_up() {
         echo "# seat's CLAUDE_CODE_TMPDIR out of its server even when TMPDIR was changed or unset since (sec on #644)."
         printf 'export TEAM_TMPDIR=%q\n' "$t"
       fi
+      if [ -n "$guard" ]; then
+        echo '# A guarded run (#353): the tmux guard of the tests is first on PATH again here, after whatever the'
+        echo "# pane's shell and the bash that runs this script read at startup. TEAM_TMUX_GUARD names its folder to"
+        echo '# the session start hook, which puts it first for the Bash tool too (lib/session_start.sh).'
+        echo '# BASH_ENV and ENV name a file that every bash or sh script the seat runs would read at its start, after'
+        echo '# this export: unset, so that no such file puts another tmux first (sec on #353).'
+        echo 'unset BASH_ENV ENV'
+        printf 'export PATH=%q:"$PATH"\n' "$guard"
+        printf 'export TEAM_TMUX_GUARD=%q\n' "$guard"
+        echo '# TMUX_GUARD_DIR too: an up run from inside this seat is then a guarded run as well (#353).'
+        printf 'export TMUX_GUARD_DIR=%q\n' "$guard"
+        printf 'export TMUX_GUARD_ROOTS=%q\n' "$TMUX_GUARD_ROOTS"
+        [ -z "${TMUX_GUARD_REAL+set}" ] || printf 'export TMUX_GUARD_REAL=%q\n' "$TMUX_GUARD_REAL"
+        [ -z "${TMUX_GUARD_LOG+set}" ] || printf 'export TMUX_GUARD_LOG=%q\n' "$TMUX_GUARD_LOG"
+      else
+        echo '# No guarded run (#353): the seat must not take the mark of one from the tmux server it starts on.'
+        echo 'unset TEAM_TMUX_GUARD'
+      fi
       echo "# The seat's marker (#423, docs/design-resources.md section 4, rule 3): <state folder>:<role>. It is for the"
       echo "# memory watcher, which will count a process whose parent is launchd as this seat's when its environment holds it."
       printf 'export FABRIKITO_SEAT=%q\n' "$sreal:$r"
@@ -2294,10 +2330,34 @@ cmd_up() {
     # environment as data, and the typed line is a constant that holds no byte of it. Single quotes keep that
     # line as it is in sh, bash, zsh and fish (fish takes no variable as a command name, so the line does not
     # run "$TEAM_LAUNCH" itself); the bash it starts expands the variable once, quoted, and becomes the script.
+    # A guarded run (#353) gives the pane a command of its own, as separate arguments so that no shell reads
+    # them: the bash up runs under, reading no startup file, where the user's login shell would build PATH again
+    # from its own and lose the guard. The guard is first on PATH there and its variables come with it. PATH is
+    # set twice: tmux gives the first pane of a session made this way the PATH of the client that asked for it,
+    # whatever -e says (seen on tmux 3.4 and 3.8a), and -e is what the session's later panes get.
+    # BASH_ENV and ENV are emptied for the pane: the file they name is read by the bash that the typed line
+    # starts, by the launch script and by every bash or sh script run from the pane, each time after PATH was
+    # set, so it could put another tmux first (sec on #353). The launch script unsets them for the seat.
+    # PROMPT_COMMAND is emptied too: the pane's bash is interactive and runs it before each prompt, whatever
+    # --noprofile and --norc keep it from reading, so one left in the tmux server's environment could put
+    # another tmux first there (tl on #866). A function exported into that environment is not held: bash
+    # imports it whatever these options say, and one named for any command could stand in for it, not only
+    # one named tmux (docs/testing.md, The tmux guard). TMUX_GUARD_DIR goes to the seat so that an up run
+    # from inside it is guarded as well, where the server's environment may hold none or another.
     address_clear "$r"
-    tmux_call_fresh new-session -d -s "$sess" -c "$dir" -x 220 -y 50 \
-      -e "TEAM_ROLE=$r" -e "TEAM_CONFIG=$CONFIG" -e "TEAM_SCRIPT=$SELF" ${TEAM_STATE_DIR+-e "TEAM_STATE_DIR=$STATE"} \
-      -e "TEAM_STATE_REAL=$sreal" -e "TEAM_STATE_HEX=$shex" -e "TEAM_CONFIG_HEX=$fhex" -e "TEAM_GITHUB=$GITHUB" -e "TEAM_LAUNCH=$launch"
+    if [ -n "$guard" ]; then
+      PATH="$guard:$PATH" tmux_call_fresh new-session -d -s "$sess" -c "$dir" -x 220 -y 50 \
+        -e "TEAM_ROLE=$r" -e "TEAM_CONFIG=$CONFIG" -e "TEAM_SCRIPT=$SELF" ${TEAM_STATE_DIR+-e "TEAM_STATE_DIR=$STATE"} \
+        -e "TEAM_STATE_REAL=$sreal" -e "TEAM_STATE_HEX=$shex" -e "TEAM_CONFIG_HEX=$fhex" -e "TEAM_GITHUB=$GITHUB" -e "TEAM_LAUNCH=$launch" \
+        -e "PATH=$guard:$PATH" -e "TEAM_TMUX_GUARD=$guard" -e "TMUX_GUARD_DIR=$guard" -e "TMUX_GUARD_ROOTS=$TMUX_GUARD_ROOTS" \
+        -e BASH_ENV= -e ENV= -e PROMPT_COMMAND= \
+        ${TMUX_GUARD_REAL+-e "TMUX_GUARD_REAL=$TMUX_GUARD_REAL"} ${TMUX_GUARD_LOG+-e "TMUX_GUARD_LOG=$TMUX_GUARD_LOG"} \
+        "$BASH" --noprofile --norc -i
+    else
+      tmux_call_fresh new-session -d -s "$sess" -c "$dir" -x 220 -y 50 \
+        -e "TEAM_ROLE=$r" -e "TEAM_CONFIG=$CONFIG" -e "TEAM_SCRIPT=$SELF" ${TEAM_STATE_DIR+-e "TEAM_STATE_DIR=$STATE"} \
+        -e "TEAM_STATE_REAL=$sreal" -e "TEAM_STATE_HEX=$shex" -e "TEAM_CONFIG_HEX=$fhex" -e "TEAM_GITHUB=$GITHUB" -e "TEAM_LAUNCH=$launch"
+    fi
     # A pid file that could not be written stops up (#790), but only once this seat is started: its session
     # is made, and one left at a shell would be skipped by the next up as a seat that exists. That stop also
     # skips what up does after its loop (the check for a seat held at a startup dialog, and watch_ensure), so
@@ -2325,13 +2385,14 @@ cmd_up() {
     sleep 1
   done
   # A seat started in a folder Claude Code has not seen stops at a trust dialog (and the first
-  # bypass-permissions run at a warning) until a human answers once. Say which seats those are.
+  # bypass-permissions run at a warning) until a human answers once. Say which seats those are, with an attach
+  # command that names the team file, as status's list does (#232).
   sleep 6
   echo
   for r in $roles; do
     alive "$r" || continue
     if [ "$(box_state "$r" | cut -f1)" != empty ]; then
-      echo "ATTENTION $r is not at its input box (a startup dialog?): $SELF_Q attach $r, answer it, detach (ctrl-b d)"
+      echo "ATTENTION $r is not at its input box (a startup dialog?): $SELF_Q -c $CONFIG_Q attach $r, answer it, detach (ctrl-b d)"
     fi
   done
   # The watcher of the server the seats run on (#324): started now if none runs, also when no seat started.
@@ -2542,6 +2603,7 @@ cmd_status() {
       echo "tmux server: $(log_field "$TMUX_SOCK"), not running"
     fi
   fi
+  status_not_at_box
   # EXE: the claude executable a running seat runs, or REPLACED (restart it: see seat_exe).
   printf '%-5s %-36s %-18s %-6s %s  %s\n' ROLE SEAT SESSION STATE WORKDIR EXE
   # WORKDIR and EXE are shown as log_field shows a field (#561): a control or bidi character in a seat's folder or
@@ -2688,6 +2750,30 @@ EOF
     printf 'NOTICE %s: its input box held text when %s sends were refused between %s and %s (as of the last refusal: only a later say clears this). If it is a message fragment say left, run: %s flush %s\n' \
       "$r" "$count" "$(epoch_time "$first" || echo '?')" "$(epoch_time "$last" || echo '?')" "$SELF_Q" "$r"
   done
+}
+
+# The seats not at their input box (#232), which status prints before its table of seats (after only the line
+# for the team's own server, when there is one). A seat at a permission prompt, a dialog or a menu waits for a
+# human, and cannot say so itself (it cannot write its note or send a message), so its screen is the only sign.
+# box_state reads each running seat's pane, as say does before it types (two tmux calls and an awk), and every
+# state but empty and text is listed: a dialog, a prompt, copy mode, an unreadable pane. No prompt type is named:
+# box_state does not tell one from another, and what to do is the same, attach and look. A seat that is down is
+# not read, nor a session that is another team's (foreign_session: status gives its NOTICE further down, and its
+# pane is not this team's to judge). With no seat to list, nothing is printed, so status prints what it did
+# before. Nothing is typed into any seat: status only reads. The attach command names the team file (-c): the
+# owner runs status as fabrikito -c teams/<team>.yaml status, with no TEAM_CONFIG, and attach without -c reads
+# teams/team.yaml, another team's file or none (tl on #887).
+status_not_at_box() {
+  local r st out=""
+  for r in $ROLES; do
+    alive "$r" || continue
+    [ -z "$(foreign_session "$r")" ] || continue
+    st=$(box_state "$r")
+    case ${st%%	*} in empty|text) ;; *) out="$out$r: not at its input box: $SELF_Q -c $CONFIG_Q attach $r"$'\n' ;; esac
+  done
+  [ -n "$out" ] || return 0
+  echo "Seats not at their input box (may be waiting on you):"
+  printf '%s' "$out"
 }
 
 # The claude executable seats run: the team's own copy of the shared install, made by up (#50).
@@ -3263,8 +3349,8 @@ seat_unlock() { exec 9>&-; }
 #                 default) keeps no body in it (#227, #492): flush then matches only the label.
 #   <state>/say-refusals.log   time, sender, receiver and class of each refusal, with no text and no
 #                 hash: one write per line, appended
-SAY_RESEND_WINDOW=${FABRIKITO_SAY_RESEND_WINDOW:-${FACTORY_SAY_RESEND_WINDOW:-300}}   # seconds a refused text stays refused while the box still holds text (FACTORY_SAY_*, the old names, are read in 0.4.0 only: #273)
-SAY_NOTICE_COUNT=${FABRIKITO_SAY_NOTICE_COUNT:-${FACTORY_SAY_NOTICE_COUNT:-3}}   # refusals to one seat before status shows a notice
+SAY_RESEND_WINDOW=${FABRIKITO_SAY_RESEND_WINDOW:-300}   # seconds a refused text stays refused while the box still holds text (the old names of both, read in 0.4.0, are no longer read: #911)
+SAY_NOTICE_COUNT=${FABRIKITO_SAY_NOTICE_COUNT:-3}       # refusals to one seat before status shows a notice
 SAY_SEEN_MAX=8                                         # refused texts remembered per seat
 # A value that is not a whole number would make every comparison below fail quietly and turn the feature
 # off (tl on #292), so it falls back to the default.
