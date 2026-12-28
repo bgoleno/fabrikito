@@ -1394,4 +1394,25 @@ sk_has "$lb_as" 'When the seat works outside its usual role (your role prompt'"'
   && sk_has "$lb_as" 'prompt'"'"'s rule on two seats editing the same lines: sequence the work' \
   && ok "assign: a brief to a seat outside its usual role says so under Boundaries, leaves that seat off its reviewers and names another of its kind in its place (or gives the item to another seat), and the overlap rule is the prompt's same-lines rule (#834)" \
   || bad "assign: no Boundaries line for a seat outside its usual role, no seat of its kind in its place, or the overlap rule is not the same-lines rule (#834)"
+echo "--- a brief says what the work needs on the base (#314)"
+# assign step 5 writes a Needs: line, named per dependency and never only "after #A merges"; step 2 no longer stops on
+# a dependency that is not merged, which the Needs: line now carries; start-task has a seat whose needs are not on the
+# base write Status: waiting: with them and stop. The prompts area checks the shared rule and em's list.
+nd_as=$(skflat assign); nd_st=$(skflat start-task); nd_miss=""
+sk_has "$nd_as" '- `Branch:` its name' && sk_has "$nd_as" '- `Needs:` each thing that must be on the base branch before the work can start (a file, a feature, a decision), named for what the work needs from each dependency, with its issue or PR, or "none". Never only "after #A, #B and #C merge": a merged PR or one the work needs nothing from is not a need.' \
+  || nd_miss="$nd_miss [assign step 5: the Needs: line]"
+[ "$(sk_line "$SRC/plugin/skills/assign/SKILL.md" '- `Branch:`')" -lt "$(sk_line "$SRC/plugin/skills/assign/SKILL.md" '- `Needs:`')" ] 2>/dev/null || nd_miss="$nd_miss [assign step 5: Needs: after Branch:]"
+sk_has "$nd_as" 'A dependency that is not merged does not stop the assignment: note what the work needs from it, for the `Needs:` line (step 5).' || nd_miss="$nd_miss [assign step 2: a dependency goes on Needs:]"
+sk_has "$nd_as" 'cannot work around it' && nd_miss="$nd_miss [assign step 2 still stops on a dependency]"
+sk_has "$nd_st" 'If the brief'"'"'s `Needs:` names something that is not on the base yet, write `Status: waiting:` in your progress note with each need still open, tell the EM, and stop until they are in.' \
+  || nd_miss="$nd_miss [start-task step 3: waiting on open needs]"
+sk_has "$nd_st" 'If the issue depends on something that is not on the base yet and the brief'"'"'s `Needs:` does not name it, ask the EM whether the work needs it, and stop until the EM answers.' \
+  || nd_miss="$nd_miss [start-task step 3: an unnamed dependency not on the base stops until the EM answers (sec and tl2 on #901)]"
+sk_has "$nd_st" 'A need on the brief'"'"'s `Needs:` line is not on the base yet, or the issue depends on something not on the base that the brief'"'"'s `Needs:` does not name (until the EM answers);' \
+  || nd_miss="$nd_miss [start-task's stop list: both kinds of open need (tl2 on #901)]"
+sk_has "$nd_as" 'depends on unmerged work the seat cannot avoid' && nd_miss="$nd_miss [assign's stop list still stops on unmerged work (tl2 on #901)]"
+sk_has "$nd_as" '- The issue has no acceptance criteria. (Unmerged work it depends on goes on the `Needs:` line.)' || nd_miss="$nd_miss [assign's stop list: unmerged work goes on Needs:]"
+sk_has "$nd_st" 'Stop and tell the EM if a dependency is not merged.' && nd_miss="$nd_miss [start-task still stops on any unmerged dependency]"
+[ -z "$nd_miss" ] && ok "assign writes a Needs: line after Branch: (per dependency, never only after #A merges) and no longer stops on an unmerged dependency; start-task waits with Status: waiting: on open needs, and for the EM on a dependency the brief does not name (#314)" \
+  || bad "the brief's Needs: line in assign and start-task (#314):$nd_miss"
 e2e_end=skills # the last line: test/e2e.sh checks that the file ran to here

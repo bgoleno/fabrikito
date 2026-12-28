@@ -223,12 +223,6 @@ module Platform
     end
   end
 
-  # The run lock's folder before the rename (#273), which lib/run_exclusive.rb also holds for one release,
-  # or nil: macOS only, since no Linux host ever had a lock there (#378).
-  def legacy_lock_dir(home, on = os)
-    on == :macos ? File.join(home, 'Library', 'Application Support', 'software-factory') : nil
-  end
-
   # ACLs (#405). What lets a user other than the folder's owner change its entries: for the lock's own
   # folder (:folder), add, remove or rename any entry in it; for the folder it is in (:parent), add or remove
   # a folder there, which is enough to move the lock folder aside or put another in its place. On both,
