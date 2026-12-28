@@ -1394,4 +1394,30 @@ sk_has "$lb_as" 'When the seat works outside its usual role (your role prompt'"'
   && sk_has "$lb_as" 'prompt'"'"'s rule on two seats editing the same lines: sequence the work' \
   && ok "assign: a brief to a seat outside its usual role says so under Boundaries, leaves that seat off its reviewers and names another of its kind in its place (or gives the item to another seat), and the overlap rule is the prompt's same-lines rule (#834)" \
   || bad "assign: no Boundaries line for a seat outside its usual role, no seat of its kind in its place, or the overlap rule is not the same-lines rule (#834)"
+echo "--- the knowledge page on ListAgents' states records what the live check on #927 saw (#927)"
+# plugin/skills/knowledge/pages/claude-code-listagents-states.md. The index check (#506) and the pages' own check
+# (#508) above read its form; this reads its facts: the version it was checked on, each state and what it was seen
+# to mean (shell is a turn that ended with a command running in the background, answered at once), that a session
+# whose claude exited is not listed, and how to tell a working session from one whose claude exited. Each is read
+# from its own section (the lines joined by a space), so a fact moved out of The fact or Instead fails.
+lp_all=$(tr '\n' ' ' < $SRC/plugin/skills/knowledge/pages/claude-code-listagents-states.md 2>/dev/null | tr -s ' ')
+# Instead is the last section: sk_part with an end the page never holds gives the rest of the page after it, and
+# nothing when the page has no Instead heading.
+lp_fact=$(sk_part "$lp_all" '## The fact' '## How to see it'); lp_inst=$(sk_part "$lp_all" '## Instead' '@@no-such-end@@')
+lp_miss=""
+grep -qx 'checked: "Claude Code 2.1.316 on macOS 27, 2026-12"' $SRC/plugin/skills/knowledge/pages/claude-code-listagents-states.md 2>/dev/null || lp_miss="$lp_miss [the checked line]"
+for s in '- `busy`: the session is in a turn. A command its Bash tool runs in the foreground keeps it `busy`' \
+  '- `idle`: the turn is over and nothing the session started is running.' \
+  '- `waiting`: the session is at a permission prompt.' \
+  '- `shell`: the turn is over, and a command the session started in the background' \
+  'A message sent to it is answered at once' \
+  '- `offline`: seen only for Remote Control sessions.' \
+  'A session whose claude has exited is not in the list at all, with no state.'; do
+  sk_has "$lp_fact" "$s" || lp_miss="$lp_miss [The fact: $s]"
+done
+sk_has "$lp_inst" 'Take `shell` as a working session.' \
+  && sk_has "$lp_inst" 'look for a claude process among the processes on the session'"'"'s terminal' \
+  || lp_miss="$lp_miss [Instead: shell as working, and the process check]"
+[ -z "$lp_miss" ] && ok "the knowledge page on ListAgents' states names each state as seen on Claude Code 2.1.316 (shell: a turn over with a background command running), that a session whose claude exited is not listed, and the process check that tells them apart (#927)" \
+  || bad "the knowledge page on ListAgents' states (#927):$lp_miss"
 e2e_end=skills # the last line: test/e2e.sh checks that the file ran to here
