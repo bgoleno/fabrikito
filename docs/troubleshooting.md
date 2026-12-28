@@ -199,14 +199,17 @@ says "another claude session" names a terminal: a claude session started from a 
 - What it means for the team: `status`'s table, `say` and `down` look at the seat's pane only, so they
   do not see it. A message from `say` goes to the pane, not to it, and `down` leaves it running. Two
   agents may now share one worktree.
-- What carries over to a session moved with `/bg` or the detach key: per Claude Code's docs, its
-  `--settings` (so the seat's permission rules), the MCP flags, `--plugin-dir` and the permission mode.
-  Not its `--append-system-prompt`, which carries the team instructions: a background session may work
-  without the team's hard rules in its context. A session started with `claude --bg` starts as a new
-  session in that folder would, with none of the seat's flags.
-- How to end one: `claude agents` lists the sessions (`claude agents --json` too, with each one's id, pid
-  and working folder; the seats' own interactive sessions are listed as well), and `claude stop <id>` ends
-  one. Match the pid in the notice to find its id. fabrikito ends none itself, since the owner keeps background sessions
+- What carries over to a session moved with `/bg` or the detach key: Claude Code's docs list the flags
+  that do. They are `--settings` (so the seat's permission rules), `--setting-sources`, `--mcp-config`,
+  `--strict-mcp-config`, `--add-dir`, `--plugin-dir`, `--fallback-model` and
+  `--allow-dangerously-skip-permissions`, plus the permission mode. `--append-system-prompt`, which carries
+  the team instructions, is not in that list. The docs do not say it is dropped, and the live check for
+  #928 did not test it. Until that is known, take it that a background session may work without the team's
+  hard rules in its context. A session started with `claude --bg` starts as a new session in that folder
+  would, with none of the seat's flags.
+- How to end one: `claude agents` lists the background sessions. `claude agents --json` lists them with
+  each one's id, pid and working folder, and also lists interactive sessions with a running process, the
+  seats' own among them (its `kind` field tells them apart). `claude stop <id>` ends one. Match the pid in the notice to find its id. fabrikito ends none itself, since the owner keeps background sessions
   allowed. To keep a team from using agent view, set `disableAgentView: true` in settings that apply to
   its seats, or `CLAUDE_CODE_DISABLE_AGENT_VIEW=1` in their environment.
 

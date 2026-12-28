@@ -10,7 +10,7 @@ case "$(git -C $T/repo worktree list)" in *"$VOL/$ROOT/team-w2"*) ok "w2 recreat
 [ -f $T/state/launch/w2.sh ] && ! grep -q "export CLAUDE_CODE_DISABLE_AUTO_MEMORY" $T/state/launch/w2.sh && grep -qx "unset CLAUDE_CODE_DISABLE_AUTO_MEMORY" $T/state/launch/w2.sh && grep -qx "w2 CLAUDE_CODE_DISABLE_AUTO_MEMORY=unset" $T/env.log && ok "auto memory: w2 (auto_memory: true) runs without the variable: its launch script unsets it, whatever the tmux server holds" || { bad "auto memory: w2 launch"; grep AUTO_MEMORY $T/env.log; grep -H AUTO_MEMORY $T/state/launch/w2.sh 2>&1; }
 echo "--- status"; $S -c $T/team.yaml status | cut -c1-150
 echo "--- a claude process in a seat's worktree, off its pane (#928)"
-# A Claude Code background session (agent view) runs under a per-user supervisor, off the seat's pane. Seen on Claude
+# A Claude Code background session (agent view) runs under Claude Code's supervisor, off the seat's pane. Seen on Claude
 # Code 2.1.316: a session moved with /bg runs as "claude bg-spare" under a "claude bg-pty-host" that holds a terminal
 # of its own for it, and one the supervisor started runs as the claude executable's path under such a host. Three
 # stand-ins, each a compiled program (macOS kills a copy of /bin/sleep at its start, 137), started in w2's worktree:

@@ -2904,9 +2904,9 @@ seat_claude_pid() {
 
 # bg_sessions <role>...: the claude processes at work in a seat's worktree that are not on the seat's pane (#928),
 # one line each, "<role> <pid> <tty>" (tty as ps gives it: ?? or ? for none), for each role given whose workdir is
-# a worktree. A Claude Code background session (agent view: /bg, the detach key, claude --bg) runs under a per-user
-# supervisor, off the pane and with no terminal, so status, say and down do not reach it; this finds it by its
-# working folder instead. A claude process is one whose name (comm) is claude, a path ending in /claude, or claude
+# a worktree. A Claude Code background session (agent view: /bg, the detach key, claude --bg) runs under Claude
+# Code's supervisor (one per config folder), off the pane, so status, say and down do not reach it; this finds it by
+# its working folder instead. A claude process is one whose name (comm) is claude, a path ending in /claude, or claude
 # and a word (Claude Code names its background processes "claude bg-spare", "claude bg-pty-host"), this user's
 # only. A "bg-pty-host" is left out: it holds the terminal of the session below it, which is the one named. Seen on
 # Claude Code 2.1.316 (#928): a session moved with /bg runs as "claude bg-spare" under a "claude bg-pty-host", one
