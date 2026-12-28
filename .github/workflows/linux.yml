@@ -107,7 +107,7 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           E2E_MINUTES: 205
-          E2E_JOBS: 3
+          E2E_JOBS: 2
         run: |
           export TMPDIR=/tmp/fab-e2e-tmp
           mkdir -p "$TMPDIR"
