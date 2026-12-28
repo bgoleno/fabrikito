@@ -27,8 +27,13 @@ perl -MPOSIX -e 'POSIX::setsid(); chdir(shift) or exit 1; exec @ARGV' "$bgw" "$b
 bgn=$!
 tmux new-session -d -s bg928t -c "$bgw" "exec '$bgx/claude'"
 tmux new-session -d -s bg928h -c "$bgw" "exec '$bgx/claude bg-pty-host' '$bgx/claude'"
-# bgpids: this run's stand-ins, by their path under $bgx, with their parent; bgc is the host's child.
-bgpids() { LC_ALL=C ps -U "$(id -u)" -o pid=,ppid=,comm= | awk -v x="$bgx/" 'index($0, x) { print $1, $2 }'; }
+# bgpids: this run's stand-ins, with their parent; bgc is the host's child. A stand-in is a process whose command line
+# starts with a path under $bgx. It reads args, not comm: Linux's comm is the name alone, at most 15 characters, with no
+# path. The path reaches awk through the environment, since an awk given it as an argument would match itself.
+bgpids() {
+  LC_ALL=C ps -U "$(id -u)" -o pid=,ppid=,args= |
+    BGX="$bgx/" awk '{ c = $0; sub(/^[ \t]*[0-9]+[ \t]+[0-9]+[ \t]+/, "", c) } index(c, ENVIRON["BGX"]) == 1 { print $1, $2 }'
+}
 bgt="" bgh="" bgc=""
 for bgi in 1 2 3 4 5 6 7 8 9 10; do
   bgt=$(tmux display-message -p -t '=bg928t:' '#{pane_pid}' 2>/dev/null); bgh=$(tmux display-message -p -t '=bg928h:' '#{pane_pid}' 2>/dev/null)
