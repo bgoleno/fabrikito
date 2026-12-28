@@ -70,7 +70,7 @@ jobs:
           grep -E ' /mnt/fab-(e2e|noexec|vfat) ' /proc/self/mountinfo
 
       - name: Syntax gate (bash -n)
-        run: bash -c 'rc=0; for f in "$@"; do bash -n "$f" || rc=1; done; exit $rc' gate fabrikito factory.sh lib/*.sh test/*.sh test/e2e/*.sh test/guard/tmux
+        run: bash -c 'rc=0; for f in "$@"; do bash -n "$f" || rc=1; done; exit $rc' gate fabrikito lib/*.sh test/*.sh test/e2e/*.sh test/guard/tmux
 
       - name: Syntax gate (ruby -c)
         run: bash -c 'rc=0; for f in "$@"; do ruby -c "$f" || rc=1; done; exit $rc' gate lib/*.rb

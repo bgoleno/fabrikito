@@ -2796,6 +2796,8 @@ class TeamConfig
   # checkout there also gets a deny on each checkout's .state, which covers a pinned team's state reached through a
   # link there; a team that runs from one gets none, as its own notes may be reached that way (#219, #264). Like every
   # Edit deny, an accident guard: git, and a shell command that writes another way, are not stopped.
+  # */factory.sh stays although 0.5.0 removed that file (#911): a checkout of 0.4.0 or earlier still has it, it runs
+  # that checkout's launcher, and a pinned team or an old script may still call it.
   RELEASE_GLOBS = %w[*/fabrikito */factory.sh */lib/** */roles/** */plugin/** */teams/** */projects/**].freeze
 
   # The folder as an absolute path, or nil without the key. A value that is no absolute path stops here, so that no
@@ -3050,7 +3052,9 @@ class TeamConfig
       # #781): the first is the spelling a seat would use through a linked folder.
       @path, *TeamConfig.host_path_for(@path), *TeamConfig.host_path_of(@path),
       *([prompts_common_path, prompts_project_path] + roles.values.map { |r| r['prompt'] && expand(r['prompt']) }).compact,
-      # the launcher itself, and the wrapper it runs claude through
+      # the launcher itself, and the wrapper it runs claude through. factory.sh, the launcher's old name, is no
+      # longer in the install (#911), but a script written for 0.4.0 may still call it there, so a seat may not
+      # write one in its place.
       File.join(INSTALL, 'fabrikito'), File.join(INSTALL, 'factory.sh'), File.join(INSTALL, 'lib', '**'), File.join(INSTALL, 'roles', '**'),
       # fabrikito's plugin, which every seat loads at its next start
       File.join(PLUGIN_DIR, '**'),
@@ -4067,7 +4071,7 @@ class TeamConfig
 
   # What `check` warns about. Warnings do not stop a start.
   def warnings
-    held_message_warnings + merge_warnings + triage_warnings + state_warnings + note_deny_warnings + release_warnings + memory_warnings + limit_warnings +
+    held_message_warnings + merge_warnings + triage_warnings + skill_warnings + state_warnings + note_deny_warnings + release_warnings + memory_warnings + limit_warnings +
       git_dir_warnings +
       project_settings_warnings + workdir_warnings + project_folder_warnings
   end
@@ -4404,6 +4408,25 @@ class TeamConfig
             end
       "warning: #{id} lists fabrikito:security-triage, but does not hold the triage record folder " \
         "(#{log_field(File.join(state_dir, TRIAGE_DIR))}/), so it may not write records there. #{fix}"
+    end
+  end
+
+  # A fabrikito:<name> skill that no seat can load (#294): a team that runs an older release names a skill
+  # that landed after it, and validate passes, as the name is well formed. The skill is there when the plugin
+  # folder up passes with --plugin-dir holds skills/<name>/SKILL.md as a file. With sessions.claude.plugin off,
+  # no fabrikito: skill loads at all: one warning per role names its entries. A warning, not a failure: a seat
+  # works without the skill. Names without the fabrikito: prefix are not judged, as the launcher cannot know
+  # what another plugin or the user ships. ids: the roles to look at (up passes the seat it starts).
+  def skill_warnings(ids = roles.keys)
+    ids.flat_map do |id|
+      own = skills(id).map(&:first).select { |n| n.start_with?('fabrikito:') }
+      next [] if own.empty?
+      next ["warning: #{id} lists #{own.join(', ')}, but sessions.claude.plugin is off, so no fabrikito: skill loads in its seat"] unless plugin?
+
+      dir = real_path(PLUGIN_DIR)
+      own.reject { |n| File.file?(File.join(PLUGIN_DIR, 'skills', n.sub('fabrikito:', ''), 'SKILL.md')) }.map do |n|
+        "warning: #{id} lists #{n}, but the fabrikito plugin it runs (#{log_field(dir)}) has no skill #{n.sub('fabrikito:', '')}"
+      end
     end
   end
 
@@ -5043,6 +5066,8 @@ when 'warnings' then puts cfg.warnings
 # up (#591): `project_settings` names the main checkout's settings files; `project_settings <role>` that seat's,
 # unless it works in the main checkout.
 when 'project_settings' then puts(args.empty? ? cfg.project_settings_warnings([]) : cfg.project_settings_warnings([args[0]], main: false))
+# up (#294): `skill_warnings <role>` names the fabrikito: skills that seat lists and cannot load.
+when 'skill_warnings' then puts cfg.skill_warnings([args.fetch(0) { die 'skill_warnings needs a role id' }])
 when 'limits_report' then puts cfg.limits_report
 when 'watch_interval' then puts cfg.watch_interval
 # Whether a path is a mount point of this host (#378): the launcher proves storage.volume with it.
