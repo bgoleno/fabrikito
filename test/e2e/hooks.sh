@@ -749,4 +749,39 @@ else acx="$acx [no seat of the main team is down to test]"; fi
 [ -z "$acx" ] && ok "status and check (#213): a notice for a running seat whose last access record is not ok, with its time and age and the folders that failed; none for ok, no record or a seat that is down; a record that cannot be read gets one of its own" \
   || bad "status and check, the access notice (#213):$acx"
 rmdir "$TA" 2>/dev/null
+# status and check from outside (#213, qa on #881): a seat whose working folder cannot be entered starts none of its
+# hooks (Claude Code starts a hook in the session's folder), so it writes no access record and the notice above never
+# comes. status and check therefore try to enter each running seat's working folder, and its temp folder, themselves.
+# em's folder is made unenterable (mode 000) for one status and one check, then given its mode back at once; with the
+# state's access folder gone, so the notice cannot come from a record. The temp folder, a seat that is down and a
+# folder that hangs are asked of lib/access_check.rb directly, with the folders on its input as status gives them.
+acen() { $S -c $T/team.yaml "$1" 2>/dev/null | grep -E "^NOTICE $2: this shell cannot enter "; }
+acwk="this shell cannot enter the seat's working folder (denied): its hooks cannot start there either, so it records no turn state or access check and its SendMessage sends are not logged."
+aex=""; rm -rf "$TA"
+[ -z "$(acen status em)" ] && [ -z "$(acen check em)" ] || aex="$aex [ok folder: $(acen status em)]"
+acpm=$(fs_mode "$T/proj"); chmod 000 "$T/proj"; acv1=$(acen status em); acv2=$(acen check em); chmod "$acpm" "$T/proj"
+[ "$acv1" = "NOTICE em: $acwk$acsee" ] || aex="$aex [status: $acv1]"
+[ "$acv2" = "NOTICE em: $acwk$acsee" ] || aex="$aex [check: $acv2]"
+[ "$(fs_mode "$T/proj")" = "$acpm" ] || aex="$aex [mode not given back: $(fs_mode "$T/proj")]"
+acin() { ruby --disable-gems $SRC/lib/access_check.rb notices "$T/ac-nostate" --enter "$@"; }
+mkdir -p $T/ac-enw $T/ac-ent
+acv=$(printf 'w9\0%s\0%s\0' "$T/ac-enw" "$T/ac-engone" | acin w9)
+[ "$acv" = "NOTICE w9: this shell cannot enter the seat's temp folder (missing).$acsee" ] || aex="$aex [temp only: $acv]"
+acv=$(printf 'w9\0%s\0%s\0' "$T/ac-enw" "$T/ac-ent" | acin w9); [ -z "$acv" ] || aex="$aex [both ok: $acv]"
+acv=$(printf 'w9\0%s\0\0' "$T/ac-enw" | acin w9); [ -z "$acv" ] || aex="$aex [ok, no temp: $acv]"
+acv=$(printf 'w8\0%s\0\0' "$T/ac-engone" | acin w9); [ -z "$acv" ] || aex="$aex [a role not asked about: $acv]"
+acv=$(printf 'w9\0%s\0%s\0' "$T/ac-engone" "$T/ac-engone" | acin w9)
+[ "$acv" = "NOTICE w9: this shell cannot enter the seat's working folder (missing) and its temp folder (missing): its hooks cannot start there either, so it records no turn state or access check and its SendMessage sends are not logged.$acsee" ] || aex="$aex [both: $acv]"
+acs0=$SECONDS; acv=$(printf 'w9\0%s\0\0' "$T/ac-enw" | FABRIKITO_ACCESS_TEST_SLEEP=6 acin w9); acsd=$((SECONDS - acs0))
+[ "$acv" = "NOTICE w9: this shell cannot enter the seat's working folder (slow): its hooks cannot start there either, so it records no turn state or access check and its SendMessage sends are not logged.$acsee" ] && [ "$acsd" -le 5 ] || aex="$aex [slow, ${acsd}s: $acv]"
+if [ -n "$tsdown" ]; then
+  tsdw=$(ruby $SRC/lib/team_config.rb $T/team.yaml workdir "$tsdown")
+  # Unenterable either way: mode 000 when its folder is there, missing when it is not.
+  if [ -d "$tsdw" ]; then acpm=$(fs_mode "$tsdw"); chmod 000 "$tsdw"; acv=$(acen status "$tsdown"); chmod "$acpm" "$tsdw"
+  else acv=$(acen status "$tsdown"); fi
+  [ -n "$tsdw" ] && [ -z "$acv" ] || aex="$aex [down: $acv]"
+else aex="$aex [no seat of the main team is down to test]"; fi
+rm -rf "$T/ac-enw" "$T/ac-ent"
+[ -z "$aex" ] && ok "status and check (#213): a notice for a running seat whose working or temp folder this shell cannot enter (denied, missing, slow), saying its hooks cannot start there for the working folder; none for folders it can enter, a role not asked about or a seat that is down" \
+  || bad "status and check, the notice for a folder that cannot be entered (#213):$aex"
 e2e_end=hooks # the last line: test/e2e.sh checks that the file ran to here
