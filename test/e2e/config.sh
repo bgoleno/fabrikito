@@ -1885,6 +1885,9 @@ shape933 "a role's mcp that is neither inherit nor a list" "roles.em.mcp must be
 shape933 "mcp_servers that is not a mapping" "'mcp_servers' must be a mapping of server names" "" "mcp_servers: [probe]"
 shape933 "permissions that is not a mapping, beside a grant" "permissions must be a mapping of deny, ask and allow lists" "" "$MS242"$'\n'"permissions: 5" ", mcp: [probe]"
 shape933 "args that is not a list" "'sessions.claude.args' must be a list" "args: 5"
+# The same shape beside an MCP refusal that the check reaches first (sec and tl on #933): no other check of
+# validate reads mcp_servers, so the form those commands run reads it before it takes any refusal back.
+shape933 "mcp_servers that is not a mapping, beside an --agents value that does not parse" "'mcp_servers' must be a mapping of server names" "args: [--agents, '$AGC905']" "mcp_servers: [probe]"
 mk "" "$MS242" ", mcp: [probe]"; out=$(v933 --missing-project-ok); rc=$?
 [ $rc = 0 ] && [ -z "$out" ] && ok "a valid file with a grant gives the commands that reach a running team no warning (#933)" || { bad "a valid file with a grant, for the commands that reach a running team (#933) (rc=$rc)"; echo "$out" | tail -2; }
 # A running team of its own (prefix tn, two seats), started from a valid file that then gains each refused

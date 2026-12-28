@@ -2244,7 +2244,7 @@ class TeamConfig
   # A refusal of the MCP check itself (validate_mcp, validate_mcp_agents): the end of the command, as any die,
   # except under warn_mcp, which takes it back (#933). What those two read on the way (args, the permission
   # lists, a role's mcp key, mcp_servers) refuses a wrong shape with die, whoever reads it, and so always ends
-  # the command: other checks of validate read the same keys.
+  # the command: other checks of validate read the same keys, except mcp_servers, which warn_mcp reads first.
   def mcp_refuse(msg)
     throw :mcp_refusal, msg if defined?(@mcp_warns) && @mcp_warns
     die msg
@@ -2253,9 +2253,14 @@ class TeamConfig
   # The MCP check for the commands that stop, list or message a running team (#933). They read no MCP data (only
   # up writes a seat's MCP config and passes its flags), so what validate_mcp refuses must not keep a running team
   # from being listed, messaged or stopped when its file gains such a value: the first refusal is printed as a
-  # warning, shown as die shows it, and the command goes on. check, up and migrate call validate_mcp itself and
-  # keep the refusal. Every other refusal of validate still stops those commands (the wider question is #934).
+  # warning, shown as die shows it, and the command goes on. check, up, migrate and pause call validate_mcp itself
+  # and keep the refusal. Every other refusal of validate still stops those commands (the wider question is #934).
   def warn_mcp
+    # Read before any refusal is taken back (sec and tl on #933): validate_mcp reads mcp_servers only after
+    # validate_mcp_agents, and no other check of validate reads it, so beside an --agents refusal a mcp_servers
+    # that is not a mapping would pass with the warning alone. Not by reading it first in validate_mcp: check and
+    # up would then print another refusal first for a file with both.
+    mcp_servers
     @mcp_warns = true
     refusal = catch(:mcp_refusal) do
       validate_mcp
