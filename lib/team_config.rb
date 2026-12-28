@@ -2154,12 +2154,13 @@ class TeamConfig
   # mcp: inherit. A name in an agent's mcpServers reuses a server the seat has, and stays.
   #
   # A value this check cannot read is refused too, not skipped (#905): Claude Code reads the value with another
-  # parser, which takes some values that ruby's refuses (sec on #242: an unpaired surrogate escape, nesting deeper
-  # than ruby's 100 levels; JSON::NestingError is a JSON::ParserError), so a skipped value could carry a server
-  # past the check. Claude Code stops on a value that is not a JSON object (args cannot hold --print, with which it
-  # would read the value as a file's name), so this refuses nothing it would start with, except JSON that only
-  # its parser takes. An mcpServers at the top of the value, beside the agents, reads here as an agent of that
-  # name: one that holds a definition is refused as well, since what Claude Code makes of it was not checked.
+  # parser, which takes some values that ruby's refuses (sec on #242: an unpaired high surrogate escape, nesting
+  # deeper than ruby's 100 levels; JSON::NestingError is a JSON::ParserError), so a skipped value could carry a
+  # server past the check. Claude Code stops on a value that is not a JSON object (args cannot hold --print, with
+  # which it would read the value as a file's name), so this refuses nothing it would start with, except JSON
+  # that only its parser takes. An mcpServers at the top of the value, beside the agents, reads here as an agent
+  # of that name: one that holds a definition is refused as well, since what Claude Code makes of it was not
+  # checked.
   def validate_mcp_agents
     strict = roles.each_key.find { |id| !mcp_inherit?(id) }
     return unless strict

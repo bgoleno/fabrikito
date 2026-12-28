@@ -1806,7 +1806,7 @@ accept "--agents with an inline server when every role says mcp: inherit" "args:
 # A value the check cannot read is refused, not skipped (#905): Claude Code's parser (Node) accepts some values
 # that ruby's refuses, and a skipped value went to every seat unchecked. Three such kinds, each with an inline
 # server: a trailing comma (which Node refuses too), and the two sec found that Node accepts, an unpaired
-# surrogate escape and nesting deeper than ruby's 100 levels. A value that is JSON and no object (a list, a
+# high surrogate escape and nesting deeper than ruby's 100 levels. A value that is JSON and no object (a list, a
 # file's name) cannot name an agent either. The message names the key and a role that does not say mcp: inherit.
 AGC905='{"r":{"description":"d","prompt":"p","mcpServers":[{"own":{"command":"x"}}],}}'
 AGS905='{"r":{"description":"\ud800","prompt":"p","mcpServers":[{"own":{"command":"x"}}]}}'
@@ -1814,7 +1814,7 @@ AGN905=$(ruby -e 'print %({"r":{"description":"d","prompt":"p","x":) + "[" * 101
 reject "--agents with a value that does not parse as JSON, a trailing comma (#905)" "sessions.claude.args: the --agents value" "args: [--agents, '$AGC905']"
 reject "--agents=<value> with a value that does not parse as JSON (#905)" "does not parse as JSON" "args: ['--agents=$AGC905']"
 reject "--agents with a value that does not parse, naming a role that does not say mcp: inherit (#905)" "roles.em does not say mcp: inherit" "args: [--agents, '$AGC905']"
-reject "--agents with a value that holds an unpaired surrogate escape (#905)" "does not parse as JSON" "args: [--agents, '$AGS905']"
+reject "--agents with a value that holds an unpaired high surrogate escape (#905)" "does not parse as JSON" "args: [--agents, '$AGS905']"
 reject "--agents with a value nested deeper than 100 levels (#905)" "does not parse as JSON" "args: [--agents, '$AGN905']"
 reject "--agents with a file's name as its value (#905)" "does not parse as JSON" "args: [--agents, agents.json]"
 reject "--agents with a list as its value (#905)" "is JSON but not an object" "args: [--agents, '[{\"own\":{\"command\":\"x\"}}]']"
