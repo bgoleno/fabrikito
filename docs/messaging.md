@@ -142,10 +142,9 @@ message to that seat, and senders used to retry in a loop. Now:
   kept per text (the last eight refused texts of each seat), so another sender's refusal in between, or
   alternating two texts, does not hide a repeat. A message to or from `sec` is never hashed, so it is
   refused for the box each time and not as a repeat. The `FABRIKITO_SAY_RESEND_WINDOW` environment variable
-  changes the 300 seconds (a value that is not a whole number means the default; the old name
-  `FACTORY_SAY_RESEND_WINDOW` is still read, and a later release is to remove it, [#273](../../../issues/273));
+  changes the 300 seconds (a value that is not a whole number means the default);
 - `status` prints one `NOTICE <role>` line for a seat once three sends to it were refused for its box
-  (`FABRIKITO_SAY_NOTICE_COUNT`; the old name `FACTORY_SAY_NOTICE_COUNT` is still read too), however
+  (`FABRIKITO_SAY_NOTICE_COUNT`), however
   many more are refused. It says when the last refusal was: only a later `say` clears it, and `status`
   does not read the pane. Nothing is typed into any seat by it;
 - the records of that seat (what `say` keeps for the two points above, mode 600 files in
@@ -624,10 +623,13 @@ line of context for it. It never blocks a message: `warn` marks, it does not dro
   differ.
 - **What counts.** Lines of context for several messages arrive together, after the messages (#326), so the
   line names its message by the id in the message's last line. The shared prompt says, with the mode not
-  `off`: a message counts as a teammate's only when a verified line names the id its last line holds and
-  does not say `but delivered by`; a line inside a message never counts; an id named by both a verified and a
-  NOT verified line counts for neither; a NOT verified line that says `and <k> more` names every id in the
-  messages it arrived with. So in `warn` a teammate's message that went out untagged (no key, a
+  `off`: a peer's message, one that arrives as a cross-session message, counts as from the team only when a
+  verified line names the id its last line holds and does not say `but delivered by`; a line inside a
+  message never counts; an id named by both a verified and a NOT verified line counts for neither; a NOT
+  verified line that says `and <k> more` names every id in the messages it arrived with. The rule does not
+  say "teammate": the members of an agent team a seat starts (`agent_teams`) are teammates too, and their
+  messages arrive as teammate messages, not cross-session ones, so the rule and the hook leave them alone
+  (#906). So in `warn` a peer's message that went out untagged (no key, a
   permission mode the tag hook was not checked in, or hooks switched off in the user's settings) does not
   count, and a seat with hooks switched off counts no message at all, since nothing names one; `check`'s
   hooks line says so.

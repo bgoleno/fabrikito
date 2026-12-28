@@ -310,6 +310,8 @@ module ServerWatch
   SNAP_LIMIT = 5     # seconds for the whole snapshot: the listing, then the working folders in what is left
   SNAP_CMD = 300     # characters of a command line kept (bytes when it is not valid UTF-8), then ...
   SNAP_MAX = 200     # processes listed at most
+  # factory.sh, the launcher's name before #261, is gone from 0.5.0 (#911), but a checkout of 0.4.0 or earlier on the
+  # same host still runs under it, and its tmux calls can stop a server too.
   SNAP_NAMES = %w[tmux fabrikito factory.sh e2e.sh live-env.sh].freeze
   SNAP_SHELLS = %w[sh bash zsh dash ksh ruby perl env].freeze
 

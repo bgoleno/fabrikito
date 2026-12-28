@@ -409,4 +409,39 @@ printf '%s\n' "$p8o" | grep -F "note: n4: check could not tell whether its folde
   || { bad "check says it could not tell for a project seat whose origin's URL holds a NUL byte before the team's, which git does not read (#408)"; p8mine n4; }
 [ $p8ctl = yes ] && [ ! -e "$p8/fsm.marker" ] && ok "check runs no git in a project folder: a clone's core.fsmonitor, which git status runs there, never ran (#408)" \
   || bad "check runs no git in a project folder: a clone's core.fsmonitor, which git status runs there, never ran (#408) (control ran it: $p8ctl; marker: $([ -e "$p8/fsm.marker" ] && echo written || echo none))"
+# A fabrikito: skill the plugin does not ship (#294): check, and up for the seat it starts, warn and go on. k1 lists one
+# the plugin has no folder for, two it ships, a skill of another plugin and a bare one, which are not judged. The plugin
+# folder named is the one up passes with --plugin-dir, as `sessions.plugin` prints it. A team of its own, in its own
+# root. Its other warnings (merging, no triage holder) are the same with or without the skills.
+sk=$T/sk294; mkdir -p "$sk/proj" "$sk/st/state"
+# skyaml <skills list items> [<sessions.claude keys>]
+skyaml() { local c=""; [ -z "${2:-}" ] || c=", claude: { $2 }"
+  printf 'team: tk\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { prefix: tk%s }\nroles:\n  k1: { title: K, workdir: { type: project, path: %s/proj }, prompt_text: "p", skills: [%s] }\n' \
+    "$T" "$VOL" "$ROOT" "$c" "$sk" "$1" > "$sk/tk.yaml"; }
+skc() { TEAM_STATE_DIR=$sk/st/state TEAM_VIEW=0 $S -c "$sk/tk.yaml" "$@" 2>&1; }
+skyaml '"fabrikito:no-such-skill", "fabrikito:handoff", { "fabrikito:review-pr": "to review" }, "superpowers:no-such-skill", "no-such-bare-skill"'
+skdir=$(TEAM_STATE_DIR=$sk/st/state ruby $SRC/lib/team_config.rb "$sk/tk.yaml" get sessions.plugin 2>&1)
+skw="warning: k1 lists fabrikito:no-such-skill, but the fabrikito plugin it runs ($skdir) has no skill no-such-skill"
+sko=$(skc check); skrc=$?
+[ $skrc = 0 ] && [ -n "$skdir" ] && printf '%s\n' "$sko" | grep -qxF "$skw" && [ "$(printf '%s\n' "$sko" | grep -c ' lists ')" = 1 ] && printf '%s\n' "$sko" | tail -1 | grep -qx 'valid\.' \
+  && ok "check warns about a fabrikito: skill the plugin does not ship, naming the role, the entry and the plugin folder, and ends valid." || { bad "check warns about a fabrikito: skill the plugin does not ship (rc=$skrc)"; printf '%s\n' "$sko" | grep -F -e ' lists ' -e 'valid.'; }
+! printf '%s\n' "$sko" | grep -qE 'handoff|review-pr|superpowers:|no-such-bare-skill' \
+  && ok "check says nothing of a fabrikito: skill the plugin ships, of another plugin's skill or of a bare skill name" || { bad "check names a shipped, another plugin's or a bare skill"; printf '%s\n' "$sko" | grep -E 'handoff|review-pr|superpowers:|no-such-bare-skill'; }
+sko=$(skc up --no-view); skrc=$?
+[ $skrc = 0 ] && printf '%s\n' "$sko" | grep -qxF "$skw" && [ "$(printf '%s\n' "$sko" | grep -c ' lists ')" = 1 ] && tmux has-session -t '=tk-k1:' 2>/dev/null \
+  && ok "up warns about a fabrikito: skill the plugin does not ship, for the seat it starts, and starts it" || { bad "up warns about a fabrikito: skill the plugin does not ship, for the seat it starts (rc=$skrc)"; printf '%s\n' "$sko" | tail -4; }
+sko=$(skc up --no-view)
+! printf '%s\n' "$sko" | grep -qF ' lists ' && ok "up does not warn about the skills of a seat it skips" || { bad "up warns about the skills of a seat it skips"; printf '%s\n' "$sko" | grep -F ' lists '; }
+skc down --yes >/dev/null
+# Only shipped skills: check prints the same as for the team with no skills at all (the control, which has some
+# warnings), but for the `prompts` summary, whose longest prompt grows with the skills listed.
+skyaml ''; sk0=$(skc check | grep -v '^prompts '); skyaml '"fabrikito:handoff", "fabrikito:security-audit"'; sko=$(skc check | grep -v '^prompts ')
+[ "$sko" = "$sk0" ] && printf '%s\n' "$sk0" | grep -q '^warning: ' && printf '%s\n' "$sko" | tail -1 | grep -qx 'valid\.' \
+  && ok "a team that lists only fabrikito: skills the plugin ships gets no new line from check" || { bad "shipped fabrikito: skills only: check prints something new"; diff <(printf '%s\n' "$sk0") <(printf '%s\n' "$sko"); }
+# With the plugin off, no fabrikito: skill loads: one warning for the role, naming every fabrikito: entry, and none other.
+skyaml '"fabrikito:handoff", "fabrikito:no-such-skill", "superpowers:no-such-skill"' 'plugin: false'
+sko=$(skc check); skrc=$?
+[ $skrc = 0 ] && printf '%s\n' "$sko" | grep -qxF "warning: k1 lists fabrikito:handoff, fabrikito:no-such-skill, but sessions.claude.plugin is off, so no fabrikito: skill loads in its seat" \
+  && [ "$(printf '%s\n' "$sko" | grep -c ' lists ')" = 1 ] && printf '%s\n' "$sko" | tail -1 | grep -qx 'valid\.' \
+  && ok "with sessions.claude.plugin off, check warns once for the role, naming every fabrikito: entry, and ends valid." || { bad "plugin off: check's warning (rc=$skrc)"; printf '%s\n' "$sko" | grep -F -e ' lists ' -e 'valid.'; }
 e2e_end=warnings # the last line: test/e2e.sh checks that the file ran to here

@@ -12,7 +12,7 @@ gh pr view <pr> --json closingIssuesReferences -->
 
 ## How it was tested
 <!-- The commands you ran and what they printed. This repository's gate is all four of:
-bash -c 'rc=0; for f in "$@"; do bash -n "$f" || rc=1; done; exit $rc' gate fabrikito factory.sh lib/*.sh test/*.sh test/e2e/*.sh test/guard/tmux
+bash -c 'rc=0; for f in "$@"; do bash -n "$f" || rc=1; done; exit $rc' gate fabrikito lib/*.sh test/*.sh test/e2e/*.sh test/guard/tmux
 bash -c 'rc=0; for f in "$@"; do ruby -c "$f" || rc=1; done; exit $rc' gate lib/*.rb
 test/lint-portable.sh   (no platform form outside lib/platform.sh and lib/platform.rb, unless marked # portable-ok: <reason>)
 env -u TMUX TEST_VOLUME=/Volumes/<a mounted, writable volume> test/e2e.sh   (all assertions must pass)
