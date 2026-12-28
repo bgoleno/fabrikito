@@ -284,6 +284,13 @@ hook is installed into your own settings.
   line into the seat's context when a folder cannot be read; at a stop it prints nothing. It always
   exits 0.
 
+Claude Code starts every hook in the seat's folder. When the seat cannot enter that folder (its mode,
+or the folder removed), no hook starts, and a hook that cannot start logs nothing: the seat writes no
+turn state or access record, and its `SendMessage` sends are not logged (seen on Claude Code 2.1.316;
+the pane shows `Stop hook error` with `EACCES` and `posix_spawn`). `status` and `check` therefore also try
+to enter each running seat's working and temp folders themselves, and give a notice for one they cannot
+([`status`](commands.md#status)).
+
 A user setting of `disableAllHooks: true` switches hooks off, with an exception for gated seats:
 see [Progress notes](workflow.md#progress-notes) and [The gate](gate.md). A settings file in a
 seat's own folder cannot: each seat's generated settings hold `disableAllHooks: false` unless yours

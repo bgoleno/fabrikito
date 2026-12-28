@@ -5310,6 +5310,15 @@ when 'key'
   else die 'key needs make, remove or status'
   end
 when 'workdir' then puts cfg.workdir(args.fetch(0) { die 'workdir needs a role id' })
+# The folders status and check try to enter for the access check (#213, lib/access_check.rb notices --enter): for
+# each role given, its id, its working folder and its temp folder (empty when it has none), each ended by a NUL, so a
+# path may hold any character. One ruby start for every seat, instead of two cfg calls a seat.
+when 'access_folders'
+  args.each do |id|
+    next unless cfg.roles.key?(id)
+
+    $stdout.write([id, cfg.workdir(id), cfg.tmpdir(id).to_s].map { |s| "#{s}\0" }.join)
+  end
 when 'claude_args' then puts cfg.claude_args(args.fetch(0) { die 'claude_args needs a role id' })
 # up (#242): the MCP config file of a seat that is granted a server, and nothing for a seat that gets no file.
 when 'mcp_config'

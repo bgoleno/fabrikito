@@ -313,6 +313,17 @@ Options:
   - The time and age are the record's. A seat that is idle is not checked until its next turn, so an old
     record can be out of date either way. When the state folder is on the volume that was lost, the hook
     cannot write and the record keeps its last time: an old age can mean that too.
+  - **A folder the seat cannot enter** gives a notice from `status` itself, before the record's:
+    `NOTICE w1: this shell cannot enter the seat's working folder (denied): its hooks cannot start there
+    either, so it records no turn state or access check and its SendMessage sends are not logged. See
+    docs/troubleshooting.md: ...`. Claude Code starts every hook in the seat's folder, so a seat that cannot
+    enter it (the folder's mode, or a folder removed) runs none of its hooks and writes no record: the
+    record's notice above never comes. `status` and `check` run as the seats' user, so for each running
+    seat they try to enter its working folder and its temp folder, each in a process of its own that is
+    given up on after 3 seconds (`slow`). The temp folder alone gives the notice without the part about
+    hooks. Entering a folder is not reading it: a folder that can be entered but not listed (the field
+    case behind [#213](../../../issues/213)) is the record's to show, and macOS privacy grants can still
+    differ between your shell and the seat's process tree either way.
   - No notice for a seat whose record says both folders were readable, a seat with no record (one started
     before this release, until it is restarted, or one whose hooks are off: `check` names those) or a
     seat that is down. A record that is a link, anything but a regular file with one name, or a line

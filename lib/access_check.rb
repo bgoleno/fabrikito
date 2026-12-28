@@ -7,8 +7,20 @@
 #
 #   access_check.rb record <state dir> <role> <event> <working folder> [<temp folder>]
 #       the hook (lib/access_check.sh), on SessionStart (event start) and Stop (event stop), named by the settings
-#   access_check.rb notices <state dir> <role>...
-#       for status and check: one NOTICE line for each of these roles whose record is not ok or cannot be read
+#   access_check.rb notices <state dir> [--enter] <role>...
+#       for status and check: one NOTICE line for each of these roles whose record is not ok or cannot be read.
+#       With --enter, the input holds each role's folders as `cfg access_folders` prints them (role, working folder,
+#       temp folder or nothing, each ended by a NUL), and a role whose folder this process cannot enter gets a notice
+#       of its own first.
+#
+# Why both (qa's live check on #881, Claude Code 2.1.316). Claude Code starts every hook in the session's folder. A
+# seat whose working folder cannot be entered (mode 000, a folder removed) starts none: posix_spawn fails before the
+# hook runs, so no record is written and the record's notice never comes. Then the seat's other hooks stop too: its
+# turn state, and the SendMessage hook that logs its messages. Entering is what the hook's start needs, and status and
+# check run as the seats' user, so they try it themselves. A folder that can be entered but not listed (the field
+# case: the seats' processes started there and got EPERM from ls and git) is the record's to show. Neither replaces
+# the other: macOS privacy grants differ between the seat's process tree and the shell that runs status, so either
+# can see a folder the other cannot.
 #
 # The record is <state>/access/<role>, one line of four tab-separated fields: the time (epoch seconds), the event
 # (start or stop), the working folder's class, and the temp folder's class or - when the seat has none. A class is
@@ -52,8 +64,9 @@ module AccessCheck
     File.join(state_dir, 'access')
   end
 
-  # A child that lists path and exits with its class's code. exit! so the child runs no at_exit of the parent's.
-  def start_listing(path)
+  # A child that lists path (how :list) or enters it (how :enter, a chdir, as a hook's start needs) and exits with
+  # its class's code. exit! so the child runs no at_exit of the parent's.
+  def start_listing(path, how = :list)
     fork do
       begin
         $stdin.reopen(File::NULL)
@@ -65,7 +78,7 @@ module AccessCheck
       s = ENV[TEST_SLEEP].to_s
       sleep(s.to_i) if s =~ /\A[1-9]\z/
       code = begin
-        Dir.children(path)
+        how == :enter ? Dir.chdir(path) : Dir.children(path)
         0
       rescue Errno::EPERM, Errno::EACCES
         10
@@ -80,9 +93,9 @@ module AccessCheck
     nil
   end
 
-  # The class of each path, listed side by side, each within LIMIT seconds of the start.
-  def classes(paths)
-    pids = paths.map { |p| start_listing(p) }
+  # The class of each path, listed (or entered) side by side, each within LIMIT seconds of the start.
+  def classes(paths, how = :list)
+    pids = paths.map { |p| start_listing(p, how) }
     out = Array.new(paths.size)
     deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + LIMIT
     loop do
@@ -263,18 +276,60 @@ module AccessCheck
       "See docs/troubleshooting.md: #{ENTRY}. Do not move its work outside the team's worktrees."
   end
 
-  def notices(state_dir, roles)
+  # The folders of the roles asked about, from input as `cfg access_folders` prints it: { role => [work, tmp or nil] }.
+  # A role not asked about, or one with no working folder, is left out.
+  def folders(input, roles)
+    f = input.to_s.split("\0", -1)
+    out = {}
+    (0...(f.size / 3)).each do |i|
+      r, w, t = f[i * 3, 3]
+      next unless roles.include?(r) && r =~ ROLE_RE && !w.empty?
+
+      out[r] = [w, t.empty? ? nil : t]
+    end
+    out
+  end
+
+  # The notice for a role whose folders this process could not enter, or nil. Only the folders and their classes,
+  # from the closed set above, are printed: never a path.
+  def enter_notice(role, work, tmp)
+    bad = []
+    bad << "working folder (#{work})" unless work == 'ok'
+    bad << "temp folder (#{tmp})" unless tmp.nil? || tmp == 'ok'
+    return nil if bad.empty?
+
+    hooks = work == 'ok' ? '' : ': its hooks cannot start there either, so it records no turn state or access check ' \
+                                'and its SendMessage sends are not logged'
+    "NOTICE #{role}: this shell cannot enter the seat's #{bad.join(' and its ')}#{hooks}. " \
+      "See docs/troubleshooting.md: #{ENTRY}. Do not move its work outside the team's worktrees."
+  end
+
+  # Each role's folders entered at once, all within LIMIT seconds: { role => [work class, tmp class or nil] }.
+  def enter_classes(fold)
+    paths = []
+    fold.each_value { |w, t| paths << w; paths << t if t }
+    got = classes(paths, :enter)
+    i = -1
+    fold.transform_values { |_, t| [got[i += 1], t ? got[i += 1] : nil] }
+  end
+
+  def notices(state_dir, roles, enter_input = nil)
     now = Time.now.to_i
+    roles = roles.select { |r| r =~ ROLE_RE }
+    entered = enter_input ? enter_classes(folders(enter_input, roles)) : {}
     dir = dir_of(state_dir)
     safe = begin
       File.lstat(dir).directory?
     rescue Errno::ENOENT
-      return
+      nil
     rescue SystemCallError
       false
     end
     roles.each do |r|
-      next unless r =~ ROLE_RE
+      e = entered[r]
+      line = e && enter_notice(r, e[0], e[1])
+      puts line if line
+      next if safe.nil?
 
       line = safe ? notice(r, read(File.join(dir, r)), now) : "NOTICE #{r}: its access record cannot be read"
       puts line if line
@@ -290,9 +345,14 @@ if $PROGRAM_NAME == __FILE__
     rescue StandardError
       nil
     end
-  when 'notices' then AccessCheck.notices(ARGV[1], ARGV[2..-1])
+  when 'notices'
+    if ARGV[2] == '--enter'
+      AccessCheck.notices(ARGV[1], ARGV[3..-1], ($stdin.read(1 << 20) || ''))
+    else
+      AccessCheck.notices(ARGV[1], ARGV[2..-1])
+    end
   else
-    warn 'usage: access_check.rb record <state dir> <role> <event> <working folder> [<temp folder>] | notices <state dir> <role>...'
+    warn 'usage: access_check.rb record <state dir> <role> <event> <working folder> [<temp folder>] | notices <state dir> [--enter] <role>...'
     exit 2
   end
 end
