@@ -479,9 +479,13 @@ E2E_JOBS=4 env -u TMUX TEST_VOLUME=/Volumes/YourDrive test/e2e.sh
   fail for time alone ([#101](../../../issues/101), [The one failure to rerun](#the-one-failure-to-rerun)).
   A laned run's FAIL counts as a FAIL in a run in one shell does: both CI jobs run in lanes, and their run is
   the whole run a merge gate cites ([#936](../../../issues/936)).
-- **Stopped:** a laned run stopped from outside (TERM, as a CI job's time limit sends, INT or HUP) stops its
-  lanes, then still prints each lane's lines, with `stopped in area <area>` in the header of a lane it
-  stopped, and ends with `ABORTED: the laned run was stopped ...` and no `RESULT` line.
+- **Stopped:** a laned run stopped from outside (TERM, as a CI job's time limit sends, INT or HUP) sends TERM to
+  each lane still running, then still prints each lane's lines, with `stopped in area <area>` in the header of a
+  lane it stopped, and ends with `ABORTED: the laned run was stopped ...` and no `RESULT` line. A TERM to the driver
+  alone stops each lane's shell, whose exit trap removes what it made, as a TERM to a run in one shell does; what a
+  case started in the background gets the TERM when it goes to the run's whole process group, as CI's `timeout`
+  sends it. If the lanes take longer to stop than `timeout` waits before its KILL (two minutes in the CI jobs),
+  nothing of the lanes is printed, and the job's error names no area.
 
 `test/e2e-lanes.sh` checks the split, the counting, each way a lane fails the run, and the run lock taken once,
 with stub areas and the stand-ins of `test/e2e-exit-trap.sh`, so it starts no tmux server; the `live` area

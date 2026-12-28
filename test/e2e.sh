@@ -194,8 +194,8 @@ k == "f" { print; count() }
 END { res = (rnr > 0 && rnr > hdr); lf = res ? rline : ""; sub(/.* fail=/, "", lf); sub(/[^0-9].*/, "", lf)
   print P + 0, F + 0, S + 0, res + 0, lf + 0 > counts }'
 e2e_drive() {
-  local run= nl i j a w best bc c d t0=$SECONDS p=0 f=0 s=0 rc cnt x lp lf ls lres llf note= nar=0 ns=0 stop=0
-  local -a own=() pid=()
+  local run= nl i j a w best bc c d t0=$SECONDS p=0 f=0 s=0 rc cnt x lp lf ls lres llf note= nar=0 ns=0 stop=0 halted=
+  local -a own=() pid=() halt=()
   for a in $AREAS; do case " ${e2e_set:-$AREAS} " in *" $a "*) run="$run $a" ;; esac; done
   nl=$(echo $run | wc -w | tr -d ' '); [ "$nl" -le "$e2e_jobs" ] || nl=$e2e_jobs
   for ((i = 0; i < nl; i++)); do own[i]=; done
@@ -210,10 +210,16 @@ e2e_drive() {
   j=0; for ((i = 0; i < nl; i++)); do [ -n "${own[i]}" ] || continue; own[j]=${own[i]}; j=$((j + 1)); done; nl=$j
   [ "$run" = " $AREAS" ] || { nar=1; note="; narrowed by E2E_AREAS: ran only$run"; }
   d=$(mktemp -d "$e2e_tmp/team-e2e-lanes.XXXX") || { echo "cannot make a folder for the lanes' logs under $e2e_tmp" >&2; exit 2; }
-  # A stop of the driver (TERM, as CI's time limit sends, INT or HUP) stops every lane not yet waited for, and
-  # each lane's own exit trap removes what it made. The driver then still shows each lane's lines, and where a
-  # stopped lane was, so a run cut off by a time limit says how far it got (#936), and ends with no RESULT line.
-  trap 'stop=1; trap "" TERM INT HUP; for j in "${!pid[@]}"; do kill "${pid[j]}" 2>/dev/null; done' TERM INT HUP
+  # A stop of the driver (TERM, as CI's time limit sends, INT or HUP) sends TERM to every lane still running, found
+  # by the shell's own record of its jobs (jobs -pr): the saved pid of a lane that has ended may be another
+  # process's by then. Each lane's exit trap then removes what it made, as a TERM to a run in one shell does; the
+  # processes a lane's cases started in the background are not the driver's to stop. CI's timeout(1) signals the
+  # run's whole process group, so there they get the TERM too. (A process group per lane would let the driver stop
+  # them, but timeout's KILL, two minutes later, would then no longer reach the lanes.) The driver then still shows
+  # each lane's lines, and where each lane it stopped was, so a run cut off by a time limit says how far it got
+  # (#936), and ends with no RESULT line. halted holds the pids of the lanes it stopped, one space apart.
+  e2e_running() { case " $(jobs -pr | tr '\n' ' ') " in *" $1 "*) return 0 ;; esac; return 1; }
+  trap 'stop=1; trap "" TERM INT HUP; halted=" $(jobs -pr | tr "\n" " ")"; for j in $halted; do kill "$j" 2>/dev/null; done' TERM INT HUP
   echo "test/e2e.sh: a laned run (E2E_JOBS=$e2e_jobs): $nl lanes at once, under this run's lock"
   for ((i = 0; i < nl; i++)); do
     [ "$stop" = 0 ] || break
@@ -223,27 +229,37 @@ e2e_drive() {
     # Started in the background, a lane would inherit INT and QUIT ignored, as a non-interactive shell starts every
     # background job, and could not take them back (a signal ignored at a shell's start cannot be reset there): a case
     # that sends INT to a process it starts then finds it ignored (hooks.sh, #303). perl puts both back to their
-    # defaults, by its full path, before the lane starts.
-    E2E_LANE="$((i + 1)) of $nl" E2E_NO_LOCK=1 E2E_AREAS="${own[i]}" env -u E2E_JOBS /usr/bin/perl -e '$SIG{INT} = $SIG{QUIT} = "DEFAULT"; exec @ARGV or exit 127' "$BASH" "$SRC/test/e2e.sh" > "$d/$i.log" 2>&1 < /dev/null &
+    # defaults, by its full path, before the lane starts, and TERM and HUP too: a stop that lands while this loop
+    # runs leaves them ignored in the driver, and a lane must still answer them.
+    [ "$stop" = 0 ] || break
+    E2E_LANE="$((i + 1)) of $nl" E2E_NO_LOCK=1 E2E_AREAS="${own[i]}" env -u E2E_JOBS /usr/bin/perl -e '$SIG{INT} = $SIG{QUIT} = $SIG{TERM} = $SIG{HUP} = "DEFAULT"; exec @ARGV or exit 127' "$BASH" "$SRC/test/e2e.sh" > "$d/$i.log" 2>&1 < /dev/null &
     pid[i]=$!; ns=$((i + 1))
   done
+  # A lane started after the trap ran, in the moment between the check above and its start, is stopped here.
+  if [ "$stop" = 1 ]; then for j in $(jobs -pr); do kill "$j" 2>/dev/null; halted="$halted $j"; done; fi
   : > "$d/names"
   for ((i = 0; i < ns; i++)); do
     rc=0; wait "${pid[i]}" || rc=$?
-    # A stop ends that wait early, with the lane still going until the trap's TERM ends it: wait for the lane.
-    while [ "$stop" = 1 ] && kill -0 "${pid[i]}" 2>/dev/null; do rc=0; wait "${pid[i]}" || rc=$?; done
-    # Waited for, its pid is no longer the lane's: the trap above must not signal whatever takes it next.
-    unset 'pid[i]'
-    if [ "$stop" = 1 ] && ! grep -q '^RESULT pass=' "$d/$i.log"; then
+    # A stop ends that wait early, with the lane still going until the trap's TERM ends it: wait while the shell
+    # lists it as running, then take its own status, which the shell keeps once it has reaped it.
+    if [ "$stop" = 1 ]; then
+      while e2e_running "${pid[i]}"; do wait "${pid[i]}" 2>/dev/null; done
+      rc=0; wait "${pid[i]}" 2>/dev/null || rc=$?
+    fi
+    # Stopped: no RESULT line, and running when the trap ran or ended by a signal (a TERM to the whole group, as
+    # timeout sends, can end a lane before the trap lists it). A lane that crashed before the stop is not.
+    x=0; if [ "$stop" = 1 ] && ! grep -q '^RESULT pass=' "$d/$i.log"; then case "$halted " in *" ${pid[i]} "*) x=1 ;; *) [ "$rc" -le 128 ] || x=1 ;; esac; fi; halt[i]=$x
+    if [ "${halt[i]}" = 1 ]; then
       x=$(grep '^=== area ' "$d/$i.log" | tail -n 1); x=${x#=== area }; x=${x%% *}
       echo "=== lane $((i + 1)) of $nl (owns: ${own[i]}; stopped in area ${x:-none yet})"
     else
       echo "=== lane $((i + 1)) of $nl (owns: ${own[i]}; exit $rc)"
     fi
     awk -v own="${own[i]}" -v first=$([ "$i" = 0 ] && echo 1 || echo 0) -v narrowed=$nar -v lane=$((i + 1)) -v counts="$d/$i.counts" -v names="$d/$i.names" "$e2e_fold" "$d/$i.log"
-    read -r lp lf ls lres llf < "$d/$i.counts"
+    # A TERM to the whole group can end awk before it writes the counts: nothing is then read for this lane.
+    lp=0 lf=0 ls=0 lres=0 llf=0; read -r lp lf ls lres llf < "$d/$i.counts" 2>/dev/null || true
     p=$((p + lp)); f=$((f + lf)); s=$((s + ls)); cat "$d/$i.names" >> "$d/names"
-    if [ "$lres" != 1 ] && [ "$stop" = 1 ]; then
+    if [ "$lres" != 1 ] && [ "${halt[i]}" = 1 ]; then
       echo "  the last lines of lane $((i + 1)):"; tail -n 15 "$d/$i.log" | sed 's/^/  | /'
     elif [ "$lres" != 1 ]; then
       echo "  the last lines of lane $((i + 1)):"; tail -n 15 "$d/$i.log" | sed 's/^/  | /'

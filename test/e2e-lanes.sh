@@ -124,26 +124,42 @@ run E2E_JOBS=3
   && printf '%s\n' "$(result)" | grep -q ' fail=[1-9]'; st=$?; check "a lane that ends without a RESULT line fails the laned run, and is counted as a failure ($(result))" $st
 [ "$rc" != 0 ] || show
 
-echo "--- a laned run stopped from outside (TERM, as CI's time limit sends)"
-# watcher's stub waits until the test stops the run; every other lane ends first. The driver must still show
-# what each lane ran and where the stopped one was, then say it was stopped, with no RESULT line.
-stubs watcher 'ok "stub watcher started"; : > "$TEST_VOLUME/watcher.waiting"; sleep 120 & wait $!; ok "stub watcher ran to its end"'
-rm -f "$X/vol/watcher.waiting"
-env -u LIVE_D -u TD -u E2E_AREAS PATH="$el_path" TEST_VOLUME="$X/vol" E2E_NO_LOCK=1 E2E_JOBS=3 "$BASH" "$X/src/test/e2e.sh" > "$X/stopped.out" 2>&1 &
-el_pid=$!
-for i in $(seq 1 120); do [ -e "$X/vol/watcher.waiting" ] && break; sleep 0.5; done
-sleep 3 # the other lanes end in under a second
-kill -TERM "$el_pid" 2>/dev/null; rc=0; wait "$el_pid" || rc=$?
-out=$(cat "$X/stopped.out")
+echo "--- a laned run stopped from outside"
+# watcher's stub waits, in a sleep no other process has (1213 seconds), until the test stops the run; every other
+# lane ends first. The driver must still show what each lane ran and where the stopped one was, then say it was
+# stopped, with no RESULT line. el_left counts what is left of the run: its lanes' shells and that sleep.
+el_left() { ps -axo command | grep -v grep | grep -cE "^sleep 1213\$|$X/src/test/e2e\.sh"; }
+el_stop() { # el_stop <group|driver>: start the run in a process group of its own, stop it, and set out and rc
+  rm -f "$X/vol/watcher.waiting"
+  env -u LIVE_D -u TD -u E2E_AREAS PATH="$el_path" TEST_VOLUME="$X/vol" E2E_NO_LOCK=1 E2E_JOBS=3 /usr/bin/perl -e 'setpgrp(0, 0); exec @ARGV or exit 127' "$BASH" "$X/src/test/e2e.sh" > "$X/stopped.out" 2>&1 &
+  el_pid=$!
+  for i in $(seq 1 120); do [ -e "$X/vol/watcher.waiting" ] && break; sleep 0.5; done
+  sleep 3 # the other lanes end in under a second
+  if [ "$1" = group ]; then kill -TERM -- "-$el_pid" 2>/dev/null; else kill -TERM "$el_pid" 2>/dev/null; fi
+  rc=0; wait "$el_pid" || rc=$?
+  out=$(cat "$X/stopped.out")
+}
+stubs watcher 'ok "stub watcher started"; : > "$TEST_VOLUME/watcher.waiting"; sleep 1213 & wait $!; ok "stub watcher ran to its end"'
+# A TERM to the run's whole process group, as CI's timeout(1) sends at its limit.
+el_stop group
 [ "$rc" = 143 ] && ! printf '%s\n' "$out" | grep -q '^RESULT ' && printf '%s\n' "$out" | grep -q '^ABORTED: the laned run was stopped'; st=$?
-check "a stopped laned run exits 143, says it was stopped, and prints no RESULT line (exit $rc)" $st
+check "a laned run stopped by a TERM to its process group exits 143, says it was stopped, and prints no RESULT line (exit $rc)" $st
 printf '%s\n' "$out" | grep -qxF 'PASS stub platform' && printf '%s\n' "$out" | grep -qxF 'PASS stub watcher started' \
   && ! printf '%s\n' "$out" | grep -qF 'stub watcher ran to its end' \
-  && printf '%s\n' "$out" | grep -qE '^=== lane [0-9] of 3 \(owns: [^)]*watcher[^)]*; stopped in area watcher\)$'; st=$?
-check "a stopped laned run shows the lines each lane printed, and the area each stopped lane was in" $st
+  && printf '%s\n' "$out" | grep -qE '^=== lane [0-9] of 3 \(owns: [^)]*watcher[^)]*; stopped in area watcher\)$' \
+  && ! printf '%s\n' "$out" | grep -q '^FAIL lane '; st=$?
+check "a stopped laned run shows the lines each lane printed, and the area the stopped lane was in, with no FAIL for it" $st
 [ "$st" = 0 ] || show
-el_left=$(ps -axo command | grep -F "$X/" | grep -v grep | grep -c 'sleep 120')
-[ "$el_left" = 0 ]; st=$?; check "a stopped laned run leaves no process of its lanes ($el_left left)" $st
+n_left=$(el_left)
+[ "$n_left" = 0 ]; st=$?; check "a laned run stopped by a TERM to its process group leaves no process: no lane, no sleep of a case ($n_left left)" $st
+# A TERM to the driver alone stops each lane's shell, as a TERM to a run in one shell stops that shell; what a
+# case started in the background is the group's to stop (the driver's comment says why).
+el_stop driver
+n_lanes=$(ps -axo command | grep -v grep | grep -cF "$X/src/test/e2e.sh")
+[ "$rc" = 143 ] && [ "$n_lanes" = 0 ] && printf '%s\n' "$out" | grep -qE '^=== lane [0-9] of 3 \(owns: [^)]*watcher[^)]*; stopped in area watcher\)$'; st=$?
+check "a TERM to the laned run's driver alone stops each lane's shell, and shows where the stopped lane was ($n_lanes left)" $st
+[ "$st" = 0 ] || show
+ps -axo pid,command | awk '$2 == "sleep" && $3 == "1213" { print $1 }' | while read -r p; do kill "$p" 2>/dev/null; done
 
 echo "--- E2E_JOBS refused"
 stubs
