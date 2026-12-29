@@ -548,7 +548,11 @@ The view is macOS only: on Linux there is none ([Linux](#linux)).
 is `false`; `view` opens it any time. The primary seat (`display.primary`, default the first role) is
 the left half at full height, since it is the one you talk to. The others fill rows on the right, two
 per row, and an odd last seat gets a full-width row. The window is sized to the usable area of the
-screen it is on (`display.window: full`). Each pane is a `tmux attach` to the seat's session, so
+screen it is on (`display.window: full`). When iTerm's bounds of the window, or that usable area as
+`lib/screen_bounds.js` gives it, is not four integers, the window is left at its size with one line,
+`warning: left the iTerm window at its size: ... is not four integers: '<answer>'`, naming which
+answer it was ([#947](../../../issues/947)); when the call that asks fails, the line is `warning: could
+not resize the iTerm window`. Either way the tab is open: `view` exits 0, and `up` goes on. Each pane is a `tmux attach` to the seat's session, so
 closing the tab detaches and never stops a seat. Each pane's header reads `<role> | <title> | <session>`:
 the launcher sets tmux's `set-titles-string` on every seat (at start, and again by `view` or `titles`).
 The first run asks macOS for permission to control iTerm.

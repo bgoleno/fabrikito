@@ -2584,18 +2584,42 @@ attach_cmd() {
 # What up and view say on Linux, where there is no iTerm view (docs/design-linux.md, section 4).
 no_view_line() { echo "no view on Linux (the iTerm view is macOS only): attach with $SELF_Q attach <role>"; }
 
+# four_ints <text>: true when the text is four integers and nothing else, each pair apart by one comma or by spaces,
+# with spaces allowed around them: the form of iTerm's "12, 34, 1200, 800" and of lib/screen_bounds.js's
+# "12 34 1200 800", which `IFS=', ' read` splits into four fields. An integer may be negative (a display left of or
+# above the menu-bar screen) and has no leading zero, which bash's arithmetic would read as octal.
+four_ints() {
+  local re='^ *-?(0|[1-9][0-9]*)(( *, *| +)-?(0|[1-9][0-9]*)){3} *$'
+  [[ $1 =~ $re ]]
+}
+
 # Resize the iTerm window to the usable area of the screen it is on (not the menu bar or Dock).
 # Finder's desktop bounds are no use: with two displays they describe one rectangle spanning both.
+# An answer that is not four integers (#947: one field was seen, and under set -u it stopped view with an unbound
+# variable after the tab was open) leaves the window at its size, with one line naming that answer, and returns 0:
+# the view is open and usable, so view exits 0. A failed osascript returns 1, and view warns that it could not
+# resize.
 size_window() {
   local wid=$1 b l t r bt cx cy sb
   b=$(run_osa -e "tell application \"iTerm2\" to get bounds of window id $wid") || return 1
+  if ! four_ints "$b"; then
+    echo "warning: left the iTerm window at its size: iTerm's bounds of the window are not four integers: '$(log_field "$b")'" >&2
+    return 0
+  fi
   IFS=', ' read -r l t r bt <<EOF2
 $b
 EOF2
   cx=$(((l + r) / 2))
   cy=$(((t + bt) / 2))
   sb=$(run_osa -l JavaScript "$HERE/lib/screen_bounds.js" "$cx" "$cy") || return 1
-  set -- $sb
+  if ! four_ints "$sb"; then
+    echo "warning: left the iTerm window at its size: the screen's usable area (lib/screen_bounds.js) is not four integers: '$(log_field "$sb")'" >&2
+    return 0
+  fi
+  IFS=', ' read -r l t r bt <<EOF2
+$sb
+EOF2
+  set -- "$l" "$t" "$r" "$bt"
   run_osa -e "tell application \"iTerm2\" to set bounds of window id $wid to {$1, $2, $3, $4}" >/dev/null
 }
 
