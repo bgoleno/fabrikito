@@ -139,11 +139,22 @@ static void endpaste(void) {
 }
 int main(int n, char **v) {
   if (n == 2 && !strcmp(v[1], "--version")) { char *fv = getenv("FAKE_VERSION"); printf("%s (Claude Code)\n", fv ? fv : "9.9.9"); return 0; }
+  /* Each frame goes out in one write, by draw()'s fflush at its end (#910). On a terminal, stdout is
+     line-buffered, so a frame went out one line at a time, the screen cleared first. A look by say
+     between two of those writes found no input box ("the screen no longer ends with the input box"),
+     and on a loaded runner the stand-in can be descheduled between them. With one write, a look sees
+     the old frame or the new one, apart from the pty's own split of a long frame (1024 bytes at a time
+     on macOS). The buffer holds the largest frame: the history and the box text (64 KB each), with room. */
+  { static char out[1 << 18]; setvbuf(stdout, out, _IOFBF, sizeof out); }
 #ifdef FAKE_GUARD_DIR
   /* The tmux guard of the tests (#307, test/guard/tmux) first on PATH, for whatever a ! line runs. A seat's
      pane runs a login shell, whose profile builds PATH again with the system's folders first, so the guard
      that is first on the PATH of the run is not first here, and a seat's tmux would be the real one.
-     test/e2e.sh writes the define with the guard's folder at the top of the copy it compiles. */
+     test/e2e.sh writes the define with the guard's folder at the top of the copy it compiles.
+     Since #353 up itself holds the guard first in the seat of a guarded run (the pane's shell reads no
+     startup file, and the launch script puts the guard first again), so this is a second hold there. It is
+     the only one in a seat started with TMUX_GUARD_DIR unset or naming something else, and a copy compiled
+     without the define (the #353 cases of test/e2e/launch.sh) shows what up does alone. */
   { const char *p = getenv("PATH"); size_t l = strlen(FAKE_GUARD_DIR) + (p ? strlen(p) : 0) + 2; char *np = malloc(l);
     if (!np) return 2;
     snprintf(np, l, "%s%s%s", FAKE_GUARD_DIR, p ? ":" : "", p ? p : ""); setenv("PATH", np, 1); free(np); }

@@ -75,7 +75,8 @@ can change any prompt.
 1. **Issue.** No change starts without a GitHub issue; the manager files one when it is missing. This is a
    rule in the shared prompt, not something the launcher enforces ([How work is tracked](docs/workflow.md)).
 2. **Assignment.** The manager assigns one issue to one seat as a brief: issue, objective, deliverable and
-   definition of done, branch, tools, boundaries and reviewers.
+   definition of done, branch, needs (what must be on the base before the work can start), tools,
+   boundaries and reviewers.
 3. **Pull request.** The engineer works on a branch in its worktree, runs the whole gate, and opens a PR
    with `Closes #<n>`. A seat held by `gate_on_stop` is also stopped at the gate.
 4. **Review.** A tech lead reviews every PR against each issue it closes and gives one verdict at an
@@ -154,6 +155,8 @@ The reference lives in [`docs/`](docs/README.md). Start with [How it works](docs
 | [How work is tracked](docs/workflow.md) | The issues-first rule, progress notes and held security points. |
 | [The gate](docs/gate.md) | How a seat is held to the repository's checks, and one heavy run at a time. |
 | [Safety](docs/safety.md) | What the permission rules cover, and what they cannot do. |
+| [A machine account for the seats](docs/machine-account.md) | Run the seats under a separate GitHub machine account: the token, your steps, and what changes for merging. |
+| [A rented Linux host](docs/rented-linux-host.md) | Run a team on a Linux machine you rent for a period of work: what persists, credentials, `pause` and resuming. |
 | [The fabrikito plugin](docs/plugin.md) | How fabrikito's skills reach every seat. |
 | [Knowledge pages](docs/knowledge.md) | What a knowledge page is, where a fact belongs, and how a page is read, proposed and reviewed. |
 | [Pinned releases](docs/pinned-release.md) | Run a team from a checkout fixed at a release. |
@@ -178,7 +181,7 @@ Every change starts as a GitHub issue, and its pull request links each issue it 
 may close several) and fills in the pull request template. Nothing tracked may name a specific project,
 person, drive or path: before committing, run the name scan that [CLAUDE.md](CLAUDE.md) gives under
 "Rules for this repo". Before a pull request, run
-the gate: `bash -c 'rc=0; for f in "$@"; do bash -n "$f" || rc=1; done; exit $rc' gate fabrikito factory.sh lib/*.sh test/*.sh test/e2e/*.sh test/guard/tmux`,
+the gate: `bash -c 'rc=0; for f in "$@"; do bash -n "$f" || rc=1; done; exit $rc' gate fabrikito lib/*.sh test/*.sh test/e2e/*.sh test/guard/tmux`,
 `bash -c 'rc=0; for f in "$@"; do ruby -c "$f" || rc=1; done; exit $rc' gate lib/*.rb`
 (one check for each file: `bash -n a b` and `ruby -c a b` check only `a`), `test/lint-portable.sh`, and `env -u TMUX TEST_VOLUME=/Volumes/<a mounted, writable volume> test/e2e.sh`
 (it takes the host's run lock itself and waits for its turn).

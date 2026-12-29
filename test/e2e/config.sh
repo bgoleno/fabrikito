@@ -488,7 +488,7 @@ echo "$pdeny" | grep -qxF "Edit(/$RT/other-plugin/**)" && echo "$pdeny" | grep -
 # An install with no plugin/ folder: refused at load time while the plugin is on, fine when off.
 # Its own folder, not $T/inst (#376): live.sh links $SRC/lib at $T/inst/lib, and a real folder already
 # there would take the link inside it, leaving live's copied fabrikito without lib/platform.sh.
-mkdir -p $T/noplug/lib && cp $SRC/lib/team_config.rb $SRC/lib/platform.rb $SRC/lib/from_label.rb $T/noplug/lib/ # with the files it requires (#378, #663)
+mkdir -p $T/noplug/lib && cp $SRC/lib/team_config.rb $SRC/lib/platform.rb $SRC/lib/from_label.rb $SRC/lib/notify.rb $T/noplug/lib/ # with the files it requires (#378, #663, #830)
 mk; out=$(TEAM_STATE_DIR=$T/state ruby $T/noplug/lib/team_config.rb $T/v.yaml validate 2>&1); rc=$?
 [ $rc != 0 ] && echo "$out" | grep -qF "plugin.json is missing" && ok "rejects plugin on with no plugin manifest in the install" || { bad "missing plugin manifest (rc=$rc)"; echo "$out"; }
 mk "plugin: false"; TEAM_STATE_DIR=$T/state ruby $T/noplug/lib/team_config.rb $T/v.yaml validate >/dev/null 2>&1 && ok "accepts plugin: false with no plugin manifest in the install" || bad "plugin: false with no manifest"
@@ -794,15 +794,18 @@ r209() {
   wait $pid; r209_rc=$?; r209_out=$(cat $T/r209.out)
 }
 r209_real() { (cd "$VOL/$ROOT/team-$1" && pwd -P); } # the worktree's real path, as up writes it in a mark
-for r in w30 w31 w32 w33; do echo "  $r: { title: R, workdir: { type: worktree }, prompt_text: \"p\" }" >> $T/v.yaml; done
+# mk209 [<role>]: the team file of the cases above, with its bootstrap and copy, holding em and the one seat a case
+# tests, or em alone. check and up read each seat's fields, about a second a seat: on v.yaml as the cases above
+# leave it (16 seats, 20 with these four) each case here took 25 to 35 seconds (#937). No case here reads another seat.
+mk209() { REPO_EXTRA="bootstrap: \"$T/bin/boot\", copy: [.env.local]" mk "wrapper: $T/bin/wrap"; [ -z "${1:-}" ] || echo "  $1: { title: R, workdir: { type: worktree }, prompt_text: \"p\" }" >> $T/v.yaml; }
 mkdir -p $T/state-rr/setup
-rr_wt w30; mkfifo $T/state-rr/setup/w30; r209 $T/state-rr/setup/w30 90 rr_up w30
+mk209 w30; rr_wt w30; mkfifo $T/state-rr/setup/w30; r209 $T/state-rr/setup/w30 90 rr_up w30
 [ -z "$r209_late" ] && [ $r209_rc -eq 0 ] && echo "$r209_out" | grep -F "w30: " | grep -qF "is not marked set up (a start was stopped" && [ "$(grep -c '^w30 ' $T/boot.log)" = 1 ] \
   && [ -f $T/state-rr/setup/w30 ] && [ "$(cat $T/state-rr/setup/w30)" = "$(r209_real w30)" ] && tmux has-session -t '=tv-w30' 2>/dev/null \
   && ok "up with a FIFO at a seat's setup mark finishes, takes the worktree as not set up, sets it up and starts the seat (#209)" \
   || { bad "up with a FIFO at a seat's setup mark finishes, takes the worktree as not set up, sets it up and starts the seat (#209) (rc=$r209_rc, held in the read: ${r209_late:-no})"; echo "$r209_out" | tail -4; grep "^w30 " $T/boot.log; }
 rr_end w30
-rr_wt w31; mkfifo $T/state-rr/setup/w31.pending; r209 $T/state-rr/setup/w31.pending 90 rr_up w31
+mk209 w31; rr_wt w31; mkfifo $T/state-rr/setup/w31.pending; r209 $T/state-rr/setup/w31.pending 90 rr_up w31
 [ -z "$r209_late" ] && [ $r209_rc -eq 0 ] && echo "$r209_out" | grep -F "w31: " | grep -qF "is not marked set up (a start was stopped" && [ "$(grep -c '^w31 ' $T/boot.log)" = 1 ] \
   && [ ! -e $T/state-rr/setup/w31.pending ] && tmux has-session -t '=tv-w31' 2>/dev/null \
   && ok "up with a FIFO at a seat's record of a setup begun finishes, takes it as no record, sets the clean worktree up and starts the seat (#209)" \
@@ -810,7 +813,7 @@ rr_wt w31; mkfifo $T/state-rr/setup/w31.pending; r209 $T/state-rr/setup/w31.pend
 rr_end w31
 # A link at the mark to a file that names the worktree: followed, up took the worktree as set up and skipped the
 # setup. It is no mark, so up sets the worktree up, and writes its own mark in the link's place, not through it.
-rr_wt w32; r209_real w32 > $T/l209-mark; ln -s $T/l209-mark $T/state-rr/setup/w32; nx=$(rr_up w32); rc=$?
+mk209 w32; rr_wt w32; r209_real w32 > $T/l209-mark; ln -s $T/l209-mark $T/state-rr/setup/w32; nx=$(rr_up w32); rc=$?
 [ $rc -eq 0 ] && echo "$nx" | grep -F "w32: " | grep -qF "is not marked set up (a start was stopped" && [ "$(grep -c '^w32 ' $T/boot.log)" = 1 ] \
   && [ ! -L $T/state-rr/setup/w32 ] && [ "$(cat $T/state-rr/setup/w32)" = "$(r209_real w32)" ] && [ "$(cat $T/l209-mark)" = "$(r209_real w32)" ] && tmux has-session -t '=tv-w32' 2>/dev/null \
   && ok "a link at a seat's setup mark to a file naming the worktree is not taken as the mark: up sets the worktree up, and writes its mark in the link's place (#209)" \
@@ -819,7 +822,7 @@ rr_end w32
 # A link at the record of a setup begun, to a file that names the worktree and its HEAD: followed, up took the
 # new file in the tree for what that setup left, and ran the setup over it. It is no record, so up leaves the
 # changed tree as it is, says so with the command to run by hand, and starts the seat.
-rr_wt w33; echo new > "$VOL/$ROOT/team-w33/new-file.txt"
+mk209 w33; rr_wt w33; echo new > "$VOL/$ROOT/team-w33/new-file.txt"
 printf '%s\n%s\n' "$(r209_real w33)" "$(git -C "$VOL/$ROOT/team-w33" rev-parse --verify -q HEAD)" > $T/l209-pend; ln -s $T/l209-pend $T/state-rr/setup/w33.pending
 nx=$(rr_up w33); rc=$?
 [ $rc -eq 0 ] && ! rr_ran w33 && rr_said w33 "$nx" && echo "$nx" | grep -qF "changed or new files" && [ -f $T/l209-pend ] && tmux has-session -t '=tv-w33' 2>/dev/null \
@@ -829,7 +832,7 @@ rr_end w33; rm -f "$T/l209-mark" "$T/l209-pend"
 # check lists each claude copy in the state folder with how it was made, from the .how beside it: a FIFO there
 # held check, and through a link it showed another file's content. Either is shown as a missing note is, `?`.
 # A regular note is shown as before: no other case checks that line.
-c209=$T/state-rr/bin/claude-e2e209; mkdir -p $c209 && : > $c209/claude && echo e2e209-how-regular > $c209/.how
+mk209; c209=$T/state-rr/bin/claude-e2e209; mkdir -p $c209 && : > $c209/claude && echo e2e209-how-regular > $c209/.how
 ck=$(TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml check 2>&1)
 echo "$ck" | grep -qxF "            $c209 (e2e209-how-regular): no running seat" \
   && ok "check shows how a claude copy was made from a regular .how beside it, as before (#209)" \
@@ -1055,7 +1058,7 @@ echo "--- suggested commands quote every path, and a path resolves against the c
 # name holds a space and a ', with a team file in its teams/ folder (the checkout's own path can hold neither:
 # the run refuses one at entry). A copy, not a link: a link to the file is the real install (#263).
 q_d="$T/q it's"; QS="$q_d/inst/fabrikito"; QF="$q_d/inst/teams/team.yaml"; QL="$q_d/inst/test/live-env.sh"
-mkdir -p "$q_d/inst/teams" "$q_d/tf" $T/qproj && cp $SRC/fabrikito "$QS" && cp $SRC/factory.sh "$q_d/inst/factory.sh"
+mkdir -p "$q_d/inst/teams" "$q_d/tf" $T/qproj && cp $SRC/fabrikito "$QS"
 for p in lib roles plugin test; do ln -s $SRC/$p "$q_d/inst/$p"; done
 sed -e 's/^team: tcp$/team: tq/' -e 's/prefix: tcp }/prefix: tq }/' $T/cp.yaml > "$QF"
 echo "  b: { title: B, workdir: { type: project, path: $T/qproj }, prompt_text: \"p\" }" >> "$QF"
@@ -1121,7 +1124,7 @@ qsrc=$(sed -E 's/shell_q "\$(SELF|CONFIG|REPO|HERE\/test\/live-env\.sh)"//g; s/T
 [ -z "$qsrc" ] && ok "no message in the launcher's source names the launcher, the team file after -c, the live-test helper or repo.path after git -C unquoted" \
   || { bad "the launcher's source prints a path unquoted in a suggested command"; echo "$qsrc" | cut -c1-150; }
 # Control: in plain folders the same two lines of up print what they printed before, character for character.
-mkdir -p $T/cda/inst/teams && cp $SRC/fabrikito $T/cda/inst/fabrikito && cp $SRC/factory.sh $T/cda/inst/factory.sh
+mkdir -p $T/cda/inst/teams && cp $SRC/fabrikito $T/cda/inst/fabrikito
 for p in lib roles plugin test; do ln -s $SRC/$p $T/cda/inst/$p; done
 sed -e 's/^team: tcp$/team: tqp/' -e 's/prefix: tcp }/prefix: tqp }/' $T/cp.yaml > $T/cda/inst/teams/team.yaml
 out=$(TEAM_STATE_DIR=$T/state-qp $T/cda/inst/fabrikito up --no-view 2>&1); rc=$?
@@ -1151,9 +1154,6 @@ out=$(cd $T/cda && CDPATH=$T/cdb inst/fabrikito -c $T/cda/sub/t.yaml check 2>&1)
 cd_ok sub/t.yaml && ok "a launcher called by a relative path with CDPATH exported finds its own folder, not one CDPATH names" || { bad "a launcher called by a relative path with CDPATH exported (rc=$rc)"; echo "$out" | tail -3 | cut -c1-300; }
 out=$(cd $T/cda && CDPATH=$T/cdb lnk/fab -c $T/cda/sub/t.yaml check 2>&1); rc=$?
 cd_ok sub/t.yaml && ok "a launcher called through a relative link with CDPATH exported resolves the link from its own folder" || { bad "a launcher called through a relative link with CDPATH exported (rc=$rc)"; echo "$out" | tail -3 | cut -c1-300; }
-out=$(cd $T/cda && CDPATH=$T/cdb inst/factory.sh -c $T/cda/sub/t.yaml check 2>&1); rc=$?
-cd_ok sub/t.yaml && echo "$out" | grep -qxF "factory.sh is deprecated; use fabrikito" \
-  && ok "factory.sh called by a relative path with CDPATH exported finds fabrikito next to it" || { bad "factory.sh called by a relative path with CDPATH exported (rc=$rc)"; echo "$out" | tail -3 | cut -c1-300; }
 # A team file path that starts with a dash is a path, never an option of cd, dirname or basename.
 out=$(cd $T/cda && $S -c -t/t.yaml check 2>&1); rc=$?
 cd_ok -t/t.yaml && ok "check reads a relative team file in a folder whose name starts with a dash" || { bad "check of a team file in a folder whose name starts with a dash (rc=$rc)"; echo "$out" | tail -3; }
@@ -1602,12 +1602,12 @@ k3up() { TEAM_STATE_DIR=$k3s $S -c $T/v.yaml up --no-view "$@" > "$k3/up.out" 2>
 k3down() { TEAM_STATE_DIR=$k3s $S -c $T/v.yaml down --yes > "$k3/down.out" 2>&1; }
 k3sum() { cksum < "$k3key" 2>/dev/null; }
 k3role() { printf '  fs: { title: F, workdir: { type: project, path: %s }, prompt_text: "p" }\n' "$T/proj" >> $T/v.yaml; }
-n332w="check accepts message_check: warn and says what this version does with it: the team key, and no message tagged or checked (#332)"
+n332w="check accepts message_check: warn and says what this version does with it: the team key, a message to a teammate tagged, and each arriving one checked, none blocked (#332, #333, #334)"
 mk "" "message_check: warn"; o=$(TEAM_STATE_DIR=$k3s $S -c $T/v.yaml check 2>&1); rc=$?
 [ $rc = 0 ] && printf '%s\n' "$o" | grep -qF "messages  : warn: up makes a team key ($k3key) and every seat is denied Read and Edit on it" \
-  && printf '%s\n' "$o" | grep -qF "This version tags and checks no message, so warn does nothing more yet" && [ ! -e "$k3s/key" ] \
+  && printf '%s\n' "$o" | grep -qF "A seat's message to a teammate goes out with a tag line made with the key, and each peer's message a seat receives is checked on arrival: one line of context says whether its tag verified. warn blocks nothing" && [ ! -e "$k3s/key" ] \
   && ok "$n332w" || { bad "$n332w (rc=$rc)"; printf '%s\n' "$o" | grep -F messages; printf '%s\n' "$o" | tail -2; }
-reject "message_check: enforce, until a message can be checked (#332)" "message_check: enforce is not available in this version" "" "message_check: enforce"
+reject "message_check: enforce, which would block a message and is not in this version (#332, #334)" "message_check: enforce is not available in this version" "" "message_check: enforce"
 reject "message_check: on, which YAML reads as true, never as warn (#332)" "message_check must be one of off, warn, enforce, not true" "" "message_check: on"
 reject "message_check: a word that is no mode (#332)" 'message_check must be one of off, warn, enforce, not "loud"' "" "message_check: loud"
 mk "" "message_check: enforce"; o=$(TEAM_STATE_DIR=$k3s $S -c $T/v.yaml up --no-view 2>&1); rc=$?
@@ -1806,6 +1806,37 @@ reject "--agents with an agent that defines a server inline" "sessions.claude.ar
 reject "--agents=<value> with an agent that defines a server inline" "sessions.claude.args: --agents gives the agent 'r' a server of its own" "args: ['--agents=$AG242']"
 accept "--agents with an agent that names a server" "args: [--agents, '{\"r\":{\"description\":\"d\",\"prompt\":\"p\",\"mcpServers\":[\"probe\"]}}']" "$MS242" ", mcp: [probe]"
 accept "--agents with an inline server when every role says mcp: inherit" "args: [--agents, '$AG242']" "" ", mcp: inherit"
+# A value the check cannot read is refused, not skipped (#905): Claude Code's parser (Node) accepts some values
+# that ruby's refuses, and a skipped value went to every seat unchecked. Three such kinds, each with an inline
+# server: a trailing comma (which Node refuses too), and the two sec found that Node accepts, an unpaired
+# high surrogate escape and nesting deeper than ruby's 100 levels. A value that is JSON and no object (a list, a
+# file's name) cannot name an agent either. The message names the key and a role that does not say mcp: inherit.
+AGC905='{"r":{"description":"d","prompt":"p","mcpServers":[{"own":{"command":"x"}}],}}'
+AGS905='{"r":{"description":"\ud800","prompt":"p","mcpServers":[{"own":{"command":"x"}}]}}'
+AGN905=$(ruby -e 'print %({"r":{"description":"d","prompt":"p","x":) + "[" * 101 + "]" * 101 + %(,"mcpServers":[{"own":{"command":"x"}}]}})')
+reject "--agents with a value that does not parse as JSON, a trailing comma (#905)" "sessions.claude.args: the --agents value" "args: [--agents, '$AGC905']"
+reject "--agents=<value> with a value that does not parse as JSON (#905)" "does not parse as JSON" "args: ['--agents=$AGC905']"
+reject "--agents with a value that does not parse, naming a role that does not say mcp: inherit (#905)" "roles.em does not say mcp: inherit" "args: [--agents, '$AGC905']"
+reject "--agents with a value that holds an unpaired high surrogate escape (#905)" "does not parse as JSON" "args: [--agents, '$AGS905']"
+reject "--agents with a value nested deeper than 100 levels (#905)" "does not parse as JSON" "args: [--agents, '$AGN905']"
+reject "--agents with a file's name as its value (#905)" "does not parse as JSON" "args: [--agents, agents.json]"
+reject "--agents with a list as its value (#905)" "is JSON but not an object" "args: [--agents, '[{\"own\":{\"command\":\"x\"}}]']"
+accept "--agents with a value that does not parse when every role says mcp: inherit (#905)" "args: [--agents, '$AGC905']" "" ", mcp: inherit"
+# mcpServers written as a mapping: inside an agent it was refused before #905 and had no case (sec on #242); at the
+# top of the value, beside the agents, it was not refused.
+reject "--agents with an agent whose mcpServers is a mapping (#905)" "sessions.claude.args: --agents gives the agent 'r' a server of its own" "args: [--agents, '{\"r\":{\"description\":\"d\",\"prompt\":\"p\",\"mcpServers\":{\"own\":{\"command\":\"x\"}}}}']"
+reject "--agents with mcpServers as a mapping for the whole value (#905)" "sessions.claude.args: --agents has an mcpServers for the whole value" "args: [--agents, '{\"mcpServers\":{\"own\":{\"command\":\"x\"}},\"r\":{\"description\":\"d\",\"prompt\":\"p\"}}']"
+# A value the check can read, with no server in it, starts as before: check passes and the seat gets it unchanged.
+AGOK905='{"r":{"description":"d","prompt":"p"}}'
+accept "--agents with an agent that has no server (#905)" "args: [--agents, '$AGOK905']"
+[ "$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/v.yaml claude_args em | sed -n '1,2p' | tr '\n' ' ')" = "--agents $AGOK905 " ] \
+  && ok "a seat gets an --agents value with no server as the team file wrote it (#905)" || { bad "a seat gets an --agents value with no server as the team file wrote it (#905)"; TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/v.yaml claude_args em | sed -n '1,3p'; }
+# up refuses it as check does, before it starts or writes anything.
+mk "args: [--agents, '$AGC905']"; out=$(TEAM_STATE_DIR=$T/state-905 $S -c $T/v.yaml up --no-view 2>&1); rc=$?
+[ $rc != 0 ] && echo "$out" | grep -qF "sessions.claude.args: the --agents value" && ! tmux has-session -t '=tv-em:' 2>/dev/null && [ ! -e $T/state-905/launch ] \
+  && ok "up refuses an --agents value that does not parse before it starts or writes anything (#905)" || { bad "up with an --agents value that does not parse (rc=$rc)"; echo "$out" | tail -2; }
+# An up that was not refused (the code before #905) started the seat: stop it, so later cases find no session of theirs taken.
+! tmux has-session -t '=tv-em:' 2>/dev/null || TEAM_STATE_DIR=$T/state-905 $S -c $T/v.yaml down --yes >/dev/null 2>&1
 # m242args: role em's claude arguments on one line. m242rules <list>: its rules, one per line. m242cfg: its MCP
 # config file's text (nothing for a seat that gets no file). m242line: its mcp line in check.
 m242args() { TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/v.yaml claude_args em | tr '\n' ' '; }
