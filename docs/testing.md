@@ -575,6 +575,11 @@ to be guarded and cannot be: `up` stops there, before it starts a seat, and says
 - **The seat's program.** The launch script unsets `BASH_ENV` and `ENV` and exports the guard first on
   `PATH` again, with the guard's variables, `TEAM_TMUX_GUARD` (the guard's folder) and `TMUX_GUARD_DIR`
   (the same folder: an `up` run from inside the seat is then a guarded run too).
+- **The memory watcher's session** ([#900](../../../issues/900)). `up` starts it as it starts a seat's
+  pane: its command as separate arguments, the bash `up` runs under with `--noprofile --norc -c`, which execs
+  the watcher's ruby, so no startup file is read; the guard first on `PATH`, on that call's own `PATH` too;
+  the guard's variables; `BASH_ENV`, `ENV` and `PROMPT_COMMAND` empty. A tmux that the watcher, or a `say` it
+  runs for a notice, finds is then the guard.
 - **The seat's tool calls.** Claude Code runs the file `CLAUDE_ENV_FILE` names before each command of its
   Bash tool, whose shell may have built `PATH` again. The session start hook (`lib/session_start.sh`)
   appends one line to that file, which puts the guard first. This depends on Claude Code running that

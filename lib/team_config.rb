@@ -17,6 +17,7 @@
 #   team_config.rb <team.yaml> warnings            what `check` warns about (held messages, merging)
 #   team_config.rb <team.yaml> limits_report       the memory limits block of `check` (#422)
 #   team_config.rb <team.yaml> watch_interval      limits.watch.interval in seconds, for the memory watcher (#423)
+#   team_config.rb <team.yaml> watch_limits        each seat's limit and job limit in bytes, for the memory watcher (#423)
 #   team_config.rb <team.yaml> matching_rules <id> <command>  the seat's deny/ask rules a command
 #                                                  matches (an approximation, see #rule_matches?)
 #
@@ -4265,13 +4266,20 @@ class TeamConfig
     end
   end
 
-  # check's limits block (fabrikito's cmd_check prints it): the host, the teams added up, the team's
-  # limit, and a row per seat.
   # The memory watcher's interval in seconds (limits.watch.interval, #423): up hands it to the watcher it starts.
   def watch_interval
     format('%g', duration_seconds(limit('watch', 'interval'), 'limits.watch.interval'))
   end
 
+  # Each seat's limits in bytes for the memory watcher, on one line: <role>:<seat limit>:<job limit>, a space
+  # between seats (#423). up works them out when it starts the watcher and hands them to it, so the values in
+  # force do not change under a running watcher (docs/design-resources.md section 3).
+  def watch_limits
+    roles.keys.map { |id| "#{id}:#{seat_memory(id)[0]}:#{job_memory(id)}" }.join(' ')
+  end
+
+  # check's limits block (fabrikito's cmd_check prints it): the host, the teams added up, the team's
+  # limit, and a row per seat.
   def limits_report
     out = []
     out << "limits    : RAM #{fmt_size(host_ram[0])} (#{host_ram[1]}), reserve #{fmt_pc(reserve_percent)} (#{fmt_size(reserve_bytes)}): " \
@@ -5352,6 +5360,7 @@ when 'project_settings' then puts(args.empty? ? cfg.project_settings_warnings([]
 when 'skill_warnings' then puts cfg.skill_warnings([args.fetch(0) { die 'skill_warnings needs a role id' }])
 when 'limits_report' then puts cfg.limits_report
 when 'watch_interval' then puts cfg.watch_interval
+when 'watch_limits' then puts cfg.watch_limits
 # Whether a path is a mount point of this host (#378): the launcher proves storage.volume with it.
 when 'mounted' then exit(Platform.mounted?(args.fetch(0) { die 'mounted needs a path' }) ? 0 : 1)
 when 'matching_rules' then puts cfg.matching_rules(args.fetch(0) { die 'matching_rules needs a role id' }, args.fetch(1) { die 'matching_rules needs a command' })
