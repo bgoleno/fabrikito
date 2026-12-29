@@ -209,12 +209,18 @@ says "another claude session" names a terminal: a claude session started from a 
   the team instructions, is not in that list. The docs do not say it is dropped, and the live check for
   #928 did not test it. Until that is known, take it that a background session may work without the team's
   hard rules in its context. A session started with `claude --bg` starts as a new session in that folder
-  would, with none of the seat's flags.
+  would, with none of the seat's flags. Claude Code's docs say such a session moves into a folder under
+  `.claude/worktrees/` before it edits. That folder is inside the seat's worktree, so `status` still
+  names the session.
 - How to end one: `claude agents` lists the background sessions. `claude agents --json` lists them with
   each one's id, pid and working folder, and also lists interactive sessions with a running process, the
-  seats' own among them (its `kind` field tells them apart). `claude stop <id>` ends one. Match the pid in the notice to find its id. fabrikito ends none itself, since the owner keeps background sessions
-  allowed. To keep a team from using agent view, set `disableAgentView: true` in settings that apply to
-  its seats, or `CLAUDE_CODE_DISABLE_AGENT_VIEW=1` in their environment.
+  seats' own among them (its `kind` field tells them apart). `claude stop <id>` ends one. Match the pid in
+  the notice to find its id. Each config folder has its own supervisor, so if `up` ran with
+  `CLAUDE_CONFIG_DIR` set (the seats get the same one), run `claude agents` and `claude stop` with that
+  `CLAUDE_CONFIG_DIR` too: without it they do not see the seats' sessions. fabrikito ends none itself,
+  since the owner keeps background sessions allowed. To keep a team from using agent view, set
+  `disableAgentView: true` in settings that apply to its seats, or set the environment variable
+  `CLAUDE_CODE_DISABLE_AGENT_VIEW` for them.
 
 `status` looks only in the worktrees of the seats whose workdir is a worktree, and names only this user's
 processes that Claude Code runs as `claude`. A note that it "could not look" means `lsof` (macOS) or
