@@ -74,6 +74,15 @@ shared prompt gives its three forms:
 | `Status: waiting: <the named thing, with its URL>` | The seat cannot go on until that thing happens. |
 | `Status: free` | The seat has nothing left. It also says so in its report to the engineering manager. |
 
+A brief's `Needs:` line names each thing that must be on the base branch before the work can start (a
+file, a feature, a decision), or "none" ([#314](../../../issues/314)). It says what the work needs from
+each dependency, never only "after #A, #B and #C merge": a pull request the work needs nothing from
+does not hold it up. A seat whose needs are not all on the base yet writes `Status: waiting:` with the
+needs still open, so the check below reads them again. The brief's labelled lines are `Issue:`,
+`Objective:`, `Deliverable and done:`, `Branch:`, `Needs:`, `Tools and sources:`, `Boundaries:` and
+`Reviewers:` (`roles/em.md`; [`fabrikito:assign`](../plugin/skills/assign/SKILL.md) step 5 says what each
+holds). Nothing checks a `Needs:` line by machine: the manager reads it.
+
 The engineering manager's prompt (`roles/em.md`) tells it to check every seat for work after each
 assignment, each report that a seat is done, each verdict and each merge, and at its own session
 start. The check covers every role in the roster, not only the engineers:

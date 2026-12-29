@@ -15,8 +15,8 @@ echo "$out" | grep -qF "repo.copy: $T/repo/missing.txt does not exist" && ok "re
 sleep 3
 grep -q "^w1 .*--model sonnet --effort low" $T/args.log && ok "w1 launched with --model sonnet --effort low" || { bad "w1 args"; cat $T/args.log; }
 PLUG=$(cd $SRC/plugin && pwd -P)
-grep -qF "em --permission-mode bypassPermissions --plugin-dir $PLUG --settings $T/state/settings/em.json -n tt-em" $T/args.log && ok "em launched with the team mode, the fabrikito plugin, its settings file, no --model/--effort (inherit)" || { bad "em args"; cat $T/args.log; }
-grep -qF "w1 --model sonnet --effort low --permission-mode default --plugin-dir $PLUG --settings $T/state/settings/w1.json -n tt-w1" $T/args.log && ok "w1 launched with its own mode (default) and its settings file" || { bad "w1 mode/settings args"; cat $T/args.log; }
+grep -qF "em --permission-mode bypassPermissions --plugin-dir $PLUG --strict-mcp-config --no-chrome --settings $T/state/settings/em.json -n tt-em" $T/args.log && ok "em launched with the team mode, the fabrikito plugin, no optional tool server (#242), its settings file, no --model/--effort (inherit)" || { bad "em args"; cat $T/args.log; }
+grep -qF "w1 --model sonnet --effort low --permission-mode default --plugin-dir $PLUG --strict-mcp-config --no-chrome --settings $T/state/settings/w1.json -n tt-w1" $T/args.log && ok "w1 launched with its own mode (default) and its settings file" || { bad "w1 mode/settings args"; cat $T/args.log; }
 grep -E "^(em|w1) " $T/args.log | grep -c -- "--effort" | grep -q '^1$' && ok "only w1 got --effort" || bad "only w1 got --effort"
 echo "--- fabrikito plugin"
 # The plugin each seat loads: a manifest named fabrikito and the placeholder skill that proves loading.

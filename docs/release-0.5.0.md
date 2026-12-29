@@ -101,6 +101,10 @@ team file does not give `agent_teams: true` gets `CLAUDE_CODE_EXPERIMENTAL_AGENT
 settings, which outrank yours ([#12](../../../issues/12), below). Set the key for a seat that should have
 them.
 
+After the upgrade, `status` and `check` name every seat that 0.4.0 started: 0.4.0 left no record of the
+files a seat was started with, so a change to them cannot be seen ([#331](../../../issues/331), below).
+Restart each seat when it suits (`down --yes <role>`, then `up <role>`) and the line goes away.
+
 If you ran `main` before the tag: a throwaway team (a team file outside `teams/`) with
 `sessions.tmux_server: own` that was started before [#646](../../../issues/646) merged has no record
 of its team file in its state folder (below), so its next command is refused: the folder "is not empty and has no record of the team file that
@@ -177,7 +181,7 @@ beside the running one. The same holds for a move back to `default`.
   answering the seat's trust dialog. The full list is in [Safety](safety.md); a file it does not name
   still needs that review.
 
-**A record of when the team's tmux server stopped** ([#324](../../../issues/324), [#648](../../../issues/648))
+**A record of when the team's tmux server stopped** ([#324](../../../issues/324), [#648](../../../issues/648), [#310](../../../issues/310), [#325](../../../issues/325))
 
 - `up` starts a watcher, one small process per state folder, that outlives the terminal that ran `up`.
   When the team's tmux server ends, it writes a record to `<state>/watch/stops/<time>.txt`, owner-only:
@@ -193,8 +197,27 @@ beside the running one. The same holds for a move back to `default`.
 - An `up` run right after `down` waits up to 5 seconds for the last run's watcher to end. If it has not,
   `up` warns `no watcher of the team's tmux server is running`, and a stop of that server is not recorded
   until `up` runs again ([Troubleshooting](troubleshooting.md#up-warns-no-watcher-of-the-teams-tmux-server-is-running)).
+- The record of an `unexpected` stop ends with a snapshot of the processes running a moment after it: the
+  user's own whose command is `tmux`, the launcher, `test/e2e.sh` or `test/live-env.sh`, or whose first
+  arguments name the team's socket, each with its pid, parent, start time, working folder and command line
+  cut to 300 characters, at most 200 of them, within 5 seconds. It never says who made the call; the folder
+  of a script still running is what names a seat. An `expected` stop has no snapshot.
+- Every seat is denied `Edit` on the records only fabrikito writes: `watch/`, `tmux/`, `say/` and
+  `say-refusals.log`. Every seat but the role with id `em` is also denied `Read` on `watch/stops/`, since a
+  snapshot holds other processes' command lines: a seat looking into a stop asks the EM ([Safety](safety.md)).
 - The watcher makes no tmux call, and it records only: it starts and stops nothing and tells nobody at the
   moment of the stop. See [The watcher of the tmux server](how-it-works.md#the-watcher-of-the-tmux-server).
+
+**`status` and `check` name a seat started with files that have changed since** ([#331](../../../issues/331))
+
+- A seat's roster, prompt and permission rules are fixed when it starts. `up` now records a SHA-256 digest
+  of the team file, its host file and the prompt files for each seat it starts, in `<state>/started/<role>`,
+  and `status` and `check` print a `NOTICE` for each running seat whose files differ, naming which, with
+  the `down --yes <role>` and `up <role>` that restart it. Nothing is blocked and no seat is restarted.
+- Each file is compared whole, by its bytes, so a changed comment counts, and a change to one role in the
+  team file names every running seat. The launcher's own `roles/*.md` count when the team file names them.
+  A running seat with no record, or one that cannot be read, is named too. Seats are denied `Edit` on the
+  records ([Commands](commands.md), [Troubleshooting](troubleshooting.md#status-or-check-says-a-seat-was-started-with-files-that-have-changed-since)).
 
 **A machine account for the seats** ([#503](../../../issues/503))
 
@@ -259,8 +282,10 @@ beside the running one. The same holds for a move back to `default`.
   kickoff and Claude Code's own notices get no line.
 - The tag binds neither the recipient nor an age, so a message sent again or forwarded whole still
   verifies; the line then says it was delivered by another session than the one of the role the tag names.
-  The shared prompt says a message counts as a teammate's only when a verified line names it and does not
-  say so, so in `warn` a teammate's message that went out untagged does not count.
+  The shared prompt says a peer's message, one that arrives as a cross-session message, counts as from the
+  team only when a verified line names it and does not say so, so in `warn` a peer's message that went out
+  untagged does not count. Messages from the members of an agent team a seat starts arrive as teammate
+  messages, not cross-session ones, and the rule and the hook leave them alone ([#906](../../../issues/906)).
 - Each message that does not verify, and each check that fails, is one line in
   `<state>/message-check.log`, never with the text. Seats are denied `Edit` on it, and `status` shows a
   notice with the count and the time of the last line. The sender is told nothing
@@ -279,7 +304,7 @@ beside the running one. The same holds for a move back to `default`.
   The program's output, cut to 4 KiB, is kept in `<state>/notify/output`, which every seat can read
   ([The owner's notifier](safety.md#the-owners-notifier)).
 - A failed send is written to `<state>/notify/log`, and `status` prints a `NOTICE` about it until a later
-  send succeeds.
+  send succeeds ([Troubleshooting](troubleshooting.md#status-says-notice-the-last-notification-failed)).
 
 **Agent teams: a switch per role, off by default** ([#12](../../../issues/12))
 
@@ -914,6 +939,11 @@ beside the running one. The same holds for a move back to `default`.
 
 **For contributors**
 
+- In a guarded run (`TMUX_GUARD_DIR` with `TMUX_GUARD_ROOTS`, which `test/e2e.sh` and `test/live-env.sh run` export), `up` starts
+  each seat's pane in a bash that reads no startup file, with the tmux guard first on its `PATH`, and puts
+  the guard first again in the launch script and, through the session start hook, for the Bash tool, so a
+  seat of a live test cannot reach the real tmux server by a login shell's `PATH`
+  ([#353](../../../issues/353)). A team started normally is unchanged.
 - The end-to-end test's plugin check requires a `tools` line in each agent's frontmatter, since an agent
   without one gets every tool, and passes only tools that read (`Read`, `Grep`, `Glob`) unless the check
   lists more for that agent's file. It also refuses a load-time shell form in an agent file, and anything
