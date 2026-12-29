@@ -794,15 +794,18 @@ r209() {
   wait $pid; r209_rc=$?; r209_out=$(cat $T/r209.out)
 }
 r209_real() { (cd "$VOL/$ROOT/team-$1" && pwd -P); } # the worktree's real path, as up writes it in a mark
-for r in w30 w31 w32 w33; do echo "  $r: { title: R, workdir: { type: worktree }, prompt_text: \"p\" }" >> $T/v.yaml; done
+# mk209 [<role>]: the team file of the cases above, with its bootstrap and copy, holding em and the one seat a case
+# tests, or em alone. check and up read each seat's fields, about a second a seat: on v.yaml as the cases above
+# leave it (16 seats, 20 with these four) each case here took 25 to 35 seconds (#937). No case here reads another seat.
+mk209() { REPO_EXTRA="bootstrap: \"$T/bin/boot\", copy: [.env.local]" mk "wrapper: $T/bin/wrap"; [ -z "${1:-}" ] || echo "  $1: { title: R, workdir: { type: worktree }, prompt_text: \"p\" }" >> $T/v.yaml; }
 mkdir -p $T/state-rr/setup
-rr_wt w30; mkfifo $T/state-rr/setup/w30; r209 $T/state-rr/setup/w30 90 rr_up w30
+mk209 w30; rr_wt w30; mkfifo $T/state-rr/setup/w30; r209 $T/state-rr/setup/w30 90 rr_up w30
 [ -z "$r209_late" ] && [ $r209_rc -eq 0 ] && echo "$r209_out" | grep -F "w30: " | grep -qF "is not marked set up (a start was stopped" && [ "$(grep -c '^w30 ' $T/boot.log)" = 1 ] \
   && [ -f $T/state-rr/setup/w30 ] && [ "$(cat $T/state-rr/setup/w30)" = "$(r209_real w30)" ] && tmux has-session -t '=tv-w30' 2>/dev/null \
   && ok "up with a FIFO at a seat's setup mark finishes, takes the worktree as not set up, sets it up and starts the seat (#209)" \
   || { bad "up with a FIFO at a seat's setup mark finishes, takes the worktree as not set up, sets it up and starts the seat (#209) (rc=$r209_rc, held in the read: ${r209_late:-no})"; echo "$r209_out" | tail -4; grep "^w30 " $T/boot.log; }
 rr_end w30
-rr_wt w31; mkfifo $T/state-rr/setup/w31.pending; r209 $T/state-rr/setup/w31.pending 90 rr_up w31
+mk209 w31; rr_wt w31; mkfifo $T/state-rr/setup/w31.pending; r209 $T/state-rr/setup/w31.pending 90 rr_up w31
 [ -z "$r209_late" ] && [ $r209_rc -eq 0 ] && echo "$r209_out" | grep -F "w31: " | grep -qF "is not marked set up (a start was stopped" && [ "$(grep -c '^w31 ' $T/boot.log)" = 1 ] \
   && [ ! -e $T/state-rr/setup/w31.pending ] && tmux has-session -t '=tv-w31' 2>/dev/null \
   && ok "up with a FIFO at a seat's record of a setup begun finishes, takes it as no record, sets the clean worktree up and starts the seat (#209)" \
@@ -810,7 +813,7 @@ rr_wt w31; mkfifo $T/state-rr/setup/w31.pending; r209 $T/state-rr/setup/w31.pend
 rr_end w31
 # A link at the mark to a file that names the worktree: followed, up took the worktree as set up and skipped the
 # setup. It is no mark, so up sets the worktree up, and writes its own mark in the link's place, not through it.
-rr_wt w32; r209_real w32 > $T/l209-mark; ln -s $T/l209-mark $T/state-rr/setup/w32; nx=$(rr_up w32); rc=$?
+mk209 w32; rr_wt w32; r209_real w32 > $T/l209-mark; ln -s $T/l209-mark $T/state-rr/setup/w32; nx=$(rr_up w32); rc=$?
 [ $rc -eq 0 ] && echo "$nx" | grep -F "w32: " | grep -qF "is not marked set up (a start was stopped" && [ "$(grep -c '^w32 ' $T/boot.log)" = 1 ] \
   && [ ! -L $T/state-rr/setup/w32 ] && [ "$(cat $T/state-rr/setup/w32)" = "$(r209_real w32)" ] && [ "$(cat $T/l209-mark)" = "$(r209_real w32)" ] && tmux has-session -t '=tv-w32' 2>/dev/null \
   && ok "a link at a seat's setup mark to a file naming the worktree is not taken as the mark: up sets the worktree up, and writes its mark in the link's place (#209)" \
@@ -819,7 +822,7 @@ rr_end w32
 # A link at the record of a setup begun, to a file that names the worktree and its HEAD: followed, up took the
 # new file in the tree for what that setup left, and ran the setup over it. It is no record, so up leaves the
 # changed tree as it is, says so with the command to run by hand, and starts the seat.
-rr_wt w33; echo new > "$VOL/$ROOT/team-w33/new-file.txt"
+mk209 w33; rr_wt w33; echo new > "$VOL/$ROOT/team-w33/new-file.txt"
 printf '%s\n%s\n' "$(r209_real w33)" "$(git -C "$VOL/$ROOT/team-w33" rev-parse --verify -q HEAD)" > $T/l209-pend; ln -s $T/l209-pend $T/state-rr/setup/w33.pending
 nx=$(rr_up w33); rc=$?
 [ $rc -eq 0 ] && ! rr_ran w33 && rr_said w33 "$nx" && echo "$nx" | grep -qF "changed or new files" && [ -f $T/l209-pend ] && tmux has-session -t '=tv-w33' 2>/dev/null \
@@ -829,7 +832,7 @@ rr_end w33; rm -f "$T/l209-mark" "$T/l209-pend"
 # check lists each claude copy in the state folder with how it was made, from the .how beside it: a FIFO there
 # held check, and through a link it showed another file's content. Either is shown as a missing note is, `?`.
 # A regular note is shown as before: no other case checks that line.
-c209=$T/state-rr/bin/claude-e2e209; mkdir -p $c209 && : > $c209/claude && echo e2e209-how-regular > $c209/.how
+mk209; c209=$T/state-rr/bin/claude-e2e209; mkdir -p $c209 && : > $c209/claude && echo e2e209-how-regular > $c209/.how
 ck=$(TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml check 2>&1)
 echo "$ck" | grep -qxF "            $c209 (e2e209-how-regular): no running seat" \
   && ok "check shows how a claude copy was made from a regular .how beside it, as before (#209)" \
@@ -1803,6 +1806,37 @@ reject "--agents with an agent that defines a server inline" "sessions.claude.ar
 reject "--agents=<value> with an agent that defines a server inline" "sessions.claude.args: --agents gives the agent 'r' a server of its own" "args: ['--agents=$AG242']"
 accept "--agents with an agent that names a server" "args: [--agents, '{\"r\":{\"description\":\"d\",\"prompt\":\"p\",\"mcpServers\":[\"probe\"]}}']" "$MS242" ", mcp: [probe]"
 accept "--agents with an inline server when every role says mcp: inherit" "args: [--agents, '$AG242']" "" ", mcp: inherit"
+# A value the check cannot read is refused, not skipped (#905): Claude Code's parser (Node) accepts some values
+# that ruby's refuses, and a skipped value went to every seat unchecked. Three such kinds, each with an inline
+# server: a trailing comma (which Node refuses too), and the two sec found that Node accepts, an unpaired
+# high surrogate escape and nesting deeper than ruby's 100 levels. A value that is JSON and no object (a list, a
+# file's name) cannot name an agent either. The message names the key and a role that does not say mcp: inherit.
+AGC905='{"r":{"description":"d","prompt":"p","mcpServers":[{"own":{"command":"x"}}],}}'
+AGS905='{"r":{"description":"\ud800","prompt":"p","mcpServers":[{"own":{"command":"x"}}]}}'
+AGN905=$(ruby -e 'print %({"r":{"description":"d","prompt":"p","x":) + "[" * 101 + "]" * 101 + %(,"mcpServers":[{"own":{"command":"x"}}]}})')
+reject "--agents with a value that does not parse as JSON, a trailing comma (#905)" "sessions.claude.args: the --agents value" "args: [--agents, '$AGC905']"
+reject "--agents=<value> with a value that does not parse as JSON (#905)" "does not parse as JSON" "args: ['--agents=$AGC905']"
+reject "--agents with a value that does not parse, naming a role that does not say mcp: inherit (#905)" "roles.em does not say mcp: inherit" "args: [--agents, '$AGC905']"
+reject "--agents with a value that holds an unpaired high surrogate escape (#905)" "does not parse as JSON" "args: [--agents, '$AGS905']"
+reject "--agents with a value nested deeper than 100 levels (#905)" "does not parse as JSON" "args: [--agents, '$AGN905']"
+reject "--agents with a file's name as its value (#905)" "does not parse as JSON" "args: [--agents, agents.json]"
+reject "--agents with a list as its value (#905)" "is JSON but not an object" "args: [--agents, '[{\"own\":{\"command\":\"x\"}}]']"
+accept "--agents with a value that does not parse when every role says mcp: inherit (#905)" "args: [--agents, '$AGC905']" "" ", mcp: inherit"
+# mcpServers written as a mapping: inside an agent it was refused before #905 and had no case (sec on #242); at the
+# top of the value, beside the agents, it was not refused.
+reject "--agents with an agent whose mcpServers is a mapping (#905)" "sessions.claude.args: --agents gives the agent 'r' a server of its own" "args: [--agents, '{\"r\":{\"description\":\"d\",\"prompt\":\"p\",\"mcpServers\":{\"own\":{\"command\":\"x\"}}}}']"
+reject "--agents with mcpServers as a mapping for the whole value (#905)" "sessions.claude.args: --agents has an mcpServers for the whole value" "args: [--agents, '{\"mcpServers\":{\"own\":{\"command\":\"x\"}},\"r\":{\"description\":\"d\",\"prompt\":\"p\"}}']"
+# A value the check can read, with no server in it, starts as before: check passes and the seat gets it unchanged.
+AGOK905='{"r":{"description":"d","prompt":"p"}}'
+accept "--agents with an agent that has no server (#905)" "args: [--agents, '$AGOK905']"
+[ "$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/v.yaml claude_args em | sed -n '1,2p' | tr '\n' ' ')" = "--agents $AGOK905 " ] \
+  && ok "a seat gets an --agents value with no server as the team file wrote it (#905)" || { bad "a seat gets an --agents value with no server as the team file wrote it (#905)"; TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/v.yaml claude_args em | sed -n '1,3p'; }
+# up refuses it as check does, before it starts or writes anything.
+mk "args: [--agents, '$AGC905']"; out=$(TEAM_STATE_DIR=$T/state-905 $S -c $T/v.yaml up --no-view 2>&1); rc=$?
+[ $rc != 0 ] && echo "$out" | grep -qF "sessions.claude.args: the --agents value" && ! tmux has-session -t '=tv-em:' 2>/dev/null && [ ! -e $T/state-905/launch ] \
+  && ok "up refuses an --agents value that does not parse before it starts or writes anything (#905)" || { bad "up with an --agents value that does not parse (rc=$rc)"; echo "$out" | tail -2; }
+# An up that was not refused (the code before #905) started the seat: stop it, so later cases find no session of theirs taken.
+! tmux has-session -t '=tv-em:' 2>/dev/null || TEAM_STATE_DIR=$T/state-905 $S -c $T/v.yaml down --yes >/dev/null 2>&1
 # m242args: role em's claude arguments on one line. m242rules <list>: its rules, one per line. m242cfg: its MCP
 # config file's text (nothing for a seat that gets no file). m242line: its mcp line in check.
 m242args() { TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/v.yaml claude_args em | tr '\n' ' '; }

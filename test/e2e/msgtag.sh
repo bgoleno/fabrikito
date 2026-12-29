@@ -195,7 +195,8 @@ done
 [ -z "$n333k" ] && ok "in warn, a message to a teammate whose tag cannot be made (no key) gets no answer, so it goes out untagged, never allowed (#333)" \
   || bad "in warn, a message to a teammate whose tag cannot be made (no key) gets no answer, so it goes out untagged, never allowed (#333):$n333k"
 # Permission modes (#326, 4.1): bypassPermissions and default, the changed input alone; auto, the changed input with
-# allow. Every other mode, and none: no answer in warn, a deny in enforce, as for a tag that cannot be made.
+# allow. plan, manual and none: no answer in warn, a deny in enforce, as for a tag that cannot be made. acceptEdits and
+# dontAsk have their own case below (#915).
 n333p=""
 for pm in bypassPermissions default; do
   mtin tt-em "in $pm" "$pm"; mtrun; [ "$(mtsame)" = same ] && [ "$(mtkeys)" = "hookEventName updatedInput" ] || n333p="$n333p [$pm: $(mtone "$(mtkeys 2>/dev/null)")]"
@@ -203,16 +204,39 @@ done
 mtin tt-em "in auto" auto; mtrun
 [ "$(mtsame)" = same ] && [ "$(mtkeys)" = "hookEventName permissionDecision permissionDecisionReason updatedInput" ] && [ "$(printf '%s' "$out" | ruby -rjson -e 'print JSON.parse(STDIN.read)["hookSpecificOutput"]["permissionDecision"]')" = allow ] \
   || n333p="$n333p [auto: $(mtone "$(mtkeys 2>/dev/null)")]"
-for pm in acceptEdits plan dontAsk manual none; do
+for pm in plan manual none; do
   mtin tt-em "in $pm" "$pm"; mtrun; [ -z "$out" ] || n333p="$n333p [$pm, warn: an answer]"
   MT_MODE=enforce mtrun
   [ "$(mtkeys)" = "hookEventName permissionDecision permissionDecisionReason" ] && printf '%s' "$out" | grep -qF '"permissionDecision":"deny"' && printf '%s' "$out" | grep -qF "was not checked with the tag" \
     || n333p="$n333p [$pm, enforce: $(mtone "$out")]"
 done
-[ -z "$n333p" ] && ok "bypassPermissions and default get the changed input alone, auto the changed input with allow, and any other mode no tag: nothing in warn, a deny in enforce (#333)" \
-  || bad "bypassPermissions and default get the changed input alone, auto the changed input with allow, and any other mode no tag: nothing in warn, a deny in enforce (#333):$n333p"
+[ -z "$n333p" ] && ok "bypassPermissions and default get the changed input alone, auto the changed input with allow, and plan, manual or no mode no tag: nothing in warn, a deny in enforce (#333)" \
+  || bad "bypassPermissions and default get the changed input alone, auto the changed input with allow, and plan, manual or no mode no tag: nothing in warn, a deny in enforce (#333):$n333p"
+# acceptEdits and dontAsk (#915): QA's live check on Claude Code 2.1.316 (#877, section 1) saw a hook's changed input
+# with no allow sent in each, as in default. So each gets the changed input alone, never an allow: in warn and in
+# enforce, and in a seat its team file does not set to auto. The tag verifies, sent by name and by a recorded uds:
+# address (the socket and record of the recorded-address case above). plan stays out (above): there the changed
+# input alone is not sent, as in auto.
+n915=""; printf 'uds:%s/4242.sock\t%s\n' "$msd" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$mtaddr/em"
+for pm in acceptEdits dontAsk; do
+  for to in tt-em "uds:$msd/4242.sock"; do
+    mtin "$to" "in $pm, to $to" "$pm"
+    for how in warn enforce noauto; do
+      case $how in warn) mtrun ;; enforce) MT_MODE=enforce mtrun ;; noauto) MT_AUTO= mtrun ;; esac
+      mtmsg; mtver
+      [ $rc = 0 ] && [ "$(mtsame)" = same ] && [ "$(mtkeys)" = "hookEventName updatedInput" ] && [ $vrc = 0 ] && [ "${v#verified team=tt role=w1 }" != "$v" ] \
+        || n915="$n915 [$pm, ${to%%/*}, $how: rc=$rc vrc=$vrc keys=$(mtone "$(mtkeys 2>/dev/null)") $(mtone "$out$v" 80)]"
+    done
+  done
+done
+rm -f "$mtaddr/em"
+# check's list (TAG_MODES in lib/team_config.rb, which does not load lib/message_tag.rb) is the hook's list.
+n915a=$(sed -n 's/^  INPUT_MODES = %w\[\(.*\)\]\.freeze$/\1/p' $SRC/lib/message_tag.rb); n915b=$(sed -n 's/^TAG_MODES = %w\[\(.*\)\]\.freeze$/\1/p' $SRC/lib/team_config.rb)
+[ -n "$n915a" ] && [ "$n915a" = "$n915b" ] || n915="$n915 [check's modes ($n915b) are not the hook's ($n915a)]"
+[ -z "$n915" ] && ok "acceptEdits and dontAsk get the changed input alone, never an allow, by name and by a recorded address, in warn, in enforce and in a seat not set to auto, and the tag verifies; check's modes are the hook's (#915)" \
+  || bad "acceptEdits and dontAsk get the changed input alone, never an allow, by name and by a recorded address, in warn, in enforce and in a seat not set to auto, and the tag verifies; check's modes are the hook's (#915):$n915"
 # Auto mode in a seat its team file does not set to auto (no --auto-allowed: a mode from Claude Code's own settings,
-# or one switched into in the session): no allow, and no tag, as for a mode the hook was not checked in. The other
+# or one switched into in the session): no allow, and no tag, as for a mode outside INPUT_MODES. The other
 # modes of such a seat are tagged as before.
 mtin tt-em "in auto, not set by the team file" auto; MT_AUTO= mtrun; o1=$out; r1=$rc; MT_AUTO= MT_MODE=enforce mtrun
 n333am="in auto mode, a seat its team file does not set to auto gets no answer in warn and a deny in enforce, never an allow (#333)"
@@ -225,7 +249,7 @@ n333ad="a seat its team file does not set to auto still gets the changed input a
 # holds: the reason of a decision, a context line or a system message. In each mode the tag is in updatedInput's
 # message and nowhere else, and nothing of the key is in the answer.
 n333m=""
-for pm in bypassPermissions default auto; do
+for pm in bypassPermissions default auto acceptEdits dontAsk; do
   mtin tt-em "what the model may see, in $pm" "$pm"; mtrun
   o=$(printf '%s' "$out" | ruby -rjson -e 'h = JSON.parse(STDIN.read)["hookSpecificOutput"]; m = h["updatedInput"].delete("message"); k = File.binread(ARGV[0])
     mac = m[/ mac=([0-9a-f]{32})\]\z/, 1].to_s; rest = JSON.generate(h)
@@ -234,8 +258,8 @@ for pm in bypassPermissions default auto; do
     print bad.join(",")' -- "$mtkey" 2>/dev/null) || o="the answer could not be read"
   [ -z "$o" ] && [ -z "$err" ] || n333m="$n333m [$pm: $(mtone "$o")]"
 done
-[ -z "$n333m" ] && ok "in bypassPermissions, default and auto, the tag is in updatedInput's message only, never in a reason or other field the model is given, and no answer holds the key (#333)" \
-  || bad "in bypassPermissions, default and auto, the tag is in updatedInput's message only, never in a reason or other field the model is given, and no answer holds the key (#333):$n333m"
+[ -z "$n333m" ] && ok "in bypassPermissions, default, auto, acceptEdits and dontAsk, the tag is in updatedInput's message only, never in a reason or other field the model is given, and no answer holds the key (#333, #915)" \
+  || bad "in bypassPermissions, default, auto, acceptEdits and dontAsk, the tag is in updatedInput's message only, never in a reason or other field the model is given, and no answer holds the key (#333, #915):$n333m"
 
 # A mode the settings never pass (they give warn or enforce, and no hook with the mode off): no answer, so the hook
 # itself holds to "the mode is not off" (tl on #877).
@@ -662,11 +686,16 @@ n333ed="with message_check: warn every seat is denied Edit on the address record
 printf '%s\n' "$wd" | grep -qxF "Edit(/$mts/addresses/**)" && ! printf '%s\n' "$wd" | grep -qF "Read(/$mts/addresses" && ! printf '%s\n' "$od" | grep -qF "/addresses" && ok "$n333ed" || { bad "$n333ed"; printf '%s\n' "$wd" | grep addresses; }
 # The check on arrival (#334): with warn, a UserPromptSubmit group of its own holding only the check, told the mode,
 # the key's path, the failure record, the team and the roster; Edit denied on the record, not Read. With off, none.
+# The turn state's recorder (#315) adds a UserPromptSubmit group of its own after the event's other groups, in
+# every seat, so with warn the event has exactly two groups, the check's first and holding the check alone, then
+# the recorder's alone; with off, exactly the recorder's.
 mk "" "message_check: warn"; w=$(mtcfg); mk "" "message_check: off"; o=$(mtcfg)
 n334st="with message_check: warn a seat's settings run the check on arrival on UserPromptSubmit, in a group of its own, told the mode, the key's path, the failure record, the team and the roster; with off, not at all (#334)"
-printf '%s' "$w" | ruby -rjson -e 'g = JSON.parse(STDIN.read)["hooks"]["UserPromptSubmit"]; exit 1 unless g.is_a?(Array) && g.size == 1 && g[0].keys == ["hooks"] && g[0]["hooks"].size == 1' \
+n334rb='g = JSON.parse(STDIN.read)["hooks"]["UserPromptSubmit"]; c = ARGV.map { |s| s == "check" ? "message_check.sh" : "turn_state.sh" }
+exit 1 unless g.is_a?(Array) && g.size == c.size && g.zip(c).all? { |x, s| x.keys == ["hooks"] && x["hooks"].size == 1 && x["hooks"][0]["command"].to_s.include?(s) }'
+printf '%s' "$w" | ruby -rjson -e "$n334rb" check turn \
   && printf '%s\n' "$(printf '%s' "$w" | mthooks)" | grep -qxF "UserPromptSubmit  message_check.sh warn $mts/key/team.key $mts/message-check.log tv tv-em=em 10" \
-  && ! printf '%s' "$o" | grep -qE 'UserPromptSubmit|message_check|message-check' && ok "$n334st" || { bad "$n334st"; printf '%s' "$w" | mthooks | grep -F UserPrompt; }
+  && ! printf '%s' "$o" | grep -qE 'message_check|message-check' && printf '%s' "$o" | ruby -rjson -e "$n334rb" turn && ok "$n334st" || { bad "$n334st"; printf '%s' "$w" | mthooks | grep -F UserPrompt; }
 wd=$(printf '%s' "$w" | ruby -rjson -e 'puts JSON.parse(STDIN.read).dig("permissions", "deny")'); od=$(printf '%s' "$o" | ruby -rjson -e 'puts JSON.parse(STDIN.read).dig("permissions", "deny")')
 n334ed="with message_check: warn every seat is denied Edit on the check's failure record, not Read; with it off, neither (#334)"
 printf '%s\n' "$wd" | grep -qxF "Edit(/$mts/message-check.log)" && ! printf '%s\n' "$wd" | grep -qF "Read(/$mts/message-check" && ! printf '%s\n' "$od" | grep -qF "message-check" && ok "$n334ed" || { bad "$n334ed"; printf '%s\n' "$wd" | grep message-check; }
@@ -698,11 +727,23 @@ printf '%s\n' "$o" | grep -qF "one line of context says whether its tag verified
 mkdir -p $mt/cfgoff && echo '{"disableAllHooks": true}' > $mt/cfgoff/settings.json
 mk "" "message_check: warn"; o=$(CLAUDE_CONFIG_DIR=$mt/cfgoff TEAM_STATE_DIR=$mts $S -c $T/v.yaml check 2>&1 | grep "^hooks ")
 n333hn="with message_check: warn and every hook switched off in the user's settings, check's hooks line says the seat gets no message tag, no check on arrival, and what that does to its messages (#333, #334)"
-[ "$o" = "hooks     : disableAllHooks is true in $mt/cfgoff/settings.json, so em gets no session-start note, no SendMessage logging, no message tag and no check on arrival from the next up (a gated seat turns hooks back on for its gate). Under the message check's rule, such a seat then counts no teammate's message, and its own go out untagged, so no teammate counts them" ] \
+[ "$o" = "hooks     : disableAllHooks is true in $mt/cfgoff/settings.json, so em gets no session-start note, no SendMessage logging, no turn state in status, no message tag and no check on arrival from the next up (a gated seat turns hooks back on for its gate). Under the message check's rule, such a seat then counts no teammate's message, and its own go out untagged, so no teammate counts them" ] \
   && ok "$n333hn" || { bad "$n333hn"; echo "$o"; }
-for m in acceptEdits plan dontAsk manual; do
-  reject "message_check: warn for a seat in permission mode $m, which the tag hook was not checked in (#333)" "message_check: warn is not available for em, which runs in permission mode $m" "permission_mode: $m" "message_check: warn"
+for m in plan manual; do
+  reject "message_check: warn for a seat in permission mode $m, where the tag hook tags nothing (#333)" "message_check: warn is not available for em, which runs in permission mode $m" "permission_mode: $m" "message_check: warn"
 done
+# The reason of that refusal: plan was checked live (QA on #877) and the changed input alone is not sent there, so
+# its refusal says so; manual was never checked, so its answer there is still not known (tl on #923).
+mk "permission_mode: plan" "message_check: warn"; o=$($S -c $T/v.yaml check 2>&1); rc=$?
+mk "permission_mode: manual" "message_check: warn"; o2=$($S -c $T/v.yaml check 2>&1); rc2=$?
+n915pr="check's refusal for a seat in plan mode says the tag hook's changed input alone is not sent there, not that its answer is not known; for manual it is still not known (#915, tl on #923)"
+if [ $rc -ne 0 ] && printf '%s\n' "$o" | grep -qF "message_check: warn is not available for em, which runs in permission mode plan: in plan mode the tag hook's changed input alone is not sent, since plan mode reviews the call as auto mode does, so the hook tags nothing there. Set another permission mode for em, or message_check: off" \
+  && ! printf '%s\n' "$o" | grep -F "is not available for em" | grep -qF "not known" \
+  && [ $rc2 -ne 0 ] && printf '%s\n' "$o2" | grep -qF "message_check: warn is not available for em, which runs in permission mode manual: the tag hook was checked in bypassPermissions, default, auto, acceptEdits, dontAsk only, and what its answer does in manual is not known. Set another permission mode for em, or message_check: off"; then
+  ok "$n915pr"
+else
+  bad "$n915pr (rc=$rc rc2=$rc2)"; printf '%s\n' "$o" "$o2" | grep -F "is not available for em"
+fi
 reject "message_check: warn for a seat in plan mode by sessions.claude.args (#333)" "message_check: warn is not available for em, which runs in permission mode plan" 'args: ["--permission-mode", "plan"]' "message_check: warn"
 reject "message_check: warn for a seat in auto mode with a deny rule on SendMessage (#333)" 'in auto mode with the deny rule "SendMessage"' "permission_mode: auto" "message_check: warn
 $(rule deny '"SendMessage"')"
@@ -712,6 +753,7 @@ $(rule deny '"SendMessage"')"
 accept "message_check: off for a seat in plan mode with an ask rule on SendMessage (#333)" "permission_mode: plan" "message_check: off
 $(rule ask '"SendMessage"')"
 for m in default auto bypassPermissions; do accept "message_check: warn for a seat in permission mode $m (#333)" "permission_mode: $m" "message_check: warn"; done
+for m in acceptEdits dontAsk; do accept "message_check: warn for a seat in permission mode $m, where the tag hook's changed input alone is sent (#915)" "permission_mode: $m" "message_check: warn"; done
 accept "message_check: warn for a seat whose permission mode is inherited from Claude Code's own settings (#333)" "" "message_check: warn"
 # up and down clear a seat's record; status names a running seat whose record is missing or names another process.
 # A first up and down make the state folder the team's own (its record of the team file), as up requires of a folder
