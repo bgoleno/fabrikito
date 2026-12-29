@@ -1865,6 +1865,8 @@ warn933 "an unknown server in a role's mcp list" "roles.em.mcp: unknown server '
 warn933 "inherit inside a role's mcp list" "roles.em.mcp: 'inherit' is not a server name" "" "$MS242" ", mcp: [inherit]"
 warn933 "a role that grants a server and denies it" "roles.em.mcp grants 'probe', and roles.em deny has \"mcp__probe__*\"" "" "$MS242" ", mcp: [probe], $(rule deny '"mcp__probe__*"')"
 warn933 "a grant of a server the team denies" "roles.em.mcp grants 'probe', and team deny has \"mcp__probe\"" "" "$MS242"$'\n'"$(rule deny '"mcp__probe"')" ", mcp: [probe]"
+# The account tools' refusal (#897) is one of the MCP check's own, so it is a warning for those commands too.
+warn933 "an account tool granted beside a team deny of it" "roles.em.mcp grants 'Artifact', and team deny has \"Artifact\": a deny wins, so the seat would not have the tool" "" "$(rule deny Artifact)" ", mcp: [Artifact]"
 warn933 "mcp_no_ask naming a server" "roles.em.mcp_no_ask takes only [browser]" "" "$MS242" ", mcp: [probe], mcp_no_ask: [probe]"
 warn933 "mcp_no_ask without the browser grant" "roles.em.mcp_no_ask: [browser] needs browser in roles.em.mcp" "" "$MS242" ", mcp: [probe], mcp_no_ask: [browser]"
 # Only the MCP check is turned into a warning, and only its first refusal: a refusal of another check after it
