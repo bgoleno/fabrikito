@@ -196,7 +196,7 @@ case ${1:-} in
     # ended, and a program that writes as it ends can make a file in the folder while rm walks it: a team's memory
     # watcher (lib/resources.rb) writes its stop line to <state>/resources.log, opened with create, and when that
     # lands after rm has unlinked the log and before it removes state/, rm fails with "Directory not empty".
-    # Nothing makes the folder again once it is gone, so the folder being gone is the end. At most 10 tries,
+    # Neither watcher makes the folder again once it is gone, so the folder being gone is the end. At most 10 tries,
     # 0.2 seconds apart, and no wait after a try that leaves nothing; then down says what is left and fails.
     i=0
     while :; do

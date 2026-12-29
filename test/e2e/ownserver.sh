@@ -535,6 +535,9 @@ if le6=$($LE new 2>/dev/null) && [ -d "$le6" ]; then
   ow930_p=$!
   ow930_i=0; while ! grep -q 'memory watcher started' "$le6/state/resources.log" 2>/dev/null && [ $ow930_i -lt 100 ]; do sleep 0.1; ow930_i=$((ow930_i + 1)); done
   grep -q 'memory watcher started' "$le6/state/resources.log" 2>/dev/null || bad "test setup: the memory watcher started by hand wrote no start line in $le6/state/resources.log"
+  # The watcher writes its start line before it sets its HUP trap: a short pause, so that the HUP of the stand-in
+  # cannot land between the two and end the watcher with no stop line (a setup failure, never a false pass).
+  sleep 0.2
   ow930_mode=; ow930_down "$le6"
   [ "$(cat $T/ow930.mark 2>/dev/null)" = written ] || bad "test setup: the memory watcher's stop line did not land once the removal had begun (down rc=$ow930_rc, $ow930_n calls of rm)"
   [ $ow930_rc = 0 ] && [ ! -e "$le6" ] && ok "test/live-env.sh down removes the folder and exits 0 when the memory watcher writes its stop line once the removal has begun (#930)" \
@@ -555,12 +558,13 @@ else
   bad "test/live-env.sh new failed (#930, the stop line during the removal)"
 fi
 # A folder that down cannot remove (#930): it exits non-zero and names what is left, after a number of tries that
-# has an end. The stand-in rm removes nothing here, each time.
+# has an end. The stand-in rm removes nothing here, each time. Exactly 10 calls: down's bound, so a change that
+# raises the tries shows here even when it also drops the pause between them.
 if le7=$($LE new 2>/dev/null) && [ -d "$le7" ]; then
   OW_LE=$le7
   echo kept > "$le7/state/ow930-kept"
   ow930_p=; ow930_mode=never; ow930_t=$SECONDS; ow930_down "$le7"; ow930_t=$((SECONDS - ow930_t)); ow930_mode=
-  [ $ow930_rc -ne 0 ] && [ -f "$le7/state/ow930-kept" ] && printf '%s\n' "$ow930_out" | grep -qF "state/ow930-kept" && [ "$ow930_n" -ge 2 ] && [ $ow930_t -le 20 ] \
+  [ $ow930_rc -ne 0 ] && [ -f "$le7/state/ow930-kept" ] && printf '%s\n' "$ow930_out" | grep -qF "state/ow930-kept" && [ "$ow930_n" = 10 ] && [ $ow930_t -le 20 ] \
     && ok "test/live-env.sh down that cannot remove the folder exits non-zero and names what is left, after a bounded number of tries (#930)" \
     || { bad "test/live-env.sh down where rm removes nothing (rc=$ow930_rc, $ow930_n calls of rm, $ow930_t seconds)"; printf '%s\n' "$ow930_out" | head -20; }
   $LE down "$le7" >/dev/null 2>&1; OW_LE=
