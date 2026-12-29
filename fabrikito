@@ -2611,8 +2611,8 @@ cmd_view() {
 # "every seat has work". A session with a seat's name that is another team's (foreign_session) is left out: its turn
 # record and note here are not that session's, and the table's NOTICE names it. foreign_session only reads (one
 # show-environment for a session that is there). idle_section [--own <role>...]: plain status passes the seats it
-# has already found up and this team's (--own, possibly none), so each session is asked once per status, not
-# twice (#889: twice cost about 4 s with 12 seats); status --idle passes nothing and asks here.
+# has already found up and this team's (--own, possibly none), so each session is asked once per status (#889);
+# status --idle passes nothing and asks here.
 idle_section() {
   local r up="" out
   if [ "${1:-}" = --own ]; then
@@ -2642,7 +2642,21 @@ cmd_status() {
       echo "tmux server: $(log_field "$TMUX_SOCK"), not running"
     fi
   fi
-  status_not_at_box
+  # STATE says up for any session with the seat's name. One that is another team's (foreign_session)
+  # gets a notice, since up, down, say, flush, attach, view and titles will all refuse it: the
+  # reader learns that here, before a say. status still only reads, and asks this only of a session
+  # that is there: for a seat that is down, and when tmux cannot be reached at all, it makes no call
+  # but has-session and seat_sid's display-message, which only read (a case of the tests' tmux guard
+  # holds status to that). Asked once per status, here: the seats not at their input box, the seats without
+  # work and drift_notices take this team's seats from it (#889: each asking again cost about 2 s per pass
+  # with 12 seats); the notices are printed after the table, where they were.
+  local foreign=""
+  for r in $ROLES; do
+    alive "$r" || continue
+    d=$(foreign_session "$r"); if [ -z "$d" ]; then own="$own $r"; else foreign="${foreign}NOTICE $r: $d"$'\n'; fi
+  done
+  # shellcheck disable=SC2086 # the role list is split on purpose
+  status_not_at_box $own
   # TURN (#315): what the seat's turn-state hook last recorded (lib/turn_state.rb show), for a seat that is up:
   # working or idle with its age, "no event" for one that reads working with no event for 15 minutes, ? with no
   # record; - for a seat that is down. Read from files: no tmux call more, and nothing is typed into a pane.
@@ -2650,18 +2664,6 @@ cmd_status() {
   local turns turn
   # shellcheck disable=SC2086 # the role list is split on purpose
   turns=$(ruby --disable-gems "$HERE/lib/turn_state.rb" show "$STATE" $ROLES 2>/dev/null) || turns=""
-  # STATE says up for any session with the seat's name. One that is another team's (foreign_session)
-  # gets a notice, since up, down, say, flush, attach, view and titles will all refuse it: the
-  # reader learns that here, before a say. status still only reads, and asks this only of a session
-  # that is there: for a seat that is down, and when tmux cannot be reached at all, it makes no call
-  # but has-session and seat_sid's display-message, which only read (a case of the tests' tmux guard
-  # holds status to that). Asked once, here, before the seats without work, which take this team's seats
-  # from it; the notices are printed after the table, where they were.
-  local foreign=""
-  for r in $ROLES; do
-    alive "$r" || continue
-    d=$(foreign_session "$r"); if [ -z "$d" ]; then own="$own $r"; else foreign="${foreign}NOTICE $r: $d"$'\n'; fi
-  done
   # The seats without work first (#316), above the table, so the reader who looks for them sees them at once.
   # shellcheck disable=SC2086 # the role list is split on purpose
   idle_section --own $own || true
@@ -2819,11 +2821,11 @@ EOF
 # before. Nothing is typed into any seat: status only reads. The attach command names the team file (-c): the
 # owner runs status as fabrikito -c teams/<team>.yaml status, with no TEAM_CONFIG, and attach without -c reads
 # teams/team.yaml, another team's file or none (tl on #887).
+# status_not_at_box <role>...: the roles are this team's running seats, as cmd_status found them (foreign_session
+# asked once there, #889), so no session is asked again here.
 status_not_at_box() {
   local r st out=""
-  for r in $ROLES; do
-    alive "$r" || continue
-    [ -z "$(foreign_session "$r")" ] || continue
+  for r in "$@"; do
     st=$(box_state "$r")
     case ${st%%	*} in empty|text) ;; *) out="$out$r: not at its input box: $SELF_Q -c $CONFIG_Q attach $r"$'\n' ;; esac
   done
