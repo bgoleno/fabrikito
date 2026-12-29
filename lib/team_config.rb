@@ -347,9 +347,10 @@ MCP_DENY_ALL = 'mcp__*'
 MCP_BROWSER_RULE = "mcp__#{BROWSER_SERVER}__*"
 
 # Folders under the state folder that hooks write, and seats must not: the gate's failure counter
-# lives in gate/, so a seat that could edit it could switch its own gate off. Protected like
-# GENERATED_DIRS, but not regenerated per start.
-HOOK_DIRS = %w[gate].freeze
+# lives in gate/, so a seat that could edit it could switch its own gate off; turns/ holds each seat's
+# turn state (#315, lib/turn_state.rb), which status shows. Protected like GENERATED_DIRS, but not
+# regenerated per start.
+HOOK_DIRS = %w[gate turns].freeze
 
 # The one role that may read messages.log. The log holds every native message in full, private
 # reports to the EM among them, so every other seat gets a Read deny on it (the owner's decision on
@@ -3660,6 +3661,15 @@ class TeamConfig
       'timeout' => 5 }
   end
 
+  # The turn-state recorder every seat gets (#315): lib/turn_state.sh on SessionStart, UserPromptSubmit,
+  # PostToolUse and PostToolUseFailure (no matcher), and Stop and StopFailure, with the event's own name as an
+  # argument, so the script does not take it from the input. It prints nothing and exits 0 whatever happens; 5s is a backstop (a run is one ruby
+  # start). Each is a group of its own in settings, so it never shares a fate with the seat's other hooks.
+  def turn_state_hook(id, event)
+    { 'type' => 'command', 'command' => File.join(INSTALL, 'lib', 'turn_state.sh'),
+      'args' => [state_dir, id, event], 'timeout' => 5 }
+  end
+
   # The tag hook (#333), PreToolUse on SendMessage, with message_check not off: a message to a teammate goes out with
   # its tag (lib/message_tag.sh). Its arguments are what the tag is made of and how a teammate is told: the mode, the
   # key's file (its path only: the hook reads the key at each call), the address records, the team, this seat's role
@@ -3717,7 +3727,12 @@ class TeamConfig
     who = off.empty? ? 'no seat gets' : "#{off.join(', ')} #{off.size == 1 ? 'gets' : 'get'}"
     # With message_check not off the tag hook and the check on arrival go too (#333, #334): such a seat's messages go
     # out untagged, and no hook line names an arriving message, so under the prompt's rule neither counts (tl on #894).
-    lost = key_on? ? 'no session-start note, no SendMessage logging, no message tag and no check on arrival' : 'no session-start note and no SendMessage logging'
+    # The turn-state recorder goes in either case, so status shows no turn state for the seat (#315).
+    lost = if key_on?
+             'no session-start note, no SendMessage logging, no turn state in status, no message tag and no check on arrival'
+           else
+             'no session-start note, no SendMessage logging and no turn state in status'
+           end
     note = "disableAllHooks is true in #{path}, so #{who} #{lost} " \
            'from the next up (a gated seat turns hooks back on for its gate)'
     return note unless key_on?
@@ -3766,6 +3781,16 @@ class TeamConfig
       out['hooks']['SessionEnd'] = [{ 'hooks' => [address_hook(id, 'clear')] }]
       # The check on arrival (#334): a group of its own, beside any other hook on the event.
       (out['hooks']['UserPromptSubmit'] ||= []) << { 'hooks' => [message_check_hook] }
+    end
+    # The turn-state recorder (#315), after each event's other groups: PostToolUse with no matcher, so every tool
+    # call of the main conversation counts (a subagent's carry an agent_id, which the recorder ignores). A tool
+    # call that fails fires PostToolUseFailure instead of PostToolUse, and a turn that ends on an API error (a rate
+    # limit, say) fires StopFailure instead of Stop (Claude Code's hooks reference), so each is wired to the same
+    # event as its success (tl2 on #869): without them, a seat whose first calls after a stop fail reads idle, and
+    # one stopped by an API error reads working, then "no event".
+    { 'SessionStart' => 'start', 'UserPromptSubmit' => 'prompt', 'PostToolUse' => 'tool', 'PostToolUseFailure' => 'tool',
+      'Stop' => 'stop', 'StopFailure' => 'stop' }.each do |e, ev|
+      (out['hooks'][e] ||= []) << { 'hooks' => [turn_state_hook(id, ev)] }
     end
     # --settings outranks project and local settings, so a disableAllHooks: true in a settings file
     # of the seat's folder (one the seat wrote, or one a branch tracks) cannot switch off the hooks

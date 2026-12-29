@@ -112,6 +112,10 @@ General facts about tmux, bash, ruby, macOS and iTerm are knowledge pages, in
   the e2e's trap checks it is the top shell by pid (`e2e_top` in `test/e2e.sh`).
 - `pane_current_command` names a launcher's bash (`pages/tmux-pane-command-under-launcher.md`): claude runs
   under a bash launcher in a seat, so fabrikito detects it from the processes on the pane's tty.
+- A seat moved with `/bg` (Claude Code's agent view) leaves its pane at a shell and goes on in its worktree as
+  `claude bg-spare`, under a `claude bg-pty-host` that holds its terminal (`pages/claude-code-agent-view.md`):
+  nothing that finds a seat by its pane or its tty reaches it. Claude Code's docs do not list
+  `--append-system-prompt`, which carries the seat's prompt, among the flags that carry over (#928).
 - `say` pastes into a pane. It must refuse a pane at a shell (the text would run) or at a startup dialog
   (Enter picks "No, exit").
 - macOS: seats started from tmux have no responsible app, so `~/Downloads` and removable volumes give
