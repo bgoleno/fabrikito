@@ -64,8 +64,9 @@ the reference for each key, and the file to copy.
   Every command refuses a value that is no mode (YAML reads a bare `on` or `yes` as `true`, which is
   refused; a bare `off` is `off`). `check` and `up` also refuse `enforce`, and a key folder or file that is
   a link or not the user's own with owner-only access; `down` and `status` still run with those. With the
-  mode not `off` they refuse a seat set to a permission mode the tag was not checked in (`acceptEdits`,
-  `plan`, `dontAsk`, `manual`), and a seat in `auto` with a `deny` or `ask` rule on `SendMessage`; `check`
+  mode not `off` they refuse a seat set to a permission mode the tag does not cover (`plan`, `manual`;
+  [Tagged messages](messaging.md#tagged-messages) lists those it covers), and a seat in `auto` with a
+  `deny` or `ask` rule on `SendMessage`; `check`
   names each seat in `auto`, whose messages to teammates skip auto mode's review. With
   seats of the team running and no key, `up` makes none and refuses: a seat started with `off` has no deny
   on a key, so run a full `down`, then `up`. With `off` and no key folder, nothing of the team's own

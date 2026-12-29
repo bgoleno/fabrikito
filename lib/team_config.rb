@@ -394,10 +394,12 @@ KEY_BYTES = 32
 # line made with the key (lib/message_tag.rb). Each seat's SessionStart hook records its messaging address in
 # <state>/ADDRESS_DIR/<role>, which the tag hook reads to tell a teammate's address from an outside one; seats are
 # denied Edit on the folder, not Read (addresses are not secret, sec on #311). TAG_MODES are the permission modes the
-# tag hook was checked in (#326, Claude Code 2.1.316): check and up refuse the message check for a seat set to any
-# other, and the hook itself tags nothing in one.
+# tag hook was checked in and works in (#326, Claude Code 2.1.316; acceptEdits and dontAsk by QA's live check on
+# #877, #915, which found that plan sends no changed input alone): check and up refuse the message check for a seat
+# set to any other, and the hook itself tags nothing in one. They are MessageTag::INPUT_MODES (lib/message_tag.rb),
+# which the tag hook reads; this file does not load that one.
 ADDRESS_DIR = 'addresses'.freeze
-TAG_MODES = %w[bypassPermissions default auto].freeze
+TAG_MODES = %w[bypassPermissions default auto acceptEdits dontAsk].freeze
 # The check on arrival (#334, D of #311): with message_check warn, each seat's UserPromptSubmit hook checks the tag
 # of each peer's message and adds one line of context saying whether it verified (lib/message_check.rb). Each
 # message that does not verify is one line in <state>/CHECK_RECORD, which status reports and seats are denied Edit
@@ -5164,8 +5166,9 @@ class TeamConfig
   # What check and up refuse of the message check (#332), and not the commands that stop, list or message a running
   # team (missing_ok), as for the other refusals (#699): enforce, until a message can be checked; and with the mode
   # not off, a key folder or file that up must not make, replace or use (key_problem). And from the tag (#333):
-  # - a seat set to a permission mode the tag hook was not checked in (TAG_MODES): what the hook's answer does there
-  #   is not known (#311: live-checked in the PR, or refused);
+  # - a seat set to a permission mode outside TAG_MODES: in plan the hook's changed input alone is not sent (QA's
+  #   live check on #877, #915), and in any other what the hook's answer does is not known (#311: live-checked in
+  #   the PR, or refused);
   # - a seat in auto mode with a deny or ask rule of the team file's on SendMessage: the hook allows its messages to
   #   teammates there, and whether that allow overrides such a rule is not checked (sec on #311, section 1: the
   #   team's own rule must win, and saying so is not enough). Only a seat this file sets to auto gets the allow
@@ -5183,9 +5186,15 @@ class TeamConfig
     roles.each_key do |id|
       m = tag_mode(id)
       unless m.nil? || TAG_MODES.include?(m)
-        die "message_check: #{message_check} is not available for #{id}, which runs in permission mode #{m}: the tag hook " \
-            "was checked in #{TAG_MODES.join(', ')} only, and what its answer does in #{m} is not known. Set another " \
-            "permission mode for #{id}, or message_check: off"
+        # plan was checked live (QA on #877, #915): its own reason. Any other mode was never checked (tl on #923).
+        why = if m == 'plan'
+                "in plan mode the tag hook's changed input alone is not sent, since plan mode reviews the call as auto " \
+                'mode does, so the hook tags nothing there'
+              else
+                "the tag hook was checked in #{TAG_MODES.join(', ')} only, and what its answer does in #{m} is not known"
+              end
+        die "message_check: #{message_check} is not available for #{id}, which runs in permission mode #{m}: #{why}. " \
+            "Set another permission mode for #{id}, or message_check: off"
       end
       next unless m == 'auto'
 
