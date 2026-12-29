@@ -75,7 +75,8 @@ typed `/fabrikito:merge-train` covers, are rules in that prompt; the skill is th
   another shell or a script gets past it ([Safety](safety.md)): it is a guard against accidents, not a
   boundary.
 - What the plugin carries runs in or steers every seat: skills, agents, commands, hooks and MCP
-  servers, including hooks and servers declared inline in `plugin.json`. So every pull request that
+  servers, including hooks and servers declared inline in `plugin.json` (a seat starts a plugin's server
+  only with `mcp: inherit`, see [Safety](safety.md#tool-servers-a-seat-is-granted)). So every pull request that
   changes anything under `plugin/`, `plugin.json` included, gets a security review as well as the
   usual one.
 - Managed settings can turn `--plugin-dir` off (Claude Code's docs say so; not tried here), and then the
