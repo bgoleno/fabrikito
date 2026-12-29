@@ -4,23 +4,26 @@
 # Uses the running seats. Restarts em.
 echo "--- generated settings"
 # The user's rules, in team-then-role order, without duplicates. Rules the launcher adds itself
-# (Edit denies on its own files, the Read rules on the log, say's records (#212) and the triage folder, the Read denies
+# (Edit denies on its own files, the Read rules on the log, say's records (#212), the records of the tmux server's stops (#325) and the triage folder, the Read denies
 # on the log, triage records, notes and team key (#332) of secstate, the e2e's other team beside $T/state, #197, the
 # Bash denies on tmux kill-server and kill-session, #308, with their short forms and pkill and killall tmux, #358, and the Read denies on the team file's own default
 # folder <install>/.state/tt (its key folder too, #332), which is not the folder in use: this run names its state folder in TEAM_STATE_DIR)
 # are checked separately, so they are left out of these lists.
-perms() { ruby -rjson -e 'p = JSON.parse(File.read(ARGV[0]))["permissions"] || {}; %w[deny ask allow].each { |k| l = (p[k] || []).reject { |r| r.start_with?("Edit(//", "Bash(git push ", "Bash(git -C ", "Bash(tmux ", "Bash(env ", "Bash(pkill ", "Bash(killall ") || r =~ %r{\ARead\(//.*/state/(messages\.log|(triage|say)/\*\*)\)\z} || r =~ %r{\ARead\(//.*/secstate/(messages\.log|(triage|notes|key)/\*\*)\)\z} || r =~ %r{\ARead\(//.*/\.state/tt/(messages\.log|(triage|notes|say|key)/\*\*)\)\z} }; puts "#{k}=#{l.join(" | ")}" }; puts "disable=#{p["disableBypassPermissionsMode"]}"' "$1" 2>&1; }
+perms() { ruby -rjson -e 'p = JSON.parse(File.read(ARGV[0]))["permissions"] || {}; %w[deny ask allow].each { |k| l = (p[k] || []).reject { |r| r.start_with?("Edit(//", "Bash(git push ", "Bash(git -C ", "Bash(tmux ", "Bash(env ", "Bash(pkill ", "Bash(killall ") || r =~ %r{\ARead\(//.*/state/(messages\.log|(triage|say|watch/stops)/\*\*)\)\z} || r =~ %r{\ARead\(//.*/secstate/(messages\.log|(triage|notes|key)/\*\*)\)\z} || r =~ %r{\ARead\(//.*/\.state/tt/(messages\.log|(triage|notes|say|key)/\*\*)\)\z} }; puts "#{k}=#{l.join(" | ")}" }; puts "disable=#{p["disableBypassPermissionsMode"]}"' "$1" 2>&1; }
 # rules <file> <deny|ask|allow>: one rule per line
 rules() { ruby -rjson -e 'puts((JSON.parse(File.read(ARGV[0]))["permissions"] || {})[ARGV[1]] || [])' "$1" "$2"; }
-want_em='deny=Read(//**/.env) | Bash(touch tt-deny*)
+# The deny on mcp__* is fabrikito's, for a seat that is granted no optional tool server (#242): neither role
+# of this team has an mcp key. The plain denies on the seven account tools are fabrikito's too, for a seat
+# whose role names none of them (#897).
+want_em='deny=Read(//**/.env) | Bash(touch tt-deny*) | mcp__* | Artifact | ArtifactData | ArtifactComments | RemoteTrigger | SendToProject | SendToProjectContext | DesignSync
 ask=Bash(gh pr merge *)
 allow=Bash(npm test)
 disable='
-want_w1='deny=Read(//**/.env) | Bash(touch tt-deny*) | Bash(gh pr merge *)
+want_w1='deny=Read(//**/.env) | Bash(touch tt-deny*) | Bash(gh pr merge *) | mcp__* | Artifact | ArtifactData | ArtifactComments | RemoteTrigger | SendToProject | SendToProjectContext | DesignSync
 ask=
 allow=Bash(npm test) | Bash(make *)
 disable=disable'
-[ "$(perms $T/state/settings/em.json)" = "$want_em" ] && ok "em.json: the team rules only" || { bad "em.json rules"; perms $T/state/settings/em.json; }
+[ "$(perms $T/state/settings/em.json)" = "$want_em" ] && ok "em.json: the team rules, and the deny on mcp__* of a seat with no grant" || { bad "em.json rules"; perms $T/state/settings/em.json; }
 [ "$(perms $T/state/settings/w1.json)" = "$want_w1" ] && ok "w1.json: team + role merged, duplicate dropped, team ask shadowed by the role deny dropped, bypass disabled for a non-bypass mode" || { bad "w1.json rules"; perms $T/state/settings/w1.json; }
 [ "$(fs_mode $T/state/settings/em.json)" = 444 ] && ok "settings file is read-only (0444)" || bad "settings file mode $(fs_mode $T/state/settings/em.json)"
 # Edit denies the launcher adds for files that change a seat's next start or its live rules. Paths
@@ -32,7 +35,7 @@ RHC=$(cd ~/.claude 2>/dev/null && pwd -P) || RHC=$RH/.claude
 RTMP=$(cd /tmp && pwd -P)
 case $RT in "$e2e_real"/*) [ "$T" != "$RT" ] && ok "the scratch path has two spellings, both under TMPDIR" || bad "the scratch path has one spelling: $T" ;; *) bad "the scratch folder's real path $RT is not under TMPDIR $e2e_real" ;; esac
 missing=""
-for p in "$RT/state/settings/**" "$RT/state/launch/**" "$RT/state/prompts/**" "$RT/state/messages.log" "$RT/state/messages-trace.log" "$RT/team.yaml" \
+for p in "$RT/state/settings/**" "$RT/state/launch/**" "$RT/state/prompts/**" "$RT/state/mcp/**" "$RT/state/messages.log" "$RT/state/messages-trace.log" "$RT/team.yaml" \
   "$RSRC/roles/common.md" "$RSRC/fabrikito" "$RSRC/factory.sh" "$RSRC/lib/**" "$RSRC/roles/**" "$RSRC/plugin/**" "$RT/bin/wrap" \
   "$RT/repo/.claude/settings.json" "$RT/repo/.claude/settings.local.json" "$RT/repo/.claude/skills/**" "$RT/repo/.claude/agents/**" "$RT/repo/.claude/commands/**" \
   "$RT/repo/.mcp.json" "$RT/repo/.claude/hooks/**" "$RT/repo/.claude/CLAUDE.md" "$RT/repo/.claude/rules/**" \
@@ -41,6 +44,10 @@ for p in "$RT/state/settings/**" "$RT/state/launch/**" "$RT/state/prompts/**" "$
   rules $T/state/settings/w1.json deny | grep -qxF "Edit(/$p)" || missing="$missing $p"
 done
 [ -z "$missing" ] && ok "w1.json: Edit deny on every protected path" || { bad "protected paths missing:$missing"; rules $T/state/settings/w1.json deny; }
+# The memory watcher's log (#423), a record no seat may rewrite, as the message log is: denied to every seat
+# (em and w1 here: this up refuses w2, so it writes no w2.json).
+missing=""; for r in em w1; do rules $T/state/settings/$r.json deny | grep -qxF "Edit(/$RT/state/resources.log)" || missing="$missing $r"; done
+[ -z "$missing" ] && ok "every seat's settings deny Edit on <state>/resources.log, the memory watcher's log" || { bad "resources.log Edit deny missing for:$missing"; rules $T/state/settings/w1.json deny | grep -F state/; }
 # The repository's auto-memory folder, which the owner's own sessions load (#108): denied for every
 # seat with auto memory off (em, w1), in both spellings of the repo path ($T runs through a link, and
 # Claude Code names the folder after the path), and not for w2 (auto_memory: true).
@@ -577,6 +584,12 @@ noenv=""; for r in em w1; do ruby -rjson -e 'exit(JSON.parse(File.read(ARGV[0]))
 # is off in every seat unless the team file turns it on (w2 has auto_memory: true).
 grep -qx "em CLAUDE_CODE_DISABLE_AUTO_MEMORY=1" $T/env.log && grep -qx "w1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1" $T/env.log && ok "auto memory: em and w1 run with CLAUDE_CODE_DISABLE_AUTO_MEMORY=1" || { bad "auto memory: seat environment"; grep AUTO_MEMORY $T/env.log; }
 [ "$(am < $T/state/settings/em.json)" = 'false "1"' ] && [ "$(am < $T/state/settings/w1.json)" = 'false "1"' ] && ok "auto memory: off by default in the generated settings (autoMemoryEnabled false, env CLAUDE_CODE_DISABLE_AUTO_MEMORY=1)" || { bad "auto memory: default settings"; am < $T/state/settings/em.json; am < $T/state/settings/w1.json; }
+# Agent teams (#12) are off in every seat the team file does not turn them on for: the variable is 0 in the seat's
+# settings, which outrank the owner's, so a 1 in the owner's settings or shell does not reach the seat; no teammateMode.
+at12f=""; for r in em w1; do
+  [ "$(ruby -rjson -e 's = JSON.parse(File.read(ARGV[0])); puts [s.dig("env", "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS").inspect, s.key?("teammateMode")].join(" ")' $T/state/settings/$r.json)" = '"0" false' ] || at12f="$at12f $r"
+done
+[ -z "$at12f" ] && ok "agent teams: off by default in em's and w1's generated settings (env CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=0, no teammateMode) (#12)" || bad "agent teams: default settings (#12):$at12f"
 $S -c $T/team.yaml check >/dev/null 2>&1 && [ "$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/team.yaml settings w2 | am)" = 'nil nil' ] && ok "auto memory: auto_memory: true leaves both unset, so Claude Code's own settings decide" || { bad "auto memory: w2 settings"; TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/team.yaml settings w2; }
 grep -qx "export CLAUDE_CODE_DISABLE_AUTO_MEMORY=1" $T/state/launch/em.sh && grep -qx "export CLAUDE_CODE_DISABLE_AUTO_MEMORY=1" $T/state/launch/w1.sh && ok "auto memory: the launch script exports the variable" || { bad "auto memory: launch scripts"; grep -H AUTO_MEMORY $T/state/launch/*.sh; }
 echo "$chk" | grep -qE "^em .* off +- " && echo "$chk" | grep -qE "^w1 .* off +on-stop " && echo "$chk" | grep -qE "^w2 .* \(inherit\) +- " && ok "check: MEMORY column (off for em and w1, (inherit) for w2)" || { bad "check MEMORY column"; echo "$chk" | grep -E "^(ROLE|em|w1|w2) "; }
@@ -615,12 +628,32 @@ chmod 700 "$(dirname "$ck_sf")"; rm -f "$ck_sf"
 echo "$ckg" | grep -qF "$(dirname "$ck_sf") can be written by its group or by others (mode 770), and the lock is never taken in it" && ! echo "$ckg" | grep -qF "at once" \
   && ok "check: the run lock line shows the refusal of a lock folder its group can write, not the number in it" || { bad "check: the run lock line in a folder its group can write"; echo "$ckg"; }
 echo "$chk" | grep -qF "add to" && ok "check: says the rules add to the user's and the repo's own settings" || bad "check: add-to note"
-# The gate runs as a Stop hook for roles with gate_on_stop (w1) and for no other role.
+# The gate runs as a Stop hook for roles with gate_on_stop (w1) and for no other role. Its group comes first; the
+# turn-state recorder (#315) is a Stop group of its own after it, checked below.
 hook=$(ruby -rjson -e 'j = JSON.parse(File.read(ARGV[0])); h = j.dig("hooks", "Stop", 0, "hooks", 0) || {}; puts [j["hooks"]["Stop"].size, h["type"], h["command"], *h["args"], h["timeout"], j["disableAllHooks"].inspect].join(" | ")' $T/state/settings/w1.json 2>&1)
-[ "$hook" = "1 | command | $RSRC/lib/stop_gate.sh | $T/state | w1 | $VOL/$ROOT/team-w1 | make check | 120 | 2 | 150 | false" ] && ok "w1.json: one Stop hook running stop_gate.sh with state, role, workdir, gate, timeout, max blocks; disableAllHooks false" || { bad "w1 Stop hook"; echo "$hook"; }
+[ "$hook" = "2 | command | $RSRC/lib/stop_gate.sh | $T/state | w1 | $VOL/$ROOT/team-w1 | make check | 120 | 2 | 150 | false" ] && ok "w1.json: the first Stop group runs stop_gate.sh with state, role, workdir, gate, timeout, max blocks; disableAllHooks false" || { bad "w1 Stop hook"; echo "$hook"; }
 # w2 has not started yet at this point (its legacy worktree is refused above): ask the builder.
-nostop() { ruby -rjson -e 'j = JSON.parse(STDIN.read); exit((j["hooks"] || {}).key?("Stop") ? 1 : 0)'; }
-nostop < $T/state/settings/em.json && TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/team.yaml settings w2 | nostop && ok "roles without gate_on_stop (em, w2) get no Stop hook" || bad "a role without gate_on_stop got a Stop hook"
+nostop() { ruby -rjson -e 'j = JSON.parse(STDIN.read); exit(((j["hooks"] || {})["Stop"] || []).flat_map { |g| g["hooks"] || [] }.any? { |h| h["command"].to_s.end_with?("/stop_gate.sh") } ? 1 : 0)'; }
+nostop < $T/state/settings/em.json && TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/team.yaml settings w2 | nostop && ok "roles without gate_on_stop (em, w2) get no stop gate in their Stop hooks" || bad "a role without gate_on_stop got the stop gate"
+# The turn-state recorder (#315): every seat runs lib/turn_state.sh with state, role and the event's own name, on
+# SessionStart, UserPromptSubmit, PostToolUse and PostToolUseFailure (no matcher: every tool call of the main
+# conversation, failed or not) and Stop and StopFailure (a turn that ends on an API error, tl2 on #869), each a group
+# of its own beside the seat's other groups, so one failing costs the other nothing. tshook <event> <index>:
+# the event's group count, whether that group has a matcher, its hook count, then its first hook.
+tshook() { ruby -rjson -e 'j = JSON.parse(STDIN.read); a = (j["hooks"] || {})[ARGV[0]] || []; g = a[ARGV[1].to_i] || {}; h = g.fetch("hooks", []); x = h[0] || {}
+  puts [a.size, g.key?("matcher"), h.size, x["type"], x["command"], *(x["args"] || []), x["timeout"]].join(" | ")' "$1" "$2" 2>&1; }
+tsw2=$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/team.yaml settings w2)
+tsbad=""
+for r in em w1 w2; do
+  for ev in SessionStart:1:2:start UserPromptSubmit:0:1:prompt PostToolUse:1:2:tool PostToolUseFailure:1:2:tool Stop:0:1:stop StopFailure:0:1:stop; do
+    e=${ev%%:*} rest=${ev#*:}; i=${rest%%:*} rest=${rest#*:}; n=${rest%%:*} name=${rest#*:}
+    [ "$r:$e" = w1:Stop ] && i=1 n=2
+    if [ $r = w2 ]; then got=$(printf '%s' "$tsw2" | tshook "$e" "$i"); else got=$(tshook "$e" "$i" < $T/state/settings/$r.json); fi
+    [ "$got" = "$n | false | 1 | command | $RSRC/lib/turn_state.sh | $T/state | $r | $name | 5" ] || tsbad="$tsbad [$r $e: $got]"
+  done
+done
+[ -z "$tsbad" ] && ok "every seat (em, w1, w2): the turn-state recorder on SessionStart, UserPromptSubmit, PostToolUse, PostToolUseFailure, Stop and StopFailure, each a group of its own with no matcher, and a gated seat keeps its stop gate beside it (#315)" \
+  || bad "the turn-state recorder's hooks (#315):$tsbad"
 # Every seat gets one SessionStart hook (#5), for every start source (no matcher: startup, resume,
 # clear and compact), that shows it its progress note, branch and recent commits.
 sshook() { ruby -rjson -e 'j = JSON.parse(STDIN.read); a = (j["hooks"] || {})["SessionStart"] || []; h = (a[0] || {}).fetch("hooks", [])[0] || {}
@@ -629,10 +662,10 @@ ss_em=$(sshook < $T/state/settings/em.json); ss_w1=$(sshook < $T/state/settings/
 # The disableAllHooks key is not compared here: for a seat without a gate it follows the settings file
 # of whoever runs this, which the settings `up` wrote above were made under. The cases further down
 # compare it with a config folder of the run's own named.
-[ "$ss_em" = "1 | false | command | $RSRC/lib/session_start.sh | $T/state | em | $T/proj | 10" ] \
-  && [ "$ss_w1" = "1 | false | command | $RSRC/lib/session_start.sh | $T/state | w1 | $VOL/$ROOT/team-w1 | 10" ] \
-  && [ "$ss_w2" = "1 | false | command | $RSRC/lib/session_start.sh | $T/state | w2 | $VOL/$ROOT/team-w2 | 10" ] \
-  && ok "every seat (em, w1, w2): one SessionStart hook running session_start.sh with state, role, workdir" || { bad "SessionStart hook"; echo "$ss_em"; echo "$ss_w1"; echo "$ss_w2"; }
+[ "$ss_em" = "2 | false | command | $RSRC/lib/session_start.sh | $T/state | em | $T/proj | 10" ] \
+  && [ "$ss_w1" = "2 | false | command | $RSRC/lib/session_start.sh | $T/state | w1 | $VOL/$ROOT/team-w1 | 10" ] \
+  && [ "$ss_w2" = "2 | false | command | $RSRC/lib/session_start.sh | $T/state | w2 | $VOL/$ROOT/team-w2 | 10" ] \
+  && ok "every seat (em, w1, w2): the first SessionStart group runs session_start.sh with state, role, workdir (the second is the turn-state recorder)" || { bad "SessionStart hook"; echo "$ss_em"; echo "$ss_w1"; echo "$ss_w2"; }
 # Every seat logs its SendMessage traffic to messages.log (#39): a PostToolUse hook for a message that
 # went out and a PostToolUseFailure hook for one that failed, both on SendMessage only, with the log,
 # the sender's role, the roles that hold the triage folder (#492: none in this team, which has no sec)
@@ -640,7 +673,10 @@ ss_em=$(sshook < $T/state/settings/em.json); ss_w1=$(sshook < $T/state/settings/
 smhook() { ruby -rjson -e 'j = JSON.parse(STDIN.read); h = j["hooks"] || {}
   puts(%w[PostToolUse PostToolUseFailure].map { |e| a = h[e] || []; x = (a[0] || {}).fetch("hooks", [])[0] || {}
     [e, a.size, (a[0] || {})["matcher"], x["type"], x["command"], *x["args"], x["timeout"]].join(" | ") })' 2>&1; }
-smwant() { for e in PostToolUse PostToolUseFailure; do echo "$e | 1 | SendMessage | command | $RSRC/lib/log_message.sh | $T/state/messages.log | $1 | --triage= | tt-em=em | tt-w1=w1 | tt-w2=w2 | 5"; done; }
+# PostToolUse and PostToolUseFailure each have a second group, the turn-state recorder's (#315), checked above; the
+# SendMessage group stays first.
+smwant() { echo "PostToolUse | 2 | SendMessage | command | $RSRC/lib/log_message.sh | $T/state/messages.log | $1 | --triage= | tt-em=em | tt-w1=w1 | tt-w2=w2 | 5"
+  echo "PostToolUseFailure | 2 | SendMessage | command | $RSRC/lib/log_message.sh | $T/state/messages.log | $1 | --triage= | tt-em=em | tt-w1=w1 | tt-w2=w2 | 5"; }
 sm_em=$(smhook < $T/state/settings/em.json); sm_w1=$(smhook < $T/state/settings/w1.json); sm_w2=$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/team.yaml settings w2 | smhook)
 [ "$sm_em" = "$(smwant em)" ] && [ "$sm_w1" = "$(smwant w1)" ] && [ "$sm_w2" = "$(smwant w2)" ] \
   && ok "every seat (em, w1, w2): SendMessage logging hooks on PostToolUse and PostToolUseFailure, with log, role and the session map" || { bad "SendMessage logging hooks"; echo "$sm_em"; echo "$sm_w1"; }
@@ -661,6 +697,25 @@ for sp in "$RT" "$T"; do
   echo "$w2deny" | grep -qxF "Read(/$sp/state/say/**)" || sd="$sd w2-not-denied($sp)"
 done
 [ -z "$sd" ] && ok "say's record folder: Read denied to w1 and w2 (both spellings), readable by em" || { bad "say record read rules:$sd"; }
+# The state folder's records no seat writes (#325): the watcher's folder, the team's own tmux folder (socket and
+# server.pid), say's records and its refusal log get an Edit deny on every seat, em included, in both spellings.
+# The record of a stop (watch/stops/) holds cut command lines of the user's processes (owner decision on #325): a
+# Read deny on it for every seat but em, as for the message log.
+srd=""
+for sp in "$RT" "$T"; do
+  for r in em w1 w2; do
+    srdd=$(if [ $r = w2 ]; then echo "$w2deny"; else rules $T/state/settings/$r.json deny; fi)
+    for rule in "Edit(/$sp/state/watch/**)" "Edit(/$sp/state/tmux/**)" "Edit(/$sp/state/say/**)" "Edit(/$sp/state/say-refusals.log)"; do
+      printf '%s\n' "$srdd" | grep -qxF "$rule" || srd="$srd $r-lacks:$rule"
+    done
+    case $r in
+      em) printf '%s\n' "$srdd" | grep -qxF "Read(/$sp/state/watch/stops/**)" && srd="$srd em-denied-stops($sp)" ;;
+      *) printf '%s\n' "$srdd" | grep -qxF "Read(/$sp/state/watch/stops/**)" || srd="$srd $r-not-denied-stops($sp)" ;;
+    esac
+  done
+done
+[ -z "$srd" ] && ok "watch/, tmux/, say/ and say-refusals.log: Edit denied to every seat (both spellings); the stop records in watch/stops/: Read denied to w1 and w2, readable by em (#325)" \
+  || bad "the state records' denies (#325):$srd"
 # check names the Read deny for the seats that have it, and keeps it out of the protected-path count.
 # w1's team and role denies hold no Edit rule, so its protected paths are its Edit denies but the notes
 # and the auto-memory folder (#112) and the triage folder (#138), which check names on their own, and the one
@@ -1072,7 +1127,7 @@ snap() { (cd "$1" && find . -exec perl -e 'for (@ARGV) { my @s = lstat; printf "
 tmux kill-session -t '=ts-sec' 2>/dev/null
 cpd=$(cd $T/secstate && ls -d bin/claude-*/ 2>/dev/null | head -1); cpd=${cpd%/}
 [ -n "$cpd" ] || bad "no claude copy folder under $T/secstate/bin to test"
-for sd in triage notes settings launch prompts bin setup gate $cpd; do
+for sd in triage notes settings launch prompts bin setup mcp started gate turns $cpd; do
   sn=$T/sentinel-${sd//\//-}; mkdir -p $sn && echo keep > $sn/kept.md && chmod 755 $sn; before=$(snap $sn)
   had=; if [ -e $T/secstate/$sd ]; then had=1; mv $T/secstate/$sd $T/secstate/$sd.real; fi
   ln -s $sn $T/secstate/$sd
@@ -1097,7 +1152,7 @@ tmux kill-session -t '=ts-sec' 2>/dev/null; git -C $T/repo worktree remove --for
 # note: check says which. Throwaway config folders, so the owner's own settings play no part.
 mkdir -p $T/cfgoff $T/cfgon && echo '{"disableAllHooks": true}' > $T/cfgoff/settings.json && echo '{}' > $T/cfgon/settings.json
 hk=$(CLAUDE_CONFIG_DIR=$T/cfgoff $S -c $T/team.yaml check 2>&1 | grep "^hooks ")
-[ "$hk" = "hooks     : disableAllHooks is true in $T/cfgoff/settings.json, so em, w2 get no session-start note and no SendMessage logging from the next up (a gated seat turns hooks back on for its gate)" ] \
+[ "$hk" = "hooks     : disableAllHooks is true in $T/cfgoff/settings.json, so em, w2 get no session-start note, no SendMessage logging and no turn state in status from the next up (a gated seat turns hooks back on for its gate)" ] \
   && ! CLAUDE_CONFIG_DIR=$T/cfgon $S -c $T/team.yaml check 2>&1 | grep -q "^hooks " && ! CLAUDE_CONFIG_DIR=$T/no-such-cfg $S -c $T/team.yaml check 2>&1 | grep -q "^hooks " \
   && ok "check: a hooks line naming the ungated seats when the user's settings disable all hooks, none otherwise" || { bad "check: hooks line"; echo "$hk"; }
 # The key in each seat's settings, with a config folder of the run's own named each time, so that no
@@ -1121,12 +1176,24 @@ tr '\n' ' ' < $T/state/prompts/em.md | tr -s ' ' | grep -qF 'Every `say` and eve
 grep -qF "progress note" $T/state/prompts/em.kickoff && ok "the default kickoff asks for the note's task and next step" || { bad "kickoff and the note"; cat $T/state/prompts/em.kickoff; }
 echo "Task: survive a restart" > $T/state/notes/em.md
 rules $T/state/settings/w1.json deny | grep -qxF "Edit(/$RT/state/gate/**)" && ok "the gate's own state (its failure counter) is Edit-protected" || bad "gate state not protected"
+tsd=""; for r in em w1; do for sp in "$RT" "$T"; do rules $T/state/settings/$r.json deny | grep -qxF "Edit(/$sp/state/turns/**)" || tsd="$tsd $r($sp)"; done; done
+[ -z "$tsd" ] && ok "the turn-state records (<state>/turns/) are Edit-protected for every seat, in both spellings (#315)" || bad "the turn-state records are not Edit-protected:$tsd"
 echo "$chk" | grep -qE "^w1 .* on-stop " && echo "$chk" | grep -qE "^em .* - +[^ ]" && ok "check: GATE column (on-stop for w1 only)" || { bad "check GATE column"; echo "$chk" | head -14; }
 echo "$chk" | grep -qF "make check (timeout 120s; a seat may stop after 2 failed gates in a row)" && ok "check: gate command, timeout and limit in the header" || bad "check: gate header"
 # Each start rewrites the file: a stale or edited one is replaced, not reused.
 chmod u+w $T/state/settings/em.json && echo '{"permissions":{}}' > $T/state/settings/em.json && chmod 444 $T/state/settings/em.json
+# A turn record from before the restart too (#315), and w1's, a seat this up does not start.
+mkdir -p -m 700 $T/state/turns && printf 'working\t1000\tab-12\t1000\n' > $T/state/turns/em && printf 'idle\t1000\t\t1000\n' > $T/state/turns/w1
 $S -c $T/team.yaml down --yes em >/dev/null; TEAM_VIEW=0 $S -c $T/team.yaml up --no-view em >/dev/null 2>&1
 [ "$(perms $T/state/settings/em.json)" = "$want_em" ] && [ "$(fs_mode $T/state/settings/em.json)" = 444 ] && ok "up rewrites a stale settings file" || { bad "up rewrites settings"; perms $T/state/settings/em.json; }
+[ ! -e $T/state/turns/em ] && [ -f $T/state/turns/w1 ] && tmux has-session -t '=tt-em:' 2>/dev/null \
+  && ok "up removes the turn record of the seat it starts, and no other seat's (#315)" || { bad "up and the turn records (#315)"; ls -la $T/state/turns; }
+rm -f "$T/state/turns/em" "$T/state/turns/w1"; rmdir "$T/state/turns" 2>/dev/null
+# A folder at the record of a seat up is to start is refused before any seat starts (rm -f cannot remove it).
+mkdir -p "$T/state/turns/w2"; tsu=$(TEAM_VIEW=0 $S -c $T/team.yaml up --no-view w2 2>&1); tsurc=$?
+[ $tsurc != 0 ] && echo "$tsu" | grep -qF "$T/state/turns/w2 is not a file (a folder, or something else): up removes a seat's turn record when it starts the seat" \
+  && ! tmux has-session -t '=tt-w2:' 2>/dev/null && ok "up refuses a folder at the turn record of a seat it would start, before any seat starts (#315)" || { bad "up and a folder at a turn record (#315, rc=$tsurc)"; echo "$tsu" | tail -2; }
+rmdir "$T/state/turns/w2" "$T/state/turns" 2>/dev/null
 [ "$(cat $T/state/notes/em.md 2>&1)" = "Task: survive a restart" ] && ok "a seat's progress note survives down and up" || { bad "progress note after down/up"; ls -la $T/state/notes 2>&1; }
 echo "--- state: key (#264)"
 # The team file names the state folder: check, up, say and the prompts agree, with no link and no

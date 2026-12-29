@@ -46,6 +46,84 @@ sst $T/s; chmod 600 $T/sstate/notes/w9.md
 rm -f "$T/sstate/notes/w9.md"; sst $T/no-such-dir; [ $rc = 0 ] && echo "$out" | grep -qF "does not exist" && ok "no note and a missing workdir: exit 0, says the folder does not exist" || { bad "no note, missing workdir (rc=$rc)"; echo "$out"; }
 [ "$ssts" -ge 13 ] && [ -z "$nostart" ] && ok "every session-start run ($ssts, early paths included) says to name the task and next step, follow the kickoff, and trust the repository over the note" \
   || { bad "session-start runs without the start instructions (run:workdir$nostart; $ssts runs)"; echo "$out"; }
+echo "--- session start hook: a guarded seat's tool calls find the tmux guard (CLAUDE_ENV_FILE, #353)"
+# Claude Code runs the file CLAUDE_ENV_FILE names before each command of its Bash tool. In a guarded run
+# (test/e2e.sh, test/live-env.sh run) up gives a seat TEAM_TMUX_GUARD, the guard's folder, and the hook
+# appends one line to that file, which puts the folder first on PATH whatever the tool's own shell did
+# to PATH when it started. Any other seat gets no line, and the hook prints the same report either way.
+# hgs [VAR=value ...]: the hook for role w9, run from $T (so a relative folder would name a real one) with
+# only these of the three variables set, and with a time limit (a write that waited on a FIFO would hold the
+# run); sets rc, out, err.
+HG=$T/hg; hg_q="$HG/it's a \"guard\""; hg_nl="$HG/a"$'\n'"b"
+mkdir -p "$HG/guard" "$hg_q" "$HG/real" "$HG/notx" "$HG/co:lon" "$hg_nl" "$HG/dir"
+for d in "$HG/guard" "$hg_q" "$HG/real" "$HG/notx" "$HG/co:lon" "$hg_nl"; do printf '#!/bin/sh\nexit 0\n' > "$d/tmux"; done
+chmod +x "$HG/guard/tmux" "$hg_q/tmux" "$HG/real/tmux" "$HG/co:lon/tmux" "$hg_nl/tmux"
+hgs() { printf '{"session_id":"s1","source":"startup"}' | perl -e 'alarm 30; chdir shift or exit 126; exec @ARGV or exit 127' "$T" \
+    env -u TEAM_TMUX_GUARD -u TMUX_GUARD_ROOTS -u CLAUDE_ENV_FILE "$@" "$SRC/lib/session_start.sh" "$T/sstate" w9 "$T/s" >"$T/sout" 2>"$T/serr"
+  rc=$?; out=$(cat "$T/sout"); err=$(cat "$T/serr"); }
+# hg_first <file> <folder>: in each shell there is, a command that runs the file first, as the Bash tool
+# does, with another tmux first on its PATH, finds <folder>/tmux: the folder is first, and the PATH it had
+# is still its end. zsh is run with -f: without it, it reads the host's own .zshenv first, and one that
+# changes PATH would fail the case for a reason that is not the line's (tl on #866).
+hg_first() { local s p f
+  for s in bash sh zsh; do command -v "$s" >/dev/null 2>&1 || continue
+    f=; [ "$s" != zsh ] || f=-f
+    p=$(PATH=$HG/real:$PATH "$s" $f -c '. "$1" && command -v tmux && printf "%s\n" "$PATH"' x "$1" 2>&1)
+    case $p in "$2/tmux"$'\n'"$2:$HG/real:$PATH" | "$2/tmux"$'\n'"$2:"*":$HG/real:$PATH") ;; *) echo "$s: $p"; return 1 ;; esac
+  done; }
+hg_lines() { { wc -l < "$1"; } 2>/dev/null | tr -d ' '; }
+hgs; hg0=$out; printf 'export OTHER_HOOK=1\n' > "$HG/env"
+hgs TEAM_TMUX_GUARD="$HG/guard" TMUX_GUARD_ROOTS="$T" CLAUDE_ENV_FILE="$HG/env"
+[ $rc = 0 ] && [ -z "$err" ] && [ -n "$hg0" ] && [ "$out" = "$hg0" ] && [ "$(hg_lines "$HG/env")" = 2 ] && [ "$(sed -n 1p "$HG/env")" = "export OTHER_HOOK=1" ] \
+  && sed -n 2p "$HG/env" | grep -qE '^export PATH=.+:"\$PATH"$' && hg_first "$HG/env" "$HG/guard" \
+  && ok "a guarded seat: the session start hook appends one line to the file CLAUDE_ENV_FILE names, which puts the tmux guard first on PATH; what the file held stays, and the report is the one it prints without it" \
+  || { bad "session start hook in a guarded seat (rc=$rc)"; cat "$HG/env"; echo "$err"; }
+# Claude Code runs the hook again after /clear and after a compaction. The line is not added twice in a row,
+# and it is added again once another line follows it: the file's last word on PATH is the guard's.
+hgs TEAM_TMUX_GUARD="$HG/guard" TMUX_GUARD_ROOTS="$T" CLAUDE_ENV_FILE="$HG/env"; hg_n=$(hg_lines "$HG/env")
+printf 'export PATH=%s/real:"$PATH"\n' "$HG" >> "$HG/env"
+hgs TEAM_TMUX_GUARD="$HG/guard" TMUX_GUARD_ROOTS="$T" CLAUDE_ENV_FILE="$HG/env"
+[ "$hg_n" = 2 ] && [ $rc = 0 ] && [ "$(hg_lines "$HG/env")" = 4 ] && [ "$(sed -n 2p "$HG/env")" = "$(sed -n 4p "$HG/env")" ] && hg_first "$HG/env" "$HG/guard" \
+  && ok "a second session start adds no second line while the guard's is the file's last, and adds it again after another line that puts a folder first on PATH" \
+  || { bad "session start hook run again in a guarded seat (rc=$rc, $hg_n lines after the second run)"; cat "$HG/env"; }
+printf 'export OTHER_HOOK=1\n' > "$HG/env2"; hg_c=$(cksum < "$HG/env2")
+hgs CLAUDE_ENV_FILE="$HG/env2"
+[ $rc = 0 ] && [ -z "$err" ] && [ "$out" = "$hg0" ] && [ "$(cksum < "$HG/env2")" = "$hg_c" ] \
+  && ok "a seat that is not guarded (no TEAM_TMUX_GUARD): the session start hook leaves the file CLAUDE_ENV_FILE names as it was" || { bad "session start hook with no TEAM_TMUX_GUARD (rc=$rc)"; cat "$HG/env2"; echo "$err"; }
+hgs TEAM_TMUX_GUARD="$HG/guard" CLAUDE_ENV_FILE="$HG/env2"
+[ $rc = 0 ] && [ -z "$err" ] && [ "$out" = "$hg0" ] && [ "$(cksum < "$HG/env2")" = "$hg_c" ] \
+  && ok "TEAM_TMUX_GUARD without TMUX_GUARD_ROOTS is not a guarded seat: the session start hook leaves the file CLAUDE_ENV_FILE names as it was" || { bad "session start hook with TEAM_TMUX_GUARD and no TMUX_GUARD_ROOTS (rc=$rc)"; cat "$HG/env2"; echo "$err"; }
+# A folder the hook cannot put on PATH as one whole, absolute entry of one line, or that holds no tmux to
+# run, gets no line: a tmux that is not executable, no tmux, a relative folder, a colon, a line break.
+hg_badg=
+for g in "$HG/notx" "$HG/none" "hg/guard" "$HG/co:lon" "$hg_nl"; do
+  hgs TEAM_TMUX_GUARD="$g" TMUX_GUARD_ROOTS="$T" CLAUDE_ENV_FILE="$HG/env2"
+  [ $rc = 0 ] && [ -z "$err" ] && [ "$out" = "$hg0" ] && [ "$(cksum < "$HG/env2")" = "$hg_c" ] || hg_badg="$hg_badg [$g rc=$rc]"
+done
+[ -z "$hg_badg" ] && ok "a guard folder with no executable tmux, a relative one, and one whose name holds a colon or a line break: the session start hook writes no line" \
+  || { bad "session start hook wrote a line for a guard folder it should refuse:$hg_badg"; cat "$HG/env2"; }
+: > "$HG/env4"; hgs TEAM_TMUX_GUARD="$hg_q" TMUX_GUARD_ROOTS="$T" CLAUDE_ENV_FILE="$HG/env4"
+[ $rc = 0 ] && [ -z "$err" ] && [ "$out" = "$hg0" ] && [ "$(hg_lines "$HG/env4")" = 1 ] && hg_first "$HG/env4" "$hg_q" \
+  && ok "a guard folder whose name holds a quote and a space: the hook's line is one line that each shell still reads as that folder" || { bad "session start hook with a quote and a space in the guard folder (rc=$rc)"; cat "$HG/env4"; echo "$err"; }
+hg_ls=$(ls -A "$HG" "$T/s")
+hgs TEAM_TMUX_GUARD="$HG/guard" TMUX_GUARD_ROOTS="$T"; hg_r1="$rc$err"; hg_o1=$out
+hgs TEAM_TMUX_GUARD="$HG/guard" TMUX_GUARD_ROOTS="$T" CLAUDE_ENV_FILE=
+[ "$hg_r1" = 0 ] && [ "$hg_o1" = "$hg0" ] && [ $rc = 0 ] && [ -z "$err" ] && [ "$out" = "$hg0" ] && [ "$(ls -A "$HG" "$T/s")" = "$hg_ls" ] \
+  && ok "a guarded seat with no CLAUDE_ENV_FILE, or an empty one: the session start hook writes nothing and prints its report" || { bad "session start hook with no CLAUDE_ENV_FILE (first $hg_r1, then rc=$rc)"; echo "$err"; ls -A "$HG"; }
+# What the variable names is written only where it is a regular file, or not there yet: Claude Code's docs
+# append to it without asking that it exists. A folder, a FIFO (the write would wait for a reader) and a
+# file in a folder that is not there get nothing, and no message of the shell's reaches the seat.
+mkfifo "$HG/fifo"; hg_badf=
+for f in "$HG/dir" "$HG/fifo" "$HG/no-folder/env"; do
+  hgs TEAM_TMUX_GUARD="$HG/guard" TMUX_GUARD_ROOTS="$T" CLAUDE_ENV_FILE="$f"
+  [ $rc = 0 ] && [ -z "$err" ] && [ "$out" = "$hg0" ] || hg_badf="$hg_badf [$f rc=$rc]"
+done
+[ -z "$hg_badf" ] && [ -p "$HG/fifo" ] && [ -z "$(ls -A "$HG/dir")" ] && [ ! -e "$HG/no-folder" ] \
+  && ok "CLAUDE_ENV_FILE naming a folder, a FIFO or a file in a folder that is not there: the session start hook writes nothing, does not wait, and prints its report" \
+  || { bad "session start hook with a CLAUDE_ENV_FILE that is no file:$hg_badf"; cat "$T/serr"; }
+hgs TEAM_TMUX_GUARD="$HG/guard" TMUX_GUARD_ROOTS="$T" CLAUDE_ENV_FILE="$HG/env-new"
+[ $rc = 0 ] && [ -z "$err" ] && [ "$out" = "$hg0" ] && [ "$(hg_lines "$HG/env-new")" = 1 ] && hg_first "$HG/env-new" "$HG/guard" \
+  && ok "CLAUDE_ENV_FILE naming a file that is not there yet: the session start hook makes it, with its one line" || { bad "session start hook with a CLAUDE_ENV_FILE not there yet (rc=$rc)"; echo "$err"; }
 echo "--- SendMessage log hook (lib/log_message.sh, run directly with hook input on stdin)"
 # smlog <to> <message> [event] [tool_response JSON]: runs the hook as seat w9 of a roster whose
 # sessions are tt-em, tt-w1 and tt-w2; sets rc, out (stdout and stderr) and line (what it appended).
@@ -234,10 +312,10 @@ echo "--- the trace of a call the log hook did not log (#303)"
 TRMSG='{"hook_event_name":"PostToolUse","tool_name":"SendMessage","tool_input":{"to":"tt-w2","message":"text SENTINEL-303-body"},"tool_response":{"success":true}}'
 # trrun <folder> <hook input> [VAR=value ...]: runs the hook as w9 with the log <folder>/messages.log, its stdout
 # and stderr kept apart; sets rc, tout, terr, tlog (lines the log gained) and tline (what the trace gained: the
-# line, or <n lines>). Never on a FIFO: cat would wait on it.
+# line, or <n lines>). Never on a FIFO: cat would wait on it. trsock, when set, is the --tmux-socket instead.
 trrun() { local f=$1 in=$2 n0 t0 t1; shift 2
   n0=$(cat $f/messages.log 2>/dev/null | wc -l); t0=$(cat $f/messages-trace.log 2>/dev/null | wc -l)
-  printf '%s' "$in" | env "$@" $SRC/lib/log_message.sh --tmux-socket=$T/no-such-sock-303 $f/messages.log w9 tt-w2=w2 >$T/trout 2>$T/trerr; rc=$?
+  printf '%s' "$in" | env "$@" $SRC/lib/log_message.sh --tmux-socket=${trsock:-$T/no-such-sock-303} $f/messages.log w9 tt-w2=w2 >$T/trout 2>$T/trerr; rc=$?
   tout=$(cat $T/trout); terr=$(cat $T/trerr); tlog=$(( $(cat $f/messages.log 2>/dev/null | wc -l) - n0 ))
   t1=$(cat $f/messages-trace.log 2>/dev/null | wc -l)
   tline=$(tail -n +$((t0 + 1)) $f/messages-trace.log 2>/dev/null); [ "$t1" -eq $((t0 + 1)) ] || tline="<$((t1 - t0)) lines>"; }
@@ -281,8 +359,12 @@ traced "input with no tool_name: not-sendmessage, (none)" $TRD/f not-sendmessage
 # Path 5: ruby ends, or does not start. A stand-in ruby first on PATH: killed (KILL, which the shell does not
 # report, and INT, which ruby itself would take), or failing with an error output whose first line holds a tab
 # and an ESC, and whose second line holds the message text: only the first is kept, as plain text.
+# The INT stand-in sets SIGINT to its default before it sends it to itself (tl on #802, #808): a run started with
+# SIGINT ignored (by & in a shell without job control, or nohup) passes that on, and a shell cannot reset a signal
+# ignored at its start, so a stand-in shell's kill -INT $$ would do nothing there. The real ruby can reset it.
 mkdir -p $T/trruby-kill $T/trruby-int $T/trruby-fail
-printf '#!/bin/sh\nkill -KILL $$\n' > $T/trruby-kill/ruby; printf '#!/bin/sh\nkill -INT $$\n' > $T/trruby-int/ruby
+printf '#!/bin/sh\nkill -KILL $$\n' > $T/trruby-kill/ruby
+printf '#!/bin/sh\nexec "%s" --disable=gems,rubyopt -e %s\n' "$(command -v ruby)" "'trap(\"INT\", \"SYSTEM_DEFAULT\"); Process.kill(\"INT\", Process.pid); sleep 5'" > $T/trruby-int/ruby
 printf '#!/bin/sh\nprintf "boom\\t\\033[31mred\\nSENTINEL-303-err\\n" >&2\nexit 3\n' > $T/trruby-fail/ruby
 chmod +x $T/trruby-kill/ruby $T/trruby-int/ruby $T/trruby-fail/ruby
 trrun $TRD/g "$TRMSG" "PATH=$T/trruby-kill:$PATH"
@@ -308,6 +390,51 @@ o2=$(printf '%s' "$TRMSG" | PATH=$T/trruby-fail:$PATH $SRC/lib/log_message.sh --
 o1=$(printf '%s' "$TRMSG" | $SRC/lib/log_message.sh --tmux-socket=$T/no-such-sock-303 $TRD/l/no-such-dir/messages.log w9 2>&1); r1=$?
 [ $r1 = 0 ] && [ -z "$o1" ] && [ ! -e $TRD/l/no-such-dir ] && [ -z "$(ls -A $TRD/l)" ] \
   && ok "log hook trace (#303): the log's folder missing: nothing made, no trace (it would be in that folder), exit 0, nothing printed" || { bad "log hook trace (#303): missing folder ($r1)"; echo "$o1"; ls -la $TRD/l; }
+echo "--- the log hook's trace: RUBYOPT, backslashes, a ruby that never starts, a hard link or FIFO at the trace (#808)"
+mkdir -p $TRD/m $TRD/n $TRD/o $TRD/p $TRD/q $T/trps-kill $T/trruby-bs $T/trruby-nostart
+# RUBYOPT is ignored (sec on #802): with -d -W0 there, ruby prints the exception a tool response that is not
+# JSON raises, which quotes that response, as the first line of its error output, and the shell's trace keeps
+# that line when ruby is then ended. A stand-in ps (the uds: lookup) kills the ruby that started it, and
+# --tmux-socket names a file that is there, so that no exception comes before the parse error.
+printf '#!/bin/sh\nkill -KILL $PPID\n' > $T/trps-kill/ps; chmod +x $T/trps-kill/ps; : > $T/trsock-808
+trsock=$T/trsock-808
+trrun $TRD/m '{"hook_event_name":"PostToolUse","tool_name":"SendMessage","tool_input":{"to":"uds:/tmp/cc-socks/999999995.sock","message":"SENTINEL-303-m"},"tool_response":"SENTINEL-303-resp, not JSON"}' "PATH=$T/trps-kill:$PATH" "RUBYOPT=-d -W0"
+trsock=
+traced "RUBYOPT=-d -W0 and a tool response that is not JSON, ruby then killed: signal, its status alone, nothing of ruby's error output (#808)" $TRD/m signal '^SIGKILL, ruby status 137$'
+# The shell's writer doubles a backslash, as ruby's field does, so printf %b of the field gives back the text.
+cat > $T/trruby-bs/ruby <<'EOF'
+#!/bin/sh
+printf '%s\n' 'back\slash \x1B\n' >&2
+exit 4
+EOF
+chmod +x $T/trruby-bs/ruby
+trrun $TRD/n "$TRMSG" "PATH=$T/trruby-bs:$PATH"
+traced "ruby failed with backslashes in its error output: ruby-failed, each backslash doubled (#808)" $TRD/n ruby-failed '^status 4: back\\\\slash \\\\x1B\\\\n$'
+# A ruby that never starts (its interpreter is not there): ruby-failed with the shell's status, and the hook
+# still prints nothing and exits 0. The status is the shell's own: 126 from bash 3.2 on macOS, 127 from the bash
+# of CI's Linux gate job, so either is taken.
+printf '#!/no/such/interpreter-808\n' > $T/trruby-nostart/ruby; chmod +x $T/trruby-nostart/ruby
+trrun $TRD/o "$TRMSG" "PATH=$T/trruby-nostart:$PATH"
+traced "a ruby that never starts: ruby-failed, the shell's status (126 or 127) and its message; exit 0, nothing printed (#808)" $TRD/o ruby-failed '^status 12[67]: .'
+# A hard link at the trace (a regular file with a second name) is not written through, by ruby's writer (a hard
+# link at the log makes ruby trace) or by the shell's (a ruby that fails): the trace keeps its one line.
+printf 'sentinel 808\n' > $TRD/p/messages-trace.log; ln $TRD/p/messages-trace.log $T/trst-p-hard
+: > $TRD/p/messages.log; ln $TRD/p/messages.log $T/trst-p-loghard
+o1=$(printf '%s' "$TRMSG" | $SRC/lib/log_message.sh --tmux-socket=$T/no-such-sock-303 $TRD/p/messages.log w9 2>&1); r1=$?; rm -f "$T/trst-p-loghard"
+o2=$(printf '%s' "$TRMSG" | PATH=$T/trruby-fail:$PATH $SRC/lib/log_message.sh --tmux-socket=$T/no-such-sock-303 $TRD/p/messages.log w9 2>&1); r2=$?
+[ $r1 = 0 ] && [ $r2 = 0 ] && [ -z "$o1$o2" ] && [ "$(cat $T/trst-p-hard)" = 'sentinel 808' ] && [ "$(fs_links $T/trst-p-hard)" = 2 ] && [ ! -s $TRD/p/messages.log ] \
+  && ok "log hook trace (#808): a hard link at the trace is not written through, by ruby or by the shell; exit 0, nothing printed" || { bad "log hook trace (#808): a hard link at the trace ($r1 $r2)"; echo "$o1$o2"; cat $T/trst-p-hard; }
+rm -f "$T/trst-p-hard"
+# A FIFO at the trace is not written through either. The case holds it open for reading and writing (which
+# opens at once), so an open for writing would not wait and a line written would stay in it: the case's own
+# line then reads back first only if nothing else was written.
+mkfifo $TRD/q/messages-trace.log; exec 7<>$TRD/q/messages-trace.log
+: > $TRD/q/messages.log; ln $TRD/q/messages.log $T/trst-q-loghard
+o1=$(printf '%s' "$TRMSG" | $SRC/lib/log_message.sh --tmux-socket=$T/no-such-sock-303 $TRD/q/messages.log w9 2>&1 7<&-); r1=$?; rm -f "$T/trst-q-loghard"
+o2=$(printf '%s' "$TRMSG" | PATH=$T/trruby-fail:$PATH $SRC/lib/log_message.sh --tmux-socket=$T/no-such-sock-303 $TRD/q/messages.log w9 2>&1 7<&-); r2=$?
+echo "end 808" >&7; IFS= read -r trq <&7; exec 7<&-
+[ $r1 = 0 ] && [ $r2 = 0 ] && [ -z "$o1$o2" ] && [ "$trq" = "end 808" ] && [ -p $TRD/q/messages-trace.log ] && [ ! -s $TRD/q/messages.log ] \
+  && ok "log hook trace (#808): a FIFO at the trace is not written through, by ruby or by the shell; exit 0, nothing printed" || { bad "log hook trace (#808): a FIFO at the trace ($r1 $r2)"; echo "$o1$o2"; printf 'read back [%s]\n' "$trq"; }
 # status: one NOTICE when the trace has lines, with their count, the time of the last and the file; none
 # without them, and none for a trace that is a symlink (not read through it). Made by the hook itself, on
 # the main team's state folder, then removed, so no later area sees it.
@@ -321,4 +448,148 @@ tlast=$(tail -n 1 $TRS 2>/dev/null | cut -f1); st=$(trst)
 mv $TRS $T/trst-status; ln -s $T/trst-status $TRS
 [ -z "$(trst)" ] && ok "status (#303): a symlink at the trace is not read through: no notice" || { bad "status (#303): read through a symlink"; trst; }
 rm -f "$TRS" "$T/trst-status"
+# A seat can write the trace in other ways than its Edit tool: a control byte in the last line's time is printed
+# escaped by status, never as the byte (#808).
+printf '2026-12-23T10:00:00\tw9\terror\tx\n2026-12-23T10:00:01\033[31mX\a\tw9\terror\ty\n' > $TRS; st=$(trst)
+printf '%s\n' "$st" | grep -qF 'the last at 2026-12-23T10:00:01\x1B[31mX\x07:' && ! printf '%s\n' "$st" | LC_ALL=C grep -q "$(printf '[\033\007]')" \
+  && ok "status (#808): a control byte in the trace's last time is printed escaped, never as the byte" || { bad "status (#808): the trace notice with a control byte"; printf '%s\n' "$st" | od -c | head -8; }
+rm -f "$TRS"
+echo "--- turn state hook (lib/turn_state.sh, run directly with hook input on stdin, #315)"
+# tsr <event> <json>: runs the recorder for role w9 with state $TS; sets rc and out (stdout and stderr together,
+# which must stay empty: for SessionStart and UserPromptSubmit, stdout goes into the seat's context). tsf <n>: field
+# n of the record (1 state, 2 since, 3 prompt id, 4 last event). tsput <line>: plants a record, as a run before
+# would leave it, with old times, so a case can tell a time kept from a time moved to now.
+TS=$T/tstate; mkdir -p $TS; TSR=$TS/turns/w9
+tsr() { out=$(printf '%s' "$2" | $SRC/lib/turn_state.sh $TS w9 "$1" 2>&1); rc=$?; }
+tsf() { cut -f"$1" "$TSR" 2>/dev/null; }
+tsput() { mkdir -p -m 700 $TS/turns; printf '%s\n' "$1" > "$TSR"; }
+tsok() { [ $rc = 0 ] && [ -z "$out" ]; }
+tsnow() { [ "$(tsf "$1")" -ge "$ts0" ] 2>/dev/null; }
+ts0=$(date +%s)
+tsr prompt '{"session_id":"s1","prompt_id":"0f3c-aa11","hook_event_name":"UserPromptSubmit"}'
+tsok && [ "$(tsf 1)" = working ] && tsnow 2 && [ "$(tsf 3)" = 0f3c-aa11 ] && tsnow 4 && [ "$(fs_mode $TS/turns)" = 700 ] && [ "$(fs_mode "$TSR")" = 600 ] \
+  && [ "$(awk -F'\t' '{ print NF }' "$TSR")" = 4 ] && [ "$(ls -A $TS/turns)" = w9 ] \
+  && ok "turn state: a prompt with no record makes one, working since now with its prompt id; folder 700, file 600, nothing else in the folder; exit 0, nothing printed" \
+  || { bad "turn state: a prompt with no record (rc=$rc)"; echo "$out"; cat "$TSR"; ls -la $TS/turns; }
+tsput "$(printf 'idle\t1000\t0f3c-aa11\t1000')"
+tsr prompt '{"prompt_id":"0f3c-bb22"}'
+tsok && [ "$(tsf 1)" = working ] && tsnow 2 && [ "$(tsf 3)" = 0f3c-bb22 ] && tsnow 4 \
+  && ok "turn state: a prompt on an idle seat (a say or SendMessage delivery) makes it working since now" || { bad "turn state: a prompt on an idle seat (rc=$rc)"; echo "$out"; cat "$TSR"; }
+tsput "$(printf 'working\t1000\t0f3c-bb22\t1000')"
+tsr prompt '{"prompt_id":"0f3c-bb22"}'
+tsok && [ "$(tsf 1)" = working ] && [ "$(tsf 2)" = 1000 ] && [ "$(tsf 3)" = 0f3c-bb22 ] && tsnow 4 \
+  && ok "turn state: the same prompt id again (a message that arrives during the turn) keeps the turn's start and moves the last event" || { bad "turn state: the same prompt id (rc=$rc)"; echo "$out"; cat "$TSR"; }
+tsr prompt '{"prompt_id":"0f3c-cc33"}'
+tsok && [ "$(tsf 1)" = working ] && tsnow 2 && [ "$(tsf 3)" = 0f3c-cc33 ] \
+  && ok "turn state: a new prompt id while working starts a new turn, since now" || { bad "turn state: a new prompt id (rc=$rc)"; echo "$out"; cat "$TSR"; }
+tsput "$(printf 'working\t1000\t0f3c-cc33\t1000')"
+tsr stop '{"session_id":"s1","stop_hook_active":false}'
+tsok && [ "$(tsf 1)" = idle ] && tsnow 2 && tsnow 4 && ok "turn state: a stop makes the seat idle since now" || { bad "turn state: stop (rc=$rc)"; echo "$out"; cat "$TSR"; }
+tsput "$(printf 'idle\t1000\t0f3c-cc33\t1000')"
+tsr tool '{"tool_name":"Bash","tool_input":{"command":"ls"}}'
+tsok && [ "$(tsf 1)" = working ] && tsnow 2 && tsnow 4 \
+  && ok "turn state: a tool call of the main conversation after a stop (the stop gate sent the seat back) makes it working again" || { bad "turn state: a tool call after a stop (rc=$rc)"; echo "$out"; cat "$TSR"; }
+# A tool call that fails fires PostToolUseFailure, and a turn that ends on an API error fires StopFailure (tl2 on
+# #869): the settings wire them to tool and stop, so their inputs, with an error and no tool_response, must count.
+tsput "$(printf 'idle\t1000\t0f3c-cc33\t1000')"
+tsr tool '{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_input":{"command":"make check"},"error":"Exit code 2\nmake: *** [check] Error 1"}'
+tsok && [ "$(tsf 1)" = working ] && tsnow 2 && tsnow 4 && [ "$(tsf 3)" = 0f3c-cc33 ] \
+  && ok "turn state: a failed tool call (PostToolUseFailure) after a stop makes the seat working again" || { bad "turn state: a failed tool call after a stop (rc=$rc)"; echo "$out"; cat "$TSR"; }
+tsput "$(printf 'working\t1000\t0f3c-cc33\t1000')"
+tsr stop '{"hook_event_name":"StopFailure","session_id":"s1","error":"rate_limit"}'
+tsok && [ "$(tsf 1)" = idle ] && tsnow 2 && tsnow 4 && ok "turn state: a turn that ends on an API error (StopFailure) makes the seat idle since now" || { bad "turn state: StopFailure (rc=$rc)"; echo "$out"; cat "$TSR"; }
+tsput "$(printf 'working\t1000\t0f3c-cc33\t1000')"
+tsr tool '{"tool_name":"Read","tool_input":{"file_path":"x"}}'
+tsok && [ "$(tsf 1)" = working ] && [ "$(tsf 2)" = 1000 ] && tsnow 4 && ok "turn state: a tool call while working moves only the last event" || { bad "turn state: a tool call while working (rc=$rc)"; echo "$out"; cat "$TSR"; }
+rm -f "$TSR"; tsr tool '{"tool_name":"Bash"}'
+tsok && [ "$(tsf 1)" = working ] && tsnow 2 && ok "turn state: a tool call with no record makes one, working since now" || { bad "turn state: a tool call with no record (rc=$rc)"; echo "$out"; cat "$TSR" 2>&1; }
+# Events of a subagent, or of Claude Code's own agent after a stop, carry agent_id: none of them changes the record.
+tsput "$(printf 'idle\t1000\t0f3c-cc33\t1000')"; cp "$TSR" $T/ts-before; tsx=""
+for ev in prompt tool stop start; do
+  tsr $ev '{"agent_id":"a1b2","agent_type":"general-purpose","prompt_id":"0f3c-dd44","source":"startup","tool_name":"Bash"}'
+  tsok && cmp -s "$TSR" $T/ts-before || tsx="$tsx $ev"
+done
+[ -z "$tsx" ] && ok "turn state: an event with agent_id (a subagent's, or Claude Code's own agent's) changes nothing, for each event" || { bad "turn state: an event with agent_id changed the record:$tsx"; cat "$TSR"; }
+# The input is parsed, not searched: agent_id below the top level (in a tool's response) is not an agent's event.
+tsr tool '{"tool_name":"Agent","tool_response":{"agent_id":"a1b2","content":"done"}}'
+tsok && [ "$(tsf 1)" = working ] && tsnow 2 && ok "turn state: agent_id inside a tool's response does not make the event an agent's" || { bad "turn state: a nested agent_id (rc=$rc)"; echo "$out"; cat "$TSR"; }
+tsput "$(printf 'working\t1000\t0f3c-cc33\t1000')"
+tsr start '{"source":"startup"}'
+tsok && [ "$(tsf 1)" = idle ] && tsnow 2 && ok "turn state: a session start (startup) is idle since now" || { bad "turn state: startup (rc=$rc)"; echo "$out"; cat "$TSR"; }
+tsput "$(printf 'working\t1000\t0f3c-cc33\t1000')"; tsr start '{"source":"clear"}'
+tsok && [ "$(tsf 1)" = idle ] && tsnow 2 && ok "turn state: a session start after /clear is idle since now" || { bad "turn state: clear (rc=$rc)"; echo "$out"; cat "$TSR"; }
+tsput "$(printf 'working\t1000\t0f3c-cc33\t1000')"; tsr start '{"source":"compact"}'
+tsok && [ "$(tsf 1)" = working ] && [ "$(tsf 2)" = 1000 ] && [ "$(tsf 3)" = 0f3c-cc33 ] && tsnow 4 \
+  && ok "turn state: a session start after a compaction (which can come in the middle of a turn) keeps the state and its start" || { bad "turn state: compact (rc=$rc)"; echo "$out"; cat "$TSR"; }
+rm -f "$TSR"; tsr start '{"source":"compact"}'
+tsok && [ ! -e "$TSR" ] && ok "turn state: a compaction with no record makes none" || { bad "turn state: compact with no record (rc=$rc)"; cat "$TSR"; }
+tsr start '{"source":"resume"}'
+tsok && [ "$(tsf 1)" = idle ] && tsnow 2 && ok "turn state: a resume with no record (up removed it: a seat started with --resume) is idle since now" || { bad "turn state: resume with no record (rc=$rc)"; cat "$TSR" 2>&1; }
+# Tool output cut in the middle of a surrogate pair holds a lone \u escape, which Ruby 2.6's json refuses: the
+# event still counts.
+tsput "$(printf 'idle\t1000\t\t1000')"
+tsr tool '{"tool_name":"Bash","tool_response":{"stdout":"cut \ud83d here, and \udc00 there"}}'
+tsok && [ "$(tsf 1)" = working ] && tsnow 2 && ok "turn state: an input with a lone surrogate escape is read, and counts" || { bad "turn state: a lone surrogate escape (rc=$rc)"; cat "$TSR"; }
+# A prompt id of another form is not kept: the record holds only what the recorder can vouch for.
+tsr prompt '{"prompt_id":"../../x\tworking\t1"}'
+tsok && [ "$(tsf 1)" = working ] && [ -z "$(tsf 3)" ] && [ "$(awk -F'\t' '{ print NF }' "$TSR")" = 4 ] && [ "$(wc -l < "$TSR" | tr -d ' ')" = 1 ] \
+  && ok "turn state: a prompt id that is not hex digits and dashes is stored empty, and the record stays one line of four fields" || { bad "turn state: an odd prompt id (rc=$rc)"; cat "$TSR"; }
+# Input that is not a JSON object, an empty input, and an event name the recorder does not know: no write.
+tsput "$(printf 'working\t1000\t0f3c-cc33\t1000')"; cp "$TSR" $T/ts-before; tsx=""
+for c in 'prompt:not json' 'prompt:' 'tool:[1,2]' 'tool:"text"' 'restart:{"source":"startup"}' ':{"source":"startup"}'; do
+  tsr "${c%%:*}" "${c#*:}"; tsok && cmp -s "$TSR" $T/ts-before || tsx="$tsx [$c]"
+done
+[ -z "$tsx" ] && ok "turn state: input that is not a JSON object, an empty input and an unknown event change nothing; exit 0, nothing printed" || { bad "turn state: bad input changed the record:$tsx"; cat "$TSR"; }
+# Never through a link, a hard link, or anything but a regular file; never in a folder that is a link. Nothing is
+# written, the link's target is unchanged, exit 0, nothing printed (#194, #206).
+rm -f "$TSR"; printf 'sentinel 315\n' > $T/ts-target; ln -s $T/ts-target "$TSR"
+tsr stop '{}'; tsok && [ -L "$TSR" ] && [ "$(cat $T/ts-target)" = 'sentinel 315' ] && [ "$(ls -A $TS/turns)" = w9 ] \
+  && ok "turn state: a symlink at the record is not written through or replaced" || { bad "turn state: a symlink at the record (rc=$rc)"; echo "$out"; ls -la $TS/turns; cat $T/ts-target; }
+rm -f "$TSR"; printf 'idle\t1000\t\t1000\n' > "$TSR"; ln "$TSR" $T/ts-hard
+tsr prompt '{"prompt_id":"0f3c-ee55"}'; tsok && [ "$(tsf 1)" = idle ] && [ "$(cut -f1 $T/ts-hard)" = idle ] && [ "$(fs_links "$TSR")" = 2 ] \
+  && ok "turn state: a record with a second hard link is not written" || { bad "turn state: a hard link (rc=$rc)"; echo "$out"; cat "$TSR"; }
+rm -f "$TSR" "$T/ts-hard"; mkdir "$TSR"
+tsr stop '{}'; tsok && [ -d "$TSR" ] && [ -z "$(ls -A "$TSR")" ] && ok "turn state: a folder at the record is left alone" || { bad "turn state: a folder at the record (rc=$rc)"; ls -la "$TSR"; }
+rmdir "$TSR"; mkfifo "$TSR"; ts1=$(date +%s)
+# Under a time limit of its own, so a recorder that waited on the FIFO fails this case instead of holding the run.
+out=$(printf '{}' | perl -e 'alarm 10; exec @ARGV' $SRC/lib/turn_state.sh $TS w9 stop 2>&1); rc=$?; ts2=$(date +%s)
+tsok && [ -p "$TSR" ] && [ $((ts2 - ts1)) -lt 5 ] && ok "turn state: a FIFO at the record is neither opened for a wait nor replaced ($((ts2 - ts1))s)" || { bad "turn state: a FIFO at the record (rc=$rc, $((ts2 - ts1))s)"; ls -la $TS/turns; }
+rm -f "$TSR"; rmdir "$TS/turns"; mkdir -p $T/ts-elsewhere; ln -s $T/ts-elsewhere $TS/turns
+tsr stop '{}'; tsok && [ -L $TS/turns ] && [ -z "$(ls -A $T/ts-elsewhere)" ] && ok "turn state: a folder that is a link is not written in" || { bad "turn state: a linked folder (rc=$rc)"; ls -la $T/ts-elsewhere; }
+rm -f "$TS/turns"; printf 'x' > $TS/turns
+tsr stop '{}'; tsok && [ "$(cat $TS/turns)" = x ] && ok "turn state: a file where the folder goes is left alone" || { bad "turn state: a file at the folder (rc=$rc)"; }
+rm -f "$TS/turns"
+# status (#315): a TURN column after STATE, from each seat's record. Only computed values: the state and ages, or ?
+# with no record or one it will not read, and - for a seat that is down. The records are planted for the main team,
+# whose stand-in seats run no hooks, then removed, so no later area sees them.
+TT=$T/state/turns; mkdir -p -m 700 $TT; tsn=$(date +%s)
+tsrow() { $S -c $T/team.yaml status 2>/dev/null | grep -E "^$1 "; }
+tshdr=$($S -c $T/team.yaml status 2>/dev/null | grep -E '^ROLE ')
+tsdown=""; for r in w1 w2; do tmux has-session -t "=tt-$r:" 2>/dev/null || { tsdown=$r; break; }; done
+# The working case reads the last event's age in seconds, so its bounds are measured, not assumed: the clock is read
+# again right before the record is written and right after status reads it, and the age must lie between them. A fixed
+# window from a time read before the two status runs above failed on a loaded runner ("last 32s", sec2 on #881).
+tsn=$(date +%s); printf 'working\t%s\tab-12\t%s\n' $((tsn - 130)) $((tsn - 20)) > $TT/em
+tsa=$(tsrow em); tsa1=$(date +%s)
+tsal=$(echo "$tsa" | sed -nE 's/.* up +working 2m \(last ([0-9]+)s\) .*/\1/p')
+printf 'working\t%s\tab-12\t%s\n' $((tsn - 4000)) $((tsn - 1000)) > $TT/em; tsb=$(tsrow em)
+printf 'idle\t%s\tab-12\t%s\n' $((tsn - 7300)) $((tsn - 7300)) > $TT/em; tsc=$(tsrow em)
+rm -f "$TT/em"; tsd=$(tsrow em)
+printf 'idle\t%s\t\t%s\n' $((tsn - 60)) $((tsn - 60)) > $T/ts-st-target; ln -s $T/ts-st-target $TT/em; tse=$(tsrow em); rm -f "$TT/em"
+printf 'busy\tsoon\t\033]0;x\007\tnever\n' > $TT/em; tsg=$(tsrow em); rm -f "$TT/em"
+printf 'idle\t%s\t\t%s\n' $((tsn + 9000)) $((tsn + 9000)) > $TT/em; tsh=$(tsrow em); rm -f "$TT/em"
+[ -n "$tsdown" ] && { printf 'idle\t%s\t\t%s\n' $((tsn - 60)) $((tsn - 60)) > $TT/$tsdown; tsf2=$(tsrow $tsdown); rm -f "$TT/$tsdown"; }
+tsx=""
+echo "$tshdr" | grep -qE '^ROLE +SEAT +SESSION +STATE +TURN +WORKDIR +EXE$' || tsx="$tsx [header: $tshdr]"
+[ -n "$tsal" ] && [ "$tsal" -ge 20 ] && [ "$tsal" -le $((tsa1 - tsn + 20)) ] || tsx="$tsx [working, last between 20 and $((tsa1 - tsn + 20))s: $tsa]"
+echo "$tsb" | grep -qE ' up +no event 1[67]m ' || tsx="$tsx [stale: $tsb]"
+echo "$tsc" | grep -qE ' up +idle 2h ' || tsx="$tsx [idle: $tsc]"
+echo "$tsd" | grep -qE ' up +\? ' || tsx="$tsx [none: $tsd]"
+echo "$tse" | grep -qE ' up +\? ' || tsx="$tsx [link: $tse]"
+echo "$tsg" | grep -qE ' up +\? ' && ! printf '%s' "$tsg" | LC_ALL=C grep -q "$(printf '\033')" || tsx="$tsx [garbage: $tsg]"
+echo "$tsh" | grep -qE ' up +\? ' || tsx="$tsx [future: $tsh]"
+if [ -n "$tsdown" ]; then echo "$tsf2" | grep -qE ' down +- ' || tsx="$tsx [down: $tsf2]"; else tsx="$tsx [no seat of the main team is down to test]"; fi
+[ -z "$tsx" ] && ok "status (#315): a TURN column after STATE: working with its age and the last event's, no event once working has had none for 15 minutes, idle with its age, ? with no record, a link, a record it cannot read or one from the future, - for a seat that is down" \
+  || bad "status (#315): the TURN column:$tsx"
+rmdir "$TT" 2>/dev/null
 e2e_end=hooks # the last line: test/e2e.sh checks that the file ran to here

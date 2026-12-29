@@ -41,7 +41,7 @@ pzr $S -c "$T/pz space/pz.yaml" pause
   && ok "pause's dry run names the down it would run with the team file quoted for a shell" || { bad "pause dry run with a team file path holding a space"; pz_show; }
 # The launcher in that command is quoted too (#723): a copy of it in a folder whose name holds a space and a ',
 # with the same team file. The command is read as a shell reads it and not run: it would stop this team.
-pzq="$T/pz it's"; mkdir -p "$pzq" && cp $SRC/fabrikito "$pzq/fabrikito" && cp $SRC/factory.sh "$pzq/factory.sh"
+pzq="$T/pz it's"; mkdir -p "$pzq" && cp $SRC/fabrikito "$pzq/fabrikito"
 for pzp in lib roles plugin test; do ln -s $SRC/$pzp "$pzq/$pzp"; done
 pzr "$pzq/fabrikito" -c "$T/pz space/pz.yaml" pause
 pzc=$(echo "$out" | sed -n 's/^would stop the team (\(.* down --yes\)) and write a resume record.*/\1/p')

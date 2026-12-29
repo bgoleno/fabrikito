@@ -510,10 +510,22 @@ if le5=$($LE new 2>/dev/null) && [ -d "$le5" ]; then
   # The environment's own run lock and its live-test label reach that server, as they reach the private one (#348, #115).
   case $(TMUX_GUARD_ROOTS=$le5 tmux -S "$s5" show-environment -g FABRIKITO_RUN_LOCK 2>&1) in FABRIKITO_RUN_LOCK=*/lock/run-exclusive.lock) ow_lk=1 ;; *) ow_lk= ;; esac
   [ -n "$ow_lk" ] && [ "$(TMUX_GUARD_ROOTS=$le5 tmux -S "$s5" show-environment -g TEAM_ROLE 2>&1)" = TEAM_ROLE=live-test ] && ok "a live test's run lock and its live-test label reach the team's own server" || bad "the live test's variables on o5's server: $(TMUX_GUARD_ROOTS=$le5 tmux -S "$s5" show-environment -g 2>&1 | grep -E '^(FABRIKITO_RUN_LOCK|TEAM_ROLE)=' | tr '\n' ' ')"
-  $LE down "$le5" >/dev/null 2>&1; OW_LE=
-  for i in 1 2 3 4 5 6; do [ -n "$p5" ] && kill -0 "$p5" 2>/dev/null || break; sleep 0.5; done
-  if [ -n "$p5" ] && ! kill -0 "$p5" 2>/dev/null && [ ! -e "$le5" ]; then ok "test/live-env.sh down stops the team's own server before it removes the folder"
-  else bad "test/live-env.sh down left the team's own server (pid $p5) or the folder"
+  # What down printed and its status are kept for the failure below: they say why a folder was left (#908).
+  ow5_out=$($LE down "$le5" 2>&1); ow5_rc=$?; OW_LE=
+  # Up to 30 seconds for the server's process to end, and no longer than it takes. It was 3 seconds, which is
+  # short for a loaded CI runner: one failure there could not be told from a down that does not stop it (#908).
+  ow5_i=0; while [ -n "$p5" ] && kill -0 "$p5" 2>/dev/null && [ $ow5_i -lt 60 ]; do sleep 0.5; ow5_i=$((ow5_i + 1)); done
+  # What was left, by name: the server, the folder, or both (#908). The process's state is shown with it, since
+  # a process that has ended and waits for its parent still answers kill -0.
+  ow5_left=
+  if [ -z "$p5" ]; then ow5_left="a server whose pid was never read"
+  elif kill -0 "$p5" 2>/dev/null; then ow5_left="the server (pid $p5, alive after $((ow5_i / 2)) seconds: $(ps -p "$p5" -o stat= -o comm= 2>&1 | tr -s ' \n' ' '))"; fi
+  [ ! -e "$le5" ] || ow5_left="${ow5_left:+$ow5_left, and }the folder $le5"
+  if [ -z "$ow5_left" ]; then ok "test/live-env.sh down stops the team's own server before it removes the folder"
+  else bad "test/live-env.sh down (rc=$ow5_rc) left $ow5_left"
+    [ -z "$ow5_out" ] || printf '%s\n' "$ow5_out" | head -20
+    # The folder's listing, with numbers for the owner and group (-n), not names.
+    [ ! -e "$le5" ] || ls -lanR "$le5" 2>&1 | head -60
     # Only the server just seen alive, and still a tmux: a pid that has ended may be another process's by now.
     [ -n "$p5" ] && kill -0 "$p5" 2>/dev/null && ps -p "$p5" -o comm= 2>/dev/null | grep -q tmux && kill "$p5" 2>/dev/null; fi
 else

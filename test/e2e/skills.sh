@@ -257,6 +257,19 @@ sk_has "$(sk_flat $SRC/docs/plugin.md)" 'the pace a seat tests at, in its **Test
   && ok "docs/gate.md and docs/workflow.md describe the generated Testing section, and docs/plugin.md lists it among the rules a skill points to" || bad "the docs do not describe the generated Testing section"
 sk_has "$(sk_flat $SRC/plugin/skills/assign/SKILL.md)" "always when it touches a file on \`fabrikito:merge-train\`'s list of security-sensitive changes" \
   && ok "assign: a change to a file on merge-train's security-sensitive list gets the security reviewer at assignment" || bad "assign: the Reviewers line does not point at merge-train's list"
+# The writer lists start-task and ready-for-review (roles/writer.md), so neither stops it at step 0 (#352):
+# the description, step 0 and the stop list each name a writer who takes assigned documentation issues
+# beside the engineer.
+sw_bad=
+for k in start-task ready-for-review; do
+  f=$SRC/plugin/skills/$k/SKILL.md; fl=$(sk_flat $f)
+  s0=$(printf '%s' "$fl" | sed -e 's/.* 0\. \*\*Check that you take assigned issues\.\*\*//' -e 's/ 1\. \*\*.*//')
+  [ "$s0" != "$fl" ] && sk_has "$s0" 'an engineer who implements assigned issues, or a writer who takes assigned documentation issues' || sw_bad="$sw_bad $k(step 0)"
+  sk_desc=$(sed -n '/^description:/p' $f); sk_has "$sk_desc" 'a writer' && sk_has "$sk_desc" 'an assigned documentation issue' || sw_bad="$sw_bad $k(description)"
+  sk_has "$fl" '- Your role prompt does not make you an engineer who implements assigned issues, or a writer who takes assigned documentation issues.' || sw_bad="$sw_bad $k(stop list)"
+done
+[ -z "$sw_bad" ] && ok "start-task and ready-for-review serve a writer who takes assigned documentation issues: their description, step 0 and stop list say so (#352)" \
+  || bad "start-task or ready-for-review would stop a writer:$sw_bad (#352)"
 
 # A renamed file is judged by its old path too (#556): `gh pr diff --name-only` gives only the new one, so a
 # rename could move a file out of a path rule (the security-sensitive list, the knowledge pages, the files of the
@@ -1320,7 +1333,11 @@ echo "--- review sized to the risk: one tech lead by default, qa or sec for name
 # behaviour by default. The role prompts are read as the example team renders them.
 rs_miss=""
 rs_as=$(skflat assign)
-sk_has "$rs_as" '`Reviewers:` one tech lead, `tl`, by default: review is sized to the risk (the owner'"'"'s decision, #254). Add `sec` or `qa` only when the change touches permissions, hooks or merge steps, and `sec` always when it touches a file on `fabrikito:merge-train`'"'"'s list of security-sensitive changes.' || rs_miss="$rs_miss [assign: the default and the added reviewers]"
+sk_has "$rs_as" '`Reviewers:` one tech lead by default: `tl`, or, where the roster has two or more tech leads, the one your role prompt'"'"'s rule on spreading a shared kind of review picks, so no one of them gates every PR. Review is sized to the risk (the owner'"'"'s decision, #254). Add `sec` or `qa` only when the change touches permissions, hooks or merge steps, and `sec` always when it touches a file on `fabrikito:merge-train`'"'"'s list of security-sensitive changes.' || rs_miss="$rs_miss [assign: the default and the added reviewers]"
+# The default tech lead follows the EM prompt's spread rule (#868): a line that names `tl` alone would have one
+# tech lead gate every PR on a team with two (#884).
+sk_has "$rs_as" 'one tech lead, `tl`, by default' && rs_miss="$rs_miss [assign: the default names tl alone (#884)]"
+sk_has "$(sk_role em)" 'share a kind of review, spread it among them by the team'"'"'s rules, so no one of them gates every PR.' || rs_miss="$rs_miss [em: the spread rule assign defers to (#884)]"
 sk_has "$rs_as" 'Any other reviewer joins only by a reviewer'"'"'s `Requires:` line, for a risk that reviewer names (`fabrikito:review-pr` step 7).' || rs_miss="$rs_miss [assign: Requires:]"
 sk_has "$rs_as" '`qa` for behaviour' && rs_miss="$rs_miss [assign still adds qa for behaviour]"
 rs_fs=$(sk_role fs1)
@@ -1377,4 +1394,25 @@ sk_has "$lb_as" 'When the seat works outside its usual role (your role prompt'"'
   && sk_has "$lb_as" 'prompt'"'"'s rule on two seats editing the same lines: sequence the work' \
   && ok "assign: a brief to a seat outside its usual role says so under Boundaries, leaves that seat off its reviewers and names another of its kind in its place (or gives the item to another seat), and the overlap rule is the prompt's same-lines rule (#834)" \
   || bad "assign: no Boundaries line for a seat outside its usual role, no seat of its kind in its place, or the overlap rule is not the same-lines rule (#834)"
+echo "--- a brief says what the work needs on the base (#314)"
+# assign step 5 writes a Needs: line, named per dependency and never only "after #A merges"; step 2 no longer stops on
+# a dependency that is not merged, which the Needs: line now carries; start-task has a seat whose needs are not on the
+# base write Status: waiting: with them and stop. The prompts area checks the shared rule and em's list.
+nd_as=$(skflat assign); nd_st=$(skflat start-task); nd_miss=""
+sk_has "$nd_as" '- `Branch:` its name' && sk_has "$nd_as" '- `Needs:` each thing that must be on the base branch before the work can start (a file, a feature, a decision), named for what the work needs from each dependency, with its issue or PR, or "none". Never only "after #A, #B and #C merge": a merged PR or one the work needs nothing from is not a need.' \
+  || nd_miss="$nd_miss [assign step 5: the Needs: line]"
+[ "$(sk_line "$SRC/plugin/skills/assign/SKILL.md" '- `Branch:`')" -lt "$(sk_line "$SRC/plugin/skills/assign/SKILL.md" '- `Needs:`')" ] 2>/dev/null || nd_miss="$nd_miss [assign step 5: Needs: after Branch:]"
+sk_has "$nd_as" 'A dependency that is not merged does not stop the assignment: note what the work needs from it, for the `Needs:` line (step 5).' || nd_miss="$nd_miss [assign step 2: a dependency goes on Needs:]"
+sk_has "$nd_as" 'cannot work around it' && nd_miss="$nd_miss [assign step 2 still stops on a dependency]"
+sk_has "$nd_st" 'If the brief'"'"'s `Needs:` names something that is not on the base yet, write `Status: waiting:` in your progress note with each need still open, tell the EM, and stop until they are in.' \
+  || nd_miss="$nd_miss [start-task step 3: waiting on open needs]"
+sk_has "$nd_st" 'If the issue depends on something that is not on the base yet and the brief'"'"'s `Needs:` does not name it, ask the EM whether the work needs it, and stop until the EM answers.' \
+  || nd_miss="$nd_miss [start-task step 3: an unnamed dependency not on the base stops until the EM answers (sec and tl2 on #901)]"
+sk_has "$nd_st" 'A need on the brief'"'"'s `Needs:` line is not on the base yet, or the issue depends on something not on the base that the brief'"'"'s `Needs:` does not name (until the EM answers);' \
+  || nd_miss="$nd_miss [start-task's stop list: both kinds of open need (tl2 on #901)]"
+sk_has "$nd_as" 'depends on unmerged work the seat cannot avoid' && nd_miss="$nd_miss [assign's stop list still stops on unmerged work (tl2 on #901)]"
+sk_has "$nd_as" '- The issue has no acceptance criteria. (Unmerged work it depends on goes on the `Needs:` line.)' || nd_miss="$nd_miss [assign's stop list: unmerged work goes on Needs:]"
+sk_has "$nd_st" 'Stop and tell the EM if a dependency is not merged.' && nd_miss="$nd_miss [start-task still stops on any unmerged dependency]"
+[ -z "$nd_miss" ] && ok "assign writes a Needs: line after Branch: (per dependency, never only after #A merges) and no longer stops on an unmerged dependency; start-task waits with Status: waiting: on open needs, and for the EM on a dependency the brief does not name (#314)" \
+  || bad "the brief's Needs: line in assign and start-task (#314):$nd_miss"
 e2e_end=skills # the last line: test/e2e.sh checks that the file ran to here

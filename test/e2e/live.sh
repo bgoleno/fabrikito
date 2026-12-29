@@ -385,6 +385,11 @@ sw_probe() {
   case $1 in
     has-session) swt has-session -t '=swa' ;;
     show-environment) swt show-environment -t '=swa' >/dev/null ;;
+    # up's set-environment -g -u FABRIKITO_SEAT (#423): the set and the removal both land on the -S server only.
+    set-environment) tmux -S $SWB set-environment -g SW319 b && swt set-environment -g SW319 a \
+      && [ "$(tmux -S $SWA show-environment -g SW319)" = SW319=a ] && [ "$(tmux -S $SWB show-environment -g SW319)" = SW319=b ] \
+      && swt set-environment -g -u SW319 && ! tmux -S $SWA show-environment -g SW319 >/dev/null 2>&1 \
+      && [ "$(tmux -S $SWB show-environment -g SW319)" = SW319=b ] && tmux -S $SWB set-environment -g -u SW319 ;;
     list-sessions) l=$(swt list-sessions -F '#{session_name}') && echo "$l" | grep -qx swa && ! echo "$l" | grep -qx swb ;;
     new-session) swt new-session -d -s swn -x 80 -y 20 && tmux -S $SWA has-session -t '=swn' && ! tmux -S $SWB has-session -t '=swn' 2>/dev/null ;;
     send-keys) rm -f "$SWKEYS"; swt send-keys -t '=swa:' C-u "echo sw-319-keys > $SWKEYS" Enter || return 1
@@ -466,7 +471,8 @@ $LE down "$le329" >/dev/null 2>&1 || bad "test cleanup: live-env down $le329"
 # A run-exclusive inside a live environment takes the environment's own lock (#348), never the host's: a
 # throwaway seat that reaches a gate there would otherwise take a ticket in the host's queue and wait behind
 # the real team's runs. The host's lock here is a stand-in, held by a run that waits for a mark, and the
-# caller names it under both variables (#273). lrx [cmd...]: run-exclusive through live-env run (after cmd,
+# caller names it under both variables (#273). No case here starts a run-exclusive with FABRIKITO_RUN_LOCK
+# unset: a lib since 0.5.0 reads no old name (#911), so that run would go to the host's real default lock. lrx [cmd...]: run-exclusive through live-env run (after cmd,
 # such as env -u), bounded to 10 seconds; lq is the stand-in's queue count before, at most while it ran, and
 # after (0|0|0 when it never queued there), and lheld the lock the inner command was run under.
 lrl=$T/le-rl/run-exclusive.lock; mkdir -m 700 $T/le-rl; lle=$lereal/lock/run-exclusive.lock
@@ -489,9 +495,6 @@ if [ -e $T/le-rl.held ]; then
   lrx
   [ "$lq" = "0|0|0" ] && [ "$lheld" = "$lle" ] && ok "live-env run: a run-exclusive inside it runs under the environment's own lock, and never queues in the host's (its queue listed before, during and after: 0|0|0)" \
     || { bad "live-env run-exclusive and the host's lock (queue before|during|after: $lq; run under: ${lheld:-not run})"; cat $T/le-rx.err | tail -3; }
-  lrx env -u FABRIKITO_RUN_LOCK
-  [ "$lq" = "0|0|0" ] && [ "$lheld" = "$lle" ] && ok "live-env run: a run-exclusive inside it that reads only the old FACTORY_RUN_LOCK never queues in the host's lock either" \
-    || { bad "live-env run-exclusive with the old variable only (queue before|during|after: $lq; run under: ${lheld:-not run})"; cat $T/le-rx.err | tail -3; }
 else
   bad "live-env lock cases: the stand-in host lock was not taken"
 fi
@@ -665,6 +668,11 @@ out=$(PATH=$T/nomktemp:$PATH TMPDIR=$E2L TEST_VOLUME=$VOL $SRC/test/e2e.sh 2>&1)
 out=$($SRC/test/e2e-exit-trap.sh 2>&1); rc=$?
 [ $rc = 0 ] && echo "$out" | grep -qE '^e2e-exit-trap: [1-9][0-9]* checks, 0 failed$' \
   && ok "test/e2e-exit-trap.sh: the exit trap and the cleanup of test/e2e.sh reach no tmux server but the run's own, and a child that exits early cleans up nothing" || { bad "test/e2e-exit-trap.sh (rc=$rc)"; echo "$out"; }
+# test/e2e.sh's lanes (#146), by test/e2e-lanes.sh: E2E_JOBS runs of a stub tree, with the same stand-ins, so they
+# reach no tmux server either. A script of its own, so that it can run alone, on old code too.
+out=$($SRC/test/e2e-lanes.sh 2>&1); rc=$?
+[ $rc = 0 ] && echo "$out" | grep -qE '^e2e-lanes: [1-9][0-9]* checks, 0 failed$' \
+  && ok "test/e2e-lanes.sh: E2E_JOBS counts each area once, in the lane that owns it, and fails the run for a lane that ends without a RESULT line" || { bad "test/e2e-lanes.sh (rc=$rc)"; echo "$out"; }
 # What test/e2e.sh refuses at entry and which repositories its setup may act on, by test/e2e-entry.sh: nested
 # runs again, with stand-ins that record what a run makes, removes and hands to git, and a stand-in git that
 # acts only inside the test's own folders. A script of its own for the same reason.

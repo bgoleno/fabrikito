@@ -23,6 +23,8 @@
 #   migrate [role...]          remove clean worktrees that are not under the configured storage
 #                              volume, so `up` recreates them there (stop the seat first)
 #   down --yes [role...]       kill seats (worktrees are kept)
+#   notify <PR> <head> <reason> tell the owner, through the notifier up recorded (notify: in the team file), that a
+#                              PR needs them or was merged; from a seat whose role has may_merge: true (docs/commands.md)
 #   pause [--yes] [--force]    stop the whole team so it can resume on another host: refuses while a seat has
 #                              work not pushed or no Status: note, or a run of the team's holds the run lock;
 #                              then runs down and writes a resume record per worktree seat (docs/commands.md)
@@ -58,7 +60,7 @@
 set -euo pipefail
 
 # This file may be run through a symlink (relative or absolute, a chain of links, from any folder, #263):
-# follow the links to the real file before looking for lib/ next to it, as factory.sh does. A path that
+# follow the links to the real file before looking for lib/ next to it. A path that
 # loops is refused: the shell cannot start such a link at all, so the limit is a guard, not a case that
 # an e2e run can reach.
 src=${BASH_SOURCE[0]} hops=0
@@ -296,7 +298,7 @@ cfg() { ruby "$RB" "$CONFIG" "$@"; }
 # stops up, migrate and check, which would make or start something there or say all is well, but not
 # the commands that stop, list or message a running team: they warn and go on (#410).
 case ${1:-} in
-  down | status | say | flush | attach | view | titles) cfg validate --missing-project-ok ;;
+  down | status | say | flush | attach | view | titles | notify) cfg validate --missing-project-ok ;;
   *) cfg validate ;;
 esac
 
@@ -361,9 +363,11 @@ check_role() {
 # seat name's spaces twice and one between, and then its second half is the seat's name as printed and the first
 # the session's (tl on #721). The seat's name holds no '#' (lib/team_config.rb refuses one), so the only character
 # the format reads in it is %, doubled for strftime.
-seat_sid() {
-  local sess out id rest h sp
-  sess=$(session "$1")
+seat_sid() { name_sid "$(session "$1")"; }
+# name_sid <session name>: seat_sid's lookup for a session given by name, which the memory watcher's session
+# (memw_sid, #423) shares.
+name_sid() {
+  local sess=$1 out id rest h sp
   out=$(tmux_call -u display-message -p -t "=$sess:" "#{session_id} #{session_name} ${sess//\%/%%}" 2>/dev/null) || return 1
   id=${out%% *}; rest=${out#* }
   session_id_ok "$id" || return 1
@@ -736,6 +740,123 @@ watch_notice() {
   for r in $ROLES; do alive "$r" && { now=running; break; }; done
   watch_rb notice "$WATCH_DIR" "$now" 2>/dev/null || true
 }
+# The memory watcher (#423, lib/resources.rb, docs/design-resources.md section 4): not the watcher of the server
+# above, and kept apart from it by name and by files (its log is <state>/resources.log, outside <state>/watch). It
+# runs in a tmux session of its own on the team's server, <prefix>-watch, which lib/team_config.rb keeps from
+# every role (the role ids watch and fabrikito, and the session name). It is no seat: its session sets no
+# TEAM_ROLE (so it is no leftover seat to down, and say, view and attach, which act on roles, never reach it), and
+# sets TEAM_MEMORY_WATCH=1 with the team's TEAM_STATE_REAL, TEAM_STATE_HEX and TEAM_GITHUB, which make it this
+# team's (memw_ours).
+MEMW_SESS="$PREFIX-watch"
+# memw_ours <session id>: whether that session is this team's memory watcher: TEAM_MEMORY_WATCH=1, no TEAM_ROLE,
+# its repository this team's, and its state folder this team's (by the hex copy when it has one, as
+# leftover_values reads it). Read by the session's id, never by its name (#461).
+# The team file is not compared, unlike leftover_values: the watcher belongs to the state folder, of which there is
+# one watcher, as of the server watcher. A second team file is kept from this state folder by its record
+# (refuse_state_other_team), and a team file that moved or was renamed and is let in with --state-from-env must
+# still find and stop the watcher its old path started: compared, up could not start one (the session name is
+# taken) and down would leave it running.
+memw_ours() {
+  local env line mw="" st="" hx="" gh="" role=0 mine
+  session_id_ok "$1" || return 1
+  env=$(tmux_call -u show-environment -t "$1" 2>/dev/null) || return 1
+  while IFS= read -r line; do
+    case $line in
+      TEAM_MEMORY_WATCH=*) mw=${line#*=} ;;
+      TEAM_STATE_REAL=*) st=${line#*=} ;;
+      TEAM_STATE_HEX=*) hx=${line#*=} ;;
+      TEAM_GITHUB=*) gh=${line#*=} ;;
+      TEAM_ROLE=*) role=1 ;;
+    esac
+  done <<<"$env"
+  [ -z "$hx" ] || st=$(unhex "$hx" 2>/dev/null) || return 1
+  [ "$mw" = 1 ] && [ $role = 0 ] && [ -n "$st" ] && [ "$gh" = "$GITHUB" ] || return 1
+  [ "$st" = "$STATE" ] && return 0
+  mine=$(real_path "$STATE") || mine=""
+  [ -n "$mine" ] && [ "$st" = "$mine" ]
+}
+# memw_sid: the id of this team's memory watcher session (named exactly <prefix>-watch, and memw_ours); nothing,
+# and status 1, when it is not running.
+memw_sid() { local id; id=$(name_sid "$MEMW_SESS") && memw_ours "$id" && printf '%s\n' "$id"; }
+# memw_pane: "<pane_dead> <pane_pid> <pane_tty>" of the memory watcher's pane, the first of its session: the lowest
+# pane id, new-session's (ids only grow on a server). Read over every window of the session (-s): without -s,
+# list-panes reads only the current window, so a window the owner opens there would stand for the watcher's (tl on
+# #885). Status 1 when the session is not running or not this team's watcher's (memw_sid), 2 when its panes could
+# not be read. A live pane has a pid; a dead one may have none: tmux 3.8 gives a dead pane an empty pane_pid.
+memw_pane() {
+  local id out
+  id=$(memw_sid) || return 1
+  out=$(tmux_call list-panes -s -t "$id:" -F '#{pane_id} #{pane_dead} #{pane_pid} #{pane_tty}' 2>/dev/null) || return 2
+  out=$(printf '%s\n' "$out" | sed -n -e 's/^%\([0-9][0-9]*\) \(0 [1-9][0-9]* .*\)$/\1 \2/p' -e 's/^%\([0-9][0-9]*\) \(1 [0-9]* .*\)$/\1 \2/p' | sort -n -k1,1 | head -1)
+  [ -n "$out" ] || return 2
+  printf '%s\n' "${out#* }"
+}
+# memw_pid: the pid of the memory watcher's process, its pane's own: its command execs into ruby (memw_ensure).
+# Status 1 when its session is not running or its pane is dead: a remain-on-exit (the user's tmux config, or set
+# on the window) keeps the session after the watcher ends, with the ended pid in pane_pid, so that pid alone does
+# not say it runs (tl on #876). Status 2 when its panes could not be read: that says nothing of the watcher, so
+# up does not end its session for it and status does not call its pane dead (tl on #885).
+memw_pid() {
+  local line
+  line=$(memw_pane) || return $?
+  [ "${line%% *}" = 0 ] || return 1
+  line=${line#* }
+  printf '%s\n' "${line%% *}"
+}
+# memw_ensure: at the end of up, the memory watcher's session when a seat of the team runs and the session does
+# not. The command typed nowhere: tmux runs it with the default shell's -c, as a constant that holds no byte of a
+# path (the paths go in the session's environment as data, as each seat's TEAM_LAUNCH does, #562). That shell execs
+# bash, and bash execs ruby, so the pane's process is the watcher and the session ends with it. The ruby is the one
+# up runs. --disable=rubyopt: the pane has the server's environment, so a RUBYOPT there (from the shell that started
+# the server, or a set-environment -g) would load code into the watcher, which reads every seat's processes now and
+# signals them in a later part of #423 (sec2 on #876). For the same reason BASH_ENV and ENV are set empty in the
+# session's environment: a non-interactive bash, the -c shell when bash is the default and the bash it execs,
+# sources the file BASH_ENV names before its command; ENV is the same for an interactive sh, emptied too (sec on
+# #885).
+# A guarded run (#353; $1, cmd_up's guard: the tmux guard's folder, or nothing): the session starts as a seat's
+# pane does there (#900). Its command is given as separate arguments, which no shell reads: the bash up runs
+# under, with --noprofile --norc, where the default shell's -c would read its own startup files (zsh's .zshenv)
+# and could put another tmux first on PATH. The guard is first on PATH, set twice as for a seat (the first pane
+# of a session gets the PATH of the client that asked for it, whatever -e says), and the guard's variables come
+# with it, so a tmux the watcher, or a say it runs, finds is the guard. PROMPT_COMMAND is emptied as for a seat,
+# though this bash is not interactive and does not run it. Any other run starts the watcher as before.
+# The limits are the team file's (limits.watch.interval and each seat's, #422), read here once: they do not change
+# under a running team (docs/design-resources.md section 3).
+memw_ensure() {
+  local guard=${1:-} r any=0 ruby iv lim sreal shex fhex mid mrc
+  local -a senv
+  for r in $ROLES; do alive "$r" && { any=1; break; }; done
+  [ "$any" = 1 ] || return 0
+  if mid=$(memw_sid); then
+    mrc=0; memw_pid >/dev/null || mrc=$?
+    [ $mrc = 0 ] && return 0
+    [ $mrc = 2 ] && { echo "warning: the panes of the memory watcher's session $MEMW_SESS could not be read, so up leaves the session as it is; $SELF_Q -c $CONFIG_Q status shows it" >&2; return 0; }
+    # Its pane is dead (memw_pid): the session is this team's watcher's (memw_sid checked it), and holds no
+    # process, so up ends it and starts the watcher again in a new one.
+    tmux_call kill-session -t "$mid" 2>/dev/null || { echo "warning: the memory watcher's session $MEMW_SESS holds a dead pane, and up could not end it; $SELF_Q -c $CONFIG_Q up tries again" >&2; return 0; }
+  fi
+  ruby=$(command -v ruby) && iv=$(cfg watch_interval) && lim=$(cfg watch_limits) || { echo "warning: could not start the memory watcher (ruby, or the team file's limits, could not be read); $SELF_Q -c $CONFIG_Q up starts it again" >&2; return 0; }
+  sreal=$(real_path "$STATE") || sreal=$STATE
+  shex=$(hex_of "$sreal") || shex=""
+  fhex=$(hex_of "$CONFIG") || fhex=""
+  senv=(-e TEAM_MEMORY_WATCH=1 -e BASH_ENV= -e ENV= -e "TEAM_CONFIG=$CONFIG" -e "TEAM_CONFIG_HEX=$fhex" -e "TEAM_SCRIPT=$SELF" ${TEAM_STATE_DIR+-e "TEAM_STATE_DIR=$STATE"}
+    -e "TEAM_STATE_REAL=$sreal" -e "TEAM_STATE_HEX=$shex" -e "TEAM_GITHUB=$GITHUB"
+    -e "TEAM_WATCH_RUBY=$ruby" -e "TEAM_WATCH_RB=$HERE/lib/resources.rb" -e "TEAM_WATCH_STATE=$STATE" -e "TEAM_WATCH_INTERVAL=$iv" -e "TEAM_WATCH_LIMITS=$lim")
+  local cmd='exec "$TEAM_WATCH_RUBY" --disable-gems --disable=rubyopt "$TEAM_WATCH_RB" watch' st=0
+  if [ -n "$guard" ]; then
+    PATH="$guard:$PATH" tmux_call new-session -d -s "$MEMW_SESS" -c "$STATE" -x 200 -y 20 "${senv[@]}" \
+      -e "PATH=$guard:$PATH" -e "TMUX_GUARD_DIR=$guard" -e "TMUX_GUARD_ROOTS=$TMUX_GUARD_ROOTS" -e PROMPT_COMMAND= \
+      ${TMUX_GUARD_REAL+-e "TMUX_GUARD_REAL=$TMUX_GUARD_REAL"} ${TMUX_GUARD_LOG+-e "TMUX_GUARD_LOG=$TMUX_GUARD_LOG"} \
+      "$BASH" --noprofile --norc -c "$cmd" 2>/dev/null || st=1
+  else
+    tmux_call new-session -d -s "$MEMW_SESS" -c "$STATE" -x 200 -y 20 "${senv[@]}" "exec bash -c '$cmd'" 2>/dev/null || st=1
+  fi
+  if [ $st = 0 ]; then
+    echo "start  memory watcher -> tmux session $MEMW_SESS (every ${iv}s; its log: $(log_field "$STATE")/resources.log)"
+  else
+    echo "warning: could not start the memory watcher's session $MEMW_SESS; $SELF_Q -c $CONFIG_Q up starts it again" >&2
+  fi
+}
 # After up's new-session in own mode (#320): the server ends with its last session (exit-empty, tmux's default,
 # set again here as the user's tmux config may turn it off), so down never stops a server itself; its pid goes to
 # <socket folder>/server.pid, for status and for whatever later stops a server that hangs (#310). Written
@@ -776,6 +897,9 @@ out_to() { local f=$1; shift; { "$@" >"$f" 2>&6 6>&-; } 6>&2 2>/dev/null; }
 # launcher. Only in own mode: the default server is the user's, started by them.
 tmux_call_fresh() (
   local v ut tt ct cc=${CLAUDECODE:-}
+  # A seat's marker (#423) names that seat alone: a server started from a seat's shell must not hand it to every
+  # pane of this team, on either kind of server. Each seat's launch script exports its own.
+  unset FABRIKITO_SEAT
   if [ -n "$OWN_SOCK_DIR" ]; then
     # ${TMPDIR:-}: under set -u, bash 4 and later stop at an unset TMPDIR (tl on #593); bash 3.2 lets it through.
     ut=${TMPDIR:-}; tt=${TEAM_TMPDIR:-}; ct=${CLAUDE_CODE_TMPDIR:-}
@@ -799,7 +923,8 @@ tmux_call_fresh() (
         CLAUDE_CODE_SESSION_ID | CLAUDE_CODE_SESSION_ATTENDED | CLAUDE_CODE_MESSAGING_SOCKET) unset "$v" ;;
         CLAUDE_CODE_MESSAGING_TOKEN | CLAUDE_CODE_DISABLE_AUTO_MEMORY) unset "$v" ;;
         # A run-exclusive holder's marker (lib/run_exclusive.rb, held_by_parent?): it counts while that pid lives,
-        # whoever carries it, so every seat's run-exclusive would skip the host lock (tl on #593).
+        # whoever carries it, so every seat's run-exclusive would skip the host lock (tl on #593). The old name is
+        # read by no run-exclusive since 0.5.0 (#911), but a 0.4.0 run still sets it, and an older checkout's reads it.
         FABRIKITO_RUN_EXCLUSIVE_HELD | FACTORY_RUN_EXCLUSIVE_HELD) unset "$v" ;;
         # The user's claude.ai sign-in, which Claude Code's docs name as theirs to set: it stays.
         CLAUDE_CODE_OAUTH_*) ;;
@@ -1818,7 +1943,7 @@ install_line() {
 }
 
 cmd_check() {
-  local r on="not mounted" d real users how t fs fs_type fs_warn="" fs_note=""
+  local r on="not mounted" d real users how t fs fs_type fs_warn="" fs_note="" own
   volume_ok && on="mounted"
   # Linux (docs/design-linux.md, section 3): the volume's file-system type, and two warnings, neither a
   # refusal. A volume that is / is always mounted, so the line says the proof can detect no missing disk.
@@ -1855,6 +1980,9 @@ cmd_check() {
   prompts_warn=$(cfg get prompts.warning)
   [ -z "$prompts_warn" ] || echo "$prompts_warn"
   echo "reviews   : $(cfg get review.summary)"
+  # The owner's notifier (#830): its program and time limit. Every seat has an Edit deny on the program.
+  notify_s=$(cfg get notify.summary)
+  if [ "$notify_s" = none ]; then echo "notify    : none"; else echo "notify    : $notify_s, with an Edit deny on the program in every seat"; fi
   hooks_note=$(cfg get hooks.note)
   [ -z "$hooks_note" ] || echo "hooks     : $hooks_note"
   echo "bootstrap : ${BOOTSTRAP:-none}$([ -n "$BOOTSTRAP" ] && echo ' (run in each new worktree before its seat starts)')"
@@ -1955,6 +2083,14 @@ EOF
   echo
   cfg permissions_report
   cfg warnings
+  # The running seats of this team whose team file or prompt files changed since their start (#331), as
+  # status names them. A notice, not a finding: check still ends with valid.
+  own=""
+  for r in $ROLES; do
+    alive "$r" || continue
+    [ -n "$(foreign_session "$r")" ] || own="$own $r"
+  done
+  drift_notices $own
   echo "valid."
 }
 
@@ -1968,6 +2104,12 @@ cmd_up() {
       *) args="$args $a" ;;
     esac
   done
+  # A seat marker up inherits (#423: up run from a seat, for another team or a throwaway one) is another seat's,
+  # and nothing up starts may carry it. The server watcher (watch_ensure) detaches with up's own environment
+  # (Process.daemon), and a process with a seat's marker whose parent is launchd or init is what the memory
+  # watcher will take for that seat's detached job. Dropped here, before up starts anything; each seat's launch
+  # script exports its own.
+  unset FABRIKITO_SEAT
   # Before anything else, tmux included: the refusal must not depend on what a tmux call would do.
   [ "$default_ok" = 1 ] || refuse_default_tmux up "start seats"
   refuse_state_mismatch up "$state_ok"
@@ -1982,6 +2124,21 @@ cmd_up() {
   echo "state     : $(log_field "$STATE") ($(cfg get state.source))"
   if [ -n "${TEAM_STATE_DIR+set}" ] && config_in_teams; then
     echo "ATTENTION the state folder comes from TEAM_STATE_DIR in the environment, not from the team file $(log_field "$CONFIG"), which is in $(log_field "$HERE/teams")/ (where real teams are kept): settings, prompts, notes and the message log go there, and the seats' rules are computed from it. If that is not meant: stop the seats this up starts ($SELF_Q -c $CONFIG_Q down --yes, from this same shell and with the same flags), unset TEAM_STATE_DIR, and run up again."
+  fi
+  # A guarded run (#353): a run of the tests under their tmux guard (test/guard/tmux), which test/e2e.sh and
+  # test/live-env.sh run put first on PATH and name in TMUX_GUARD_DIR. Only when all of it holds: the guard's
+  # roots are set, the folder is one whole absolute PATH entry (no colon, no line break or other control
+  # character), and the tmux this up itself finds is the file in it. Then each seat's pane, its program and its
+  # tool calls are given the guard first on PATH, whatever the user's shell startup files do to PATH. Any other
+  # run, a normally started team first of all, starts its seats as it always did.
+  # A run that has the roots and names a folder that cannot be one PATH entry is stopped here, before any seat
+  # is started (sec on #353): it meant to be guarded, and its seats would run without the guard.
+  local guard=""
+  if [ -n "${TMUX_GUARD_ROOTS:-}" ] && [ -n "${TMUX_GUARD_DIR:-}" ]; then
+    case $TMUX_GUARD_DIR in
+      *:* | *[[:cntrl:]]* | [!/]*) die "TMUX_GUARD_DIR ($(log_field "$TMUX_GUARD_DIR")) cannot be used as the folder of the tests' tmux guard: it must be an absolute path with no colon and no control character. No seat was started, as its tmux would not be the guard. Start the run through test/live-env.sh run, or unset TMUX_GUARD_DIR for a run without the guard." ;;
+      *) if a=$(command -v tmux 2>/dev/null) && [ "$a" -ef "$TMUX_GUARD_DIR/tmux" ]; then guard=$TMUX_GUARD_DIR; fi ;;
+    esac
   fi
   roles=${args:-$ROLES}
   command -v tmux >/dev/null || die "tmux not found$(host_hint tmux)"
@@ -2029,6 +2186,16 @@ cmd_up() {
     dirname "$CLAUDE_COPY"
     for a in $hdirs; do echo "$STATE/$a"; done
     printf '%s\n' "$ndir" "$tdir")
+  # The turn record of each seat this up starts (#315), which it removes just before that seat starts: here,
+  # before any seat starts, anything at it that rm -f cannot take away (a folder) is refused, so the refusal does
+  # not come between two seats. A link or a file is removed there, by name.
+  for r in $roles; do
+    if alive "$r"; then continue; fi
+    t="$STATE/turns/$r"
+    if [ -e "$t" ] && [ ! -L "$t" ] && [ ! -f "$t" ]; then
+      die "$t is not a file (a folder, or something else): up removes a seat's turn record when it starts the seat. Remove it, then run up again"
+    fi
+  done
   # State files are for the owner only, whatever umask up runs under: the state folder holds every seat's
   # prompt, settings and notes and the message log. mkdir -m sets the mode only on a folder it creates,
   # so chmod takes group and other permission off one that was there too. It takes nothing else: the
@@ -2089,6 +2256,11 @@ cmd_up() {
   # Project settings that set where requests go, a credential or a command (#591): the main checkout once, before
   # any seat starts, then each seat below once its folder is there (a worktree is made just before). A warning only.
   cfg project_settings
+  # The seat marker (#423): a FABRIKITO_SEAT in the global environment of a server that already runs (one started
+  # from a seat's shell, or set there by hand) would reach every pane started from now on, so it goes before any
+  # seat starts. Each seat's launch script then exports its own. A server up starts itself has none
+  # (tmux_call_fresh). A server that does not answer has nothing to drop.
+  if tmux_call has-session 2>/dev/null; then tmux_call set-environment -g -u FABRIKITO_SEAT 2>/dev/null || true; fi
   # Roles start in the order given (file order by default).
   for r in $roles; do
     sess=$(session "$r")
@@ -2105,7 +2277,19 @@ cmd_up() {
       case " $UP_REFUSED " in *" $r "*) continue ;; esac
     fi
     [ -d "$dir" ] || die "working directory $dir does not exist"
+    # What this seat is started with (#331): digests of the team file and of the prompt files it names, for
+    # status and check to compare with the files there later (drift_notices). Written before this seat's
+    # settings, prompt and launch script are made from those files, so a change that lands between the two
+    # gives a notice, not none (what up read before this line, the roster and the seat's folder, is not held
+    # to that), and only for a seat that is started: one that runs keeps the record of its own start (the
+    # skip above).
+    cfg write_start_record "$r" || exit 1
+    # The seat's turn state (#315) from before this start goes: the new session writes its own. By its exact path,
+    # in a folder checked above to be a real one; rm -f removes a link itself, never what it points at.
+    rm -f "$STATE/turns/$r" 2>/dev/null || die "could not remove the old turn record $STATE/turns/$r"
     cfg project_settings "$r"
+    # A fabrikito: skill the seat lists and cannot load (#294), as check names it. A warning only.
+    cfg skill_warnings "$r"
     args_q=""
     while IFS= read -r a; do args_q="$args_q $(printf '%q' "$a")"; done < <(cfg claude_args "$r")
 
@@ -2116,6 +2300,19 @@ cmd_up() {
     rm -f "$settings" 2>/dev/null || die "could not remove the old file $settings"
     out_to "$settings" cfg settings "$r" || die "could not write the settings file $settings"
     chmod 0444 "$settings" 2>/dev/null || die "could not make the settings file $settings read-only"
+
+    # The seat's MCP config (#242), the servers its role is granted and no other. The old file is removed by its
+    # exact path at every start, and a new one is kept only for a seat with a grant: a seat that lost its grant
+    # has no file left, and one that gained it has the new one, so a change to the grants holds from the seat's
+    # next up. The seat's --mcp-config names this path (claude_args), so the file is there before the launch.
+    mcpf="$STATE/mcp/$r.json"
+    rm -f "$mcpf" 2>/dev/null || die "could not remove the old file $mcpf"
+    out_to "$mcpf" cfg mcp_config "$r" || die "could not write the MCP config file $mcpf"
+    if [ -s "$mcpf" ]; then
+      chmod 0444 "$mcpf" 2>/dev/null || die "could not make the MCP config file $mcpf read-only"
+    else
+      rm -f "$mcpf" 2>/dev/null || die "could not remove the empty file $mcpf"
+    fi
 
     # The prompt, the kickoff and the launch script are removed by their exact paths too, before
     # each is written: > follows a link at the file, so up would write wherever a link a seat put
@@ -2167,6 +2364,27 @@ cmd_up() {
         echo "# seat's CLAUDE_CODE_TMPDIR out of its server even when TMPDIR was changed or unset since (sec on #644)."
         printf 'export TEAM_TMPDIR=%q\n' "$t"
       fi
+      if [ -n "$guard" ]; then
+        echo '# A guarded run (#353): the tmux guard of the tests is first on PATH again here, after whatever the'
+        echo "# pane's shell and the bash that runs this script read at startup. TEAM_TMUX_GUARD names its folder to"
+        echo '# the session start hook, which puts it first for the Bash tool too (lib/session_start.sh).'
+        echo '# BASH_ENV and ENV name a file that every bash or sh script the seat runs would read at its start, after'
+        echo '# this export: unset, so that no such file puts another tmux first (sec on #353).'
+        echo 'unset BASH_ENV ENV'
+        printf 'export PATH=%q:"$PATH"\n' "$guard"
+        printf 'export TEAM_TMUX_GUARD=%q\n' "$guard"
+        echo '# TMUX_GUARD_DIR too: an up run from inside this seat is then a guarded run as well (#353).'
+        printf 'export TMUX_GUARD_DIR=%q\n' "$guard"
+        printf 'export TMUX_GUARD_ROOTS=%q\n' "$TMUX_GUARD_ROOTS"
+        [ -z "${TMUX_GUARD_REAL+set}" ] || printf 'export TMUX_GUARD_REAL=%q\n' "$TMUX_GUARD_REAL"
+        [ -z "${TMUX_GUARD_LOG+set}" ] || printf 'export TMUX_GUARD_LOG=%q\n' "$TMUX_GUARD_LOG"
+      else
+        echo '# No guarded run (#353): the seat must not take the mark of one from the tmux server it starts on.'
+        echo 'unset TEAM_TMUX_GUARD'
+      fi
+      echo "# The seat's marker (#423, docs/design-resources.md section 4, rule 3): <state folder>:<role>. It is for the"
+      echo "# memory watcher, which will count a process whose parent is launchd as this seat's when its environment holds it."
+      printf 'export FABRIKITO_SEAT=%q\n' "$sreal:$r"
       printf 'claude_bin=%q\n' "$CLAUDE_COPY"
       echo 'if [ -n "$wrapper" ] && [ -x "$wrapper" ]; then run=("$wrapper" "$claude_bin"); else run=("$claude_bin"); fi'
       printf '"${run[@]}"%s --settings %q -n %q \\\n' "$args_q" "$settings" "$sess"
@@ -2193,9 +2411,34 @@ cmd_up() {
     # environment as data, and the typed line is a constant that holds no byte of it. Single quotes keep that
     # line as it is in sh, bash, zsh and fish (fish takes no variable as a command name, so the line does not
     # run "$TEAM_LAUNCH" itself); the bash it starts expands the variable once, quoted, and becomes the script.
-    tmux_call_fresh new-session -d -s "$sess" -c "$dir" -x 220 -y 50 \
-      -e "TEAM_ROLE=$r" -e "TEAM_CONFIG=$CONFIG" -e "TEAM_SCRIPT=$SELF" ${TEAM_STATE_DIR+-e "TEAM_STATE_DIR=$STATE"} \
-      -e "TEAM_STATE_REAL=$sreal" -e "TEAM_STATE_HEX=$shex" -e "TEAM_CONFIG_HEX=$fhex" -e "TEAM_GITHUB=$GITHUB" -e "TEAM_LAUNCH=$launch"
+    # A guarded run (#353) gives the pane a command of its own, as separate arguments so that no shell reads
+    # them: the bash up runs under, reading no startup file, where the user's login shell would build PATH again
+    # from its own and lose the guard. The guard is first on PATH there and its variables come with it. PATH is
+    # set twice: tmux gives the first pane of a session made this way the PATH of the client that asked for it,
+    # whatever -e says (seen on tmux 3.4 and 3.8a), and -e is what the session's later panes get.
+    # BASH_ENV and ENV are emptied for the pane: the file they name is read by the bash that the typed line
+    # starts, by the launch script and by every bash or sh script run from the pane, each time after PATH was
+    # set, so it could put another tmux first (sec on #353). The launch script unsets them for the seat.
+    # PROMPT_COMMAND is emptied too: the pane's bash is interactive and runs it before each prompt, whatever
+    # --noprofile and --norc keep it from reading, so one left in the tmux server's environment could put
+    # another tmux first there (tl on #866). A function exported into that environment is not held: bash
+    # imports it whatever these options say, and one named for any command could stand in for it, not only
+    # one named tmux (docs/testing.md, The tmux guard). TMUX_GUARD_DIR goes to the seat so that an up run
+    # from inside it is guarded as well, where the server's environment may hold none or another.
+    address_clear "$r"
+    if [ -n "$guard" ]; then
+      PATH="$guard:$PATH" tmux_call_fresh new-session -d -s "$sess" -c "$dir" -x 220 -y 50 \
+        -e "TEAM_ROLE=$r" -e "TEAM_CONFIG=$CONFIG" -e "TEAM_SCRIPT=$SELF" ${TEAM_STATE_DIR+-e "TEAM_STATE_DIR=$STATE"} \
+        -e "TEAM_STATE_REAL=$sreal" -e "TEAM_STATE_HEX=$shex" -e "TEAM_CONFIG_HEX=$fhex" -e "TEAM_GITHUB=$GITHUB" -e "TEAM_LAUNCH=$launch" \
+        -e "PATH=$guard:$PATH" -e "TEAM_TMUX_GUARD=$guard" -e "TMUX_GUARD_DIR=$guard" -e "TMUX_GUARD_ROOTS=$TMUX_GUARD_ROOTS" \
+        -e BASH_ENV= -e ENV= -e PROMPT_COMMAND= \
+        ${TMUX_GUARD_REAL+-e "TMUX_GUARD_REAL=$TMUX_GUARD_REAL"} ${TMUX_GUARD_LOG+-e "TMUX_GUARD_LOG=$TMUX_GUARD_LOG"} \
+        "$BASH" --noprofile --norc -i
+    else
+      tmux_call_fresh new-session -d -s "$sess" -c "$dir" -x 220 -y 50 \
+        -e "TEAM_ROLE=$r" -e "TEAM_CONFIG=$CONFIG" -e "TEAM_SCRIPT=$SELF" ${TEAM_STATE_DIR+-e "TEAM_STATE_DIR=$STATE"} \
+        -e "TEAM_STATE_REAL=$sreal" -e "TEAM_STATE_HEX=$shex" -e "TEAM_CONFIG_HEX=$fhex" -e "TEAM_GITHUB=$GITHUB" -e "TEAM_LAUNCH=$launch"
+    fi
     # A pid file that could not be written stops up (#790), but only once this seat is started: its session
     # is made, and one left at a shell would be skipped by the next up as a seat that exists. That stop also
     # skips what up does after its loop (the check for a seat held at a startup dialog, and watch_ensure), so
@@ -2213,21 +2456,30 @@ cmd_up() {
     tmux_call send-keys -t "$tg" "bash -c 'exec \"\$TEAM_LAUNCH\"'" Enter
     echo "start  $r: $(title "$r") -> tmux session $sess ($(log_field "$dir"))"
     started=$((started + 1))
+    # The owner's notifier (#830): up records it for a role with may_merge: true, and every send uses that record.
+    # Only from outside every seat: a seat that follows a notice and restarts such a role must not change it.
+    if [ "$(cfg role "$r" may_merge)" = true ]; then
+      if in_seat; then echo "notify $r: up runs inside a seat, or cannot tell that it does not, so the notifier it recorded before is left as it is: to record it, run up of $r from a terminal outside tmux"
+      else cfg notify_write_record || exit 1; fi
+    fi
     [ -z "$pidw" ] || die "$pidw"
     sleep 1
   done
   # A seat started in a folder Claude Code has not seen stops at a trust dialog (and the first
-  # bypass-permissions run at a warning) until a human answers once. Say which seats those are.
+  # bypass-permissions run at a warning) until a human answers once. Say which seats those are, with an attach
+  # command that names the team file, as status's list does (#232).
   sleep 6
   echo
   for r in $roles; do
     alive "$r" || continue
     if [ "$(box_state "$r" | cut -f1)" != empty ]; then
-      echo "ATTENTION $r is not at its input box (a startup dialog?): $SELF_Q attach $r, answer it, detach (ctrl-b d)"
+      echo "ATTENTION $r is not at its input box (a startup dialog?): $SELF_Q -c $CONFIG_Q attach $r, answer it, detach (ctrl-b d)"
     fi
   done
   # The watcher of the server the seats run on (#324): started now if none runs, also when no seat started.
   watch_ensure
+  # The memory watcher (#423): started now if a seat runs and its session does not, also when no seat started.
+  memw_ensure "$guard"
   echo "Attach with: $SELF_Q attach <role>"
   # Show the team: one iTerm tab with every running seat. A failure here never fails `up`.
   if [ "$started" -gt 0 ] && [ "$want_view" = 1 ] && [ "$VIEW_ITERM" = true ] && [ "${TEAM_VIEW:-1}" != 0 ] && [ "$FAB_OS" != macos ]; then
@@ -2422,7 +2674,7 @@ cmd_view() {
 }
 
 cmd_status() {
-  local r sess where d dq pid
+  local r sess where d dq pid own=""
   # The team's own server (#320): its socket, and whether a server answers there, with its pid. has-session
   # comes first, so with no server status still makes no call but has-session and each seat's lookup (see below).
   if [ -n "$OWN_SOCK_DIR" ]; then
@@ -2432,8 +2684,15 @@ cmd_status() {
       echo "tmux server: $(log_field "$TMUX_SOCK"), not running"
     fi
   fi
+  status_not_at_box
+  # TURN (#315): what the seat's turn-state hook last recorded (lib/turn_state.rb show), for a seat that is up:
+  # working or idle with its age, "no event" for one that reads working with no event for 15 minutes, ? with no
+  # record; - for a seat that is down. Read from files: no tmux call more, and nothing is typed into a pane.
   # EXE: the claude executable a running seat runs, or REPLACED (restart it: see seat_exe).
-  printf '%-5s %-36s %-18s %-6s %s  %s\n' ROLE SEAT SESSION STATE WORKDIR EXE
+  local turns turn
+  # shellcheck disable=SC2086 # the role list is split on purpose
+  turns=$(ruby --disable-gems "$HERE/lib/turn_state.rb" show "$STATE" $ROLES 2>/dev/null) || turns=""
+  printf '%-5s %-36s %-18s %-6s %-24s %s  %s\n' ROLE SEAT SESSION STATE TURN WORKDIR EXE
   # WORKDIR and EXE are shown as log_field shows a field (#561): a control or bidi character in a seat's folder or
   # in the state folder (where the claude copy is) would act on the terminal. What is used is the path itself.
   for r in $ROLES; do
@@ -2451,8 +2710,12 @@ cmd_status() {
     else
       where=$dq
     fi
-    printf '%-5s %-36s %-18s %-6s %s  %s\n' "$r" "$(title "$r")" "$sess" "$(alive "$r" && echo up || echo down)" "$where" \
-      "$(if alive "$r"; then log_field "$(seat_exe "$r")"; else echo -; fi)"
+    if alive "$r"; then
+      turn=$(printf '%s\n' "$turns" | awk -F'\t' -v r="$r" '$1 == r { print $2; exit }')
+      printf '%-5s %-36s %-18s %-6s %-24s %s  %s\n' "$r" "$(title "$r")" "$sess" up "${turn:-?}" "$where" "$(log_field "$(seat_exe "$r")")"
+    else
+      printf '%-5s %-36s %-18s %-6s %-24s %s  %s\n' "$r" "$(title "$r")" "$sess" down - "$where" -
+    fi
   done
   # STATE says up for any session with the seat's name. One that is another team's (foreign_session)
   # gets a notice, since up, down, say, flush, attach, view and titles will all refuse it: the
@@ -2462,8 +2725,11 @@ cmd_status() {
   # holds status to that).
   for r in $ROLES; do
     alive "$r" || continue
-    d=$(foreign_session "$r"); [ -z "$d" ] || echo "NOTICE $r: $d"
+    d=$(foreign_session "$r"); if [ -z "$d" ]; then own="$own $r"; else echo "NOTICE $r: $d"; fi
   done
+  # This team's running seats whose team file or prompt files changed since their start (#331). No tmux call
+  # more: the loop above already asked which sessions are this team's.
+  drift_notices $own
   # This team's seats that the team file no longer names (#412): down --yes stops them.
   local lo_id lo_r lo_fx lo_s
   while IFS=$'\t' read -r lo_id lo_r lo_fx lo_s; do
@@ -2479,10 +2745,52 @@ cmd_status() {
   else
     echo "watcher: not running"
   fi
+  # The memory watcher (#423), a session on the team's server; named so, never only "watcher", which is the line
+  # above. Missing while a seat of the team runs: up starts it again.
+  local mp any=0 mrc=0
+  mp=$(memw_pid) || mrc=$?
+  if [ $mrc = 0 ] && [ -n "$mp" ]; then
+    echo "memory watcher: running, pid $mp (session $MEMW_SESS; its log: $(log_field "$STATE")/resources.log)"
+  elif [ $mrc = 2 ]; then
+    echo "memory watcher: unknown: the panes of its session $MEMW_SESS could not be read"
+  elif memw_sid >/dev/null; then
+    echo "memory watcher: stopped: its session $MEMW_SESS holds a dead pane (remain-on-exit kept it); $SELF_Q -c $CONFIG_Q up starts it again"
+  else
+    for r in $ROLES; do alive "$r" && { any=1; break; }; done
+    if [ $any = 1 ]; then
+      echo "memory watcher: missing: the team is up and its session $MEMW_SESS is not running; $SELF_Q -c $CONFIG_Q up starts it again"
+    else
+      echo "memory watcher: not running (no seat of the team runs)"
+    fi
+  fi
   # The team key (#332): whether one exists and since when, never what it is; nothing with message_check off and no key.
   cfg key status
+  address_notices
+  check_notice
   watch_notice
   trace_notice
+  # The last notification that failed (#830), until a later one is sent.
+  cfg notify_notice || true
+}
+
+# One notice when the message check left lines in its failure record (#334): peers' messages that did not verify on
+# arrival, or whose check failed, each with the claimed role and why, never the text. It gives their count and the
+# time of the last, and where the file is. This is the only trace of them: the sender is told nothing. Only a regular
+# file is read, never through a link and never a FIFO, and what is printed is escaped. The count and the last line's
+# time come from one open, without following a link and without waiting, of a file whose own stat says it is regular,
+# so a link or a FIFO put there after the test is not read (sec on #894; trace_notice tests and reads in two steps).
+check_notice() {
+  local t="$STATE/message-check.log" out n last
+  [ -f "$t" ] && [ ! -L "$t" ] && [ -s "$t" ] || return 0
+  out=$(ruby --disable-gems -e 'File.open(ARGV[0], File::RDONLY | File::NOFOLLOW | File::NONBLOCK) do |f|
+      exit 1 unless f.stat.file?
+      f.binmode; n = 0; last = "".b
+      f.each_line { |l| n += 1; last = l }
+      print n, "\t", last.chomp.split("\t", 2)[0].to_s
+    end' -- "$t" 2>/dev/null) || return 0
+  n=${out%%$'\t'*}; last=${out#*$'\t'}
+  [ "${n:-0}" -gt 0 ] 2>/dev/null || return 0
+  echo "NOTICE message check: $n peer message(s) did not verify on arrival or could not be checked, the last at $(log_field "$last"): see $(log_field "$t") (docs/messaging.md, Checked on arrival)"
 }
 
 # One notice when the SendMessage hook left lines in its trace (#303): lines it did not write to the message
@@ -2495,6 +2803,30 @@ trace_notice() {
   n=$(wc -l < "$t" 2>/dev/null | tr -d ' ') && [ -n "$n" ] || return 0
   last=$(tail -n 1 "$t" 2>/dev/null | cut -f1)
   echo "NOTICE message log: $n line(s) in the trace of the SendMessage hook, each a call it did not log and why, the last at $(log_field "$last"): see $(log_field "$t") (docs/messaging.md, The message log)"
+}
+
+# drift_notices <role>...: one notice for each of these seats whose files changed since up started it (#331).
+# The caller names the running seats of this team: a seat that is down has nothing to differ from the files,
+# and another team's session was not started from this state folder. lib/team_config.rb compares each seat's
+# record (<state>/started/<role>, which up writes: write_start_record) with the files now there, and says
+# what differs. A running seat with no record, or with one that cannot be read, is named too: for it a change
+# cannot be seen. This only reads and prints: no seat is stopped, restarted or typed into, and neither a
+# notice nor a comparison that fails changes the status of the command.
+drift_notices() {
+  local out id kind what again
+  [ $# -gt 0 ] || return 0
+  out=$(cfg start_drift "$@") || { echo "NOTICE the files the running seats were started with could not be compared with the files there now (see the message above)"; return 0; }
+  [ -n "$out" ] || return 0
+  while IFS=$'\t' read -r id kind what; do
+    again="$SELF_Q -c $CONFIG_Q down --yes $id, then $SELF_Q -c $CONFIG_Q up $id"
+    case $kind in
+      changed) printf 'NOTICE %s: it was started with files that have changed since (%s). It still runs with what it was started with, and nothing restarts it. To start it with the files as they are now: %s\n' "$id" "$what" "$again" ;;
+      none) printf 'NOTICE %s: up left no record of the files it was started with (an earlier release started it, or the record was removed), so a change to them cannot be seen. A restart writes one: %s\n' "$id" "$again" ;;
+      unreadable) printf 'NOTICE %s: the record of the files it was started with cannot be read (%s), so a change to them cannot be seen. A restart writes a new one: %s\n' "$id" "$what" "$again" ;;
+    esac
+  done <<EOF
+$out
+EOF
 }
 
 # One notice per seat whose input box refused SAY_NOTICE_COUNT or more sends (#212), for the owner or the
@@ -2514,6 +2846,30 @@ EOF
     printf 'NOTICE %s: its input box held text when %s sends were refused between %s and %s (as of the last refusal: only a later say clears this). If it is a message fragment say left, run: %s flush %s\n' \
       "$r" "$count" "$(epoch_time "$first" || echo '?')" "$(epoch_time "$last" || echo '?')" "$SELF_Q" "$r"
   done
+}
+
+# The seats not at their input box (#232), which status prints before its table of seats (after only the line
+# for the team's own server, when there is one). A seat at a permission prompt, a dialog or a menu waits for a
+# human, and cannot say so itself (it cannot write its note or send a message), so its screen is the only sign.
+# box_state reads each running seat's pane, as say does before it types (two tmux calls and an awk), and every
+# state but empty and text is listed: a dialog, a prompt, copy mode, an unreadable pane. No prompt type is named:
+# box_state does not tell one from another, and what to do is the same, attach and look. A seat that is down is
+# not read, nor a session that is another team's (foreign_session: status gives its NOTICE further down, and its
+# pane is not this team's to judge). With no seat to list, nothing is printed, so status prints what it did
+# before. Nothing is typed into any seat: status only reads. The attach command names the team file (-c): the
+# owner runs status as fabrikito -c teams/<team>.yaml status, with no TEAM_CONFIG, and attach without -c reads
+# teams/team.yaml, another team's file or none (tl on #887).
+status_not_at_box() {
+  local r st out=""
+  for r in $ROLES; do
+    alive "$r" || continue
+    [ -z "$(foreign_session "$r")" ] || continue
+    st=$(box_state "$r")
+    case ${st%%	*} in empty|text) ;; *) out="$out$r: not at its input box: $SELF_Q -c $CONFIG_Q attach $r"$'\n' ;; esac
+  done
+  [ -n "$out" ] || return 0
+  echo "Seats not at their input box (may be waiting on you):"
+  printf '%s' "$out"
 }
 
 # The claude executable seats run: the team's own copy of the shared install, made by up (#50).
@@ -2625,16 +2981,74 @@ ensure_claude_copy() {
 # when no claude runs in the pane, "?" when it cannot be told (exe_of_pid: lsof on macOS, /proc on
 # Linux, comparing device and inode, since both keep naming the old path after a replacement).
 seat_exe() {
-  local tty pid exe tg
-  tg=$(seat_t "$1") || { echo "?"; return; }
-  tty=$(tmux_call display-message -p -t "$tg" '#{pane_tty}' 2>/dev/null) || { echo "?"; return; }
+  local pid exe
+  pid=$(seat_claude_pid "$1")
+  case $? in
+    0) ;;
+    2) echo "-"; return ;;
+    *) echo "?"; return ;;
+  esac
+  exe=$(exe_of_pid "$pid") && [ -n "$exe" ] || { echo "?"; return; }
+  echo "$exe"
+}
+
+# seat_claude_pid <role>: the pid of the claude process on the seat's pane. Exits 2 when no claude runs there, 1
+# when it cannot be told (no session of exactly the seat's name, or tmux gave no tty).
+seat_claude_pid() {
+  local tty pid tg
+  tg=$(seat_t "$1") || return 1
+  tty=$(tmux_call display-message -p -t "$tg" '#{pane_tty}' 2>/dev/null) || return 1
   # The whole of comm, not awk's second field: on macOS comm is the executable's path, and the team's copy is
   # under the state folder, whose path may hold a space or a tab (#505).
   pid=$(ps -t "${tty#/dev/}" -o pid=,comm= |
     awk '{ p = $1; sub(/^[ \t]*[0-9]+[ \t]+/, ""); if ($0 ~ /(^|\/)claude(\.exe)?$/) { print p; exit } }')
-  [ -n "$pid" ] || { echo "-"; return; }
-  exe=$(exe_of_pid "$pid") && [ -n "$exe" ] || { echo "?"; return; }
-  echo "$exe"
+  [ -n "$pid" ] || return 2
+  echo "$pid"
+}
+
+# address_clear <role>: the seat's address record (#333), which its SessionStart hook writes and the tag hook
+# trusts, removed when up starts the seat and when down --yes stops it, so a record does not outlive the process id
+# it names. Never through a linked folder; a link at the record's path is removed, not followed. Nothing is printed.
+address_clear() {
+  [ -n "${ADDR_DIR:-}" ] || ADDR_DIR=$(cfg get state.address_dir) || return 0
+  [ -d "$ADDR_DIR" ] && [ ! -L "$ADDR_DIR" ] || return 0
+  [ -e "$ADDR_DIR/$1" ] || [ -L "$ADDR_DIR/$1" ] || return 0
+  rm -f -- "$ADDR_DIR/$1" 2>/dev/null || true
+}
+
+# address_notices: with message_check not off, one notice for each running seat whose address record (#333) the tag
+# hook would not take as its claude's: replies to that seat by its address then cost the tag hook's fallback lookup
+# (sec on #311, section 2). lib/message_tag.rb reads every record as the hook does (MessageTag.record and recorded:
+# never through a link, never from a FIFO, in one open), so status and the hook agree (sec on #877). A record passes
+# only when the hook takes it and its address is uds:<folder>/<the seat's claude's pid>.sock. It only reads.
+address_notices() {
+  local r cp pairs="" out role kind pid why a f tail
+  [ "$(cfg get message_check)" != off ] || return 0
+  [ -n "${ADDR_DIR:-}" ] || ADDR_DIR=$(cfg get state.address_dir) || return 0
+  for r in $ROLES; do
+    alive "$r" || continue
+    cp=$(seat_claude_pid "$r") || continue
+    pairs="$pairs $r=$cp"
+  done
+  [ -n "$pairs" ] || return 0
+  # Role ids and process ids only, so the words split as meant. Each line: role, kind, why, address (tab-separated;
+  # why is never empty, and the address holds no control character).
+  out=$(ruby --disable-gems "$HERE/lib/message_tag.rb" notices "$ADDR_DIR" $pairs 2>/dev/null) \
+    || { echo "NOTICE address: the seats' address records could not be checked (docs/messaging.md, Tagged messages)"; return 0; }
+  tail="the seat records its own at its next session start (docs/messaging.md, Tagged messages)"
+  while IFS=$'\t' read -r role kind why a; do
+    [ -n "$role" ] || continue
+    f=$ADDR_DIR/$role
+    pid=" $pairs "; pid=${pid#* $role=}; pid=${pid%% *}
+    case $kind in
+      none) echo "NOTICE address $role: no record of its messaging address at $(log_field "$f"); its SessionStart hook writes one (docs/messaging.md, Tagged messages)" ;;
+      unread) echo "NOTICE address $role: its record at $(log_field "$f") is not one the tag hook reads ($(log_field "$why")); $tail" ;;
+      other)
+        if [ -n "$a" ]; then echo "NOTICE address $role: its record names $(log_field "$a"), not the address of its claude (pid $pid); $tail"
+        else echo "NOTICE address $role: its record holds an address with a control character, not the address of its claude (pid $pid); $tail"; fi ;;
+      untaken) echo "NOTICE address $role: its record names $(log_field "$a"), with the process id of its claude, but the tag hook does not take it ($(log_field "$why")); $tail" ;;
+    esac
+  done <<< "$out"
 }
 
 # True when a claude process is attached to the seat's terminal. The pane's own command name is
@@ -3031,8 +3445,8 @@ seat_unlock() { exec 9>&-; }
 #                 default) keeps no body in it (#227, #492): flush then matches only the label.
 #   <state>/say-refusals.log   time, sender, receiver and class of each refusal, with no text and no
 #                 hash: one write per line, appended
-SAY_RESEND_WINDOW=${FABRIKITO_SAY_RESEND_WINDOW:-${FACTORY_SAY_RESEND_WINDOW:-300}}   # seconds a refused text stays refused while the box still holds text (FACTORY_SAY_*, the old names, are read in 0.4.0 only: #273)
-SAY_NOTICE_COUNT=${FABRIKITO_SAY_NOTICE_COUNT:-${FACTORY_SAY_NOTICE_COUNT:-3}}   # refusals to one seat before status shows a notice
+SAY_RESEND_WINDOW=${FABRIKITO_SAY_RESEND_WINDOW:-300}   # seconds a refused text stays refused while the box still holds text (the old names of both, read in 0.4.0, are no longer read: #911)
+SAY_NOTICE_COUNT=${FABRIKITO_SAY_NOTICE_COUNT:-3}       # refusals to one seat before status shows a notice
 SAY_SEEN_MAX=8                                         # refused texts remembered per seat
 # A value that is not a whole number would make every comparison below fail quietly and turn the feature
 # off (tl on #292), so it falls back to the default.
@@ -3462,6 +3876,9 @@ caller_seat() {
 # server, where the real team runs, so that team never sees it. This is worked out from TMUX and
 # TMUX_TMPDIR alone (tmux_socket), before say runs any tmux command; a real team the owner runs
 # on another server is not told apart from a test team and can still receive it.
+#
+# fabrikito is the memory watcher's label (#423, tl's ruling 1 on it): no role can have it (check refuses the role
+# id, #422), so no seat is its recipient either. watch_sender_refusal takes it only from this team's watch session.
 sender_refusal() {
   local r
   case $1 in
@@ -3483,9 +3900,90 @@ sender_refusal() {
         2) echo "TEAM_ROLE 'live-test' is for live tests on a private tmux server (test/live-env.sh run), and the tmux socket path of this say, $(printf '%q' "$UNRESOLVED"), could not be resolved, so it may address the default tmux server, where the real team runs" ;;
       esac
       return ;;
+    fabrikito) watch_sender_refusal; return ;;
   esac
   for r in $ROLES; do [ "$r" = "$1" ] && return; done
   echo "TEAM_ROLE '$(log_field "$1")' is not a role id of this team (roles: $ROLES); set it to your role id"
+}
+
+# Why this say may not send as fabrikito, or nothing when it may (#423). The memory watcher sends its notices
+# with TEAM_ROLE=fabrikito, from the process on its own session's pane, so the label is taken only when say's
+# terminal is the pane of this team's watch session: the session named <prefix>-watch whose environment is this
+# team's (memw_sid). Every step that cannot be read refuses, naming it: say's terminal (ps), the panes' terminals,
+# and the session's environment. Like every label, this one is set by whoever runs say (#29): the check keeps a
+# seat or a script from sending as fabrikito by mistake, and authenticates nothing.
+watch_sender_refusal() {
+  local tty pane prc=0
+  tty=$(ps -o tty= -p $$ 2>/dev/null) || tty=""
+  tty=${tty//[[:space:]]/}
+  case $tty in
+    '' | '?' | '??') echo "TEAM_ROLE 'fabrikito' is the memory watcher's, for its notices from its own session ($MEMW_SESS), and this say has no terminal that ps could read"; return ;;
+    /dev/*) ;;
+    *) tty=/dev/$tty ;;
+  esac
+  # The watcher's own pane (memw_pane), live: not another window of its session, and not a dead pane, whose
+  # terminal may have been given to another process since.
+  pane=$(memw_pane) || prc=$?
+  [ $prc != 1 ] || { echo "TEAM_ROLE 'fabrikito' is the memory watcher's, for its notices from its own session, and this team's session $MEMW_SESS is not running, or its environment could not be read as this team's"; return; }
+  [ $prc = 0 ] || { echo "TEAM_ROLE 'fabrikito' is the memory watcher's, and the terminal of its session's pane could not be read"; return; }
+  [ "${pane%% *}" = 0 ] && [ "${pane#* * }" = "$tty" ] || echo "TEAM_ROLE 'fabrikito' is the memory watcher's, for its notices from its own session's pane ($MEMW_SESS), and this say runs on another terminal ($(log_field "$tty"))"
+}
+
+# Whether this shell is inside a seat (#830): TEAM_ROLE or TEAM_CONFIG set when fabrikito started (team_shell),
+# or say's walk up this process's ancestors (caller_seat, #41) finds a seat or cannot tell. up from inside a seat
+# leaves the notifier record as it is. Part B of the merge policy (#828) uses this same test, so it is the one
+# place to change.
+in_seat() {
+  # team_shell, not TEAM_CONFIG itself: fabrikito exports TEAM_CONFIG for the seats it starts, before this runs.
+  [ -z "$team_shell" ] || return 0
+  local r
+  r=$(caller_seat) || return 0
+  [ -n "$r" ]
+}
+
+# fabrikito notify <PR> <head> <reason> (#830): runs the notifier up recorded, with a message the launcher writes.
+# Only from a seat whose role has may_merge: true (TEAM_ROLE), as an accident guard; part B narrows it to
+# merge.roles. lib/notify.rb checks the arguments, the record, its program (by the rule check uses) and the
+# message, and keeps the once-per-key record and the failure log; this runs the program, with no shell, stdin
+# from /dev/null, in / (outside every worktree), its output into a file, in a process group of its own that the
+# time limit stops whole (run_group_limited).
+cmd_notify() {
+  local r=${TEAM_ROLE:-} plan st=0 st_rc=0 tmo="" msg="" devino="" line i=0 out res
+  local -a argv=()
+  [ $# -eq 3 ] || die "usage: $SELF_Q -c $CONFIG_Q notify <PR> <head> <reason>"
+  [ -n "$r" ] || die "notify is run by a seat whose role has may_merge: true, and TEAM_ROLE is not set"
+  case " $ROLES " in *" $r "*) ;; *) die "notify: TEAM_ROLE '$(log_field "$r")' is not a role of this team" ;; esac
+  [ "$(cfg role "$r" may_merge)" = true ] || die "notify: role $r does not have may_merge: true, so it may not notify the owner"
+  # The record and the once-per-key ledger are the team's, in its state folder: a TEAM_STATE_DIR or a -c that
+  # disagrees with the seat's own is refused, not followed (as up, down, migrate and pause refuse it).
+  refuse_state_mismatch notify 0
+  # A seat's shell has TEAM_CONFIG, as it has TEAM_ROLE (up sets both in every seat's session): without it, a -c
+  # could name any team file, and with it the state folder whose record would run.
+  [ -n "$SEAT_CONFIG" ] || die "notify is run by a seat whose role has may_merge: true, and TEAM_CONFIG is not set (a seat's shell has it)"
+  if [ "$(real_path "$SEAT_CONFIG" 2>/dev/null)" != "$(real_path "$CONFIG" 2>/dev/null)" ]; then
+    die "notify: the team file given, $(log_field "$CONFIG"), is not this seat's own ($(log_field "$SEAT_CONFIG"), TEAM_CONFIG as the seat started): notify uses the seat's team, so run it without -c"
+  fi
+  plan=$(cfg notify_prepare "$1" "$2" "$3") || st=$?
+  case $st in
+    0) ;;
+    3) printf '%s\n' "$plan"; return 0 ;;
+    4) printf '%s\n' "$plan" >&2; exit 1 ;;
+    *) exit 1 ;;
+  esac
+  # The time limit, the message, the program's device and inode, then its real path and its arguments, one per line.
+  while IFS= read -r line; do
+    case $i in 0) tmo=$line ;; 1) msg=$line ;; 2) devino=$line ;; *) argv+=("$line") ;; esac
+    i=$((i + 1))
+  done <<<"$plan"
+  case $tmo in '' | *[!0-9]*) die "notify: the plan from lib/notify.rb has no time limit" ;; esac
+  [ ${#argv[@]} -gt 0 ] || die "notify: the plan from lib/notify.rb names no program"
+  out=$(mktemp "${TMPDIR:-/tmp}/fabrikito-notify.XXXXXX") || die "could not make a temporary file for the notifier's output"
+  case $devino in *[!0-9:]* | '' | *:*:*) die "notify: the plan from lib/notify.rb has no device and inode for the program" ;; esac
+  res=$(cd / && run_group_limited "$tmo" "$out" "$devino" "${argv[@]}" "$msg")
+  case $res in timeout) st=timeout ;; "exit "*) st=${res#exit } ;; *) st=unknown ;; esac
+  cfg notify_done "$1" "$2" "$3" "$st" "$out" || st_rc=$?
+  rm -f "$out"
+  return "$st_rc"
 }
 
 cmd_say() {
@@ -4079,6 +4577,9 @@ cmd_down() {
       case " $roles " in *" $r "*) kills=1 ;; *) rest=1 ;; esac
     done
     [ -z "$lo" ] || kills=1
+    # The memory watcher's session (#423) is stopped with the last seat, below: a team whose seats are all down
+    # already and whose watcher still runs has that one session left to stop.
+    memw_sid >/dev/null && kills=1
     [ -z "$named" ] || [ -z "$(leftover_sessions)" ] || rest=1
     if [ $rest = 0 ] && [ $kills = 1 ]; then
       if [ -n "${TEAM_ROLE:-}" ]; then who="role $TEAM_ROLE"; else who="a shell with no TEAM_ROLE (the owner's terminal, or a script)"; fi
@@ -4093,8 +4594,20 @@ cmd_down() {
     trap 'exit 141' PIPE
     trap 'exit 143' TERM
   fi
+  # The memory watcher (#423) goes first in a down --yes that will leave no seat of the team running (rest=0,
+  # read above before any kill), so that a seat stays the last kill: the seat that runs down may be the last one
+  # killed, and its down then gets a hangup and exits at once (tl on #632, the traps above). A watcher left for
+  # after the seats would then keep running, and in own mode keep the server up. If a seat's kill below fails,
+  # the team is left with seats and no watcher: status says it is missing, and the next up starts it again.
+  local mid
+  if [ $yes -eq 1 ] && [ $rest = 0 ] && mid=$(memw_sid); then
+    tmux_call kill-session -t "$mid"
+    echo "killed the memory watcher ($MEMW_SESS)"
+  fi
   # Each seat's session by its id, and only the one named exactly as the seat (seat_t, #709).
+  # A seat's address record (#333) goes with --yes, whether or not the seat runs.
   for r in $roles; do
+    [ $yes -eq 0 ] || address_clear "$r"
     tg=$(seat_t "$r") || continue
     if [ $yes -eq 1 ]; then
       tmux_call kill-session -t "$tg"
@@ -4119,6 +4632,27 @@ cmd_down() {
       echo "would kill $(log_field "$lo_s") (role $(log_field "$lo_r"), started with the team file $(log_field "$(unhex "$lo_fx")"), a seat this team file no longer names); rerun with --yes"
     fi
   done <<<"$lo"
+  # The memory watcher (#423) goes with the team's last seat: once no seat of the team runs, by its session's id
+  # and only while that session is still this team's (memw_sid reads it again here). A down of some seats that
+  # leaves others running leaves it running too. In own mode a session left on the server would keep it up.
+  # A down --yes that left no seat running stopped it above, before the seats; this is the dry run's line, and
+  # the stop for a down that the check above did not cover (a leftover session of an older team file left alone).
+  if mid=$(memw_sid); then
+    # A dry run counts the seats it would stop as stopped.
+    for r in $ROLES; do
+      alive "$r" || continue
+      if [ $yes -eq 0 ]; then case " $roles " in *" $r "*) continue ;; esac; fi
+      mid=""; break
+    done
+    if [ -n "$mid" ]; then
+      if [ $yes -eq 1 ]; then
+        tmux_call kill-session -t "$mid"
+        echo "killed the memory watcher ($MEMW_SESS)"
+      else
+        echo "would kill the memory watcher ($MEMW_SESS) with the last seat; rerun with --yes"
+      fi
+    fi
+  fi
   # A dry run says what --yes would do with the team key, by key_remove's own tests (a linked folder is left alone).
   [ -n "$named" ] || [ $yes -eq 1 ] || cfg key remove --dry-run
   if [ $DOWN_MARKED = 1 ] || [ $DOWN_KEY = 1 ]; then
@@ -4481,5 +5015,6 @@ case "${1:-}" in
   migrate) shift; cmd_migrate "$@" ;;
   down) shift; cmd_down "$@" ;;
   pause) shift; cmd_pause "$@" ;;
-  *) sed -n '3,44p' "$0" | sed 's/^# \{0,1\}//'; exit 64 ;;
+  notify) shift; cmd_notify "$@" ;;
+  *) sed -n '3,46p' "$0" | sed 's/^# \{0,1\}//'; exit 64 ;;
 esac

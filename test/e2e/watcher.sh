@@ -16,6 +16,9 @@ ww_wp() { ww_wait ww_running "$1" >/dev/null; ww_running "$1"; }
 # ww_n <watch folder>: how many stop records it holds.
 ww_n() { find "$1/stops" -name '*.txt' 2>/dev/null | grep -c .; }
 ww_last() { find "$1/stops" -name '*.txt' 2>/dev/null | sort | tail -1; }
+# ww_rec <record>: its lines up to its processes: line, for a failure branch to print. The lines after it are the
+# host's own processes, which a run's log (CI's is public) has no need of (sec on #903).
+ww_rec() { sed '/^processes/q' "$1" 2>/dev/null; }
 ww_more() { [ "$(ww_n "$1")" -gt "$2" ]; }
 # ww_count <watch folder>: how many watcher processes watch it (read from ps, never acted on).
 ww_count() { ps -ax -o args= | awk -v d="$1" '$2 ~ /\/server_watch\.rb$/ && $3 == "run" && $4 == d' | grep -c .; }
@@ -27,7 +30,7 @@ owr $T/ww $S -c $T/ww.yaml up --no-view
 wp=$(ww_wp $wd); srv=$(ww_srv "$sw")
 [ $rc = 0 ] && [ -n "$wp" ] && [ -n "$srv" ] && ok "up starts a watcher of the team's tmux server, one that holds the lock in <state>/watch" || { bad "up started no watcher (rc=$rc, watcher=$wp, server=$srv)"; ow_show; }
 owr $T/ww $S -c $T/ww.yaml status
-echo "$out" | grep -qF "watcher: running, pid $wp" && ok "status shows the watcher running, with its pid" || { bad "status's watcher line"; echo "$out" | tail -3; }
+echo "$out" | grep -q "^watcher: running, pid $wp " && ok "status shows the watcher running, with its pid" || { bad "status's watcher line"; echo "$out" | tail -3; }
 # test/e2e.sh's own listing of the run's watchers, which its end-of-run check and its cleanup use, finds this
 # one, and knows it by its folder however that is spelt: through the scratch link (as up was given it), by its
 # real path, with a trailing slash (tl and sec on #632). Another folder is not its.
@@ -74,14 +77,19 @@ if [ -n "$rec" ] && ww_more $wd "$n"; then
   grep -q '^stopped: [0-9T:Z-]*$' "$rec" && grep -q '^check interval: 1 s' "$rec" && grep -qx 'class: unexpected' "$rec" \
     && grep -qxF "socket: $sw" "$rec" && grep -qx "server pid: $srv" "$rec" && grep -q '^server started: ' "$rec" && grep -q '^ran for: [0-9]' "$rec" \
     && grep -qxF "team file: $T/ww.yaml" "$rec" && grep -q 'cannot be told apart' "$rec" \
-    && ok "a server stopped behind the launcher's back is recorded as unexpected, with the time, the interval, the socket, its pid and start time, how long it ran and the team file" || { bad "the record of a kill-server"; cat "$rec"; }
+    && ok "a server stopped behind the launcher's back is recorded as unexpected, with the time, the interval, the socket, its pid and start time, how long it ran and the team file" || { bad "the record of a kill-server"; ww_rec "$rec"; }
   [ "$(fs_mode "$rec")" = 600 ] && ok "the record is owner-only" || bad "the record's mode: $(fs_mode "$rec")"
+  # The snapshot of the user's processes a moment after the stop (#325): this run's test/e2e.sh is one. The record
+  # is written first and again with the snapshot, so the snapshot is waited for.
+  ww_wait grep -q '^processes' "$rec"
+  grep -qE '^processes: [0-9]+ of the user' "$rec" && grep -qE '^  [0-9]+ parent [0-9]+, started .*: .*e2e\.sh' "$rec" \
+    && ok "the record of an unexpected stop holds a snapshot of the matching processes, this run's e2e test among them (#325)" || { bad "no process snapshot in the record of a kill-server (#325)"; ww_rec "$rec" | tail -5; }
 else
   bad "no record of a kill-server within 10 s"; ls -la $wd $wd/stops 2>&1 | head
 fi
 ww_wait ww_gone $wd && [ ! -s $T/ow.log ] && ok "the watcher ends once it has written the record, having made no tmux call" || { bad "the watcher after the record (running: $(ww_running $wd), tmux calls: $(grep -c . $T/ow.log))"; head -3 $T/ow.log; }
 owr $T/ww $S -c $T/ww.yaml status
-echo "$out" | grep -qF "NOTICE the team's tmux server stopped unexpectedly at $(sed -n 's/^stopped: //p' "$rec" 2>/dev/null)" && echo "$out" | grep -qF "record: $rec" && echo "$out" | grep -qF "watcher: not running" \
+echo "$out" | grep -qF "NOTICE the team's tmux server stopped unexpectedly at $(sed -n 's/^stopped: //p' "$rec" 2>/dev/null)" && echo "$out" | grep -qF "record: $rec" && echo "$out" | grep -qx "watcher: not running" \
   && ok "status says the server stopped unexpectedly, with the time and the record's path" || { bad "status after an unexpected stop"; echo "$out" | tail -3; }
 owr $T/ww $S -c $T/ww.yaml up --no-view
 echo "$out" | grep -qF "NOTICE the team's tmux server stopped unexpectedly" && echo "$out" | grep -qF "record: $rec" && [ -n "$(ww_wp $wd)" ] \
@@ -95,7 +103,7 @@ srv=$(ww_srv "$sw"); n=$(ww_n $wd)
 case $(ps -o comm= -p "${srv:-1}" 2>/dev/null | sed "s,.*/,,") in tmux*) kill -KILL "$srv" ;; esac
 ww_wait ww_more $wd "$n"; rec=$(ww_last $wd)
 ww_more $wd "$n" && grep -qx 'class: unexpected' "$rec" && grep -qx "server pid: $srv" "$rec" && ww_wait ww_gone $wd \
-  && ok "a server killed outright (KILL to its pid) is recorded as unexpected, and the watcher ends" || { bad "the record of a KILL (server $srv)"; cat "$rec" 2>/dev/null; }
+  && ok "a server killed outright (KILL to its pid) is recorded as unexpected, and the watcher ends" || { bad "the record of a KILL (server $srv)"; ww_rec "$rec"; }
 # The killed server left its socket: the next up starts a new one there.
 owr $T/ww $S -c $T/ww.yaml up --no-view
 
@@ -109,7 +117,8 @@ sleep 2
 owr $T/ww TEAM_ROLE=wx $S -c $T/ww.yaml down --yes
 ww_wait ww_more $wd "$n"; rec=$(ww_last $wd)
 ww_more $wd "$n" && grep -qx 'class: expected' "$rec" && grep -q '^by: down, run by role wx at ' "$rec" && ww_wait ww_gone $wd \
-  && ok "a stop by down is recorded as expected, with who ran it, and the watcher ends" || { bad "the record of down"; cat "$rec" 2>/dev/null; }
+  && ok "a stop by down is recorded as expected, with who ran it, and the watcher ends" || { bad "the record of down"; ww_rec "$rec"; }
+[ -s "$rec" ] && ! grep -q '^processes' "$rec" && ok "the record of an expected stop holds no process snapshot (#325)" || { bad "an expected stop's record and the snapshot (#325)"; tail -3 "$rec" 2>/dev/null; }
 owr $T/ww $S -c $T/ww.yaml status
 ! echo "$out" | grep -qF NOTICE && echo "$out" | grep -qF "last stop: the team's tmux server was stopped by down" && ok "after a down, status gives the last stop with no notice" || { bad "status after down"; echo "$out" | tail -3; }
 owr $T/ww $S -c $T/ww.yaml up --no-view
@@ -184,7 +193,7 @@ if [ -n "$ww1" ] && [ -n "$wwsp" ]; then
   kill -CONT "$ww1"; ww_wait ww_gone $wdd
   wdr2=$out
   wdr $S -c $T/wd.yaml status
-  echo "$wdr2" | grep -qF "no watcher of the team's tmux server is running: the watcher of its last run (pid $ww1) had not ended" && echo "$out" | grep -qF "watcher: not running" \
+  echo "$wdr2" | grep -qF "no watcher of the team's tmux server is running: the watcher of its last run (pid $ww1) had not ended" && echo "$out" | grep -qx "watcher: not running" \
     && ok "an up whose start finds down's watcher still running after its wait says that no watcher runs, and why" || { bad "up while down's watcher is held: up said"; echo "$wdr2" | grep -i watcher; echo "$out" | grep -i watcher; }
   # The seats of that up run unwatched, and down's mark stays for the held watcher, which ended at it. A later
   # end of the server is no down's (sec on #696): status says that no stop was recorded, not that down stopped
@@ -207,7 +216,7 @@ owr $T/ww "TEAM_ROLE=wx
 time: 2099-01-01T00:00:00Z" $S -c $T/ww.yaml down --yes
 ww_wait ww_more $wd "$n"; rec=$(ww_last $wd)
 ww_more $wd "$n" && grep -qx 'class: expected' "$rec" && grep -qF 'by: down, run by role wx\ntime: 2099-01-01T00:00:00Z at ' "$rec" && [ "$(grep -c '^time: 2099' "$rec")" -eq 0 ] \
-  && ok "a TEAM_ROLE with a line break is escaped onto one line of the mark, which keeps its own time" || { bad "down's mark with a line break in TEAM_ROLE"; cat "$rec" 2>/dev/null; }
+  && ok "a TEAM_ROLE with a line break is escaped onto one line of the mark, which keeps its own time" || { bad "down's mark with a line break in TEAM_ROLE"; ww_rec "$rec"; }
 # status shows that role as the mark holds it, escaped once: its backslash is not escaped a second time (qa on #632).
 owr $T/ww $S -c $T/ww.yaml status
 echo "$out" | grep -qF 'stopped by down at ' && echo "$out" | grep -qF 'run by role wx\ntime: 2099-01-01T00:00:00Z at ' && ! echo "$out" | grep -qF 'wx\\n' \
@@ -222,7 +231,7 @@ owr $T/ww "PATH=$T/wwfail:$PATH" $S -c $T/ww.yaml down --yes
 srv=$(ww_srv "$sw")
 case $(ps -o comm= -p "${srv:-1}" 2>/dev/null | sed "s,.*/,,") in tmux*) kill -KILL "$srv" ;; esac
 ww_wait ww_more $wd "$n"; rec=$(ww_last $wd)
-ww_more $wd "$n" && grep -qx 'class: unexpected' "$rec" && ok "a crash after a failed down is recorded as unexpected" || { bad "the stop after a failed down"; cat "$rec" 2>/dev/null; }
+ww_more $wd "$n" && grep -qx 'class: unexpected' "$rec" && ok "a crash after a failed down is recorded as unexpected" || { bad "the stop after a failed down"; ww_rec "$rec"; }
 # A pending mark whose down is gone (killed outright, so no trap ran) counts for no stop more than 10 s after
 # it: here a mark written by a process that has ended, then a stop 11 s later.
 owr $T/ww $S -c $T/ww.yaml up --no-view
@@ -232,19 +241,25 @@ printf 'time: %s\nwho: role gone\npid: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$
 sleep 11
 tmux -S "$sw" kill-server 2>/dev/null
 ww_wait ww_more $wd "$n"; rec=$(ww_last $wd)
-ww_more $wd "$n" && grep -qx 'class: unexpected' "$rec" && ok "a pending mark whose down is gone does not make a stop more than 10 s later expected" || { bad "a stale pending mark"; cat "$rec" 2>/dev/null; }
+ww_more $wd "$n" && grep -qx 'class: unexpected' "$rec" && ok "a pending mark whose down is gone does not make a stop more than 10 s later expected" || { bad "a stale pending mark"; ww_rec "$rec"; }
 rm -f "$wd/down.pending"
 # A down that dies after its last kill keeps its mark, and the stop is recorded as down's (tl on #632): as when
 # the seat that runs down is the last one killed, and its down gets a hangup. A stand-in tmux passes every call
-# on and, after a kill-session that leaves the server with no session, sends a HUP to the down that called it.
+# on and, after a kill-session that leaves the server with no seat's session (none, or only the memory watcher's
+# <prefix>-watch, #423), sends a HUP to the down that called it: the hangup comes with the last seat's kill, as a
+# seat's own down gets it, whatever down kills after that.
 wwt=$(command -v tmux); mkdir -p $T/wwhup
-printf '#!/bin/sh\n"%s" "$@"; rc=$?\ncase " $* " in *" kill-session "*)\n  s=; p=; for a in "$@"; do [ "$p" = -S ] && s=$a; p=$a; done\n  [ -n "$s" ] && ! "%s" -S "$s" has-session 2>/dev/null && kill -HUP $PPID ;;\nesac\nexit $rc\n' "$wwt" "$wwt" > $T/wwhup/tmux; chmod +x $T/wwhup/tmux
+printf '#!/bin/sh\n"%s" "$@"; rc=$?\ncase " $* " in *" kill-session "*)\n  s=; p=; for a in "$@"; do [ "$p" = -S ] && s=$a; p=$a; done\n  [ -n "$s" ] && ! "%s" -S "$s" list-sessions -F "#{session_name}" 2>/dev/null | grep -qv -e "-watch$" && kill -HUP $PPID ;;\nesac\nexit $rc\n' "$wwt" "$wwt" > $T/wwhup/tmux; chmod +x $T/wwhup/tmux
 owr $T/ww $S -c $T/ww.yaml up --no-view
 wp=$(ww_wp $wd); n=$(ww_n $wd)
 owr $T/ww TEAM_ROLE=wx "PATH=$T/wwhup:$PATH" $S -c $T/ww.yaml down --yes
 wwrc=$rc; ww_wait ww_more $wd "$n"; rec=$(ww_last $wd)
 [ $wwrc = 129 ] && ww_more $wd "$n" && grep -qx 'class: expected' "$rec" && grep -q '^by: down, run by role wx at ' "$rec" \
-  && ok "a down that gets a hangup after its last kill keeps its mark: the stop is recorded as down's" || { bad "a down hung up after its last kill (rc=$wwrc)"; cat "$rec" 2>/dev/null; }
+  && ok "a down that gets a hangup after its last kill keeps its mark: the stop is recorded as down's" || { bad "a down hung up after its last kill (rc=$wwrc)"; ww_rec "$rec"; }
+# down stops the memory watcher (#423) before the seats when it will leave none (tl on #876), so a down hung up at
+# its last seat's kill leaves no watch session to keep the team's own server up.
+! tmux -S "$sw" has-session -t '=ww-watch:' 2>/dev/null && ! tmux -S "$sw" has-session 2>/dev/null \
+  && ok "a down hung up at its last seat's kill has stopped the memory watcher already, and the server has ended" || { bad "the memory watcher or the server outlived a hung-up down"; tmux -S "$sw" list-sessions 2>&1 | head -3; }
 # esc in lib/server_watch.rb (the notice lines, the mark's who) escapes what fabrikito's log_field does (tl and
 # sec on #632), compared on one value: a backslash, a tab, a line break, ESC, a C1 control, U+061C, U+200B, U+200E,
 # U+200F, U+FEFF, U+202E and U+2066, and from #650's class U+00AD, U+180E, U+2060, U+3164 and the tag U+E0041.
@@ -358,6 +373,82 @@ if { kill -0 $wwq1 || kill -0 $wwq2; } 2>/dev/null; then
 else ok "running and notice do not hang on a FIFO at the lock or the server file"; fi
 wait $wwq1 $wwq2 2>/dev/null
 kill $wwsl 2>/dev/null; wait $wwsl 2>/dev/null
+
+# The process snapshot (#325), on processes of this run's own, each a shell script that sleeps, started in a
+# folder of its own: a stand-in tmux with a long argument, run by sh as a stand-in is (listed, with its folder,
+# its command cut); a stand-in claude whose later arguments name tmux and the socket, as a seat's prompt does
+# (not listed: the match is on the command and its first arguments, never the whole line); and a process of
+# another name whose first argument is the socket (listed).
+mkdir -p $T/wwsn/bin $T/wwsn/seat $T/wwsn/other; wwsock=$T/wwsn/tmux/server
+for n in tmux claude wwsn-other; do printf '#!/bin/sh\ntrap "kill \$! 2>/dev/null; exit 0" TERM\nsleep 60 & wait\n' > $T/wwsn/bin/$n; chmod +x $T/wwsn/bin/$n; done
+wwlong=$(printf 'x%.0s' $(seq 1 400))
+sh -c 'cd "$1" && shift && exec "$@"' _ $T/wwsn/seat $T/wwsn/bin/tmux -S "$wwsock" "$wwlong" & wwst=$!
+sh -c 'cd "$1" && shift && exec "$@"' _ $T/wwsn/seat $T/wwsn/bin/claude --append-system-prompt "You run in tmux: reach the team with tmux -S $wwsock" & wwsc=$!
+sh -c 'cd "$1" && shift && exec "$@"' _ $T/wwsn/other $T/wwsn/bin/wwsn-other "$wwsock" & wwso=$!
+sleep 0.5
+wwsnap=$(ruby -e 'require ARGV.shift; puts ServerWatch.snapshot(ARGV[0])' "$WR" "$wwsock" 2>&1)
+wwseat=$(cd -P $T/wwsn/seat && pwd); wwoth=$(cd -P $T/wwsn/other && pwd)
+wwx=""
+printf '%s\n' "$wwsnap" | head -1 | grep -qE '^processes: [0-9]+ of the user' || wwx="$wwx [header]"
+wwl=$(printf '%s\n' "$wwsnap" | grep "^  $wwst parent ")
+case $wwl in *", in $wwseat: "*"$T/wwsn/bin/tmux -S $wwsock x"*) ;; *) wwx="$wwx [stand-in tmux: $wwl]" ;; esac
+case $wwl in *"$wwlong"*) wwx="$wwx [not cut]" ;; *x...) ;; *) wwx="$wwx [no ... after the cut]" ;; esac
+printf '%s\n' "$wwsnap" | grep -q "^  $wwsc parent " && wwx="$wwx [the stand-in claude is listed]"
+printf '%s\n' "$wwsnap" | grep -q "^  $wwso parent .*, in $wwoth: .*wwsn-other $wwsock\$" || wwx="$wwx [the socket as first argument: $(printf '%s\n' "$wwsnap" | grep "^  $wwso " | head -1)]"
+printf '%s\n' "$wwsnap" | grep -q "^  $wwst parent $$, started [A-Z][a-z][a-z] .* UTC, in " || wwx="$wwx [pid, parent and start: $wwl]"
+[ -z "$wwx" ] && ok "the snapshot lists a process whose command is tmux (under sh, as a stand-in runs) with its folder and its command cut, and one whose first argument is the socket, never one whose later arguments name tmux (#325)" \
+  || bad "the process snapshot's matching (#325):$wwx"
+# A record whose values are binary with a byte above 127 (read_fields gives binary; here a socket and team file under
+# a folder named jos<e-acute>) and a snapshot line in UTF-8 outside ASCII (a Linux working folder, stubbed here, as
+# macOS's lsof escapes it): the two are joined as bytes, so the snapshot is written and the watcher does not die
+# (tl on #903). Ruby would not add the one to the other.
+mkdir -p $T/wwsn/we; chmod 700 $T/wwsn/we
+cat > $T/wwsn/enc.rb <<'RB'
+require ARGV.shift
+module Platform
+  def self.proc_cwds(pids, _secs, _on = nil)
+    pids.map { |p| [p, "/home/josé"] }.to_h
+  end
+end
+ServerWatch.folder!(ARGV[0])
+ServerWatch.record(ARGV[0], { 'pid' => '99999', 'start' => 'Mon Jan 01 00:00:00 2024 UTC', 'socket' => "#{ARGV[1]}/josé/tmux/server".b,
+                              'team' => "#{ARGV[1]}/josé/t.yaml".b, 'mode' => 'own' }, 'its pid is gone', Time.now)
+RB
+wwerr=$(ruby $T/wwsn/enc.rb "$WR" $T/wwsn/we $T/wwsn 2>&1); wwerc=$?; wwrec=$(find $T/wwsn/we/stops -name '*.txt' | head -1)
+# The stand-in's own line, found by its pid: ps shows a script as its shell and then its path (/bin/sh .../tmux).
+wwl=$(grep -a "^  $wwst parent $$, started " "$wwrec" 2>/dev/null); wwe=$(printf '\303\251')
+case $wwl in *", in /home/jos$wwe: "*"$T/wwsn/bin/tmux -S "*) wwlok=1 ;; *) wwlok=0 ;; esac
+[ $wwerc = 0 ] && grep -qE '^processes: [0-9]+ of the user' "$wwrec" && [ $wwlok = 1 ] \
+  && ok "a record with a non-ASCII byte in its socket path gets a snapshot with a non-ASCII working folder: joined as bytes, the watcher goes on (#325)" \
+  || { bad "a record with a non-ASCII byte in its socket path gets a snapshot with a non-ASCII working folder: joined as bytes, the watcher goes on (#325) (rc=$wwerc)"; printf '%s\n' "$wwerr" | tail -2; ww_rec "$wwrec"; }
+# Any other error in the snapshot costs the snapshot only, with a line saying so; a ps that runs and fails is said
+# to have failed, not to have matched nothing.
+wwerr=$(ruby -e 'require ARGV.shift; module Platform; def self.processes(_s); raise "stand-in failure"; end; end; puts ServerWatch.snapshot(ARGV[0])' "$WR" "$wwsock" 2>&1); wwerc=$?
+mkdir -p $T/wwsn/fail; printf '#!/bin/sh\nexit 1\n' > $T/wwsn/fail/ps; chmod +x $T/wwsn/fail/ps
+wwfail=$(PATH="$T/wwsn/fail:$PATH" ruby -e 'require ARGV.shift; puts ServerWatch.snapshot(ARGV[0])' "$WR" "$wwsock" 2>&1)
+[ $wwerc = 0 ] && [ "$wwerr" = "processes: not listed: the snapshot failed (RuntimeError)" ] && [ "$wwfail" = "processes: not listed: ps could not run or failed" ] \
+  && ok "an error in the snapshot gives a line saying it failed, and a ps that fails says so, never that nothing matched (#325)" \
+  || bad "an error in the snapshot gives a line saying it failed, and a ps that fails says so, never that nothing matched (#325): rc=$wwerc '$wwerr' '$wwfail'"
+# The time limit: a process listing that hangs (a stand-in ps that sleeps when asked for every process) costs the
+# snapshot, never the record. The record is there, whole, while the listing hangs; then the snapshot is given up
+# within its limit with a line saying why, and the stand-in is stopped.
+mkdir -p $T/wwsn/slow $T/wwsn/w; chmod 700 $T/wwsn/w
+# The stand-in writes its pid before it becomes the sleep (exec keeps the pid), so the check for one left running
+# looks at that process only, not at every sleep 40 on the host.
+printf '#!/bin/sh\ncase " $* " in *" -A "*) echo $$ > %s/pid; exec sleep 40 ;; esac\nexec %s "$@"\n' "$T/wwsn/slow" "$(command -v ps)" > $T/wwsn/slow/ps; chmod +x $T/wwsn/slow/ps
+wwt0=$(date +%s)
+PATH="$T/wwsn/slow:$PATH" ruby -e 'require ARGV.shift; ServerWatch.folder!(ARGV[0])
+  ServerWatch.record(ARGV[0], { "pid" => ARGV[1], "start" => "Mon Jan 01 00:00:00 2024 UTC", "socket" => ARGV[2], "team" => "x", "mode" => "own" }, "its pid is gone", Time.now)' \
+  "$WR" $T/wwsn/w 99999 "$wwsock" 2>/dev/null & wwsr=$!
+sleep 2; wwmid=$(find $T/wwsn/w/stops -name '*.txt' | head -1); wwmidc=$(cat "$wwmid" 2>/dev/null)
+wait $wwsr; wwt1=$(date +%s); wwrec=$(find $T/wwsn/w/stops -name '*.txt' | head -1)
+wwsp=$(cat $T/wwsn/slow/pid 2>/dev/null); wwleft=0
+[ -n "$wwsp" ] && [ "$(ps -o args= -p "$wwsp" 2>/dev/null)" = "sleep 40" ] && wwleft=1
+printf '%s\n' "$wwmidc" | grep -qx 'class: unexpected' && ! printf '%s\n' "$wwmidc" | grep -q '^processes' && grep -qx 'mode: own' "$wwrec" \
+  && grep -qx 'processes: not listed: the process listing did not finish within 5 s' "$wwrec" && [ $((wwt1 - wwt0)) -lt 15 ] && [ "$wwleft" = 0 ] \
+  && ok "a process listing that hangs costs the snapshot, never the record: the record is whole while it hangs, and gets a line saying why within the limit (#325)" \
+  || bad "the snapshot's time limit (#325): $((wwt1 - wwt0)) s, $wwleft stand-in ps left, record while hanging '$(printf '%s' "$wwmidc" | tr '\n' '|')', at the end '$(tail -2 "$wwrec" 2>/dev/null | tr '\n' '|')'"
+kill $wwst $wwsc $wwso 2>/dev/null; wait $wwst $wwsc $wwso 2>/dev/null
 
 # No watcher of this area is left running (test/e2e.sh's cleanup checks the whole run).
 for d in $wd $wdd; do ww_gone "$d" || { bad "a watcher is left on $d"; kill -TERM "$(ww_running "$d")"; }; done
