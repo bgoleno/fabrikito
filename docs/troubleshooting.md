@@ -220,7 +220,7 @@ says "another claude session" names a terminal: a claude session started from a 
   `CLAUDE_CONFIG_DIR` too: without it they do not see the seats' sessions. fabrikito ends none itself,
   since the owner keeps background sessions allowed. To keep a team from using agent view, set
   `disableAgentView: true` in settings that apply to its seats, or set the environment variable
-  `CLAUDE_CODE_DISABLE_AGENT_VIEW` for them.
+  `CLAUDE_CODE_DISABLE_AGENT_VIEW` to `1` for them.
 
 `status` looks only in the worktrees of the seats whose workdir is a worktree, and names only this user's
 processes that Claude Code runs as `claude`. A note that it "could not look" means `lsof` (macOS) or
