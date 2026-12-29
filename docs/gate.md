@@ -141,14 +141,18 @@ The whole run is in CI or on the host ([#715](../../../issues/715), [#733](../..
   pushes the top of the stack to a `stack/` branch of its own and waits for the run of each such
   workflow on that commit; the host does not run the suite. In this repository both CI jobs do, `gate`
   on Linux and `e2e-macos` on macOS ([On a hosted macOS runner](testing.md#on-a-hosted-macos-runner)),
-  and both runs must pass. What makes a run count (its workflow and job, its event and branch, its
+  and both runs must pass. Both run the suite in lanes (`E2E_JOBS` in the workflow file, [A run in
+  lanes](testing.md#a-run-in-lanes), [#936](../../../issues/936)): a laned run is the whole suite, and its
+  one RESULT line, which names its lanes (`(E2E_JOBS=3: 3 lanes)`), counts as the whole run. A line that
+  names a narrowing (`narrowed by E2E_AREAS: ...`) never does, whether the run was laned or not.
+  What makes a run count (its workflow and job, its event and branch, its
   commit and tree, its conclusion, a first attempt, a RESULT line that names no narrowing) is in
   `fabrikito:merge-train` step 6, "In CI": a run that falls short of it clears nothing, such as a run
   started by hand. At its end, whatever ended it, the train deletes the `stack/` branches it pushed, and
   a `-base` branch it took as its own (step 11). The runs stay on GitHub, cited by URL, commit and
   tree.
 - **On the host,** where no workflow of the base runs on such a push: the engineering manager runs the
-  suite on the top of the stack in its scratch clone.
+  suite on the top of the stack in its scratch clone, in one shell or in lanes.
 
 If the whole run fails, the engineering manager bisects the stack: it runs the suite on the merge of
 the pull request halfway down, and halves again toward the failure, until it finds the first pull
