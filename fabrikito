@@ -295,7 +295,8 @@ cfg() { ruby "$RB" "$CONFIG" "$@"; }
 # Every command validates the file first: a typo or a missing prompt stops here, not after
 # half a team has started. A project seat's folder that is not there (a volume that is not mounted)
 # stops up, migrate and check, which would make or start something there or say all is well, but not
-# the commands that stop, list or message a running team: they warn and go on (#410).
+# the commands that stop, list or message a running team: they warn and go on (#410). The same for what
+# the MCP check refuses (a grant, a server's name, an --agents value): those commands read no MCP data (#933).
 case ${1:-} in
   down | status | say | flush | attach | view | titles | notify) cfg validate --missing-project-ok ;;
   *) cfg validate ;;

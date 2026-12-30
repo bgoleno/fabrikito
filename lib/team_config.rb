@@ -44,14 +44,18 @@ Dir.chdir(__dir__) { require './platform'; require './from_label'; require './no
 # log_field, so a part a caller already escaped with it (\xHH, \\) is not escaped twice; a backslash is no
 # terminal control, and is left as it is, so the message does not read back exactly (sec on #634). Text that is not
 # valid UTF-8 is taken as bytes, and log_field escapes each byte from 0x80 up.
-def die(msg)
+# die_text is that text; a refusal printed as a warning (#933) shows it the same way.
+def die_text(msg)
   s = msg.to_s.dup.force_encoding(Encoding::UTF_8)
-  shown = if s.valid_encoding?
-            s.gsub(/[^\\]+/) { |run| log_field(run) }
-          else
-            s.b.gsub(/[^\\]+/n) { |run| log_field(run).b }
-          end
-  warn "team config error: #{shown}"
+  if s.valid_encoding?
+    s.gsub(/[^\\]+/) { |run| log_field(run) }
+  else
+    s.b.gsub(/[^\\]+/n) { |run| log_field(run).b }
+  end
+end
+
+def die(msg)
+  warn "team config error: #{die_text(msg)}"
   exit 1
 end
 
@@ -2227,25 +2231,25 @@ class TeamConfig
       agents = begin
         JSON.parse(value)
       rescue JSON::ParserError
-        die "sessions.claude.args: the --agents value '#{shown}' does not parse as JSON, #{unread}"
+        mcp_refuse "sessions.claude.args: the --agents value '#{shown}' does not parse as JSON, #{unread}"
       end
-      die "sessions.claude.args: the --agents value '#{shown}' is JSON but not an object, #{unread}" unless agents.is_a?(Hash)
+      mcp_refuse "sessions.claude.args: the --agents value '#{shown}' is JSON but not an object, #{unread}" unless agents.is_a?(Hash)
 
       whole = agents['mcpServers']
       if whole.is_a?(Hash) || (whole.is_a?(Array) && whole.any? { |e| e.is_a?(Hash) })
-        die 'sessions.claude.args: --agents has an mcpServers for the whole value, beside its agents, that holds a ' \
-            'definition: it may be a server that --strict-mcp-config does not hold back, so every seat would load it ' \
-            "whatever its grant, and roles.#{log_field(strict)} does not say mcp: inherit. Define the server under " \
-            "mcp_servers, grant it with a role's mcp, and name it in an agent's mcpServers"
+        mcp_refuse 'sessions.claude.args: --agents has an mcpServers for the whole value, beside its agents, that holds a ' \
+                   'definition: it may be a server that --strict-mcp-config does not hold back, so every seat would load it ' \
+                   "whatever its grant, and roles.#{log_field(strict)} does not say mcp: inherit. Define the server under " \
+                   "mcp_servers, grant it with a role's mcp, and name it in an agent's mcpServers"
       end
 
       agents.each do |name, definition|
         own = definition.is_a?(Hash) ? definition['mcpServers'] : nil
         next unless own.is_a?(Hash) || (own.is_a?(Array) && own.any? { |e| e.is_a?(Hash) })
 
-        die "sessions.claude.args: --agents gives the agent '#{log_field(name)}' a server of its own (a definition inside its " \
-            'mcpServers), which --strict-mcp-config does not hold back, so every seat would load it whatever its grant: ' \
-            "define the server under mcp_servers, grant it with a role's mcp, and leave its name in the agent's mcpServers"
+        mcp_refuse "sessions.claude.args: --agents gives the agent '#{log_field(name)}' a server of its own (a definition inside its " \
+                   'mcpServers), which --strict-mcp-config does not hold back, so every seat would load it whatever its grant: ' \
+                   "define the server under mcp_servers, grant it with a role's mcp, and leave its name in the agent's mcpServers"
       end
     end
   end
@@ -2257,15 +2261,15 @@ class TeamConfig
       # An underscore at an end is refused with the double one: a server probe_ would have tools named
       # mcp__probe___<tool>, which a rule on the server probe (mcp__probe__*) matches too.
       unless name =~ MCP_NAME_RE && !name.include?('__') && !name.start_with?('_') && !name.end_with?('_')
-        die "mcp_servers: the name '#{name}' must match #{MCP_NAME_RE.source}, hold no double underscore and neither start nor " \
-            'end with an underscore: a permission rule names its tools mcp__<name>__<tool>'
+        mcp_refuse "mcp_servers: the name '#{name}' must match #{MCP_NAME_RE.source}, hold no double underscore and neither start nor " \
+                   'end with an underscore: a permission rule names its tools mcp__<name>__<tool>'
       end
       if MCP_RESERVED_NAMES.include?(name)
-        die "mcp_servers.#{name}: the name is reserved (a role's mcp key takes #{MCP_INHERIT}, #{BROWSER_GRANT} for the browser tools, " \
-            "#{BROWSER_SERVER}, and Claude Code's account tools: #{ACCOUNT_TOOLS.join(', ')})"
+        mcp_refuse "mcp_servers.#{name}: the name is reserved (a role's mcp key takes #{MCP_INHERIT}, #{BROWSER_GRANT} for the browser tools, " \
+                   "#{BROWSER_SERVER}, and Claude Code's account tools: #{ACCOUNT_TOOLS.join(', ')})"
       end
       unless d.is_a?(Hash) && %w[command url].any? { |k| d[k].is_a?(String) && !d[k].empty? }
-        die "mcp_servers.#{name} must be a mapping with a command or a url, as in a .mcp.json file"
+        mcp_refuse "mcp_servers.#{name} must be a mapping with a command or a url, as in a .mcp.json file"
       end
     end
     team_deny = permission_section(@c['permissions'], 'permissions')['deny'] || []
@@ -2273,17 +2277,17 @@ class TeamConfig
       grant = mcp_grant(id)
       no_ask = role(id)['mcp_no_ask']
       unless no_ask.nil?
-        die "roles.#{id}.mcp_no_ask takes only [#{BROWSER_GRANT}]: the ask fabrikito adds is the one on the browser tools" unless no_ask.is_a?(Array) && (no_ask.map(&:to_s) - [BROWSER_GRANT]).empty?
-        die "roles.#{id}.mcp_no_ask: [#{BROWSER_GRANT}] needs #{BROWSER_GRANT} in roles.#{id}.mcp" if !no_ask.empty? && !mcp_browser?(id)
+        mcp_refuse "roles.#{id}.mcp_no_ask takes only [#{BROWSER_GRANT}]: the ask fabrikito adds is the one on the browser tools" unless no_ask.is_a?(Array) && (no_ask.map(&:to_s) - [BROWSER_GRANT]).empty?
+        mcp_refuse "roles.#{id}.mcp_no_ask: [#{BROWSER_GRANT}] needs #{BROWSER_GRANT} in roles.#{id}.mcp" if !no_ask.empty? && !mcp_browser?(id)
       end
       next if grant == MCP_INHERIT
 
       role_deny = permission_section(role(id)['permissions'], "roles.#{id}.permissions")['deny'] || []
       grant.each do |n|
-        die "roles.#{id}.mcp: '#{MCP_INHERIT}' is not a server name: write mcp: #{MCP_INHERIT}, with no list" if n == MCP_INHERIT
+        mcp_refuse "roles.#{id}.mcp: '#{MCP_INHERIT}' is not a server name: write mcp: #{MCP_INHERIT}, with no list" if n == MCP_INHERIT
         unless n == BROWSER_GRANT || ACCOUNT_TOOLS.include?(n) || servers.key?(n)
-          die "roles.#{id}.mcp: unknown server '#{n}' (mcp_servers has: #{servers.empty? ? 'none' : servers.keys.join(', ')}; " \
-              "#{BROWSER_GRANT} is the browser tools, and #{ACCOUNT_TOOLS.join(', ')} are Claude Code's account tools)"
+          mcp_refuse "roles.#{id}.mcp: unknown server '#{n}' (mcp_servers has: #{servers.empty? ? 'none' : servers.keys.join(', ')}; " \
+                     "#{BROWSER_GRANT} is the browser tools, and #{ACCOUNT_TOOLS.join(', ')} are Claude Code's account tools)"
         end
         server = n == BROWSER_GRANT ? BROWSER_SERVER : n
         # An account tool (#897) is covered by a deny of its bare name, or of Name(*), which Claude Code's
@@ -2301,14 +2305,47 @@ class TeamConfig
           next unless rule
 
           if ACCOUNT_TOOLS.include?(n)
-            die "roles.#{id}.mcp grants '#{n}', and #{source} deny has #{rule.inspect}: a deny wins, so the seat would not have the tool. " \
-                "Remove the grant or the deny (a team-level deny on the account tools is the interim rule #{n} no longer needs)."
+            mcp_refuse "roles.#{id}.mcp grants '#{n}', and #{source} deny has #{rule.inspect}: a deny wins, so the seat would not have the tool. " \
+                       "Remove the grant or the deny (a team-level deny on the account tools is the interim rule #{n} no longer needs)."
           end
-          die "roles.#{id}.mcp grants '#{n}', and #{source} deny has #{rule.inspect}: a deny wins, so the seat would start the server and " \
-              'have none of its tools. Remove the grant or the deny (a deny on one tool, mcp__<server>__<tool>, can stay).'
+          mcp_refuse "roles.#{id}.mcp grants '#{n}', and #{source} deny has #{rule.inspect}: a deny wins, so the seat would start the server and " \
+                     'have none of its tools. Remove the grant or the deny (a deny on one tool, mcp__<server>__<tool>, can stay).'
         end
       end
     end
+  end
+
+  # A refusal of the MCP check itself (validate_mcp, validate_mcp_agents): the end of the command, as any die,
+  # except under warn_mcp, which takes it back (#933). What those two read on the way (args, the permission
+  # lists, a role's mcp key, mcp_servers) refuses a wrong shape with die, whoever reads it, and so always ends
+  # the command: other checks of validate read the same keys, except mcp_servers, which warn_mcp reads first.
+  def mcp_refuse(msg)
+    throw :mcp_refusal, msg if defined?(@mcp_warns) && @mcp_warns
+    die msg
+  end
+
+  # The MCP check for the commands that stop, list or message a running team (#933). They read no MCP data (only
+  # up writes a seat's MCP config and passes its flags), so what validate_mcp refuses must not keep a running team
+  # from being listed, messaged or stopped when its file gains such a value: the first refusal is printed as a
+  # warning, shown as die shows it, and the command goes on. check, up, migrate and pause call validate_mcp itself
+  # and keep the refusal. Every other refusal of validate still stops those commands (the wider question is #934).
+  def warn_mcp
+    # Read before any refusal is taken back (sec and tl on #933): validate_mcp reads mcp_servers only after
+    # validate_mcp_agents, and no other check of validate reads it, so beside an --agents refusal a mcp_servers
+    # that is not a mapping would pass with the warning alone. Not by reading it first in validate_mcp: check and
+    # up would then print another refusal first for a file with both.
+    mcp_servers
+    @mcp_warns = true
+    refusal = catch(:mcp_refusal) do
+      validate_mcp
+      nil
+    end
+    return if refusal.nil?
+
+    text = die_text(refusal)
+    warn "warning: #{text}#{'.' unless text.end_with?('.')} This command goes on; up, migrate and check refuse the team file until that is changed."
+  ensure
+    @mcp_warns = false
   end
 
   # Generated prompts, launchers, settings and the message log live here. In this order: the
@@ -5297,7 +5334,8 @@ class TeamConfig
     validate_notify
     # Where the notifier is (#830): for check and up, not the commands that stop, list or message a running team.
     validate_notify_program unless missing_ok
-    validate_mcp
+    # A warning, not a refusal, for the commands that stop, list or message a running team (#933).
+    missing_ok ? warn_mcp : validate_mcp
     prompts_common
     prompts_project
     roles.each_key { |id| render(id) } # unknown @@placeholders and a project label fail here, not at launch
