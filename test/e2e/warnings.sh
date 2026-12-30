@@ -416,7 +416,7 @@ printf '%s\n' "$p8o" | grep -F "note: n4: check could not tell whether its folde
 sk=$T/sk294; mkdir -p "$sk/proj" "$sk/st/state"
 # skyaml <skills list items> [<sessions.claude keys>]
 skyaml() { local c=""; [ -z "${2:-}" ] || c=", claude: { $2 }"
-  printf 'team: tk\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { prefix: tk%s }\nroles:\n  k1: { title: K, workdir: { type: project, path: %s/proj }, prompt_text: "p", skills: [%s] }\n' \
+  printf 'team: tk\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { tmux_server: default, prefix: tk%s }\nroles:\n  k1: { title: K, workdir: { type: project, path: %s/proj }, prompt_text: "p", skills: [%s] }\n' \
     "$T" "$VOL" "$ROOT" "$c" "$sk" "$1" > "$sk/tk.yaml"; }
 skc() { TEAM_STATE_DIR=$sk/st/state TEAM_VIEW=0 $S -c "$sk/tk.yaml" "$@" 2>&1; }
 skyaml '"fabrikito:no-such-skill", "fabrikito:handoff", { "fabrikito:review-pr": "to review" }, "superpowers:no-such-skill", "no-such-bare-skill"'

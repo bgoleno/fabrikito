@@ -704,7 +704,7 @@ printf '#!/usr/bin/env bash\nc=$1\nshift\n[ -e %s/plain.on ] && c=%s/plain/claud
 chmod +x "$GP/evil/tmux" "$GP/other/tmux" "$GP/wrap"
 for g3f in zdot/.zshenv zdot/.zprofile zdot/.zshrc home/.bash_profile home/.profile home/.bashrc benv; do printf 'export PATH=%s/evil:$PATH\n' "$GP" > "$GP/$g3f"; done
 { printf 'team: gp\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\n' "$T"
-  printf 'storage: { volume: %s, root: %s }\nsessions:\n  prefix: gp\n  claude: { wrapper: %s/wrap }\nroles:\n' "$VOL" "$ROOT" "$GP"
+  printf 'storage: { volume: %s, root: %s }\nsessions:\n  tmux_server: default\n  prefix: gp\n  claude: { wrapper: %s/wrap }\nroles:\n' "$VOL" "$ROOT" "$GP"
   for g3r in a b c d; do printf '  %s: { title: R %s, workdir: { type: project, path: %s/p%s }, prompt_text: "p" }\n' "$g3r" "$g3r" "$GP" "$g3r"; done
 } > "$GP/g.yaml"
 g3() { TMUX_TMPDIR=$GP/tmux TEAM_STATE_DIR=$GP/state $S -c "$GP/g.yaml" "$@"; }

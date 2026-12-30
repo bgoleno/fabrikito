@@ -520,7 +520,7 @@ team: sw
 repo: { path: $T/repo, github: local/origin.git }
 project: { name: TestBoard, url: "https://github.com/users/x/projects/9" }
 storage: { volume: $VOL, root: $ROOT }
-sessions: { prefix: sw, claude: { wrapper: $T/bin/wrap } }
+sessions: { tmux_server: default, prefix: sw, claude: { wrapper: $T/bin/wrap } }
 roles:
   swa: { title: Seat swa, workdir: { type: project, path: $T/proj }, prompt_text: "swa" }
   swb: { title: Seat swb, workdir: { type: project, path: $T/proj }, prompt_text: "swb" }
