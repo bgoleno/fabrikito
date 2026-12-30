@@ -1096,6 +1096,9 @@ beside the running one. The same holds for a move back to `default`.
   ([#345](../../../issues/345), [Its own tmux server, and no other](testing.md#its-own-tmux-server-and-no-other)).
 - `CLAUDE.md` says the merge gate's whole run may be the CI whole runs on a `stack/` branch, and names
   `test/e2e-removes.sh` and `test/e2e-pid-names.sh` in its layout ([#764](../../../issues/764)).
+- `view` (and `up`'s view) no longer stops with an unbound variable when iTerm's bounds of the window or the
+  screen's usable area is not four integers: it leaves the window at its size, prints one line naming that
+  answer, and exits 0 ([#947](../../../issues/947), [The iTerm view](commands.md#the-iterm-view)).
 
 ## Known limits
 
