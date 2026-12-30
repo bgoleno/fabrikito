@@ -54,4 +54,55 @@ if [ "$FAB_OS" != macos ]; then
 else
   for x in "${VL_CASES[@]}"; do skip "$x" "Linux only: on macOS they would open the iTerm view"; done
 fi
+echo "--- view leaves the window at its size when a bounds answer is not four integers (#947)"
+# size_window, as fabrikito has it, with run_osa from the layer and a stand-in osascript that answers iTerm's
+# bounds of the window with VB_WIN and lib/screen_bounds.js with VB_SCR, and logs a set bounds call. No iTerm is
+# driven: the stand-in is first on PATH in the subshell only, and FAB_OS=macos there lets run_osa run it on Linux
+# too. The subshell has fabrikito's shell options (set -euo pipefail), under which one field made `$2: unbound
+# variable`.
+mkdir -p $T/vb
+cat > $T/vb/osascript <<'EOF' # portable-ok: the case's stand-in osascript
+#!/bin/sh
+case "$*" in
+  *"get bounds"*) printf '%s\n' "$VB_WIN" ;;
+  *JavaScript*) printf '%s\n' "$VB_SCR" ;;
+  *"set bounds"*) echo "set: $*" >> "$VB_LOG" ;;
+esac
+EOF
+chmod +x $T/vb/osascript # portable-ok: the case's stand-in osascript
+# vb_run <window answer> <screen answer>: prints what size_window printed and "rc=<status>"; the set bounds calls
+# are in $T/vb/set.log.
+vb_run() {
+  rm -f "$T/vb/set.log"
+  ( set -euo pipefail; PATH=$T/vb:$PATH; HERE=$SRC; FAB_OS=macos
+    export VB_WIN="$1" VB_SCR="$2" VB_LOG=$T/vb/set.log
+    eval "$(sed -n -e '/^log_field() {/,/^}/p' -e '/^four_ints() {/,/^}/p' -e '/^size_window() {/,/^}/p' "$SRC/fabrikito")"
+    size_window 4242 ) 2>&1
+  echo "rc=$?"
+}
+vb_win="warning: left the iTerm window at its size: iTerm's bounds of the window are not four integers:"
+vb_scr="warning: left the iTerm window at its size: the screen's usable area (lib/screen_bounds.js) is not four integers:"
+# vb_case <name> <window answer> <screen answer> <expected first line>: one line, that line, exit 0, no set bounds.
+vb_case() {
+  local o
+  o=$(vb_run "$2" "$3")
+  [ "$o" = "$4"$'\n'"rc=0" ] && [ ! -e $T/vb/set.log ] && ok "view (#947): $1" || { bad "view (#947): $1"; printf '%s\n' "$o" | head -4; cat $T/vb/set.log 2>/dev/null; }
+}
+vb_case "a window bounds answer of one field is named, and the window left at its size" "100" "0 25 1440 875" "$vb_win '100'"
+vb_case "an empty window bounds answer is named, and the window left at its size" "" "0 25 1440 875" "$vb_win ''"
+vb_case "a window bounds answer that is not numbers is named, and the window left at its size" "0, 25, wide, 900" "0 25 1440 875" "$vb_win '0, 25, wide, 900'"
+vb_case "a screen bounds answer of one field is named, with no unbound variable, and the window left at its size" "0, 25, 1440, 900" "0" "$vb_scr '0'"
+vb_case "an empty screen bounds answer is named, and the window left at its size" "0, 25, 1440, 900" "" "$vb_scr ''"
+vb_case "a screen bounds answer that is not numbers is named, and the window left at its size" "0, 25, 1440, 900" "0 25 1440 NaN" "$vb_scr '0 25 1440 NaN'"
+vb_case "a screen bounds answer with an empty first field (a leading comma) is named" "0, 25, 1440, 900" ", 25, 1440, 875" "$vb_scr ', 25, 1440, 875'"
+vb_case "a screen bounds answer with a leading zero (octal to bash) is named" "0, 25, 1440, 900" "0 025 1440 875" "$vb_scr '0 025 1440 875'"
+vb_case "a screen bounds answer with an escape in it is shown escaped" "0, 25, 1440, 900" $'0 25\e[2J' "$vb_scr '0 25\\x1B[2J'"
+# Four integers keep today's behaviour: one set bounds call with the screen's four numbers, and nothing printed.
+# The second pair is a window on a display left of the menu-bar screen, whose coordinates are negative.
+vb_o=$(vb_run "0, 25, 1440, 900" "0 25 1440 875")
+[ "$vb_o" = "rc=0" ] && [ "$(cat $T/vb/set.log 2>/dev/null)" = "set: -e tell application \"iTerm2\" to set bounds of window id 4242 to {0, 25, 1440, 875}" ] \
+  && ok "view (#947): four integers from both answers size the window as before, with nothing printed" || { bad "view (#947): four integers size the window"; printf '%s\n' "$vb_o" | head -3; cat $T/vb/set.log 2>/dev/null; }
+vb_o=$(vb_run "-1440, 25, -100, 900" "-1920 0 0 1055")
+[ "$vb_o" = "rc=0" ] && [ "$(cat $T/vb/set.log 2>/dev/null)" = "set: -e tell application \"iTerm2\" to set bounds of window id 4242 to {-1920, 0, 0, 1055}" ] \
+  && ok "view (#947): negative integers (a display left of the menu-bar screen) size the window as before" || { bad "view (#947): negative integers size the window"; printf '%s\n' "$vb_o" | head -3; cat $T/vb/set.log 2>/dev/null; }
 e2e_end=view # the last line: test/e2e.sh checks that the file ran to here

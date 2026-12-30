@@ -107,6 +107,7 @@ cp teams/example.yaml teams/team.yaml     then edit it: repo, project, storage, 
 ./fabrikito check                        validate the team file, show where everything lives
 ./fabrikito up [role...]                 start the team (all roles, in file order)
 ./fabrikito status                       which seats are up, and where each works
+./fabrikito status --idle                only the seats without work (nothing when every seat has work)
 ./fabrikito view                         open an iTerm tab with every running seat in a pane
 ./fabrikito titles                       set each running seat's terminal title (role | title | session)
 ./fabrikito say <role|all> "..."         type a message into a seat (seats use SendMessage)
@@ -117,9 +118,13 @@ cp teams/example.yaml teams/team.yaml     then edit it: repo, project, storage, 
                                           (never one a running process works in)
 ./fabrikito down --yes [role...]         kill seats (worktrees are kept)
 ./fabrikito pause --yes [--force]        check the team, then stop it so it can resume on another host
+./fabrikito notify <PR> <head> <reason>  tell the owner, through the notifier up recorded, that a PR
+                                          needs them or was merged (a seat with may_merge: true runs it)
 ./fabrikito run-exclusive -- <command>   run a heavy command (a gate, an e2e run) one at a time on this
                                           host (or as many at once as run-exclusive.slots allows),
                                           waiting for the run before it (needs no team file)
+./fabrikito run-exclusive --try -- <command>
+                                          the same, but only if the lock is free now; else exit 75
 ./fabrikito -c path/to/other.yaml up     use a different team file
 ./fabrikito -c myteam attach qa          name a team in teams/ by its name: teams/myteam.yaml
 ```
@@ -229,6 +234,109 @@ Options:
   line with the team file that started it, `down` lists it, and `down --yes` stops it. `down --yes`
   with roles named stops those seats only. A session that matches in part, or is another team's, is
   left alone and not named. Better still, run `down` before such an edit and `up` after it.
+- A seat's roster, prompt and permission rules are fixed when it starts: a change to the team file reaches
+  no running seat. `status` and `check` say so, with a `NOTICE` line for each running seat that was started
+  with files that have changed since ([#331](../../../issues/331)), naming what changed: the team file,
+  its host file, `prompts.common`, `prompts.project`, or the role's own `prompt` file. The seat still runs
+  with what it was started with. Nothing is blocked and no seat is restarted: restart the seat when it
+  suits, with the two commands the line gives (`down --yes <role>`, then `up <role>`), and the line goes
+  away. It also goes away when the files are as they were again.
+  - `up` records a SHA-256 digest of each of those files for every seat it starts, in
+    `<state>/started/<role>`, and `status` and `check` compare the record with the files there now. The
+    record holds digests only, and a seat's settings deny `Edit` on it. An `up` that skips a running seat
+    leaves that seat's record as it is. To know which seats run, `check` asks the team's tmux server on
+    every run, as `status` does.
+  - It is the files' bytes that are compared, and each file as a whole: a changed comment counts, and a
+    change to one role in the team file names every running seat. A file made or removed counts as a
+    change (a host file, say).
+  - It is the files the team file names that are compared, wherever they are: the launcher's own
+    `roles/*.md` too, when the team file names them as `prompts.common` or as a role's `prompt`, as
+    `teams/example.yaml` does. An update of the launcher that changes one of them then names each running
+    seat that reads it. Not compared: the launcher's code (`fabrikito`, `lib/`), the environment `up` ran
+    in, and your own Claude settings.
+  - No line is not proof that nothing changed. The record is a file in the state folder, which any
+    process of yours can write (the `Edit` deny is an accident guard, see [Safety](safety.md)), and a seat
+    started by a release that writes no record keeps the record an earlier start left.
+  - A running seat with no record is named too, because a change could not be seen for it: a seat that an
+    earlier release started, until it is restarted, or one whose record was removed. So is a seat whose
+    record cannot be read.
+- `status` prints a `NOTICE` for each claude process at work in a seat's worktree that is not on the seat's
+  pane ([#928](../../../issues/928)). It is called a Claude Code background session (agent view) when it has
+  no terminal or runs under Claude Code's `bg-pty-host` (as a session moved with `/bg` does), and another claude
+  session, with its terminal, otherwise. The table, `say` and `down` do not reach either. `down` names the same processes for the seats it stops, and says it
+  does not stop them. Only seats whose workdir is a worktree, and only this user's processes named `claude`,
+  are looked at, in one `lsof` call (macOS) or from `/proc` (Linux). Nothing is stopped
+  ([Troubleshooting](troubleshooting.md)).
+- `status`'s TURN column says whether each seat that is up is in a turn or idle, and since when
+  ([#315](../../../issues/315)), so a seat idle for hours shows without reading its pane:
+  - `working 12m (last 20s)`: in a turn that began 12 minutes ago, whose last event (a prompt, a tool
+    call) was 20 seconds ago. `idle 3h`: its last turn ended 3 hours ago. Ages are in `s`, `m`, `h` and
+    `d`.
+  - `no event 16m`: the seat read `working`, but its main conversation has fired no event for more than
+    15 minutes, longer than a foreground command may run (Claude Code's Bash tool stops one at 2 minutes
+    by default and at 10 at most, unless `BASH_MAX_TIMEOUT_MS` raises that). An interrupted turn (Escape)
+    fires no event at all, and nor does a `claude` that died in a turn, so either shows this way once the
+    15 minutes pass, and as `working` before (one that died while idle keeps reading `idle`). So does a
+    turn that waits longer than that on one call of the main conversation: a command under a raised time
+    limit, a foreground subagent (whose own events are not the seat's), a long MCP call, or a permission
+    dialog or question nobody answers. Claude Code 2.1.335 and later fire an `Interrupt` event for an
+    interrupted turn; the recorder is not wired on it, since the 2.1.316 this release is checked against
+    has no such event.
+  - `?`: no record (a seat started before this release, until it is restarted, or one whose hooks are
+    off: `check` names those), or a record `status` will not read: a link, anything but a regular file
+    with one name, or times from the future. `-`: the seat is down. A seat just started reads `idle` once
+    its session has started.
+  - What it misses. A seat whose turn ended while a subagent it started still runs reads `idle`: the
+    subagent's events are not the seat's. A gated seat reads `idle` while its stop gate runs (up to
+    `repo.gate_timeout`), and if the gate sends it back to work, until its next tool call; its `working`
+    age then counts from that call, not from the start of the turn. A turn spent waiting on one long
+    command reads `working`, with its last event as old as the command, until the 15 minutes pass.
+  - Each seat's hook (`lib/turn_state.sh`, [The hooks](how-it-works.md#the-hooks)) writes
+    `<state>/turns/<role>` at each `SessionStart`, prompt, tool call (`PostToolUse`, or
+    `PostToolUseFailure` for one that failed) and end of a turn (`Stop`, or `StopFailure` for a turn that
+    ended on an API error, such as a rate limit) of its main conversation:
+    one line, written whole and renamed into place, never through a link or a file with a second name.
+    A seat's settings deny `Edit` on the folder, and `up` removes a seat's record when it starts it (and
+    refuses, before any seat starts, a folder at that name). A hook stopped at its 5-second limit can
+    leave a temporary file (`.<role>.*.tmp`) in the folder, which `status` does not read.
+    `status` shows only the state and ages it computes, nothing of the file as text. Reading the column
+    types into no pane and makes no tmux call.
+- `status` starts its table with a **Seats without work** section when there is one
+  ([#316](../../../issues/316), the design in [#312](../../../issues/312)): each seat that is up and idle
+  by its TURN record, and whose progress note does not start with `Status: working`. `status --idle`
+  prints only that section, and nothing at all when it is empty; with no such seat, `status` is as it was.
+  `status --idle --tsv` prints the same seats as tab-separated lines (role, class, the time it has been idle
+  since in seconds, the line), for the manager's reminder on its stop ([#317](../../../issues/317),
+  [The reminder on the manager's stop](workflow.md#the-reminder-on-the-managers-stop)); on a failure it prints
+  nothing and exits 1.
+  The EM's `team-status` takes its list from `status --idle`. One line per seat: role, its turn, reason.
+  ```
+  Seats without work (up and idle, and the progress note does not say working):
+    qa    idle 2h      available
+    tl    idle 5m      blocked on: #12 at its head, for qa's check
+    dw    idle 40m     no Status line
+    fs1   idle 45m     says working, idle 45m
+  ```
+  - The reason comes from the first line of the seat's note (`<state>/notes/<role>.md`): `Status: free`
+    reads `available`, `Status: waiting: <text>` reads `blocked on: <text>`, and any other line, an empty
+    note or none reads `no Status line` (the seat's session-start hook asks it for one). A seat whose line
+    says `working` is listed only once it has been idle longer than `display.idle_after` in the team file
+    (default `30m`), as `says working, idle <age>`: a stalled seat or a stale note.
+  - A seat that reads `no event` in the TURN column counts as idle since its last event: an interrupted turn
+    fires no event, so the record cannot vouch that it is working. A seat with no record (`?`) is listed
+    whatever its note says, as `no turn record (note: <reason>)`. A seat that is down is never listed, and
+    neither is a seat waiting at a permission prompt ([#863](../../../issues/863)): it has work and is blocked
+    on a person, which its TURN column already shows. A session with a seat's name that is another team's
+    is not listed either: the record and note here are not its own, and the table's `NOTICE` names it.
+  - The `<text>` is another seat's: `status` prints at most 200 characters of it (`...` after a cut),
+    escaped as the message log escapes a field. A note that is a link or anything but a regular file is not
+    read, and reads `note not read`. The seat's session-start hook does read through a link, so it does not
+    ask that seat for a Status line: replace the link with the note itself.
+  - What it cannot see. The note is the seat's own account: a line it did not rewrite is stale, and it
+    cannot name work the seat was never told about. A seat that says `free` while a pull request waits on
+    its verdict is listed as available (`team-status` marks it `idle but owes`). It sees what the TURN column
+    sees, and misses what that misses (above). A seat waiting at a dialog nobody answers reads `working`, then
+    `no event`.
 - `up` starts no seat in an existing worktree where a process is already at work: a seat of the same
   team on another tmux server looks down from here, and a second session would start in its worktree.
   It asks `lsof` once, with a time limit (on Linux it reads `/proc` instead: see [Linux](#linux)),
@@ -245,6 +353,14 @@ Options:
   `check` refuse, naming it. `down`, `status`, `say`, `flush`, `attach`, `view` and `titles` warn and go
   on, so a running team can still be listed, messaged and stopped, and `status` shows the folder as
   "(missing)". See [Troubleshooting](troubleshooting.md).
+- `status` reads the screen of each running seat of the team, as `say` does before it types
+  ([#232](../../../issues/232)). A seat whose screen does not end with its input box (a permission prompt,
+  a dialog, a menu, copy mode, or a pane it cannot read) waits for a human, and cannot say so itself.
+  `status` lists every such seat first (after only the line for the team's own server, with
+  `sessions.tmux_server: own`), under the heading `Seats not at their input box (may be waiting on
+  you):`, one line each: `<role>: not at its input box: ./fabrikito -c teams/<team>.yaml attach <role>`, which names the team file. It does not name
+  the kind of prompt: attach and look. A seat at its input box is not listed, nor a seat that is down, nor
+  another team's session with a seat's name. With no seat to list, the heading is not printed either.
 - `attach` with no role attaches to the first role in the team file. Run from a pane of the seat's own
   tmux server, it switches your tmux client to the seat instead of attaching. Run from a pane of
   another tmux server (your own tmux, with the team on `sessions.tmux_server: own`), it stops and
@@ -275,6 +391,32 @@ Options:
   beside that one ([#263](../../../issues/263)).
 - `run-exclusive` takes the command after `--`, as an argument list. See
   [One heavy run at a time](gate.md#one-heavy-run-at-a-time) for the lock and what it covers.
+- `notify <PR> <head> <reason>` ([#830](../../../issues/830)) tells the owner, through the notifier
+  `up` recorded from the team file's `notify:` ([The team file](team-file.md#its-parts)), that a pull request
+  needs them or was merged. Part A of the merge policy ([#828](../../../issues/828)).
+  - **Who runs it:** a seat whose role has `may_merge: true` (`TEAM_ROLE`), from its own shell, which has
+    `TEAM_CONFIG` too; anyone else is refused, as an accident guard. The record and the once-per-key ledger are
+    the seat's team's: a `-c` or `TEAM_STATE_DIR` that disagrees with them is refused.
+  - **Its arguments:** `<PR>` is the number, `<head>` the full 40-character commit SHA, and `<reason>` one
+    of `gate-change`, `breaking-change`, `merge-rules`, `sec-needed`, `outside-author`, `reviewers-unclear`,
+    `owner-question`, `check-failed`, `policy-off` or `merged`. Anything else is refused.
+  - **The message** is written by the launcher, never the caller:
+    `<owner/repo> PR #<n> at <7-char head> <fixed text for the reason>`, for example
+    `acme/widgets PR #12 at 0123456 needs you: the gate changes`. It holds no title, branch, team name or
+    path. A message that is not one line of printable ASCII, is over 200 characters, or starts with `-` is
+    not sent.
+  - **How it runs:** the recorded program and its arguments, then the message as one more argument, with no
+    shell; stdin from `/dev/null`, in `/`, with its output kept, cut to 4 KiB, in
+    `<state>/notify/output`. At `notify.timeout` the program and everything it started (its process group)
+    are stopped (a child that leaves the group with `setsid` is not). The program is checked again before each
+    send, by the rule `check` uses.
+  - **Once per PR, head and reason:** a later call for the same three sends nothing, says so, and exits 0.
+    The mark is written once a send succeeds, so two calls for one key at the same moment can both send: the
+    one seat that merges is the caller it is made for.
+  - **A failure** (an exit status other than 0, the time limit, a program or message refused, no record) is
+    logged in `<state>/notify/log` with the time, PR, head, reason and status, and `notify` exits 1. That key
+    is tried again at most once an hour. `status` prints a `NOTICE` naming the last failed send until a later
+    one succeeds.
 
 ## Which team file
 
@@ -324,7 +466,12 @@ This covers the path as you give it and the folder it resolves from, so a relati
 folder with such a name is refused too. Move the team file, or rename the folder. A team that an
 older version started from such a path is refused there as well, `down` included: stop its seats with
 the version that started them, then move the file. A command fabrikito suggests names the launcher and the team file quoted for a shell, so a
-path with a space pastes as one word.
+path with a space pastes as one word. The state folder, a seat's folder, the claude path,
+`status`'s `WORKDIR` and `EXE` columns, and the team-file value a config error quotes are shown escaped
+wherever `check`, `status` or `up` prints them, so a tab or a bidi character in one cannot act on the
+terminal; what fabrikito stores and uses is the value itself. Two kinds of line are printed as they are:
+`check`'s allow, deny and ask lines, which show a role's permission rules as the team file writes them,
+and the default tmux server's socket line, whose folder comes from `TMUX_TMPDIR` ([#561](../../../issues/561)).
 
 The state folder's path is held to the same rule, whether the team file's `state:` key names it or
 `TEAM_STATE_DIR` does ([#744](../../../issues/744)): with a control character in either, every command
@@ -445,7 +592,11 @@ The view is macOS only: on Linux there is none ([Linux](#linux)).
 is `false`; `view` opens it any time. The primary seat (`display.primary`, default the first role) is
 the left half at full height, since it is the one you talk to. The others fill rows on the right, two
 per row, and an odd last seat gets a full-width row. The window is sized to the usable area of the
-screen it is on (`display.window: full`). Each pane is a `tmux attach` to the seat's session, so
+screen it is on (`display.window: full`). When iTerm's bounds of the window, or that usable area as
+`lib/screen_bounds.js` gives it, is not four integers, the window is left at its size with one line,
+`warning: left the iTerm window at its size: ... is not four integers: '<answer>'`, naming which
+answer it was ([#947](../../../issues/947)); when the call that asks fails, the line is `warning: could
+not resize the iTerm window`. Either way the tab is open: `view` exits 0, and `up` goes on. Each pane is a `tmux attach` to the seat's session, so
 closing the tab detaches and never stops a seat. Each pane's header reads `<role> | <title> | <session>`:
 the launcher sets tmux's `set-titles-string` on every seat (at start, and again by `view` or `titles`).
 The first run asks macOS for permission to control iTerm.

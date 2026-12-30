@@ -14,6 +14,9 @@
 set -u
 state=$1 role=$2 workdir=$3
 note="$state/notes/$role.md"
+# One line after the note when it does not start with a Status line (#316): `status` lists the seats without work
+# from that line, and reads a note without one as "no Status line". The forms are the shared prompt's (#313).
+status_hint='Your progress note has no Status line: make its first line `Status: working: <URL>`, `Status: waiting: <the named thing, with its URL>` or `Status: free`. `status` lists the seats without work from it.'
 
 # Each git command has its own time limit, well inside the hook's 10s: Claude Code kills a hook
 # past its timeout and drops its output, and a slow status (a cold external volume) must not cost the
@@ -37,9 +40,11 @@ report() {
       print out
       puts unless out.end_with?("\n")
       puts "[note truncated: #{lines.size} lines, #{raw.bytesize} bytes; the whole note is in #{path}. Keep it short.]" if cut
-    ' "$note" 2>/dev/null || echo "(could not read $note)"
+      puts ARGV[1] unless s.start_with?("Status: working", "Status: free", "Status: waiting:")
+    ' "$note" "$status_hint" 2>/dev/null || echo "(could not read $note)"
   else
     echo "(no progress note yet: write one at $note when you take a task)"
+    echo "$status_hint"
   fi
   echo
   # What to do with it. This moved here from the shared prompt (#117), so it is printed on every path,
@@ -79,6 +84,30 @@ report() {
   log=$(limit 3 git -C "$workdir" log --oneline -10 2>/dev/null); rc=$?
   if [ $rc -ge 128 ]; then echo "(git log did not finish within 3s)"; else printf "%s\n" "$log" | cut -c1-200; fi
 }
+
+# A guarded run only (#353): the seat of a run under the tmux guard of the tests (test/guard/tmux, which
+# test/e2e.sh and test/live-env.sh run put first on PATH) gets TEAM_TMUX_GUARD, the guard's folder, from up,
+# next to the guard's own TMUX_GUARD_ROOTS. Claude Code runs the file CLAUDE_ENV_FILE names before each
+# command of its Bash tool, whose shell may have built PATH again from the user's startup files, so one line
+# there puts the guard first for every tool call. A normally started team has no TEAM_TMUX_GUARD (its launch
+# script unsets it), and nothing is written. Nothing is printed either way, and no failure here stops the
+# report. A line is written only for a folder that can be one whole PATH entry on one line (absolute, no
+# colon, no control character) and holds a tmux to run, and only to a regular file or one not there yet:
+# a FIFO would hold the write until something read it. Not twice in a row (the hook runs again after /clear
+# and after a compaction), but again after whatever was appended since: the last line wins.
+guard_env() {
+  local g=${TEAM_TMUX_GUARD:-} f=${CLAUDE_ENV_FILE:-} line
+  [ -n "${TMUX_GUARD_ROOTS:-}" ] && [ -n "$g" ] && [ -n "$f" ] || return 0
+  case $g in /*) ;; *) return 0 ;; esac
+  case $g in *:* | *[[:cntrl:]]*) return 0 ;; esac
+  [ -f "$g/tmux" ] && [ -x "$g/tmux" ] || return 0
+  if [ -e "$f" ] || [ -L "$f" ]; then [ -f "$f" ] || return 0; else [ -d "$(dirname -- "$f")" ] || return 0; fi
+  line=$(printf 'export PATH=%q:"$PATH"' "$g") || return 0
+  [ "$(tail -n 1 -- "$f" 2>/dev/null)" != "$line" ] || return 0
+  # A file whose last line has no line break gets one first, so the line stays a line of its own.
+  if [ -s "$f" ] && [ -n "$(tail -c 1 -- "$f" 2>/dev/null)" ]; then printf '\n%s\n' "$line" >> "$f"; else printf '%s\n' "$line" >> "$f"; fi
+}
+guard_env >/dev/null 2>&1
 
 # Everything goes through one filter: C0 control characters other than tab and newline, and DEL,
 # are dropped, so a note or a commit subject holding a terminal escape (a title or clipboard

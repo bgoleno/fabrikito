@@ -141,14 +141,18 @@ The whole run is in CI or on the host ([#715](../../../issues/715), [#733](../..
   pushes the top of the stack to a `stack/` branch of its own and waits for the run of each such
   workflow on that commit; the host does not run the suite. In this repository both CI jobs do, `gate`
   on Linux and `e2e-macos` on macOS ([On a hosted macOS runner](testing.md#on-a-hosted-macos-runner)),
-  and both runs must pass. What makes a run count (its workflow and job, its event and branch, its
+  and both runs must pass. Both run the suite in lanes (`E2E_JOBS` in the workflow file, [A run in
+  lanes](testing.md#a-run-in-lanes), [#936](../../../issues/936)): a laned run is the whole suite, and its
+  one RESULT line, which names its lanes (`(E2E_JOBS=3: 3 lanes)`), counts as the whole run. A line that
+  names a narrowing (`narrowed by E2E_AREAS: ...`) never does, whether the run was laned or not.
+  What makes a run count (its workflow and job, its event and branch, its
   commit and tree, its conclusion, a first attempt, a RESULT line that names no narrowing) is in
   `fabrikito:merge-train` step 6, "In CI": a run that falls short of it clears nothing, such as a run
   started by hand. At its end, whatever ended it, the train deletes the `stack/` branches it pushed, and
   a `-base` branch it took as its own (step 11). The runs stay on GitHub, cited by URL, commit and
   tree.
 - **On the host,** where no workflow of the base runs on such a push: the engineering manager runs the
-  suite on the top of the stack in its scratch clone.
+  suite on the top of the stack in its scratch clone, in one shell or in lanes.
 
 If the whole run fails, the engineering manager bisects the stack: it runs the suite on the merge of
 the pull request halfway down, and halves again toward the failure, until it finds the first pull
@@ -220,8 +224,7 @@ does not wait a second time.
   - **Lock free:** the command runs as above, with the same holder record and nesting, and the same release.
   - **Lock not free:** nothing runs and it exits 75 (`EX_TEMPFAIL`, "try again later"), with one line on
     stderr naming the holder and since when. It counts as not free while another run holds it, or while a
-    run is waiting in the queue, so it never passes a waiting run. On the default lock it needs the
-    old-name lock too, on the same terms.
+    run is waiting in the queue, so it never passes a waiting run.
   - **Telling 75 apart:** a command can exit 75 itself. A caller that must tell the two apart has the
     command mark that it started, as `lib/stop_gate.sh` does.
 - **The command** is an argument list, not a shell string (write a pipeline as `bash -c '...'`). It
@@ -245,7 +248,7 @@ does not wait a second time.
   owner-only when it is created, and a lock file or folder that is a symlink, or a lock file that is a
   hard link, is refused. So is a lock folder that another user owns, or that its group or others can
   write ([#392](../../../issues/392)): whoever can write in it could replace the lock file, and two runs
-  would then hold two different locks. This holds for the default folder, the old-name one and one named by
+  would then hold two different locks. This holds for the default folder and one named by
   `FABRIKITO_RUN_LOCK`. The run exits 1 before its command starts, naming the folder and the fix (`chmod
   go-w <folder>`, or a lock in a folder of your own). An ACL that lets others write in the lock folder is
   refused too, naming its entries and the fix (`chmod -R -N <folder>` on macOS, which clears the lock
@@ -284,36 +287,21 @@ does not wait a second time.
 - **Nested runs** (a gate script that calls `run-exclusive` again) run at once instead of waiting for
   themselves, but only while the run that holds the lock is alive. A program left running from an
   earlier run keeps its variable, and that alone does not skip the lock.
-- **The old names** ([#273](../../../issues/273)). Before the rename to fabrikito the lock folder was
-  `~/Library/Application Support/software-factory/` (macOS only: no Linux host had a lock before the
-  rename, so on Linux there is no old folder to hold) and the variables were `FACTORY_RUN_LOCK` and
-  `FACTORY_RUN_EXCLUSIVE_HELD`. In 0.4.0, the first release with the new names, the old ones still work,
-  so that a checkout that has not been updated and one that has still exclude each other and nest. The
-  release after 0.4.0 is to remove them:
-  - The old variables are read when the new ones are not set (the new one wins when both are). The old
-    `FACTORY_RUN_EXCLUSIVE_HELD` of a parent run is accepted as the new one is.
-  - On the default lock, a run also takes the old file (`software-factory/run-exclusive.lock`) once it has
-    the new one, and writes the old holder record and sets the old variable for its command. A run of an
-    older checkout, which knows only the old file, then waits for it, and it waits for that run. The old
-    file has the older checkout's queue beside it, and the run takes a place in it as a run of that
-    checkout does: nobody is passed in the old queue. Its place there dates from the moment it got the
-    new lock, not from its arrival, so runs of an older checkout that came in meanwhile go first. While
-    it waits there, its messages name the old-name lock and who holds it.
-  - While it waits there it already holds the new lock, and its holder record is written, so a run of
-    this version that arrives is told who it waits for. Its waiting lines also say that this holder has
-    not started its command yet, and who holds the old-name lock (an unknown holder when that record
-    cannot be read); once the holder has both locks they name it as any holder
-    ([#390](../../../issues/390)). A run stopped at that point (Ctrl-Z) therefore
-    keeps the new lock, and runs of this version wait for it, where a stopped run that only waits in a
-    queue holds nobody up.
-  - A lock named by a variable is one file for both versions only when the old variable names it, or
-    both do. An older checkout does not read `FABRIKITO_RUN_LOCK`: with only that one set it stays on
-    the old default lock, and the two versions no longer exclude each other. While checkouts of both
-    ages are in use, set both variables to the same path.
-  - **Migration:** nothing to do on the default lock. A lock named by a variable needs both names while
-    checkouts of both ages are in use (the bullet above;
-    [Release notes: 0.4.0](release-0.4.0.md#when-you-upgrade)). The first run creates `fabrikito/`
-    beside the old folder. The old folder `~/Library/Application Support/software-factory/` is made
-    again by every run of this version on the default lock for as long as the fallback exists, so
-    deleting it has to wait for the release after 0.4.0, which is also to remove the old variables, the
-    old file and this paragraph.
+- **The old names** ([#273](../../../issues/273), [#911](../../../issues/911)). Before the rename to
+  fabrikito the lock folder was `~/Library/Application Support/software-factory/` (macOS only) and the
+  variables were `FACTORY_RUN_LOCK` and `FACTORY_RUN_EXCLUSIVE_HELD`. 0.4.0 still read them and also took
+  the old file. 0.5.0 does neither: setting an old variable changes nothing, and a run takes the new lock
+  alone.
+  - A 0.4.0 run takes the same default lock, and the same place files, before it takes the old file, so
+    runs of 0.4.0 and 0.5.0 on one host still go one at a time (or as many at once as the number
+    allows) between them. A 0.4.0 run started inside a 0.5.0 run finds its parent by
+    `FABRIKITO_RUN_EXCLUSIVE_HELD`, which it reads first.
+  - A checkout from before 0.4.0 knows only the old file, so a run of it and a 0.5.0 run no longer wait
+    for each other. A 0.4.0 run on the same host still waits for both, and they for it, since it takes both
+    files. Update such a checkout before you run it beside 0.5.0.
+  - A lock named by a variable is shared with 0.4.0 when `FABRIKITO_RUN_LOCK` names it: 0.4.0 reads that
+    variable first.
+  - **Migration:** nothing to do on the default lock. Where a lock is named by `FACTORY_RUN_LOCK` alone,
+    name it by `FABRIKITO_RUN_LOCK`: 0.5.0 does not read the old name, and its runs would go to the
+    default lock. Once no checkout from before 0.4.0 and no 0.4.0 run is left on the host, the old folder
+    `~/Library/Application Support/software-factory/` holds nothing in use and may be deleted.

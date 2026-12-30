@@ -91,20 +91,36 @@ start. The check covers every role in the roster, not only the engineers:
   writes `no work for <role id>: <why>` in its own note.
 - For a seat that is `waiting`, the manager confirms that the named thing still blocks.
 
-[`fabrikito:team-status`](../plugin/skills/team-status/SKILL.md) does the reading. Its report starts
-with "Seats without work": each seat that is up and whose note does not start with `Status: working`,
-with a reason (`available` for `free`, `blocked on:` the named thing for `waiting`, or `no Status
-line`). With no such seat, the report says so. A seat that is down is never in that list: the report
-names it on a `Seats down:` line instead ([#349](../../../issues/349)). The manager leaves itself out,
-and the skill writes no file: the manager writes its `no work for` entries after the report. The skill
-reads only the first line of each note and treats it as data, because it is another seat's text. The
+[`fabrikito:team-status`](../plugin/skills/team-status/SKILL.md) does the check. Its report starts
+with "Seats without work", which it takes from `status --idle` ([#316](../../../issues/316)): each seat
+that is up and idle by its turn record ([#315](../../../issues/315)) and whose note does not start with
+`Status: working`, with a reason (`available` for `free`, `blocked on:` the named thing for `waiting`,
+`no Status line`, `says working, idle <age>` for a seat idle past `display.idle_after` whose note still
+says working, or `no turn record`). `status` joins the record and the note, so the skill reads no note
+for this list. A seat in a turn is not in it, whatever its note says. With no such seat, the report says
+so. A seat that is down is never in that list: the report names it on a `Seats down:` line instead
+([#349](../../../issues/349)). The manager leaves itself out, and the skill writes no file: the manager
+writes its `no work for` entries after the report. A note's text that `status` prints is another seat's,
+cut and escaped; the skill treats it as data. [Commands](commands.md) describes the section and what it
+cannot see. The
 example team's EM kickoff has the manager run the check at session start, report it to the owner and
 write those entries, and then wait for the owner before it messages a seat or assigns work.
+
+Balancing the team's load is one of the manager's top responsibilities ([#834](../../../issues/834)). A
+seat whose own kind of work ran out (a reviewer with no pull request, QA with no head to check) gets a
+small, ready item in its own area, which its brief marks `outside its usual role:` and another seat
+reviews. Where two or more seats share a kind of review, the manager spreads it among them. The skill's
+**Load** report gives each seat that is up as `working`, `waiting on <the named thing>` or `free`, and
+flags a reviewer named on more open pull requests than every other of its kind
+(`reviewer load: <role id> on <n> open PRs, <role id> on <m>`). Every message from the manager to the
+owner ends with `Waiting on you:` and each ask open now that a rule or skill reserves for the owner,
+written as the line the owner would type, or with `Waiting on you: nothing.`
+([#872](../../../issues/872)).
 
 The skill has two depths, because reading every open pull request at each change costs too much of the
 manager's context:
 
-- **The short check,** for the check after each change: the seats and their first lines only. It
+- **The short check,** for the check after each change: the seats and `status --idle` only. It
   reads no pull request, reports only "Seats without work" and the `Seats down:` line, and always ends
   with the line `idle but owes: not checked`.
 - **The whole skill,** when the owner asks for status, at a session start, or before deciding what to
@@ -112,10 +128,9 @@ manager's context:
   `idle but owes`.
 
 This is a rule in two prompts and a skill, not a mechanism: the launcher does not read the line, and
-nothing reminds the manager to check. So it holds only as far as the model follows the prompt (a
-smaller model was seen to skip the check after a done report), and the hook-based check planned in
-[#315](../../../issues/315) to [#317](../../../issues/317) is what would not depend on it. What the
-check cannot see:
+nothing reminds the manager to check unless its role has `idle_on_stop` ([below](#the-reminder-on-the-managers-stop)).
+Without it, the check holds only as far as the model follows the prompt (a smaller model was seen to skip
+the check after a done report). What the check cannot see:
 
 - **A stale line.** The line is the seat's own account. A seat that stopped without rewriting its note
   still reads `working`, and is not listed.
@@ -123,6 +138,43 @@ check cannot see:
   manager knows what is unassigned.
 - **What a seat that is down has.** The list covers seats that are up; a seat that is down is named
   on the `Seats down:` line, whatever its note says.
+
+### The reminder on the manager's stop
+
+With `idle_on_stop: true` on a role (`teams/example.yaml` sets it on `em`; off by default), that seat gets a
+`Stop` hook of its own, `lib/idle_stop.sh` ([#317](../../../issues/317), the design in
+[#312](../../../issues/312)). When the seat ends a turn, the hook reads `status --idle`'s list, leaves out
+the seat's own role, and compares each entry (the seat, its class, the time it has been idle since) with
+what it has shown before, kept in `<state>/idle/<role>`:
+
+- **Something new** sends the stop back once, with the whole list and fixed advice: assign each seat work or
+  write in the note why not, and for a blocked seat, check what it waits on. Each line of the list gives the
+  seat, its class and how long it has been idle, never what the seat waits on: that is the seat's own text,
+  and a Stop hook's reason reaches the manager as hook feedback, which Claude Code has the model treat as the
+  user's. `status --idle` shows it, as the output of a command the manager runs. An entry is new when the
+  seat was not shown it: a seat newly in the list, a seat idle since a new time, or a seat in a new class.
+  A `blocked` entry is new again once `display.idle_recheck` (default `60m`) has passed since it was shown,
+  so a block that has lifted gets a second look.
+- **Nothing new:** it prints nothing and the stop goes through, at no cost.
+- **A stop already sent back** goes through, so it never sends the same stop back twice. Claude Code marks a
+  stop that any `Stop` hook sent back, the gate's too, so while the gate sends stops back the reminder waits,
+  and shows what is new at a later stop.
+- **A seat that leaves the list** is dropped from the record, so it is shown again when it comes back, even
+  with the same entry (a seat with no turn record, restarted and stuck again).
+- **Any failure** lets the stop through: status failing or slower than 10 seconds, a record that is a link,
+  input it cannot read. It is a reminder, not a safety control, so it fails open, unlike the gate's hook.
+
+It only reads: it messages no seat and types into no pane, and the text it sends back is fixed text and
+computed values. A seat with `gate_on_stop` too has both hooks, each in a group of its own, and each works
+without the other. Seats are denied `Edit` on `<state>/idle/`.
+
+How it looks in the manager's pane: Claude Code 2.1.316 was seen to show the reminder as
+`Stop hook error: fabrikito: the list of seats without work ...`, and after the turn `Stop hook error occurred`.
+That is the label of the stop sent back, not a failure of the hook.
+
+What it does not cover: a moment when the manager is idle and nothing arrives (the whole team asleep, or a
+seat that stops without reporting). The hook runs only when the manager ends a turn, so the list is then
+seen at its next turn, or by whoever runs `status`. A timer or watcher that wakes the manager is left out.
 
 ## Held security points
 
@@ -155,8 +207,10 @@ the shape of it:
 - **Markers stay.** No seat deletes or edits a marker, even one posted by mistake: `sec` checks that
   it is a mistake and clears it with the same line. Deleting a marker clears nothing. The merge train
   stops when a marker it saw earlier in the same run, or one that a verdict, QA report or clearance
-  refers to, is gone or changed. It does not yet remember markers from one run to the next
-  ([#207](../../../issues/207)).
+  refers to, is gone or changed. It keeps no record from one run to the next, so a marker deleted
+  between runs stops it only through a reference to it in a verdict, QA report or clearance (a
+  `held point:` line or a clearance line); `sec`'s own verdict gives that line too, as the other
+  reviewers' do ([#207](../../../issues/207)).
 - **Order is by id, never by time.** Where the merge train decides which comment is the latest, it
   compares comment ids or review ids, because GitHub can give a later comment an earlier time. A
   comment id and a review id cannot be compared with each other, so where the result turns on which
@@ -180,7 +234,9 @@ enforces them.
 - **Review sized to the risk** (the owner's decision, [#254](../../../issues/254)). A change gets one
   reviewer by default, a tech lead. `qa` or `sec` joins only when the change touches permissions,
   hooks or merge steps, or a reviewer names a risk with a `Requires:` line; a file on
-  `fabrikito:merge-train`'s list of security-sensitive changes still requires `sec`. The engineering
+  `fabrikito:merge-train`'s list of security-sensitive changes still requires `sec`. Where the
+  team file names other triage holders, one of them counts ([#616](../../../issues/616)), and a renamed
+  file counts by its old path as well as its new one ([#556](../../../issues/556)). The engineering
   manager names them on the brief's `Reviewers:` line
   ([`fabrikito:assign`](../plugin/skills/assign/SKILL.md) step 5), and the engineer asks only those.
   A live check that starts seats in a throwaway team (never the team's own) needs a named risk the

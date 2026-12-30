@@ -101,6 +101,17 @@ can change any prompt.
   are Edit-denied, and a seat may edit only its own progress note.
 - When other teams run on the machine, their state is denied to every seat, and the message log is denied to every
   seat but the manager.
+- A seat gets no optional tool server (MCP) unless the team file grants it: not the servers of your own
+  Claude Code configuration, your plugins' servers or your account's connectors, and not the browser tools.
+  To grant one, define the server under `mcp_servers` and name it in the role's `mcp:` list, one line per
+  seat: that seat gets that server and no other. `./fabrikito check` lists what each seat is granted, and a
+  seat picks up a change at its next `up`
+  ([Safety](docs/safety.md#tool-servers-a-seat-is-granted)).
+- Claude Code's built-in account tools (`Artifact`, `ArtifactData`, `ArtifactComments`, `RemoteTrigger`,
+  `SendToProject`, `SendToProjectContext`, `DesignSync`) publish, write or send through your claude.ai account, so every
+  seat's settings deny each one unless the team file grants it: name it in the role's `mcp:` list, one line
+  per seat. `mcp: inherit` adds no deny on them. `check` lists each seat's on its `tools:` line
+  ([Safety](docs/safety.md#account-tools-a-seat-is-granted)).
 - Messages and their `[from <role>]` labels are claims, not identities. The prompt tells seats to act only
   on messages from roster names, and a kickoff is labelled `[from launcher]` so it never reads as you
   typing.
@@ -144,6 +155,8 @@ The reference lives in [`docs/`](docs/README.md). Start with [How it works](docs
 | [How work is tracked](docs/workflow.md) | The issues-first rule, progress notes and held security points. |
 | [The gate](docs/gate.md) | How a seat is held to the repository's checks, and one heavy run at a time. |
 | [Safety](docs/safety.md) | What the permission rules cover, and what they cannot do. |
+| [A machine account for the seats](docs/machine-account.md) | Run the seats under a separate GitHub machine account: the token, your steps, and what changes for merging. |
+| [A rented Linux host](docs/rented-linux-host.md) | Run a team on a Linux machine you rent for a period of work: what persists, credentials, `pause` and resuming. |
 | [The fabrikito plugin](docs/plugin.md) | How fabrikito's skills reach every seat. |
 | [Knowledge pages](docs/knowledge.md) | What a knowledge page is, where a fact belongs, and how a page is read, proposed and reviewed. |
 | [Pinned releases](docs/pinned-release.md) | Run a team from a checkout fixed at a release. |
@@ -168,7 +181,7 @@ Every change starts as a GitHub issue, and its pull request links each issue it 
 may close several) and fills in the pull request template. Nothing tracked may name a specific project,
 person, drive or path: before committing, run the name scan that [CLAUDE.md](CLAUDE.md) gives under
 "Rules for this repo". Before a pull request, run
-the gate: `bash -c 'rc=0; for f in "$@"; do bash -n "$f" || rc=1; done; exit $rc' gate fabrikito factory.sh lib/*.sh test/*.sh test/e2e/*.sh test/guard/tmux`,
+the gate: `bash -c 'rc=0; for f in "$@"; do bash -n "$f" || rc=1; done; exit $rc' gate fabrikito lib/*.sh test/*.sh test/e2e/*.sh test/guard/tmux`,
 `bash -c 'rc=0; for f in "$@"; do ruby -c "$f" || rc=1; done; exit $rc' gate lib/*.rb`
 (one check for each file: `bash -n a b` and `ruby -c a b` check only `a`), `test/lint-portable.sh`, and `env -u TMUX TEST_VOLUME=/Volumes/<a mounted, writable volume> test/e2e.sh`
 (it takes the host's run lock itself and waits for its turn).

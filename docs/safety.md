@@ -7,9 +7,11 @@ Each seat starts with a generated settings file, `.state/<team>/settings/<role>.
 role's (team first; a role can add or tighten a rule, never loosen one), plus what fabrikito adds:
 
 - an `Edit` deny on the files that would change a seat's next start or its live rules: the generated
-  settings, launchers and prompts, the message log and its trace (`messages-trace.log`, [#303](../../../issues/303)) and the gate's state, the team file, its
+  settings, launchers, prompts and tool-server files (`mcp/`, [#242](../../../issues/242)), the record of the files each seat was started with
+  ([#331](../../../issues/331)), the message log and its trace (`messages-trace.log`, [#303](../../../issues/303)), the gate's state and each seat's turn-state record (`turns/`, [#315](../../../issues/315)), the team file, its
   host file (`<team>.host.yaml`, [#768](../../../issues/768), whether or not there is one yet) and its prompts, the launcher (`fabrikito`, `lib/`, `roles/`, `plugin/`), any plugin given with `--plugin-dir`
-  in `args`, and the claude `wrapper` (its whole `.app` bundle, if it is in one), the main checkout's `.mcp.json`, `.claude/settings.json`,
+  in `args`, and the claude `wrapper` (its whole `.app` bundle, if it is in one), the owner's notifier (`notify.command`'s program, and the
+  record of it under `<state>/notify/`, [#830](../../../issues/830)), the main checkout's `.mcp.json`, `.claude/settings.json`,
   `.claude/settings.local.json`, `.claude/CLAUDE.md`, and `.claude/hooks/`, `rules/`, `skills/`,
   `agents/` and `commands/` (not the root `CLAUDE.md`, which is project work), its `.git/hooks/`,
   `.git/config`, `.git/config.worktree`, each `.git/worktrees/*/config.worktree`, `commondir` and `gitdir`,
@@ -26,8 +28,10 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   under the main checkout. A path that runs through a symlink is denied both as configured and as its
   real path, which stops `rm` and `mv` of a protected link; repointing a link with `ln -sf` is not a
   file command Claude Code checks, and is not stopped (checked on 2.1.316). The seat's own `.mcp.json`
-  stays editable as project work; its servers normally need approval in a startup dialog, but with a
-  user setting such as `enableAllProjectMcpServers` on they load unprompted at the next start;
+  stays editable as project work. A seat does not load it ([Tool servers a seat is
+  granted](#tool-servers-a-seat-is-granted)), except a seat with `mcp: inherit`: there its servers normally
+  need approval in a startup dialog, but with a user setting such as `enableAllProjectMcpServers` on they
+  load unprompted at the next start;
 - an `ask` on any push to the base branch (from `repo.base`), forced or not, since changes land through
   PRs. It is an early warning for a project whose base branch has no protection. The real control is a
   ruleset on the base branch that blocks force-push and deletion and requires a PR; where one exists,
@@ -90,6 +94,14 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   yet submitted, #212), for every seat but the role with id `em`: the log holds every `SendMessage` in full. A
   team with no `em` role has the deny on every seat. This is an accident guard, not a boundary: every
   seat runs as the same OS user (#29), and a command that reads the file some other way is not stopped;
+- an `Edit` deny, for every seat, on the state folder's records that only fabrikito writes
+  ([#325](../../../issues/325)): the watcher's folder `watch/` (its lock, the server it watches, `down`'s
+  mark and the records of the tmux server's stops), the team's own tmux folder `tmux/` (its socket and
+  `server.pid`), `say/` and `say-refusals.log`, in both spellings. A record of a stop can hold a snapshot of
+  the user's processes, cut command lines of other teams' among them, so `watch/stops/` also has a `Read`
+  deny for every seat but the role with id `em`, as the message log has (the owner's decision on #325). A
+  seat can no longer remove `say/box-*` or `say/paste-*`: on a new host your own terminal does
+  ([Moving a team to another host](how-it-works.md#moving-a-team-to-another-host));
 - rules on the security-triage record folder, `.state/<team>/triage/` (#138), where the
   `fabrikito:security-triage` skill has a security seat write its records. A record can hold an unfixed
   medium-or-higher finding. The folder is outside every working directory, so without a rule each
@@ -106,8 +118,12 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   boundary. As with any settings change, a seat that is already running when `up` writes these rules
   keeps its old settings until it restarts;
 - the **team key** ([#332](../../../issues/332)), when the team file's `message_check` is `warn` (`off`, the
-  default, makes none; `check` and `up` refuse `enforce` in this version). This version makes the key and
-  nothing more: no message is tagged or checked yet (#311). `up` makes it before any seat starts: 32
+  default, makes none; `check` and `up` refuse `enforce` in this version). Seats tag their messages to
+  teammates with it ([#333](../../../issues/333), [Tagged messages](messaging.md#tagged-messages)), and each
+  seat checks every peer's message as it arrives and marks it verified or not, blocking none
+  ([#334](../../../issues/334), [Checked on arrival](messaging.md#checked-on-arrival)). In auto mode the tag hook allows those sends, so auto mode does not review
+  them, and `check` names each such seat. Every seat gets an `Edit` deny on the address records the tag
+  hook trusts (`<state>/addresses/**`), not a `Read` one. `up` makes the key before any seat starts: 32
   bytes from the system's secure random source, in `<state>/key/team.key`, a file of mode 600 in a folder of
   mode 700. It is written to a new owner-only file and renamed into place, so no reader sees part of a key or
   a wider mode. With no seat of the team running, `up` replaces any key left from an earlier run (a crash, or
@@ -122,8 +138,8 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   `key/**`, in both spellings; other teams' seats get a `Read` deny on it (below). The key is in no
   environment, command line, prompt, log or output: `check` and `status` name its file, and `status` says
   since when it exists.
-  Once seats tag and check messages (#311), a valid tag will show that the message was made with this
-  state folder's key. It does not show more than that:
+  A valid tag shows that the message was made with this state folder's key (once seats check tags, #311).
+  It does not show more than that:
   - Every seat runs as the same OS user (#29), so the denies are an accident guard: a seat's shell can
     still read the file.
   - Two team files that resolve to one state folder share one key: a second file in `teams/` with the
@@ -209,6 +225,9 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   it never quotes the log anywhere, and sends the EM and one triage holder (`sec` by default) only a
   pointer to what it saw: the team and the time of the log line, and its line number when several lines
   share that time ([#862](../../../issues/862));
+- the flags and rules that decide which optional tool servers (MCP) a seat loads
+  ([#242](../../../issues/242)): none unless the team file grants one. See [Tool servers a seat is
+  granted](#tool-servers-a-seat-is-granted);
 - with `releases:` in the team file or its host file ([#195](../../../issues/195)), an `Edit` deny on every
   fabrikito checkout in that folder, where teams pinned to a release run from
   ([Pinned releases](pinned-release.md)): each checkout's `fabrikito`, `factory.sh`, `lib/`, `roles/` and
@@ -277,7 +296,10 @@ with its file tools. So every seat with auto memory off also gets an `Edit` deny
 Write tool too) on the repository's auto-memory folder, in every config folder and both spellings of
 the main checkout's path ([#108](../../../issues/108)). Claude Code names the folder after that path, with
 every non-alphanumeric character turned into `-`; a name over 200 characters is matched by its first
-200 and a `*`, because Claude Code appends a hash to it. As with the other denies, Bash redirects, `tee`
+200 and a `*`, because Claude Code appends a hash to it. When `projects/`, the folder under it or its
+`memory/` is a link, the deny also names the folder where the link leads ([#498](../../../issues/498); for a name cut
+to 200 characters, only a link at `projects/` is followed), and
+`check`'s `added:` line counts the spellings. As with the other denies, Bash redirects, `tee`
 and `cp` into the folder are stopped too, and a script that opens the file itself is not (checked on
 Claude Code 2.1.314). `check` names the deny in each seat's `added:` line.
 
@@ -413,6 +435,9 @@ What the rules cannot do:
   force-pushing their own branches; only the EM is asked.
 - Any process running as this user can type into a seat's pane, so an ask rule guards against
   accidents. It is not a gate that only the owner can pass.
+- The EM merges only on the owner's word given as its own session's input, with no `[from …]` label
+  (`roles/em.md`). That guards against relayed and mislabelled messages, not against impersonation:
+  any process running as the owner's user can type into the EM's pane ([#918](../../../issues/918)).
 - Seats act with the owner's GitHub rights, so they can change a ruleset or branch protection through
   the API. No rule here stops that (an ask that matched it would also stall seats reading the
   settings); [#29](../../../issues/29) tracks the fix. Running the seats under a separate GitHub
@@ -439,6 +464,18 @@ What the rules cannot do:
 - Seats push with `git push origin <branch>:<branch>` on a branch cut with `--no-track`. A branch cut
   with `git switch -c <branch> origin/main` has the base as its upstream, so under
   `push.default=upstream` a bare `git push`, or even `git push origin <branch>`, would push to the base.
+- **An accepted risk: a seat's background session** ([#928](../../../issues/928)). Claude Code's agent
+  view (`/bg`, the detach key, `claude --bg`) moves a session to Claude Code's supervisor (one per config
+  folder), off the seat's pane, where it keeps working after the pane and `down` are gone. The owner keeps
+  background sessions allowed, so nothing turns agent view off. Such a session keeps the seat's
+  `--settings` and so its permission rules. The flags Claude Code's docs list as carried over do not
+  include the `--append-system-prompt` that carries the team instructions. The docs do not say it is
+  dropped, and #928's live check did not test it, so take it that the session may lack them. A session
+  started with `claude --bg` keeps none of the seat's flags. `say` types into the pane, not into
+  it, and `down` does not stop it. `status` names each claude process at work in a seat's worktree off
+  its pane, and `down` says it does not stop one; ending one is Claude Code's own `claude stop <id>`
+  ([Troubleshooting](troubleshooting.md)). The setting `disableAgentView` turns agent view off, for a
+  team that wants it off.
 
 The [sandbox](https://code.claude.com/docs/en/sandboxing) is the OS-level control that would hold
 whatever the command text, but the launcher does not turn it on: seats run without one unless settings
@@ -460,6 +497,124 @@ with the key and never its value ([#591](../../../issues/591)):
 
 That list is not every way a settings file changes a seat (`env` alone can change what the seat's own commands run,
 through `PATH` for one), so a file they do not name still needs the review.
+
+## Tool servers a seat is granted
+
+A session you start yourself loads every optional tool server (MCP) your Claude Code configuration names:
+your own servers, a project's `.mcp.json`, your plugins' servers, your account's connectors, and the browser
+tools (Claude in Chrome) where they are on. A seat loads none of them unless the team file grants it
+([#242](../../../issues/242)). What each seat gets, from its role's `mcp:` key:
+
+| `roles.<id>.mcp` | The seat is started with | Rules fabrikito adds |
+|---|---|---|
+| absent (the default) | `--strict-mcp-config`, `--no-chrome` | deny `mcp__*` |
+| `[docs]`, a list of names from `mcp_servers` | `--strict-mcp-config`, `--mcp-config=<state>/mcp/<role id>.json`, `--no-chrome` | deny `mcp__claude-in-chrome__*` |
+| a list that holds `browser` | `--strict-mcp-config`, `--chrome`, and `--mcp-config=...` when the list names a server too | ask `mcp__claude-in-chrome__*`, unless the role has `mcp_no_ask: [browser]` |
+| `inherit` | nothing | none |
+
+- **Granting a server.** Define it once under the top-level `mcp_servers`, in the shape of an entry of a
+  `.mcp.json` file (a `command`, or a `url`), and name it in the role's `mcp:` list, one line per seat
+  ([`teams/example.yaml`](../teams/example.yaml) has a commented example). `up` writes that role's servers,
+  and no others, to `<state>/mcp/<role id>.json`, read-only, and removes the file of a seat that has no
+  grant. The file is in every seat's `Edit` denies. `check` shows each seat's grant on its `mcp  :` line.
+- **A change takes effect at the seat's next `up`.** A running seat keeps the servers it started with.
+- **A team file written before this key keeps working,** and gets the default: its seats lose the servers they
+  took from your configuration at their next `up`. `check` shows `mcp  : none` for each seat, and for a role
+  whose `allow` names a server's tools (`mcp__<server>__...`) and has no grant for it, a `note` with the line
+  to add.
+- **Secrets.** Never write one in the team file. Write `${VAR}` (or `${VAR:-default}`) in the definition:
+  the file `up` writes holds that text, and Claude Code puts the value in when the seat starts, from the
+  seat's own environment. A variable that is not set there is left as the text, and the server still starts
+  (on 2.1.316 only the debug log says so).
+- **The browser tools** act in your own browser, signed in as you, so the `browser` grant comes with an ask on
+  them (an ask on a server's tool held in `bypassPermissions` and in `auto`; it was not checked on the browser
+  tools themselves). `mcp_no_ask: [browser]` on the role takes the ask fabrikito adds away.
+- **One tool of a granted server.** The role's `permissions` take MCP tools as any other: a deny on
+  `mcp__tracker__delete_issue` keeps that tool from the seat, and an ask on `mcp__tracker__*` makes the seat
+  wait for you before each call.
+- **`mcp: inherit` fails open.** The seat loads what a session of your own would, and only its deny rules
+  limit that; `check` says so on the seat's line. It is the only way to give a seat one of your account's
+  connectors: a connector cannot be defined under `mcp_servers`, so connectors cannot be granted one at a
+  time. Narrow an inherit seat with a deny for each server it must not use (`mcp__<server>__*`).
+- **What stops `up` and `check`:** a name in `mcp:` that `mcp_servers` does not have; a grant beside a deny
+  that takes all of that server's tools (`mcp__*` or `mcp__<server>__*`, in the team's `permissions` or the
+  role's), since the seat would start the server and have none of its tools; a server named `inherit`,
+  `browser`, `claude-in-chrome` or after an [account tool](#account-tools-a-seat-is-granted), or with a character outside letters, digits, `-` and `_`, a double
+  underscore, or an underscore at either end; `mcp_no_ask` without the `browser` grant; `--mcp-config`,
+  `--strict-mcp-config`, `--chrome` or `--no-chrome` in `args`; and, unless every role says `mcp: inherit`,
+  an `--agents` value in `args` whose agent defines a server inside its `mcpServers`. Claude Code's
+  documentation says `--strict-mcp-config` does not hold back a server passed that way (not checked live), so
+  it would reach every seat: define the server under `mcp_servers` and leave its name in the agent's list.
+  Under the same condition, an `--agents` value that fabrikito cannot read is refused, not passed on unchecked:
+  one that does not parse as JSON (a trailing comma, an unpaired high surrogate escape, more than 100 levels
+  of nesting) or is not a JSON object, and one with an `mcpServers` that holds a definition at the top of the
+  value, beside the agents (so no agent can be named `mcpServers`).
+- **What does not stop a running team.** `down`, `status`, `say`, `flush`, `attach`, `view`, `titles` and
+  `notify` read no MCP data: only `up` writes a seat's MCP config. When the file of a running team gains a
+  value this check refuses (a grant, a server's name or definition, `mcp_no_ask`, an `--agents` value), they
+  print the first such refusal as a `warning:` and go on, so the team can still be listed, messaged and
+  stopped ([#933](../../../issues/933)). `up`, `migrate`, `check` and `pause` refuse it as before. One of the
+  four flags in `args`, and a key of the wrong shape (an `mcp:` that is neither `inherit` nor a list, an
+  `mcp_servers` that is not a mapping), still stop every command, as any other refusal of the team file does.
+
+Checked on Claude Code 2.1.316, with throwaway servers, in seats started by `up` in `bypassPermissions`:
+a granted seat called its server's tool, the seat beside it had no such tool, and an ask on a tool held in
+`bypassPermissions` and in `auto`. `--strict-mcp-config` with no file loaded no server of the user's, of the
+project's `.mcp.json`, of a plugin or of the account. It did not turn the browser tools off in a seat on a
+machine where they are on by default; `--no-chrome` did, which is why a seat without the `browser` grant
+gets both. Not checked: the ask on the browser tools themselves, `mcp: inherit` in a seat, a `${VAR}` in a
+seat or in a `url` (it was checked in the `args` and `env` of a server, in a session started by hand), and
+any other version.
+
+### Account tools a seat is granted
+
+Claude Code has built-in tools that act through your claude.ai account without a tool server: `Artifact`
+(publish a page), `ArtifactData` and `ArtifactComments` (write to a page's data and comments),
+`RemoteTrigger` (start or manage a cloud agent), `SendToProject` and `SendToProjectContext` (send to a
+project), and `DesignSync` (read, create and write a design-system project). Each is outward-facing, and
+neither `--strict-mcp-config` nor the `mcp__*` deny reaches them, so a seat gets a plain deny on each one by
+name unless the team file grants it ([#897](../../../issues/897)). The list is these seven names, fixed in
+fabrikito: an account tool a later Claude Code adds is not denied until it is added there, so the default is
+not a complete list.
+
+- **Granting one.** Name it in the role's `mcp:` list, as written above, beside any servers and `browser`:
+  `mcp: [Artifact]`, one line per seat. That seat has no deny on it; the other six stay denied, and so does
+  every tool server the list does not name. The names are Claude Code's, in its case: `artifact` is not one,
+  and stops `up` and `check` as an unknown server. No server may be named after one.
+- **`check`** shows each seat's account tools on its `tools:` line, under its `mcp  :` line: `none`, the
+  granted names, or `inherit`.
+- **`mcp: inherit`** adds no deny on them either: the seat has them as a session of your own would, and only
+  its deny rules limit them.
+- **A team file written before this keeps working,** and gets the default at its next `up`. A team-level
+  `deny` on these names (the rule to add until fabrikito denied them) stays valid beside fabrikito's own; to
+  grant one to a role, take its name out of that `deny` first, since a grant beside a deny of the same name
+  (or of `Name(*)`, which Claude Code reads as the whole tool, or of a glob with no specifier that matches
+  the name, such as `Artifact*`) stops `up` and `check`. An `allow` or `ask` of
+  the team's on one of them, in a seat with no grant, is dropped beside the deny, and `check` names each such
+  `allow` in a `note` with the line to add. A deny with another specifier, such as `RemoteTrigger(...)`,
+  beside a grant narrows the tool and is kept.
+- **What the deny does,** seen live in `bypassPermissions` (Claude Code 2.1.316): a tool denied by name is not
+  in the session at all. It is not in the tool list, and a tool search finds no match for it, so the seat
+  cannot call it. A seat granted `Artifact` and `RemoteTrigger` had both, and only those two of the six
+  checked. In print mode (`claude -p`) Claude Code offers none of the `Artifact` tools, whatever the grant.
+  `DesignSync` was added to the list after that run and was not run live; its deny is the same plain rule.
+- **A known gap: the `Agent` tool's remote isolation.** Where an account offers it, the `Agent` tool can start
+  its agent remotely, as a cloud agent, through the account. The deny rules match tool names, not a tool's
+  options, so this default does not block it: a seat that is allowed the `Agent` tool can use it. It was not
+  checked live. This is the owner's decision on #897: the gap is named here, and no rule is added for it.
+
+A grant decides what the seat's own session loads when it starts. Like the other rules it is an accident
+guard: it does not limit what a granted server can reach once it runs, nor what a command the seat runs
+can start.
+
+## The owner's notifier
+
+`notify:` in the team file ([#830](../../../issues/830)) names a program that runs as your user, unattended, whenever a seat with `may_merge: true` runs `fabrikito notify`. What fabrikito checks, and what it leaves to you:
+
+- **The program is checked, its arguments are not.** `check`, `up` and every send refuse a program that is not an absolute path to a regular executable file, or whose real path is inside a folder a seat writes. The arguments after it are passed as they are: none should name a file seats can write, such as a config file in a worktree, or a seat could change what the notifier does.
+- **Every seat can read the team file, and arguments show in `ps`.** A credential (a token, a private topic) goes in a wrapper script that reads it from the keychain, never in the argv.
+- **Its output is readable by every seat.** What the program prints is kept, cut to 4 KiB, in `<state>/notify/output`, which every seat can read: a program should print nothing it would not show a seat.
+- **What runs is what `up` recorded.** A changed `notify:` takes effect only at the next `up` of a role with `may_merge: true` run from outside every seat. The record is under the state folder, with an `Edit` deny for every seat. Seats run as your user, so this guards against accidents and relayed text, not against a process that sets out to change it.
 
 ## Second security seat
 

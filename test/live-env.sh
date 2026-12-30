@@ -21,10 +21,12 @@
 # are). run and down refuse a folder that new did not make, or whose tmux folder resolves to /tmp,
 # where tmux keeps the default server. A command that sets its own TMUX, TMUX_TMPDIR, -L or -S is held
 # by the tmux guard (test/guard/tmux, #307), which run puts first on PATH: a tmux call gets through only
-# to a socket inside <dir>, and any other fails with a message that names it. Outside its reach: a
-# command that runs tmux by its full path or changes PATH; the seats of a team started in <dir>, whose
-# panes run a login shell that builds PATH again, with the real tmux first; and worktrees a throwaway
-# team made on a volume (down --yes keeps them).
+# to a socket inside <dir>, and any other fails with a message that names it. The seats of a team started
+# in <dir> are held too (#353): run names the guard's folder in TMUX_GUARD_DIR, and up then starts each
+# seat's pane in a bash that reads no startup file, with the guard first on PATH, and puts it first again
+# for the seat's program and its Bash tool. Outside its reach: a command that runs tmux by its full path
+# or sets its own PATH; a shell a person starts by hand in a seat's pane, whose startup files build PATH
+# again; and worktrees a throwaway team made on a volume (down --yes keeps them).
 #
 # run sets TEAM_ROLE=live-test, the driver label (#115): say run through it sends as [from live-test],
 # whichever seat drives the test, and never as [from owner]. say refuses that label on the default
@@ -33,7 +35,8 @@
 # That is expected, not a bug: to check the owner label from such a pane, run say with env -u TEAM_ROLE.
 #
 # run also gives the environment a run lock of its own (#348): FABRIKITO_RUN_LOCK, and the old name
-# FACTORY_RUN_LOCK that a release from before the rename reads (#273), both name <dir>/lock/run-exclusive.lock,
+# FACTORY_RUN_LOCK that a release from before the rename reads, and 0.4.0 when the new name is unset (#273;
+# 0.5.0 does not, #911), so that such a release run inside the environment stays off the host's lock too. Both name <dir>/lock/run-exclusive.lock,
 # whatever the caller had. A run-exclusive inside the environment (a throwaway seat's gate, say) then never
 # takes a ticket in, or holds, the host's real lock, where it would wait behind the real team's runs.
 # run-exclusive makes the lock/ folder, owner-only, in <dir>, which is the caller's alone; down removes it.
@@ -131,7 +134,9 @@ own_socket_dir() {
 guard_on() {
   local g=$LE_DIR/guard
   [ -f "$g/tmux" ] && [ -x "$g/tmux" ] || die "the tmux guard is missing: $g/tmux"
-  export PATH=$g:$PATH TMUX_GUARD_ROOTS=$1
+  # TMUX_GUARD_DIR tells up where the guard is: with it, up starts each seat's pane in a bash that reads no
+  # startup file, the guard first on its PATH, so the seat's tmux is the guard whatever the user's profile does (#353).
+  export PATH=$g:$PATH TMUX_GUARD_ROOTS=$1 TMUX_GUARD_DIR=$g
   [ "$(command -v tmux)" = "$g/tmux" ] || die "tmux here is '$(command -v tmux)', not the guard $g/tmux (a function or an alias named tmux, or a PATH that does not start with the guard's folder): refusing to go on without the guard"
 }
 
@@ -187,7 +192,25 @@ case ${1:-} in
     if [ -d "$o" ] && [ ! -L "$o" ] && [ -O "$o" ] && [ -S "$o/server" ] && [ ! -L "$o/server" ]; then
       tmux -S "$o/server" kill-server 2>/dev/null || true
     fi
-    rm -rf "$r"
+    # The removal, tried again while something is left (#930). kill-server returns before what the server ran has
+    # ended, and a program that writes as it ends can make a file in the folder while rm walks it: a team's memory
+    # watcher (lib/resources.rb) writes its stop line to <state>/resources.log, opened with create, and when that
+    # lands after rm has unlinked the log and before it removes state/, rm fails with "Directory not empty".
+    # Neither watcher makes the folder again once it is gone, so the folder being gone is the end. At most 10 tries,
+    # 0.2 seconds apart, and no wait after a try that leaves nothing; then down says what is left and fails.
+    i=0
+    while :; do
+      out=$(rm -rf "$r" 2>&1) || true
+      [ -e "$r" ] || [ -L "$r" ] || break
+      i=$((i + 1))
+      if [ "$i" -ge 10 ]; then
+        [ -z "$out" ] || printf '%s\n' "$out" >&2
+        echo "live-env: could not remove $r after $i tries. What is left (the first 20):" >&2
+        find "$r" 2>/dev/null | sed -n '1,20p' >&2 || true
+        exit 1
+      fi
+      sleep 0.2
+    done
     ;;
   *) usage ;;
 esac

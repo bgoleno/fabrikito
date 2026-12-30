@@ -25,7 +25,7 @@ until that seat restarts:
 | What | Where it comes from |
 |---|---|
 | `say` | The seat's `TEAM_SCRIPT` (set in its tmux session) and the `fabrikito` path in its prompt. Both name that checkout's `fabrikito`. |
-| Hooks | The seat's settings name that checkout's `lib/session_start.sh`, `lib/log_message.sh` and `lib/stop_gate.sh`. |
+| Hooks | The seat's settings name that checkout's `lib/session_start.sh`, `lib/log_message.sh`, `lib/stop_gate.sh` and `lib/turn_state.sh`. |
 | Plugin | The seat's launch script passes `--plugin-dir` with that checkout's `plugin/`. |
 | Knowledge pages | `/fabrikito:knowledge` and its pages are files in that checkout's `plugin/skills/knowledge/`, loaded with the plugin, so a team reads its release's pages. |
 | Prompts | Rendered at `up` from that checkout's `roles/` and the team file's prompts. |

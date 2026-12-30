@@ -70,7 +70,7 @@ jobs:
           grep -E ' /mnt/fab-(e2e|noexec|vfat) ' /proc/self/mountinfo
 
       - name: Syntax gate (bash -n)
-        run: bash -c 'rc=0; for f in "$@"; do bash -n "$f" || rc=1; done; exit $rc' gate fabrikito factory.sh lib/*.sh test/*.sh test/e2e/*.sh test/guard/tmux
+        run: bash -c 'rc=0; for f in "$@"; do bash -n "$f" || rc=1; done; exit $rc' gate fabrikito lib/*.sh test/*.sh test/e2e/*.sh test/guard/tmux
 
       - name: Syntax gate (ruby -c)
         run: bash -c 'rc=0; for f in "$@"; do ruby -c "$f" || rc=1; done; exit $rc' gate lib/*.rb
@@ -84,8 +84,16 @@ jobs:
         # run's own state folder, and RUNNER_TEMP is under the runner's home. It runs after a failed lint too,
         # so one run shows both; the job fails all the same.
         #
-        # The time limit (#689, raised by #787). In the last 72 green runs (2026-12-18 to 12-21) the e2e step
-        # took 95 minutes at the median and 131.3 at the slowest (run 50687146671, at 6354620). A runner
+        # In lanes (#936), as in macos.yml: E2E_JOBS runs the whole suite as that many runs at once, under the
+        # one run lock, with one RESULT line that names the lanes. In one shell the step had grown to 151
+        # minutes at the median of the 84 runs from 2026-12-26 to 12-27, and its slowest reached the limit,
+        # under the 25% margin #936 asks for. On #936's pull request the step took 96
+        # minutes with 3 lanes (at bf76fd1) and 90 with 2 (at cfeeab9), 47% and 44% of the limit, with no
+        # failing case of their own and no #101 flake: a third lane gains nothing on this runner, so it runs 2.
+        #
+        # The time limit (#689, raised by #787) stays a backstop. In the last 72 green runs (2026-12-18 to
+        # 12-21) the e2e step took 95 minutes at the median and 131.3 at the slowest (run 50687146671, at
+        # 6354620). A runner
         # about 40% slower took every area about 40% longer and reached the old 140-minute limit in its
         # cleanup, after every area had run, with no failing case (run 50704170458, #783 at d862ae2), where
         # a green run a few hours earlier had taken 98 (run 50696148135). 205 minutes for the e2e
@@ -100,6 +108,7 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           E2E_MINUTES: 205
+          E2E_JOBS: 2
         run: |
           export TMPDIR=/tmp/fab-e2e-tmp
           mkdir -p "$TMPDIR"
@@ -111,8 +120,9 @@ jobs:
           if ! grep -q '^RESULT ' "$log"; then
             # || true: the step runs under bash -eo pipefail, and a run that ends before its first area
             # (exit 64 or 2 at entry) has no such line, so grep's 1 would end the step here, unreported.
-            area=$(grep '^=== area ' "$log" | tail -n 1 || true)
-            area=${area#=== }
+            # A laned run that was stopped says, lane by lane, which area each stopped lane was in.
+            area=$(grep -E '^=== lane [0-9]+ of [0-9]+ \(.*; stopped in area [^)]*\)$' "$log" | sed -E 's/^=== (lane [0-9]+) of [0-9]+ \(.*; stopped in area ([^)]*)\)$/\1 in area \2/' | paste -s -d ';' - || true)
+            if [ -z "$area" ]; then area=$(grep '^=== area ' "$log" | tail -n 1 || true); area=${area#=== }; fi
             fails=$(grep -c '^FAIL' "$log" || true)
             case $rc in
               124|137) why="reached its ${E2E_MINUTES}-minute time limit" ;;
