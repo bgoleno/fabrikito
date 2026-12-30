@@ -1417,12 +1417,15 @@ echo "--- the knowledge page on ListAgents' states records what the live check o
 # plugin/skills/knowledge/pages/claude-code-listagents-states.md. The index check (#506) and the pages' own check
 # (#508) above read its form; this reads its facts: the version it was checked on, each state and what it was seen
 # to mean (shell is a turn that ended with a command running in the background, answered at once), that a session
-# whose claude exited is not listed, and how to tell a working session from one whose claude exited. Each is read
-# from its own section (the lines joined by a space), so a fact moved out of The fact or Instead fails.
+# whose claude exited is not listed while one in the background (agent view, #928) is, as `bg`, and how to tell a
+# working session from one whose claude exited, a background session being off its terminal. How to see it asks for
+# a foreground command that does real work. Each is read from its own section (the lines joined by a space), so a
+# fact moved out of The fact, How to see it or Instead fails.
 lp_all=$(tr '\n' ' ' < $SRC/plugin/skills/knowledge/pages/claude-code-listagents-states.md 2>/dev/null | tr -s ' ')
 # Instead is the last section: sk_part with an end the page never holds gives the rest of the page after it, and
 # nothing when the page has no Instead heading.
 lp_fact=$(sk_part "$lp_all" '## The fact' '## How to see it'); lp_inst=$(sk_part "$lp_all" '## Instead' '@@no-such-end@@')
+lp_see=$(sk_part "$lp_all" '## How to see it' '## What it costs')
 lp_miss=""
 grep -qx 'checked: "Claude Code 2.1.316 on macOS 27, 2026-12"' $SRC/plugin/skills/knowledge/pages/claude-code-listagents-states.md 2>/dev/null || lp_miss="$lp_miss [the checked line]"
 for s in '- `busy`: the session is in a turn. A command its Bash tool runs in the foreground keeps it `busy`' \
@@ -1431,14 +1434,39 @@ for s in '- `busy`: the session is in a turn. A command its Bash tool runs in th
   '- `shell`: the turn is over, and a command the session started in the background' \
   'A message sent to it is answered at once' \
   '- `offline`: seen only for Remote Control sessions.' \
-  'A session whose claude has exited is not in the list at all, with no state.'; do
+  'A session whose claude has exited is not in the list at all, with no state.' \
+  'A session in the background (Claude Code'"'"'s agent view) is listed, with `bg` in place of `interactive`'; do
   sk_has "$lp_fact" "$s" || lp_miss="$lp_miss [The fact: $s]"
 done
+sk_has "$lp_see" 'a command of a few minutes that does real work, in the foreground' || lp_miss="$lp_miss [How to see it: a foreground command that does real work]"
 sk_has "$lp_inst" 'Take `shell` as a working session.' \
   && sk_has "$lp_inst" 'look for a claude process among the processes on the session'"'"'s terminal' \
   || lp_miss="$lp_miss [Instead: shell as working, and the process check]"
-[ -z "$lp_miss" ] && ok "the knowledge page on ListAgents' states names each state as seen on Claude Code 2.1.316 (shell: a turn over with a background command running), that a session whose claude exited is not listed, and the process check that tells them apart (#927)" \
+sk_has "$lp_inst" 'A session in the background runs off its terminal, so finding no claude there does not show that it exited' \
+  || lp_miss="$lp_miss [Instead: a background session is off its terminal]"
+[ -z "$lp_miss" ] && ok "the knowledge page on ListAgents' states names each state as seen on Claude Code 2.1.316 (shell: a turn over with a background command running), that a session whose claude exited is not listed while a background one is, as bg, and the process check that tells them apart, a background session being off its terminal (#927)" \
   || bad "the knowledge page on ListAgents' states (#927):$lp_miss"
+echo "--- team-status gives shell the reason the live check on #927 saw, and has a seat's status row quoted before it is reported down (#927)"
+# Step 1 tells the EM not to read shell as a seat down. Its reason is what the live check on #927 saw (Claude Code
+# 2.1.316), the same as the shared prompt's and the knowledge page's: the turn is over and a command the session
+# started in the background is still running; a command in the foreground keeps a session busy, so shell is not
+# "running a shell command". Step 1 also holds the check with status before a seat is reported down, exited or
+# stuck (#927 lets it go here or in the shared prompt, wherever it takes fewer lines; the prompts area's #927 case says
+# why here): the seat's row of status and any NOTICE naming it are quoted, not all of status's output, which also
+# prints local paths. EXE `-` is no claude on the seat's pane, even with STATE up; a NOTICE that the seat's claude
+# works off its pane (a Claude Code background session, #928) and EXE `?` (status cannot tell) are no sign that a
+# seat is down. Each part is read from step 1 alone, its lines joined, so a part moved out of the step fails.
+ts927=$(skflat team-status); ts927s=$(sk_part "$ts927" '1. **Seats.**' '2. **Open PRs.**'); ts927f=""
+[ -n "$ts927s" ] || ts927f="$ts927f [no step 1 between '1. **Seats.**' and '2. **Open PRs.**']"
+for s in '`shell` means the session'"'"'s turn is over with a command it started in the background still running, often a long gate run: it is working, not down.' \
+  'Before you report a seat down, exited or stuck, quote its row of `status` and any `NOTICE` naming it, never all of `status`'"'"'s output, which also prints local paths.' \
+  '`EXE` is `-` for a seat with no claude on its pane, even if `STATE` is `up`.' \
+  'A `NOTICE` that its claude works off its pane is a background session at work, and `EXE` `?` means `status` cannot tell: neither shows that a seat is down.'; do
+  sk_has "$ts927s" "$s" || ts927f="$ts927f [step 1: $s]"
+done
+sk_has "$ts927" 'running a shell command' && ts927f="$ts927f [still says running a shell command]"
+[ -z "$ts927f" ] && ok "team-status step 1 reads shell as a turn over with a command the session started in the background still running, working and not down, no longer as running a shell command, and has the seat's row of status and any NOTICE naming it quoted before a seat is reported down, with EXE - as no claude on its pane and a NOTICE of a background session, or EXE ?, as no sign of a seat down (#927)" \
+  || bad "team-status's reason for shell and its status check (#927):$ts927f"
 echo "--- a brief says what the work needs on the base (#314)"
 # assign step 5 writes a Needs: line, named per dependency and never only "after #A merges"; step 2 no longer stops on
 # a dependency that is not merged, which the Needs: line now carries; start-task has a seat whose needs are not on the

@@ -874,28 +874,25 @@ printf '%s\n' "$p906" | grep -qxF -- "$p12w" || f906="$f906 [the agent-teams lin
 [ "$(printf '%s\n' "$p906" | grep -c 'Agent teams')" = 1 ] || f906="$f906 [not exactly one Agent teams line]"
 [ -z "$f906" ] && ok "with agent_teams and message_check both on, the message check's rule covers a peer's message that arrives as a cross-session message and never says teammate, and the agent-teams line is unchanged (#906)" \
   || bad "the message check's rule beside the agent-teams line (#906):$f906"
-echo "--- every seat's prompt names ListAgents' states, says none of them shows claude exited, and has status read first (#927)"
+echo "--- every seat's prompt names ListAgents' states and says none of them shows claude exited (#927)"
 # roles/common.md, so every seat of the example team renders it. The paragraph that introduces ListAgents names the
-# states the live check on #927 saw (Claude Code 2.1.316): shell is a turn that ended with a command still running in
-# the background, not a pane at a shell prompt. It says none of them, shell included, shows that a seat's claude
-# exited (such a seat is not listed), and has a seat run status and quote the seat's row before it reports a seat
-# down, exited or stuck, reading EXE, since STATE stays up while the tmux session is there. EXE `?` (status cannot
-# tell) is named too, as no sign that a seat is down. The row, not all of status's output: it also prints local
-# paths. Each part is read from that one paragraph (its source lines joined by a space), so a part moved elsewhere or
-# cut fails.
+# states the live check on #927 saw (Claude Code 2.1.316): shell is a command still running in the background, not a
+# pane at a shell prompt. It says none of them, shell included, shows that a seat's claude exited, since such a seat
+# is not listed. The check with status before a seat is reported down is team-status's (the skills area holds it):
+# #927 lets it go wherever it takes fewer lines, and the shared paragraph has room for one line more than it had, the
+# example writer seat with a 15-line project prompt being at 199 lines with it (config area, #347). Each part is read
+# from that one paragraph (its source lines joined by a space), so a part moved elsewhere or cut fails.
 f927=""
 for r in $(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml ids); do
   p=$(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml render "$r" 2>&1)
   para=$(printf '%s\n' "$p" | awk '/^Message a seat with the `SendMessage` tool/ { on = 1 } on && /^$/ { exit } on { printf "%s ", $0 }')
   [ -n "$para" ] || { f927="$f927 $r[no paragraph starts 'Message a seat with the \`SendMessage\` tool']"; continue; }
-  for s in '`ListAgents` shows which sessions are up, each `busy`, `idle`, `waiting` (at a prompt), `shell` (its turn over, a command running in the background) or `offline` (Remote Control).' \
-    'None of them, `shell` included, shows that a seat'"'"'s claude exited: such a seat is not listed.' \
-    'Before you report a seat down, exited or stuck, run `' ' status` and quote the seat'"'"'s row:' \
-    '`EXE` is `-` for a seat with no claude, even if `STATE` is `up`, and `?` when status cannot tell, which does not show that a seat is down.'; do
+  for s in '`ListAgents` shows each session `busy`, `idle`, `waiting` (at a prompt), `offline` (Remote Control) or `shell` (a background command running).' \
+    'None shows a seat whose claude exited: it is not listed.'; do
     case "$para" in *"$s"*) ;; *) f927="$f927 $r[$s]" ;; esac
   done
   case "$para" in *'whether each is busy or idle'*) f927="$f927 $r[still says only busy or idle]" ;; esac
 done
-[ -z "$f927" ] && ok "every example seat's prompt names ListAgents' five states, shell as a command running in the background, says none of them shows that a seat's claude exited, and has status run and the seat's row quoted, by EXE (with ? as no sign of a seat down), before a seat is reported down (#927)" \
-  || bad "the ListAgents states and the status check in the shared prompt (#927):$f927"
+[ -z "$f927" ] && ok "every example seat's prompt names ListAgents' five states, shell as a command running in the background, and says none of them shows a seat whose claude exited, which is not listed (#927)" \
+  || bad "the ListAgents states in the shared prompt (#927):$f927"
 e2e_end=prompts # the last line: test/e2e.sh checks that the file ran to here
