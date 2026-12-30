@@ -23,6 +23,9 @@ description of the tool does not say what the states mean. On 2.1.316 they were 
 A session whose claude has exited is not in the list at all, with no state. Under tmux its pane stays, back
 at the shell prompt, so the tmux session is still there.
 
+A session in the background (Claude Code's agent view) is listed, with `bg` in place of `interactive`, a
+state and no `tmux` column: two were seen so, one `shell` and one `waiting`.
+
 The row's `tmux <session>:@<window>.%<pane>` names no tmux server: sessions on two servers can both show
 `@0.%0`.
 
@@ -49,4 +52,5 @@ and its tmux session can still be listed as up.
 
 Take `shell` as a working session. To tell whether a session's claude still runs, look for a claude process
 among the processes on the session's terminal (`ps -t <its tty>`), not at the `ListAgents` state and not at
-whether its tmux session is there.
+whether its tmux session is there. A session in the background runs off its terminal, so finding no claude there
+does not show that it exited: `claude agents` lists background sessions.
