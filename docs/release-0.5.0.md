@@ -32,6 +32,12 @@ notices, what to do when you upgrade, and what the release still does not do. Th
 - **Seats tag their messages to each other.** With `message_check: warn`, each message from a seat to a
   teammate carries a tag made with the team's key, and the seat that receives it is told whether the tag
   verified.
+- **Seats get only the tools you grant.** A seat loads no tool server, connector or browser tools of
+  yours, and none of Claude Code's tools that publish or send through your account, unless the team file
+  names them for that role.
+- **See which seats are idle or waiting on you.** `status` shows whether each seat is working or idle and
+  since when, lists the seats without work, and lists first every seat stopped at a prompt or dialog.
+- **A memory watcher.** It samples each seat's processes and tells a seat when it nears its memory limit.
 - **A machine account for the seats.** A new page explains running the seats under a separate GitHub
   account, and what changes for merging.
 
@@ -103,7 +109,25 @@ them.
 
 After the upgrade, `status` and `check` name every seat that 0.4.0 started: 0.4.0 left no record of the
 files a seat was started with, so a change to them cannot be seen ([#331](../../../issues/331), below).
-Restart each seat when it suits (`down --yes <role>`, then `up <role>`) and the line goes away.
+Restart each seat when it suits (`down --yes <role>`, then `up <role>`) and the line goes away. Until
+then `status`'s TURN column reads `?` for such a seat, since it has no turn hook ([#315](../../../issues/315)).
+
+A seat no longer loads the tool servers (MCP) of your own Claude Code configuration, your plugins or your
+account's connectors, nor the browser tools, and it is denied Claude Code's account tools (`Artifact` and
+the others), from its next `up` ([#242](../../../issues/242), [#897](../../../issues/897), below). Run
+`check`: each seat's `mcp` line reads `none`, and a `note` with the line to add for a role whose `allow`
+names a server's tools without a grant. Grant what a seat needs under `mcp_servers` and the role's `mcp:`
+list, or `mcp: inherit` for a seat that should keep everything. A team-level `deny` on the account tools
+can stay, except on a name a role is granted.
+
+The names the rename kept for 0.4.0 are gone ([#911](../../../issues/911)): `factory.sh` (call
+`fabrikito`), `FACTORY_SAY_RESEND_WINDOW` and `FACTORY_SAY_NOTICE_COUNT` (use the `FABRIKITO_SAY_*`
+names), `FACTORY_RUN_LOCK` and `FACTORY_RUN_EXCLUSIVE_HELD` (use `FABRIKITO_RUN_LOCK`), and
+run-exclusive's old-name lock in `~/Library/Application Support/software-factory/`. Where a lock is named
+by `FACTORY_RUN_LOCK` alone, name it by `FABRIKITO_RUN_LOCK`. A 0.4.0 run on the same host still takes
+the same default lock first, so 0.4.0 and 0.5.0 heavy runs still wait for each other. A checkout from
+before 0.4.0 knows only the old lock and no longer does: update it before running it beside 0.5.0
+([The old names](gate.md#one-heavy-run-at-a-time)).
 
 If you ran `main` before the tag: a throwaway team (a team file outside `teams/`) with
 `sessions.tmux_server: own` that was started before [#646](../../../issues/646) merged has no record
@@ -269,9 +293,10 @@ beside the running one. The same holds for a move back to `default`.
   the session's end it removes that record if it is its own. The hook reads the records to tell a
   teammate's address from an outside one. Seats are denied `Edit` on the folder.
 - In a seat the team file sets to auto mode, the hook also allows the tagged send, which auto mode then
-  does not review, and `check` names each such seat. `check` and `up` refuse the message check for a seat
-  set to a permission mode other than `bypassPermissions`, `default` or `auto`, and for a seat in auto
-  mode with a `deny` or `ask` rule on `SendMessage` ([Tagged messages](messaging.md#tagged-messages)).
+  does not review, and `check` names each such seat. The hook tags in `bypassPermissions`, `default`,
+  `acceptEdits`, `dontAsk` and `auto` ([#915](../../../issues/915)). `check` and `up` refuse the message
+  check for a seat set to another mode (`plan`, `manual`), and for a seat in auto mode with a `deny` or
+  `ask` rule on `SendMessage` ([Tagged messages](messaging.md#tagged-messages)).
 
 **Each seat checks the tag of each message that arrives** ([#334](../../../issues/334))
 
@@ -326,15 +351,54 @@ beside the running one. The same holds for a move back to `default`.
   `claude agents` and `claude stop <id>`. Notices only: nothing is stopped, and agent view stays allowed
   ([Troubleshooting](troubleshooting.md), [Safety](safety.md)).
 
-**The memory watcher's session** ([#423](../../../issues/423), first part)
+**The memory watcher** ([#423](../../../issues/423), parts 1 to 3; [#900](../../../issues/900))
 
 - `up` starts a session `<prefix>-watch` on the team's server when a seat of the team runs and that
-  session does not. It runs `lib/resources.rb watch`, which in this release writes its start and its stop
-  to `<state>/resources.log` and samples nothing yet. Every seat is denied `Edit` on that log.
+  session does not. It runs `lib/resources.rb watch`, which writes its start, each seat's limits in force
+  and its stop to `<state>/resources.log`. Every seat is denied `Edit` on that log.
+- Every `limits.watch.interval` it samples the processes under each seat's pane, by their physical
+  footprint, and tells a seat once, through `say` labelled `[from fabrikito]`, when one of its jobs passes
+  80% of the job limit or the seat passes 80% of its own limit. A notice names a job by its pid and its
+  executable's name only. It stops nothing and signals no process: the limits `check` prints are not
+  enforced yet. `say` takes the label `fabrikito` only from the watch session's pane
+  ([The memory watcher](how-it-works.md#the-memory-watcher)).
 - `status` prints `memory watcher: running, pid <n> (session <prefix>-watch; its log: ...)`, or, while a
   seat runs without it, `memory watcher: missing: ...` with the `up` command that starts it again.
   `down` stops it once no seat of the team runs.
-- Each seat's launch script exports `FABRIKITO_SEAT=<state folder>:<role>`. Nothing reads it yet.
+- Each seat's launch script exports `FABRIKITO_SEAT=<state folder>:<role>`. The watcher does not read it:
+  it counts what runs under a seat's pane.
+
+**A seat gets only the tool servers and account tools the team file grants** ([#242](../../../issues/242), [#897](../../../issues/897))
+
+- A seat loads no optional tool server (MCP) unless the team file grants it: not your own servers, a
+  project's `.mcp.json`, your plugins' servers, your account's connectors or the browser tools. Define a
+  server once under the new top-level `mcp_servers` and name it in the role's `mcp:` list; `browser` grants
+  the browser tools, with an ask on them unless the role has `mcp_no_ask: [browser]`; `mcp: inherit`
+  leaves the seat as a session of your own, and fails open. `up` writes each granted seat's servers to
+  `<state>/mcp/<role id>.json`, and `check` shows each seat's grant on its `mcp  :` line.
+- Claude Code's built-in account tools (`Artifact`, `ArtifactData`, `ArtifactComments`, `RemoteTrigger`,
+  `SendToProject`, `SendToProjectContext`, `DesignSync`) are denied by name to every seat unless its
+  role's `mcp:` list names them; `check` shows them on a `tools:` line. The `Agent` tool's remote
+  isolation is a known gap the deny does not reach.
+- `check` and `up` refuse an `--agents` value in `args` that cannot be read as a JSON object, or whose
+  agent defines a server inside its `mcpServers` ([#905](../../../issues/905)). `down`, `status`, `say`
+  and the other commands that write no MCP config print such a refusal of a running team's file as a
+  `warning:` and go on, so the team can still be listed, messaged and stopped ([#933](../../../issues/933)).
+- See [Tool servers a seat is granted](safety.md#tool-servers-a-seat-is-granted) and
+  [Account tools a seat is granted](safety.md#account-tools-a-seat-is-granted), and When you upgrade, above.
+
+**`status` shows each seat's turn, the seats without work, and the seats waiting on you** ([#315](../../../issues/315), [#316](../../../issues/316), [#232](../../../issues/232))
+
+- A TURN column says whether each seat that is up is `working` (and since when, with its last event) or
+  `idle`, from a hook (`lib/turn_state.sh`) that records each seat's turn in `<state>/turns/<role>`;
+  `no event` after 15 minutes without one, `?` with no record. Seats are denied `Edit` on the records.
+- A **Seats without work** section lists each seat that is up and idle and whose progress note does not
+  say `Status: working`, with a reason from the note's first line; a seat whose note says working is
+  listed once it has been idle longer than the new `display.idle_after` (default `30m`).
+  `status --idle` prints only that section. `fabrikito:team-status` takes its list from it.
+- `status` reads each running seat's screen and lists first, under `Seats not at their input box (may be
+  waiting on you):`, every seat at a permission prompt, a dialog, a menu or copy mode, with the `attach`
+  command for it ([Commands](commands.md#the-commands), [Troubleshooting](troubleshooting.md#status-lists-a-seat-under-seats-not-at-their-input-box-may-be-waiting-on-you)).
 
 ## Changed
 
@@ -454,6 +518,9 @@ beside the running one. The same holds for a move back to `default`.
   extracts it ([#844](../../../issues/844)).
 - A new page: `tmux new-session -e PATH=` does not reach the first pane, which gets the tmux command's own
   `PATH` ([#867](../../../issues/867)).
+- A new page: Claude Code's agent view (background sessions), and how to turn it off with
+  `disableAgentView` or `CLAUDE_CODE_DISABLE_AGENT_VIEW=1` ([#943](../../../issues/943),
+  [#949](../../../issues/949)).
 
 **A worktree seat starts only in a worktree of its own** ([#411](../../../issues/411), [#710](../../../issues/710))
 
@@ -606,6 +673,20 @@ beside the running one. The same holds for a move back to `default`.
   `Seats down: <role ids>` (or `none`). The short check always ends with `idle but owes: not checked`.
 - [How work is tracked](workflow.md#the-status-line-and-the-check-for-seats-without-work) says the
   check holds only as far as the model follows the prompt: a smaller model was seen to skip it.
+
+**A brief names what the work needs from the base** ([#314](../../../issues/314))
+
+- Every brief has a `Needs:` line: each thing that must be on the base branch before the work can start,
+  or "none", and what the work needs from each dependency, never only "after #A merges". A seat whose
+  needs are not all on the base yet writes `Status: waiting:` with the needs still open. Nothing checks
+  the line by machine: the manager reads it ([Workflow](workflow.md)).
+
+**`check` and `up` warn about a `fabrikito:` skill the plugin does not ship** ([#294](../../../issues/294))
+
+- A role's `skills` entry `fabrikito:<name>` with no skill folder in the fabrikito plugin the team runs (a
+  team on an older release naming a newer skill, say), and every `fabrikito:` entry when
+  `sessions.claude.plugin` is off, gets a warning from `check`, and from `up` for each seat it starts. A
+  warning does not stop a start. Other names are not checked ([The team file](team-file.md)).
 
 **The EM balances the team's load** ([#834](../../../issues/834))
 
@@ -943,7 +1024,15 @@ beside the running one. The same holds for a move back to `default`.
   each seat's pane in a bash that reads no startup file, with the tmux guard first on its `PATH`, and puts
   the guard first again in the launch script and, through the session start hook, for the Bash tool, so a
   seat of a live test cannot reach the real tmux server by a login shell's `PATH`
-  ([#353](../../../issues/353)). A team started normally is unchanged.
+  ([#353](../../../issues/353)). A team started normally is unchanged. The memory watcher's session is
+  started the same way, with the guard first on its `PATH` ([#900](../../../issues/900)).
+- `E2E_JOBS=<n>` runs the end-to-end suite, or the areas `E2E_AREAS` names, in n lanes at once under one
+  run lock, each lane with its own scratch folder, tmux server and state folder, and one `RESULT` line that
+  sums and names the lanes ([#146](../../../issues/146), [A run in lanes](testing.md#a-run-in-lanes)).
+  Unset, the run is one shell as before. Both CI jobs run the whole suite in lanes, and that laned run is
+  the whole run a merge gate cites ([#936](../../../issues/936), [The gate](gate.md)).
+- `test/live-env.sh down` removes its folder again, up to 10 times, while something is left, since the
+  memory watcher can write its stop line after the first removal ([#930](../../../issues/930)).
 - The end-to-end test's plugin check requires a `tools` line in each agent's frontmatter, since an agent
   without one gets every tool, and passes only tools that read (`Read`, `Grep`, `Glob`) unless the check
   lists more for that agent's file. It also refuses a load-time shell form in an agent file, and anything
@@ -1017,5 +1106,9 @@ The standing list is [Known limits](facts.md#known-limits). These are the ones t
   `pkill tmux`, `killall tmux` and a kill of the server's pid. So the seats' deny rules on
   `tmux kill-server` and on `pkill` and `killall` of tmux stay ([#305](../../../issues/305),
   [Safety](safety.md)).
+- **The account-tool denies are a fixed list.** An account tool a later Claude Code adds is not denied
+  until fabrikito adds it, and the `Agent` tool's remote isolation, which starts a cloud agent through the
+  account where an account offers it, is not blocked: the deny rules match tool names, not a tool's options
+  ([#897](../../../issues/897), [Safety](safety.md#account-tools-a-seat-is-granted)).
 - **On Linux, the own server has run with a stand-in `claude` only.** It was checked live on macOS; on
   Linux the end-to-end test runs it with a stand-in.
