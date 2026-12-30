@@ -33,8 +33,9 @@ notices, what to do when you upgrade, and what the release still does not do. Th
   teammate carries a tag made with the team's key, and the seat that receives it is told whether the tag
   verified.
 - **Seats get only the tools you grant.** A seat loads no tool server, connector or browser tools of
-  yours, and none of Claude Code's tools that publish or send through your account, unless the team file
-  names them for that role.
+  yours unless the team file names them for that role, and is denied a fixed list of Claude Code's tools
+  that publish or send through your account. A tool Claude Code adds later, and the remote option of its
+  subagent tool, are not covered.
 - **See which seats are idle or waiting on you.** `status` shows whether each seat is working or idle and
   since when, lists the seats without work, and lists first every seat stopped at a prompt or dialog.
   The manager can be reminded of the seats without work each time it ends a turn.
@@ -409,12 +410,13 @@ and without a watcher of the new server, as above.
   `<state>/mcp/<role id>.json`, and `check` shows each seat's grant on its `mcp  :` line.
 - Claude Code's built-in account tools (`Artifact`, `ArtifactData`, `ArtifactComments`, `RemoteTrigger`,
   `SendToProject`, `SendToProjectContext`, `DesignSync`) are denied by name to every seat unless its
-  role's `mcp:` list names them; `check` shows them on a `tools:` line. The `Agent` tool's remote
+  role's `mcp:` list names them, and a role with `mcp: inherit` gets no deny on them; `check` shows them on a `tools:` line. The `Agent` tool's remote
   isolation is a known gap the deny does not reach.
-- `check` and `up` refuse an `--agents` value in `args` that cannot be read as a JSON object, or whose
-  agent defines a server inside its `mcpServers` ([#905](../../../issues/905)). `down`, `status`, `say`
-  and the other commands that write no MCP config print such a refusal of a running team's file as a
-  `warning:` and go on, so the team can still be listed, messaged and stopped ([#933](../../../issues/933)).
+- Unless every role says `mcp: inherit`, `check` and `up` refuse an `--agents` value in `args` that cannot
+  be read as a JSON object, or whose agent defines a server inside its `mcpServers` ([#905](../../../issues/905)).
+  `down`, `status`, `say`, `flush`, `attach`, `view`, `titles` and `notify`, which read no MCP data, print
+  such a refusal of a running team's file as a `warning:` and go on, so the team can still be listed,
+  messaged and stopped; `up`, `migrate`, `check` and `pause` still refuse it ([#933](../../../issues/933)).
 - See [Tool servers a seat is granted](safety.md#tool-servers-a-seat-is-granted) and
   [Account tools a seat is granted](safety.md#account-tools-a-seat-is-granted), and When you upgrade, above.
 
