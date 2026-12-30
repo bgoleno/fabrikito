@@ -1228,8 +1228,10 @@ require_volume() {
 # there is no real path to ask df about, and df asked about '' failed, which stopped check on two shell errors
 # (cd:, df:) before it said anything of its own. check, which makes nothing, names its role as $2: it gets a
 # notice for that seat in place of the proof (tmpdir_noenter_notice) and goes on, because up proves the folder
-# again before it makes anything. up names no role and still stops here, with the refusal below: cd's own line,
-# which names the folder and the reason, stays above it until up has a message of its own for this.
+# again before it makes anything. up names no role and still stops here, now with a line that gives the cause:
+# before, it ended at df's error under set -e and never reached a refusal of its own, and the refusal below
+# ("is on ''") would name the wrong cause. cd's own line, which names the folder and the reason, stays above it
+# (#951 is about that line).
 tmpdir_on_volume() {
   local t=$1 role=${2:-} d on rest part real
   # team_config.rb refused a folder outside the volume; this walk counts on it, so it says so if not.
@@ -1250,9 +1252,9 @@ tmpdir_on_volume() {
   if [ -n "$role" ]; then
     real=$(deepest_real_dir "$t" 2>/dev/null) || { tmpdir_noenter_notice "$role" "$t"; return 0; }
   else
-    real=$(deepest_real_dir "$t") || real=""
+    real=$(deepest_real_dir "$t") || die "cannot enter temp folder $t or a folder above it (the line above says why), so up cannot prove it is on the storage volume $VOLUME"
   fi
-  on=""; [ -z "$real" ] || on=$(mount_of "$real")
+  on=$(mount_of "$real")
   [ "$on" = "$VOLUME" ] || die "temp folder $t is on '$on', not on the storage volume $VOLUME"
 }
 
@@ -1261,8 +1263,11 @@ tmpdir_on_volume() {
 # why, in the words of the other access notices: denied (EPERM or EACCES: macOS privacy gives EPERM, a folder's
 # mode EACCES), missing, not a folder, or error for anything else, a folder that can be entered by now included.
 # The reason is read by entering once more, in ruby, which names the errno: bash's cd gives only its text.
+# What check did not see differs: with the temp folder itself closed, the link walk still saw a link at that
+# folder (that needs only its parent) and missed one at its claude/; below a closed folder above it, it saw no
+# link at the temp folder either, nor in a folder between (sec on #954).
 tmpdir_noenter_notice() {
-  local role=$1 t=$2 d=$2 why what
+  local role=$1 t=$2 d=$2 why what unseen
   while [ ! -d "$d" ]; do d=$(dirname "$d"); done
   why=$(ruby --disable-gems -e '
     begin
@@ -1277,9 +1282,13 @@ tmpdir_noenter_notice() {
     rescue SystemCallError
       print "error"
     end' -- "$d" 2>/dev/null) || why=error
-  if [ "$d" = "$t" ]; then what="the seat's temp folder $(log_field "$t") (${why:-error})"
-  else what="$(log_field "$d") (${why:-error}), a folder on the path of the seat's temp folder $(log_field "$t")"; fi
-  echo "NOTICE $role: this shell cannot enter $what, so check did not see where that temp folder leads (the volume it is on, and a link at its claude/). up checks both again before it makes anything."
+  if [ "$d" = "$t" ]; then
+    what="the seat's temp folder $(log_field "$t") (${why:-error})" unseen="a link at its claude/"
+  else
+    what="$(log_field "$d") (${why:-error}), a folder on the path of the seat's temp folder $(log_field "$t")"
+    unseen="any link below the folder it cannot enter"
+  fi
+  echo "NOTICE $role: this shell cannot enter $what, so check did not see where that temp folder leads (the volume it is on, and $unseen). up checks both again before it makes anything."
 }
 
 # Make temp folder $1 for a seat about to start, after the proofs: `mkdir -p` under an unmounted

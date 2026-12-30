@@ -462,8 +462,8 @@ a glob character (`*`, `?`, `[`) is accepted as written.
 A folder on that path that the shell running `check` cannot enter (by its mode, or on macOS for want of a
 privacy grant) is not a refusal in `check`: it prints a `NOTICE` for that seat, naming the folder and the
 reason (`denied`, `missing`, `not a folder` or `error`), says that it did not see where the temp folder
-leads, and goes on with its other checks. `up` proves the path again before it makes anything, and stops
-there if it cannot enter the folder either ([#940](../../../issues/940)).
+leads, and goes on with its other checks. `up` proves the path again before it makes anything, and refuses,
+saying that it cannot enter the folder, if it cannot either ([#940](../../../issues/940)).
 
 Loading also refuses a `tmpdir` that is, holds or sits inside another role's `tmpdir` (two roles naming
 one folder included), the team's state folder, the repository or any seat's working directory, or that is
