@@ -397,13 +397,16 @@ fi
   || { bad "a ruby without Fiddle: the read gave '$rs_nu', the watcher $rs_nw"; cat $T/rsnf/resources.log $T/rsnf/err 2>/dev/null | tail -4; }
 
 # A job stand-in: it takes <n> MB and fills them with bytes that do not compress (macOS counts compressed memory at
-# its compressed size), then waits. Its last argument is a tag the case finds it by.
+# its compressed size), then waits. Its last argument is a tag the case finds it by. A size written w<n> waits
+# 3 s before it takes <n> MB: a job the watcher stops at once would otherwise be gone before rs_tag reads its pid.
 cat > $T/rsjob.c <<'RSC'
 #include <stdint.h>
 #include <stdlib.h>
 #include <unistd.h>
 int main(int c, char **v) {
-  size_t n = (size_t)atol(c > 1 ? v[1] : "1") << 20, i; uint64_t x = 88172645463325252ULL, *p = malloc(n);
+  const char *a = c > 1 ? v[1] : "1";
+  if (*a == 'w') { a++; sleep(3); }
+  size_t n = (size_t)atol(a) << 20, i; uint64_t x = 88172645463325252ULL, *p = malloc(n);
   if (!p) return 1;
   for (i = 0; i < n / 8; i++) { x ^= x << 13; x ^= x >> 7; x ^= x << 17; p[i] = x; }
   for (;;) pause();
@@ -650,7 +653,10 @@ rs_cpid() { ps -ax -o pid=,args= | awk -v w="$T/rsc/rsgrow $T/rs-cl-$1 " 'index(
 # The seat runs the team's copy of claude, which up makes in its state folder (settings area), not $T/bin/claude:
 # rs_kpid takes rsgrow's child whose command ends in /claude.
 rs_kpid() { ps -ax -o pid=,ppid=,args= | awk -v p="$(rs_cpid "$1")" '$2 == p && $3 ~ /\/claude$/ { print $1; exit }'; }
-rs_waitl sh -c "[ -n \"\$(ps -ax -o args= | grep -F '$T/rsc/rsgrow $T/rs-cl-ob ')\" ]"
+# Both stand-in claudes, not only the command line: that shows first on the wrapper's shell, before it execs
+# rsgrow and rsgrow starts claude.
+rs_kboth() { [ -n "$(rs_kpid oa)" ] && [ -n "$(rs_kpid ob)" ]; }
+rs_waitl rs_kboth || bad "the seats' stand-in claudes under rsgrow did not start"
 rs_ca=$(rs_cpid oa); rs_cb=$(rs_cpid ob); rs_la=$(rs_lpid oa); rs_ka=$(rs_kpid oa); rs_kb=$(rs_kpid ob)
 # The kill guard (docs/design-resources.md section 9): this team's watcher runs in a guarded run (the e2e's
 # TMUX_GUARD_DIR is in its server's environment), so its one signalling function refuses any pid outside the run,
@@ -664,7 +670,7 @@ rs_ca=$(rs_cpid oa); rs_cb=$(rs_cpid ob); rs_la=$(rs_lpid oa); rs_ka=$(rs_kpid o
 $T/rsjob 200 rs-so-423.$rs_id & rs_so=$!
 rs_job em 16 rs-se-423.$rs_id
 rs_wait rs_tag rs-se-423.$rs_id >/dev/null; rs_se=$(rs_tag rs-se-423.$rs_id)
-rs_job oa 200 rs-s-423.$rs_id
+rs_job oa w200 rs-s-423.$rs_id
 rs_wait rs_tag rs-s-423.$rs_id >/dev/null; rs_s=$(rs_tag rs-s-423.$rs_id)
 rs_sg() { [ -n "$rs_s" ] && ! kill -0 "$rs_s" 2>/dev/null; }
 rs_waitl rs_sg
@@ -680,7 +686,7 @@ rs_sg && echo "$rs_sl" | grep -qF "stopped: job past its limit (128 MB): TERM to
 kill "$rs_so" 2>/dev/null; wait "$rs_so" 2>/dev/null
 # The same job back (the seat runs it again) is stopped again, but its seat and the EM are told once in ten
 # minutes, with a count in the log.
-rs_job oa 200 rs-s2-423.$rs_id
+rs_job oa w200 rs-s2-423.$rs_id
 rs_wait rs_tag rs-s2-423.$rs_id >/dev/null; rs_s2=$(rs_tag rs-s2-423.$rs_id)
 rs_waitl sh -c "! kill -0 '${rs_s2:-1}' 2>/dev/null"
 sleep 1
@@ -714,7 +720,7 @@ rs_waitl sh -c "! kill -0 '${rs_m:-1}' 2>/dev/null"
 # Order (section 9): a seat past its limit loses its largest job; the smaller one survives.
 rs_job ob 100 rs-o1-423.$rs_id
 rs_wait rs_tag rs-o1-423.$rs_id >/dev/null; rs_o1=$(rs_tag rs-o1-423.$rs_id)
-rs_job ob 200 rs-o2-423.$rs_id
+rs_job ob w200 rs-o2-423.$rs_id
 rs_wait rs_tag rs-o2-423.$rs_id >/dev/null; rs_o2=$(rs_tag rs-o2-423.$rs_id)
 rs_waitl sh -c "! kill -0 '${rs_o2:-1}' 2>/dev/null"; sleep 2
 [ -n "$rs_o2" ] && ! kill -0 "$rs_o2" 2>/dev/null && kill -0 "${rs_o1:-1}" 2>/dev/null \
@@ -739,7 +745,7 @@ rs_job em 150 rs-t1-423.$rs_id
 rs_wait rs_tag rs-t1-423.$rs_id >/dev/null; rs_t1=$(rs_tag rs-t1-423.$rs_id)
 rs_job oa 100 rs-t2-423.$rs_id
 rs_wait rs_tag rs-t2-423.$rs_id >/dev/null; rs_t2=$(rs_tag rs-t2-423.$rs_id)
-rs_job em 220 rs-t3-423.$rs_id
+rs_job em w220 rs-t3-423.$rs_id
 rs_wait rs_tag rs-t3-423.$rs_id >/dev/null; rs_t3=$(rs_tag rs-t3-423.$rs_id)
 rs_waitl sh -c "! kill -0 '${rs_t3:-1}' 2>/dev/null"; sleep 2
 [ -n "$rs_t3" ] && ! kill -0 "$rs_t3" 2>/dev/null && kill -0 "${rs_t1:-1}" 2>/dev/null && kill -0 "${rs_t2:-1}" 2>/dev/null \
