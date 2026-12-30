@@ -259,6 +259,13 @@ Options:
   - A running seat with no record is named too, because a change could not be seen for it: a seat that an
     earlier release started, until it is restarted, or one whose record was removed. So is a seat whose
     record cannot be read.
+- `status` prints a `NOTICE` for each claude process at work in a seat's worktree that is not on the seat's
+  pane ([#928](../../../issues/928)). It is called a Claude Code background session (agent view) when it has
+  no terminal or runs under Claude Code's `bg-pty-host` (as a session moved with `/bg` does), and another claude
+  session, with its terminal, otherwise. The table, `say` and `down` do not reach either. `down` names the same processes for the seats it stops, and says it
+  does not stop them. Only seats whose workdir is a worktree, and only this user's processes named `claude`,
+  are looked at, in one `lsof` call (macOS) or from `/proc` (Linux). Nothing is stopped
+  ([Troubleshooting](troubleshooting.md)).
 - `status`'s TURN column says whether each seat that is up is in a turn or idle, and since when
   ([#315](../../../issues/315)), so a seat idle for hours shows without reading its pane:
   - `working 12m (last 20s)`: in a turn that began 12 minutes ago, whose last event (a prompt, a tool

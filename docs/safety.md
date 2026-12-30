@@ -464,6 +464,18 @@ What the rules cannot do:
 - Seats push with `git push origin <branch>:<branch>` on a branch cut with `--no-track`. A branch cut
   with `git switch -c <branch> origin/main` has the base as its upstream, so under
   `push.default=upstream` a bare `git push`, or even `git push origin <branch>`, would push to the base.
+- **An accepted risk: a seat's background session** ([#928](../../../issues/928)). Claude Code's agent
+  view (`/bg`, the detach key, `claude --bg`) moves a session to Claude Code's supervisor (one per config
+  folder), off the seat's pane, where it keeps working after the pane and `down` are gone. The owner keeps
+  background sessions allowed, so nothing turns agent view off. Such a session keeps the seat's
+  `--settings` and so its permission rules. The flags Claude Code's docs list as carried over do not
+  include the `--append-system-prompt` that carries the team instructions. The docs do not say it is
+  dropped, and #928's live check did not test it, so take it that the session may lack them. A session
+  started with `claude --bg` keeps none of the seat's flags. `say` types into the pane, not into
+  it, and `down` does not stop it. `status` names each claude process at work in a seat's worktree off
+  its pane, and `down` says it does not stop one; ending one is Claude Code's own `claude stop <id>`
+  ([Troubleshooting](troubleshooting.md)). The setting `disableAgentView` turns agent view off, for a
+  team that wants it off.
 
 The [sandbox](https://code.claude.com/docs/en/sandboxing) is the OS-level control that would hold
 whatever the command text, but the launcher does not turn it on: seats run without one unless settings
