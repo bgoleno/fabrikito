@@ -44,14 +44,18 @@ Dir.chdir(__dir__) { require './platform'; require './from_label'; require './no
 # log_field, so a part a caller already escaped with it (\xHH, \\) is not escaped twice; a backslash is no
 # terminal control, and is left as it is, so the message does not read back exactly (sec on #634). Text that is not
 # valid UTF-8 is taken as bytes, and log_field escapes each byte from 0x80 up.
-def die(msg)
+# die_text is that text; a refusal printed as a warning (#933) shows it the same way.
+def die_text(msg)
   s = msg.to_s.dup.force_encoding(Encoding::UTF_8)
-  shown = if s.valid_encoding?
-            s.gsub(/[^\\]+/) { |run| log_field(run) }
-          else
-            s.b.gsub(/[^\\]+/n) { |run| log_field(run).b }
-          end
-  warn "team config error: #{shown}"
+  if s.valid_encoding?
+    s.gsub(/[^\\]+/) { |run| log_field(run) }
+  else
+    s.b.gsub(/[^\\]+/n) { |run| log_field(run).b }
+  end
+end
+
+def die(msg)
+  warn "team config error: #{die_text(msg)}"
   exit 1
 end
 
@@ -174,7 +178,7 @@ TESTING_DEFAULT_PACE = 'balanced'
 # would be another key here, with its folder in REVIEW_FOLDERS.
 REVIEW_KEYS = %w[knowledge].freeze
 REVIEW_FOLDERS = { 'knowledge' => 'plugin/skills/knowledge/' }.freeze
-DISPLAY_KEYS = %w[iterm primary window].freeze
+DISPLAY_KEYS = %w[iterm primary window idle_after].freeze
 PROJECT_KEYS = %w[name url].freeze
 EFFORTS = %w[low medium high xhigh max].freeze
 REPO_KEYS = %w[path github base gate gate_timeout gate_max_blocks bootstrap copy docs_repos].freeze
@@ -866,6 +870,14 @@ class TeamConfig
 
   def view_window
     (display['window'] || 'full').to_s
+  end
+
+  # display.idle_after (#316): how long a seat whose progress note says working may be idle before status lists it
+  # among the seats without work, in whole seconds. 30 minutes by default.
+  def idle_after
+    s = duration_seconds(display.key?('idle_after') ? display['idle_after'] : '30m', 'display.idle_after').to_i
+    die "display.idle_after: #{display['idle_after']} is under 1 minute" if s < 60
+    s
   end
 
   def owner
@@ -2219,25 +2231,25 @@ class TeamConfig
       agents = begin
         JSON.parse(value)
       rescue JSON::ParserError
-        die "sessions.claude.args: the --agents value '#{shown}' does not parse as JSON, #{unread}"
+        mcp_refuse "sessions.claude.args: the --agents value '#{shown}' does not parse as JSON, #{unread}"
       end
-      die "sessions.claude.args: the --agents value '#{shown}' is JSON but not an object, #{unread}" unless agents.is_a?(Hash)
+      mcp_refuse "sessions.claude.args: the --agents value '#{shown}' is JSON but not an object, #{unread}" unless agents.is_a?(Hash)
 
       whole = agents['mcpServers']
       if whole.is_a?(Hash) || (whole.is_a?(Array) && whole.any? { |e| e.is_a?(Hash) })
-        die 'sessions.claude.args: --agents has an mcpServers for the whole value, beside its agents, that holds a ' \
-            'definition: it may be a server that --strict-mcp-config does not hold back, so every seat would load it ' \
-            "whatever its grant, and roles.#{log_field(strict)} does not say mcp: inherit. Define the server under " \
-            "mcp_servers, grant it with a role's mcp, and name it in an agent's mcpServers"
+        mcp_refuse 'sessions.claude.args: --agents has an mcpServers for the whole value, beside its agents, that holds a ' \
+                   'definition: it may be a server that --strict-mcp-config does not hold back, so every seat would load it ' \
+                   "whatever its grant, and roles.#{log_field(strict)} does not say mcp: inherit. Define the server under " \
+                   "mcp_servers, grant it with a role's mcp, and name it in an agent's mcpServers"
       end
 
       agents.each do |name, definition|
         own = definition.is_a?(Hash) ? definition['mcpServers'] : nil
         next unless own.is_a?(Hash) || (own.is_a?(Array) && own.any? { |e| e.is_a?(Hash) })
 
-        die "sessions.claude.args: --agents gives the agent '#{log_field(name)}' a server of its own (a definition inside its " \
-            'mcpServers), which --strict-mcp-config does not hold back, so every seat would load it whatever its grant: ' \
-            "define the server under mcp_servers, grant it with a role's mcp, and leave its name in the agent's mcpServers"
+        mcp_refuse "sessions.claude.args: --agents gives the agent '#{log_field(name)}' a server of its own (a definition inside its " \
+                   'mcpServers), which --strict-mcp-config does not hold back, so every seat would load it whatever its grant: ' \
+                   "define the server under mcp_servers, grant it with a role's mcp, and leave its name in the agent's mcpServers"
       end
     end
   end
@@ -2249,15 +2261,15 @@ class TeamConfig
       # An underscore at an end is refused with the double one: a server probe_ would have tools named
       # mcp__probe___<tool>, which a rule on the server probe (mcp__probe__*) matches too.
       unless name =~ MCP_NAME_RE && !name.include?('__') && !name.start_with?('_') && !name.end_with?('_')
-        die "mcp_servers: the name '#{name}' must match #{MCP_NAME_RE.source}, hold no double underscore and neither start nor " \
-            'end with an underscore: a permission rule names its tools mcp__<name>__<tool>'
+        mcp_refuse "mcp_servers: the name '#{name}' must match #{MCP_NAME_RE.source}, hold no double underscore and neither start nor " \
+                   'end with an underscore: a permission rule names its tools mcp__<name>__<tool>'
       end
       if MCP_RESERVED_NAMES.include?(name)
-        die "mcp_servers.#{name}: the name is reserved (a role's mcp key takes #{MCP_INHERIT}, #{BROWSER_GRANT} for the browser tools, " \
-            "#{BROWSER_SERVER}, and Claude Code's account tools: #{ACCOUNT_TOOLS.join(', ')})"
+        mcp_refuse "mcp_servers.#{name}: the name is reserved (a role's mcp key takes #{MCP_INHERIT}, #{BROWSER_GRANT} for the browser tools, " \
+                   "#{BROWSER_SERVER}, and Claude Code's account tools: #{ACCOUNT_TOOLS.join(', ')})"
       end
       unless d.is_a?(Hash) && %w[command url].any? { |k| d[k].is_a?(String) && !d[k].empty? }
-        die "mcp_servers.#{name} must be a mapping with a command or a url, as in a .mcp.json file"
+        mcp_refuse "mcp_servers.#{name} must be a mapping with a command or a url, as in a .mcp.json file"
       end
     end
     team_deny = permission_section(@c['permissions'], 'permissions')['deny'] || []
@@ -2265,17 +2277,17 @@ class TeamConfig
       grant = mcp_grant(id)
       no_ask = role(id)['mcp_no_ask']
       unless no_ask.nil?
-        die "roles.#{id}.mcp_no_ask takes only [#{BROWSER_GRANT}]: the ask fabrikito adds is the one on the browser tools" unless no_ask.is_a?(Array) && (no_ask.map(&:to_s) - [BROWSER_GRANT]).empty?
-        die "roles.#{id}.mcp_no_ask: [#{BROWSER_GRANT}] needs #{BROWSER_GRANT} in roles.#{id}.mcp" if !no_ask.empty? && !mcp_browser?(id)
+        mcp_refuse "roles.#{id}.mcp_no_ask takes only [#{BROWSER_GRANT}]: the ask fabrikito adds is the one on the browser tools" unless no_ask.is_a?(Array) && (no_ask.map(&:to_s) - [BROWSER_GRANT]).empty?
+        mcp_refuse "roles.#{id}.mcp_no_ask: [#{BROWSER_GRANT}] needs #{BROWSER_GRANT} in roles.#{id}.mcp" if !no_ask.empty? && !mcp_browser?(id)
       end
       next if grant == MCP_INHERIT
 
       role_deny = permission_section(role(id)['permissions'], "roles.#{id}.permissions")['deny'] || []
       grant.each do |n|
-        die "roles.#{id}.mcp: '#{MCP_INHERIT}' is not a server name: write mcp: #{MCP_INHERIT}, with no list" if n == MCP_INHERIT
+        mcp_refuse "roles.#{id}.mcp: '#{MCP_INHERIT}' is not a server name: write mcp: #{MCP_INHERIT}, with no list" if n == MCP_INHERIT
         unless n == BROWSER_GRANT || ACCOUNT_TOOLS.include?(n) || servers.key?(n)
-          die "roles.#{id}.mcp: unknown server '#{n}' (mcp_servers has: #{servers.empty? ? 'none' : servers.keys.join(', ')}; " \
-              "#{BROWSER_GRANT} is the browser tools, and #{ACCOUNT_TOOLS.join(', ')} are Claude Code's account tools)"
+          mcp_refuse "roles.#{id}.mcp: unknown server '#{n}' (mcp_servers has: #{servers.empty? ? 'none' : servers.keys.join(', ')}; " \
+                     "#{BROWSER_GRANT} is the browser tools, and #{ACCOUNT_TOOLS.join(', ')} are Claude Code's account tools)"
         end
         server = n == BROWSER_GRANT ? BROWSER_SERVER : n
         # An account tool (#897) is covered by a deny of its bare name, or of Name(*), which Claude Code's
@@ -2293,14 +2305,47 @@ class TeamConfig
           next unless rule
 
           if ACCOUNT_TOOLS.include?(n)
-            die "roles.#{id}.mcp grants '#{n}', and #{source} deny has #{rule.inspect}: a deny wins, so the seat would not have the tool. " \
-                "Remove the grant or the deny (a team-level deny on the account tools is the interim rule #{n} no longer needs)."
+            mcp_refuse "roles.#{id}.mcp grants '#{n}', and #{source} deny has #{rule.inspect}: a deny wins, so the seat would not have the tool. " \
+                       "Remove the grant or the deny (a team-level deny on the account tools is the interim rule #{n} no longer needs)."
           end
-          die "roles.#{id}.mcp grants '#{n}', and #{source} deny has #{rule.inspect}: a deny wins, so the seat would start the server and " \
-              'have none of its tools. Remove the grant or the deny (a deny on one tool, mcp__<server>__<tool>, can stay).'
+          mcp_refuse "roles.#{id}.mcp grants '#{n}', and #{source} deny has #{rule.inspect}: a deny wins, so the seat would start the server and " \
+                     'have none of its tools. Remove the grant or the deny (a deny on one tool, mcp__<server>__<tool>, can stay).'
         end
       end
     end
+  end
+
+  # A refusal of the MCP check itself (validate_mcp, validate_mcp_agents): the end of the command, as any die,
+  # except under warn_mcp, which takes it back (#933). What those two read on the way (args, the permission
+  # lists, a role's mcp key, mcp_servers) refuses a wrong shape with die, whoever reads it, and so always ends
+  # the command: other checks of validate read the same keys, except mcp_servers, which warn_mcp reads first.
+  def mcp_refuse(msg)
+    throw :mcp_refusal, msg if defined?(@mcp_warns) && @mcp_warns
+    die msg
+  end
+
+  # The MCP check for the commands that stop, list or message a running team (#933). They read no MCP data (only
+  # up writes a seat's MCP config and passes its flags), so what validate_mcp refuses must not keep a running team
+  # from being listed, messaged or stopped when its file gains such a value: the first refusal is printed as a
+  # warning, shown as die shows it, and the command goes on. check, up, migrate and pause call validate_mcp itself
+  # and keep the refusal. Every other refusal of validate still stops those commands (the wider question is #934).
+  def warn_mcp
+    # Read before any refusal is taken back (sec and tl on #933): validate_mcp reads mcp_servers only after
+    # validate_mcp_agents, and no other check of validate reads it, so beside an --agents refusal a mcp_servers
+    # that is not a mapping would pass with the warning alone. Not by reading it first in validate_mcp: check and
+    # up would then print another refusal first for a file with both.
+    mcp_servers
+    @mcp_warns = true
+    refusal = catch(:mcp_refusal) do
+      validate_mcp
+      nil
+    end
+    return if refusal.nil?
+
+    text = die_text(refusal)
+    warn "warning: #{text}#{'.' unless text.end_with?('.')} This command goes on; up, migrate and check refuse the team file until that is changed."
+  ensure
+    @mcp_warns = false
   end
 
   # Generated prompts, launchers, settings and the message log live here. In this order: the
@@ -2425,6 +2470,92 @@ class TeamConfig
   # Edit rules for a seat's note: as configured and as its real path, glob characters escaped.
   def note_rules(id)
     [spelled(note_path(id)), real_path(note_path(id))].uniq.map { |p| "Edit(/#{glob_escape(p)})" }
+  end
+
+  # The first line of a seat's progress note, for status's seats without work (#316): '' when there is no note,
+  # :unread when it is anything but a regular file (a link, a FIFO, a folder) or cannot be read. The note is the
+  # seat's own file, which another seat reads in status: it is opened without following a link and without waiting
+  # (a FIFO put there after the lstat), and the open file must be the one lstat saw. Only its first 4 KiB are read.
+  def note_first_line(path)
+    st = File.lstat(path)
+    return :unread unless st.file?
+
+    File.open(path, File::RDONLY | File::NOFOLLOW | File::NONBLOCK) do |f|
+      fs = f.stat
+      return :unread unless fs.file? && fs.dev == st.dev && fs.ino == st.ino
+
+      f.read(4096).to_s.b.split("\n", 2).first.to_s.chomp("\r")
+    end
+  rescue Errno::ENOENT
+    ''
+  rescue SystemCallError, IOError
+    :unread
+  end
+
+  # How many characters of a seat's own text status shows (#316): enough for a Status line's named thing and its URL,
+  # and a fixed bound on what one seat puts where another reads it.
+  IDLE_TEXT_MAX = 200
+
+  # The note's reason for the seats without work: :working, or the reason status shows. The text after
+  # "Status: waiting:" is cut at IDLE_TEXT_MAX characters (bytes, in text that is not valid UTF-8), then escaped as
+  # log_field escapes a field: it is another seat's text.
+  def note_reason(line)
+    return 'note not read' if line == :unread
+    return :working if line.start_with?('Status: working'.b)
+    return 'available' if line.start_with?('Status: free'.b)
+    return 'no Status line' unless line.start_with?('Status: waiting:'.b)
+
+    t = line.byteslice(16..-1).to_s.dup.force_encoding('UTF-8')
+    t = t.b unless t.valid_encoding?
+    t = t.strip
+    cut = t.length > IDLE_TEXT_MAX
+    "blocked on: #{log_field(t[0, IDLE_TEXT_MAX])}#{cut ? '...' : ''}"
+  end
+
+  # status's "Seats without work" (#316, the design in #312): for the seats given, which status found up, in the
+  # order given, the lines of the section, or none. A seat is listed when its turn record (#315, lib/turn_state.rb)
+  # says idle, or working with no event for TurnState::STALE (an interrupted turn fires no event, so the record
+  # cannot vouch for it: idle since its last event), and its note's first line is not "Status: working"; or it is
+  # such a line and the seat has been idle longer than display.idle_after. A seat with no turn record it can read
+  # is listed whatever its note says, as "no turn record" with the note's reason: nothing shows it is in a turn.
+  # The ages are computed; the only text from a seat's file is the waiting reason, cut and escaped above.
+  def idle_seats(ids)
+    Dir.chdir(__dir__) { require './turn_state' }
+    now = Time.now.to_i
+    dir = TurnState.dir_of(state_dir)
+    safe = begin
+      File.lstat(dir).directory?
+    rescue SystemCallError
+      false
+    end
+    limit = idle_after
+    lines = ids.select { |id| roles.key?(id) }.map do |id|
+      rec = safe ? TurnState.read(File.join(dir, id)) : nil
+      why = note_reason(note_first_line(note_path(id)))
+      unless rec.is_a?(Hash) && rec[:since] <= now && rec[:last] <= now
+        next ['?', "no turn record (note: #{why == :working ? 'says working' : why})"]
+      end
+
+      if rec[:state] == 'idle'
+        age = now - rec[:since]
+        col = "idle #{TurnState.age(age)}"
+      elsif rec[:state] == 'working' && now - rec[:last] > TurnState::STALE
+        age = now - rec[:last]
+        col = "no event #{TurnState.age(age)}"
+      else
+        # In a turn, or any other state: waiting at a permission prompt (#863, the EM's call on #316) has work and
+        # is blocked on a person, which the TURN column already shows, so it is never a seat without work.
+        next nil
+      end
+      next nil if why == :working && age <= limit
+
+      [col, why == :working ? "says working, #{col}" : why]
+    end
+    rows = ids.select { |id| roles.key?(id) }.zip(lines).reject { |_, l| l.nil? }
+    return [] if rows.empty?
+
+    ['Seats without work (up and idle, and the progress note does not say working):'] +
+      rows.map { |id, (col, why)| format('  %-5s %-12s %s', id, col, why) }
   end
 
   # Edit allow on everything in the seat's own temp folder (roles.<id>.tmpdir, #252), in both
@@ -5085,6 +5216,7 @@ class TeamConfig
     die 'display.iterm must be true or false' unless [true, false].include?(view_iterm)
     die "display.window must be 'full' or 'keep'" unless %w[full keep].include?(view_window)
     die "display.primary '#{view_primary}' is not a role id (roles: #{roles.keys.join(' ')})" unless roles.key?(view_primary)
+    idle_after
     bad = claude.keys - CLAUDE_KEYS
     die "unknown key(s) under 'sessions.claude': #{bad.join(', ')}" unless bad.empty?
     die 'repo.gate must be a non-empty command' if repo.key?('gate') && !(repo['gate'].is_a?(String) && !repo['gate'].strip.empty?)
@@ -5204,7 +5336,8 @@ class TeamConfig
     validate_notify
     # Where the notifier is (#830): for check and up, not the commands that stop, list or message a running team.
     validate_notify_program unless missing_ok
-    validate_mcp
+    # A warning, not a refusal, for the commands that stop, list or message a running team (#933).
+    missing_ok ? warn_mcp : validate_mcp
     prompts_common
     prompts_project
     roles.each_key { |id| render(id) } # unknown @@placeholders and a project label fail here, not at launch
@@ -5316,6 +5449,10 @@ when 'write_start_record' then cfg.write_start_record(args.fetch(0) { die 'write
 when 'start_drift'
   # puts of an empty list would print an empty line.
   lines = cfg.start_drift(args)
+  puts lines unless lines.empty?
+when 'idle_seats'
+  # status (#316): the seats it found up, in roster order. puts of an empty list would print an empty line.
+  lines = cfg.idle_seats(args)
   puts lines unless lines.empty?
 when 'get'
   key = args.fetch(0) { die 'get needs a key' }
