@@ -9,6 +9,59 @@ case "$(git -C $T/repo worktree list)" in *"$VOL/$ROOT/team-w2"*) ok "w2 recreat
 # w2 (auto_memory: true) starts only now: its launch script and environment leave auto memory alone.
 [ -f $T/state/launch/w2.sh ] && ! grep -q "export CLAUDE_CODE_DISABLE_AUTO_MEMORY" $T/state/launch/w2.sh && grep -qx "unset CLAUDE_CODE_DISABLE_AUTO_MEMORY" $T/state/launch/w2.sh && grep -qx "w2 CLAUDE_CODE_DISABLE_AUTO_MEMORY=unset" $T/env.log && ok "auto memory: w2 (auto_memory: true) runs without the variable: its launch script unsets it, whatever the tmux server holds" || { bad "auto memory: w2 launch"; grep AUTO_MEMORY $T/env.log; grep -H AUTO_MEMORY $T/state/launch/w2.sh 2>&1; }
 echo "--- status"; $S -c $T/team.yaml status | cut -c1-150
+echo "--- a claude process in a seat's worktree, off its pane (#928)"
+# A Claude Code background session (agent view) runs under Claude Code's supervisor, off the seat's pane. Seen on Claude
+# Code 2.1.316: a session moved with /bg runs as "claude bg-spare" under a "claude bg-pty-host" that holds a terminal
+# of its own for it, and one the supervisor started runs as the claude executable's path under such a host. Three
+# stand-ins, each a compiled program (macOS kills a copy of /bin/sleep at its start, 137), started in w2's worktree:
+# bgn, named claude, in a session of its own (setsid) with no terminal; bgt, named claude, on a terminal of its own
+# (another tmux session's pane), not the seat's: another claude session; bgh, named "claude bg-pty-host", on another
+# pane, with its child bgc, named claude: the child is a background session, and the host is never named. w2 is up,
+# and its pane's own claude works in the same worktree: it is never named either.
+bgw=$VOL/$ROOT/team-w2 bgx=$T/bg928
+mkdir -p "$bgx" && printf '#include <unistd.h>\nint main(void) { sleep(120); return 0; }\n' > "$bgx/s.c" && cc -o "$bgx/claude" "$bgx/s.c" \
+  && printf '#include <unistd.h>\nint main(int c, char **v) { if (c > 1 && fork() == 0) { execv(v[1], v + 1); _exit(1); } sleep(120); return 0; }\n' > "$bgx/h.c" \
+  && cc -o "$bgx/claude bg-pty-host" "$bgx/h.c"
+bgs0=$($S -c $T/team.yaml status 2>&1); bgd0=$($S -c $T/team.yaml down w2 2>&1)
+perl -MPOSIX -e 'POSIX::setsid(); chdir(shift) or exit 1; exec @ARGV' "$bgw" "$bgx/claude" </dev/null >/dev/null 2>&1 &
+bgn=$!
+tmux new-session -d -s bg928t -c "$bgw" "exec '$bgx/claude'"
+tmux new-session -d -s bg928h -c "$bgw" "exec '$bgx/claude bg-pty-host' '$bgx/claude'"
+# bgpids: this run's stand-ins, with their parent; bgc is the host's child. A stand-in is a process whose command line
+# starts with a path under $bgx. It reads args, not comm: Linux's comm is the name alone, at most 15 characters, with no
+# path. The path reaches awk through the environment, since an awk given it as an argument would match itself.
+bgpids() {
+  LC_ALL=C ps -U "$(id -u)" -o pid=,ppid=,args= |
+    BGX="$bgx/" awk '{ c = $0; sub(/^[ \t]*[0-9]+[ \t]+[0-9]+[ \t]+/, "", c) } index(c, ENVIRON["BGX"]) == 1 { print $1, $2 }'
+}
+bgt="" bgh="" bgc=""
+for bgi in 1 2 3 4 5 6 7 8 9 10; do
+  bgt=$(tmux display-message -p -t '=bg928t:' '#{pane_pid}' 2>/dev/null); bgh=$(tmux display-message -p -t '=bg928h:' '#{pane_pid}' 2>/dev/null)
+  bgc=$(bgpids | awk -v h="$bgh" '$2 == h { print $1; exit }')
+  [ -n "$bgt" ] && [ -n "$bgc" ] && case $(ps -o comm= -p "$bgn" 2>/dev/null) in *claude) true ;; *) false ;; esac && break
+  sleep 0.5
+done
+bgtt=$(ps -o tty= -p "$bgt" 2>/dev/null | tr -d ' ')
+bgs1=$($S -c $T/team.yaml status 2>&1); bgd1=$($S -c $T/team.yaml down w2 2>&1); bgy1=$($S -c $T/team.yaml down w1 2>&1)
+for bgi in $(bgpids | awk '{ print $1 }'); do kill "$bgi" 2>/dev/null; done; wait "$bgn" 2>/dev/null
+for bgi in 1 2 3 4 5 6 7 8 9 10; do [ -z "$(bgpids)" ] && break; sleep 0.5; done
+bgleft=$(bgpids)
+rm -f "$bgx/claude" "$bgx/claude bg-pty-host" "$bgx/s.c" "$bgx/h.c"; rmdir "$bgx" 2>/dev/null
+bgend="Claude Code's own \`claude agents\` lists background sessions, and \`claude stop <id>\` ends one."
+bgbg="works in its worktree, off its pane: a Claude Code background session (agent view)."
+bgx=""
+[ -n "$bgt" ] && [ -n "$bgh" ] && [ -n "$bgc" ] && [ -n "$bgtt" ] || bgx="$bgx [a stand-in did not start: t=$bgt h=$bgh c=$bgc tty=$bgtt]"
+printf '%s\n' "$bgs0" "$bgd0" | grep -q 'claude process' && bgx="$bgx [a line with no such process: $(printf '%s\n' "$bgs0" "$bgd0" | grep 'claude process' | tr '\n' '|')]"
+for bgi in "w2: claude process $bgn $bgbg" "w2: claude process $bgc $bgbg" "w2: claude process $bgt works in its worktree, on $bgtt, not the seat's pane: another claude session."; do
+  printf '%s\n' "$bgs1" | grep -qxF "NOTICE $bgi Status, say and down do not reach it. $bgend" || bgx="$bgx [status, $bgi]"
+  printf '%s\n' "$bgd1" | grep -qxF "note: $bgi down --yes would not stop it. $bgend" || bgx="$bgx [down, $bgi]"
+done
+[ "$(printf '%s\n' "$bgs1" | grep -c 'claude process')" = 3 ] || bgx="$bgx [status names other processes (the host $bgh, or the pane's): $(printf '%s\n' "$bgs1" | grep 'claude process' | tr '\n' '|')]"
+! printf '%s\n' "$bgy1" | grep -q 'claude process' || bgx="$bgx [down w1 names w2's processes: $(printf '%s' "$bgy1" | tr '\n' '|')]"
+tmux has-session -t '=tt-w2:' 2>/dev/null || bgx="$bgx [w2 is not up]"
+[ -z "$bgleft" ] || bgx="$bgx [stand-ins left running: $(printf '%s' "$bgleft" | tr '\n' '|')]"
+[ -z "$bgx" ] && ok "status names each claude process at work in a seat's worktree off its pane, a background session when it has no terminal or runs under a bg-pty-host (never named itself), another session on a terminal of its own, and down says it would not stop them; with none, neither says anything, and the pane's own claude is never named (#928)" \
+  || bad "claude processes in a seat's worktree off its pane (#928):$bgx"
 echo "--- dirty legacy is refused"
 $S -c $T/team.yaml down --yes w1 >/dev/null; $S -c $T/team.yaml migrate w1 2>&1 | grep -c "removed 0" | grep -q 1 && true
 rm -rf "$VOL/$ROOT/team-w1.tmp" 2>/dev/null
@@ -58,6 +111,29 @@ mig=$($S -c $T/team.yaml migrate w1 2>&1)
   ok "migrate handles a worktree with a newline in its path under its full path (refused), and lists it escaped on one line" || { bad "worktree with a newline in its path"; echo "$mig"; }
 git -C $T/repo worktree remove --force "$NW" 2>/dev/null
 rmdir "$T/nl/a/team-w1" 2>/dev/null
+# A registered worktree that migrate cannot look up (#851): its parent folder cannot be entered (mode 000), so
+# [ -d ] is false although the worktree is there, and git worktree prune would drop its listing. migrate says it
+# cannot tell and advises no prune; a worktree that is really gone keeps today's advice. git prints the physical
+# path ($T may sit under a symlink), so MP851 is used in what is matched. root enters any folder, so the first
+# case is skipped where the parent is still enterable.
+MP851=$(cd "$T" && pwd -P)
+git -C $T/repo worktree add -q --detach "$T/locked851/team-w1" origin/main && chmod 000 "$T/locked851"
+if [ -x "$T/locked851" ]; then
+  chmod 755 "$T/locked851"; skip "migrate names no prune for a registered worktree it cannot look up from here (#851)" "the parent folder is still enterable at mode 000 (root)"
+else
+  mig=$($S -c $T/team.yaml migrate w1 2>&1); chmod 755 "$T/locked851"
+  echo "$mig" | grep -qF "skip   w1: cannot tell whether $MP851/locked851/team-w1 is there: migrate cannot look it up from here" && echo "$mig" | grep -qF "Do not run git worktree prune for it" &&
+    ! echo "$mig" | grep -qF "registered but missing" && ! echo "$mig" | grep -qF "worktree prune)" && echo "$mig" | grep -qF "removed 0 worktree(s)" &&
+    [ -d "$T/locked851/team-w1" ] && git -C $T/repo worktree list --porcelain | grep -qxF "worktree $MP851/locked851/team-w1" &&
+    ok "migrate names no prune for a registered worktree it cannot look up from here (#851)" || { bad "migrate with a registered worktree under a folder it cannot enter (#851)"; echo "$mig" | head -4; }
+fi
+git -C $T/repo worktree remove --force "$T/locked851/team-w1" 2>/dev/null
+git -C $T/repo worktree add -q --detach "$T/gone851/team-w1" origin/main && rm -r "$T/gone851/team-w1"
+mig=$($S -c $T/team.yaml migrate w1 2>&1)
+echo "$mig" | grep -qxF "skip   w1: $MP851/gone851/team-w1 is registered but missing (run: git -C $T/repo worktree prune)" && ! echo "$mig" | grep -qF "cannot tell whether" && echo "$mig" | grep -qF "removed 0 worktree(s)" &&
+  ok "migrate still advises git worktree prune for a registered worktree that is gone (#851: unchanged)" || { bad "migrate with a registered worktree that is gone (#851)"; echo "$mig" | head -4; }
+# Only this one listing is dropped: a prune would drop every listing git cannot see, not only the case's.
+git -C $T/repo worktree remove --force "$T/gone851/team-w1" 2>/dev/null
 # A git that cannot list with -z must stop migrate and up (#134, tl's review). The list is read
 # through a process substitution, whose exit status bash drops, so without the check it reads as "no
 # other worktrees": migrate reports "removed 0" and up skips #121's legacy refusal. The stand-in fails
@@ -81,6 +157,42 @@ og=$(PATH=$T/oldgit:$PATH $S -c $T/team9.yaml up --no-view --state-from-env w9 2
 [ $rc -ne 0 ] && echo "$og" | grep -qF "needs git 2.36 or later" && [ ! -e $VOL/$ROOT/team-w9 ] && ! tmux has-session -t '=tt-w9' 2>/dev/null &&
   ok "up stops when git cannot list the worktrees with -z, so the legacy-worktree refusal is never skipped (no worktree made, no seat started)" || { bad "up with a git that cannot list with -z (rc=$rc)"; echo "$og"; }
 tmux kill-session -t '=tt-w9' 2>/dev/null; git -C $T/repo worktree remove --force "$VOL/$ROOT/team-w9" 2>/dev/null; git -C $T/repo worktree remove --force "$T/legacy9/team-w9" 2>/dev/null
+# A seat's worktree registered at a path that is not on disk (#822): a checkout copied from another host keeps
+# that host's worktrees registered. migrate has nothing to move there, so up names the step that works, git
+# worktree prune, and leaves the registration as it is. A registered worktree that is on disk keeps the
+# migrate message, with or without a missing one beside it: migrate moves the one and names prune for the other.
+# git prints the physical path ($T may sit under a symlink), so TP is used in what is matched.
+TP=$(cd "$T" && pwd -P)
+git -C $T/repo worktree add -q --detach "$T/gone9/team-w9" origin/main && rm -r "$T/gone9/team-w9"
+og=$($S -c $T/team9.yaml up --no-view --state-from-env w9 2>&1); rc=$?; wt_rec
+[ $rc -ne 0 ] && echo "$og" | grep -qF "'w9' already has a worktree elsewhere ($TP/gone9/team-w9), registered but not on disk" && echo "$og" | grep -qF "list what prune would drop: git -C $T/repo worktree prune -n -v. If it names only worktrees that are gone, run: git -C $T/repo worktree prune, then the same up command again" && ! echo "$og" | grep -qF "migrate w9" &&
+  git -C $T/repo worktree list --porcelain | grep -qxF "worktree $TP/gone9/team-w9" && [ ! -e "$VOL/$ROOT/team-w9" ] && ! tmux has-session -t '=tt-w9' 2>/dev/null &&
+  ok "up names git worktree prune, not migrate, when the seat's worktree elsewhere is registered but not on disk (registration kept, no worktree made, no seat started)" || { bad "up with a registered worktree that is not on disk (rc=$rc)"; echo "$og" | tail -3; }
+git -C $T/repo worktree add -q --detach "$T/here9/team-w9" origin/main
+og=$($S -c $T/team9.yaml up --no-view --state-from-env w9 2>&1); rc=$?; wt_rec
+[ $rc -ne 0 ] && echo "$og" | grep -qF "'w9' already has a worktree elsewhere (" && echo "$og" | grep -qF "$TP/gone9/team-w9" && echo "$og" | grep -qF "$TP/here9/team-w9" && echo "$og" | grep -qF "Stop the seat and run: " && echo "$og" | grep -qF " -c $T/team9.yaml migrate w9" && ! echo "$og" | grep -qF "worktree prune" &&
+  [ ! -e "$VOL/$ROOT/team-w9" ] && ! tmux has-session -t '=tt-w9' 2>/dev/null &&
+  ok "up keeps the migrate message when one of the seat's worktrees elsewhere is on disk and another is not" || { bad "up with a registered worktree on disk and one not (rc=$rc)"; echo "$og" | tail -3; }
+git -C $T/repo worktree prune
+og=$($S -c $T/team9.yaml up --no-view --state-from-env w9 2>&1); rc=$?; wt_rec
+[ $rc -ne 0 ] && echo "$og" | grep -qF "'w9' already has a worktree elsewhere ($TP/here9/team-w9). Stop the seat and run: " && echo "$og" | grep -qF " -c $T/team9.yaml migrate w9" && ! echo "$og" | grep -qF "worktree prune" &&
+  [ -d "$T/here9/team-w9" ] && [ ! -e "$VOL/$ROOT/team-w9" ] && ! tmux has-session -t '=tt-w9' 2>/dev/null &&
+  ok "up still names migrate when the seat's worktree elsewhere is on disk (#822: unchanged)" || { bad "up with a registered worktree on disk (rc=$rc)"; echo "$og" | tail -3; }
+tmux kill-session -t '=tt-w9' 2>/dev/null; git -C $T/repo worktree remove --force "$VOL/$ROOT/team-w9" 2>/dev/null; git -C $T/repo worktree remove --force "$T/here9/team-w9" 2>/dev/null
+# A worktree that is there but that up cannot look up (tl on #833): its parent folder cannot be entered (mode
+# 000), so [ -d ] is false for it, and git worktree prune would drop its listing. up says it cannot tell and
+# advises no prune. root enters any folder, so the case is skipped where the parent is still enterable.
+git -C $T/repo worktree add -q --detach "$T/locked9/team-w9" origin/main && chmod 000 "$T/locked9"
+if [ -x "$T/locked9" ]; then
+  chmod 755 "$T/locked9"; skip "up names no prune when the seat's worktree elsewhere cannot be looked up from here (#822, tl on #833)" "the parent folder is still enterable at mode 000 (root)"
+else
+  og=$($S -c $T/team9.yaml up --no-view --state-from-env w9 2>&1); rc=$?; wt_rec; chmod 755 "$T/locked9"
+  [ $rc -ne 0 ] && echo "$og" | grep -qF "'w9' already has a worktree elsewhere ($TP/locked9/team-w9), and up cannot tell whether it is on disk: it cannot look up $TP/locked9/team-w9 from here" && echo "$og" | grep -qF "Do not run git worktree prune for it" &&
+    ! echo "$og" | grep -qF "prune -n -v" && ! echo "$og" | grep -qF "registered but not on disk" && ! echo "$og" | grep -qF "migrate w9" &&
+    [ -d "$T/locked9/team-w9" ] && git -C $T/repo worktree list --porcelain | grep -qxF "worktree $TP/locked9/team-w9" && [ ! -e "$VOL/$ROOT/team-w9" ] && ! tmux has-session -t '=tt-w9' 2>/dev/null &&
+    ok "up names no prune when the seat's worktree elsewhere cannot be looked up from here (#822, tl on #833)" || { bad "up with a registered worktree under a folder it cannot enter (rc=$rc)"; echo "$og" | tail -3; }
+fi
+tmux kill-session -t '=tt-w9' 2>/dev/null; git -C $T/repo worktree remove --force "$VOL/$ROOT/team-w9" 2>/dev/null; git -C $T/repo worktree remove --force "$T/locked9/team-w9" 2>/dev/null
 # A worktree's branch name is shown escaped too (sec's review): git refuses ESC and a newline in a ref
 # name but takes a bidi override (U+202E), which would reorder the line on a terminal.
 BR="bidi"$'\xe2\x80\xae'"txt"; git -C $T/repo worktree add -q -b "$BR" $T/bidi/team-w1 origin/main

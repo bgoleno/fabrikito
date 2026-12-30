@@ -118,9 +118,13 @@ cp teams/example.yaml teams/team.yaml     then edit it: repo, project, storage, 
                                           (never one a running process works in)
 ./fabrikito down --yes [role...]         kill seats (worktrees are kept)
 ./fabrikito pause --yes [--force]        check the team, then stop it so it can resume on another host
+./fabrikito notify <PR> <head> <reason>  tell the owner, through the notifier up recorded, that a PR
+                                          needs them or was merged (a seat with may_merge: true runs it)
 ./fabrikito run-exclusive -- <command>   run a heavy command (a gate, an e2e run) one at a time on this
                                           host (or as many at once as run-exclusive.slots allows),
                                           waiting for the run before it (needs no team file)
+./fabrikito run-exclusive --try -- <command>
+                                          the same, but only if the lock is free now; else exit 75
 ./fabrikito -c path/to/other.yaml up     use a different team file
 ./fabrikito -c myteam attach qa          name a team in teams/ by its name: teams/myteam.yaml
 ```
@@ -155,11 +159,15 @@ Options:
     - its `branch` is no branch name `git check-ref-format --branch` gives back as it is (or starts with
       `-`, or with `refs/` in any letter case), or is a name git already reads as another ref (`origin/main`,
       a tag);
-    - its `branch` differs only in letter case or Unicode form (`Main` beside `main`) from a local branch, from
-      a remote-tracking branch under `origin/`, or from a branch on `origin` (listed with `git ls-remote` before
-      the fetch), which a case-insensitive volume can keep as one ref: the seat's commits, or the fetch, would
-      move the other one, `origin/main` included. The names are compared with no locale (Unicode decomposition
-      and case folding), so a pair that a given volume keeps apart can be refused too;
+    - its `branch` differs only in letter case, Unicode form or a character HFS+ ignores (`Main` beside `main`)
+      from a local branch, from a remote-tracking branch under `origin/`, or from a branch on `origin` (listed
+      with `git ls-remote` before the fetch), which a case-insensitive volume can keep as one ref: the seat's
+      commits, or the fetch, would move the other one, `origin/main` included. The names are compared with no
+      locale (Unicode decomposition, the invisible characters HFS+ leaves out of a name dropped, then upper case
+      and case folding, so dotless i, U+0131, is taken as `i`), so a pair that a given volume keeps apart can be refused
+      too. The local and remote-tracking branches are compared again after the fetch, for a twin made in the
+      clone meanwhile ([#823](../../../issues/823)). A twin that is only a stale remote-tracking branch, of a branch
+      `origin` no longer has, goes with `git fetch --prune origin`, which the refusal names;
     - its `branch` is not valid UTF-8, so it cannot be compared that way;
     - its `head` is not a full hex commit id;
     - its `remote` is not `origin`, or `repo.base` is not a branch of `origin`. `pause` records the remote of
@@ -252,6 +260,13 @@ Options:
   - A running seat with no record is named too, because a change could not be seen for it: a seat that an
     earlier release started, until it is restarted, or one whose record was removed. So is a seat whose
     record cannot be read.
+- `status` prints a `NOTICE` for each claude process at work in a seat's worktree that is not on the seat's
+  pane ([#928](../../../issues/928)). It is called a Claude Code background session (agent view) when it has
+  no terminal or runs under Claude Code's `bg-pty-host` (as a session moved with `/bg` does), and another claude
+  session, with its terminal, otherwise. The table, `say` and `down` do not reach either. `down` names the same processes for the seats it stops, and says it
+  does not stop them. Only seats whose workdir is a worktree, and only this user's processes named `claude`,
+  are looked at, in one `lsof` call (macOS) or from `/proc` (Linux). Nothing is stopped
+  ([Troubleshooting](troubleshooting.md)).
 - `status`'s TURN column says whether each seat that is up is in a turn or idle, and since when
   ([#315](../../../issues/315)), so a seat idle for hours shows without reading its pane:
   - `working 12m (last 20s)`: in a turn that began 12 minutes ago, whose last event (a prompt, a tool
@@ -311,10 +326,12 @@ Options:
     fires no event, so the record cannot vouch that it is working. A seat with no record (`?`) is listed
     whatever its note says, as `no turn record (note: <reason>)`. A seat that is down is never listed, and
     neither is a seat waiting at a permission prompt ([#863](../../../issues/863)): it has work and is blocked
-    on a person, which its TURN column already shows.
+    on a person, which its TURN column already shows. A session with a seat's name that is another team's
+    is not listed either: the record and note here are not its own, and the table's `NOTICE` names it.
   - The `<text>` is another seat's: `status` prints at most 200 characters of it (`...` after a cut),
     escaped as the message log escapes a field. A note that is a link or anything but a regular file is not
-    read, and reads `note not read`.
+    read, and reads `note not read`. The seat's session-start hook does read through a link, so it does not
+    ask that seat for a Status line: replace the link with the note itself.
   - What it cannot see. The note is the seat's own account: a line it did not rewrite is stale, and it
     cannot name work the seat was never told about. A seat that says `free` while a pull request waits on
     its verdict is listed as available (`team-status` marks it `idle but owes`). It sees what the TURN column
@@ -336,6 +353,14 @@ Options:
   `check` refuse, naming it. `down`, `status`, `say`, `flush`, `attach`, `view` and `titles` warn and go
   on, so a running team can still be listed, messaged and stopped, and `status` shows the folder as
   "(missing)". See [Troubleshooting](troubleshooting.md).
+- `status` reads the screen of each running seat of the team, as `say` does before it types
+  ([#232](../../../issues/232)). A seat whose screen does not end with its input box (a permission prompt,
+  a dialog, a menu, copy mode, or a pane it cannot read) waits for a human, and cannot say so itself.
+  `status` lists every such seat first (after only the line for the team's own server, with
+  `sessions.tmux_server: own`), under the heading `Seats not at their input box (may be waiting on
+  you):`, one line each: `<role>: not at its input box: ./fabrikito -c teams/<team>.yaml attach <role>`, which names the team file. It does not name
+  the kind of prompt: attach and look. A seat at its input box is not listed, nor a seat that is down, nor
+  another team's session with a seat's name. With no seat to list, the heading is not printed either.
 - `attach` with no role attaches to the first role in the team file. Run from a pane of the seat's own
   tmux server, it switches your tmux client to the seat instead of attaching. Run from a pane of
   another tmux server (your own tmux, with the team on `sessions.tmux_server: own`), it stops and
@@ -366,6 +391,32 @@ Options:
   beside that one ([#263](../../../issues/263)).
 - `run-exclusive` takes the command after `--`, as an argument list. See
   [One heavy run at a time](gate.md#one-heavy-run-at-a-time) for the lock and what it covers.
+- `notify <PR> <head> <reason>` ([#830](../../../issues/830)) tells the owner, through the notifier
+  `up` recorded from the team file's `notify:` ([The team file](team-file.md#its-parts)), that a pull request
+  needs them or was merged. Part A of the merge policy ([#828](../../../issues/828)).
+  - **Who runs it:** a seat whose role has `may_merge: true` (`TEAM_ROLE`), from its own shell, which has
+    `TEAM_CONFIG` too; anyone else is refused, as an accident guard. The record and the once-per-key ledger are
+    the seat's team's: a `-c` or `TEAM_STATE_DIR` that disagrees with them is refused.
+  - **Its arguments:** `<PR>` is the number, `<head>` the full 40-character commit SHA, and `<reason>` one
+    of `gate-change`, `breaking-change`, `merge-rules`, `sec-needed`, `outside-author`, `reviewers-unclear`,
+    `owner-question`, `check-failed`, `policy-off` or `merged`. Anything else is refused.
+  - **The message** is written by the launcher, never the caller:
+    `<owner/repo> PR #<n> at <7-char head> <fixed text for the reason>`, for example
+    `acme/widgets PR #12 at 0123456 needs you: the gate changes`. It holds no title, branch, team name or
+    path. A message that is not one line of printable ASCII, is over 200 characters, or starts with `-` is
+    not sent.
+  - **How it runs:** the recorded program and its arguments, then the message as one more argument, with no
+    shell; stdin from `/dev/null`, in `/`, with its output kept, cut to 4 KiB, in
+    `<state>/notify/output`. At `notify.timeout` the program and everything it started (its process group)
+    are stopped (a child that leaves the group with `setsid` is not). The program is checked again before each
+    send, by the rule `check` uses.
+  - **Once per PR, head and reason:** a later call for the same three sends nothing, says so, and exits 0.
+    The mark is written once a send succeeds, so two calls for one key at the same moment can both send: the
+    one seat that merges is the caller it is made for.
+  - **A failure** (an exit status other than 0, the time limit, a program or message refused, no record) is
+    logged in `<state>/notify/log` with the time, PR, head, reason and status, and `notify` exits 1. That key
+    is tried again at most once an hour. `status` prints a `NOTICE` naming the last failed send until a later
+    one succeeds.
 
 ## Which team file
 
@@ -415,7 +466,12 @@ This covers the path as you give it and the folder it resolves from, so a relati
 folder with such a name is refused too. Move the team file, or rename the folder. A team that an
 older version started from such a path is refused there as well, `down` included: stop its seats with
 the version that started them, then move the file. A command fabrikito suggests names the launcher and the team file quoted for a shell, so a
-path with a space pastes as one word.
+path with a space pastes as one word. The state folder, a seat's folder, the claude path,
+`status`'s `WORKDIR` and `EXE` columns, and the team-file value a config error quotes are shown escaped
+wherever `check`, `status` or `up` prints them, so a tab or a bidi character in one cannot act on the
+terminal; what fabrikito stores and uses is the value itself. Two kinds of line are printed as they are:
+`check`'s allow, deny and ask lines, which show a role's permission rules as the team file writes them,
+and the default tmux server's socket line, whose folder comes from `TMUX_TMPDIR` ([#561](../../../issues/561)).
 
 The state folder's path is held to the same rule, whether the team file's `state:` key names it or
 `TEAM_STATE_DIR` does ([#744](../../../issues/744)): with a control character in either, every command

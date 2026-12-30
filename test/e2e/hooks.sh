@@ -46,6 +46,84 @@ sst $T/s; chmod 600 $T/sstate/notes/w9.md
 rm -f "$T/sstate/notes/w9.md"; sst $T/no-such-dir; [ $rc = 0 ] && echo "$out" | grep -qF "does not exist" && ok "no note and a missing workdir: exit 0, says the folder does not exist" || { bad "no note, missing workdir (rc=$rc)"; echo "$out"; }
 [ "$ssts" -ge 13 ] && [ -z "$nostart" ] && ok "every session-start run ($ssts, early paths included) says to name the task and next step, follow the kickoff, and trust the repository over the note" \
   || { bad "session-start runs without the start instructions (run:workdir$nostart; $ssts runs)"; echo "$out"; }
+echo "--- session start hook: a guarded seat's tool calls find the tmux guard (CLAUDE_ENV_FILE, #353)"
+# Claude Code runs the file CLAUDE_ENV_FILE names before each command of its Bash tool. In a guarded run
+# (test/e2e.sh, test/live-env.sh run) up gives a seat TEAM_TMUX_GUARD, the guard's folder, and the hook
+# appends one line to that file, which puts the folder first on PATH whatever the tool's own shell did
+# to PATH when it started. Any other seat gets no line, and the hook prints the same report either way.
+# hgs [VAR=value ...]: the hook for role w9, run from $T (so a relative folder would name a real one) with
+# only these of the three variables set, and with a time limit (a write that waited on a FIFO would hold the
+# run); sets rc, out, err.
+HG=$T/hg; hg_q="$HG/it's a \"guard\""; hg_nl="$HG/a"$'\n'"b"
+mkdir -p "$HG/guard" "$hg_q" "$HG/real" "$HG/notx" "$HG/co:lon" "$hg_nl" "$HG/dir"
+for d in "$HG/guard" "$hg_q" "$HG/real" "$HG/notx" "$HG/co:lon" "$hg_nl"; do printf '#!/bin/sh\nexit 0\n' > "$d/tmux"; done
+chmod +x "$HG/guard/tmux" "$hg_q/tmux" "$HG/real/tmux" "$HG/co:lon/tmux" "$hg_nl/tmux"
+hgs() { printf '{"session_id":"s1","source":"startup"}' | perl -e 'alarm 30; chdir shift or exit 126; exec @ARGV or exit 127' "$T" \
+    env -u TEAM_TMUX_GUARD -u TMUX_GUARD_ROOTS -u CLAUDE_ENV_FILE "$@" "$SRC/lib/session_start.sh" "$T/sstate" w9 "$T/s" >"$T/sout" 2>"$T/serr"
+  rc=$?; out=$(cat "$T/sout"); err=$(cat "$T/serr"); }
+# hg_first <file> <folder>: in each shell there is, a command that runs the file first, as the Bash tool
+# does, with another tmux first on its PATH, finds <folder>/tmux: the folder is first, and the PATH it had
+# is still its end. zsh is run with -f: without it, it reads the host's own .zshenv first, and one that
+# changes PATH would fail the case for a reason that is not the line's (tl on #866).
+hg_first() { local s p f
+  for s in bash sh zsh; do command -v "$s" >/dev/null 2>&1 || continue
+    f=; [ "$s" != zsh ] || f=-f
+    p=$(PATH=$HG/real:$PATH "$s" $f -c '. "$1" && command -v tmux && printf "%s\n" "$PATH"' x "$1" 2>&1)
+    case $p in "$2/tmux"$'\n'"$2:$HG/real:$PATH" | "$2/tmux"$'\n'"$2:"*":$HG/real:$PATH") ;; *) echo "$s: $p"; return 1 ;; esac
+  done; }
+hg_lines() { { wc -l < "$1"; } 2>/dev/null | tr -d ' '; }
+hgs; hg0=$out; printf 'export OTHER_HOOK=1\n' > "$HG/env"
+hgs TEAM_TMUX_GUARD="$HG/guard" TMUX_GUARD_ROOTS="$T" CLAUDE_ENV_FILE="$HG/env"
+[ $rc = 0 ] && [ -z "$err" ] && [ -n "$hg0" ] && [ "$out" = "$hg0" ] && [ "$(hg_lines "$HG/env")" = 2 ] && [ "$(sed -n 1p "$HG/env")" = "export OTHER_HOOK=1" ] \
+  && sed -n 2p "$HG/env" | grep -qE '^export PATH=.+:"\$PATH"$' && hg_first "$HG/env" "$HG/guard" \
+  && ok "a guarded seat: the session start hook appends one line to the file CLAUDE_ENV_FILE names, which puts the tmux guard first on PATH; what the file held stays, and the report is the one it prints without it" \
+  || { bad "session start hook in a guarded seat (rc=$rc)"; cat "$HG/env"; echo "$err"; }
+# Claude Code runs the hook again after /clear and after a compaction. The line is not added twice in a row,
+# and it is added again once another line follows it: the file's last word on PATH is the guard's.
+hgs TEAM_TMUX_GUARD="$HG/guard" TMUX_GUARD_ROOTS="$T" CLAUDE_ENV_FILE="$HG/env"; hg_n=$(hg_lines "$HG/env")
+printf 'export PATH=%s/real:"$PATH"\n' "$HG" >> "$HG/env"
+hgs TEAM_TMUX_GUARD="$HG/guard" TMUX_GUARD_ROOTS="$T" CLAUDE_ENV_FILE="$HG/env"
+[ "$hg_n" = 2 ] && [ $rc = 0 ] && [ "$(hg_lines "$HG/env")" = 4 ] && [ "$(sed -n 2p "$HG/env")" = "$(sed -n 4p "$HG/env")" ] && hg_first "$HG/env" "$HG/guard" \
+  && ok "a second session start adds no second line while the guard's is the file's last, and adds it again after another line that puts a folder first on PATH" \
+  || { bad "session start hook run again in a guarded seat (rc=$rc, $hg_n lines after the second run)"; cat "$HG/env"; }
+printf 'export OTHER_HOOK=1\n' > "$HG/env2"; hg_c=$(cksum < "$HG/env2")
+hgs CLAUDE_ENV_FILE="$HG/env2"
+[ $rc = 0 ] && [ -z "$err" ] && [ "$out" = "$hg0" ] && [ "$(cksum < "$HG/env2")" = "$hg_c" ] \
+  && ok "a seat that is not guarded (no TEAM_TMUX_GUARD): the session start hook leaves the file CLAUDE_ENV_FILE names as it was" || { bad "session start hook with no TEAM_TMUX_GUARD (rc=$rc)"; cat "$HG/env2"; echo "$err"; }
+hgs TEAM_TMUX_GUARD="$HG/guard" CLAUDE_ENV_FILE="$HG/env2"
+[ $rc = 0 ] && [ -z "$err" ] && [ "$out" = "$hg0" ] && [ "$(cksum < "$HG/env2")" = "$hg_c" ] \
+  && ok "TEAM_TMUX_GUARD without TMUX_GUARD_ROOTS is not a guarded seat: the session start hook leaves the file CLAUDE_ENV_FILE names as it was" || { bad "session start hook with TEAM_TMUX_GUARD and no TMUX_GUARD_ROOTS (rc=$rc)"; cat "$HG/env2"; echo "$err"; }
+# A folder the hook cannot put on PATH as one whole, absolute entry of one line, or that holds no tmux to
+# run, gets no line: a tmux that is not executable, no tmux, a relative folder, a colon, a line break.
+hg_badg=
+for g in "$HG/notx" "$HG/none" "hg/guard" "$HG/co:lon" "$hg_nl"; do
+  hgs TEAM_TMUX_GUARD="$g" TMUX_GUARD_ROOTS="$T" CLAUDE_ENV_FILE="$HG/env2"
+  [ $rc = 0 ] && [ -z "$err" ] && [ "$out" = "$hg0" ] && [ "$(cksum < "$HG/env2")" = "$hg_c" ] || hg_badg="$hg_badg [$g rc=$rc]"
+done
+[ -z "$hg_badg" ] && ok "a guard folder with no executable tmux, a relative one, and one whose name holds a colon or a line break: the session start hook writes no line" \
+  || { bad "session start hook wrote a line for a guard folder it should refuse:$hg_badg"; cat "$HG/env2"; }
+: > "$HG/env4"; hgs TEAM_TMUX_GUARD="$hg_q" TMUX_GUARD_ROOTS="$T" CLAUDE_ENV_FILE="$HG/env4"
+[ $rc = 0 ] && [ -z "$err" ] && [ "$out" = "$hg0" ] && [ "$(hg_lines "$HG/env4")" = 1 ] && hg_first "$HG/env4" "$hg_q" \
+  && ok "a guard folder whose name holds a quote and a space: the hook's line is one line that each shell still reads as that folder" || { bad "session start hook with a quote and a space in the guard folder (rc=$rc)"; cat "$HG/env4"; echo "$err"; }
+hg_ls=$(ls -A "$HG" "$T/s")
+hgs TEAM_TMUX_GUARD="$HG/guard" TMUX_GUARD_ROOTS="$T"; hg_r1="$rc$err"; hg_o1=$out
+hgs TEAM_TMUX_GUARD="$HG/guard" TMUX_GUARD_ROOTS="$T" CLAUDE_ENV_FILE=
+[ "$hg_r1" = 0 ] && [ "$hg_o1" = "$hg0" ] && [ $rc = 0 ] && [ -z "$err" ] && [ "$out" = "$hg0" ] && [ "$(ls -A "$HG" "$T/s")" = "$hg_ls" ] \
+  && ok "a guarded seat with no CLAUDE_ENV_FILE, or an empty one: the session start hook writes nothing and prints its report" || { bad "session start hook with no CLAUDE_ENV_FILE (first $hg_r1, then rc=$rc)"; echo "$err"; ls -A "$HG"; }
+# What the variable names is written only where it is a regular file, or not there yet: Claude Code's docs
+# append to it without asking that it exists. A folder, a FIFO (the write would wait for a reader) and a
+# file in a folder that is not there get nothing, and no message of the shell's reaches the seat.
+mkfifo "$HG/fifo"; hg_badf=
+for f in "$HG/dir" "$HG/fifo" "$HG/no-folder/env"; do
+  hgs TEAM_TMUX_GUARD="$HG/guard" TMUX_GUARD_ROOTS="$T" CLAUDE_ENV_FILE="$f"
+  [ $rc = 0 ] && [ -z "$err" ] && [ "$out" = "$hg0" ] || hg_badf="$hg_badf [$f rc=$rc]"
+done
+[ -z "$hg_badf" ] && [ -p "$HG/fifo" ] && [ -z "$(ls -A "$HG/dir")" ] && [ ! -e "$HG/no-folder" ] \
+  && ok "CLAUDE_ENV_FILE naming a folder, a FIFO or a file in a folder that is not there: the session start hook writes nothing, does not wait, and prints its report" \
+  || { bad "session start hook with a CLAUDE_ENV_FILE that is no file:$hg_badf"; cat "$T/serr"; }
+hgs TEAM_TMUX_GUARD="$HG/guard" TMUX_GUARD_ROOTS="$T" CLAUDE_ENV_FILE="$HG/env-new"
+[ $rc = 0 ] && [ -z "$err" ] && [ "$out" = "$hg0" ] && [ "$(hg_lines "$HG/env-new")" = 1 ] && hg_first "$HG/env-new" "$HG/guard" \
+  && ok "CLAUDE_ENV_FILE naming a file that is not there yet: the session start hook makes it, with its one line" || { bad "session start hook with a CLAUDE_ENV_FILE not there yet (rc=$rc)"; echo "$err"; }
 echo "--- SendMessage log hook (lib/log_message.sh, run directly with hook input on stdin)"
 # smlog <to> <message> [event] [tool_response JSON]: runs the hook as seat w9 of a roster whose
 # sessions are tt-em, tt-w1 and tt-w2; sets rc, out (stdout and stderr) and line (what it appended).
@@ -234,10 +312,10 @@ echo "--- the trace of a call the log hook did not log (#303)"
 TRMSG='{"hook_event_name":"PostToolUse","tool_name":"SendMessage","tool_input":{"to":"tt-w2","message":"text SENTINEL-303-body"},"tool_response":{"success":true}}'
 # trrun <folder> <hook input> [VAR=value ...]: runs the hook as w9 with the log <folder>/messages.log, its stdout
 # and stderr kept apart; sets rc, tout, terr, tlog (lines the log gained) and tline (what the trace gained: the
-# line, or <n lines>). Never on a FIFO: cat would wait on it.
+# line, or <n lines>). Never on a FIFO: cat would wait on it. trsock, when set, is the --tmux-socket instead.
 trrun() { local f=$1 in=$2 n0 t0 t1; shift 2
   n0=$(cat $f/messages.log 2>/dev/null | wc -l); t0=$(cat $f/messages-trace.log 2>/dev/null | wc -l)
-  printf '%s' "$in" | env "$@" $SRC/lib/log_message.sh --tmux-socket=$T/no-such-sock-303 $f/messages.log w9 tt-w2=w2 >$T/trout 2>$T/trerr; rc=$?
+  printf '%s' "$in" | env "$@" $SRC/lib/log_message.sh --tmux-socket=${trsock:-$T/no-such-sock-303} $f/messages.log w9 tt-w2=w2 >$T/trout 2>$T/trerr; rc=$?
   tout=$(cat $T/trout); terr=$(cat $T/trerr); tlog=$(( $(cat $f/messages.log 2>/dev/null | wc -l) - n0 ))
   t1=$(cat $f/messages-trace.log 2>/dev/null | wc -l)
   tline=$(tail -n +$((t0 + 1)) $f/messages-trace.log 2>/dev/null); [ "$t1" -eq $((t0 + 1)) ] || tline="<$((t1 - t0)) lines>"; }
@@ -281,8 +359,12 @@ traced "input with no tool_name: not-sendmessage, (none)" $TRD/f not-sendmessage
 # Path 5: ruby ends, or does not start. A stand-in ruby first on PATH: killed (KILL, which the shell does not
 # report, and INT, which ruby itself would take), or failing with an error output whose first line holds a tab
 # and an ESC, and whose second line holds the message text: only the first is kept, as plain text.
+# The INT stand-in sets SIGINT to its default before it sends it to itself (tl on #802, #808): a run started with
+# SIGINT ignored (by & in a shell without job control, or nohup) passes that on, and a shell cannot reset a signal
+# ignored at its start, so a stand-in shell's kill -INT $$ would do nothing there. The real ruby can reset it.
 mkdir -p $T/trruby-kill $T/trruby-int $T/trruby-fail
-printf '#!/bin/sh\nkill -KILL $$\n' > $T/trruby-kill/ruby; printf '#!/bin/sh\nkill -INT $$\n' > $T/trruby-int/ruby
+printf '#!/bin/sh\nkill -KILL $$\n' > $T/trruby-kill/ruby
+printf '#!/bin/sh\nexec "%s" --disable=gems,rubyopt -e %s\n' "$(command -v ruby)" "'trap(\"INT\", \"SYSTEM_DEFAULT\"); Process.kill(\"INT\", Process.pid); sleep 5'" > $T/trruby-int/ruby
 printf '#!/bin/sh\nprintf "boom\\t\\033[31mred\\nSENTINEL-303-err\\n" >&2\nexit 3\n' > $T/trruby-fail/ruby
 chmod +x $T/trruby-kill/ruby $T/trruby-int/ruby $T/trruby-fail/ruby
 trrun $TRD/g "$TRMSG" "PATH=$T/trruby-kill:$PATH"
@@ -308,6 +390,51 @@ o2=$(printf '%s' "$TRMSG" | PATH=$T/trruby-fail:$PATH $SRC/lib/log_message.sh --
 o1=$(printf '%s' "$TRMSG" | $SRC/lib/log_message.sh --tmux-socket=$T/no-such-sock-303 $TRD/l/no-such-dir/messages.log w9 2>&1); r1=$?
 [ $r1 = 0 ] && [ -z "$o1" ] && [ ! -e $TRD/l/no-such-dir ] && [ -z "$(ls -A $TRD/l)" ] \
   && ok "log hook trace (#303): the log's folder missing: nothing made, no trace (it would be in that folder), exit 0, nothing printed" || { bad "log hook trace (#303): missing folder ($r1)"; echo "$o1"; ls -la $TRD/l; }
+echo "--- the log hook's trace: RUBYOPT, backslashes, a ruby that never starts, a hard link or FIFO at the trace (#808)"
+mkdir -p $TRD/m $TRD/n $TRD/o $TRD/p $TRD/q $T/trps-kill $T/trruby-bs $T/trruby-nostart
+# RUBYOPT is ignored (sec on #802): with -d -W0 there, ruby prints the exception a tool response that is not
+# JSON raises, which quotes that response, as the first line of its error output, and the shell's trace keeps
+# that line when ruby is then ended. A stand-in ps (the uds: lookup) kills the ruby that started it, and
+# --tmux-socket names a file that is there, so that no exception comes before the parse error.
+printf '#!/bin/sh\nkill -KILL $PPID\n' > $T/trps-kill/ps; chmod +x $T/trps-kill/ps; : > $T/trsock-808
+trsock=$T/trsock-808
+trrun $TRD/m '{"hook_event_name":"PostToolUse","tool_name":"SendMessage","tool_input":{"to":"uds:/tmp/cc-socks/999999995.sock","message":"SENTINEL-303-m"},"tool_response":"SENTINEL-303-resp, not JSON"}' "PATH=$T/trps-kill:$PATH" "RUBYOPT=-d -W0"
+trsock=
+traced "RUBYOPT=-d -W0 and a tool response that is not JSON, ruby then killed: signal, its status alone, nothing of ruby's error output (#808)" $TRD/m signal '^SIGKILL, ruby status 137$'
+# The shell's writer doubles a backslash, as ruby's field does, so printf %b of the field gives back the text.
+cat > $T/trruby-bs/ruby <<'EOF'
+#!/bin/sh
+printf '%s\n' 'back\slash \x1B\n' >&2
+exit 4
+EOF
+chmod +x $T/trruby-bs/ruby
+trrun $TRD/n "$TRMSG" "PATH=$T/trruby-bs:$PATH"
+traced "ruby failed with backslashes in its error output: ruby-failed, each backslash doubled (#808)" $TRD/n ruby-failed '^status 4: back\\\\slash \\\\x1B\\\\n$'
+# A ruby that never starts (its interpreter is not there): ruby-failed with the shell's status, and the hook
+# still prints nothing and exits 0. The status is the shell's own: 126 from bash 3.2 on macOS, 127 from the bash
+# of CI's Linux gate job, so either is taken.
+printf '#!/no/such/interpreter-808\n' > $T/trruby-nostart/ruby; chmod +x $T/trruby-nostart/ruby
+trrun $TRD/o "$TRMSG" "PATH=$T/trruby-nostart:$PATH"
+traced "a ruby that never starts: ruby-failed, the shell's status (126 or 127) and its message; exit 0, nothing printed (#808)" $TRD/o ruby-failed '^status 12[67]: .'
+# A hard link at the trace (a regular file with a second name) is not written through, by ruby's writer (a hard
+# link at the log makes ruby trace) or by the shell's (a ruby that fails): the trace keeps its one line.
+printf 'sentinel 808\n' > $TRD/p/messages-trace.log; ln $TRD/p/messages-trace.log $T/trst-p-hard
+: > $TRD/p/messages.log; ln $TRD/p/messages.log $T/trst-p-loghard
+o1=$(printf '%s' "$TRMSG" | $SRC/lib/log_message.sh --tmux-socket=$T/no-such-sock-303 $TRD/p/messages.log w9 2>&1); r1=$?; rm -f "$T/trst-p-loghard"
+o2=$(printf '%s' "$TRMSG" | PATH=$T/trruby-fail:$PATH $SRC/lib/log_message.sh --tmux-socket=$T/no-such-sock-303 $TRD/p/messages.log w9 2>&1); r2=$?
+[ $r1 = 0 ] && [ $r2 = 0 ] && [ -z "$o1$o2" ] && [ "$(cat $T/trst-p-hard)" = 'sentinel 808' ] && [ "$(fs_links $T/trst-p-hard)" = 2 ] && [ ! -s $TRD/p/messages.log ] \
+  && ok "log hook trace (#808): a hard link at the trace is not written through, by ruby or by the shell; exit 0, nothing printed" || { bad "log hook trace (#808): a hard link at the trace ($r1 $r2)"; echo "$o1$o2"; cat $T/trst-p-hard; }
+rm -f "$T/trst-p-hard"
+# A FIFO at the trace is not written through either. The case holds it open for reading and writing (which
+# opens at once), so an open for writing would not wait and a line written would stay in it: the case's own
+# line then reads back first only if nothing else was written.
+mkfifo $TRD/q/messages-trace.log; exec 7<>$TRD/q/messages-trace.log
+: > $TRD/q/messages.log; ln $TRD/q/messages.log $T/trst-q-loghard
+o1=$(printf '%s' "$TRMSG" | $SRC/lib/log_message.sh --tmux-socket=$T/no-such-sock-303 $TRD/q/messages.log w9 2>&1 7<&-); r1=$?; rm -f "$T/trst-q-loghard"
+o2=$(printf '%s' "$TRMSG" | PATH=$T/trruby-fail:$PATH $SRC/lib/log_message.sh --tmux-socket=$T/no-such-sock-303 $TRD/q/messages.log w9 2>&1 7<&-); r2=$?
+echo "end 808" >&7; IFS= read -r trq <&7; exec 7<&-
+[ $r1 = 0 ] && [ $r2 = 0 ] && [ -z "$o1$o2" ] && [ "$trq" = "end 808" ] && [ -p $TRD/q/messages-trace.log ] && [ ! -s $TRD/q/messages.log ] \
+  && ok "log hook trace (#808): a FIFO at the trace is not written through, by ruby or by the shell; exit 0, nothing printed" || { bad "log hook trace (#808): a FIFO at the trace ($r1 $r2)"; echo "$o1$o2"; printf 'read back [%s]\n' "$trq"; }
 # status: one NOTICE when the trace has lines, with their count, the time of the last and the file; none
 # without them, and none for a trace that is a symlink (not read through it). Made by the hook itself, on
 # the main team's state folder, then removed, so no later area sees it.
@@ -321,6 +448,12 @@ tlast=$(tail -n 1 $TRS 2>/dev/null | cut -f1); st=$(trst)
 mv $TRS $T/trst-status; ln -s $T/trst-status $TRS
 [ -z "$(trst)" ] && ok "status (#303): a symlink at the trace is not read through: no notice" || { bad "status (#303): read through a symlink"; trst; }
 rm -f "$TRS" "$T/trst-status"
+# A seat can write the trace in other ways than its Edit tool: a control byte in the last line's time is printed
+# escaped by status, never as the byte (#808).
+printf '2026-12-23T10:00:00\tw9\terror\tx\n2026-12-23T10:00:01\033[31mX\a\tw9\terror\ty\n' > $TRS; st=$(trst)
+printf '%s\n' "$st" | grep -qF 'the last at 2026-12-23T10:00:01\x1B[31mX\x07:' && ! printf '%s\n' "$st" | LC_ALL=C grep -q "$(printf '[\033\007]')" \
+  && ok "status (#808): a control byte in the trace's last time is printed escaped, never as the byte" || { bad "status (#808): the trace notice with a control byte"; printf '%s\n' "$st" | od -c | head -8; }
+rm -f "$TRS"
 echo "--- turn state hook (lib/turn_state.sh, run directly with hook input on stdin, #315)"
 # tsr <event> <json>: runs the recorder for role w9 with state $TS; sets rc and out (stdout and stderr together,
 # which must stay empty: for SessionStart and UserPromptSubmit, stdout goes into the seat's context). tsf <n>: field
@@ -433,8 +566,12 @@ TT=$T/state/turns; mkdir -p -m 700 $TT; tsn=$(date +%s)
 tsrow() { $S -c $T/team.yaml status 2>/dev/null | grep -E "^$1 "; }
 tshdr=$($S -c $T/team.yaml status 2>/dev/null | grep -E '^ROLE ')
 tsdown=""; for r in w1 w2; do tmux has-session -t "=tt-$r:" 2>/dev/null || { tsdown=$r; break; }; done
-printf 'working\t%s\tab-12\t%s\n' $((tsn - 150)) $((tsn - 20)) > $TT/em
-tsa=$(tsrow em)
+# The working case reads the last event's age in seconds, so its bounds are measured, not assumed: the clock is read
+# again right before the record is written and right after status reads it, and the age must lie between them. A fixed
+# window from a time read before the two status runs above failed on a loaded runner ("last 32s", sec2 on #881).
+tsn=$(date +%s); printf 'working\t%s\tab-12\t%s\n' $((tsn - 130)) $((tsn - 20)) > $TT/em
+tsa=$(tsrow em); tsa1=$(date +%s)
+tsal=$(echo "$tsa" | sed -nE 's/.* up +working 2m \(last ([0-9]+)s\) .*/\1/p')
 printf 'working\t%s\tab-12\t%s\n' $((tsn - 4000)) $((tsn - 1000)) > $TT/em; tsb=$(tsrow em)
 printf 'idle\t%s\tab-12\t%s\n' $((tsn - 7300)) $((tsn - 7300)) > $TT/em; tsc=$(tsrow em)
 rm -f "$TT/em"; tsd=$(tsrow em)
@@ -444,7 +581,7 @@ printf 'idle\t%s\t\t%s\n' $((tsn + 9000)) $((tsn + 9000)) > $TT/em; tsh=$(tsrow 
 [ -n "$tsdown" ] && { printf 'idle\t%s\t\t%s\n' $((tsn - 60)) $((tsn - 60)) > $TT/$tsdown; tsf2=$(tsrow $tsdown); rm -f "$TT/$tsdown"; }
 tsx=""
 echo "$tshdr" | grep -qE '^ROLE +SEAT +SESSION +STATE +TURN +WORKDIR +EXE$' || tsx="$tsx [header: $tshdr]"
-echo "$tsa" | grep -qE ' up +working 2m \(last 2[0-9]s\) ' || tsx="$tsx [working: $tsa]"
+[ -n "$tsal" ] && [ "$tsal" -ge 20 ] && [ "$tsal" -le $((tsa1 - tsn + 20)) ] || tsx="$tsx [working, last between 20 and $((tsa1 - tsn + 20))s: $tsa]"
 echo "$tsb" | grep -qE ' up +no event 1[67]m ' || tsx="$tsx [stale: $tsb]"
 echo "$tsc" | grep -qE ' up +idle 2h ' || tsx="$tsx [idle: $tsc]"
 echo "$tsd" | grep -qE ' up +\? ' || tsx="$tsx [none: $tsd]"
@@ -534,13 +671,33 @@ printf '%s\n' "$swk" | grep -qxE '  em +idle 2m +note not read' && [ $swrc = 0 ]
 # The threshold: display.idle_after in the team file; one it cannot read stops check.
 sed 's#^storage:#display: { idle_after: 10m }\nstorage:#' $T/team.yaml > $T/team-sw.yaml
 sed 's#^storage:#display: { idle_after: soon }\nstorage:#' $T/team.yaml > $T/team-sw-bad.yaml
+sed 's#^storage:#display: { idle_after: 30s }\nstorage:#' $T/team.yaml > $T/team-sw-short.yaml
 swrec em idle 905; swnote em "Status: working: https://example.invalid/pr/2"
 swo=$($S -c $T/team-sw.yaml status --idle 2>&1); swl=$swo
 swo=$($S -c $T/team-sw-bad.yaml check 2>&1); swrc=$?
+swos=$($S -c $T/team-sw-short.yaml check 2>&1); swrcs=$?
 printf '%s\n' "$swl" | grep -qxE '  em +idle 15m +says working, idle 15m' && [ $swrc != 0 ] && printf '%s\n' "$swo" | grep -qF 'display.idle_after' \
-  && ok "status (#316): display.idle_after sets when a seat that says working is listed (10m: idle 15m is), and check refuses a value it cannot read" \
-  || { bad "status (#316): display.idle_after (check rc=$swrc)"; printf '%s\n' "$swl" "$swo" | head -8; }
-rm -f "$T/team-sw.yaml" "$T/team-sw-bad.yaml"
+  && [ $swrcs != 0 ] && printf '%s\n' "$swos" | grep -qF 'display.idle_after: 30s is under 1 minute' \
+  && ok "status (#316): display.idle_after sets when a seat that says working is listed (10m: idle 15m is), and check refuses a value it cannot read or one under a minute" \
+  || { bad "status (#316): display.idle_after (check rc=$swrc, rc=$swrcs for 30s)"; printf '%s\n' "$swl" "$swo" "$swos" | head -12; }
+rm -f "$T/team-sw.yaml" "$T/team-sw-bad.yaml" "$T/team-sw-short.yaml"
+# A session with a seat's name that is another team's (tl on #889): the turn record and note here are not its own, so
+# the section leaves it out, and the table's NOTICE names it. em's session is made another team's by a state folder
+# copy that is no hex (foreign_session), then given its own copy back.
+swrec em idle 7300; swnote em "Status: free"; swm="" swms="" swm2=""
+swfh=$(tmux show-environment -t '=tt-em:' TEAM_STATE_HEX 2>/dev/null)
+case $swfh in
+  TEAM_STATE_HEX=?*)
+    tmux set-environment -t '=tt-em:' TEAM_STATE_HEX zz
+    swi; swm=$swo; swms=$($S -c $T/team.yaml status 2>&1)
+    tmux set-environment -t '=tt-em:' TEAM_STATE_HEX "${swfh#TEAM_STATE_HEX=}"
+    swi; swm2=$swo ;;
+  *) swm="[em's session has no TEAM_STATE_HEX: $swfh]" ;;
+esac
+[ -z "$swm" ] && printf '%s\n' "$swms" | grep -q '^NOTICE em: ' && ! printf '%s\n' "$swms" | grep -q 'Seats without work' \
+  && printf '%s\n' "$swm2" | grep -qxE '  em +idle 2h +available' \
+  && ok "status (#316): a session with a seat's name that is another team's is left out of the section, with the table's NOTICE for it, and the seat is listed again once the session is the team's own" \
+  || { bad "status (#316): another team's session in the section"; printf '%s\n' "$swm" "---" "$swms" "---" "$swm2" | head -20; }
 for r in $(ruby $SRC/lib/team_config.rb $T/team.yaml ids); do
   rm -f "$SWT/$r" "$SWN/$r.md"
   if [ -e "$T/sw-kept-$r.md" ]; then mv "$T/sw-kept-$r.md" "$SWN/$r.md"; fi

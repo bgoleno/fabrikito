@@ -5,6 +5,36 @@ this page grows as changes merge to `main`. It says what changed after the tag `
 notices, what to do when you upgrade, and what the release still does not do. The latest release is
 0.4.0 ([Release notes: 0.4.0](release-0.4.0.md), [Project facts](facts.md#status)).
 
+## Highlights
+
+<!-- written to be copied to a public page as it is: no links, paths or names; update at the last pass before the tag -->
+
+- **A team can run on a tmux server of its own.** With `sessions.tmux_server: own`, the seats run on a
+  server at a socket in the team's state folder, so a `tmux kill-server` aimed at another server leaves
+  them running. A record says when the team's server stopped, and whether `down` did it.
+- **Move a team to another host.** `fabrikito pause --yes` checks that every seat's work is pushed, stops
+  the team and writes a record for each worktree seat; `up` on the new host resumes each one from it. A host file
+  beside the team file gives each host its own paths, and a new page covers running a team on a rented
+  Linux machine.
+- **Testing at a pace you choose.** Every seat's prompt has a Testing section that says what is run
+  before a task, at each change and before a merge. The `testing` key picks one of three paces,
+  thorough, balanced or lean, and a team's merge gate may be a CI run.
+- **Review sized to the risk.** A change gets one reviewer by default, and QA or security joins when the
+  change touches permissions, hooks or merge steps. The manager balances the work across the seats and
+  ends every message to you with what waits on you.
+- **More guardrails.** `check` and `up` refuse a prompt hidden in the claude arguments, warn about project
+  settings that redirect a seat or run commands, and refuse a team file or state folder path with a
+  control character in it. Seats' file tools are denied more of the repository's git
+  files, and, with a `releases` key, the code of the release checkouts. Claude Code's agent teams are off in every seat unless the team
+  file turns them on.
+- **Hear when a PR needs you.** A `notify` key names a program that a seat allowed to merge runs to tell
+  you a PR needs you or was merged, and `status` says when a send failed.
+- **Seats tag their messages to each other.** With `message_check: warn`, each message from a seat to a
+  teammate carries a tag made with the team's key, and the seat that receives it is told whether the tag
+  verified.
+- **A machine account for the seats.** A new page explains running the seats under a separate GitHub
+  account, and what changes for merging.
+
 ## When you upgrade
 
 Nothing is required so far for most teams. A team file without the new key `sessions.tmux_server`
@@ -35,6 +65,15 @@ then name a folder without one.
 the working folder's file, as before ([#767](../../../issues/767), below). If the working folder holds a different file of that name, the command is refused, naming both:
 write `-c ./<name>` for the working folder's file.
 
+A role's `tmpdir` must now end in `/<team>/<role>`, in that order, for example
+`/Volumes/YourDrive/tmp/example/fs1` ([#251](../../../issues/251), below). 0.4.0 took a path with the team
+and the role as folders anywhere in it. Every command refuses another layout when it loads the team file,
+`down` and `status` included, naming the form and the path: change the key first, even with a 0.4.0 team
+still running, and move the folder's files if you keep them. `check` and `up` also refuse a link, or a
+name that is not a folder, anywhere from the volume down to the seat's `claude/` folder. Two team files with
+the same `team:` now share every temp folder of the roles they both have, and `check` warns about it
+([#827](../../../issues/827)): give each team file a `team:` of its own.
+
 A team you start with `TEAM_STATE_DIR` naming a folder other than the team file's own needs one flag the
 first time ([#694](../../../issues/694), below). 0.4.0 wrote no record of the team file in a state
 folder, so `up` finds such a folder not empty and with no record, and refuses it. Pass
@@ -56,6 +95,15 @@ seats it was asked for on that server, so a seat that works in a project folder 
 beside its 0.4.0 session (for example with `up <role>` naming only such seats). With `TMUX_TMPDIR` unset, 0.5.0 finds the seats 0.4.0 started
 under `/tmp`. A value with a colon that names nothing still means `/tmp`, as before, and a shell inside
 tmux reads no `TMUX_TMPDIR`: neither needs the step.
+
+If you turned on Claude Code's agent teams for your own sessions, seats no longer get them: a seat the
+team file does not give `agent_teams: true` gets `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=0` in its
+settings, which outrank yours ([#12](../../../issues/12), below). Set the key for a seat that should have
+them.
+
+After the upgrade, `status` and `check` name every seat that 0.4.0 started: 0.4.0 left no record of the
+files a seat was started with, so a change to them cannot be seen ([#331](../../../issues/331), below).
+Restart each seat when it suits (`down --yes <role>`, then `up <role>`) and the line goes away.
 
 If you ran `main` before the tag: a throwaway team (a team file outside `teams/`) with
 `sessions.tmux_server: own` that was started before [#646](../../../issues/646) merged has no record
@@ -133,7 +181,7 @@ beside the running one. The same holds for a move back to `default`.
   answering the seat's trust dialog. The full list is in [Safety](safety.md); a file it does not name
   still needs that review.
 
-**A record of when the team's tmux server stopped** ([#324](../../../issues/324), [#648](../../../issues/648))
+**A record of when the team's tmux server stopped** ([#324](../../../issues/324), [#648](../../../issues/648), [#310](../../../issues/310), [#325](../../../issues/325))
 
 - `up` starts a watcher, one small process per state folder, that outlives the terminal that ran `up`.
   When the team's tmux server ends, it writes a record to `<state>/watch/stops/<time>.txt`, owner-only:
@@ -149,14 +197,144 @@ beside the running one. The same holds for a move back to `default`.
 - An `up` run right after `down` waits up to 5 seconds for the last run's watcher to end. If it has not,
   `up` warns `no watcher of the team's tmux server is running`, and a stop of that server is not recorded
   until `up` runs again ([Troubleshooting](troubleshooting.md#up-warns-no-watcher-of-the-teams-tmux-server-is-running)).
+- The record of an `unexpected` stop ends with a snapshot of the processes running a moment after it: the
+  user's own whose command is `tmux`, the launcher, `test/e2e.sh` or `test/live-env.sh`, or whose first
+  arguments name the team's socket, each with its pid, parent, start time, working folder and command line
+  cut to 300 characters, at most 200 of them, within 5 seconds. It never says who made the call; the folder
+  of a script still running is what names a seat. An `expected` stop has no snapshot.
+- Every seat is denied `Edit` on the records only fabrikito writes: `watch/`, `tmux/`, `say/` and
+  `say-refusals.log`. Every seat but the role with id `em` is also denied `Read` on `watch/stops/`, since a
+  snapshot holds other processes' command lines: a seat looking into a stop asks the EM ([Safety](safety.md)).
 - The watcher makes no tmux call, and it records only: it starts and stops nothing and tells nobody at the
   moment of the stop. See [The watcher of the tmux server](how-it-works.md#the-watcher-of-the-tmux-server).
+
+**`status` and `check` name a seat started with files that have changed since** ([#331](../../../issues/331))
+
+- A seat's roster, prompt and permission rules are fixed when it starts. `up` now records a SHA-256 digest
+  of the team file, its host file and the prompt files for each seat it starts, in `<state>/started/<role>`,
+  and `status` and `check` print a `NOTICE` for each running seat whose files differ, naming which, with
+  the `down --yes <role>` and `up <role>` that restart it. Nothing is blocked and no seat is restarted.
+- Each file is compared whole, by its bytes, so a changed comment counts, and a change to one role in the
+  team file names every running seat. The launcher's own `roles/*.md` count when the team file names them.
+  A running seat with no record, or one that cannot be read, is named too. Seats are denied `Edit` on the
+  records ([Commands](commands.md), [Troubleshooting](troubleshooting.md#status-or-check-says-a-seat-was-started-with-files-that-have-changed-since)).
 
 **A machine account for the seats** ([#503](../../../issues/503))
 
 - A new page, [A machine account for the seats](machine-account.md), describes running a team's seats
   under a separate GitHub account: GitHub's rules for one, the token, your steps, keeping your own
   credentials out of the seats' reach, and what changes for merging.
+
+**A `releases:` key denies the seats the code of the release checkouts** ([#195](../../../issues/195))
+
+- `releases:`, in the team file or its host file, names the folder that holds one fabrikito checkout per
+  release. Every seat gets an `Edit` deny on each checkout's `fabrikito`, `factory.sh`, `lib/`, `roles/`,
+  `plugin/`, `teams/` and `projects/`, as globs, so a checkout added there later is covered too. A team
+  that does not run from a checkout in the folder is also denied each checkout's `.state/`.
+- `check` prints a `releases` line, warns about a child of the folder that is not a fabrikito checkout and
+  about a link that leads out of it, and counts the new denies in each seat's `added:` line. `check` and
+  `up` refuse a value that is not a path in `state:`'s form, `/`, a folder that is not there, a folder that
+  is or holds the storage volume, and one that is, holds or sits inside `repo.path`, a seat's working
+  folder, the state folder or a seat's temp folder.
+- The denies guard the `Edit` tool against accidents, not git or a command that writes another way
+  ([Safety](safety.md)). [Running a team from a pinned release](pinned-release.md) now uses the key in
+  place of the deny it had you add by hand. Without the key, nothing changes.
+
+**A `message_check` key and a team key** ([#332](../../../issues/332))
+
+- `message_check: off | warn | enforce` in the team file; absent is `off`. `warn` makes the team key and
+  tags each seat's messages to teammates, and each seat checks the tag of each message that arrives
+  ([#333](../../../issues/333), [#334](../../../issues/334), below). `check` and `up` refuse `enforce`. Any
+  other value, a bare `on` or `yes` included, is refused by every command. `check` prints a `messages`
+  line only when the mode is not `off`, saying what `warn` does in this version.
+- With the mode not `off`, `up` makes a 32-byte key in `<state>/key/team.key` (mode 600, in a folder of
+  mode 700) before any seat starts. With no seat of the team running, a new key replaces an old one; `up
+  <role>` keeps the key the running seats use, and refuses, starting no seat, when seats run and there is
+  no key. A full `down --yes` that leaves nothing of the team running removes the key, whatever the mode.
+  `status` says whether a key exists and since when, and never prints it.
+- The team's seats are denied `Read` and `Edit` on the key folder, and every seat gets a `Read` deny on
+  the `key/` folder of each other team it knows of, observed teams included. `check` and `up` refuse a key
+  folder or file that is a link, not yours, or open to group or others. One OS user runs every seat, so the denies are an accident
+  guard ([Safety](safety.md), [The team file](team-file.md#its-parts)).
+- With the mode `off` or absent, a team's own rules, launch script, prompt and `check` output are as
+  before. A team that has other teams gets the `Read` deny on their key folders.
+
+**Seats tag their messages to teammates** ([#333](../../../issues/333))
+
+- With `message_check: warn`, a hook in each seat's settings adds one last line to a message to a
+  teammate: `[fabrikito tag v1 team=<team> role=<role> sent=<time> mac=<32 hex digits>]`, the first 32 hex
+  digits of an HMAC-SHA256 made with the team key. The sending seat sees only its own text, and a
+  message to anyone else (a subagent, an outside session, another team's seat) goes out untouched.
+- At every session start each seat records its messaging address in `<state>/addresses/<role>`, and at
+  the session's end it removes that record if it is its own. The hook reads the records to tell a
+  teammate's address from an outside one. Seats are denied `Edit` on the folder.
+- In a seat the team file sets to auto mode, the hook also allows the tagged send, which auto mode then
+  does not review, and `check` names each such seat. `check` and `up` refuse the message check for a seat
+  set to a permission mode other than `bypassPermissions`, `default` or `auto`, and for a seat in auto
+  mode with a `deny` or `ask` rule on `SendMessage` ([Tagged messages](messaging.md#tagged-messages)).
+
+**Each seat checks the tag of each message that arrives** ([#334](../../../issues/334))
+
+- With `message_check: warn`, each seat's `UserPromptSubmit` hook (`lib/message_check.sh`) checks the tag
+  of each peer's message that arrives and adds one line of context for it: `verified`, with the sender's
+  role and team, the time sent and who delivered it, or `NOT verified`, with why (no tag, a tag that does
+  not match, a tag that names no role of this team). It never blocks a message. Typed input, `say`, the
+  kickoff and Claude Code's own notices get no line.
+- The tag binds neither the recipient nor an age, so a message sent again or forwarded whole still
+  verifies; the line then says it was delivered by another session than the one of the role the tag names.
+  The shared prompt says a peer's message, one that arrives as a cross-session message, counts as from the
+  team only when a verified line names it and does not say so, so in `warn` a peer's message that went out
+  untagged does not count. Messages from the members of an agent team a seat starts arrive as teammate
+  messages, not cross-session ones, and the rule and the hook leave them alone ([#906](../../../issues/906)).
+- Each message that does not verify, and each check that fails, is one line in
+  `<state>/message-check.log`, never with the text. Seats are denied `Edit` on it, and `status` shows a
+  notice with the count and the time of the last line. The sender is told nothing
+  ([Checked on arrival](messaging.md#checked-on-arrival)).
+
+**The owner's notifier** ([#830](../../../issues/830))
+
+- `notify:` in the team file names a program, with its arguments and an optional `timeout`, that tells
+  you a PR needs you or was merged. A seat with `may_merge: true` runs
+  `fabrikito notify <PR> <head> <reason>`, with a reason from a fixed list (`gate-change`, `sec-needed`,
+  `merged` and others). The program gets the message as its last argument, with no shell
+  ([The commands](commands.md#the-commands)).
+- `check`, `up` and every send refuse a program that is not an absolute path to a regular executable
+  file, or whose real path is inside a folder a seat writes. What runs is what `up` recorded: a changed
+  `notify:` takes effect at the next `up` of a role with `may_merge: true` run from outside every seat.
+  The program's output, cut to 4 KiB, is kept in `<state>/notify/output`, which every seat can read
+  ([The owner's notifier](safety.md#the-owners-notifier)).
+- A failed send is written to `<state>/notify/log`, and `status` prints a `NOTICE` about it until a later
+  send succeeds ([Troubleshooting](troubleshooting.md#status-says-notice-the-last-notification-failed)).
+
+**Agent teams: a switch per role, off by default** ([#12](../../../issues/12))
+
+- `agent_teams: true` under `sessions.claude` or on a role (the role's value wins) lets that seat use
+  Claude Code's experimental agent teams, with its teammates inside the seat's own process
+  (`teammateMode: in-process`), so the seat stays one pane. Its prompt gets one line on when a team
+  fits, how to brief and end one, and the rules that hold for teammates.
+- A seat left off gets `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=0` in its settings, which outrank yours
+  (see When you upgrade, above).
+- Every seat's prompt now says when a subagent fits and when the seat does the work itself
+  ([Safety](safety.md)).
+
+**A seat's background session is named** ([#928](../../../issues/928))
+
+- `status` prints a `NOTICE` for each claude process at work in a seat's worktree that is not on the
+  seat's pane, with its pid: a Claude Code background session (agent view: `/bg`, the detach key,
+  `claude --bg`), or another claude session on a terminal of its own. `say` and `down` reach neither. `down` says, for each seat
+  it stops or would stop, that it does not stop such a process. Both name Claude Code's own
+  `claude agents` and `claude stop <id>`. Notices only: nothing is stopped, and agent view stays allowed
+  ([Troubleshooting](troubleshooting.md), [Safety](safety.md)).
+
+**The memory watcher's session** ([#423](../../../issues/423), first part)
+
+- `up` starts a session `<prefix>-watch` on the team's server when a seat of the team runs and that
+  session does not. It runs `lib/resources.rb watch`, which in this release writes its start and its stop
+  to `<state>/resources.log` and samples nothing yet. Every seat is denied `Edit` on that log.
+- `status` prints `memory watcher: running, pid <n> (session <prefix>-watch; its log: ...)`, or, while a
+  seat runs without it, `memory watcher: missing: ...` with the `up` command that starts it again.
+  `down` stops it once no seat of the team runs.
+- Each seat's launch script exports `FABRIKITO_SEAT=<state folder>:<role>`. Nothing reads it yet.
 
 ## Changed
 
@@ -264,6 +442,18 @@ beside the running one. The same holds for a move back to `default`.
   reader exits first (`grep -q`) when an EXIT trap is set ([#776](../../../issues/776)).
 - A new page: git's error for a branch under an existing branch differs with loose and packed refs, and
   a fetch can pack them ([#785](../../../issues/785)).
+- A new page: bash 3.2's builtin `printf` writes a line longer than 1024 bytes to a file in pieces of up
+  to 1024 bytes, so a long line appended to a file that another process appends to can be cut in two
+  ([#804](../../../issues/804)). The newline counts: a line of up to 1024 bytes with its newline goes out
+  in one write ([#839](../../../issues/839)).
+- A new page: `git merge-tree --write-tree --quiet` can exit 0 on a merge that conflicts
+  ([#819](../../../issues/819)).
+- A new page: on tmux 3.4, a `history-limit` set on a session after `new-session` does not reach the
+  session's first pane ([#836](../../../issues/836)).
+- A new page: macOS tar adds a hidden `._` entry for each file with an extended attribute, and GNU tar
+  extracts it ([#844](../../../issues/844)).
+- A new page: `tmux new-session -e PATH=` does not reach the first pane, which gets the tmux command's own
+  `PATH` ([#867](../../../issues/867)).
 
 **A worktree seat starts only in a worktree of its own** ([#411](../../../issues/411), [#710](../../../issues/710))
 
@@ -355,6 +545,17 @@ beside the running one. The same holds for a move back to `default`.
   file (`--body-file`) ([#700](../../../issues/700)).
   `fabrikito:merge-train` stops on a comment that a clearance or a `held point:` line names but that was
   never exactly a marker line, and its report says so.
+- `fabrikito:security-triage` has the triage holder post its marker on an open PR as soon as it finds a
+  point about it, wherever it found the point and before rating it, unless a reporter's marker for the
+  point is already there ([#170](../../../issues/170)). Before, it marked only a point found while
+  reviewing that PR, after rating it medium or higher, so a train could merge a PR with a point found
+  another way. Rated low or ruled out, the marker is cleared; medium or higher, it holds until the fix is
+  reviewed ([Held security points](workflow.md#held-security-points)).
+- `sec`'s own verdict on a PR it holds a point on gives its marker's URL on a line of its own,
+  `held point: <marker URL>`, as the other reviewers' verdicts do, so `fabrikito:merge-train` still stops
+  if the marker is later deleted or edited. A marker posted on the wrong PR is cleared only once the right
+  PR has its own marker for the point, or the point is tracked where it belongs to no open PR; a point
+  rated low or ruled out needs no wait ([#207](../../../issues/207)).
 
 **A renamed file counts by its old path too** ([#556](../../../issues/556))
 
@@ -381,6 +582,93 @@ beside the running one. The same holds for a move back to `default`.
 - `check` warns when no role holds the triage record folder: the rules then still name `sec`, though
   no seat can write a triage record ([#616](../../../issues/616)).
 
+**A seat that observes another team gets the rule for its log** ([#225](../../../issues/225))
+
+- A role listed in an `other_teams` entry's `observers` gets one generated line in its prompt: the observed
+  team's message log can carry private security reports sent to its EM, so the observer treats what it
+  holds as a possible security finding not yet rated (the visibility rule), never quotes it, and sends
+  the EM and one triage holder only a pointer (the team, the time of the log line, and its line number when
+  several lines share that time). The line names the rule by what it says, not by its number, so it holds
+  under a team's own `prompts.common` too, and names the EM first: "the EM and either `sec` or `sec2`"
+  with two holders ([#862](../../../issues/862)). It names each team by its state folder's name, never
+  its path. Every other role's prompt is unchanged.
+- `check`'s line for an observer says the same, and so do `observers:` in
+  [Running a team from a pinned release](pinned-release.md) and the `other_teams` comment in
+  `teams/example.yaml`.
+
+**The EM checks every seat at its start, and `fabrikito:team-status` writes nothing** ([#349](../../../issues/349))
+
+- The EM's kickoff in `teams/example.yaml` now has it run `/fabrikito:team-status` and report to the owner
+  before it waits, then write `no work for <role id>: <why>` in its note for each seat without work. It
+  still assigns nothing and starts no other work until the owner gives it something.
+- `fabrikito:team-status` writes no file, the EM's note included, and leaves the EM out of every list. A
+  seat that is down is never a seat without work, whatever its note says: it goes on a line of its own,
+  `Seats down: <role ids>` (or `none`). The short check always ends with `idle but owes: not checked`.
+- [How work is tracked](workflow.md#the-status-line-and-the-check-for-seats-without-work) says the
+  check holds only as far as the model follows the prompt: a smaller model was seen to skip it.
+
+**The EM balances the team's load** ([#834](../../../issues/834))
+
+- The EM's prompt makes balancing the team's load one of its top responsibilities, rebalanced at each
+  assignment, done report, verdict and merge, and at session start: a seat whose own kind of work ran out
+  gets a small item in its own area, a shared kind of review is spread among the seats that do it, no two
+  seats edit the same lines, and adding seats is the owner's call.
+- `fabrikito:team-status` has a **Load** report: each seat's `working`, `waiting on ...` or `free` from its
+  note, and a `reviewer load:` flag where one of two or more reviewers of a kind is named on more open
+  PRs. A brief that gives a seat work outside its usual role says so on its `Boundaries:` line.
+
+**The EM's messages end with what waits on you** ([#872](../../../issues/872))
+
+- Every message from the EM to the owner ends with `Waiting on you:`, listing only the asks open now that
+  a rule or skill reserves for the owner (a PR ready to merge, a step the owner runs, a decision), each
+  checked at the PR's current head and written as the line the owner would type, such as
+  `/fabrikito:merge-train 861 864`. With none, `Waiting on you: nothing.` (`roles/em.md`,
+  `fabrikito:team-status`, "For the owner").
+
+**Review is sized to the risk** ([#254](../../../issues/254))
+
+- A PR gets one reviewer by default, a tech lead. `qa` or `sec` joins only when the change touches
+  permissions, hooks or merge steps, a file on `fabrikito:merge-train`'s security-sensitive list, or a
+  reviewer's `Requires:` line names it. A live check that starts seats in a throwaway team needs a named
+  risk the test suite cannot reach, and uses the fewest seats that can show it
+  ([A pull request in review](workflow.md#a-pull-request-in-review)). Prompt and skill text only.
+- Where the roster has two or more tech leads, `fabrikito:assign`'s default reviewer is the one the EM
+  prompt's rule on spreading a shared kind of review picks, not always `tl` ([#884](../../../issues/884)).
+
+**`fabrikito:security-audit` makes no `confirmed` record on a team** ([#296](../../../issues/296))
+
+- Nothing is run in an audit on a team, so a lead a verifier calls `confirmed` is recorded as
+  `needs_validation`, and every `needs_validation` record goes to `fabrikito:security-triage`, which
+  classifies and rates it in the triage record. A new section, "Limits of this process", says that the
+  rule against running anything is held by the agents' briefs alone, not by a sandbox or their tools.
+- A defect of the skill's own process may be filed, after the run and through the EM, when it holds no
+  finding content: nothing that tells where a finding is, what it is, how many there are or how severe.
+  An agent's reply that is exactly one fenced code block is read from inside the fence.
+
+**A seat may clean its own temp folder** ([#244](../../../issues/244))
+
+- Hard rule 6 now lets a seat with `roles.<id>.tmpdir` run `rm -rf` in that folder, on a path in it named
+  in full, with no `..`, that is no link and goes through none; never the folder itself or its `claude`
+  folder itself, and never by a pattern. A seat without the key keeps rule 6 as it was. Only the prompt
+  text changes: no permission rule or hook does.
+
+**A seat's temp folder ends in its team and its role** ([#251](../../../issues/251), [#337](../../../issues/337), [#827](../../../issues/827))
+
+- A role's `tmpdir` must end in `/<team>/<role>` (see the upgrade step above). Two teams' folders then
+  differ in that last pair, and two roles of one team in the last folder. Before, the two names only had to
+  appear somewhere in the path, so team `ta`'s role `tb` and team `tb`'s role `ta` could name one folder.
+- `check` and `up` walk the path from the volume down to `<tmpdir>/claude` and refuse a link, a dangling
+  one included, or a name that is not a folder, at any step. Before, a link was refused only at the folder
+  and at its `claude/`. Links at or above the volume itself stay yours. When a folder below the volume is a
+  link, the generated settings give no allow for the spelling through it.
+- `check` warns when another team file in `teams/` has this file's `team:`, naming both files and the
+  roles whose temp folders are one folder, and when a team file of another name shares temp folders with
+  this one. A file it cannot compare is named with the reason, never taken to hold no such team. It is a
+  warning, not a refusal ([The team file](team-file.md#its-parts)).
+- [Safety](safety.md) names the `Edit` allow on a seat's temp folder and what it covers, and says that the
+  denies on other teams' folders cover state folders, not temp folders, and that nothing clears temp
+  files. See [Temp files](team-file.md#temp-files).
+
 **The message log escapes zero-width characters and bidi marks** ([#613](../../../issues/613))
 
 - The message log, for `say` and for messages sent with `SendMessage` alike, writes a zero-width
@@ -396,6 +684,117 @@ beside the running one. The same holds for a move back to `default`.
   prepended concatenation marks (U+0600 to U+0605 and a few others) stay raw, since each draws a visible
   sign, and so do the variation selectors (U+FE00 to U+FE0F, U+E0100 to U+E01EF) ([#653](../../../issues/653)). The watcher's lines escape the
   same way.
+
+**`say all` names every seat it does not reach** ([#289](../../../issues/289), [#803](../../../issues/803))
+
+- `say all` tries every seat but the sender, a down one included, and names each it does not deliver
+  to: `not delivered: <role> is down (<session>)` for a down seat. Any seat not delivered makes the exit
+  status 1. 0.4.0 skipped a down seat without a word.
+- The message log gets one line per seat, with the recipient `all:<role>`, and a `NOT-DELIVERED` line has
+  a sixth field with the reason. A `say all` refused before any seat is tried still writes one `all` line.
+- `say` writes each record in one write, so a long record is never cut by another process appending to
+  the log at that moment, and its open no longer follows a link put at the log after its check
+  ([#803](../../../issues/803), [The message log](messaging.md#the-message-log)).
+
+**`say` from a pane of your own tmux sends as owner** ([#322](../../../issues/322))
+
+- `say` run in a pane of a tmux server other than the team's, with `TEAM_ROLE` unset, now sends as
+  `[from owner]` when that server hosts no team seat: the usual case for an owner who works in tmux and
+  runs the team on a server of its own. 0.4.0 refused whenever another
+  tmux server was among its ancestors. `say` only reads that server: its sessions, and the environment of
+  each and its global one. It refuses, saying why, when a session there or the server's global
+  environment sets `TEAM_ROLE`, when `TMUX` names no server that is its ancestor, when an environment
+  cannot be read, or when more than one other server is above it ([`say`](messaging.md#say)). Labels stay
+  an accident guard, not authenticated.
+
+**`say` waits for a label that reaches the box late** ([#211](../../../issues/211))
+
+- Under load the label could be drawn after `say`'s one look 0.5 s after pasting it: `say` refused, the
+  label stayed in the box, and every later `say` to that seat was refused. `say` now looks again every
+  0.5 s for up to 5 seconds while the box is still empty, and goes on once it holds the label. Still empty
+  then, it refuses as before, clears nothing and keeps its paste record, so `flush` can submit a label that
+  comes in later.
+- A second `say` or `flush` to the same seat now waits up to 20 seconds for the seat's lock, up from 8
+  ([`say` refuses to send](troubleshooting.md#say-refuses-to-send)).
+
+**A `say` stopped by a signal still writes its log line** ([#147](../../../issues/147))
+
+- A `say` stopped by HUP, INT or TERM once it starts delivering writes one record, with the status
+  `INTERRUPTED` and a sixth field naming the signal (`stopped by SIGTERM`), puts a grown window back,
+  releases the seat's lock, says the message may or may not have reached the seat, and exits with 128
+  plus the signal's number. Before, a delivered message could leave no line. In a `say all`, the seats
+  tried before keep their lines and the seats after are not tried. A signal while `say` writes its own
+  record is held until the record is written ([The message log](messaging.md#the-message-log)).
+
+**The SendMessage hook leaves a trace of a call it does not log** ([#303](../../../issues/303))
+
+- When the hook does not write its line in `messages.log`, it appends one to `messages-trace.log` beside
+  it: the time, the sender role, why (`not-regular-file`, `error`, `not-sendmessage`, `signal` or
+  `ruby-failed`) and a short detail. The trace never holds a message, a recipient or a tool response.
+  The hook still prints nothing and exits 0.
+- `status` prints `NOTICE message log: <n> line(s) in the trace of the SendMessage hook, ...` with the
+  time of the last line and the path. Every seat's settings deny `Edit` on the trace, as on the log
+  ([The message log](messaging.md#the-message-log)).
+- The hook's ruby ignores `RUBYOPT`, so no `-d` or `-r` there reaches the trace or loads code into the
+  hook, and a backslash in a trace line is written as `\\`. A `signal` line can follow a line that was
+  written: check the log at that time before counting a message as unlogged ([#808](../../../issues/808)).
+
+**`check` names a project seat whose stops go ungated, or whose folder is another repository's** ([#408](../../../issues/408), [#893](../../../issues/893))
+
+- A role with `gate_on_stop: true` and a project folder gets a `warning:` line when that folder cannot be
+  entered or is not in a git work tree, since `lib/stop_gate.sh` then lets its stops through ungated
+  ([How it behaves](gate.md#how-it-behaves)).
+- A project seat whose folder is in a repository with no origin, or one whose URL does not contain
+  `repo.github`, gets a `note:` line: most likely the team file names the wrong folder. When the
+  repository's config cannot be read for sure, the note says `check` could not tell, and why, a `.git`
+  file that changes while `check` reads it included. `check` reads the `.git` files and the config as
+  files and runs nothing in the folder. Neither line is a refusal.
+
+**The shipped writer leaves room for a project prompt** ([#347](../../../issues/347), [#352](../../../issues/352))
+
+- `roles/writer.md` is 12 lines shorter with no rule lost, so a writer seat stays within the 199-line
+  limit with a `prompts.project` of 15 lines ([Its parts](team-file.md#its-parts)).
+- `fabrikito:start-task` and `fabrikito:ready-for-review` serve a writer who takes assigned
+  documentation issues, as well as an engineer.
+
+**`check` reads `crossSessionInbound` for each seat** ([#330](../../../issues/330), [#826](../../../issues/826))
+
+- `check`'s warning about held messages decided from the seats' permission modes alone. It now reads
+  `crossSessionInbound` for each seat in Claude Code's order: managed settings, the `--settings` file
+  fabrikito writes, the user's `settings.json`, then the seat's project and local settings, which apply
+  over that only when stricter. A seat with a value in force gets a line of its own in place of the
+  warning: with `accept`, its messages are never held and every local session's messages reach it; with
+  `hold` or `refuse`, they are held or refused whatever the modes. A value it does not know, or a file it
+  cannot read, is named, never taken for the default.
+- The mode-based warning now covers only the seats with no value in force, and a line names what `check`
+  read. It does not read server-managed settings or a macOS configuration profile, and says so. It prints
+  the value and the file it came from, never a file's text ([Which messages are held](messaging.md#which-messages-are-held)).
+
+**The stop gate takes the host's run lock** ([#236](../../../issues/236))
+
+- `fabrikito run-exclusive --try` runs its command only when the run lock is free, and otherwise exits 75
+  at once, naming who holds it. The stop gate runs the gate through it. While another run holds the lock,
+  the seat is sent back at once, with each holder's pid, role and since when, told that run is not its
+  to stop, and pointed to `run-exclusive --holders`; that stop does not count toward the gate's tries.
+  Before, the stop gate ran the gate without the lock
+  ([One heavy run at a time](gate.md#one-heavy-run-at-a-time)).
+- A gate command that could not start counts as a failing gate, never a pass.
+
+**A file that cannot be read stops with one line** ([#825](../../../issues/825), [#209](../../../issues/209))
+
+- A team file, host file or prompt file that is there but cannot be read gave a ruby backtrace from every
+  command that loads the team file. Now each stops with one line, `<file> could not be read (<reason>)`,
+  with the path escaped: `status` included, and `up` starts no seat ([Checked at load time](team-file.md#checked-at-load-time)).
+- `up` and `check` read the setup mark, the record of a setup begun and the `.how` note beside a claude
+  copy only when it is a regular file and not a link. A FIFO there held the command, and a link made it
+  decide from another file; both are now taken as a missing file.
+
+**8 GB of RAM is the smallest host** ([#667](../../../issues/667))
+
+- [Requirements](commands.md#requirements) states memory: 8 GB is the minimum for fabrikito itself, its
+  test suite and a team's sessions; a team needs that plus what its project's builds take, and `check`'s
+  memory warnings say when the host falls short. fabrikito's own suite still runs below 8 GB, where a few
+  cases accept the one memory warning such a host rightly gets ([Testing](testing.md)).
 
 **`check`, `status` and `up` show paths escaped** ([#561](../../../issues/561))
 
@@ -414,6 +813,16 @@ beside the running one. The same holds for a move back to `default`.
   their own, now say which folder they could not make. Where `up` and `pause` said the permission change
   failed when the folder could not be made, they now say so ([#759](../../../issues/759),
   [#778](../../../issues/778)).
+- When `up` cannot write into the state folder, it stops with a message of its own that names the step
+  and the path, escaped, instead of the shell's or the tool's error: removing an old file, writing a seat's
+  settings, prompt, kickoff or launch script (and making it read-only or runnable), the tmux server's pid
+  file, and `.how` beside the team's copy of claude. Making the copy's folder and taking group and other
+  permission off it each have their own message. When the pid file cannot be written, that seat still
+  starts, then `up` stops with a non-zero status and starts no later seat ([#790](../../../issues/790)).
+- That message now says to make the folder writable and run the same `up` command again, which starts the
+  seats it did not reach and does the check for a startup dialog and the watcher it left undone. A prompt
+  that fails is named as `could not render or write the prompt <path>`, since either can fail there
+  ([#807](../../../issues/807)).
 
 **The default server is found as tmux finds it** ([#605](../../../issues/605))
 
@@ -459,6 +868,40 @@ beside the running one. The same holds for a move back to `default`.
   a head not in the branch, a local branch of that name elsewhere) refuses that seat alone: the other
   seats start, the record is kept, and `up` exits 1 naming the refused seats. A record with no branch, or
   a worktree that is already there, changes nothing ([Commands](commands.md#the-commands)).
+- `up`'s resume from a record is tighter ([#779](../../../issues/779), [#791](../../../issues/791)):
+  - It takes a record's branch only when the base is a branch of `origin`, the one remote whose URL `up`
+    checks against `repo.github`. With a base on another remote, it resumes no seat on a branch.
+  - It refuses a record whose branch starts with `refs/` in any letter case, or differs from a local
+    branch only in letter case (`Main` beside `main`), which a case-insensitive volume keeps as one ref.
+  - Besides the upstream, it unsets the branch's own push remote (`branch.<name>.pushRemote`), and does
+    both once the setup is done.
+  - If `repo.copy` or `repo.bootstrap` then fails, it deletes the branch it made for the seat while that
+    branch is still at the tip it made it at, and keeps the record. A local branch that was there before is
+    left as it was.
+
+  See [Commands](commands.md#the-commands).
+- `up`'s check for a record's branch that a case-insensitive volume would keep as the same ref as another
+  branch now folds names by Unicode normalization and letter case in any locale, an up-case step included,
+  and leaves out the characters HFS+ ignores ([#793](../../../issues/793),
+  [#823](../../../issues/823)). It compares with the local branches, the remote-tracking branches and,
+  before the fetch, the remote's heads, and with the local and tracking branches again after the fetch
+  ([#806](../../../issues/806)). It errs toward refusing, and a branch name that is not valid UTF-8 is
+  refused. A refusal for a stale tracking branch names `git -C <repo> fetch --prune origin`.
+- [Moving a team to another host](how-it-works.md#moving-a-team-to-another-host) gives the move as six
+  steps, names every key a host file can set and where the state folder may go, and says that the notes and
+  `messages.log` move as written ([#770](../../../issues/770), [#835](../../../issues/835)). An end-to-end
+  case carries a paused team to a second stand-in host and starts it there.
+- When a seat's worktree is registered at a path that is not on disk, as on a checkout copied from another
+  host, `up` says `migrate` has nothing to move there and gives `git worktree prune -n -v`, then
+  `git worktree prune`; it prunes nothing itself. A path it cannot look up is named, with the advice not to
+  prune for it ([#822](../../../issues/822),
+  [Troubleshooting](troubleshooting.md#up-stops-role-already-has-a-worktree-elsewhere)). `migrate` gives
+  the same advice for such a path ([#851](../../../issues/851)).
+- A new Troubleshooting entry,
+  [A seat that could read its worktree now gets "Operation not permitted"](troubleshooting.md#a-seat-that-could-read-its-worktree-now-gets-operation-not-permitted),
+  says how to confirm it from the seat, the recovery (handoff if the seat can still write its note, then
+  `down --yes <role>` and `up <role>`), and why the seat should not go on working in a clone outside the
+  team's worktrees ([#213](../../../issues/213)).
 
 **A host file sets this host's values** ([#768](../../../issues/768), [#782](../../../issues/782))
 
@@ -496,6 +939,11 @@ beside the running one. The same holds for a move back to `default`.
 
 **For contributors**
 
+- In a guarded run (`TMUX_GUARD_DIR` with `TMUX_GUARD_ROOTS`, which `test/e2e.sh` and `test/live-env.sh run` export), `up` starts
+  each seat's pane in a bash that reads no startup file, with the tmux guard first on its `PATH`, and puts
+  the guard first again in the launch script and, through the session start hook, for the Bash tool, so a
+  seat of a live test cannot reach the real tmux server by a login shell's `PATH`
+  ([#353](../../../issues/353)). A team started normally is unchanged.
 - The end-to-end test's plugin check requires a `tools` line in each agent's frontmatter, since an agent
   without one gets every tool, and passes only tools that read (`Read`, `Grep`, `Glob`) unless the check
   lists more for that agent's file. It also refuses a load-time shell form in an agent file, and anything
@@ -553,6 +1001,12 @@ beside the running one. The same holds for a move back to `default`.
   the commit message ([#354](../../../issues/354)).
 - `test/live-env.sh down` stops a team's own server at `<dir>/state/tmux/server`, by its socket, before
   it removes the folder ([#320](../../../issues/320), [Live tests](testing.md#live-tests)).
+- A run of `test/e2e.sh` stopped inside the `live` area leaves none of that area's tmux servers or
+  `test/live-env.sh` environments behind: the cleanup stops every server whose socket is under the scratch
+  folder, and the exit trap brings down each environment the area listed when it made it
+  ([#345](../../../issues/345), [Its own tmux server, and no other](testing.md#its-own-tmux-server-and-no-other)).
+- `CLAUDE.md` says the merge gate's whole run may be the CI whole runs on a `stack/` branch, and names
+  `test/e2e-removes.sh` and `test/e2e-pid-names.sh` in its layout ([#764](../../../issues/764)).
 
 ## Known limits
 

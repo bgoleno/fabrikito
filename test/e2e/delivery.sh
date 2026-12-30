@@ -11,7 +11,7 @@ echo "--- say delivers only to a seat showing its input box"
 # with no numbers and no key hint: any dialog say does not know must fail closed too.
 roles=""
 # em is a seat here too: say takes its sender from TEAM_ROLE=em, which must be a role of the team (#89).
-for r in em pp pm pd ph pu pb pf ps pg px pk pq po pn pz ta tb tc td te tn to pv pw py sa sb sc sd se sf; do roles="$roles  $r: { title: Seat $r, workdir: { type: project, path: $T/proj }, prompt_text: \"$r\" }
+for r in em pp pm pd ph pu pb pf ps pg px pk pq po pn pz ta tb tc td te tn to pv pw py sa sb sc sd se sf dm; do roles="$roles  $r: { title: Seat $r, workdir: { type: project, path: $T/proj }, prompt_text: \"$r\" }
 "; done
 cat > $T/tp.yaml <<Y
 team: tp
@@ -228,6 +228,18 @@ k=$(wc -c < $T/keys-ta.log)
 tall ta ok "$(msg 900)" "a 900-character line (a placeholder with no line count) with its label"
 label_first ta "$k" "[from em] " "the label of the 900-character line is pasted on its own"
 lastsub ta | grep -qE '^❯ \[from em\] \[Pasted text #[0-9]+\]$' && ok "the seat receives the label, then the one-line placeholder" || { bad "label before the one-line placeholder"; lastsub ta; }
+# Long lines to dm, a seat in the default mode at 220x50 (#811). The stand-in draws long pastes as Claude Code
+# 2.1.316 does in every mode, as captured live on #811: a paste past 800 characters as "[Pasted text #N]", and
+# rows wrapped with the 2-space indent, mid-word for a line with no space. Before, only the tall and small
+# modes did; the default mode drew the box as one raw line, and say refused a line wider than the pane.
+tall dm ok "$(msg 4000)" "a 4000-character line to a seat in the default mode (a placeholder, #811)"
+lastsub dm | grep -qE '^❯ \[from em\] \[Pasted text #[0-9]+\]$' && ok "the default-mode seat receives the label, then the placeholder of the 4000-character line (#811)" || { bad "4000-character line to the default-mode seat"; lastsub dm; }
+m3=$(msg 300)
+tall dm ok "$m3" "a 300-character line to a seat in the default mode (two rows of text, #811)"
+tmux capture-pane -p -J -S -60 -t '=tp-dm:' | grep '^❯ ' | tail -1 | grep -qxF "❯ [from em] $m3" && ok "the default-mode seat receives the 300-character line as text (#811)" || { bad "300-character line to the default-mode seat"; lastsub dm; }
+mu="https://example.invalid/$(msg 476 | tr ' ' -)"
+tall dm ok "$mu" "a 500-character line with no space to a seat in the default mode (cut mid-word, #811)"
+tmux capture-pane -p -J -S -60 -t '=tp-dm:' | grep '^❯ ' | tail -1 | grep -qxF "❯ [from em] $mu" && ok "the default-mode seat receives the 500-character line with no space as text (#811)" || { bad "500-character line with no space to the default-mode seat"; lastsub dm; }
 # [from owner] (TEAM_ROLE unset, outside every seat) and [from live-test] go in the same way. The
 # owner's say runs in a pane of the test's own server that is not a seat (say-sender.sh says why: this
 # test may itself run inside a seat, where TEAM_ROLE unset is refused). The pane has the server's environment,
@@ -428,6 +440,120 @@ PATH=$T/kshim:$PATH TEAM_ROLE=em $S -c $T/tp.yaml say se "session gone $(msg 400
 for i in $(seq 1 100); do case "$(tmux display-message -p -t '=tp-se:' '#{window_width}x#{window_height}' 2>/dev/null)" in 220x50) break ;; esac; sleep 0.1; done; sleep 0.5
 tmux kill-session -t '=tp-se'; kill -TERM $ep; wait $ep; erc=$?
 [ $erc = 143 ] && ok "a say stopped with TERM after its seat's session ended exits 143 (the trap runs to its end)" || { bad "TERM after the session ended (rc=$erc)"; cat $T/se.out; }
+# A say stopped by a signal once it starts delivering (#147). One handler, set just before the first delivery, puts a
+# grown window back, writes the message log's record with the status INTERRUPTED and the signal as a sixth field,
+# shows what say held and a notice on say's own stderr, releases the seat's lock and exits with 128 + the signal's
+# number. Each signal is sent while sa's window is grown, during the label's held-up paste; then TERM once to the big
+# seat sc, which is never grown. A background job of a shell without job control ignores INT, and bash cannot trap a
+# signal ignored when it starts, so each say is started with the three signals' default actions put back, as a
+# terminal's Ctrl-C would find them. The signal is sent once the label's paste has begun (sshim147 marks it, then
+# holds it up), so that it lands after the handler is set and while sa is grown (its check before the paste refuses).
+# The notice is printed while say_send's stderr goes to the held file: the case reads it on say's own (tl on #859).
+mkdir -p $T/sshim147 && printf '#!/bin/sh\nv=$1; [ "$v" = -S ] && v=$3\n[ "$v" = paste-buffer ] && { : > %s/paste147; sleep 3; }\nexec %s "$@"\n' \
+  "$T" "$(command -v tmux)" > $T/sshim147/tmux && chmod +x $T/sshim147/tmux
+sig147() { # <signal> <role>: sets rc147, l147 (the log lines this say added) and g147 (the role's geo as the signal went in)
+  local s=$1 r=$2 p i n
+  n=$(wc -l < "$TPS/messages.log"); rm -f "$T/paste147"
+  PATH=$T/sshim147:$PATH TEAM_ROLE=em perl -e '$SIG{$_} = "DEFAULT" for qw(INT HUP TERM); exec @ARGV' $S -c $T/tp.yaml say "$r" "stopped by $s 147" >$T/sig147.out 2>&1 & p=$!
+  for i in $(seq 1 150); do [ -e "$T/paste147" ] && break; sleep 0.1; done
+  sleep 0.5; g147=$(geo "$r"); kill -"$s" $p; wait $p; rc147=$?; sleep 0.5
+  l147=$(tail -n +$((n + 1)) "$TPS/messages.log")
+  tmux send-keys -t "=tp-$r:" C-u; sleep 0.5
+}
+ld147='[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}'
+for sg147 in TERM:143 INT:130 HUP:129; do
+  s147=${sg147%%:*} w147=${sg147#*:}
+  sig147 "$s147" sa
+  [ "$rc147" = "$w147" ] && case $g147 in 220x50*) true ;; *) false ;; esac && [ "$(geo sa)" = "$ga" ] && [ "$(printf '%s\n' "$l147" | wc -l | tr -d ' ')" = 1 ] \
+    && printf '%s\n' "$l147" | grep -qxE "$ld147	em	sa	INTERRUPTED	stopped by $s147 147	stopped by SIG$s147" \
+    && grep -qF "say: stopped by SIG$s147 before it finished; its record is in the message log" $T/sig147.out \
+    && ok "a say stopped with $s147 while sa's window is grown exits $w147, puts the size and window-size back, logs one INTERRUPTED line naming SIG$s147 and says so (#147)" \
+    || { bad "a say stopped with $s147 while the window is grown (rc=$rc147, $g147 at the signal, $(geo sa) after, was $ga)"; printf '%s\n' "$l147"; cat $T/sig147.out; }
+done
+sig147 TERM sc
+[ "$rc147" = 143 ] && [ "$(geo sc)" = "$gc" ] && printf '%s\n' "$l147" | grep -qxE "$ld147	em	sc	INTERRUPTED	stopped by TERM 147	stopped by SIGTERM" \
+  && [ "$(printf '%s\n' "$l147" | wc -l | tr -d ' ')" = 1 ] && grep -qF "say: stopped by SIGTERM before it finished; its record is in the message log" $T/sig147.out \
+  && ok "a say stopped with TERM after its paste to a seat whose window is never grown logs one INTERRUPTED line, says so and exits 143 (#147)" \
+  || { bad "a say stopped with TERM in a big pane (rc=$rc147, $(geo sc), was $gc)"; printf '%s\n' "$l147"; cat $T/sig147.out; }
+# A signal while say writes its own record (tl and sec2 on #859) is held until the record is written and shown, then
+# ends say with its status: one line, the delivered one, never none or two. rshim147's ruby sends TERM to say when
+# log_field runs on the message for the record (after the paste, which sshim147 marks) and holds that run a second,
+# so the signal lands in the record's build; arm147 makes it fire once.
+mkdir -p $T/rshim147 && printf '#!/bin/sh\nfor a; do [ "$a" = "record 147" ] && [ -e %s/paste147 ] && [ -e %s/arm147 ] && { rm -f %s/arm147; kill -TERM "$(cat %s/pid147)"; sleep 1; }; done\nexec %s "$@"\n' \
+  "$T" "$T" "$T" "$T" "$(command -v ruby)" > $T/rshim147/ruby && chmod +x $T/rshim147/ruby
+n=$(wc -l < "$TPS/messages.log"); rm -f "$T/paste147"; : > "$T/arm147"
+PATH=$T/rshim147:$T/sshim147:$PATH TEAM_ROLE=em perl -e '$SIG{$_} = "DEFAULT" for qw(INT HUP TERM); exec @ARGV' $S -c $T/tp.yaml say sc "record 147" >$T/sig147.out 2>&1 & p147=$!
+echo $p147 > "$T/pid147"; wait $p147; rc147=$?; sleep 0.5
+l147=$(tail -n +$((n + 1)) "$TPS/messages.log")
+[ "$rc147" = 143 ] && [ ! -e "$T/arm147" ] && [ "$(printf '%s\n' "$l147" | wc -l | tr -d ' ')" = 1 ] && printf '%s\n' "$l147" | grep -qxE "$ld147	em	sc	delivered	record 147" \
+  && grep -qxF "say: stopped by SIGTERM while it wrote its record; its record is in the message log" $T/sig147.out \
+  && ok "a say given TERM while it writes its own record writes that one line, delivered, then says so and exits 143 (#147)" \
+  || { bad "a say given TERM while it writes its own record (rc=$rc147, armed: $([ -e "$T/arm147" ] && echo yes || echo no))"; printf '%s\n' "$l147"; cat $T/sig147.out; }
+tmux send-keys -t '=tp-sc:' C-u; sleep 0.5; rm -f "$T/arm147"
+# A say all stopped in its third paste: every seat tried before keeps its line, the seat in progress gets the
+# INTERRUPTED line, and no seat after it is tried. A seat takes at most two pastes, so at least one seat comes before.
+printf '#!/bin/sh\nv=$1; [ "$v" = -S ] && v=$3\nif [ "$v" = paste-buffer ]; then n=$(( $(cat %s/pc147 2>/dev/null || echo 0) + 1 )); echo $n > %s/pc147; [ $n = 3 ] && sleep 3; fi\nexec %s "$@"\n' \
+  "$T" "$T" "$(command -v tmux)" > $T/cshim147 && chmod +x $T/cshim147 && mkdir -p $T/cshim && mv $T/cshim147 $T/cshim/tmux
+rm -f "$T/pc147"; n=$(wc -l < "$TPS/messages.log")
+PATH=$T/cshim:$PATH TEAM_ROLE=em perl -e '$SIG{$_} = "DEFAULT" for qw(INT HUP TERM); exec @ARGV' $S -c $T/tp.yaml say all "all stopped 147" >$T/sig147.out 2>&1 & ap=$!
+for i in $(seq 1 300); do [ "$(cat "$T/pc147" 2>/dev/null)" = 3 ] && break; sleep 0.1; done
+sleep 1; kill -TERM $ap; wait $ap; arc=$?; sleep 0.5
+al=$(tail -n +$((n + 1)) "$TPS/messages.log"); an=$(printf '%s\n' "$al" | wc -l | tr -d ' ')
+[ "$arc" = 143 ] && [ "$an" -ge 2 ] \
+  && [ -z "$(printf '%s\n' "$al" | sed '$d' | grep -v -E "^$ld147	em	all:[a-z0-9]+	(delivered|NOT-DELIVERED)	all stopped 147(	[^	]+)?\$")" ] \
+  && printf '%s\n' "$al" | tail -1 | grep -qxE "$ld147	em	all:[a-z0-9]+	INTERRUPTED	all stopped 147	stopped by SIGTERM" \
+  && grep -qF "say: stopped by SIGTERM before it finished" $T/sig147.out \
+  && { ! printf '%s\n' "$al" | grep -q "	NOT-DELIVERED	" || grep -q "^not delivered: " $T/sig147.out; } \
+  && ok "a say all stopped with TERM keeps a line for every seat it tried, logs INTERRUPTED for the seat in progress, and shows what it held (#147)" \
+  || { bad "a say all stopped with TERM (rc=$arc, $an lines)"; printf '%s\n' "$al" | cut -c1-140; cat $T/sig147.out; }
+for r in $(ruby $SRC/lib/team_config.rb $T/tp.yaml ids); do tmux send-keys -t "=tp-$r:" C-u 2>/dev/null; done
 $S -c $T/tp.yaml down --yes >/dev/null 2>&1
+
+echo "--- status lists the seats not at their input box first (#232)"
+# A team of its own (sw), in a state folder of its own (#694): swa and swb start at their input box, swc is
+# never started. Then swa gets the permission prompt pp shows above (the stand-in draws a dialog file in
+# place of the box), and status must list it first, under its heading, with the attach command, and list
+# neither swb (at its box) nor swc (down). Before that, with every running seat at its box, status prints
+# no such section at all.
+cat > $T/sw.yaml <<Y
+team: sw
+repo: { path: $T/repo, github: local/origin.git }
+project: { name: TestBoard, url: "https://github.com/users/x/projects/9" }
+storage: { volume: $VOL, root: $ROOT }
+sessions: { prefix: sw, claude: { wrapper: $T/bin/wrap } }
+roles:
+  swa: { title: Seat swa, workdir: { type: project, path: $T/proj }, prompt_text: "swa" }
+  swb: { title: Seat swb, workdir: { type: project, path: $T/proj }, prompt_text: "swb" }
+  swc: { title: Seat swc, workdir: { type: project, path: $T/proj }, prompt_text: "swc" }
+Y
+TEAM_STATE_DIR=$T/state-sw
+TEAM_VIEW=0 $S -c $T/sw.yaml up --no-view swa swb >/dev/null 2>&1; sleep 2
+sw0=$($S -c $T/sw.yaml status 2>&1)
+cp $T/fake-pp-prompt.txt $T/fake-swa-prompt.txt; tmux send-keys -t '=sw-swa:' C-l; sleep 0.5
+sw1=$($S -c $T/sw.yaml status 2>&1)
+echo "$sw0" | grep -qE '^swa .* sw-swa +up ' && echo "$sw0" | grep -qE '^swc .* sw-swc +down ' \
+  && tmux capture-pane -p -t '=sw-swa:' | grep -qF 'Do you want to proceed?' || bad "test setup (#232): swa and swb up and swc down, then swa at the permission prompt"
+! echo "$sw0" | grep -qF 'not at their input box' && ! echo "$sw0" | grep -qF 'not at its input box' \
+  && ok "status with every running seat at its input box prints no section of seats not at their input box (#232)" || { bad "status with every running seat at its box (#232)"; echo "$sw0" | head -4; }
+# The attach command names the team file (-c): without it, attach reads teams/team.yaml (tl on #887).
+sw1l2=$(echo "$sw1" | sed -n 2p)
+case $sw1l2 in "swa: not at its input box: "*"fabrikito -c $T/sw.yaml attach swa") sw1ok=1 ;; *) sw1ok=0 ;; esac
+[ "$(echo "$sw1" | sed -n 1p)" = "Seats not at their input box (may be waiting on you):" ] && [ $sw1ok = 1 ] \
+  && ok "status lists a seat at a permission prompt first, under its own heading, with the command to attach to it (#232)" || { bad "status lists a seat at a permission prompt first (#232)"; echo "$sw1" | head -4; }
+[ "$(echo "$sw1" | grep -c 'not at its input box')" = 1 ] && ! echo "$sw1" | grep -qE '^swb: ' \
+  && ok "status does not list a running seat at its input box beside one at a prompt (#232)" || { bad "status lists a seat at its box (#232)"; echo "$sw1" | grep -F 'input box'; }
+! echo "$sw1" | grep -qE '^swc: ' && echo "$sw1" | grep -qE '^swc .* sw-swc +down ' \
+  && ok "status does not list a seat that is down among the seats not at their input box (#232)" || { bad "status lists a down seat as not at its box (#232)"; echo "$sw1" | grep -F 'swc'; }
+# up's own line for a seat that starts at a dialog names the team file too: swc starts at the same prompt.
+cp $T/fake-pp-prompt.txt $T/fake-swc-prompt.txt
+swu=$(TEAM_VIEW=0 $S -c $T/sw.yaml up --no-view swc 2>&1)
+tmux capture-pane -p -t '=sw-swc:' | grep -qF 'Do you want to proceed?' || bad "test setup (#232): swc started at the permission prompt"
+case $swu in
+  *"ATTENTION swc is not at its input box (a startup dialog?): "*"fabrikito -c $T/sw.yaml attach swc, answer it"*)
+    ok "up's line for a seat at a startup dialog gives an attach command that names the team file (#232)" ;;
+  *) bad "up's line for a seat at a startup dialog (#232)"; echo "$swu" | grep -F ATTENTION ;;
+esac
+$S -c $T/sw.yaml down --yes >/dev/null 2>&1; rm "$T/fake-swa-prompt.txt" "$T/fake-swc-prompt.txt"
+
 TEAM_STATE_DIR=$T/state
 e2e_end=delivery # the last line: test/e2e.sh checks that the file ran to here
