@@ -1838,6 +1838,130 @@ mk "args: [--agents, '$AGC905']"; out=$(TEAM_STATE_DIR=$T/state-905 $S -c $T/v.y
   && ok "up refuses an --agents value that does not parse before it starts or writes anything (#905)" || { bad "up with an --agents value that does not parse (rc=$rc)"; echo "$out" | tail -2; }
 # An up that was not refused (the code before #905) started the seat: stop it, so later cases find no session of theirs taken.
 ! tmux has-session -t '=tv-em:' 2>/dev/null || TEAM_STATE_DIR=$T/state-905 $S -c $T/v.yaml down --yes >/dev/null 2>&1
+# What the MCP check refuses (an --agents value, a server's name or definition, a role's grant) stops check and
+# up. The commands that stop, list or message a running team read no MCP data (only up writes a seat's MCP
+# config), so they print the refusal as a warning and go on (#933): a team whose file gained such a value while
+# it ran can still be listed, messaged and stopped.
+# warn933 <what> <the refusal's first words> <mk args...>: the form of validate those commands run
+# (--missing-project-ok) passes and prints the refusal as a warning; the form check and up run refuses it.
+N933='This command goes on; up, migrate and check refuse'
+v933() { TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/v.yaml validate "$@" 2>&1; }
+warn933() {
+  local what=$1 msg=$2 wo wrc ro rrc; shift 2; mk "$@"
+  wo=$(v933 --missing-project-ok); wrc=$?
+  ro=$(v933); rrc=$?
+  if [ $wrc = 0 ] && echo "$wo" | grep -F -- "warning: $msg" | grep -qF "$N933" && ! echo "$wo" | grep -qF "team config error" \
+    && [ $rrc != 0 ] && echo "$ro" | grep -qF -- "team config error: $msg" && ! echo "$ro" | grep -qF "warning: $msg"; then
+    ok "$what: a warning for the commands that stop, list or message a running team, a refusal for check and up (#933)"
+  else bad "$what: a warning for the commands that reach a running team, a refusal for check and up (#933) (rc=$wrc, $rrc)"; echo "$wo" | tail -2; echo "$ro" | tail -1; fi
+}
+warn933 "--agents with a value that does not parse" "sessions.claude.args: the --agents value '" "args: [--agents, '$AGC905']"
+warn933 "--agents with a list as its value" "sessions.claude.args: the --agents value '[{\"own\":{\"command\":\"x\"}}]' is JSON but not an object" "args: [--agents, '[{\"own\":{\"command\":\"x\"}}]']"
+warn933 "--agents with an agent that defines a server inline" "sessions.claude.args: --agents gives the agent 'r' a server of its own" "args: [--agents, '$AG242']"
+warn933 "--agents with mcpServers as a mapping for the whole value" "sessions.claude.args: --agents has an mcpServers for the whole value" "args: [--agents, '{\"mcpServers\":{\"own\":{\"command\":\"x\"}},\"r\":{\"description\":\"d\",\"prompt\":\"p\"}}']"
+warn933 "a server name that a permission rule cannot hold" "mcp_servers: the name 'a b' must match" "" 'mcp_servers: { "a b": { command: x } }'
+warn933 "a server named browser" "mcp_servers.browser: the name is reserved" "" "mcp_servers: { browser: { command: x } }"
+warn933 "a server with neither a command nor a url" "mcp_servers.probe must be a mapping with a command or a url" "" "mcp_servers: { probe: { args: [x] } }"
+warn933 "an unknown server in a role's mcp list" "roles.em.mcp: unknown server 'nope'" "" "$MS242" ", mcp: [nope]"
+warn933 "inherit inside a role's mcp list" "roles.em.mcp: 'inherit' is not a server name" "" "$MS242" ", mcp: [inherit]"
+warn933 "a role that grants a server and denies it" "roles.em.mcp grants 'probe', and roles.em deny has \"mcp__probe__*\"" "" "$MS242" ", mcp: [probe], $(rule deny '"mcp__probe__*"')"
+warn933 "a grant of a server the team denies" "roles.em.mcp grants 'probe', and team deny has \"mcp__probe\"" "" "$MS242"$'\n'"$(rule deny '"mcp__probe"')" ", mcp: [probe]"
+# The account tools' refusal (#897) is one of the MCP check's own, so it is a warning for those commands too.
+warn933 "an account tool granted beside a team deny of it" "roles.em.mcp grants 'Artifact', and team deny has \"Artifact\": a deny wins, so the seat would not have the tool" "" "$(rule deny Artifact)" ", mcp: [Artifact]"
+warn933 "mcp_no_ask naming a server" "roles.em.mcp_no_ask takes only [browser]" "" "$MS242" ", mcp: [probe], mcp_no_ask: [probe]"
+warn933 "mcp_no_ask without the browser grant" "roles.em.mcp_no_ask: [browser] needs browser in roles.em.mcp" "" "$MS242" ", mcp: [probe], mcp_no_ask: [browser]"
+# Only the MCP check is turned into a warning, and only its first refusal: a refusal of another check after it
+# still stops those commands, and so does one with no MCP refusal beside it. A valid file prints nothing.
+mk "args: [--settings, x]" "" ", mcp: [nope]"; out=$(v933 --missing-project-ok); rc=$?
+[ $rc != 0 ] && echo "$out" | grep -F "warning: roles.em.mcp: unknown server 'nope'" | grep -qF "$N933" && echo "$out" | grep -F "team config error: " | grep -qF -- "--settings" \
+  && ok "a refusal of another check after the MCP check's warning still stops the commands that reach a running team (#933)" || { bad "a refusal of another check after the MCP check's warning (#933) (rc=$rc)"; echo "$out" | tail -2; }
+mk "effort: bogus"; out=$(v933 --missing-project-ok); rc=$?
+[ $rc != 0 ] && echo "$out" | grep -qF "team config error: " && ! echo "$out" | grep -qF "$N933" \
+  && ok "a refusal that is not the MCP check's still stops the commands that reach a running team (#933)" || { bad "a refusal that is not the MCP check's, for the commands that reach a running team (#933) (rc=$rc)"; echo "$out" | tail -2; }
+# A key of the wrong shape is refused where it is read, by whichever check reads it first, and other checks read
+# the same keys: it stays a refusal for those commands, with no warning that says the command goes on.
+# shape933 <what> <the refusal> <mk args...>
+shape933() {
+  local what=$1 msg=$2 so src; shift 2; mk "$@"
+  so=$(v933 --missing-project-ok); src=$?
+  [ $src != 0 ] && echo "$so" | grep -qF -- "team config error: $msg" && ! echo "$so" | grep -qF "$N933" \
+    && ok "$what: still a refusal, with no warning, for the commands that reach a running team (#933)" || { bad "$what: still a refusal for the commands that reach a running team (#933) (rc=$src)"; echo "$so" | tail -2; }
+}
+shape933 "a role's mcp that is neither inherit nor a list" "roles.em.mcp must be 'inherit' or a list of server names" "" "$MS242" ", mcp: probe"
+shape933 "mcp_servers that is not a mapping" "'mcp_servers' must be a mapping of server names" "" "mcp_servers: [probe]"
+shape933 "permissions that is not a mapping, beside a grant" "permissions must be a mapping of deny, ask and allow lists" "" "$MS242"$'\n'"permissions: 5" ", mcp: [probe]"
+shape933 "args that is not a list" "'sessions.claude.args' must be a list" "args: 5"
+# The same shape beside an MCP refusal that the check reaches first (sec and tl on #933): no other check of
+# validate reads mcp_servers, so the form those commands run reads it before it takes any refusal back.
+shape933 "mcp_servers that is not a mapping, beside an --agents value that does not parse" "'mcp_servers' must be a mapping of server names" "args: [--agents, '$AGC905']" "mcp_servers: [probe]"
+mk "" "$MS242" ", mcp: [probe]"; out=$(v933 --missing-project-ok); rc=$?
+[ $rc = 0 ] && [ -z "$out" ] && ok "a valid file with a grant gives the commands that reach a running team no warning (#933)" || { bad "a valid file with a grant, for the commands that reach a running team (#933) (rc=$rc)"; echo "$out" | tail -2; }
+# A running team of its own (prefix tn, two seats), started from a valid file that then gains each refused
+# --agents form, and a grant of an unknown server: status lists the seats, down --yes stops them, and each prints
+# the warning, which names the key and, where the refusal is about a role, the role. up and check still refuse.
+# mk933 <sessions.claude body> <extra keys for role a>: that team's file.
+mkdir -p $T/p933a $T/p933b
+mk933() {
+  { printf 'team: tn\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\n' "$T"
+    printf 'storage: { volume: %s, root: %s }\nsessions: { prefix: tn, claude: { %s } }\nroles:\n' "$VOL" "$ROOT" "${1:-}"
+    printf '  a: { title: R a, workdir: { type: project, path: %s/p933a }, prompt_text: "p" %s }\n' "$T" "${2:-}"
+    printf '  b: { title: R b, workdir: { type: project, path: %s/p933b }, prompt_text: "p" }\n' "$T"
+  } > $T/n.yaml
+}
+ns933() { TEAM_STATE_DIR=$T/state-933 $S -c $T/n.yaml "$@"; }
+# up933: a seat of the team is up. warned933 <output>: it holds the warning for this form, with the form's second part.
+up933() { tmux has-session -t '=tn-a:' 2>/dev/null || tmux has-session -t '=tn-b:' 2>/dev/null; }
+warned933() { echo "$1" | grep -F -- "warning: $n_msg" | grep -F -- "$n_also" | grep -qF "$N933"; }
+for n_f in unparsed inline list whole grant; do
+  n_c='' n_r=''
+  case $n_f in
+    unparsed) n_what="an --agents value that does not parse"; n_c="args: [--agents, '$AGC905']"
+      n_msg="sessions.claude.args: the --agents value '"; n_also='does not parse as JSON, so fabrikito cannot check its agents for a server of their own, and roles.a does not say mcp: inherit' ;;
+    inline) n_what="an --agents value with an agent's inline server"; n_c="args: [--agents, '$AG242']"
+      n_msg="sessions.claude.args: --agents gives the agent 'r' a server of its own"; n_also='--strict-mcp-config does not hold back' ;;
+    list) n_what="an --agents value that is a list"; n_c="args: [--agents, '[{\"own\":{\"command\":\"x\"}}]']"
+      n_msg="sessions.claude.args: the --agents value '"; n_also='is JSON but not an object, so fabrikito cannot check its agents for a server of their own, and roles.a does not say mcp: inherit' ;;
+    whole) n_what="an --agents value with mcpServers for the whole value"; n_c="args: [--agents, '{\"mcpServers\":{\"own\":{\"command\":\"x\"}},\"r\":{\"description\":\"d\",\"prompt\":\"p\"}}']"
+      n_msg="sessions.claude.args: --agents has an mcpServers for the whole value"; n_also='roles.a does not say mcp: inherit' ;;
+    grant) n_what="a grant of an unknown server"; n_r=", mcp: [nope]"
+      n_msg="roles.a.mcp: unknown server 'nope'"; n_also='mcp_servers has: none' ;;
+  esac
+  mk933; ns933 up --no-view >/dev/null 2>&1
+  tmux has-session -t '=tn-a:' 2>/dev/null && tmux has-session -t '=tn-b:' 2>/dev/null || bad "test setup (#933): up did not start tn-a and tn-b before $n_what"
+  mk933 "$n_c" "$n_r"
+  n_out=$(ns933 status 2>&1); n_rc=$?
+  [ $n_rc = 0 ] && warned933 "$n_out" && ! echo "$n_out" | grep -qF "team config error" && echo "$n_out" | grep -qE '^a +R a +tn-a +up ' && echo "$n_out" | grep -qE '^b +R b +tn-b +up ' \
+    && ok "status with $n_what in the team file: warns and lists the running seats (#933)" || { bad "status with $n_what in the team file (#933) (rc=$n_rc)"; echo "$n_out" | tail -3; }
+  # Once, for the first form: each of the other commands shows it went on in its own way, as for a seat's
+  # missing folder (#410, the launch area): say, titles and view --print succeed, down lists the seats it would
+  # kill, flush reaches its own check, and attach, with no terminal here, reaches tmux with no refusal of
+  # fabrikito's own.
+  if [ $n_f = unparsed ]; then
+    for n_cmd in "say b hello-933" "flush b" "titles" "view --print" "down" "attach b"; do
+      n_out=$(TEAM_ROLE=a ns933 $n_cmd 2>&1 </dev/null); n_rc=$?
+      case $n_cmd in
+        flush*) echo "$n_out" | grep -q '^not flushed: ' ;;
+        attach*) ! echo "$n_out" | grep -q '^error: ' ;;
+        down) [ $n_rc = 0 ] && echo "$n_out" | grep -qF "would kill a (tn-a)" ;;
+        *) [ $n_rc = 0 ] ;;
+      esac && warned933 "$n_out" && ! echo "$n_out" | grep -qF "team config error" \
+        && ok "$n_cmd with $n_what in the team file: warns and goes on (#933)" || { bad "$n_cmd with $n_what in the team file (#933) (rc=$n_rc)"; echo "$n_out" | tail -3; }
+    done
+  fi
+  n_out=$(ns933 down --yes 2>&1); n_rc=$?
+  [ $n_rc = 0 ] && warned933 "$n_out" && ! echo "$n_out" | grep -qF "team config error" && ! up933 \
+    && ok "down --yes with $n_what in the team file: warns and stops every seat (#933)" || { bad "down --yes with $n_what in the team file (#933) (rc=$n_rc)"; echo "$n_out" | tail -3; }
+  # A down that refused (the code before #933) left the seats up: stop them from the valid file, so up below
+  # is asked to start a team that is not running.
+  if up933; then mk933; ns933 down --yes >/dev/null 2>&1; mk933 "$n_c" "$n_r"; fi
+  for n_cmd in "up --no-view" "check"; do
+    n_out=$(ns933 $n_cmd 2>&1 </dev/null); n_rc=$?
+    [ $n_rc != 0 ] && echo "$n_out" | grep -F -- "team config error: $n_msg" | grep -qF -- "$n_also" && ! echo "$n_out" | grep -qF "$N933" && ! up933 \
+      && ok "$n_cmd with $n_what in the team file: refuses, and starts no seat (#933)" || { bad "$n_cmd with $n_what in the team file (#933) (rc=$n_rc)"; echo "$n_out" | tail -3; }
+  done
+  ! up933 || { mk933; ns933 down --yes >/dev/null 2>&1; }
+done
+rm -rf "$T/state-933"
 # m242args: role em's claude arguments on one line. m242rules <list>: its rules, one per line. m242cfg: its MCP
 # config file's text (nothing for a seat that gets no file). m242line: its mcp line in check.
 m242args() { TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/v.yaml claude_args em | tr '\n' ' '; }

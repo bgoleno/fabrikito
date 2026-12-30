@@ -16,7 +16,7 @@
 #   view [--print]             open a new iTerm tab with every running seat in a pane: the primary seat
 #                              (display.primary, default the first role) on the left at full height, the others
 #                              in rows on the right; the window is sized to its screen (display.window)
-#   status                     which seats are up, and where each one works
+#   status [--idle]            which seats are up, and where each one works (--idle: the seats without work only)
 #   say <role|all> <message>   type a message into a seat's input box (seats use SendMessage; this is the fallback)
 #   flush <role>               submit, with one Enter, a message fragment say itself left in a seat's input box
 #   attach <role>              attach your terminal to a seat (detach: ctrl-b d)
@@ -296,7 +296,8 @@ cfg() { ruby "$RB" "$CONFIG" "$@"; }
 # Every command validates the file first: a typo or a missing prompt stops here, not after
 # half a team has started. A project seat's folder that is not there (a volume that is not mounted)
 # stops up, migrate and check, which would make or start something there or say all is well, but not
-# the commands that stop, list or message a running team: they warn and go on (#410).
+# the commands that stop, list or message a running team: they warn and go on (#410). The same for what
+# the MCP check refuses (a grant, a server's name, an --agents value): those commands read no MCP data (#933).
 case ${1:-} in
   down | status | say | flush | attach | view | titles | notify) cfg validate --missing-project-ok ;;
   *) cfg validate ;;
@@ -778,24 +779,45 @@ memw_ours() {
 # memw_sid: the id of this team's memory watcher session (named exactly <prefix>-watch, and memw_ours); nothing,
 # and status 1, when it is not running.
 memw_sid() { local id; id=$(name_sid "$MEMW_SESS") && memw_ours "$id" && printf '%s\n' "$id"; }
-# memw_pane: "<pane_dead> <pane_pid> <pane_tty>" of the memory watcher's pane, the first of its session: the lowest
-# pane id, new-session's (ids only grow on a server). Read over every window of the session (-s): without -s,
-# list-panes reads only the current window, so a window the owner opens there would stand for the watcher's (tl on
-# #885). Status 1 when the session is not running or not this team's watcher's (memw_sid), 2 when its panes could
-# not be read. A live pane has a pid; a dead one may have none: tmux 3.8 gives a dead pane an empty pane_pid.
+# memw_pane: "<pane_dead> <pane_pid> <pane_tty>" of the memory watcher's pane: the pane whose id memw_ensure
+# recorded in the session's environment (TEAM_WATCH_PANE) when it started the session. Pane ids are never reused
+# on a server, so no other pane can take the id. Not the lowest pane id of the session: once the watcher's pane is
+# gone (it ended, and no remain-on-exit kept it), a window the owner opened there keeps the session, and its pane
+# would stand for the watcher's, for status, for up (which would never start the watcher again) and for say's
+# check of the label fabrikito (sec and tl on #885). Read over every window of the session (-s).
+# Status 1 when the session is not running or not this team's watcher's (memw_sid), 2 when its environment or its
+# panes could not be read, 3 when none of its panes is the watcher's: the recorded pane is gone, or the session
+# has no record (a session started before the record, or one whose record up could not write and so ended). A live
+# pane has a pid; a dead one may have none: tmux 3.8 gives a dead pane an empty pane_pid.
 memw_pane() {
-  local id out
+  local id env wp="" line out pid
   id=$(memw_sid) || return 1
+  env=$(tmux_call -u show-environment -t "$id" 2>/dev/null) || return 2
+  while IFS= read -r line; do
+    case $line in TEAM_WATCH_PANE=*) wp=${line#*=} ;; esac
+  done <<<"$env"
+  case $wp in '%' | %*[!0123456789]*) return 3 ;; %*) ;; *) return 3 ;; esac
   out=$(tmux_call list-panes -s -t "$id:" -F '#{pane_id} #{pane_dead} #{pane_pid} #{pane_tty}' 2>/dev/null) || return 2
-  out=$(printf '%s\n' "$out" | sed -n -e 's/^%\([0-9][0-9]*\) \(0 [1-9][0-9]* .*\)$/\1 \2/p' -e 's/^%\([0-9][0-9]*\) \(1 [0-9]* .*\)$/\1 \2/p' | sort -n -k1,1 | head -1)
-  [ -n "$out" ] || return 2
-  printf '%s\n' "${out#* }"
+  while IFS= read -r line; do
+    [ "${line%% *}" = "$wp" ] || continue
+    line=${line#* }
+    pid=${line#? }; pid=${pid%% *}
+    case $line in
+      '0 '*) case $pid in '' | 0* | *[!0123456789]*) return 2 ;; esac ;;
+      '1 '*) case $pid in *[!0123456789]*) return 2 ;; esac ;;
+      *) return 2 ;;
+    esac
+    printf '%s\n' "$line"
+    return 0
+  done <<<"$out"
+  return 3
 }
 # memw_pid: the pid of the memory watcher's process, its pane's own: its command execs into ruby (memw_ensure).
 # Status 1 when its session is not running or its pane is dead: a remain-on-exit (the user's tmux config, or set
 # on the window) keeps the session after the watcher ends, with the ended pid in pane_pid, so that pid alone does
 # not say it runs (tl on #876). Status 2 when its panes could not be read: that says nothing of the watcher, so
-# up does not end its session for it and status does not call its pane dead (tl on #885).
+# up does not end its session for it and status does not call its pane dead (tl on #885). Status 3 when no pane of
+# its session is the watcher's (memw_pane): up ends that session too, and starts the watcher again.
 memw_pid() {
   local line
   line=$(memw_pane) || return $?
@@ -831,9 +853,10 @@ memw_ensure() {
     mrc=0; memw_pid >/dev/null || mrc=$?
     [ $mrc = 0 ] && return 0
     [ $mrc = 2 ] && { echo "warning: the panes of the memory watcher's session $MEMW_SESS could not be read, so up leaves the session as it is; $SELF_Q -c $CONFIG_Q status shows it" >&2; return 0; }
-    # Its pane is dead (memw_pid): the session is this team's watcher's (memw_sid checked it), and holds no
-    # process, so up ends it and starts the watcher again in a new one.
-    tmux_call kill-session -t "$mid" 2>/dev/null || { echo "warning: the memory watcher's session $MEMW_SESS holds a dead pane, and up could not end it; $SELF_Q -c $CONFIG_Q up tries again" >&2; return 0; }
+    # Its pane is dead, or gone (memw_pid, status 1 or 3): the session is this team's watcher's (memw_sid checked
+    # it), and holds no watcher, so up ends it, with any other window opened there, and starts the watcher again
+    # in a new one.
+    tmux_call kill-session -t "$mid" 2>/dev/null || { echo "warning: the memory watcher's session $MEMW_SESS holds no live watcher pane, and up could not end it; $SELF_Q -c $CONFIG_Q up tries again" >&2; return 0; }
   fi
   ruby=$(command -v ruby) && iv=$(cfg watch_interval) && lim=$(cfg watch_limits) || { echo "warning: could not start the memory watcher (ruby, or the team file's limits, could not be read); $SELF_Q -c $CONFIG_Q up starts it again" >&2; return 0; }
   sreal=$(real_path "$STATE") || sreal=$STATE
@@ -842,14 +865,26 @@ memw_ensure() {
   senv=(-e TEAM_MEMORY_WATCH=1 -e BASH_ENV= -e ENV= -e "TEAM_CONFIG=$CONFIG" -e "TEAM_CONFIG_HEX=$fhex" -e "TEAM_SCRIPT=$SELF" ${TEAM_STATE_DIR+-e "TEAM_STATE_DIR=$STATE"}
     -e "TEAM_STATE_REAL=$sreal" -e "TEAM_STATE_HEX=$shex" -e "TEAM_GITHUB=$GITHUB"
     -e "TEAM_WATCH_RUBY=$ruby" -e "TEAM_WATCH_RB=$HERE/lib/resources.rb" -e "TEAM_WATCH_STATE=$STATE" -e "TEAM_WATCH_INTERVAL=$iv" -e "TEAM_WATCH_LIMITS=$lim")
-  local cmd='exec "$TEAM_WATCH_RUBY" --disable-gems --disable=rubyopt "$TEAM_WATCH_RB" watch' st=0
+  local cmd='exec "$TEAM_WATCH_RUBY" --disable-gems --disable=rubyopt "$TEAM_WATCH_RB" watch' st=0 ids nsid npane
   if [ -n "$guard" ]; then
-    PATH="$guard:$PATH" tmux_call new-session -d -s "$MEMW_SESS" -c "$STATE" -x 200 -y 20 "${senv[@]}" \
+    ids=$(PATH="$guard:$PATH" tmux_call new-session -d -P -F '#{session_id} #{pane_id}' -s "$MEMW_SESS" -c "$STATE" -x 200 -y 20 "${senv[@]}" \
       -e "PATH=$guard:$PATH" -e "TMUX_GUARD_DIR=$guard" -e "TMUX_GUARD_ROOTS=$TMUX_GUARD_ROOTS" -e PROMPT_COMMAND= \
       ${TMUX_GUARD_REAL+-e "TMUX_GUARD_REAL=$TMUX_GUARD_REAL"} ${TMUX_GUARD_LOG+-e "TMUX_GUARD_LOG=$TMUX_GUARD_LOG"} \
-      "$BASH" --noprofile --norc -c "$cmd" 2>/dev/null || st=1
+      "$BASH" --noprofile --norc -c "$cmd" 2>/dev/null) || st=1
   else
-    tmux_call new-session -d -s "$MEMW_SESS" -c "$STATE" -x 200 -y 20 "${senv[@]}" "exec bash -c '$cmd'" 2>/dev/null || st=1
+    ids=$(tmux_call new-session -d -P -F '#{session_id} #{pane_id}' -s "$MEMW_SESS" -c "$STATE" -x 200 -y 20 "${senv[@]}" "exec bash -c '$cmd'" 2>/dev/null) || st=1
+  fi
+  # The watcher's pane id goes into its session's environment (memw_pane reads it there), as soon as tmux gives it.
+  # A session where it could not be written would never read as the watcher's: up ends it and says so.
+  if [ $st = 0 ]; then
+    nsid=${ids%% *}; npane=${ids#* }
+    case $npane in '%' | %*[!0123456789]*) npane="" ;; %*) ;; *) npane="" ;; esac
+    if ! session_id_ok "$nsid" || [ -z "$npane" ] || ! tmux_call set-environment -t "$nsid" TEAM_WATCH_PANE "$npane" 2>/dev/null; then
+      session_id_ok "$nsid" || nsid=$(memw_sid) || nsid=""
+      [ -z "$nsid" ] || tmux_call kill-session -t "$nsid" 2>/dev/null
+      echo "warning: up could not record the memory watcher's pane in its session $MEMW_SESS, and ended that session; $SELF_Q -c $CONFIG_Q up starts it again" >&2
+      return 0
+    fi
   fi
   if [ $st = 0 ]; then
     echo "start  memory watcher -> tmux session $MEMW_SESS (every ${iv}s; its log: $(log_field "$STATE")/resources.log)"
@@ -2673,8 +2708,35 @@ cmd_view() {
   fi
 }
 
+# idle_section: status's "Seats without work" (#316): the seats that are up, idle by their turn record, and whose
+# progress note does not say working, or says it while idle past display.idle_after (lib/team_config.rb idle_seats
+# decides and writes the lines). Nothing when there is none. Read from files and has-session only: no seat is
+# asked anything. When the lines cannot be worked out it says so, and returns 1: an empty section would read as
+# "every seat has work". A session with a seat's name that is another team's (foreign_session) is left out: its turn
+# record and note here are not that session's, and the table's NOTICE names it. foreign_session only reads (one
+# show-environment for a session that is there). idle_section [--own <role>...]: plain status passes the seats it
+# has already found up and this team's (--own, possibly none), so each session is asked once per status (#889);
+# status --idle passes nothing and asks here.
+idle_section() {
+  local r up="" out
+  if [ "${1:-}" = --own ]; then
+    shift; up="$*"
+  else
+    for r in $ROLES; do alive "$r" && [ -z "$(foreign_session "$r")" ] && up="$up $r"; done
+  fi
+  [ -n "$up" ] || return 0
+  # shellcheck disable=SC2086 # the role list is split on purpose
+  out=$(cfg idle_seats $up 2>/dev/null) || { echo "Seats without work: could not be worked out (lib/team_config.rb idle_seats failed)"; return 1; }
+  [ -z "$out" ] || printf '%s\n' "$out"
+}
+
 cmd_status() {
   local r sess where d dq pid own=""
+  case ${1:-} in
+    '') ;;
+    --idle) [ $# = 1 ] || die "status --idle takes nothing after it"; idle_section; return ;;
+    *) die "status takes no argument but --idle (the seats without work only)" ;;
+  esac
   # The team's own server (#320): its socket, and whether a server answers there, with its pid. has-session
   # comes first, so with no server status still makes no call but has-session and each seat's lookup (see below).
   if [ -n "$OWN_SOCK_DIR" ]; then
@@ -2684,7 +2746,21 @@ cmd_status() {
       echo "tmux server: $(log_field "$TMUX_SOCK"), not running"
     fi
   fi
-  status_not_at_box
+  # STATE says up for any session with the seat's name. One that is another team's (foreign_session)
+  # gets a notice, since up, down, say, flush, attach, view and titles will all refuse it: the
+  # reader learns that here, before a say. status still only reads, and asks this only of a session
+  # that is there: for a seat that is down, and when tmux cannot be reached at all, it makes no call
+  # but has-session and seat_sid's display-message, which only read (a case of the tests' tmux guard
+  # holds status to that). Asked once per status, here: the seats not at their input box, the seats without
+  # work and drift_notices take this team's seats from it (#889: each asking again cost about 2 s per pass
+  # with 12 seats); the notices are printed after the table, where they were.
+  local foreign=""
+  for r in $ROLES; do
+    alive "$r" || continue
+    d=$(foreign_session "$r"); if [ -z "$d" ]; then own="$own $r"; else foreign="${foreign}NOTICE $r: $d"$'\n'; fi
+  done
+  # shellcheck disable=SC2086 # the role list is split on purpose
+  status_not_at_box $own
   # TURN (#315): what the seat's turn-state hook last recorded (lib/turn_state.rb show), for a seat that is up:
   # working or idle with its age, "no event" for one that reads working with no event for 15 minutes, ? with no
   # record; - for a seat that is down. Read from files: no tmux call more, and nothing is typed into a pane.
@@ -2692,6 +2768,9 @@ cmd_status() {
   local turns turn
   # shellcheck disable=SC2086 # the role list is split on purpose
   turns=$(ruby --disable-gems "$HERE/lib/turn_state.rb" show "$STATE" $ROLES 2>/dev/null) || turns=""
+  # The seats without work first (#316), above the table, so the reader who looks for them sees them at once.
+  # shellcheck disable=SC2086 # the role list is split on purpose
+  idle_section --own $own || true
   printf '%-5s %-36s %-18s %-6s %-24s %s  %s\n' ROLE SEAT SESSION STATE TURN WORKDIR EXE
   # WORKDIR and EXE are shown as log_field shows a field (#561): a control or bidi character in a seat's folder or
   # in the state folder (where the claude copy is) would act on the terminal. What is used is the path itself.
@@ -2717,16 +2796,8 @@ cmd_status() {
       printf '%-5s %-36s %-18s %-6s %-24s %s  %s\n' "$r" "$(title "$r")" "$sess" down - "$where" -
     fi
   done
-  # STATE says up for any session with the seat's name. One that is another team's (foreign_session)
-  # gets a notice, since up, down, say, flush, attach, view and titles will all refuse it: the
-  # reader learns that here, before a say. status still only reads, and asks this only of a session
-  # that is there: for a seat that is down, and when tmux cannot be reached at all, it makes no call
-  # but has-session and seat_sid's display-message, which only read (a case of the tests' tmux guard
-  # holds status to that).
-  for r in $ROLES; do
-    alive "$r" || continue
-    d=$(foreign_session "$r"); if [ -z "$d" ]; then own="$own $r"; else echo "NOTICE $r: $d"; fi
-  done
+  # The notices for sessions that are another team's, from the loop above the table.
+  printf '%s' "$foreign"
   # This team's running seats whose team file or prompt files changed since their start (#331). No tmux call
   # more: the loop above already asked which sessions are this team's.
   drift_notices $own
@@ -2759,6 +2830,8 @@ cmd_status() {
     echo "memory watcher: running, pid $mp (session $MEMW_SESS; its log: $(log_field "$STATE")/resources.log)"
   elif [ $mrc = 2 ]; then
     echo "memory watcher: unknown: the panes of its session $MEMW_SESS could not be read"
+  elif [ $mrc = 3 ]; then
+    echo "memory watcher: stopped: no pane of its session $MEMW_SESS is the watcher's (its pane is gone, and another window keeps the session); $SELF_Q -c $CONFIG_Q up ends that session and starts it again"
   elif memw_sid >/dev/null; then
     echo "memory watcher: stopped: its session $MEMW_SESS holds a dead pane (remain-on-exit kept it); $SELF_Q -c $CONFIG_Q up starts it again"
   else
@@ -2865,11 +2938,11 @@ EOF
 # before. Nothing is typed into any seat: status only reads. The attach command names the team file (-c): the
 # owner runs status as fabrikito -c teams/<team>.yaml status, with no TEAM_CONFIG, and attach without -c reads
 # teams/team.yaml, another team's file or none (tl on #887).
+# status_not_at_box <role>...: the roles are this team's running seats, as cmd_status found them (foreign_session
+# asked once there, #889), so no session is asked again here.
 status_not_at_box() {
   local r st out=""
-  for r in $ROLES; do
-    alive "$r" || continue
-    [ -z "$(foreign_session "$r")" ] || continue
+  for r in "$@"; do
     st=$(box_state "$r")
     case ${st%%	*} in empty|text) ;; *) out="$out$r: not at its input box: $SELF_Q -c $CONFIG_Q attach $r"$'\n' ;; esac
   done
@@ -4008,6 +4081,7 @@ watch_sender_refusal() {
   # terminal may have been given to another process since.
   pane=$(memw_pane) || prc=$?
   [ $prc != 1 ] || { echo "TEAM_ROLE 'fabrikito' is the memory watcher's, for its notices from its own session, and this team's session $MEMW_SESS is not running, or its environment could not be read as this team's"; return; }
+  [ $prc != 3 ] || { echo "TEAM_ROLE 'fabrikito' is the memory watcher's, for its notices from its own session's pane, and no pane of its session $MEMW_SESS is the watcher's"; return; }
   [ $prc = 0 ] || { echo "TEAM_ROLE 'fabrikito' is the memory watcher's, and the terminal of its session's pane could not be read"; return; }
   [ "${pane%% *}" = 0 ] && [ "${pane#* * }" = "$tty" ] || echo "TEAM_ROLE 'fabrikito' is the memory watcher's, for its notices from its own session's pane ($MEMW_SESS), and this say runs on another terminal ($(log_field "$tty"))"
 }
@@ -5097,7 +5171,7 @@ case ${1:-} in up | status | view | titles | say | flush | attach | migrate | do
 case "${1:-}" in
   check) cmd_check ;;
   up) shift; cmd_up "$@" ;;
-  status) cmd_status ;;
+  status) shift; cmd_status "$@" ;;
   view) shift; cmd_view "$@" ;;
   titles) shift; cmd_titles "$@" ;;
   say) shift; cmd_say "$@" ;;
