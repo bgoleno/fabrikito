@@ -1903,7 +1903,7 @@ mk "" "$MS242" ", mcp: [probe]"; out=$(v933 --missing-project-ok); rc=$?
 mkdir -p $T/p933a $T/p933b
 mk933() {
   { printf 'team: tn\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\n' "$T"
-    printf 'storage: { volume: %s, root: %s }\nsessions: { prefix: tn, claude: { %s } }\nroles:\n' "$VOL" "$ROOT" "${1:-}"
+    printf 'storage: { volume: %s, root: %s }\nsessions: { tmux_server: default, prefix: tn, claude: { %s } }\nroles:\n' "$VOL" "$ROOT" "${1:-}"
     printf '  a: { title: R a, workdir: { type: project, path: %s/p933a }, prompt_text: "p" %s }\n' "$T" "${2:-}"
     printf '  b: { title: R b, workdir: { type: project, path: %s/p933b }, prompt_text: "p" }\n' "$T"
   } > $T/n.yaml
