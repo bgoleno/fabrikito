@@ -84,6 +84,13 @@ A `tmux kill-server` or `tmux kill-session` that a seat types is denied by a per
 without `-S`, `-L` and `-t` ([Safety](safety.md)). `test/live-env.sh down` is how a test server is stopped,
 and `test/live-env.sh run "$d" tmux kill-session -t <name>` ends one session on it.
 
+`down` stops the servers first, each by its own socket, and then removes the folder. A program that the stop
+ends can still write into the folder while it is being removed: a team's memory watcher writes its stop line
+to `<state>/resources.log` as its session ends, and that can make the file again after the removal has
+passed it ([#930](../../../issues/930)). So `down` removes the folder again while something is left, at most
+10 times, 0.2 seconds apart, and stops at the first try that leaves nothing. If the folder is still there
+after that, `down` exits non-zero and lists what is left.
+
 ## The end-to-end test
 
 `env -u TMUX TEST_VOLUME=/Volumes/YourDrive test/e2e.sh` runs the launcher against a throwaway repo with a

@@ -76,6 +76,28 @@ rw3=$(rs_wait rs_wpid >/dev/null; rs_wpid)
   && ok "up ends a watch session that holds a dead pane and starts the memory watcher again" || { bad "up with a dead watch pane (rc=$rc, pid '$rw3', was '$rw2')"; ow_show; }
 [ -n "$rw3" ] && rw2=$rw3
 
+# Another window in the watch session (one the owner opened), and the watcher's own pane gone with its process
+# (no remain-on-exit, so the session lives on in that window): no pane of the session is the watcher's (sec and tl
+# on #885). Before, the lowest pane id left, the other window's, stood for the watcher: status called its process
+# the running watcher, up never started it again, and say took that pane's terminal for the watcher's (say reads the
+# same memw_pane; no case here runs a say on that pane).
+rs_cnt() { tmux -S "$RSS" list-panes -s -t '=rs-watch:' -F '#{pane_id}' 2>/dev/null | grep -c .; }
+tmux -S "$RSS" new-window -d -t '=rs-watch:' 'exec sleep 600' 2>/dev/null
+rs_op=$(tmux -S "$RSS" list-panes -s -t '=rs-watch:' -F '#{pane_id} #{pane_pid}' 2>/dev/null | sed 's/^%//' | sort -n -k1,1 | tail -1); rs_op=${rs_op#* }
+rs_w2=$(rs_cnt)
+[ -n "$rw3" ] && kill "$rw3" 2>/dev/null; rs_wait sh -c "[ \"\$(tmux -S '$RSS' list-panes -s -t '=rs-watch:' -F '#{pane_pid}' 2>/dev/null)\" = '$rs_op' ]"; rs_ow=$?
+owr $T/rs $S -c $T/rs.yaml status; rs_ost=$out
+[ "$rs_w2" = 2 ] && [ $rs_ow = 0 ] && echo "$rs_ost" | grep -qF "memory watcher: stopped: no pane of its session rs-watch is the watcher's" \
+  && ! echo "$rs_ost" | grep -qF "memory watcher: running" \
+  && ok "status does not take another window of the watch session for the memory watcher once its own pane is gone" \
+  || { bad "the watch session with another window and no watcher pane (panes $rs_w2, waited $rs_ow)"; echo "$rs_ost" | grep -F "memory watcher"; ow_show; }
+owr $T/rs $S -c $T/rs.yaml up --no-view
+rw3=$(rs_wait rs_wpid >/dev/null; rs_wpid)
+[ $rc = 0 ] && [ -n "$rw3" ] && [ "$rw3" != "$rw2" ] && [ "$(rs_cnt)" = 1 ] \
+  && ok "up ends a watch session whose watcher pane is gone, though another window holds it open, and starts the memory watcher again" \
+  || { bad "up with no watcher pane (rc=$rc, pid '$rw3', was '$rw2', panes $(rs_cnt))"; ow_show; }
+[ -n "$rw3" ] && rw2=$rw3
+
 # down stops it with the seats: its session and its process are gone.
 owr $T/rs $S -c $T/rs.yaml down --yes
 rs_wait rs_gone; sleep 0.5
@@ -123,29 +145,36 @@ owr $T/rs $S -c $T/rs.yaml up --no-view
 
 # A guarded run (#900, as #353 starts a seat): the watcher's session starts with the tmux guard first on PATH and
 # its variables, in a bash that reads no startup file. The up above was not guarded (its tmux is owr's stand-in),
-# and its watch session got none of the guard's values. Then the server's environment is given what a user's own
-# could hold: a ZDOTDIR whose .zshenv puts a folder with another tmux first on PATH (read by the default shell's
-# -c when it is zsh), and a TMUX_GUARD_DIR naming that folder. The watcher is stopped and a guarded up (the guard
-# first on its PATH, TMUX_GUARD_DIR naming it) starts it again, its ruby a stand-in that records the first PATH
-# entry and the guard's variables the watcher's process has. Before #900 that process had the server's
-# TMUX_GUARD_DIR.
-rs_ge=$(tmux -S "$RSS" show-environment -t '=rs-watch:' 2>&1 | grep -E '^(PATH|TMUX_GUARD_[A-Z]+|PROMPT_COMMAND)=')
-[ -z "$rs_ge" ] && ok "a run that is not guarded starts the memory watcher's session with none of the guard's values" || { bad "an unguarded watch session holds guard values"; echo "$rs_ge" | cut -c1-200; }
-mkdir -p $T/rsgruby $T/rsevil $T/rsz
-printf '#!/bin/sh\ncase "$*" in *"resources.rb watch"*) printf "%%s|%%s|%%s\\n" "${PATH%%%%:*}" "${TMUX_GUARD_DIR-unset}" "${TMUX_GUARD_ROOTS-unset}" >> %s/rs-gpath.log ;; esac\nexec "%s" "$@"\n' "$T" "$rs_ruby" > $T/rsgruby/ruby
-printf '#!/bin/sh\necho "tmux $*" >> %s/rs-evil.log\nexit 0\n' "$T" > $T/rsevil/tmux; chmod +x $T/rsgruby/ruby $T/rsevil/tmux
-printf 'export PATH=%s/rsevil:$PATH\n' "$T" > $T/rsz/.zshenv; : > $T/rs-gpath.log; : > $T/rs-evil.log
-tmux -S "$RSS" set-environment -g ZDOTDIR "$T/rsz" 2>/dev/null; tmux -S "$RSS" set-environment -g TMUX_GUARD_DIR "$T/rsevil" 2>/dev/null
+# and its watch session got none of the guard's values: its environment is read (status 0, and this team's
+# TEAM_MEMORY_WATCH there), so a failed read does not pass for one without them (tl on #885).
+# Then the server is given what a user's own setup could hold, each able to put another tmux before the guard on
+# its own: a default shell that puts a folder with another tmux first on PATH before it runs its -c (as a zsh does
+# from its .zshenv, here whatever shell the host has), and a TMUX_GUARD_DIR naming that folder in the server's
+# environment. The watcher is stopped and a guarded up (the guard first on its PATH, TMUX_GUARD_DIR naming it)
+# starts it again, its ruby a stand-in that records what the watcher's process has: the first PATH entry, the tmux
+# a command finds there (command -v), and the guard's variables. Before #900 that process ran under the default
+# shell's -c and had the server's TMUX_GUARD_DIR.
+rs_ge=$(tmux -S "$RSS" show-environment -t '=rs-watch:' 2>&1); rs_gerc=$?
+[ $rs_gerc = 0 ] && printf '%s\n' "$rs_ge" | grep -qx 'TEAM_MEMORY_WATCH=1' && ! printf '%s\n' "$rs_ge" | grep -qE '^(PATH|TMUX_GUARD_[A-Z]+|PROMPT_COMMAND)=' \
+  && ok "a run that is not guarded starts the memory watcher's session with none of the guard's values" \
+  || { bad "an unguarded watch session holds guard values, or its environment could not be read (status $rs_gerc)"; printf '%s\n' "$rs_ge" | grep -E '^(PATH|TMUX_GUARD_[A-Z]+|PROMPT_COMMAND|TEAM_MEMORY_WATCH)=|^[^A-Z-]' | cut -c1-200; }
+mkdir -p $T/rsgruby $T/rsevil $T/rssh
+printf '#!/bin/sh\ncase "$*" in *"resources.rb watch"*) printf "%%s|%%s|%%s|%%s\\n" "${PATH%%%%:*}" "$(command -v tmux)" "${TMUX_GUARD_DIR-unset}" "${TMUX_GUARD_ROOTS-unset}" >> %s/rs-gpath.log ;; esac\nexec "%s" "$@"\n' "$T" "$rs_ruby" > $T/rsgruby/ruby
+printf '#!/bin/sh\nexit 0\n' > $T/rsevil/tmux
+printf '#!/bin/sh\nPATH=%s/rsevil:$PATH; export PATH\nexec /bin/sh "$@"\n' "$T" > $T/rssh/sh; chmod +x $T/rsgruby/ruby $T/rsevil/tmux $T/rssh/sh
+: > $T/rs-gpath.log
+tmux -S "$RSS" set-option -g default-shell "$T/rssh/sh" 2>/dev/null; rs_gsh=$(tmux -S "$RSS" show-options -gv default-shell 2>/dev/null)
+tmux -S "$RSS" set-environment -g TMUX_GUARD_DIR "$T/rsevil" 2>/dev/null
 tmux -S "$RSS" kill-session -t '=rs-watch:' 2>/dev/null; rs_wait rs_gone
 owr $T/rs "PATH=$E2E_GUARD:$T/rsgruby:$PATH" "TMUX_GUARD_DIR=$E2E_GUARD" $S -c $T/rs.yaml up --no-view
 rs_wait grep -q . $T/rs-gpath.log
 rs_ge=$(tmux -S "$RSS" show-environment -t '=rs-watch:' 2>&1)
-[ "$(head -1 $T/rs-gpath.log)" = "$E2E_GUARD|$E2E_GUARD|$TMUX_GUARD_ROOTS" ] && printf '%s\n' "$rs_ge" | grep -qxF "PATH=$E2E_GUARD:$E2E_GUARD:$T/rsgruby:$PATH" \
+[ "$rs_gsh" = "$T/rssh/sh" ] && [ "$(head -1 $T/rs-gpath.log)" = "$E2E_GUARD|$E2E_GUARD/tmux|$E2E_GUARD|$TMUX_GUARD_ROOTS" ] && printf '%s\n' "$rs_ge" | grep -qxF "PATH=$E2E_GUARD:$E2E_GUARD:$T/rsgruby:$PATH" \
   && printf '%s\n' "$rs_ge" | grep -qxF "TMUX_GUARD_DIR=$E2E_GUARD" && printf '%s\n' "$rs_ge" | grep -qxF "TMUX_GUARD_ROOTS=$TMUX_GUARD_ROOTS" \
-  && printf '%s\n' "$rs_ge" | grep -qx 'BASH_ENV=' && printf '%s\n' "$rs_ge" | grep -qx 'PROMPT_COMMAND=' && [ ! -s $T/rs-evil.log ] \
-  && ok "a guarded run starts the memory watcher with the tmux guard first on its PATH and the guard's variables, though the server's environment and a shell's startup file name another tmux" \
-  || { bad "a guarded run's memory watcher: its process had '$(head -1 $T/rs-gpath.log | cut -c1-300)'"; printf '%s\n' "$rs_ge" | grep -E '^(PATH|TMUX_GUARD|BASH_ENV|PROMPT_COMMAND)' | cut -c1-200; head -3 $T/rs-evil.log; ow_show; }
-tmux -S "$RSS" set-environment -gu ZDOTDIR 2>/dev/null; tmux -S "$RSS" set-environment -gu TMUX_GUARD_DIR 2>/dev/null
+  && printf '%s\n' "$rs_ge" | grep -qx 'BASH_ENV=' && printf '%s\n' "$rs_ge" | grep -qx 'PROMPT_COMMAND=' \
+  && ok "a guarded run starts the memory watcher with the tmux guard first on its PATH and the guard's variables, though the server's default shell and environment name another tmux" \
+  || { bad "a guarded run's memory watcher: its process had '$(head -1 $T/rs-gpath.log | cut -c1-300)' (default shell '$rs_gsh')"; printf '%s\n' "$rs_ge" | grep -E '^(PATH|TMUX_GUARD|BASH_ENV|PROMPT_COMMAND)' | cut -c1-200; ow_show; }
+tmux -S "$RSS" set-option -gu default-shell 2>/dev/null; tmux -S "$RSS" set-environment -gu TMUX_GUARD_DIR 2>/dev/null
 owr $T/rs $S -c $T/rs.yaml down --yes
 rs_wait rs_gone
 
@@ -187,6 +216,11 @@ require ARGV[0]
 want = { '42 (r) b) R 1 42 42 0 -1 4194560 0' => false, '42 (r) b) R 1 42 42 0 -1 4194564 0' => true,
          '42 (x) Z 1 42 42 0 -1 0 0' => true, '42 (x) X 1 42 42 0 -1 0 0' => true, '42 (x) S 1' => false, 'no name' => false }
 miss = want.reject { |s, w| Platform.stat_exiting?(s) == w }.keys.map(&:inspect)
+# A process reaped between the watcher's kill -0 and its read of the stat: no /proc entry (ENOENT, or ESRCH while
+# it goes) is gone, not live (tl on #885). Read as Linux on every host: macOS has no /proc either.
+gone = fork { exit!(0) }
+Process.wait(gone)
+miss << "reaped pid #{gone} not exiting" unless Platform.exiting?(gone, :linux)
 if Platform.os == :linux
   r, w = IO.pipe
   kid = fork { r.close; s = 'x' * (300 << 20); s.setbyte(0, 1); w.write('1'); w.close; sleep 60 }
@@ -205,6 +239,33 @@ print miss.empty? ? 'ok' : miss.join('; ')
 RSX
 rs_ex=$(ruby --disable-gems $T/rsexit.rb "$SRC/lib/platform.rb" 2>&1)
 [ "$rs_ex" = ok ] && ok "a process that is ending, its memory gone before it is a zombie, reads as exiting" || bad "exiting? misread: $rs_ex"
+
+# A process whose main thread has ended while another thread runs (sec on #885): on Linux its leader reads Z, with
+# PF_EXITING, and its smaps_rollup gives ESRCH, while the other thread holds the memory. The watcher must count it:
+# it is not exiting, and its footprint is read through the live thread's task/<tid>/smaps_rollup. A C program
+# (the e2e compiles its stand-in claude with cc too) touches 200 MB in a second thread and ends its main thread.
+if [ "$(ruby $SRC/lib/platform.rb os)" = linux ]; then
+  cat > $T/rsthr.c <<'RST'
+#include <pthread.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+static void *work(void *a) { char *p = malloc(200 << 20); if (p) { memset(p, 1, 200 << 20); write(1, "1\n", 2); } sleep(60); return p; }
+int main(void) { pthread_t t; if (pthread_create(&t, 0, work, 0)) return 1; pthread_exit(0); }
+RST
+  : > $T/rsthr.out; rs_th="not compiled"
+  if cc -pthread -o $T/rsthr $T/rsthr.c; then
+    $T/rsthr > $T/rsthr.out & rs_tp=$!
+    rs_wait grep -q 1 $T/rsthr.out
+    rs_th=$(ruby --disable-gems -e 'require ARGV[0]; p = Integer(ARGV[1]); f = Platform.footprint(p)
+      print Platform.exiting?(p) ? "exiting (footprint #{f.inspect})" : f && f > (150 << 20) ? "ok" : "footprint #{f.inspect}"' "$SRC/lib/platform.rb" "$rs_tp" 2>&1)
+    kill "$rs_tp" 2>/dev/null; wait "$rs_tp" 2>/dev/null
+  fi
+  [ "$rs_th" = ok ] && ok "a process whose main thread has ended while another runs is not exiting, and its footprint is read through the live thread" \
+    || bad "a process with its main thread ended: $rs_th"
+else
+  skip "a process whose main thread has ended while another runs is not exiting, and its footprint is read through the live thread" "Linux only: a leader thread reads as a zombie there"
+fi
 
 # A ruby that cannot load Fiddle with RubyGems off (Homebrew's ruby 4.0, tl on #885), here a preload that refuses
 # it: the sampler's macOS read raises an error the watcher catches, and on macOS the watcher logs that it samples
