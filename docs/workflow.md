@@ -168,6 +168,10 @@ It only reads: it messages no seat and types into no pane, and the text it sends
 computed values. A seat with `gate_on_stop` too has both hooks, each in a group of its own, and each works
 without the other. Seats are denied `Edit` on `<state>/idle/`.
 
+How it looks in the manager's pane: Claude Code 2.1.316 was seen to show the reminder as
+`Stop hook error: fabrikito: the list of seats without work ...`, and after the turn `Stop hook error occurred`.
+That is the label of the stop sent back, not a failure of the hook.
+
 What it does not cover: a moment when the manager is idle and nothing arrives (the whole team asleep, or a
 seat that stops without reporting). The hook runs only when the manager ends a turn, so the list is then
 seen at its next turn, or by whoever runs `status`. A timer or watcher that wakes the manager is left out.
