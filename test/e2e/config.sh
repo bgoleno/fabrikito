@@ -10,6 +10,11 @@ reject "a mode with --allow-dangerously-skip-permissions in args" "--allow-dange
 reject "--settings in args" "--settings is reserved" "args: [--settings, x.json]"
 reject "--setting-sources in args" "--setting-sources is reserved" "args: [--setting-sources=project]"
 reject "--permission-prompt-tool in args" "--permission-prompt-tool is reserved" "args: [--permission-prompt-tool, mcp__x__y]"
+# The flags that say which optional tool servers a seat loads are fabrikito's (#242): it sets them from mcp_servers and roles.<id>.mcp.
+reject "--mcp-config in args" "--mcp-config is reserved" "args: [--mcp-config=x.json]"
+reject "--strict-mcp-config in args" "--strict-mcp-config is reserved" "args: [--strict-mcp-config]"
+reject "--chrome in args" "--chrome is reserved" "args: [--chrome]"
+reject "--no-chrome in args" "--no-chrome is reserved" "args: [--no-chrome]"
 # A prompt in args would reach every seat as an unlabelled first turn (#154). Flags read from claude 2.1.316's --help.
 reject "-p in args" "sessions.claude.args: -p runs claude in print mode with a prompt" "args: [-p]"
 reject "--print=<text> in args" "sessions.claude.args: --print=hello runs claude in print mode" "args: [--verbose, --print=hello]"
@@ -474,7 +479,7 @@ mk "plugin: false"; pa=$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T
 [ $? = 0 ] && ! echo "$pa" | grep -q -- "--plugin-dir" && $S -c $T/v.yaml check 2>&1 | grep -qxF "plugin    : off (sessions.claude.plugin: false)" && ok "plugin: false omits --plugin-dir, and check says off" || { bad "plugin: false"; echo "$pa"; }
 # A team's own --plugin-dir in args is allowed and kept: the flag repeats, so both plugins load.
 mk "args: [--plugin-dir, $T/other-plugin]"; pa=$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/v.yaml claude_args em | tr '\n' ' ')
-[ "$pa" = "--plugin-dir $T/other-plugin --plugin-dir $PLUG " ] && ok "a team's own --plugin-dir in args is kept next to the fabrikito plugin" || { bad "own --plugin-dir in args"; echo "$pa"; }
+[ "$pa" = "--plugin-dir $T/other-plugin --plugin-dir $PLUG --strict-mcp-config --no-chrome " ] && ok "a team's own --plugin-dir in args is kept next to the fabrikito plugin" || { bad "own --plugin-dir in args"; echo "$pa"; }
 # Seats get an Edit deny on a plugin the team loads itself, in both spellings: a folder (existing or
 # not) with everything under it, a .zip as the file, a relative path taken from the seat's folder.
 mk "args: [--plugin-dir, $T/other-plugin, --plugin-dir=rel/plug.zip]"
@@ -789,15 +794,18 @@ r209() {
   wait $pid; r209_rc=$?; r209_out=$(cat $T/r209.out)
 }
 r209_real() { (cd "$VOL/$ROOT/team-$1" && pwd -P); } # the worktree's real path, as up writes it in a mark
-for r in w30 w31 w32 w33; do echo "  $r: { title: R, workdir: { type: worktree }, prompt_text: \"p\" }" >> $T/v.yaml; done
+# mk209 [<role>]: the team file of the cases above, with its bootstrap and copy, holding em and the one seat a case
+# tests, or em alone. check and up read each seat's fields, about a second a seat: on v.yaml as the cases above
+# leave it (16 seats, 20 with these four) each case here took 25 to 35 seconds (#937). No case here reads another seat.
+mk209() { REPO_EXTRA="bootstrap: \"$T/bin/boot\", copy: [.env.local]" mk "wrapper: $T/bin/wrap"; [ -z "${1:-}" ] || echo "  $1: { title: R, workdir: { type: worktree }, prompt_text: \"p\" }" >> $T/v.yaml; }
 mkdir -p $T/state-rr/setup
-rr_wt w30; mkfifo $T/state-rr/setup/w30; r209 $T/state-rr/setup/w30 90 rr_up w30
+mk209 w30; rr_wt w30; mkfifo $T/state-rr/setup/w30; r209 $T/state-rr/setup/w30 90 rr_up w30
 [ -z "$r209_late" ] && [ $r209_rc -eq 0 ] && echo "$r209_out" | grep -F "w30: " | grep -qF "is not marked set up (a start was stopped" && [ "$(grep -c '^w30 ' $T/boot.log)" = 1 ] \
   && [ -f $T/state-rr/setup/w30 ] && [ "$(cat $T/state-rr/setup/w30)" = "$(r209_real w30)" ] && tmux has-session -t '=tv-w30' 2>/dev/null \
   && ok "up with a FIFO at a seat's setup mark finishes, takes the worktree as not set up, sets it up and starts the seat (#209)" \
   || { bad "up with a FIFO at a seat's setup mark finishes, takes the worktree as not set up, sets it up and starts the seat (#209) (rc=$r209_rc, held in the read: ${r209_late:-no})"; echo "$r209_out" | tail -4; grep "^w30 " $T/boot.log; }
 rr_end w30
-rr_wt w31; mkfifo $T/state-rr/setup/w31.pending; r209 $T/state-rr/setup/w31.pending 90 rr_up w31
+mk209 w31; rr_wt w31; mkfifo $T/state-rr/setup/w31.pending; r209 $T/state-rr/setup/w31.pending 90 rr_up w31
 [ -z "$r209_late" ] && [ $r209_rc -eq 0 ] && echo "$r209_out" | grep -F "w31: " | grep -qF "is not marked set up (a start was stopped" && [ "$(grep -c '^w31 ' $T/boot.log)" = 1 ] \
   && [ ! -e $T/state-rr/setup/w31.pending ] && tmux has-session -t '=tv-w31' 2>/dev/null \
   && ok "up with a FIFO at a seat's record of a setup begun finishes, takes it as no record, sets the clean worktree up and starts the seat (#209)" \
@@ -805,7 +813,7 @@ rr_wt w31; mkfifo $T/state-rr/setup/w31.pending; r209 $T/state-rr/setup/w31.pend
 rr_end w31
 # A link at the mark to a file that names the worktree: followed, up took the worktree as set up and skipped the
 # setup. It is no mark, so up sets the worktree up, and writes its own mark in the link's place, not through it.
-rr_wt w32; r209_real w32 > $T/l209-mark; ln -s $T/l209-mark $T/state-rr/setup/w32; nx=$(rr_up w32); rc=$?
+mk209 w32; rr_wt w32; r209_real w32 > $T/l209-mark; ln -s $T/l209-mark $T/state-rr/setup/w32; nx=$(rr_up w32); rc=$?
 [ $rc -eq 0 ] && echo "$nx" | grep -F "w32: " | grep -qF "is not marked set up (a start was stopped" && [ "$(grep -c '^w32 ' $T/boot.log)" = 1 ] \
   && [ ! -L $T/state-rr/setup/w32 ] && [ "$(cat $T/state-rr/setup/w32)" = "$(r209_real w32)" ] && [ "$(cat $T/l209-mark)" = "$(r209_real w32)" ] && tmux has-session -t '=tv-w32' 2>/dev/null \
   && ok "a link at a seat's setup mark to a file naming the worktree is not taken as the mark: up sets the worktree up, and writes its mark in the link's place (#209)" \
@@ -814,7 +822,7 @@ rr_end w32
 # A link at the record of a setup begun, to a file that names the worktree and its HEAD: followed, up took the
 # new file in the tree for what that setup left, and ran the setup over it. It is no record, so up leaves the
 # changed tree as it is, says so with the command to run by hand, and starts the seat.
-rr_wt w33; echo new > "$VOL/$ROOT/team-w33/new-file.txt"
+mk209 w33; rr_wt w33; echo new > "$VOL/$ROOT/team-w33/new-file.txt"
 printf '%s\n%s\n' "$(r209_real w33)" "$(git -C "$VOL/$ROOT/team-w33" rev-parse --verify -q HEAD)" > $T/l209-pend; ln -s $T/l209-pend $T/state-rr/setup/w33.pending
 nx=$(rr_up w33); rc=$?
 [ $rc -eq 0 ] && ! rr_ran w33 && rr_said w33 "$nx" && echo "$nx" | grep -qF "changed or new files" && [ -f $T/l209-pend ] && tmux has-session -t '=tv-w33' 2>/dev/null \
@@ -824,7 +832,7 @@ rr_end w33; rm -f "$T/l209-mark" "$T/l209-pend"
 # check lists each claude copy in the state folder with how it was made, from the .how beside it: a FIFO there
 # held check, and through a link it showed another file's content. Either is shown as a missing note is, `?`.
 # A regular note is shown as before: no other case checks that line.
-c209=$T/state-rr/bin/claude-e2e209; mkdir -p $c209 && : > $c209/claude && echo e2e209-how-regular > $c209/.how
+mk209; c209=$T/state-rr/bin/claude-e2e209; mkdir -p $c209 && : > $c209/claude && echo e2e209-how-regular > $c209/.how
 ck=$(TEAM_STATE_DIR=$T/state-rr $S -c $T/v.yaml check 2>&1)
 echo "$ck" | grep -qxF "            $c209 (e2e209-how-regular): no running seat" \
   && ok "check shows how a claude copy was made from a regular .how beside it, as before (#209)" \
@@ -1757,4 +1765,345 @@ mk "" "state: $k3l/own"; d=$(k3deny)
 k3has "$d" $(k3both own) && ok "a seat started under another state folder gets the Read deny on the key of the team file's own state folder, in both spellings (#332)" \
   || bad "a seat started under another state folder gets the Read deny on the key of the team file's own state folder, in both spellings (#332)"
 rm -rf "$k3"
+# MCP grants (#242): by default a seat loads no optional tool server (an MCP server of the user's own settings, of
+# a project's .mcp.json or of a plugin, an account connector, the browser integration), and the team file grants a
+# named server to a named role. The stand-in claude shows only the flags and rules a seat is given; what Claude Code
+# does with them is a live check, recorded on the pull request.
+echo "--- MCP grants (#242)"
+MS242='mcp_servers: { probe: { command: npx, args: [-y, probe-server], env: { TOKEN: "${PROBE_TOKEN}" } }, spare: { type: http, url: "https://example.test/mcp" } }'
+reject "an unknown server in a role's mcp list" "roles.em.mcp: unknown server 'nope'" "" "$MS242" ", mcp: [nope]"
+reject "a role's mcp that is neither a list nor inherit" "roles.em.mcp must be 'inherit' or a list of server names" "" "$MS242" ", mcp: probe"
+reject "inherit inside a role's mcp list" "roles.em.mcp: 'inherit' is not a server name" "" "$MS242" ", mcp: [inherit]"
+reject "mcp_servers that is not a mapping" "'mcp_servers' must be a mapping" "" "mcp_servers: [probe]"
+reject "a server with neither a command nor a url" "mcp_servers.probe must be a mapping with a command or a url" "" "mcp_servers: { probe: { args: [x] } }"
+reject "a server named browser" "mcp_servers.browser: the name is reserved" "" "mcp_servers: { browser: { command: x } }"
+reject "a server name that a permission rule cannot hold" "mcp_servers: the name 'a b' must match" "" 'mcp_servers: { "a b": { command: x } }'
+# A name with an underscore at an end would give tools named mcp__probe___<tool>, which a rule on the server
+# probe (mcp__probe__*) matches too.
+reject "a server name that ends with an underscore" "mcp_servers: the name 'probe_' must match" "" 'mcp_servers: { probe_: { command: x } }'
+reject "a server name that starts with an underscore" "mcp_servers: the name '_probe' must match" "" 'mcp_servers: { _probe: { command: x } }'
+reject "a role that grants a server and denies it" "roles.em.mcp grants 'probe', and roles.em deny has \"mcp__probe__*\"" "" "$MS242" ", mcp: [probe], $(rule deny '"mcp__probe__*"')"
+reject "a grant of a server the team denies by its name" "roles.em.mcp grants 'probe', and team deny has \"mcp__probe\"" "" "$MS242"$'\n'"$(rule deny '"mcp__probe"')" ", mcp: [probe]"
+reject "a team-level mcp__* deny with a grant" "roles.em.mcp grants 'probe', and team deny has \"mcp__*\"" "" "$MS242"$'\n'"$(rule deny '"mcp__*"')" ", mcp: [probe]"
+reject "a browser grant with a deny on the browser tools" "roles.em.mcp grants 'browser', and roles.em deny has \"mcp__claude-in-chrome__*\"" "" "" ", mcp: [browser], $(rule deny '"mcp__claude-in-chrome__*"')"
+reject "mcp_no_ask naming a server" "roles.em.mcp_no_ask takes only [browser]" "" "$MS242" ", mcp: [probe], mcp_no_ask: [probe]"
+reject "mcp_no_ask without the browser grant" "roles.em.mcp_no_ask: [browser] needs browser in roles.em.mcp" "" "$MS242" ", mcp: [probe], mcp_no_ask: [browser]"
+accept "a granted server" "" "$MS242" ", mcp: [probe]"
+accept "an empty mcp list (no grant)" "" "$MS242" ", mcp: []"
+accept "mcp: inherit beside a team mcp__* deny" "" "$(rule deny '"mcp__*"')" ", mcp: inherit"
+accept "a grant with an ask on the server's tools and a deny on one of them" "" "$MS242" ', mcp: [probe], permissions: { ask: ["mcp__probe__*"], deny: ["mcp__probe__drop"] }'
+accept "a browser grant with its ask switched off" "" "" ", mcp: [browser], mcp_no_ask: [browser]"
+# A team's ask on mcp__* serves its granted seats, so beside the deny of a seat with no grant it is dropped, not refused.
+accept "a team ask on mcp__* beside a seat with no grant" "" "$(rule ask '"mcp__*"')"
+# An allow on the browser tools beside the ask the browser grant brings has no effect: the message names the key
+# that takes fabrikito's ask away.
+reject "an allow on the browser tools beside the browser grant's ask, naming mcp_no_ask" "write mcp_no_ask: [browser] under roles.em" "" "$(rule allow '"mcp__claude-in-chrome__*"')" ", mcp: [browser]"
+# An agent passed with --agents can carry a server of its own, defined inline. Claude Code's documentation says
+# --strict-mcp-config does not hold such a server back, so it would reach every seat whatever its grant. A name
+# in the agent's mcpServers reuses a server the seat has, and stays.
+AG242='{"r":{"description":"d","prompt":"p","mcpServers":[{"own":{"command":"x"}}]}}'
+reject "--agents with an agent that defines a server inline" "sessions.claude.args: --agents gives the agent 'r' a server of its own" "args: [--agents, '$AG242']"
+reject "--agents=<value> with an agent that defines a server inline" "sessions.claude.args: --agents gives the agent 'r' a server of its own" "args: ['--agents=$AG242']"
+accept "--agents with an agent that names a server" "args: [--agents, '{\"r\":{\"description\":\"d\",\"prompt\":\"p\",\"mcpServers\":[\"probe\"]}}']" "$MS242" ", mcp: [probe]"
+accept "--agents with an inline server when every role says mcp: inherit" "args: [--agents, '$AG242']" "" ", mcp: inherit"
+# A value the check cannot read is refused, not skipped (#905): Claude Code's parser (Node) accepts some values
+# that ruby's refuses, and a skipped value went to every seat unchecked. Three such kinds, each with an inline
+# server: a trailing comma (which Node refuses too), and the two sec found that Node accepts, an unpaired
+# high surrogate escape and nesting deeper than ruby's 100 levels. A value that is JSON and no object (a list, a
+# file's name) cannot name an agent either. The message names the key and a role that does not say mcp: inherit.
+AGC905='{"r":{"description":"d","prompt":"p","mcpServers":[{"own":{"command":"x"}}],}}'
+AGS905='{"r":{"description":"\ud800","prompt":"p","mcpServers":[{"own":{"command":"x"}}]}}'
+AGN905=$(ruby -e 'print %({"r":{"description":"d","prompt":"p","x":) + "[" * 101 + "]" * 101 + %(,"mcpServers":[{"own":{"command":"x"}}]}})')
+reject "--agents with a value that does not parse as JSON, a trailing comma (#905)" "sessions.claude.args: the --agents value" "args: [--agents, '$AGC905']"
+reject "--agents=<value> with a value that does not parse as JSON (#905)" "does not parse as JSON" "args: ['--agents=$AGC905']"
+reject "--agents with a value that does not parse, naming a role that does not say mcp: inherit (#905)" "roles.em does not say mcp: inherit" "args: [--agents, '$AGC905']"
+reject "--agents with a value that holds an unpaired high surrogate escape (#905)" "does not parse as JSON" "args: [--agents, '$AGS905']"
+reject "--agents with a value nested deeper than 100 levels (#905)" "does not parse as JSON" "args: [--agents, '$AGN905']"
+reject "--agents with a file's name as its value (#905)" "does not parse as JSON" "args: [--agents, agents.json]"
+reject "--agents with a list as its value (#905)" "is JSON but not an object" "args: [--agents, '[{\"own\":{\"command\":\"x\"}}]']"
+accept "--agents with a value that does not parse when every role says mcp: inherit (#905)" "args: [--agents, '$AGC905']" "" ", mcp: inherit"
+# mcpServers written as a mapping: inside an agent it was refused before #905 and had no case (sec on #242); at the
+# top of the value, beside the agents, it was not refused.
+reject "--agents with an agent whose mcpServers is a mapping (#905)" "sessions.claude.args: --agents gives the agent 'r' a server of its own" "args: [--agents, '{\"r\":{\"description\":\"d\",\"prompt\":\"p\",\"mcpServers\":{\"own\":{\"command\":\"x\"}}}}']"
+reject "--agents with mcpServers as a mapping for the whole value (#905)" "sessions.claude.args: --agents has an mcpServers for the whole value" "args: [--agents, '{\"mcpServers\":{\"own\":{\"command\":\"x\"}},\"r\":{\"description\":\"d\",\"prompt\":\"p\"}}']"
+# A value the check can read, with no server in it, starts as before: check passes and the seat gets it unchanged.
+AGOK905='{"r":{"description":"d","prompt":"p"}}'
+accept "--agents with an agent that has no server (#905)" "args: [--agents, '$AGOK905']"
+[ "$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/v.yaml claude_args em | sed -n '1,2p' | tr '\n' ' ')" = "--agents $AGOK905 " ] \
+  && ok "a seat gets an --agents value with no server as the team file wrote it (#905)" || { bad "a seat gets an --agents value with no server as the team file wrote it (#905)"; TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/v.yaml claude_args em | sed -n '1,3p'; }
+# up refuses it as check does, before it starts or writes anything.
+mk "args: [--agents, '$AGC905']"; out=$(TEAM_STATE_DIR=$T/state-905 $S -c $T/v.yaml up --no-view 2>&1); rc=$?
+[ $rc != 0 ] && echo "$out" | grep -qF "sessions.claude.args: the --agents value" && ! tmux has-session -t '=tv-em:' 2>/dev/null && [ ! -e $T/state-905/launch ] \
+  && ok "up refuses an --agents value that does not parse before it starts or writes anything (#905)" || { bad "up with an --agents value that does not parse (rc=$rc)"; echo "$out" | tail -2; }
+# An up that was not refused (the code before #905) started the seat: stop it, so later cases find no session of theirs taken.
+! tmux has-session -t '=tv-em:' 2>/dev/null || TEAM_STATE_DIR=$T/state-905 $S -c $T/v.yaml down --yes >/dev/null 2>&1
+# What the MCP check refuses (an --agents value, a server's name or definition, a role's grant) stops check and
+# up. The commands that stop, list or message a running team read no MCP data (only up writes a seat's MCP
+# config), so they print the refusal as a warning and go on (#933): a team whose file gained such a value while
+# it ran can still be listed, messaged and stopped.
+# warn933 <what> <the refusal's first words> <mk args...>: the form of validate those commands run
+# (--missing-project-ok) passes and prints the refusal as a warning; the form check and up run refuses it.
+N933='This command goes on; up, migrate and check refuse'
+v933() { TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/v.yaml validate "$@" 2>&1; }
+warn933() {
+  local what=$1 msg=$2 wo wrc ro rrc; shift 2; mk "$@"
+  wo=$(v933 --missing-project-ok); wrc=$?
+  ro=$(v933); rrc=$?
+  if [ $wrc = 0 ] && echo "$wo" | grep -F -- "warning: $msg" | grep -qF "$N933" && ! echo "$wo" | grep -qF "team config error" \
+    && [ $rrc != 0 ] && echo "$ro" | grep -qF -- "team config error: $msg" && ! echo "$ro" | grep -qF "warning: $msg"; then
+    ok "$what: a warning for the commands that stop, list or message a running team, a refusal for check and up (#933)"
+  else bad "$what: a warning for the commands that reach a running team, a refusal for check and up (#933) (rc=$wrc, $rrc)"; echo "$wo" | tail -2; echo "$ro" | tail -1; fi
+}
+warn933 "--agents with a value that does not parse" "sessions.claude.args: the --agents value '" "args: [--agents, '$AGC905']"
+warn933 "--agents with a list as its value" "sessions.claude.args: the --agents value '[{\"own\":{\"command\":\"x\"}}]' is JSON but not an object" "args: [--agents, '[{\"own\":{\"command\":\"x\"}}]']"
+warn933 "--agents with an agent that defines a server inline" "sessions.claude.args: --agents gives the agent 'r' a server of its own" "args: [--agents, '$AG242']"
+warn933 "--agents with mcpServers as a mapping for the whole value" "sessions.claude.args: --agents has an mcpServers for the whole value" "args: [--agents, '{\"mcpServers\":{\"own\":{\"command\":\"x\"}},\"r\":{\"description\":\"d\",\"prompt\":\"p\"}}']"
+warn933 "a server name that a permission rule cannot hold" "mcp_servers: the name 'a b' must match" "" 'mcp_servers: { "a b": { command: x } }'
+warn933 "a server named browser" "mcp_servers.browser: the name is reserved" "" "mcp_servers: { browser: { command: x } }"
+warn933 "a server with neither a command nor a url" "mcp_servers.probe must be a mapping with a command or a url" "" "mcp_servers: { probe: { args: [x] } }"
+warn933 "an unknown server in a role's mcp list" "roles.em.mcp: unknown server 'nope'" "" "$MS242" ", mcp: [nope]"
+warn933 "inherit inside a role's mcp list" "roles.em.mcp: 'inherit' is not a server name" "" "$MS242" ", mcp: [inherit]"
+warn933 "a role that grants a server and denies it" "roles.em.mcp grants 'probe', and roles.em deny has \"mcp__probe__*\"" "" "$MS242" ", mcp: [probe], $(rule deny '"mcp__probe__*"')"
+warn933 "a grant of a server the team denies" "roles.em.mcp grants 'probe', and team deny has \"mcp__probe\"" "" "$MS242"$'\n'"$(rule deny '"mcp__probe"')" ", mcp: [probe]"
+# The account tools' refusal (#897) is one of the MCP check's own, so it is a warning for those commands too.
+warn933 "an account tool granted beside a team deny of it" "roles.em.mcp grants 'Artifact', and team deny has \"Artifact\": a deny wins, so the seat would not have the tool" "" "$(rule deny Artifact)" ", mcp: [Artifact]"
+warn933 "mcp_no_ask naming a server" "roles.em.mcp_no_ask takes only [browser]" "" "$MS242" ", mcp: [probe], mcp_no_ask: [probe]"
+warn933 "mcp_no_ask without the browser grant" "roles.em.mcp_no_ask: [browser] needs browser in roles.em.mcp" "" "$MS242" ", mcp: [probe], mcp_no_ask: [browser]"
+# Only the MCP check is turned into a warning, and only its first refusal: a refusal of another check after it
+# still stops those commands, and so does one with no MCP refusal beside it. A valid file prints nothing.
+mk "args: [--settings, x]" "" ", mcp: [nope]"; out=$(v933 --missing-project-ok); rc=$?
+[ $rc != 0 ] && echo "$out" | grep -F "warning: roles.em.mcp: unknown server 'nope'" | grep -qF "$N933" && echo "$out" | grep -F "team config error: " | grep -qF -- "--settings" \
+  && ok "a refusal of another check after the MCP check's warning still stops the commands that reach a running team (#933)" || { bad "a refusal of another check after the MCP check's warning (#933) (rc=$rc)"; echo "$out" | tail -2; }
+mk "effort: bogus"; out=$(v933 --missing-project-ok); rc=$?
+[ $rc != 0 ] && echo "$out" | grep -qF "team config error: " && ! echo "$out" | grep -qF "$N933" \
+  && ok "a refusal that is not the MCP check's still stops the commands that reach a running team (#933)" || { bad "a refusal that is not the MCP check's, for the commands that reach a running team (#933) (rc=$rc)"; echo "$out" | tail -2; }
+# A key of the wrong shape is refused where it is read, by whichever check reads it first, and other checks read
+# the same keys: it stays a refusal for those commands, with no warning that says the command goes on.
+# shape933 <what> <the refusal> <mk args...>
+shape933() {
+  local what=$1 msg=$2 so src; shift 2; mk "$@"
+  so=$(v933 --missing-project-ok); src=$?
+  [ $src != 0 ] && echo "$so" | grep -qF -- "team config error: $msg" && ! echo "$so" | grep -qF "$N933" \
+    && ok "$what: still a refusal, with no warning, for the commands that reach a running team (#933)" || { bad "$what: still a refusal for the commands that reach a running team (#933) (rc=$src)"; echo "$so" | tail -2; }
+}
+shape933 "a role's mcp that is neither inherit nor a list" "roles.em.mcp must be 'inherit' or a list of server names" "" "$MS242" ", mcp: probe"
+shape933 "mcp_servers that is not a mapping" "'mcp_servers' must be a mapping of server names" "" "mcp_servers: [probe]"
+shape933 "permissions that is not a mapping, beside a grant" "permissions must be a mapping of deny, ask and allow lists" "" "$MS242"$'\n'"permissions: 5" ", mcp: [probe]"
+shape933 "args that is not a list" "'sessions.claude.args' must be a list" "args: 5"
+# The same shape beside an MCP refusal that the check reaches first (sec and tl on #933): no other check of
+# validate reads mcp_servers, so the form those commands run reads it before it takes any refusal back.
+shape933 "mcp_servers that is not a mapping, beside an --agents value that does not parse" "'mcp_servers' must be a mapping of server names" "args: [--agents, '$AGC905']" "mcp_servers: [probe]"
+mk "" "$MS242" ", mcp: [probe]"; out=$(v933 --missing-project-ok); rc=$?
+[ $rc = 0 ] && [ -z "$out" ] && ok "a valid file with a grant gives the commands that reach a running team no warning (#933)" || { bad "a valid file with a grant, for the commands that reach a running team (#933) (rc=$rc)"; echo "$out" | tail -2; }
+# A running team of its own (prefix tn, two seats), started from a valid file that then gains each refused
+# --agents form, and a grant of an unknown server: status lists the seats, down --yes stops them, and each prints
+# the warning, which names the key and, where the refusal is about a role, the role. up and check still refuse.
+# mk933 <sessions.claude body> <extra keys for role a>: that team's file.
+mkdir -p $T/p933a $T/p933b
+mk933() {
+  { printf 'team: tn\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\n' "$T"
+    printf 'storage: { volume: %s, root: %s }\nsessions: { prefix: tn, claude: { %s } }\nroles:\n' "$VOL" "$ROOT" "${1:-}"
+    printf '  a: { title: R a, workdir: { type: project, path: %s/p933a }, prompt_text: "p" %s }\n' "$T" "${2:-}"
+    printf '  b: { title: R b, workdir: { type: project, path: %s/p933b }, prompt_text: "p" }\n' "$T"
+  } > $T/n.yaml
+}
+ns933() { TEAM_STATE_DIR=$T/state-933 $S -c $T/n.yaml "$@"; }
+# up933: a seat of the team is up. warned933 <output>: it holds the warning for this form, with the form's second part.
+up933() { tmux has-session -t '=tn-a:' 2>/dev/null || tmux has-session -t '=tn-b:' 2>/dev/null; }
+warned933() { echo "$1" | grep -F -- "warning: $n_msg" | grep -F -- "$n_also" | grep -qF "$N933"; }
+for n_f in unparsed inline list whole grant; do
+  n_c='' n_r=''
+  case $n_f in
+    unparsed) n_what="an --agents value that does not parse"; n_c="args: [--agents, '$AGC905']"
+      n_msg="sessions.claude.args: the --agents value '"; n_also='does not parse as JSON, so fabrikito cannot check its agents for a server of their own, and roles.a does not say mcp: inherit' ;;
+    inline) n_what="an --agents value with an agent's inline server"; n_c="args: [--agents, '$AG242']"
+      n_msg="sessions.claude.args: --agents gives the agent 'r' a server of its own"; n_also='--strict-mcp-config does not hold back' ;;
+    list) n_what="an --agents value that is a list"; n_c="args: [--agents, '[{\"own\":{\"command\":\"x\"}}]']"
+      n_msg="sessions.claude.args: the --agents value '"; n_also='is JSON but not an object, so fabrikito cannot check its agents for a server of their own, and roles.a does not say mcp: inherit' ;;
+    whole) n_what="an --agents value with mcpServers for the whole value"; n_c="args: [--agents, '{\"mcpServers\":{\"own\":{\"command\":\"x\"}},\"r\":{\"description\":\"d\",\"prompt\":\"p\"}}']"
+      n_msg="sessions.claude.args: --agents has an mcpServers for the whole value"; n_also='roles.a does not say mcp: inherit' ;;
+    grant) n_what="a grant of an unknown server"; n_r=", mcp: [nope]"
+      n_msg="roles.a.mcp: unknown server 'nope'"; n_also='mcp_servers has: none' ;;
+  esac
+  mk933; ns933 up --no-view >/dev/null 2>&1
+  tmux has-session -t '=tn-a:' 2>/dev/null && tmux has-session -t '=tn-b:' 2>/dev/null || bad "test setup (#933): up did not start tn-a and tn-b before $n_what"
+  mk933 "$n_c" "$n_r"
+  n_out=$(ns933 status 2>&1); n_rc=$?
+  [ $n_rc = 0 ] && warned933 "$n_out" && ! echo "$n_out" | grep -qF "team config error" && echo "$n_out" | grep -qE '^a +R a +tn-a +up ' && echo "$n_out" | grep -qE '^b +R b +tn-b +up ' \
+    && ok "status with $n_what in the team file: warns and lists the running seats (#933)" || { bad "status with $n_what in the team file (#933) (rc=$n_rc)"; echo "$n_out" | tail -3; }
+  # Once, for the first form: each of the other commands shows it went on in its own way, as for a seat's
+  # missing folder (#410, the launch area): say, titles and view --print succeed, down lists the seats it would
+  # kill, flush reaches its own check, and attach, with no terminal here, reaches tmux with no refusal of
+  # fabrikito's own.
+  if [ $n_f = unparsed ]; then
+    for n_cmd in "say b hello-933" "flush b" "titles" "view --print" "down" "attach b"; do
+      n_out=$(TEAM_ROLE=a ns933 $n_cmd 2>&1 </dev/null); n_rc=$?
+      case $n_cmd in
+        flush*) echo "$n_out" | grep -q '^not flushed: ' ;;
+        attach*) ! echo "$n_out" | grep -q '^error: ' ;;
+        down) [ $n_rc = 0 ] && echo "$n_out" | grep -qF "would kill a (tn-a)" ;;
+        *) [ $n_rc = 0 ] ;;
+      esac && warned933 "$n_out" && ! echo "$n_out" | grep -qF "team config error" \
+        && ok "$n_cmd with $n_what in the team file: warns and goes on (#933)" || { bad "$n_cmd with $n_what in the team file (#933) (rc=$n_rc)"; echo "$n_out" | tail -3; }
+    done
+  fi
+  n_out=$(ns933 down --yes 2>&1); n_rc=$?
+  [ $n_rc = 0 ] && warned933 "$n_out" && ! echo "$n_out" | grep -qF "team config error" && ! up933 \
+    && ok "down --yes with $n_what in the team file: warns and stops every seat (#933)" || { bad "down --yes with $n_what in the team file (#933) (rc=$n_rc)"; echo "$n_out" | tail -3; }
+  # A down that refused (the code before #933) left the seats up: stop them from the valid file, so up below
+  # is asked to start a team that is not running.
+  if up933; then mk933; ns933 down --yes >/dev/null 2>&1; mk933 "$n_c" "$n_r"; fi
+  for n_cmd in "up --no-view" "check"; do
+    n_out=$(ns933 $n_cmd 2>&1 </dev/null); n_rc=$?
+    [ $n_rc != 0 ] && echo "$n_out" | grep -F -- "team config error: $n_msg" | grep -qF -- "$n_also" && ! echo "$n_out" | grep -qF "$N933" && ! up933 \
+      && ok "$n_cmd with $n_what in the team file: refuses, and starts no seat (#933)" || { bad "$n_cmd with $n_what in the team file (#933) (rc=$n_rc)"; echo "$n_out" | tail -3; }
+  done
+  ! up933 || { mk933; ns933 down --yes >/dev/null 2>&1; }
+done
+rm -rf "$T/state-933"
+# m242args: role em's claude arguments on one line. m242rules <list>: its rules, one per line. m242cfg: its MCP
+# config file's text (nothing for a seat that gets no file). m242line: its mcp line in check.
+m242args() { TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/v.yaml claude_args em | tr '\n' ' '; }
+m242rules() { TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/v.yaml settings em | ruby -rjson -e 'puts((JSON.parse(STDIN.read)["permissions"] || {})[ARGV[0]] || [])' "$1"; }
+m242cfg() { TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/v.yaml mcp_config em; }
+m242line() { TEAM_STATE_DIR=$T/state $S -c $T/v.yaml check 2>&1 | grep -E '^    mcp  : '; }
+# A team file written before #242 has no mcp key: it keeps working, and its seats get the new default.
+mk ""; ma=$(m242args); mc=$(m242cfg); mcrc=$?
+[ "$ma" = "--plugin-dir $PLUG --strict-mcp-config --no-chrome " ] && m242rules deny | grep -qxF 'mcp__*' && ! m242rules ask | grep -q '^mcp__' && [ $mcrc = 0 ] && [ -z "$mc" ] \
+  && ok "a seat with no grant gets --strict-mcp-config with no config file, --no-chrome and a deny on mcp__* (#242)" || { bad "a seat with no grant gets --strict-mcp-config with no config file, --no-chrome and a deny on mcp__* (#242)"; echo "$ma"; m242rules deny | grep mcp; }
+[ "$(m242line)" = "    mcp  : none (no optional tool server and no browser tools: --strict-mcp-config, --no-chrome, deny on mcp__*)" ] \
+  && ok "check: a seat with no grant is listed as mcp none, with what stops the servers (#242)" || { bad "check: a seat with no grant is listed as mcp none, with what stops the servers (#242)"; m242line; }
+m242rules deny | grep -qxF "Edit(/$RT/state/mcp/**)" && ok "the folder of the generated MCP config files, <state>/mcp, is Edit-protected (#242)" || { bad "the folder of the generated MCP config files, <state>/mcp, is Edit-protected (#242)"; m242rules deny | grep -F /state/; }
+mk "" "$(rule ask '"mcp__*"')"; [ "$(m242rules deny | grep -c -xF 'mcp__*')" = 1 ] && ! m242rules ask | grep -q '^mcp__' && ok "a seat with no grant under a team ask on mcp__* gets the deny and not the ask (#242)" || bad "a seat with no grant under a team ask on mcp__* gets the deny and not the ask (#242)"
+mk "" "$MS242" ", mcp: [probe]"; ma=$(m242args)
+[ "$ma" = "--plugin-dir $PLUG --strict-mcp-config --mcp-config=$T/state/mcp/em.json --no-chrome " ] && ! m242rules deny | grep -qxF 'mcp__*' && ! m242rules ask | grep -q '^mcp__' \
+  && [ "$(m242rules deny | grep '^mcp__')" = 'mcp__claude-in-chrome__*' ] \
+  && ok "a seat granted a server gets --strict-mcp-config, its own config file as --mcp-config=<state>/mcp/<role>.json, --no-chrome with a deny on the browser tools, and no mcp__* deny (#242)" || { bad "a seat granted a server gets --strict-mcp-config, its own config file as --mcp-config=<state>/mcp/<role>.json, --no-chrome with a deny on the browser tools, and no mcp__* deny (#242)"; echo "$ma"; m242rules deny | grep mcp; }
+m242cfg | ruby -rjson -e 's = JSON.parse(STDIN.read); exit(s.keys == ["mcpServers"] && s["mcpServers"] == { "probe" => { "command" => "npx", "args" => ["-y", "probe-server"], "env" => { "TOKEN" => "${PROBE_TOKEN}" } } } ? 0 : 1)' \
+  && ok "the seat's MCP config holds only the granted server, as the team file wrote it, a \${VAR} kept as written (#242)" || { bad "the seat's MCP config holds only the granted server, as the team file wrote it, a \${VAR} kept as written (#242)"; m242cfg; }
+[ "$(m242line)" = "    mcp  : probe" ] && ok "check: a seat's granted server is listed (#242)" || { bad "check: a seat's granted server is listed (#242)"; m242line; }
+mk "" "$MS242" ", mcp: [browser]"; ma=$(m242args); mc=$(m242cfg)
+[ "$ma" = "--plugin-dir $PLUG --strict-mcp-config --chrome " ] && m242rules ask | grep -qxF 'mcp__claude-in-chrome__*' && ! m242rules deny | grep -q '^mcp__' && [ -z "$mc" ] \
+  && ok "the browser grant gives --chrome in place of --no-chrome and an ask on the browser tools, with no config file (#242)" || { bad "the browser grant gives --chrome in place of --no-chrome and an ask on the browser tools, with no config file (#242)"; echo "$ma"; m242rules ask; }
+[ "$(m242line)" = "    mcp  : browser (ask on its tools)" ] && ok "check: a browser grant is listed with its ask (#242)" || { bad "check: a browser grant is listed with its ask (#242)"; m242line; }
+mk "" "$MS242" ", mcp: [spare, browser], mcp_no_ask: [browser]"; ma=$(m242args)
+[ "$ma" = "--plugin-dir $PLUG --strict-mcp-config --mcp-config=$T/state/mcp/em.json --chrome " ] && ! m242rules ask | grep -q '^mcp__' && ! m242rules deny | grep -q '^mcp__' \
+  && m242cfg | ruby -rjson -e 'exit(JSON.parse(STDIN.read)["mcpServers"] == { "spare" => { "type" => "http", "url" => "https://example.test/mcp" } } ? 0 : 1)' \
+  && [ "$(m242line)" = "    mcp  : spare, browser (fabrikito adds no ask on its tools: mcp_no_ask)" ] \
+  && ok "mcp_no_ask: [browser] drops the ask on the browser tools, and a server granted beside the browser has its config file (#242)" || { bad "mcp_no_ask: [browser] drops the ask on the browser tools, and a server granted beside the browser has its config file (#242)"; echo "$ma"; m242rules ask; m242line; }
+# inherit: fabrikito adds nothing, so the seat loads what the user's own configuration gives it. check says it fails open.
+mk "" "$MS242" ", mcp: inherit"; ma=$(m242args); mc=$(m242cfg)
+[ "$ma" = "--plugin-dir $PLUG " ] && ! { m242rules deny; m242rules ask; m242rules allow; } | grep -q '^mcp__' && [ -z "$mc" ] \
+  && ok "mcp: inherit adds no flag, no config file and no mcp rule (#242)" || { bad "mcp: inherit adds no flag, no config file and no mcp rule (#242)"; echo "$ma"; }
+[ "$(m242line)" = "    mcp  : inherit (fails open: every server, plugin server and account connector of your own Claude Code configuration loads, and the browser tools where they are on; only this seat's deny rules limit them)" ] \
+  && ok "check: mcp: inherit is listed as failing open (#242)" || { bad "check: mcp: inherit is listed as failing open (#242)"; m242line; }
+# A role with an allow on a server's tools and no grant of it: the seat has no such tool now, and check gives the line to add.
+mk "" "$(rule allow '"mcp__puppeteer__*"')"; mn=$(TEAM_STATE_DIR=$T/state $S -c $T/v.yaml check 2>&1 | grep -F "note : allow has mcp__puppeteer__*")
+[ "$mn" = "    note : allow has mcp__puppeteer__*, and this seat is granted no server puppeteer, so it has no such tool: add mcp: [puppeteer] under roles.em, with the server under mcp_servers" ] \
+  && ok "check: an allow on a server's tools with no grant of it is named, with the line to add (#242)" || { bad "check: an allow on a server's tools with no grant of it is named, with the line to add (#242)"; echo "$mn"; }
+mk "" "$MS242" ", mcp: [probe], $(rule allow '"mcp__probe__*"')"
+# check must pass and list the grant: a check that failed outright would print no note either.
+mn=$(TEAM_STATE_DIR=$T/state $S -c $T/v.yaml check 2>&1); mnrc=$?
+[ $mnrc = 0 ] && echo "$mn" | grep -qxF "    mcp  : probe" && ! echo "$mn" | grep -qF "note : allow has mcp__" && ok "check: an allow on a granted server's tools gets no such note (#242)" || { bad "check: an allow on a granted server's tools gets no such note (#242)"; echo "rc=$mnrc"; echo "$mn" | tail -3; }
+# up: the granted seat is started with its config file, and another seat of the same team with none. A file left
+# from an earlier grant is removed, so a seat picks up a change to its grant at its next up.
+m242team() {
+  cat > $T/m242.yaml <<Y
+team: tmc
+repo: { path: $T/repo, github: local/origin.git }
+project: { name: B, url: "https://github.com/users/x/projects/9" }
+storage: { volume: $VOL, root: $ROOT }
+sessions: { prefix: tmc, claude: { wrapper: $T/bin/wrap, permission_mode: bypassPermissions } }
+$MS242
+roles:
+  mg: { title: Granted, workdir: { type: project, path: $T/m242/mg }, prompt_text: "p"$1 }
+  mn: { title: Not Granted, workdir: { type: project, path: $T/m242/mn }, prompt_text: "p"$2 }
+Y
+}
+# m242up: up, then wait (10 s at most) for both seats' launch lines with the given mark in args.log.
+m242up() { local i=0
+  TEAM_STATE_DIR=$T/state-m242 $S -c $T/m242.yaml up --no-view >$T/m242/up.out 2>&1 || return 1
+  while [ $i -lt 20 ] && [ "$(grep -c -E "^m[gn] .* -n tmc-m[gn]" $T/args.log)" -lt "$1" ]; do sleep 0.5; i=$((i + 1)); done
+}
+mkdir -p $T/m242/mg $T/m242/mn; m242team ", mcp: [probe]" ""
+m242up 2 || { bad "the up of the MCP grant team failed"; tail -3 $T/m242/up.out; }
+grep -qF "mg --permission-mode bypassPermissions --plugin-dir $PLUG --strict-mcp-config --mcp-config=$T/state-m242/mcp/mg.json --no-chrome --settings $T/state-m242/settings/mg.json -n tmc-mg" $T/args.log \
+  && grep -qF "mn --permission-mode bypassPermissions --plugin-dir $PLUG --strict-mcp-config --no-chrome --settings $T/state-m242/settings/mn.json -n tmc-mn" $T/args.log \
+  && ok "up starts the granted seat with --strict-mcp-config and its config file, and the other seat of the team with --strict-mcp-config alone, both with --no-chrome (#242)" || { bad "up starts the granted seat with --strict-mcp-config and its config file, and the other seat of the team with --strict-mcp-config alone, both with --no-chrome (#242)"; grep -E '^m[gn] ' $T/args.log | cut -c1-400; }
+[ "$(fs_mode $T/state-m242/mcp)" = 700 ] && [ "$(fs_mode $T/state-m242/mcp/mg.json)" = 444 ] && [ ! -e $T/state-m242/mcp/mn.json ] \
+  && ruby -rjson -e 'exit(JSON.parse(File.read(ARGV[0]))["mcpServers"].keys == ["probe"] ? 0 : 1)' $T/state-m242/mcp/mg.json \
+  && ok "up writes the granted seat's config file read-only (0444) in <state>/mcp (mode 700), with its server only, and none for the other seat (#242)" || { bad "up writes the granted seat's config file read-only (0444) in <state>/mcp (mode 700), with its server only, and none for the other seat (#242)"; ls -la $T/state-m242/mcp 2>&1; }
+! rules $T/state-m242/settings/mg.json deny | grep -qxF 'mcp__*' && rules $T/state-m242/settings/mn.json deny | grep -qxF 'mcp__*' \
+  && ok "up: the settings of the seat with no grant deny mcp__*, and the granted seat's do not (#242)" || bad "up: the settings of the seat with no grant deny mcp__*, and the granted seat's do not (#242)"
+TEAM_STATE_DIR=$T/state-m242 $S -c $T/m242.yaml down --yes >/dev/null 2>&1
+m242team "" ", mcp: [spare]"
+m242up 4 || { bad "the second up of the MCP grant team failed"; tail -3 $T/m242/up.out; }
+[ ! -e $T/state-m242/mcp/mg.json ] && ruby -rjson -e 'exit(JSON.parse(File.read(ARGV[0]))["mcpServers"].keys == ["spare"] ? 0 : 1)' $T/state-m242/mcp/mn.json \
+  && [ "$(grep -E '^mg ' $T/args.log | tail -1 | grep -c -- '--mcp-config')" = 0 ] && grep -E '^mn ' $T/args.log | tail -1 | grep -qF -- "--strict-mcp-config --mcp-config=$T/state-m242/mcp/mn.json --no-chrome" \
+  && ok "the next up after a change to the grants removes the config file of a seat that lost its grant and writes the newly granted seat's (#242)" || { bad "the next up after a change to the grants removes the config file of a seat that lost its grant and writes the newly granted seat's (#242)"; ls -la $T/state-m242/mcp 2>&1; grep -E '^m[gn] ' $T/args.log | cut -c1-300; }
+TEAM_STATE_DIR=$T/state-m242 $S -c $T/m242.yaml down --yes >/dev/null 2>&1
+# The grant teams/example.yaml documents (mcp_servers and the line `# mcp: [docs]` under fs1, both commented
+# there), uncommented: the file validates, fs1 gets that one server and the role beside it gets none.
+mkdir -p $T/exm/state; sed -e "s#/path/to/your/checkout#$T/repo#g" -e '/^# mcp_servers:$/,/^$/s/^# //' -e 's/^    # mcp: \[docs\]$/    mcp: [docs]/' -e "s#\.\./roles#$SRC/roles#" $SRC/teams/example.yaml > $T/exm/t.yaml
+exm() { env TEAM_STATE_DIR=$T/exm/state ruby $SRC/lib/team_config.rb $T/exm/t.yaml "$@" 2>&1; }
+grep -qxF 'mcp_servers:' $T/exm/t.yaml && grep -qxF '    mcp: [docs]' $T/exm/t.yaml && out=$(exm validate) \
+  && [ "$(exm mcp_config fs1 | ruby -rjson -e 'puts JSON.parse(STDIN.read)["mcpServers"].keys.join(" ")')" = docs ] && [ -z "$(exm mcp_config fs2)" ] \
+  && exm permissions_report | grep -A6 -xF '[fs1] mode auto' | grep -qxF '    mcp  : docs' \
+  && ok "the grant teams/example.yaml documents, uncommented, validates: fs1 gets the one server it names, fs2 none (#242)" || { bad "the grant of teams/example.yaml, uncommented (#242)"; echo "$out" | tail -2; exm permissions_report | grep -F 'mcp  :'; }
+# Claude Code's built-in account tools (#897): they are not servers, so neither --strict-mcp-config nor the mcp__*
+# deny reaches them. A seat gets a plain deny on each unless its role's mcp list names it, as it names browser.
+# What Claude Code does with that deny in the seats' mode is a live check, recorded on the pull request.
+echo "--- built-in account tools (#897)"
+AT897="Artifact ArtifactData ArtifactComments RemoteTrigger SendToProject SendToProjectContext DesignSync"
+# a897deny <names...>: the names of AT897 that role em's settings deny, in AT897's order, on one line.
+a897deny() { local d n out=""; d=$(m242rules deny); for n in $AT897; do echo "$d" | grep -qxF "$n" && out="$out $n"; done; echo "${out# }"; }
+a897line() { TEAM_STATE_DIR=$T/state $S -c $T/v.yaml check 2>&1 | grep -E '^    tools: '; }
+A897NONE="    tools: none (the account tools Artifact, ArtifactData, ArtifactComments, RemoteTrigger, SendToProject, SendToProjectContext and DesignSync are denied by name)"
+mk ""; [ "$(a897deny)" = "$AT897" ] && [ "$(a897line)" = "$A897NONE" ] && [ "$(m242line)" = "    mcp  : none (no optional tool server and no browser tools: --strict-mcp-config, --no-chrome, deny on mcp__*)" ] \
+  && ok "a seat with no grant has a deny on each built-in account tool by name, and check lists its tools as none (#897)" || { bad "a seat with no grant has a deny on each built-in account tool by name, and check lists its tools as none (#897)"; a897deny; a897line; }
+mk "" "" ", mcp: [Artifact]"; ma=$(m242args); mc=$(m242cfg)
+[ "$(a897deny)" = "ArtifactData ArtifactComments RemoteTrigger SendToProject SendToProjectContext DesignSync" ] && [ "$ma" = "--plugin-dir $PLUG --strict-mcp-config --no-chrome " ] && [ -z "$mc" ] \
+  && m242rules deny | grep -qxF 'mcp__*' && [ "$(a897line)" = "    tools: Artifact" ] && [ "$(m242line)" = "    mcp  : none (no optional tool server and no browser tools: --strict-mcp-config, --no-chrome, deny on mcp__*)" ] \
+  && ok "a role's mcp list grants one account tool: no deny on it, the other six denied, no server config, mcp__* still denied, and check lists it (#897)" || { bad "a role's mcp list grants one account tool: no deny on it, the other six denied, no server config, mcp__* still denied, and check lists it (#897)"; echo "$ma"; a897deny; a897line; m242line; }
+mk "" "$MS242" ", mcp: [probe, RemoteTrigger, browser]"; ma=$(m242args)
+[ "$(a897deny)" = "Artifact ArtifactData ArtifactComments SendToProject SendToProjectContext DesignSync" ] && [ "$ma" = "--plugin-dir $PLUG --strict-mcp-config --mcp-config=$T/state/mcp/em.json --chrome " ] \
+  && m242cfg | ruby -rjson -e 'exit(JSON.parse(STDIN.read)["mcpServers"].keys == ["probe"] ? 0 : 1)' && [ "$(a897line)" = "    tools: RemoteTrigger" ] && [ "$(m242line)" = "    mcp  : probe, browser (ask on its tools)" ] \
+  && ok "an account tool granted beside a server and the browser: the config file holds the server only, and check lists each on its line (#897)" || { bad "an account tool granted beside a server and the browser: the config file holds the server only, and check lists each on its line (#897)"; echo "$ma"; a897deny; a897line; m242line; }
+mk "" "" ", mcp: inherit"; [ -z "$(a897deny)" ] && [ "$(a897line)" = "    tools: inherit (fabrikito denies none of the account tools; only this seat's deny rules limit them)" ] \
+  && ok "mcp: inherit adds no deny on the account tools, and check says so (#897)" || { bad "mcp: inherit adds no deny on the account tools, and check says so (#897)"; a897deny; a897line; }
+# DesignSync (reads and writes a design-system project through the account; sec on #897's pull request) is one of
+# them: denied with no grant (the first case), and granted like the others.
+mk "" "" ", mcp: [DesignSync]"; [ "$(a897deny)" = "Artifact ArtifactData ArtifactComments RemoteTrigger SendToProject SendToProjectContext" ] && [ -z "$(m242cfg)" ] && [ "$(a897line)" = "    tools: DesignSync" ] \
+  && ok "a role's mcp list grants DesignSync: no deny on it, the other account tools denied, no server config, and check lists it (#897)" || { bad "a role's mcp list grants DesignSync: no deny on it, the other account tools denied, no server config, and check lists it (#897)"; a897deny; a897line; }
+reject "a server named after an account tool" "mcp_servers.Artifact: the name is reserved" "" "mcp_servers: { Artifact: { command: x } }"
+reject "a server named DesignSync" "mcp_servers.DesignSync: the name is reserved" "" "mcp_servers: { DesignSync: { command: x } }"
+reject "a grant of an account tool the team denies" "roles.em.mcp grants 'Artifact', and team deny has \"Artifact\"" "" "$(rule deny Artifact)" ", mcp: [Artifact]"
+reject "a grant of an account tool the role denies" "roles.em.mcp grants 'SendToProject', and roles.em deny has \"SendToProject\"" "" "" ", mcp: [SendToProject], $(rule deny SendToProject)"
+# Name(*) is the whole tool, as the bare name is (Claude Code's permission docs); another specifier narrows it and stays.
+reject "a grant of an account tool the team denies as Name(*)" "roles.em.mcp grants 'Artifact', and team deny has \"Artifact(*)\"" "" "$(rule deny '"Artifact(*)"')" ", mcp: [Artifact]"
+reject "a grant of an account tool beside a team deny glob that matches its name" "roles.em.mcp grants 'Artifact', and team deny has \"Artifact*\"" "" "$(rule deny '"Artifact*"')" ", mcp: [Artifact]"
+accept "a grant of an account tool beside a deny with another specifier" "" "$(rule deny '"RemoteTrigger(delete *)"')" ", mcp: [RemoteTrigger]"
+# The names are Claude Code's, so a name in another case is not one of them: it is an unknown server.
+reject "an account tool's name in another case" "roles.em.mcp: unknown server 'artifact'" "" "" ", mcp: [artifact]"
+# A team file written before #897: the owner's interim team-level deny on the account tools stays valid beside fabrikito's
+# own, and an allow or ask on one in a seat with no grant is dropped, not refused, and named by check with the line to add.
+# (An allow with a specifier, RemoteTrigger(*), is not the deny's text, so it stays in the file, where the deny wins.)
+mk "" "permissions: { deny: [$(echo $AT897 | tr ' ' ',')] }"; out=$(TEAM_STATE_DIR=$T/state $S -c $T/v.yaml check 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(a897deny)" = "$AT897" ] && [ "$(m242rules deny | grep -c -xF Artifact)" = 1 ] \
+  && ok "a team-level deny on the account tools (the interim rule) stays valid, each kept once (#897)" || { bad "a team-level deny on the account tools (the interim rule) stays valid, each kept once (#897)"; echo "$out" | tail -2; }
+mk "" "permissions: { allow: [Artifact, \"RemoteTrigger(*)\"], ask: [SendToProject] }"; out=$(TEAM_STATE_DIR=$T/state $S -c $T/v.yaml check 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(a897deny)" = "$AT897" ] && ! m242rules allow | grep -qxF Artifact && ! m242rules ask | grep -qxF SendToProject \
+  && echo "$out" | grep -qxF "    note : allow has Artifact, and this seat is not granted the account tool Artifact, so it is denied: add mcp: [Artifact] under roles.em" \
+  && echo "$out" | grep -qxF "    note : allow has RemoteTrigger(*), and this seat is not granted the account tool RemoteTrigger, so it is denied: add mcp: [RemoteTrigger] under roles.em" \
+  && ok "a team file written before #897 keeps working: an allow or ask on an account tool with no grant is dropped beside the deny, and check names each allow with the line to add (#897)" || { bad "a team file written before #897 keeps working: an allow or ask on an account tool with no grant is dropped beside the deny, and check names each allow with the line to add (#897)"; echo "rc=$rc"; echo "$out" | grep -E 'note|rule' | tail -4; }
+mk "" "permissions: { allow: [Artifact] }" ", mcp: [Artifact]"; out=$(TEAM_STATE_DIR=$T/state $S -c $T/v.yaml check 2>&1); rc=$?
+[ $rc = 0 ] && m242rules allow | grep -qxF Artifact && ! echo "$out" | grep -qF "note : allow has Artifact" \
+  && ok "an allow on a granted account tool stays, with no note (#897)" || { bad "an allow on a granted account tool stays, with no note (#897)"; echo "rc=$rc"; echo "$out" | tail -2; }
+# up: one seat of a team granted Artifact, the other not; each seat's settings file is what Claude Code reads.
+m242team ", mcp: [Artifact]" ""
+m242up 6 || { bad "the up of the account tool grant team failed"; tail -3 $T/m242/up.out; }
+! rules $T/state-m242/settings/mg.json deny | grep -qxF Artifact && rules $T/state-m242/settings/mg.json deny | grep -qxF ArtifactData \
+  && rules $T/state-m242/settings/mn.json deny | grep -qxF Artifact && [ ! -e $T/state-m242/mcp/mg.json ] \
+  && ok "up: the seat granted Artifact has no deny on it and keeps the others' denies, and the other seat of the team has the deny (#897)" || { bad "up: the seat granted Artifact has no deny on it and keeps the others' denies, and the other seat of the team has the deny (#897)"; rules $T/state-m242/settings/mg.json deny | grep -E '^[A-Z][a-zA-Z]+$'; }
+TEAM_STATE_DIR=$T/state-m242 $S -c $T/m242.yaml down --yes >/dev/null 2>&1
 e2e_end=config # the last line: test/e2e.sh checks that the file ran to here

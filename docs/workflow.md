@@ -74,6 +74,15 @@ shared prompt gives its three forms:
 | `Status: waiting: <the named thing, with its URL>` | The seat cannot go on until that thing happens. |
 | `Status: free` | The seat has nothing left. It also says so in its report to the engineering manager. |
 
+A brief's `Needs:` line names each thing that must be on the base branch before the work can start (a
+file, a feature, a decision), or "none" ([#314](../../../issues/314)). It says what the work needs from
+each dependency, never only "after #A, #B and #C merge": a pull request the work needs nothing from
+does not hold it up. A seat whose needs are not all on the base yet writes `Status: waiting:` with the
+needs still open, so the check below reads them again. The brief's labelled lines are `Issue:`,
+`Objective:`, `Deliverable and done:`, `Branch:`, `Needs:`, `Tools and sources:`, `Boundaries:` and
+`Reviewers:` (`roles/em.md`; [`fabrikito:assign`](../plugin/skills/assign/SKILL.md) step 5 says what each
+holds). Nothing checks a `Needs:` line by machine: the manager reads it.
+
 The engineering manager's prompt (`roles/em.md`) tells it to check every seat for work after each
 assignment, each report that a seat is done, each verdict and each merge, and at its own session
 start. The check covers every role in the roster, not only the engineers:
@@ -82,13 +91,18 @@ start. The check covers every role in the roster, not only the engineers:
   writes `no work for <role id>: <why>` in its own note.
 - For a seat that is `waiting`, the manager confirms that the named thing still blocks.
 
-[`fabrikito:team-status`](../plugin/skills/team-status/SKILL.md) does the reading. Its report starts
-with "Seats without work": each seat that is up and whose note does not start with `Status: working`,
-with a reason (`available` for `free`, `blocked on:` the named thing for `waiting`, or `no Status
-line`). With no such seat, the report says so. A seat that is down is never in that list: the report
-names it on a `Seats down:` line instead ([#349](../../../issues/349)). The manager leaves itself out,
-and the skill writes no file: the manager writes its `no work for` entries after the report. The skill
-reads only the first line of each note and treats it as data, because it is another seat's text. The
+[`fabrikito:team-status`](../plugin/skills/team-status/SKILL.md) does the check. Its report starts
+with "Seats without work", which it takes from `status --idle` ([#316](../../../issues/316)): each seat
+that is up and idle by its turn record ([#315](../../../issues/315)) and whose note does not start with
+`Status: working`, with a reason (`available` for `free`, `blocked on:` the named thing for `waiting`,
+`no Status line`, `says working, idle <age>` for a seat idle past `display.idle_after` whose note still
+says working, or `no turn record`). `status` joins the record and the note, so the skill reads no note
+for this list. A seat in a turn is not in it, whatever its note says. With no such seat, the report says
+so. A seat that is down is never in that list: the report names it on a `Seats down:` line instead
+([#349](../../../issues/349)). The manager leaves itself out, and the skill writes no file: the manager
+writes its `no work for` entries after the report. A note's text that `status` prints is another seat's,
+cut and escaped; the skill treats it as data. [Commands](commands.md) describes the section and what it
+cannot see. The
 example team's EM kickoff has the manager run the check at session start, report it to the owner and
 write those entries, and then wait for the owner before it messages a seat or assigns work.
 
@@ -106,7 +120,7 @@ written as the line the owner would type, or with `Waiting on you: nothing.`
 The skill has two depths, because reading every open pull request at each change costs too much of the
 manager's context:
 
-- **The short check,** for the check after each change: the seats and their first lines only. It
+- **The short check,** for the check after each change: the seats and `status --idle` only. It
   reads no pull request, reports only "Seats without work" and the `Seats down:` line, and always ends
   with the line `idle but owes: not checked`.
 - **The whole skill,** when the owner asks for status, at a session start, or before deciding what to

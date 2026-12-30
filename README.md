@@ -75,7 +75,8 @@ can change any prompt.
 1. **Issue.** No change starts without a GitHub issue; the manager files one when it is missing. This is a
    rule in the shared prompt, not something the launcher enforces ([How work is tracked](docs/workflow.md)).
 2. **Assignment.** The manager assigns one issue to one seat as a brief: issue, objective, deliverable and
-   definition of done, branch, tools, boundaries and reviewers.
+   definition of done, branch, needs (what must be on the base before the work can start), tools,
+   boundaries and reviewers.
 3. **Pull request.** The engineer works on a branch in its worktree, runs the whole gate, and opens a PR
    with `Closes #<n>`. A seat held by `gate_on_stop` is also stopped at the gate.
 4. **Review.** A tech lead reviews every PR against each issue it closes and gives one verdict at an
@@ -100,6 +101,17 @@ can change any prompt.
   are Edit-denied, and a seat may edit only its own progress note.
 - When other teams run on the machine, their state is denied to every seat, and the message log is denied to every
   seat but the manager.
+- A seat gets no optional tool server (MCP) unless the team file grants it: not the servers of your own
+  Claude Code configuration, your plugins' servers or your account's connectors, and not the browser tools.
+  To grant one, define the server under `mcp_servers` and name it in the role's `mcp:` list, one line per
+  seat: that seat gets that server and no other. `./fabrikito check` lists what each seat is granted, and a
+  seat picks up a change at its next `up`
+  ([Safety](docs/safety.md#tool-servers-a-seat-is-granted)).
+- Claude Code's built-in account tools (`Artifact`, `ArtifactData`, `ArtifactComments`, `RemoteTrigger`,
+  `SendToProject`, `SendToProjectContext`, `DesignSync`) publish, write or send through your claude.ai account, so every
+  seat's settings deny each one unless the team file grants it: name it in the role's `mcp:` list, one line
+  per seat. `mcp: inherit` adds no deny on them. `check` lists each seat's on its `tools:` line
+  ([Safety](docs/safety.md#account-tools-a-seat-is-granted)).
 - Messages and their `[from <role>]` labels are claims, not identities. The prompt tells seats to act only
   on messages from roster names, and a kickoff is labelled `[from launcher]` so it never reads as you
   typing.
