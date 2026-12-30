@@ -1253,7 +1253,7 @@ mk; out=$(lim_check $T/lim/one/tv $T/v.yaml); rc=$?
   echo "$out" | grep -qxF "limits    : RAM $(lim_gb $lim_ram) ($lim_want_src), reserve 25% ($(lim_gb $lim_res)): $(lim_gb $lim_free) for the teams on this host" &&
   echo "$out" | grep -qxF "            teams added up: 1: this one" &&
   echo "$out" | grep -qxF "            team limit: $(lim_gb $lim_free) (auto: $(lim_gb $lim_free) / 1 team)" &&
-  echo "$out" | grep -qxF "            each seat's claude is allowed 1.0 GB beside its job; watch interval 5s; nothing is enforced yet" &&
+  echo "$out" | grep -qxF "            each seat's claude is allowed 1.0 GB beside its job; watch interval 5s; the memory watcher enforces the team, seat and job memory limits, not yet max_age, the reserve or job env" &&
   echo "$out" | grep -qE "^em +$(lim_ere "$(lim_gb $lim_seat)") +2\.5 GB +4h +- +$(lim_ere "$lim_from")$" &&
   if [ $lim_need -gt $lim_free ]; then echo "$out" | grep -qxF "$lim_warn"; else ! echo "$out" | grep -q "^warning: memory"; fi &&
   ok "limits: a team file without limits: gets the defaults, and check prints the RAM from the platform layer, the reserve and each seat's limits" ||

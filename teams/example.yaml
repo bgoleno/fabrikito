@@ -270,7 +270,8 @@ permissions:
 # releases: /path/to/releases
 
 # Memory limits (#422; docs/design-resources.md, section 3). Every key is optional, and the values
-# below are the defaults. Nothing is enforced yet: `check` reads, validates and shows them.
+# below are the defaults. `check` reads, validates and shows them; the memory watcher enforces the team,
+# seat and job memory limits (docs/how-it-works.md), not yet host.reserve, job.max_age or job.env.
 # Sizes take M or G (2500M, 2.5G) or a percentage of the host's RAM (40%); `auto` where shown.
 # limits:
 #   host:

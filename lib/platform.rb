@@ -579,6 +579,39 @@ module Platform
     nil
   end
 
+  # One process's row of process_table, [ppid, pgid, uid, start], read now; nil when it is not there or cannot be
+  # read. The memory watcher's signalling function reads a pid's start time again with it just before each signal
+  # (#423): a pid that exited or was reused since the sample has another start, or none.
+  def process_info(pid, on = os)
+    pid = Integer(pid)
+    return nil unless pid.positive?
+
+    on == :macos ? mac_info(pid) : linux_info(pid)
+  rescue ArgumentError, TypeError
+    nil
+  end
+
+  def mac_info(pid)
+    fn = libproc_fn(:pidinfo) # first: it loads Fiddle
+    info = libproc_buf(:pidinfo, 136)
+    return nil unless fn.call(pid, 3, 0, info, 136) == 136
+
+    s = info[0, 136]
+    w = s.unpack('L12')
+    return nil unless w[3] == pid
+
+    sec, usec = s[120, 16].unpack('Q2')
+    [w[4], s[100, 4].unpack1('L'), w[5], "#{sec}.#{format('%06d', usec)}"]
+  end
+
+  def linux_info(pid)
+    stat = File.binread("/proc/#{pid}/stat")
+    f = stat[(stat.rindex(')') + 2)..-1].split(' ')
+    [f[1].to_i, f[2].to_i, File.stat("/proc/#{pid}").uid, f[19]]
+  rescue SystemCallError, NoMethodError, TypeError
+    nil
+  end
+
   def mac_processes
     fn = libproc_fn(:listall)
     n = fn.call(nil, 0)
@@ -587,16 +620,11 @@ module Platform
     size = (n + 256) * 4
     buf = libproc_buf(:listall, size)
     got = fn.call(buf, size)
-    info = libproc_buf(:pidinfo, 136)
     buf[0, [got, 0].max * 4].unpack('l*').each_with_object({}) do |pid, h|
-      next unless pid.positive? && libproc_fn(:pidinfo).call(pid, 3, 0, info, 136) == 136
+      next unless pid.positive?
 
-      s = info[0, 136]
-      w = s.unpack('L12')
-      next unless w[3] == pid
-
-      sec, usec = s[120, 16].unpack('Q2')
-      h[pid] = [w[4], s[100, 4].unpack1('L'), w[5], "#{sec}.#{format('%06d', usec)}"]
+      row = mac_info(pid)
+      h[pid] = row if row
     end
   end
 
@@ -604,13 +632,8 @@ module Platform
     Dir.children('/proc').each_with_object({}) do |d, h|
       next unless d =~ /\A[1-9][0-9]*\z/
 
-      begin
-        stat = File.binread("/proc/#{d}/stat")
-        f = stat[(stat.rindex(')') + 2)..-1].split(' ')
-        h[d.to_i] = [f[1].to_i, f[2].to_i, File.stat("/proc/#{d}").uid, f[19]]
-      rescue SystemCallError, NoMethodError, TypeError
-        next
-      end
+      row = linux_info(d.to_i)
+      h[d.to_i] = row if row
     end
   rescue SystemCallError
     {}

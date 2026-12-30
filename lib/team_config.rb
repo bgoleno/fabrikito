@@ -18,6 +18,7 @@
 #   team_config.rb <team.yaml> limits_report       the memory limits block of `check` (#422)
 #   team_config.rb <team.yaml> watch_interval      limits.watch.interval in seconds, for the memory watcher (#423)
 #   team_config.rb <team.yaml> watch_limits        each seat's limit and job limit in bytes, for the memory watcher (#423)
+#   team_config.rb <team.yaml> watch_team          the team's limit in bytes, for the memory watcher (#423)
 #   team_config.rb <team.yaml> matching_rules <id> <command>  the seat's deny/ask rules a command
 #                                                  matches (an approximation, see #rule_matches?)
 #
@@ -4294,7 +4295,7 @@ class TeamConfig
           end
     out << "            team limit: #{fmt_size(team_memory)} (#{how})"
     out << "            each seat's claude is allowed #{fmt_size(CLAUDE_ALLOWANCE)} beside its job; watch interval " \
-           "#{fmt_duration(duration_seconds(limit('watch', 'interval'), 'limits.watch.interval'))}; nothing is enforced yet"
+           "#{fmt_duration(duration_seconds(limit('watch', 'interval'), 'limits.watch.interval'))}; the memory watcher enforces the team, seat and job memory limits, not yet max_age, the reserve or job env"
     row = '%-5s %-11s %-10s %-8s %-24s %s'
     out << format(row, 'ROLE', 'SEAT LIMIT', 'JOB LIMIT', 'MAX AGE', 'JOB ENV', 'SEAT LIMIT FROM')
     roles.each_key do |id|
@@ -5361,6 +5362,7 @@ when 'skill_warnings' then puts cfg.skill_warnings([args.fetch(0) { die 'skill_w
 when 'limits_report' then puts cfg.limits_report
 when 'watch_interval' then puts cfg.watch_interval
 when 'watch_limits' then puts cfg.watch_limits
+when 'watch_team' then puts cfg.team_memory
 # Whether a path is a mount point of this host (#378): the launcher proves storage.volume with it.
 when 'mounted' then exit(Platform.mounted?(args.fetch(0) { die 'mounted needs a path' }) ? 0 : 1)
 when 'matching_rules' then puts cfg.matching_rules(args.fetch(0) { die 'matching_rules needs a role id' }, args.fetch(1) { die 'matching_rules needs a command' })

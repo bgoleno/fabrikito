@@ -6,9 +6,22 @@
 # <prefix>-watch, which fabrikito's up starts (memw_ensure) and down stops with the team's last seat. Its record is
 # <state>/resources.log, outside <state>/watch, which is the server watcher's folder.
 #
-# What it does so far: every limits.watch.interval it samples each seat's processes and tells a seat, once, when
-# one of its jobs passes 80% of the job limit or the seat passes 80% of its own limit. It stops nothing and
-# signals no process: stopping a job comes in the next step of #423, with its cases.
+# What it does: every limits.watch.interval it samples each seat's processes and tells a seat, once, when one of
+# its jobs passes 80% of the job limit or the seat passes 80% of its own limit. A job past the job limit is
+# stopped: TERM, then KILL ten seconds later if it is still there. A seat past its limit, or the team past its own,
+# loses its largest job, one a sample. A seat whose protected processes alone pass its limit is told, with the EM,
+# to hand off and restart, and nothing of it is signalled. The seat and the EM (role em) are told of each stop,
+# once in ten minutes for a job that comes back. Not yet (a later part of #423): a detached job found by its marker
+# (rule 3 of section 4), and a seat's private tmux server counted and named.
+#
+# Every signal goes through one function, signal, which checks each pid before it signals it: the pid still has
+# the start time it was sampled with (one that exited or was reused is recorded and left), the kill guard under
+# test, the pid still belongs to the seat, it is not protected, neither it nor anything under it is a tmux server,
+# and it is this user's; then its start time again, just before kill. Under test (a guarded run: TMUX_GUARD_DIR is
+# in its environment) that function is the kill guard of section 9: a pid counts as in the run only when it is
+# under the run's root, the tmux server the watcher runs on, or the watcher saw it under that root in this run with
+# the same start time. It refuses any other, records the refusal in resources.log and in TMUX_GUARD_LOG, the file
+# test/e2e.sh fails the run on, and signals nothing then. A root it cannot read refuses every signal.
 #
 # Which processes are a seat's (section 4, rule 1): those under the seat's pane process, the walk stopping at a
 # tmux server (a seat's private server, and what runs under it, are not walked into). The seat's protected
@@ -26,7 +39,8 @@
 #   ruby lib/resources.rb watch
 #        the watcher's loop, run in its session. It reads what up hands it from the session's environment, as data:
 #        TEAM_WATCH_STATE (the team's state folder), TEAM_WATCH_INTERVAL (seconds), TEAM_WATCH_LIMITS (each seat's
-#        limits in bytes, <role>:<seat>:<job>), TEAM_STATE_REAL, TEAM_STATE_HEX, TEAM_GITHUB, and TEAM_SCRIPT and
+#        limits in bytes, <role>:<seat>:<job>), TEAM_WATCH_TEAM (the team's limit in bytes; none: no team limit is
+#        enforced), TEAM_STATE_REAL, TEAM_STATE_HEX, TEAM_GITHUB, and TEAM_SCRIPT and
 #        TEAM_CONFIG for say. The server is the one tmux names in TMUX, the server the session runs on.
 #   ruby lib/resources.rb footprint <pid>
 #        the footprint the watcher samples for one process, in bytes, or "not sampled" (the footprint case).
@@ -52,6 +66,13 @@ module Resources
   # refuses every one (#212), 720 lines an hour at the default interval (tl on #885). Ten minutes, the cadence
   # #423 gives a job that comes back.
   RETRY_AFTER = 600
+  # A job still there this many seconds after its TERM gets a KILL, through the same checks.
+  KILL_AFTER = 10
+  # A job that is stopped again within this many seconds of its last notice is stopped with no new notice; the log
+  # counts it (#423: one notice per ten minutes, with a count).
+  STOP_NOTICE_EVERY = 600
+  # The role the watcher tells of every stop and hand-off (TeamConfig's LOG_READER, the EM).
+  EM = 'em'
 
   module_function
 
@@ -129,7 +150,8 @@ module Resources
     sock, spid = ENV['TMUX'].to_s.split(',')
     bin = spid.to_s =~ /\A[1-9][0-9]*\z/ ? Platform.exe_path(spid.to_i) : nil
     bin = nil unless bin && File.basename(bin) == 'tmux'
-    cfg = { state: state, limits: lim, sock: sock.to_s, tmux: bin, real: ENV['TEAM_STATE_REAL'].to_s, hex: ENV['TEAM_STATE_HEX'].to_s,
+    team = ENV['TEAM_WATCH_TEAM'].to_s =~ /\A[1-9][0-9]*\z/ ? ENV['TEAM_WATCH_TEAM'].to_i : nil
+    cfg = { state: state, limits: lim, team: team, sock: sock.to_s, tmux: bin, real: ENV['TEAM_STATE_REAL'].to_s, hex: ENV['TEAM_STATE_HEX'].to_s,
             github: ENV['TEAM_GITHUB'].to_s, script: ENV['TEAM_SCRIPT'].to_s, conf: ENV['TEAM_CONFIG'].to_s }
     missing = []
     missing << 'TEAM_WATCH_LIMITS' if lim.empty?
@@ -269,7 +291,273 @@ module Resources
     log(cfg[:state], role, pid, name, fmt_size(size), ok ? "notice: #{what}" : "notice not delivered, tried again in #{RETRY_AFTER / 60} minutes: #{what}: #{said}")
   end
 
-  # One sample: each seat's size and its jobs' sizes, and the notices they call for.
+  # The watcher's set-up from its environment (watch calls it, and so does a case of test/e2e/resources.sh that
+  # calls signal as the watcher does): config, then the kill guard, with a line in the log saying which. nil when
+  # config is.
+  def setup(state)
+    cfg = config(state) or return nil
+    cfg[:guard] = guard_setup
+    g = cfg[:guard]
+    log(state, '-', '-', '-', '-', if !g[:on]
+                                     'kill guard: off (not a guarded run)'
+                                   elsif g[:root]
+                                     "kill guard: on, rooted at the tmux server, pid #{g[:root]} (started #{g[:root_start]})"
+                                   else
+                                     'kill guard: on, but its root, the tmux server in TMUX, could not be read: every signal is refused'
+                                   end)
+    cfg[:pending] = {}
+    cfg[:stops] = {}
+    cfg
+  end
+
+  # The kill guard (section 9), on in a guarded run only: TMUX_GUARD_DIR in the watcher's environment, which a
+  # guarded up and test/e2e.sh put there and a team started normally never has (tl on #423, part 4). Its root is the
+  # tmux server the watcher runs on (the pid in TMUX) with its start time, read once; one it cannot read leaves no
+  # root, and every signal is refused.
+  def guard_setup
+    return { on: false } if ENV['TMUX_GUARD_DIR'].to_s.empty?
+
+    spid = ENV['TMUX'].to_s.split(',')[1].to_s
+    info = spid =~ /\A[1-9][0-9]*\z/ ? Platform.process_info(spid.to_i) : nil
+    { on: true, root: info && spid.to_i, root_start: info && info[3], seen: {}, log: ENV['TMUX_GUARD_LOG'].to_s }
+  end
+
+  # Each sample records every process under the guard's root, by pid and start time, so a job that detaches (its
+  # parent ends, and the system's first process or a subreaper takes it) still counts as in the run; an entry whose
+  # pid no longer has that start is dropped.
+  def guard_see(cfg, procs, kids)
+    g = cfg[:guard]
+    return unless g && g[:on]
+
+    g[:seen].select! { |p, s| procs[p] && procs[p][3] == s }
+    r = g[:root]
+    return unless r && procs[r] && procs[r][3] == g[:root_start]
+
+    queue = kids[r].dup
+    until queue.empty?
+      p = queue.shift
+      next if g[:seen].key?(p) && g[:seen][p] == procs[p][3]
+
+      g[:seen][p] = procs[p][3]
+      queue.concat(kids[p])
+    end
+  end
+
+  # nil when the guard lets the pid be signalled, else why it refuses it.
+  def guard_refusal(cfg, pid, start, now)
+    g = cfg[:guard]
+    return nil unless g && g[:on]
+    return 'the run\'s root, the tmux server in TMUX, could not be read' unless g[:root]
+
+    p = pid
+    4096.times do
+      row = now[p] or break
+      return nil if p == g[:root] && row[3] == g[:root_start]
+      break if row[0] == p || row[0] <= 1
+
+      p = row[0]
+    end
+    return nil if g[:seen][pid] == start
+
+    "outside the run: not under its root, the tmux server pid #{g[:root]}, and not seen under it in this run"
+  end
+
+  # A refusal of the guard: a line in resources.log and one in TMUX_GUARD_LOG, the file the run fails on. The pid is
+  # refused whether or not either line could be written.
+  def guard_refuse(cfg, role, pid, start, name, why)
+    log(cfg[:state], role, pid, name, '-', "kill guard: refused: #{why}")
+    path = cfg[:guard][:log]
+    return if path.empty?
+
+    File.open(path, File::WRONLY | File::APPEND | File::CREAT | File::NOFOLLOW | File::NONBLOCK, 0o600) do |f|
+      f.write("kill-guard: refused pid #{pid} (started #{ServerWatch.esc(start)}): #{why}\n")
+    end
+  rescue SystemCallError, IOError
+    nil
+  end
+
+  # The seat's processes and protected ones, read now, for signal's checks.
+  def seat_now(cfg, role, now, kids)
+    s = seats(cfg, {}) or return nil
+    roots = s[role]
+    return nil unless roots.is_a?(Array)
+
+    mine = seat_procs(now, kids, roots)
+    prot, = jobs_of(now, kids, mine, roots)
+    { mine: mine, prot: prot, roots: roots }
+  end
+
+  def subtree(now, kids, pid)
+    out = []
+    queue = [pid]
+    until queue.empty?
+      p = queue.shift
+      next if out.include?(p)
+
+      out << p
+      queue.concat(kids[p])
+    end
+    out
+  end
+
+  # The checks before a pid is signalled, in tl's order (#423, part 4): :ok, :gone (it exited, or its pid was
+  # reused, since it was sampled: recorded, not a refusal) or :refused (recorded, and by the guard in
+  # TMUX_GUARD_LOG too). The start time is read again just before the kill itself (kill_one).
+  def check(cfg, role, pid, start, name, now, kids, ctx)
+    cur = Platform.process_info(pid)
+    unless cur && cur[3] == start
+      log(cfg[:state], role, pid, name, '-', 'not signalled: it exited, or its pid was reused, since it was sampled')
+      return :gone
+    end
+    if (why = guard_refusal(cfg, pid, start, now))
+      guard_refuse(cfg, role, pid, start, name, why)
+      return :refused
+    end
+    ctx[:seat] = seat_now(cfg, role, now, kids) unless ctx.key?(:seat)
+    seat = ctx[:seat]
+    why = if seat.nil? then 'its seat could not be read'
+          elsif !seat[:mine].include?(pid) then 'it no longer belongs to the seat'
+          elsif seat[:prot].include?(pid) then 'it is protected (the seat\'s pane shell, launch script, wrapper or claude)'
+          elsif subtree(now, kids, pid).any? { |p| tmux_server?(p) } then 'it is, or runs, a tmux server'
+          elsif cur[2] != Process.uid then 'it is another user\'s'
+          end
+    return :ok unless why
+
+    log(cfg[:state], role, pid, name, '-', "not signalled: #{why}")
+    :refused
+  end
+
+  # The start time once more, then the signal: false when the pid has another start, or none, by now.
+  def kill_one(target, sig, pid, start)
+    cur = Platform.process_info(pid)
+    return false unless cur && cur[3] == start
+
+    Process.kill(sig, target)
+    true
+  rescue SystemCallError
+    false
+  end
+
+  # The one function that signals (section 4; tl's rulings on #423, part 4). target: { pids: { pid => start }, name:,
+  # size:, why:, pgid: } where pgid, when given, is a process group every member of which the caller found in the job
+  # and none protected. Right before the group's signal its members are listed again and each is checked; a group
+  # whose members changed, or one any member fails, is signalled pid by pid instead, leaves first. :sent when it
+  # signalled at least one pid, else :refused when any check refused, else :gone.
+  def signal(cfg, role, target, sig)
+    now = Platform.process_table
+    kids = children_of(now)
+    pids = target[:pids]
+    name = target[:name] || '-'
+    size = target[:size] ? fmt_size(target[:size]) : '-'
+    what = target[:why] ? "stopped: #{target[:why]}: " : ''
+    root = target[:root] || pids.keys.first
+    ctx = {}
+    if (g = target[:pgid])
+      members = now.select { |_, v| v[1] == g }.keys.sort
+      if members == pids.keys.sort && members.all? { |p| now[p][3] == pids[p] }
+        verdicts = members.map { |p| check(cfg, role, p, pids[p], name, now, kids, ctx) }
+        return :refused if verdicts.include?(:refused)
+        return :gone if verdicts.all? { |v| v == :gone }
+
+        if verdicts.all? { |v| v == :ok } && members.all? { |p| (c = Platform.process_info(p)) && c[3] == pids[p] }
+          begin
+            Process.kill(sig, -g)
+            log(cfg[:state], role, root, name, size, "#{what}#{sig} to its process group (#{members.size} process#{members.size == 1 ? '' : 'es'})")
+            return :sent
+          rescue SystemCallError => e
+            log(cfg[:state], role, root, name, size, "#{what}#{sig} to its process group failed: #{e.message}; its pids one by one")
+          end
+        end
+      else
+        log(cfg[:state], role, root, name, size, "#{what}its process group changed since the sample: its pids one by one")
+      end
+      ctx = {}
+    end
+    depth = lambda do |p|
+      d = 0
+      q = p
+      while (row = now[q]) && pids.key?(row[0]) && d < 4096
+        d += 1
+        q = row[0]
+      end
+      d
+    end
+    order = pids.keys.sort_by { |p| -depth.call(p) }
+    verdicts = order.map do |p|
+      v = check(cfg, role, p, pids[p], name, now, kids, ctx)
+      next v unless v == :ok
+
+      kill_one(p, sig, p, pids[p]) ? :sent : :gone
+    end
+    sent = verdicts.count(:sent)
+    log(cfg[:state], role, root, name, size, "#{what}#{sig} to its #{sent} process#{sent == 1 ? '' : 'es'}, one by one, leaves first") if sent.positive?
+    return :sent if sent.positive?
+
+    verdicts.include?(:refused) ? :refused : :gone
+  end
+
+  # A stop's notices: to the seat and to the EM, once in STOP_NOTICE_EVERY seconds for a job of that seat and name
+  # that comes back; a stop within that time is logged with its count instead.
+  def stop_notice(cfg, role, root, name, size, seat_text, em_text)
+    key = "#{role}:#{name}"
+    now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    s = cfg[:stops][key] ||= { last: nil, count: 0 }
+    s[:count] += 1
+    if s[:last] && now - s[:last] < STOP_NOTICE_EVERY
+      log(cfg[:state], role, root, name, fmt_size(size), "stopped #{s[:count]} times in #{STOP_NOTICE_EVERY / 60} minutes: no notice until #{STOP_NOTICE_EVERY / 60} minutes after the last")
+      return
+    end
+    s[:last] = now
+    s[:count] = 1
+    [[role, seat_text], ([EM, em_text] if role != EM && cfg[:limits].key?(EM))].compact.each do |to, text|
+      ok, said = tell(cfg, to, text)
+      log(cfg[:state], role, root, name, fmt_size(size), ok ? "notice of the stop to #{to}" : "notice of the stop to #{to} not delivered: #{said}")
+    end
+  end
+
+  # Stop one job: TERM through signal, then a KILL KILL_AFTER seconds later if any of its pids is still there
+  # (pending, which kill_pending runs at each sample).
+  def stop_job(cfg, role, job, why, seat_why, em_why)
+    pids = job[:pids].each_with_object({}) { |p, h| h[p] = job[:procs][p][3] }
+    target = { pids: pids, root: job[:root], name: job[:name], size: job[:size], why: why, pgid: job[:pgid] }
+    r = signal(cfg, role, target, 'TERM')
+    return r unless r == :sent
+
+    cfg[:pending]["#{job[:root]}:#{pids[job[:root]]}"] = { at: Process.clock_gettime(Process::CLOCK_MONOTONIC) + KILL_AFTER, role: role, target: target }
+    n = name_field(job[:name])
+    stop_notice(cfg, role, job[:root], job[:name], job[:size],
+                "memory: your job pid #{job[:root]} (#{n}) used #{fmt_size(job[:size])} and was stopped: #{seat_why}. TERM now, KILL in #{KILL_AFTER} s if it is still there.",
+                "memory: seat #{role}'s job pid #{job[:root]} (#{n}) used #{fmt_size(job[:size])} and was stopped: #{em_why}.")
+    r
+  end
+
+  # Each job that got its TERM: once none of its pids is there with its start time, it is done; KILL_AFTER seconds
+  # after the TERM, those still there get a KILL through signal and every check again.
+  def kill_pending(cfg, procs)
+    now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    cfg[:pending].delete_if do |_, j|
+      left = j[:target][:pids].select { |p, s| procs[p] && procs[p][3] == s }
+      next true if left.empty?
+      next false if now < j[:at]
+
+      t = j[:target].merge(pids: left, why: "still there #{KILL_AFTER} s after TERM (#{j[:target][:why]})")
+      t[:pgid] = nil unless left.size == j[:target][:pids].size
+      signal(cfg, j[:role], t, 'KILL')
+      true
+    end
+  end
+
+  # A job's pgid when its process group holds only its own pids, none protected (section 4): the group can then be
+  # signalled whole. nil otherwise: its pids one by one.
+  def job_pgid(procs, pids, prot)
+    gs = pids.map { |p| procs[p][1] }.uniq
+    return nil unless gs.size == 1
+
+    members = procs.select { |_, v| v[1] == gs[0] }.keys
+    (members - pids).empty? && (members & prot).empty? ? gs[0] : nil
+  end
+
+  # One sample: each seat's size and its jobs' sizes, and the notices and stops they call for.
   def sample(cfg, cache, noted, unsampled)
     seats = seats(cfg, cache)
     # Logged once until the server can be read again: a failure that lasts (the tmux recorded at the start gone
@@ -282,6 +570,11 @@ module Resources
     unsampled.delete(:server)
     procs = Platform.process_table
     kids = children_of(procs)
+    guard_see(cfg, procs, kids)
+    kill_pending(cfg, procs)
+    pending = cfg[:pending].values.map { |j| [j[:role], j[:target][:root]] }
+    team_total = 0
+    all_jobs = []
     seats.each do |role, roots|
       if roots == :twice
         k = "twice:#{role}"
@@ -291,7 +584,7 @@ module Resources
       end
       lim = cfg[:limits][role]
       mine = seat_procs(procs, kids, roots)
-      _prot, jobs = jobs_of(procs, kids, mine, roots)
+      prot, jobs = jobs_of(procs, kids, mine, roots)
       mine.each do |p|
         k = "#{p}:#{procs[p][3]}"
         # A process that ended after the listing (a seat runs many short commands), or is ending, is gone, not
@@ -301,22 +594,76 @@ module Resources
         unsampled[k] = true
         log(cfg[:state], role, p, Platform.exe_name(p) || '-', '-', 'not sampled: its footprint could not be read')
       end
+      live = []
       jobs.each do |root, pids|
         size, = total(pids)
+        name = Platform.exe_name(root) || '-'
+        job = { root: root, pids: pids, size: size, name: name, procs: procs, pgid: job_pgid(procs, pids, prot) }
+        waiting = pending.include?([role, root])
+        if size > lim[:job]
+          next if waiting
+
+          stop_job(cfg, role, job, "job past its limit (#{fmt_size(lim[:job])})", "past its #{fmt_size(lim[:job])} limit", "past its #{fmt_size(lim[:job])} limit")
+          next
+        end
+        live << job unless waiting
         next unless size > lim[:job] * NOTICE_AT
 
-        name = Platform.exe_name(root) || '-'
         notify(cfg, noted, "job:#{root}:#{procs[root][3]}", role, root, name, size, "job past #{(NOTICE_AT * 100).round}% of its limit (#{fmt_size(lim[:job])})",
                "memory: your job pid #{root} (#{name_field(name)}) uses #{fmt_size(size)} of its #{fmt_size(lim[:job])} limit. Stop it if you no longer need it.")
       end
       size, = total(mine)
+      team_total += size
       if size > lim[:seat] * NOTICE_AT
         notify(cfg, noted, "seat:#{role}", role, '-', '-', size, "seat past #{(NOTICE_AT * 100).round}% of its limit (#{fmt_size(lim[:seat])})",
                "memory: your seat uses #{fmt_size(size)} of its #{fmt_size(lim[:seat])} limit, with #{jobs.size} job#{jobs.size == 1 ? '' : 's'}. Stop any job you no longer need.")
       else
         noted.delete("seat:#{role}")
       end
+      all_jobs.concat(live.map { |j| [role, j] })
+      over_seat(cfg, noted, role, lim, size, prot, live) if size > lim[:seat]
+      noted.delete("handoff:#{role}") if size <= lim[:seat]
     end
+    over_team(cfg, team_total, all_jobs) if cfg[:team] && team_total > cfg[:team]
+  end
+
+  # A seat past its limit. Its protected processes alone past it: nothing of the seat is signalled, and the seat and
+  # the EM are told, once, to hand off and restart it (stopping its jobs would not bring it under). Otherwise its
+  # largest job is stopped, unless one of its jobs is still waiting for its KILL: the next sample sees what that
+  # stop freed.
+  def over_seat(cfg, noted, role, lim, size, prot, live)
+    psize, = total(prot)
+    if psize > lim[:seat]
+      key = "handoff:#{role}"
+      return if noted[key]
+
+      noted[key] = true
+      text = "memory: your seat uses #{fmt_size(size)} of its #{fmt_size(lim[:seat])} limit, and its claude with the processes that start it uses #{fmt_size(psize)} alone. " \
+             'Nothing of it is stopped: hand off and restart this seat (the fabrikito:handoff skill).'
+      ok, said = tell(cfg, role, text)
+      log(cfg[:state], role, '-', '-', fmt_size(psize), ok ? "notice: hand off: its protected processes alone are past its limit (#{fmt_size(lim[:seat])})" : "hand-off notice not delivered: #{said}")
+      if role != EM && cfg[:limits].key?(EM)
+        ok, said = tell(cfg, EM, "memory: seat #{role} uses #{fmt_size(size)} of its #{fmt_size(lim[:seat])} limit, its claude #{fmt_size(psize)} alone: it should hand off and restart (the fabrikito:handoff skill).")
+        log(cfg[:state], role, '-', '-', fmt_size(psize), ok ? 'notice of the hand-off to em' : "notice of the hand-off to em not delivered: #{said}")
+      end
+      return
+    end
+    return if cfg[:pending].values.any? { |j| j[:role] == role }
+
+    job = live.max_by { |j| j[:size] } or return
+    why = "the largest job of seat #{role}, past its limit (#{fmt_size(lim[:seat])})"
+    stop_job(cfg, role, job, why, "the largest job of your seat, which uses #{fmt_size(size)} of its #{fmt_size(lim[:seat])} limit", why)
+  end
+
+  # The team past its limit: its largest job is stopped, from whichever seat, unless a stop still waits for its KILL.
+  def over_team(cfg, total, all_jobs)
+    return unless cfg[:pending].empty?
+
+    role, job = all_jobs.max_by { |_, j| j[:size] }
+    return unless job
+
+    why = "the largest job of the team, past its limit (#{fmt_size(cfg[:team])})"
+    stop_job(cfg, role, job, why, "the largest job of the team, which uses #{fmt_size(total)} of its #{fmt_size(cfg[:team])} limit", why)
   end
 
   def watch
@@ -333,12 +680,13 @@ module Resources
       end
     end
     cfg = begin
-      config(state)
+      setup(state)
     rescue StandardError => e
       log(state, '-', '-', '-', '-', "memory watcher samples nothing: its setup failed: #{e.class}: #{e.message}")
       nil
     end
     cfg&.dig(:limits)&.each { |r, l| log(state, r, '-', '-', '-', "limits: seat #{fmt_size(l[:seat])}, job #{fmt_size(l[:job])}") }
+    log(state, '-', '-', '-', '-', cfg[:team] ? "limits: team #{fmt_size(cfg[:team])}" : 'limits: no team limit was handed over, so none is enforced') if cfg
     cache = {}
     noted = {}
     unsampled = {}
