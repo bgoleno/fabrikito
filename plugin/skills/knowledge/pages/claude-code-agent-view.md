@@ -1,15 +1,16 @@
 ---
 title: "Claude Code's agent view moves a session to a supervisor of its own, off its terminal, where it runs as `claude bg-spare`"
 applies: Claude Code, macOS
-checked: "Claude Code 2.1.316 on macOS 27 (seen live) and Claude Code's agent view docs (read in the same month), 2026-12"
+checked: "Claude Code 2.1.316 on macOS 27 (seen live), and Claude Code's agent view docs and environment-variables reference (read in the same month), 2026-12"
 source: "#928"
 ---
 
 ## The fact
 
 Agent view (background sessions) lets a Claude Code session go on running without its terminal. Each fact
-below says whether it is from Claude Code's agent view docs, as they read in 2026-12 (agent view is a
-research preview there, and their version history runs to 2.1.337), or was seen live on 2.1.316.
+below says whether it is from Claude Code's docs, as they read in 2026-12 (the agent view page, where
+agent view is a research preview and the version history runs to 2.1.337, and the environment-variables
+reference), or was seen live on 2.1.316.
 
 From the docs:
 
@@ -31,7 +32,11 @@ From the docs:
   `state` for a background session; `pid` and `status` while its process is alive; `sessionId` and `name`
   when set. `claude attach <id>`, `claude logs <id>` and `claude stop <id>` act on one background session.
 - Agent view and background sessions are off entirely when the setting `disableAgentView` is true, or
-  when the environment sets `CLAUDE_CODE_DISABLE_AGENT_VIEW` (the docs give no value for it).
+  when the environment sets `CLAUDE_CODE_DISABLE_AGENT_VIEW` to `1`. The value is from the
+  environment-variables reference, which says to set it to `1` and gives no version for it. Claude Code
+  2.1.316's own description of `disableAgentView` says the same:
+  `Equivalent to CLAUDE_CODE_DISABLE_AGENT_VIEW=1`. No session was run with the variable set for this
+  page.
 
 Seen live, on macOS, with a session in a tmux pane:
 
@@ -80,5 +85,5 @@ Ask Claude Code itself: `claude agents` (or `--json`) lists background sessions 
 and `claude stop <id>` ends one. To find one from its processes, match the command line (`args`), not
 `comm`: take a process whose parent's command line starts `claude bg-pty-host`, or whose own starts
 `claude` followed by a `bg-` word, as a background session, and leave the host itself out. Where
-sessions must not leave their terminal, turn agent view off with `disableAgentView` or
-`CLAUDE_CODE_DISABLE_AGENT_VIEW`.
+sessions must not leave their terminal, turn agent view off: set `disableAgentView` to true, or
+`CLAUDE_CODE_DISABLE_AGENT_VIEW` to `1`.
