@@ -603,7 +603,7 @@ echo "--- the memory watcher stops a job past its limit (#423)"
 # start a child in its own group (it starts each ! command in a session of its own, as the Bash tool does), so this
 # second child is a child of the process above claude, in claude's group: a job, as an MCP server is. Once
 # <prefix>-grow names a number of MB, rsgrow takes that much itself, so the seat's protected processes alone pass
-# its limit. Host memory is never pressed: no process here takes more than 300 MB.
+# its limit. It reaps that second child as Claude Code reaps an MCP server: a zombie still answers kill -0. Host memory is never pressed: no process here takes more than 300 MB.
 cat > $T/rsgrow.c <<'RSGW'
 #include <signal.h>
 #include <stdint.h>
@@ -631,7 +631,8 @@ int main(int c, char **v) {
       if (mb > 0) fill((size_t)mb);
       grown = 1;
     }
-    if (waitpid(a, &st, WNOHANG) == a) { kill(b, SIGTERM); return 0; }
+    if (b > 0 && waitpid(b, &st, WNOHANG) == b) b = 0;
+    if (waitpid(a, &st, WNOHANG) == a) { if (b > 0) kill(b, SIGTERM); return 0; }
     usleep(250000);
   }
 }
@@ -649,14 +650,16 @@ rs_waitl grep -qF "	em	-	-	-	limits: seat 1.0 GB, job 1.0 GB" $T/rs/resources.lo
 # rs_cpid <seat>: the seat's rsc/rsgrow; rs_kpid <seat>: its stand-in claude, rsgrow's child; rs_lpid <seat>: its
 # pane's process.
 rs_lpid() { tmux -S "$RSS" list-panes -t "=rs-$1:" -F '#{pane_pid}' 2>/dev/null | head -1; }
-rs_cpid() { ps -ax -o pid=,args= | awk -v w="$T/rsc/rsgrow $T/rs-cl-$1 " 'index($0, w) { print $1; exit }'; }
+# The words reach awk through its environment, as rs_tag's tag does: macOS's awk shows `-v w=<words>` in its own
+# argv, so ps listed that awk as a match, and its pid came first whenever it was the lower one.
+rs_cpid() { ps -ax -o pid=,args= | RS_W="$T/rsc/rsgrow $T/rs-cl-$1 " awk 'index($0, ENVIRON["RS_W"]) { print $1; exit }'; }
 # The seat runs the team's copy of claude, which up makes in its state folder (settings area), not $T/bin/claude:
 # rs_kpid takes rsgrow's child whose command ends in /claude.
 rs_kpid() { ps -ax -o pid=,ppid=,args= | awk -v p="$(rs_cpid "$1")" '$2 == p && $3 ~ /\/claude$/ { print $1; exit }'; }
 # Both stand-in claudes, not only the command line: that shows first on the wrapper's shell, before it execs
 # rsgrow and rsgrow starts claude.
 rs_kboth() { [ -n "$(rs_kpid oa)" ] && [ -n "$(rs_kpid ob)" ]; }
-rs_waitl rs_kboth || bad "the seats' stand-in claudes under rsgrow did not start"
+rs_waitl rs_kboth || { bad "the seats' stand-in claudes under rsgrow did not start"; ps -ax -o pid=,ppid=,pgid=,args= | awk -v a="$(rs_cpid oa)" -v b="$(rs_cpid ob)" '$1 == a || $2 == a || $1 == b || $2 == b' | cut -c1-240; }
 rs_ca=$(rs_cpid oa); rs_cb=$(rs_cpid ob); rs_la=$(rs_lpid oa); rs_ka=$(rs_kpid oa); rs_kb=$(rs_kpid ob)
 # The kill guard (docs/design-resources.md section 9): this team's watcher runs in a guarded run (the e2e's
 # TMUX_GUARD_DIR is in its server's environment), so its one signalling function refuses any pid outside the run,
@@ -674,6 +677,8 @@ rs_job oa w200 rs-s-423.$rs_id
 rs_wait rs_tag rs-s-423.$rs_id >/dev/null; rs_s=$(rs_tag rs-s-423.$rs_id)
 rs_sg() { [ -n "$rs_s" ] && ! kill -0 "$rs_s" 2>/dev/null; }
 rs_waitl rs_sg
+# The notices come after the stop, each through say, which takes seconds: the EM's is the last.
+rs_waitl sh -c "grep -F 'seat oa'\''s job pid $rs_s (rsjob)' $T/rs/messages.log | grep -qF fabrikito"
 rs_sl=$(grep -F "	oa	$rs_s	rsjob	" $T/rs/resources.log)
 rs_sg && echo "$rs_sl" | grep -qF "stopped: job past its limit (128 MB): TERM to its process group" \
   && grep -F "your job pid $rs_s (rsjob)" $T/rs/messages.log | grep -F "	oa	" | grep -qF fabrikito \
@@ -708,14 +713,17 @@ rs_wait sh -c "! kill -0 '${rs_k:-1}' 2>/dev/null"; rs_wait sh -c "! kill -0 '${
 
 # A job in claude's process group (an MCP server, tl's ruling on #423): its group holds protected processes, so its
 # own pids are signalled one by one, and the stand-in claude, the wrapper's process and the launch script run on.
-printf 'exec %s/rsjob 200 rs-m-423.%s\n' "$T" "$rs_id" > $T/rs-cl-oa-mcp
+# Its group is read while it waits to fill (w200): the pane's shell gives the launch script a group of its own, so
+# the group to compare with is claude's, not the pane's.
+printf 'exec %s/rsjob w200 rs-m-423.%s\n' "$T" "$rs_id" > $T/rs-cl-oa-mcp
 rs_wait rs_tag rs-m-423.$rs_id >/dev/null; rs_m=$(rs_tag rs-m-423.$rs_id)
+rs_mg=$(ps -o pgid= -p "${rs_m:-1}" 2>/dev/null | tr -d ' '); rs_kg=$(ps -o pgid= -p "${rs_ka:-1}" 2>/dev/null | tr -d ' ')
 rs_waitl sh -c "! kill -0 '${rs_m:-1}' 2>/dev/null"
-[ -n "$rs_m" ] && ! kill -0 "$rs_m" 2>/dev/null && [ "$(ps -o pgid= -p "${rs_ca:-1}" 2>/dev/null | tr -d ' ')" = "$(ps -o pgid= -p "${rs_la:-1}" 2>/dev/null | tr -d ' ')" ] \
+[ -n "$rs_m" ] && ! kill -0 "$rs_m" 2>/dev/null && [ -n "$rs_mg" ] && [ "$rs_mg" = "$rs_kg" ] \
   && grep -F "	oa	$rs_m	rsjob	" $T/rs/resources.log | grep -qF "stopped: job past its limit (128 MB): TERM to its 1 process" \
   && kill -0 "${rs_ka:-1}" 2>/dev/null && kill -0 "${rs_ca:-1}" 2>/dev/null && kill -0 "${rs_la:-1}" 2>/dev/null \
   && ok "a job in claude's process group is stopped by its own pid, and claude, the process above it and the pane's process run on" \
-  || { bad "a job in claude's group (job '$rs_m', claude '$rs_ka', rsgrow '$rs_ca', pane '$rs_la')"; grep -F "	oa	" $T/rs/resources.log | tail -3; }
+  || { bad "a job in claude's group (job '$rs_m' group '$rs_mg', claude '$rs_ka' group '$rs_kg', rsgrow '$rs_ca', pane '$rs_la')"; grep -F "	oa	" $T/rs/resources.log | tail -3; }
 
 # Order (section 9): a seat past its limit loses its largest job; the smaller one survives.
 rs_job ob 100 rs-o1-423.$rs_id
