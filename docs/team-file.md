@@ -459,6 +459,12 @@ folder wherever it leads, another team's included, while `check` shows the path 
 ([#251](../../../issues/251)). Links at or above the volume itself are not checked. A path with a space or
 a glob character (`*`, `?`, `[`) is accepted as written.
 
+A folder on that path that the shell running `check` cannot enter (by its mode, or on macOS for want of a
+privacy grant) is not a refusal in `check`: it prints a `NOTICE` for that seat, naming the folder and the
+reason (`denied`, `missing`, `not a folder` or `error`), says that it did not see where the temp folder
+leads, and goes on with its other checks. `up` proves the path again before it makes anything, and stops
+there if it cannot enter the folder either ([#940](../../../issues/940)).
+
 Loading also refuses a `tmpdir` that is, holds or sits inside another role's `tmpdir` (two roles naming
 one folder included), the team's state folder, the repository or any seat's working directory, or that is
 or holds the worktree folder (inside it, beside the worktrees, is fine), and as every command loads the
