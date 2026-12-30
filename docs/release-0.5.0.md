@@ -37,6 +37,7 @@ notices, what to do when you upgrade, and what the release still does not do. Th
   names them for that role.
 - **See which seats are idle or waiting on you.** `status` shows whether each seat is working or idle and
   since when, lists the seats without work, and lists first every seat stopped at a prompt or dialog.
+  The manager can be reminded of the seats without work each time it ends a turn.
 - **A memory watcher.** It samples each seat's processes and tells a seat when it nears its memory limit.
 - **A machine account for the seats.** A new page explains running the seats under a separate GitHub
   account, and what changes for merging.
@@ -387,7 +388,7 @@ beside the running one. The same holds for a move back to `default`.
 - See [Tool servers a seat is granted](safety.md#tool-servers-a-seat-is-granted) and
   [Account tools a seat is granted](safety.md#account-tools-a-seat-is-granted), and When you upgrade, above.
 
-**`status` shows each seat's turn, the seats without work, and the seats waiting on you** ([#315](../../../issues/315), [#316](../../../issues/316), [#232](../../../issues/232))
+**`status` shows each seat's turn, the seats without work, and the seats waiting on you** ([#315](../../../issues/315), [#316](../../../issues/316), [#317](../../../issues/317), [#232](../../../issues/232))
 
 - A TURN column says whether each seat that is up is `working` (and since when, with its last event) or
   `idle`, from a hook (`lib/turn_state.sh`) that records each seat's turn in `<state>/turns/<role>`;
@@ -399,6 +400,15 @@ beside the running one. The same holds for a move back to `default`.
 - `status` reads each running seat's screen and lists first, under `Seats not at their input box (may be
   waiting on you):`, every seat at a permission prompt, a dialog, a menu or copy mode, with the `attach`
   command for it ([Commands](commands.md#the-commands), [Troubleshooting](troubleshooting.md#status-lists-a-seat-under-seats-not-at-their-input-box-may-be-waiting-on-you)).
+- A role with the new `idle_on_stop: true` (off by default; `teams/example.yaml` sets it on `em`) gets a
+  `Stop` hook, `lib/idle_stop.sh`: when that seat ends a turn and the list of seats without work holds an
+  entry it has not been shown, its stop is sent back once with the list, each seat's class and how long it
+  has been idle, never the seat's own text ([#317](../../../issues/317)). A blocked seat is shown again after
+  the new `display.idle_recheck` (default `60m`, at least one minute). It fails open, messages no seat and
+  types into no pane; what it has shown is kept in `<state>/idle/<role>`, which seats are denied `Edit` on.
+  `status --idle --tsv` prints the list it reads. A team file from 0.4.0 has it off: add
+  `idle_on_stop: true` to the manager's role to turn it on
+  ([The reminder on the manager's stop](workflow.md#the-reminder-on-the-managers-stop)).
 
 ## Changed
 
