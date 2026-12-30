@@ -9,6 +9,59 @@ case "$(git -C $T/repo worktree list)" in *"$VOL/$ROOT/team-w2"*) ok "w2 recreat
 # w2 (auto_memory: true) starts only now: its launch script and environment leave auto memory alone.
 [ -f $T/state/launch/w2.sh ] && ! grep -q "export CLAUDE_CODE_DISABLE_AUTO_MEMORY" $T/state/launch/w2.sh && grep -qx "unset CLAUDE_CODE_DISABLE_AUTO_MEMORY" $T/state/launch/w2.sh && grep -qx "w2 CLAUDE_CODE_DISABLE_AUTO_MEMORY=unset" $T/env.log && ok "auto memory: w2 (auto_memory: true) runs without the variable: its launch script unsets it, whatever the tmux server holds" || { bad "auto memory: w2 launch"; grep AUTO_MEMORY $T/env.log; grep -H AUTO_MEMORY $T/state/launch/w2.sh 2>&1; }
 echo "--- status"; $S -c $T/team.yaml status | cut -c1-150
+echo "--- a claude process in a seat's worktree, off its pane (#928)"
+# A Claude Code background session (agent view) runs under Claude Code's supervisor, off the seat's pane. Seen on Claude
+# Code 2.1.316: a session moved with /bg runs as "claude bg-spare" under a "claude bg-pty-host" that holds a terminal
+# of its own for it, and one the supervisor started runs as the claude executable's path under such a host. Three
+# stand-ins, each a compiled program (macOS kills a copy of /bin/sleep at its start, 137), started in w2's worktree:
+# bgn, named claude, in a session of its own (setsid) with no terminal; bgt, named claude, on a terminal of its own
+# (another tmux session's pane), not the seat's: another claude session; bgh, named "claude bg-pty-host", on another
+# pane, with its child bgc, named claude: the child is a background session, and the host is never named. w2 is up,
+# and its pane's own claude works in the same worktree: it is never named either.
+bgw=$VOL/$ROOT/team-w2 bgx=$T/bg928
+mkdir -p "$bgx" && printf '#include <unistd.h>\nint main(void) { sleep(120); return 0; }\n' > "$bgx/s.c" && cc -o "$bgx/claude" "$bgx/s.c" \
+  && printf '#include <unistd.h>\nint main(int c, char **v) { if (c > 1 && fork() == 0) { execv(v[1], v + 1); _exit(1); } sleep(120); return 0; }\n' > "$bgx/h.c" \
+  && cc -o "$bgx/claude bg-pty-host" "$bgx/h.c"
+bgs0=$($S -c $T/team.yaml status 2>&1); bgd0=$($S -c $T/team.yaml down w2 2>&1)
+perl -MPOSIX -e 'POSIX::setsid(); chdir(shift) or exit 1; exec @ARGV' "$bgw" "$bgx/claude" </dev/null >/dev/null 2>&1 &
+bgn=$!
+tmux new-session -d -s bg928t -c "$bgw" "exec '$bgx/claude'"
+tmux new-session -d -s bg928h -c "$bgw" "exec '$bgx/claude bg-pty-host' '$bgx/claude'"
+# bgpids: this run's stand-ins, with their parent; bgc is the host's child. A stand-in is a process whose command line
+# starts with a path under $bgx. It reads args, not comm: Linux's comm is the name alone, at most 15 characters, with no
+# path. The path reaches awk through the environment, since an awk given it as an argument would match itself.
+bgpids() {
+  LC_ALL=C ps -U "$(id -u)" -o pid=,ppid=,args= |
+    BGX="$bgx/" awk '{ c = $0; sub(/^[ \t]*[0-9]+[ \t]+[0-9]+[ \t]+/, "", c) } index(c, ENVIRON["BGX"]) == 1 { print $1, $2 }'
+}
+bgt="" bgh="" bgc=""
+for bgi in 1 2 3 4 5 6 7 8 9 10; do
+  bgt=$(tmux display-message -p -t '=bg928t:' '#{pane_pid}' 2>/dev/null); bgh=$(tmux display-message -p -t '=bg928h:' '#{pane_pid}' 2>/dev/null)
+  bgc=$(bgpids | awk -v h="$bgh" '$2 == h { print $1; exit }')
+  [ -n "$bgt" ] && [ -n "$bgc" ] && case $(ps -o comm= -p "$bgn" 2>/dev/null) in *claude) true ;; *) false ;; esac && break
+  sleep 0.5
+done
+bgtt=$(ps -o tty= -p "$bgt" 2>/dev/null | tr -d ' ')
+bgs1=$($S -c $T/team.yaml status 2>&1); bgd1=$($S -c $T/team.yaml down w2 2>&1); bgy1=$($S -c $T/team.yaml down w1 2>&1)
+for bgi in $(bgpids | awk '{ print $1 }'); do kill "$bgi" 2>/dev/null; done; wait "$bgn" 2>/dev/null
+for bgi in 1 2 3 4 5 6 7 8 9 10; do [ -z "$(bgpids)" ] && break; sleep 0.5; done
+bgleft=$(bgpids)
+rm -f "$bgx/claude" "$bgx/claude bg-pty-host" "$bgx/s.c" "$bgx/h.c"; rmdir "$bgx" 2>/dev/null
+bgend="Claude Code's own \`claude agents\` lists background sessions, and \`claude stop <id>\` ends one."
+bgbg="works in its worktree, off its pane: a Claude Code background session (agent view)."
+bgx=""
+[ -n "$bgt" ] && [ -n "$bgh" ] && [ -n "$bgc" ] && [ -n "$bgtt" ] || bgx="$bgx [a stand-in did not start: t=$bgt h=$bgh c=$bgc tty=$bgtt]"
+printf '%s\n' "$bgs0" "$bgd0" | grep -q 'claude process' && bgx="$bgx [a line with no such process: $(printf '%s\n' "$bgs0" "$bgd0" | grep 'claude process' | tr '\n' '|')]"
+for bgi in "w2: claude process $bgn $bgbg" "w2: claude process $bgc $bgbg" "w2: claude process $bgt works in its worktree, on $bgtt, not the seat's pane: another claude session."; do
+  printf '%s\n' "$bgs1" | grep -qxF "NOTICE $bgi Status, say and down do not reach it. $bgend" || bgx="$bgx [status, $bgi]"
+  printf '%s\n' "$bgd1" | grep -qxF "note: $bgi down --yes would not stop it. $bgend" || bgx="$bgx [down, $bgi]"
+done
+[ "$(printf '%s\n' "$bgs1" | grep -c 'claude process')" = 3 ] || bgx="$bgx [status names other processes (the host $bgh, or the pane's): $(printf '%s\n' "$bgs1" | grep 'claude process' | tr '\n' '|')]"
+! printf '%s\n' "$bgy1" | grep -q 'claude process' || bgx="$bgx [down w1 names w2's processes: $(printf '%s' "$bgy1" | tr '\n' '|')]"
+tmux has-session -t '=tt-w2:' 2>/dev/null || bgx="$bgx [w2 is not up]"
+[ -z "$bgleft" ] || bgx="$bgx [stand-ins left running: $(printf '%s' "$bgleft" | tr '\n' '|')]"
+[ -z "$bgx" ] && ok "status names each claude process at work in a seat's worktree off its pane, a background session when it has no terminal or runs under a bg-pty-host (never named itself), another session on a terminal of its own, and down says it would not stop them; with none, neither says anything, and the pane's own claude is never named (#928)" \
+  || bad "claude processes in a seat's worktree off its pane (#928):$bgx"
 echo "--- dirty legacy is refused"
 $S -c $T/team.yaml down --yes w1 >/dev/null; $S -c $T/team.yaml migrate w1 2>&1 | grep -c "removed 0" | grep -q 1 && true
 rm -rf "$VOL/$ROOT/team-w1.tmp" 2>/dev/null

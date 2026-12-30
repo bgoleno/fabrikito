@@ -84,6 +84,13 @@ A `tmux kill-server` or `tmux kill-session` that a seat types is denied by a per
 without `-S`, `-L` and `-t` ([Safety](safety.md)). `test/live-env.sh down` is how a test server is stopped,
 and `test/live-env.sh run "$d" tmux kill-session -t <name>` ends one session on it.
 
+`down` stops the servers first, each by its own socket, and then removes the folder. A program that the stop
+ends can still write into the folder while it is being removed: a team's memory watcher writes its stop line
+to `<state>/resources.log` as its session ends, and that can make the file again after the removal has
+passed it ([#930](../../../issues/930)). So `down` removes the folder again while something is left, at most
+10 times, 0.2 seconds apart, and stops at the first try that leaves nothing. If the folder is still there
+after that, `down` exits non-zero and lists what is left.
+
 ## The end-to-end test
 
 `env -u TMUX TEST_VOLUME=/Volumes/YourDrive test/e2e.sh` runs the launcher against a throwaway repo with a
@@ -575,6 +582,11 @@ to be guarded and cannot be: `up` stops there, before it starts a seat, and says
 - **The seat's program.** The launch script unsets `BASH_ENV` and `ENV` and exports the guard first on
   `PATH` again, with the guard's variables, `TEAM_TMUX_GUARD` (the guard's folder) and `TMUX_GUARD_DIR`
   (the same folder: an `up` run from inside the seat is then a guarded run too).
+- **The memory watcher's session** ([#900](../../../issues/900)). `up` starts it as it starts a seat's
+  pane: its command as separate arguments, the bash `up` runs under with `--noprofile --norc -c`, which execs
+  the watcher's ruby, so no startup file is read; the guard first on `PATH`, on that call's own `PATH` too;
+  the guard's variables; `BASH_ENV`, `ENV` and `PROMPT_COMMAND` empty. A tmux that the watcher, or a `say` it
+  runs for a notice, finds is then the guard.
 - **The seat's tool calls.** Claude Code runs the file `CLAUDE_ENV_FILE` names before each command of its
   Bash tool, whose shell may have built `PATH` again. The session start hook (`lib/session_start.sh`)
   appends one line to that file, which puts the guard first. This depends on Claude Code running that

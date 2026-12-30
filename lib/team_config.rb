@@ -17,6 +17,7 @@
 #   team_config.rb <team.yaml> warnings            what `check` warns about (held messages, merging)
 #   team_config.rb <team.yaml> limits_report       the memory limits block of `check` (#422)
 #   team_config.rb <team.yaml> watch_interval      limits.watch.interval in seconds, for the memory watcher (#423)
+#   team_config.rb <team.yaml> watch_limits        each seat's limit and job limit in bytes, for the memory watcher (#423)
 #   team_config.rb <team.yaml> matching_rules <id> <command>  the seat's deny/ask rules a command
 #                                                  matches (an approximation, see #rule_matches?)
 #
@@ -338,7 +339,15 @@ MCP_INHERIT = 'inherit'
 BROWSER_GRANT = 'browser'
 BROWSER_SERVER = 'claude-in-chrome'
 MCP_NAME_RE = /\A[A-Za-z0-9_-]+\z/.freeze
-MCP_RESERVED_NAMES = [MCP_INHERIT, BROWSER_GRANT, BROWSER_SERVER].freeze
+# Claude Code's built-in account tools (#897): they act through the user's claude.ai account (publish a page, write
+# to its data or comments, start a cloud agent, send to a project, read and write a design-system project), so
+# they are outward-facing. They are not servers: neither --strict-mcp-config nor the mcp__* deny reaches them, so a
+# seat gets a plain deny on each one its role's mcp list does not name. A name here is the tool's own, as a
+# permission rule names it. The list is fixed: an account tool a later Claude Code adds is not denied until it is
+# added here (DesignSync was found by sec's review of #897's pull request).
+ACCOUNT_TOOLS = %w[Artifact ArtifactData ArtifactComments RemoteTrigger SendToProject SendToProjectContext
+                   DesignSync].freeze
+MCP_RESERVED_NAMES = ([MCP_INHERIT, BROWSER_GRANT, BROWSER_SERVER] + ACCOUNT_TOOLS).freeze
 # What fabrikito denies itself: every optional server's tools for a seat with no grant, and the browser's for a
 # seat granted servers but not the browser. Beside the flags, so that a flag whose meaning changes in a later
 # Claude Code still leaves a rule. An ask or allow of the team's with the same text is dropped beside it, not
@@ -2059,9 +2068,27 @@ class TeamConfig
     mcp_grant(id) == MCP_INHERIT
   end
 
-  # The servers of mcp_servers a role is granted, the browser left out.
+  # The servers of mcp_servers a role is granted, the browser and the account tools left out.
   def mcp_granted(id)
-    mcp_inherit?(id) ? [] : mcp_grant(id) - [BROWSER_GRANT]
+    mcp_inherit?(id) ? [] : mcp_grant(id) - [BROWSER_GRANT] - ACCOUNT_TOOLS
+  end
+
+  # The account tools a role is granted (#897), in ACCOUNT_TOOLS' order; none for mcp: inherit, which adds no rule.
+  def mcp_tools(id)
+    mcp_inherit?(id) ? [] : ACCOUNT_TOOLS & mcp_grant(id)
+  end
+
+  # The account tools fabrikito denies a seat: every one its role does not name, and none under mcp: inherit.
+  def mcp_tool_denies(id)
+    mcp_inherit?(id) ? [] : ACCOUNT_TOOLS - mcp_tools(id)
+  end
+
+  # The line check shows for a seat's account tools (#897), under its mcp line.
+  def mcp_tools_label(id)
+    return "inherit (fabrikito denies none of the account tools; only this seat's deny rules limit them)" if mcp_inherit?(id)
+    return mcp_tools(id).join(', ') unless mcp_tools(id).empty?
+
+    "none (the account tools #{ACCOUNT_TOOLS[0..-2].join(', ')} and #{ACCOUNT_TOOLS[-1]} are denied by name)"
   end
 
   def mcp_browser?(id)
@@ -2109,7 +2136,7 @@ class TeamConfig
            elsif mcp_granted(id).empty? then [MCP_DENY_ALL]
            else [MCP_BROWSER_RULE]
            end
-    { 'deny' => deny, 'ask' => mcp_browser_ask?(id) ? [MCP_BROWSER_RULE] : [] }
+    { 'deny' => deny + mcp_tool_denies(id), 'ask' => mcp_browser_ask?(id) ? [MCP_BROWSER_RULE] : [] }
   end
 
   # Whether a deny rule takes all of a server's tools: the server by its name, or a pattern its tools' prefix
@@ -2127,8 +2154,10 @@ class TeamConfig
       return 'inherit (fails open: every server, plugin server and account connector of your own Claude Code configuration loads, ' \
              "and the browser tools where they are on; only this seat's deny rules limit them)"
     end
-    g = mcp_grant(id)
-    return 'none (no optional tool server and no browser tools: --strict-mcp-config, --no-chrome, deny on mcp__*)' if g.empty?
+    # The account tools a role's mcp list may also name have their own line (mcp_tools_label).
+    if mcp_granted(id).empty? && !mcp_browser?(id)
+      return 'none (no optional tool server and no browser tools: --strict-mcp-config, --no-chrome, deny on mcp__*)'
+    end
 
     how = if !mcp_browser?(id) then ''
           elsif mcp_browser_ask?(id) then ' (ask on its tools)'
@@ -2148,6 +2177,20 @@ class TeamConfig
     allow.map { |r| [r, r[/\Amcp__(.+?)(__|\z)/, 1]] }.reject { |_, n| n.nil? || n.include?('*') || have.include?(n) }.group_by(&:last).map do |n, rs|
       add = n == BROWSER_SERVER ? "mcp: [#{BROWSER_GRANT}] under roles.#{id}" : "mcp: [#{n}] under roles.#{id}, with the server under mcp_servers"
       "allow has #{rs.map(&:first).join(', ')}, and this seat is granted no server #{n}, so it has no such tool: add #{add}"
+    end + mcp_tool_allow_notes(id, allow)
+  end
+
+  # The same for an account tool (#897): an allow on it, bare or with a specifier, in a seat whose role does not
+  # name it. A team file written before #897 gave every seat these tools, so its allow worked. The team's and the
+  # role's own allow lists are read too: a bare allow is dropped beside fabrikito's deny of the same text
+  # (merged_permissions), so the merged list no longer holds it.
+  def mcp_tool_allow_notes(id, allow)
+    own = [[@c['permissions'], 'permissions'], [role(id)['permissions'], "roles.#{id}.permissions"]]
+    allow = (own.flat_map { |h, where| permission_section(h, where)['allow'] || [] } + allow).uniq
+    mcp_tool_denies(id).flat_map do |t|
+      allow.select { |r| r == t || r.start_with?("#{t}(") }.map do |r|
+        "allow has #{r}, and this seat is not granted the account tool #{t}, so it is denied: add mcp: [#{t}] under roles.#{id}"
+      end
     end
   end
 
@@ -2209,7 +2252,10 @@ class TeamConfig
         die "mcp_servers: the name '#{name}' must match #{MCP_NAME_RE.source}, hold no double underscore and neither start nor " \
             'end with an underscore: a permission rule names its tools mcp__<name>__<tool>'
       end
-      die "mcp_servers.#{name}: the name is reserved (a role's mcp key takes #{MCP_INHERIT}, and #{BROWSER_GRANT} for the browser tools, #{BROWSER_SERVER})" if MCP_RESERVED_NAMES.include?(name)
+      if MCP_RESERVED_NAMES.include?(name)
+        die "mcp_servers.#{name}: the name is reserved (a role's mcp key takes #{MCP_INHERIT}, #{BROWSER_GRANT} for the browser tools, " \
+            "#{BROWSER_SERVER}, and Claude Code's account tools: #{ACCOUNT_TOOLS.join(', ')})"
+      end
       unless d.is_a?(Hash) && %w[command url].any? { |k| d[k].is_a?(String) && !d[k].empty? }
         die "mcp_servers.#{name} must be a mapping with a command or a url, as in a .mcp.json file"
       end
@@ -2227,12 +2273,29 @@ class TeamConfig
       role_deny = permission_section(role(id)['permissions'], "roles.#{id}.permissions")['deny'] || []
       grant.each do |n|
         die "roles.#{id}.mcp: '#{MCP_INHERIT}' is not a server name: write mcp: #{MCP_INHERIT}, with no list" if n == MCP_INHERIT
-        die "roles.#{id}.mcp: unknown server '#{n}' (mcp_servers has: #{servers.empty? ? 'none' : servers.keys.join(', ')}; #{BROWSER_GRANT} is the browser tools)" unless n == BROWSER_GRANT || servers.key?(n)
+        unless n == BROWSER_GRANT || ACCOUNT_TOOLS.include?(n) || servers.key?(n)
+          die "roles.#{id}.mcp: unknown server '#{n}' (mcp_servers has: #{servers.empty? ? 'none' : servers.keys.join(', ')}; " \
+              "#{BROWSER_GRANT} is the browser tools, and #{ACCOUNT_TOOLS.join(', ')} are Claude Code's account tools)"
+        end
         server = n == BROWSER_GRANT ? BROWSER_SERVER : n
+        # An account tool (#897) is covered by a deny of its bare name, or of Name(*), which Claude Code's
+        # permission docs give as the same rule ("both match the whole tool"). Any other specifier, such as
+        # RemoteTrigger(...), narrows the granted tool, as a deny on one tool of a granted server does. A rule with
+        # no specifier that is a glob matching the name (Artifact*, *) covers it too, as a glob does for a server
+        # (tl on #897's pull request): check would otherwise list a tool the seat's deny takes away.
+        covers = if ACCOUNT_TOOLS.include?(n)
+                   ->(r) { r.is_a?(String) && (r == "#{n}(*)" || (!r.include?('(') && File.fnmatch(r, n))) }
+                 else
+                   ->(r) { mcp_deny_covers?(r, server) }
+                 end
         [['team', team_deny], ["roles.#{id}", role_deny]].each do |source, rules|
-          rule = rules.find { |r| mcp_deny_covers?(r, server) }
+          rule = rules.find { |r| covers.call(r) }
           next unless rule
 
+          if ACCOUNT_TOOLS.include?(n)
+            die "roles.#{id}.mcp grants '#{n}', and #{source} deny has #{rule.inspect}: a deny wins, so the seat would not have the tool. " \
+                "Remove the grant or the deny (a team-level deny on the account tools is the interim rule #{n} no longer needs)."
+          end
           die "roles.#{id}.mcp grants '#{n}', and #{source} deny has #{rule.inspect}: a deny wins, so the seat would start the server and " \
               'have none of its tools. Remove the grant or the deny (a deny on one tool, mcp__<server>__<tool>, can stay).'
         end
@@ -3832,6 +3895,7 @@ class TeamConfig
         out << format('    %-5s: %s', list, own.empty? ? '(none)' : own.join(', '))
       end
       out << format('    %-5s: %s', 'mcp', mcp_label(id))
+      out << format('    %-5s: %s', 'tools', mcp_tools_label(id))
       mcp_added = mcp_rules(id)
       notes = (roles.keys - [id]).flat_map { |r| note_rules(r) }
       others = other_team_rules(id)
@@ -4267,13 +4331,20 @@ class TeamConfig
     end
   end
 
-  # check's limits block (fabrikito's cmd_check prints it): the host, the teams added up, the team's
-  # limit, and a row per seat.
   # The memory watcher's interval in seconds (limits.watch.interval, #423): up hands it to the watcher it starts.
   def watch_interval
     format('%g', duration_seconds(limit('watch', 'interval'), 'limits.watch.interval'))
   end
 
+  # Each seat's limits in bytes for the memory watcher, on one line: <role>:<seat limit>:<job limit>, a space
+  # between seats (#423). up works them out when it starts the watcher and hands them to it, so the values in
+  # force do not change under a running watcher (docs/design-resources.md section 3).
+  def watch_limits
+    roles.keys.map { |id| "#{id}:#{seat_memory(id)[0]}:#{job_memory(id)}" }.join(' ')
+  end
+
+  # check's limits block (fabrikito's cmd_check prints it): the host, the teams added up, the team's
+  # limit, and a row per seat.
   def limits_report
     out = []
     out << "limits    : RAM #{fmt_size(host_ram[0])} (#{host_ram[1]}), reserve #{fmt_pc(reserve_percent)} (#{fmt_size(reserve_bytes)}): " \
@@ -5354,6 +5425,7 @@ when 'project_settings' then puts(args.empty? ? cfg.project_settings_warnings([]
 when 'skill_warnings' then puts cfg.skill_warnings([args.fetch(0) { die 'skill_warnings needs a role id' }])
 when 'limits_report' then puts cfg.limits_report
 when 'watch_interval' then puts cfg.watch_interval
+when 'watch_limits' then puts cfg.watch_limits
 # Whether a path is a mount point of this host (#378): the launcher proves storage.volume with it.
 when 'mounted' then exit(Platform.mounted?(args.fetch(0) { die 'mounted needs a path' }) ? 0 : 1)
 when 'matching_rules' then puts cfg.matching_rules(args.fetch(0) { die 'matching_rules needs a role id' }, args.fetch(1) { die 'matching_rules needs a command' })
