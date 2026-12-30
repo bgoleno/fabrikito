@@ -152,26 +152,30 @@ rm "$TL/claude"; rm -rf "$TD"; ! tmux has-session -t '=ta-w1' 2>/dev/null || tmu
 # shell lacks. The mount proof enters the deepest folder of the path that is there (cd -P) and asked df about the
 # empty path that left, so check stopped on two shell errors (cd:, df:) and said nothing of its own. check now
 # gives a notice naming the seat and the folder, skips that proof and goes on; up, which would make the folder,
-# still refuses before any seat starts. A user that enters a folder of mode 000 (root) cannot make the state:
-# skipped then. The mode is put back straight after each command, so nothing here leaves a folder the run
-# cannot remove.
+# still refuses before any seat starts, and with one line of its own in check's words (#951: it ended at cd's
+# and df's errors, then, with #940, at cd's line and a line that named no seat). A user that enters a folder of
+# mode 000 (root) cannot make the state: skipped then. The mode is put back straight after each command, so
+# nothing here leaves a folder the run cannot remove.
 mkdir -p "$TL"; chmod 700 "$TD/ta" "$TL"
 td_team ta "$TL" '  w2: { title: X, workdir: { type: project, path: '$T'/proj }, prompt_text: "p" }'
 n940a="check with a temp folder of mode 000 gives a notice naming the seat and the folder, prints no shell error and goes on to valid (#940)"
 n940b="check with a temp folder below a folder of mode 000 names that folder and the temp folder in its notice (#940)"
 n940c="check with a temp folder not made yet below a folder of mode 000 gives the same notice (#940)"
-n940u="up refuses a temp folder it cannot enter before any seat starts, saying so, with no df error, and changes nothing there (#940)"
+n951u="up refuses a temp folder it cannot enter before any seat starts, in one line naming the seat and the folder, with no shell error, and changes nothing there (#940, #951)"
+n951p="up refuses a temp folder below a folder it cannot enter in one line naming the seat and both folders, with no shell error (#951)"
 td940_tail="so check did not see where that temp folder leads (the volume it is on, and a link at its claude/). up checks both again before it makes anything."
 # Below a folder it cannot enter, check sees no link at the temp folder either, nor in a folder between.
 td940_ptail="so check did not see where that temp folder leads (the volume it is on, and any link below the folder it cannot enter). up checks both again before it makes anything."
-# up's refusal, as a whole line: the stop is the proof's, not an earlier refusal of up, and it gives the cause
-# (on the base up ended at df's error, with no line of its own).
-td940_up="error: cannot enter temp folder $TL or a folder above it (the line above says why), so up cannot prove it is on the storage volume $VOL"
+# up's refusal, as a whole line: the stop is the proof's, not an earlier refusal of up. It is the one error line,
+# and the exit code is die's.
+td951_tail="so up cannot see where that temp folder leads (the volume it is on, and a link at its claude/), and starts no seat"
+td951_ptail="so up cannot see where that temp folder leads (the volume it is on, and any link below the folder it cannot enter), and starts no seat"
+td951_one() { [ "$(printf '%s\n' "$1" | grep -c '^error: ')" = 1 ] && [ "$(printf '%s\n' "$1" | tail -1)" = "$2" ]; } # <up's output> <the line>
 td940_sh() { printf '%s\n' "$1" | grep -qE '(^|: )(cd|df): '; } # a shell's or df's own error line
 chmod 000 "$TL"
 if ( cd "$TL" ) 2>/dev/null; then
   chmod 700 "$TL"
-  for n in "$n940a" "$n940b" "$n940c" "$n940u"; do skip "$n" "this user enters a folder of mode 000"; done
+  for n in "$n940a" "$n940b" "$n940c" "$n951u" "$n951p"; do skip "$n" "this user enters a folder of mode 000"; done
 else
   out=$($S -c $T/td-ta.yaml check 2>&1); rc=$?
   uout=$(TEAM_STATE_DIR=$T/state-ta $S -c $T/td-ta.yaml up --no-view 2>&1); urc=$?; umode=$(fs_mode "$TL")
@@ -179,11 +183,15 @@ else
   [ $rc -eq 0 ] && echo "$out" | grep -qxF "NOTICE w1: this shell cannot enter the seat's temp folder $TL (denied), $td940_tail" && ! td940_sh "$out" \
     && echo "$out" | grep -qxF "  w2    (inherit)" && [ "$(echo "$out" | tail -1)" = "valid." ] && [ -z "$(ls -A "$TL")" ] \
     && ok "$n940a" || { bad "check with a temp folder of mode 000 (rc=$rc)"; echo "$out" | grep -E '^NOTICE|(^|: )(cd|df): ' | tail -3; echo "$out" | tail -1; }
-  [ $urc -ne 0 ] && echo "$uout" | grep -qxF "$td940_up" && ! echo "$uout" | grep -qE '(^|: )df: ' && [ "$umode" = 0 ] && [ -z "$(ls -A "$TL")" ] && ! tmux has-session -t '=ta-w1' 2>/dev/null && ! tmux has-session -t '=ta-w2' 2>/dev/null \
-    && ok "$n940u" || { bad "up with a temp folder of mode 000 (rc=$urc, mode $umode)"; echo "$uout" | tail -3; }
+  [ $urc -eq 1 ] && td951_one "$uout" "error: w1: this shell cannot enter the seat's temp folder $TL (denied), $td951_tail" && ! td940_sh "$uout" && [ "$umode" = 0 ] && [ -z "$(ls -A "$TL")" ] && ! tmux has-session -t '=ta-w1' 2>/dev/null && ! tmux has-session -t '=ta-w2' 2>/dev/null \
+    && ok "$n951u" || { bad "up with a temp folder of mode 000 (rc=$urc, mode $umode)"; echo "$uout" | tail -3; }
   chmod 000 "$TD/ta"
   out=$($S -c $T/td-ta.yaml check 2>&1); rc=$?
+  uout=$(TEAM_STATE_DIR=$T/state-ta $S -c $T/td-ta.yaml up --no-view 2>&1); urc=$?
   chmod 700 "$TD/ta"
+  [ $urc -eq 1 ] && td951_one "$uout" "error: w1: this shell cannot enter $TD/ta (denied), a folder on the path of the seat's temp folder $TL, $td951_ptail" && ! td940_sh "$uout" \
+    && [ -z "$(ls -A "$TL")" ] && ! tmux has-session -t '=ta-w1' 2>/dev/null && ! tmux has-session -t '=ta-w2' 2>/dev/null \
+    && ok "$n951p" || { bad "up with a temp folder below a folder of mode 000 (rc=$urc)"; echo "$uout" | tail -3; }
   [ $rc -eq 0 ] && echo "$out" | grep -qxF "NOTICE w1: this shell cannot enter $TD/ta (denied), a folder on the path of the seat's temp folder $TL, $td940_ptail" && ! td940_sh "$out" \
     && [ "$(echo "$out" | tail -1)" = "valid." ] && ok "$n940b" || { bad "check with a temp folder below a folder of mode 000 (rc=$rc)"; echo "$out" | grep -E '^NOTICE|(^|: )(cd|df): ' | tail -3; echo "$out" | tail -1; }
   rmdir "$TL"; chmod 000 "$TD/ta"
@@ -192,6 +200,17 @@ else
   [ $rc -eq 0 ] && echo "$out" | grep -qxF "NOTICE w1: this shell cannot enter $TD/ta (denied), a folder on the path of the seat's temp folder $TL, $td940_ptail" && ! td940_sh "$out" \
     && [ "$(echo "$out" | tail -1)" = "valid." ] && [ ! -e "$TL" ] && ok "$n940c" || { bad "check with a temp folder not made yet below a folder of mode 000 (rc=$rc)"; echo "$out" | grep -E '^NOTICE|(^|: )(cd|df): ' | tail -3; echo "$out" | tail -1; }
 fi
+# df failing on a folder the shell did enter (#951): up ended there at df's own line, under set -e, with no line
+# of its own. A df stand-in, first on the PATH of this one up, fails for the seat's temp folder as df does on a
+# path it cannot read, and passes any other call on to the real df. No mode is changed, so any user runs it.
+n951d="up refuses in one line naming the seat and the folder, with no df error, when df fails on a seat's temp folder (#951)"
+mkdir -p "$TL" "$T/td951"; chmod 700 "$TL"
+printf '#!/bin/bash\n# df stand-in (tmpdir, #951): fails for a path that ends in /ta/w1, passes any other call on.\ncase "${!#}" in */ta/w1) echo "df: ${!#}: Input/output error" >&2; exit 1 ;; esac\nexec %s "$@"\n' "$(command -v df)" > "$T/td951/df"
+chmod +x "$T/td951/df"
+uout=$(PATH=$T/td951:$PATH TEAM_STATE_DIR=$T/state-ta $S -c $T/td-ta.yaml up --no-view 2>&1); urc=$?
+[ $urc -eq 1 ] && td951_one "$uout" "error: w1: df failed on the path of the seat's temp folder $TL, so up cannot prove which volume it is on, and starts no seat" && ! td940_sh "$uout" \
+  && [ -z "$(ls -A "$TL")" ] && ! tmux has-session -t '=ta-w1' 2>/dev/null && ! tmux has-session -t '=ta-w2' 2>/dev/null \
+  && ok "$n951d" || { bad "up with a df that fails on the temp folder (rc=$urc)"; echo "$uout" | tail -3; }
 rm -rf "$TD"; ! tmux has-session -t '=ta-w1' 2>/dev/null || tmux kill-session -t '=ta-w1'; ! tmux has-session -t '=ta-w2' 2>/dev/null || tmux kill-session -t '=ta-w2'
 # A link in any folder above the temp folder, below the volume (#251): mkdir -p and chmod follow it as they
 # follow one at the folder, so the seat's folder would be wherever it leads, another team's included, while
