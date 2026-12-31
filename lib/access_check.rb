@@ -298,8 +298,17 @@ module AccessCheck
     bad << "temp folder (#{tmp})" unless tmp.nil? || tmp == 'ok'
     return nil if bad.empty?
 
-    hooks = work == 'ok' ? '' : ': its hooks cannot start there either, so it records no turn state or access check ' \
-                                'and its SendMessage sends are not logged'
+    # denied and missing are what qa saw on #881: no hook starts (posix_spawn fails with EACCES). For slow and error
+    # that is a reading, not a sight (tl2 on #881): a hook started on a hung volume may hang rather than fail.
+    hooks = case work
+            when 'ok' then ''
+            when 'denied', 'missing'
+              ': its hooks cannot start there either, so it records no turn state or access check ' \
+              'and its SendMessage sends are not logged'
+            else
+              ': its hooks start there too and may hang or fail, and then it records no turn state or access check ' \
+              'and its SendMessage sends are not logged'
+            end
     "NOTICE #{role}: this shell cannot enter the seat's #{bad.join(' and its ')}#{hooks}. " \
       "See docs/troubleshooting.md: #{ENTRY}. Do not move its work outside the team's worktrees."
   end

@@ -818,7 +818,17 @@ acv=$(printf 'w8\0%s\0\0' "$T/ac-engone" | acin w9); [ -z "$acv" ] || aex="$aex 
 acv=$(printf 'w9\0%s\0%s\0' "$T/ac-engone" "$T/ac-engone" | acin w9)
 [ "$acv" = "NOTICE w9: this shell cannot enter the seat's working folder (missing) and its temp folder (missing): its hooks cannot start there either, so it records no turn state or access check and its SendMessage sends are not logged.$acsee" ] || aex="$aex [both: $acv]"
 acs0=$SECONDS; acv=$(printf 'w9\0%s\0\0' "$T/ac-enw" | FABRIKITO_ACCESS_TEST_SLEEP=6 acin w9); acsd=$((SECONDS - acs0))
-[ "$acv" = "NOTICE w9: this shell cannot enter the seat's working folder (slow): its hooks cannot start there either, so it records no turn state or access check and its SendMessage sends are not logged.$acsee" ] && [ "$acsd" -le 5 ] || aex="$aex [slow, ${acsd}s: $acv]"
+[ "$acv" = "NOTICE w9: this shell cannot enter the seat's working folder (slow): its hooks start there too and may hang or fail, and then it records no turn state or access check and its SendMessage sends are not logged.$acsee" ] && [ "$acsd" -le 5 ] || aex="$aex [slow, ${acsd}s: $acv]"
+# The temp folder as status gets it: from cfg access_folders, with the team file's roles.<id>.tmpdir (tl2 on #881).
+# The one real-seat leg above has no temp folder (em has none), so this holds the step from the team file to the input.
+sed "s#  w2: { title: Worker Two, #  w2: { title: Worker Two, tmpdir: $VOL/$ROOT/tmp-ac213, #" $T/team.yaml > $T/team213e.yaml
+acw2=$(ruby $SRC/lib/team_config.rb $T/team.yaml workdir w2)
+acv=$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/team213e.yaml access_folders w2 | tr '\0' '|')
+[ "$acv" = "w2|$acw2|$VOL/$ROOT/tmp-ac213|" ] && [ ! -e "$VOL/$ROOT/tmp-ac213" ] && grep -qF "tmpdir: $VOL/$ROOT/tmp-ac213" $T/team213e.yaml \
+  || aex="$aex [cfg access_folders with a tmpdir: $acv]"
+acv=$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/team213e.yaml access_folders w2 | acin w2)
+case $acv in "NOTICE w2: this shell cannot enter the seat's "*"temp folder (missing)"*) ;; *) aex="$aex [the tmpdir through cfg, missing: $acv]" ;; esac
+rm -f "$T/team213e.yaml"
 if [ -n "$tsdown" ]; then
   tsdw=$(ruby $SRC/lib/team_config.rb $T/team.yaml workdir "$tsdown")
   # Unenterable either way: mode 000 when its folder is there, missing when it is not.
@@ -827,7 +837,7 @@ if [ -n "$tsdown" ]; then
   [ -n "$tsdw" ] && [ -z "$acv" ] || aex="$aex [down: $acv]"
 else aex="$aex [no seat of the main team is down to test]"; fi
 rm -rf "$T/ac-enw" "$T/ac-ent"
-[ -z "$aex" ] && ok "status and check (#213): a notice for a running seat whose working or temp folder this shell cannot enter (denied, missing, slow), saying its hooks cannot start there for the working folder; none for folders it can enter, a role not asked about or a seat that is down" \
+[ -z "$aex" ] && ok "status and check (#213): a notice for a running seat whose working or temp folder this shell cannot enter (denied, missing, slow), saying for the working folder that its hooks cannot start there (may hang or fail, when slow), the temp folder also as cfg gives it from the team file; none for folders it can enter, a role not asked about or a seat that is down" \
   || bad "status and check, the notice for a folder that cannot be entered (#213):$aex"
 echo "--- seats without work: status's section and status --idle (#316)"
 # Turn records and progress notes are planted for the main team's seats, whose stand-ins run no hooks and write no

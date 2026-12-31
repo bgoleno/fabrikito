@@ -350,8 +350,11 @@ Options:
     enter it (the folder's mode, or a folder removed) runs none of its hooks and writes no record: the
     record's notice above never comes. `status` and `check` run as the seats' user, so for each running
     seat they try to enter its working folder and its temp folder, each in a process of its own that is
-    given up on after 3 seconds (`slow`). The temp folder alone gives the notice without the part about
-    hooks. Entering a folder is not reading it: a folder that can be entered but not listed (the field
+    given up on after 3 seconds (`slow`). As with the hook's listing, a process blocked on a hung volume may
+    not end even when it is killed, so while the volume hangs each `status` or `check` can leave one such
+    process for each folder that hangs, until the volume comes back. For `slow` and `error` the notice says
+    the seat's hooks may hang or fail there, since that case was not seen. The temp folder alone gives the
+    notice without the part about hooks. Entering a folder is not reading it: a folder that can be entered but not listed (the field
     case behind [#213](../../../issues/213)) is the record's to show, and macOS privacy grants can still
     differ between your shell and the seat's process tree either way.
   - No notice for a seat whose record says both folders were readable, a seat with no record (one started

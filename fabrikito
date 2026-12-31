@@ -2918,8 +2918,10 @@ trace_notice() {
 # starts none of its hooks, so it writes no record at all (qa on #881). The caller names the running seats of this
 # team: a seat that is down is not checking, and its record is removed when up starts it again. No tmux call and
 # nothing typed into a pane: the folders come from the team file (one cfg call for every seat), each is entered in a
-# child process that is given up on after 3 seconds, and only computed values are printed. A notice does not change
-# the status of the command.
+# child process that is given up on after 3 seconds, and only computed values are printed. A child blocked on a hung
+# volume may not die even of a KILL, so while a volume hangs each status or check can leave one such child per folder
+# that hangs, until the volume comes back (sec on #881); each holds only /dev/null. A notice does not change the
+# status of the command.
 access_notices() {
   [ $# -gt 0 ] || return 0
   cfg access_folders "$@" 2>/dev/null | ruby --disable-gems "$HERE/lib/access_check.rb" notices "$STATE" --enter "$@" 2>/dev/null || true
