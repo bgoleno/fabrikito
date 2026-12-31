@@ -7,11 +7,12 @@
 #
 #   access_check.rb record <state dir> <role> <event> <working folder> [<temp folder>]
 #       the hook (lib/access_check.sh), on SessionStart (event start) and Stop (event stop), named by the settings
-#   access_check.rb notices <state dir> [--enter] <role>...
+#   access_check.rb notices <state dir> [--enter [--no-tmp "<role>..."]] <role>...
 #       for status and check: one NOTICE line for each of these roles whose record is not ok or cannot be read.
 #       With --enter, the input holds each role's folders as `cfg access_folders` prints them (role, working folder,
 #       temp folder or nothing, each ended by a NUL), and a role whose folder this process cannot enter gets a notice
-#       of its own first.
+#       of its own first. --no-tmp names, in one word split on spaces, the roles whose temp folder is left out of that:
+#       check's own temp-folder notice (#940) has named it already.
 #
 # Why both (qa's live check on #881, Claude Code 2.1.316). Claude Code starts every hook in the session's folder. A
 # seat whose working folder cannot be entered (mode 000, a folder removed) starts none: posix_spawn fails before the
@@ -277,15 +278,15 @@ module AccessCheck
   end
 
   # The folders of the roles asked about, from input as `cfg access_folders` prints it: { role => [work, tmp or nil] }.
-  # A role not asked about, or one with no working folder, is left out.
-  def folders(input, roles)
+  # A role not asked about, or one with no working folder, is left out; a role in no_tmp gets no temp folder.
+  def folders(input, roles, no_tmp = [])
     f = input.to_s.split("\0", -1)
     out = {}
     (0...(f.size / 3)).each do |i|
       r, w, t = f[i * 3, 3]
       next unless roles.include?(r) && r =~ ROLE_RE && !w.empty?
 
-      out[r] = [w, t.empty? ? nil : t]
+      out[r] = [w, t.empty? || no_tmp.include?(r) ? nil : t]
     end
     out
   end
@@ -298,8 +299,9 @@ module AccessCheck
     bad << "temp folder (#{tmp})" unless tmp.nil? || tmp == 'ok'
     return nil if bad.empty?
 
-    # denied and missing are what qa saw on #881: no hook starts (posix_spawn fails with EACCES). For slow and error
-    # that is a reading, not a sight (tl2 on #881): a hook started on a hung volume may hang rather than fail.
+    # denied is what qa saw on #881: no hook starts (posix_spawn fails with EACCES). missing is a reading: a hook
+    # whose folder is gone should fail to start the same way, with ENOENT (tl2 on #881). For slow and error the reading
+    # is less sure (tl2 on #881): a hook started on a hung volume may hang rather than fail.
     hooks = case work
             when 'ok' then ''
             when 'denied', 'missing'
@@ -322,10 +324,10 @@ module AccessCheck
     fold.transform_values { |_, t| [got[i += 1], t ? got[i += 1] : nil] }
   end
 
-  def notices(state_dir, roles, enter_input = nil)
+  def notices(state_dir, roles, enter_input = nil, no_tmp = [])
     now = Time.now.to_i
     roles = roles.select { |r| r =~ ROLE_RE }
-    entered = enter_input ? enter_classes(folders(enter_input, roles)) : {}
+    entered = enter_input ? enter_classes(folders(enter_input, roles, no_tmp)) : {}
     dir = dir_of(state_dir)
     safe = begin
       File.lstat(dir).directory?
@@ -356,12 +358,19 @@ if $PROGRAM_NAME == __FILE__
     end
   when 'notices'
     if ARGV[2] == '--enter'
-      AccessCheck.notices(ARGV[1], ARGV[3..-1], ($stdin.read(1 << 20) || ''))
+      roles = ARGV[3..-1]
+      no_tmp = []
+      if roles[0] == '--no-tmp'
+        no_tmp = roles[1].to_s.split
+        roles = roles[2..-1] || []
+      end
+      AccessCheck.notices(ARGV[1], roles, ($stdin.read(1 << 20) || ''), no_tmp)
     else
       AccessCheck.notices(ARGV[1], ARGV[2..-1])
     end
   else
-    warn 'usage: access_check.rb record <state dir> <role> <event> <working folder> [<temp folder>] | notices <state dir> [--enter] <role>...'
+    warn 'usage: access_check.rb record <state dir> <role> <event> <working folder> [<temp folder>] | ' \
+         'notices <state dir> [--enter [--no-tmp "<role>..."]] <role>...'
     exit 2
   end
 end

@@ -323,6 +323,8 @@ Options:
     leave a temporary file (`.<role>.*.tmp`) in the folder, which `status` does not read.
     `status` shows only the state and ages it computes, nothing of the file as text. Reading the column
     types into no pane and makes no tmux call.
+  - Usage is not in `status`: each seat's token and cost usage is read with `/usage` in that seat.
+    fabrikito collects none and adds none up ([#863](../../../issues/863)).
 - `status` and `check` print a `NOTICE` for each running seat of the team that last found it could not
   read its working folder, or its temp folder (`roles.<id>.tmpdir`), as that seat's own claude sees it
   ([#213](../../../issues/213)):
@@ -354,9 +356,11 @@ Options:
     not end even when it is killed, so while the volume hangs each `status` or `check` can leave one such
     process for each folder that hangs, until the volume comes back. For `slow` and `error` the notice says
     the seat's hooks may hang or fail there, since that case was not seen. The temp folder alone gives the
-    notice without the part about hooks. Entering a folder is not reading it: a folder that can be entered but not listed (the field
-    case behind [#213](../../../issues/213)) is the record's to show, and macOS privacy grants can still
-    differ between your shell and the seat's process tree either way.
+    notice without the part about hooks. `check` leaves out a temp folder that its own temp-folder notice
+    ([#940](../../../issues/940)) already named, with the folder and why; a temp folder that is missing gets
+    no notice there, so it keeps this one. Entering a folder is not reading it: a folder that can be entered
+    but not listed (the field case behind [#213](../../../issues/213)) is the record's to show, and macOS
+    privacy grants can still differ between your shell and the seat's process tree either way.
   - No notice for a seat whose record says both folders were readable, a seat with no record (one started
     before this release, until it is restarted, or one whose hooks are off: `check` names those) or a
     seat that is down. A record that is a link, anything but a regular file with one name, or a line
@@ -369,8 +373,6 @@ Options:
     file with a second name. A seat's settings deny `Edit` on the folder, and `up` removes a seat's record
     when it starts it (and refuses, before any seat starts, a folder at that name). The hook lists each
     folder and nothing more: it writes nothing there and runs no git. Only computed values are printed.
-  - Usage is not in `status`: each seat's token and cost usage is read with `/usage` in that seat.
-    fabrikito collects none and adds none up ([#863](../../../issues/863)).
 - `status` starts its table with a **Seats without work** section when there is one
   ([#316](../../../issues/316), the design in [#312](../../../issues/312)): each seat that is up and idle
   by its TURN record, and whose progress note does not start with `Status: working`. `status --idle`

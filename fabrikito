@@ -1269,7 +1269,8 @@ tmpdir_on_volume() {
     [ -e "$d" ] || break
   done
   if [ -n "$role" ]; then
-    real=$(deepest_real_dir "$t" 2>/dev/null) || { tmpdir_noenter_notice "$role" "$t"; return 0; }
+    # The role is kept in TMPDIR_NOENTER_ROLES, so check's access notices leave out this temp folder (#213).
+    real=$(deepest_real_dir "$t" 2>/dev/null) || { tmpdir_noenter_notice "$role" "$t"; TMPDIR_NOENTER_ROLES="${TMPDIR_NOENTER_ROLES:-} $role"; return 0; }
   else
     real=$(deepest_real_dir "$t") || die "cannot enter temp folder $t or a folder above it (the line above says why), so up cannot prove it is on the storage volume $VOLUME"
   fi
@@ -2176,7 +2177,9 @@ EOF
     [ -n "$(foreign_session "$r")" ] || own="$own $r"
   done
   drift_notices $own
-  access_notices $own
+  # A temp folder the loop above already gave a notice for (#940) is not named again by the access notices (#213):
+  # that notice names the folder and why. A temp folder that is missing gets no notice there, so it keeps this one.
+  access_notices --no-tmp "${TMPDIR_NOENTER_ROLES:-}" $own
   echo "valid."
 }
 
@@ -2990,10 +2993,13 @@ trace_notice() {
 # child process that is given up on after 3 seconds, and only computed values are printed. A child blocked on a hung
 # volume may not die even of a KILL, so while a volume hangs each status or check can leave one such child per folder
 # that hangs, until the volume comes back (sec on #881); each holds only /dev/null. A notice does not change the
-# status of the command.
+# status of the command. With --no-tmp "<roles>" first, the temp folders of those roles are not entered or named:
+# check passes the ones its temp-folder loop already gave a notice for (#940).
 access_notices() {
+  local no_tmp=""
+  if [ "${1:-}" = --no-tmp ]; then no_tmp=${2:-}; shift 2; fi
   [ $# -gt 0 ] || return 0
-  cfg access_folders "$@" 2>/dev/null | ruby --disable-gems "$HERE/lib/access_check.rb" notices "$STATE" --enter "$@" 2>/dev/null || true
+  cfg access_folders "$@" 2>/dev/null | ruby --disable-gems "$HERE/lib/access_check.rb" notices "$STATE" --enter --no-tmp "$no_tmp" "$@" 2>/dev/null || true
 }
 
 # drift_notices <role>...: one notice for each of these seats whose files changed since up started it (#331).

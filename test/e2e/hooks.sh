@@ -829,6 +829,31 @@ acv=$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/team213e.yaml acce
 acv=$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/team213e.yaml access_folders w2 | acin w2)
 case $acv in "NOTICE w2: this shell cannot enter the seat's "*"temp folder (missing)"*) ;; *) aex="$aex [the tmpdir through cfg, missing: $acv]" ;; esac
 rm -f "$T/team213e.yaml"
+# --no-tmp: the roles whose temp folder check's own notice (#940) already named. Their temp folder is not entered or
+# named here; their working folder still is, and a role not in the list keeps its temp folder.
+acv=$(printf 'w9\0%s\0%s\0' "$T/ac-enw" "$T/ac-engone" | acin --no-tmp "w8 w9" w9); [ -z "$acv" ] || aex="$aex [no-tmp, temp left out: $acv]"
+acv=$(printf 'w9\0%s\0%s\0' "$T/ac-enw" "$T/ac-engone" | acin --no-tmp "w8" w9)
+[ "$acv" = "NOTICE w9: this shell cannot enter the seat's temp folder (missing).$acsee" ] || aex="$aex [no-tmp, another role: $acv]"
+acv=$(printf 'w9\0%s\0%s\0' "$T/ac-engone" "$T/ac-engone" | acin --no-tmp "w9" w9)
+[ "$acv" = "NOTICE w9: this shell cannot enter the seat's working folder (missing): its hooks cannot start there either, so it records no turn state or access check and its SendMessage sends are not logged.$acsee" ] || aex="$aex [no-tmp, working folder kept: $acv]"
+# check names a running seat's temp folder that it cannot enter once (#940's notice, which names the folder and why),
+# not again in the access notice; status, which has no #940 notice, still gives the access one. A temp folder that is
+# missing gets no #940 notice, so check keeps the access one. em, which is up, is given a temp folder here.
+sed "s#  em: { title: Manager, #  em: { title: Manager, tmpdir: $VOL/$ROOT/tmp-ac213c, #" $T/team.yaml > $T/team213c.yaml
+actc=$VOL/$ROOT/tmp-ac213c; acctmp="NOTICE em: this shell cannot enter the seat's temp folder (denied).$acsee"
+grep -qF "tmpdir: $actc" $T/team213c.yaml || aex="$aex [em's tmpdir not set in the copy]"
+mkdir -p -m 700 "$actc"; chmod 000 "$actc"
+acv1=$($S -c $T/team213c.yaml check 2>/dev/null); acv2=$($S -c $T/team213c.yaml status 2>/dev/null); chmod 700 "$actc"
+printf '%s\n' "$acv1" | grep -qxF "NOTICE em: this shell cannot enter the seat's temp folder $actc (denied), so check did not see where that temp folder leads (the volume it is on, and a link at its claude/). up checks both again before it makes anything." \
+  || aex="$aex [check, closed temp, #940's notice: $(printf '%s\n' "$acv1" | grep '^NOTICE em')]"
+! printf '%s\n' "$acv1" | grep -qxF "$acctmp" || aex="$aex [check, closed temp, named twice]"
+[ "$(printf '%s\n' "$acv1" | tail -1)" = "valid." ] || aex="$aex [check, closed temp, no valid: $(printf '%s\n' "$acv1" | tail -1)]"
+printf '%s\n' "$acv2" | grep -qxF "$acctmp" || aex="$aex [status, closed temp: $(printf '%s\n' "$acv2" | grep '^NOTICE em')]"
+rmdir "$actc"; acv1=$($S -c $T/team213c.yaml check 2>/dev/null)
+printf '%s\n' "$acv1" | grep -qxF "NOTICE em: this shell cannot enter the seat's temp folder (missing).$acsee" \
+  && ! printf '%s\n' "$acv1" | grep -qF "so check did not see where that temp folder leads" \
+  || aex="$aex [check, missing temp: $(printf '%s\n' "$acv1" | grep '^NOTICE em')]"
+rm -f "$T/team213c.yaml"
 if [ -n "$tsdown" ]; then
   tsdw=$(ruby $SRC/lib/team_config.rb $T/team.yaml workdir "$tsdown")
   # Unenterable either way: mode 000 when its folder is there, missing when it is not.
@@ -837,7 +862,7 @@ if [ -n "$tsdown" ]; then
   [ -n "$tsdw" ] && [ -z "$acv" ] || aex="$aex [down: $acv]"
 else aex="$aex [no seat of the main team is down to test]"; fi
 rm -rf "$T/ac-enw" "$T/ac-ent"
-[ -z "$aex" ] && ok "status and check (#213): a notice for a running seat whose working or temp folder this shell cannot enter (denied, missing, slow), saying for the working folder that its hooks cannot start there (may hang or fail, when slow), the temp folder also as cfg gives it from the team file; none for folders it can enter, a role not asked about or a seat that is down" \
+[ -z "$aex" ] && ok "status and check (#213): a notice for a running seat whose working or temp folder this shell cannot enter (denied, missing, slow), saying for the working folder that its hooks cannot start there (may hang or fail, when slow), the temp folder also as cfg gives it from the team file; none for folders it can enter, a role not asked about or a seat that is down; check names a temp folder that #940's notice named only once, and keeps a missing one" \
   || bad "status and check, the notice for a folder that cannot be entered (#213):$aex"
 echo "--- seats without work: status's section and status --idle (#316)"
 # Turn records and progress notes are planted for the main team's seats, whose stand-ins run no hooks and write no
