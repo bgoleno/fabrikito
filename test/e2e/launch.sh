@@ -800,12 +800,34 @@ printf '%s\n' "$g3e" | grep -qxF "TMUX_GUARD_DIR=$E2E_GUARD" && grep -qxF "expor
 # BASH_ENV and ENV (sec on #353): the file they name is read by every bash script at its start, after its caller
 # set PATH. The wrapper above is one such script; a bash started by the seat's program was asked above (s2.out),
 # and one started from the pane's own shell is asked here.
+# g3_out <file>: the file's lines, less bash's own job-control warning (#961). The pane's shell is an interactive
+# bash with job control: when it starts the `bash -c` below, the child can fail to set its process group and say
+# so on its stderr, which goes to the same file, so the warning can come before (or between) the lines asked for.
+# Only that exact line is dropped: any other line, a warning of another kind included, is still read. (s2.out is
+# written by a `sh -c` the stand-in starts with no terminal, which has no job control; it is read the same way.)
+g3_out() { grep -v -E '^([^:]*/)?bash: child setpgid \([0-9]+ to [0-9]+\): Operation not permitted$' "$1" 2>/dev/null; }
+# g3_env_out <file> <second line>: true when, less that warning, the file's first line is the guard's tmux and its
+# second is the one given.
+g3_env_out() { [ "$(g3_out "$1" | sed -n 1p)" = "$E2E_GUARD/tmux" ] && [ "$(g3_out "$1" | sed -n 2p)" = "$2" ]; }
 g3_type c "$GP/p2.out" "{ bash -c \"command -v tmux\"; echo \"[\${BASH_ENV-unset}][\${ENV-unset}]\"; } > $GP/p2.out 2>&1; echo end >> $GP/p2.out"
 printf '%s\n' "$g3e" | grep -qx 'BASH_ENV=' && printf '%s\n' "$g3e" | grep -qx 'ENV=' && grep -qx 'unset BASH_ENV ENV' "$g3l" \
-  && [ "$(sed -n 1p "$GP/s2.out" 2>/dev/null)" = "$E2E_GUARD/tmux" ] && [ "$(sed -n 2p "$GP/s2.out")" = "[unset][unset]" ] \
-  && [ "$(sed -n 1p "$GP/p2.out" 2>/dev/null)" = "$E2E_GUARD/tmux" ] && [ "$(sed -n 2p "$GP/p2.out")" = "[][]" ] && [ ! -s "$GP/evil.log" ] \
+  && g3_env_out "$GP/s2.out" "[unset][unset]" \
+  && g3_env_out "$GP/p2.out" "[][]" && [ ! -s "$GP/evil.log" ] \
   && ok "a guarded run: BASH_ENV and ENV are empty in the pane's shell and unset in the seat's program, so a bash started from either finds the guard and not the tmux that their file puts first" \
-  || { bad "a guarded run: BASH_ENV or ENV is left in the seat's pane or program, or a bash started there does not find the guard"; printf '%s\n' "$g3e" | grep -E '^(BASH_ENV|ENV)=' | cut -c1-200; grep -n 'BASH_ENV' "$g3l"; head -2 "$GP/s2.out" "$GP/p2.out" 2>&1 | cut -c1-200; }
+  || { bad "a guarded run: BASH_ENV or ENV is left in the seat's pane or program, or a bash started there does not find the guard"; printf '%s\n' "$g3e" | grep -E '^(BASH_ENV|ENV)=' | cut -c1-200; grep -n 'BASH_ENV' "$g3l"; head -3 "$GP/s2.out" "$GP/p2.out" 2>&1 | cut -c1-200; }
+# The reading above, on files made here (#961): the job-control warning is passed over wherever it is, and nothing
+# else is. Each file ends with "end", as g3_type's do.
+g3w="bash: child setpgid (4242 to 4243): Operation not permitted"
+g3fx() { printf '%s\n' "$@" end > "$GP/fx961.out"; g3_env_out "$GP/fx961.out" "[][]"; }
+g3fx "$g3w" "$E2E_GUARD/tmux" "[][]" && g3fx "$E2E_GUARD/tmux" "$g3w" "[][]" && g3fx "/opt/x/bash: child setpgid (1 to 2): Operation not permitted" "$E2E_GUARD/tmux" "[][]" \
+  && g3fx "$E2E_GUARD/tmux" "[][]" \
+  && ok "a guarded run, read from a file (#961): bash's job-control warning before or between the lines does not fail the BASH_ENV and ENV case when the guard's path and [][] are there" \
+  || bad "a guarded run, read from a file (#961): a file with the guard's path, [][] and bash's job-control warning is not read as the guard's answer"
+! g3fx "$g3w" "$GP/evil/tmux" "[][]" && ! g3fx "$g3w" "[][]" && ! g3fx "$g3w" && ! g3fx "$g3w" "$E2E_GUARD/tmux" "[$GP/benv][$GP/benv]" \
+  && ! g3fx "bash: some other warning" "$E2E_GUARD/tmux" "[][]" && ! g3fx "x$g3w" "$E2E_GUARD/tmux" "[][]" \
+  && ok "a guarded run, read from a file (#961): with bash's job-control warning, a wrong path, a missing path or a BASH_ENV value still fails the case, and no other line is passed over as that warning" \
+  || bad "a guarded run, read from a file (#961): a file with bash's job-control warning and a wrong answer, or with another first line, is read as the guard's answer"
+rm -f "$GP/fx961.out"
 # A call the guard must refuse is typed only once the pane's tmux is seen to be the guard (#307). TMUX_TMPDIR
 # is unset for it: with the pane's own, which is inside the run's folders, -L names a socket the guard passes on.
 if [ "$g3p" = "$E2E_GUARD/tmux" ]; then
