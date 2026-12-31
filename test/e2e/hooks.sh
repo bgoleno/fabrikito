@@ -854,6 +854,10 @@ rmdir "$actc"; acv1=$($S -c $T/team213c.yaml check 2>/dev/null)
 printf '%s\n' "$acv1" | grep -qxF "NOTICE em: this shell cannot enter the seat's temp folder (missing).$acsee" \
   && ! printf '%s\n' "$acv1" | grep -qF "so check did not see where that temp folder leads" \
   || aex="$aex [check, missing temp: $(printf '%s\n' "$acv1" | grep '^NOTICE em')]"
+# The list is check's own: a TMPDIR_NOENTER_ROLES in check's environment leaves no temp folder out (qa on #881).
+acv1=$(TMPDIR_NOENTER_ROLES=em $S -c $T/team213c.yaml check 2>/dev/null)
+printf '%s\n' "$acv1" | grep -qxF "NOTICE em: this shell cannot enter the seat's temp folder (missing).$acsee" \
+  || aex="$aex [check, list from the environment: $(printf '%s\n' "$acv1" | grep '^NOTICE em')]"
 rmdir "$VOL/$ROOT/ac213c/tt" "$VOL/$ROOT/ac213c"; rm -f "$T/team213c.yaml"
 if [ -n "$tsdown" ]; then
   tsdw=$(ruby $SRC/lib/team_config.rb $T/team.yaml workdir "$tsdown")

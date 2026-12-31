@@ -2154,6 +2154,9 @@ EOF
   echo "(MEMORY off = Claude Code's auto memory is off in that seat; (inherit) = auto_memory: true, Claude Code's own settings decide)"
   echo
   echo "temp files (TMPDIR; Claude's scratchpads and task output go under <folder>/claude):"
+  # The loop below fills this list for access_notices (#213); a value from check's environment must not leave a
+  # temp folder out of them, so it starts empty.
+  TMPDIR_NOENTER_ROLES=""
   for r in $ROLES; do
     t=$(cfg role "$r" tmpdir)
     if [ -n "$t" ]; then printf '  %-5s %s\n' "$r" "$(log_field "$t")"; else printf '  %-5s %s\n' "$r" "(inherit)"; fi
