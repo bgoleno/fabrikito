@@ -39,10 +39,12 @@ module MessageTag
   LINE_RE = /\A\[fabrikito tag v1 team=([a-z0-9][a-z0-9-]*) role=([a-z][a-z0-9]*) sent=(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) mac=([0-9a-f]{32})\]\z/n.freeze
   # The permission modes the tag hook was checked in (#326, Claude Code 2.1.316), and the answer each needs: in
   # auto the changed input alone is not sent, so the hook also allows it; in the others the changed input alone is
-  # sent. In any other mode the hook changes nothing (lib/team_config.rb refuses the check for a seat set to one).
-  # The allow is given only to a seat its team file sets to auto (tag_hook).
+  # sent. acceptEdits and dontAsk were checked live by QA on #877 (section 1): a changed input with no allow is sent
+  # there, as in default (#915). plan was checked there too and is left out: it reviews the call as auto mode does,
+  # so the changed input alone is not sent. In any other mode the hook changes nothing (lib/team_config.rb refuses
+  # the check for a seat set to one). The allow is given only to a seat its team file sets to auto (tag_hook).
   ALLOW_MODES = %w[auto].freeze
-  INPUT_MODES = %w[bypassPermissions default auto].freeze
+  INPUT_MODES = %w[bypassPermissions default auto acceptEdits dontAsk].freeze
 
   module_function
 
@@ -378,7 +380,7 @@ end
 #   finds to be a roster seat's claude (MessageTagLookup).
 # - The tag made: the whole input given, with only `message` changed (#326, 4.1: the answer replaces all of it),
 #   with "allow" only in auto, where nothing is sent otherwise. The model is told nothing that holds the tag.
-# - The tag not made (no key, a key that fails its tests, a mode the hook was not checked in, or auto mode in a
+# - The tag not made (no key, a key that fails its tests, a mode outside INPUT_MODES, or auto mode in a
 #   seat its team file does not set to auto): in warn, nothing, so the message goes out untagged; in enforce, a
 #   deny with the reason, which the seat sees.
 # `auto` is "yes" only for a seat its team file sets to auto mode: check refuses the tag for such a seat with a deny

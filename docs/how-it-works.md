@@ -24,7 +24,7 @@ This page shows how the parts fit together. Each section links to the page with 
 | `lib/session_start.sh` | A `SessionStart` hook: shows a seat its progress note and the state of its working directory. |
 | `lib/log_message.sh` | A `PostToolUse` and `PostToolUseFailure` hook on `SendMessage`: writes each message a seat sends to the message log. |
 | `lib/stop_gate.sh` | A `Stop` hook: runs the repository's gate when a seat ends a turn with uncommitted work. |
-| `lib/turn_state.sh`, `lib/turn_state.rb` | The turn-state recorder, a hook on four events: records whether a seat is in a turn or idle, and since when, for `status`'s TURN column ([#315](../../../issues/315)). |
+| `lib/turn_state.sh`, `lib/turn_state.rb` | The turn-state recorder, a hook on the events of a turn: records whether a seat is in a turn, idle or waiting at a permission prompt, and since when, for `status`'s TURN column ([#315](../../../issues/315), [#863](../../../issues/863)). |
 | `lib/access_check.sh`, `lib/access_check.rb` | The access check, a hook at each session start and each turn's end: records whether the seat could list its working and temp folders, for a notice in `status` and `check` ([#213](../../../issues/213)). |
 | `lib/screen_bounds.js` | Finds the usable area of the screen, for sizing the iTerm window. |
 | `roles/` | Generic prompts: `common.md`, shared by every seat, and one for each standard role (`em`, `tl`, `fs`, `qa`, `sec`). A project can use its own prompts instead. |
@@ -212,15 +212,45 @@ above: its name, its session and its files are its own.
   session's name (the role id `watch`, or a `roles.<id>.session` of `<prefix>-watch`).
 - **What `status` says.** `memory watcher: running, pid <n> (session <prefix>-watch; ...)`. While a seat of
   the team runs and the session does not, `status` says the memory watcher is missing, and the next `up`
-  starts it again. `down` stops it with the team's last seat; a `down` of some seats leaves it running.
+  starts it again. When a `remain-on-exit` kept its session after the watcher ended, or another window opened
+  there keeps the session after the watcher's own pane is gone, `status` says it stopped, and the next `up` ends
+  that session (with any other window in it) and starts it again. `up` records the watcher's pane id in its
+  session's environment (`TEAM_WATCH_PANE`), and that pane alone is the watcher's. `down` stops it with the
+  team's last seat; a `down` of some seats leaves it running.
 - **Its record.** `<state>/resources.log`, outside `<state>/watch`. Each line holds the time, the seat, a
   process id, an executable's name, a size and the action, tab-separated, each field escaped as the message
   log's fields are. Seats' settings deny `Edit` on it, as on the message log.
-- **What it does so far.** It logs its start and its stop, and wakes every `limits.watch.interval`. It reads
-  no process, sends no notice and signals nothing yet. The limits `check` prints are not enforced yet.
+- **What it does so far.** It logs its start, each seat's limits in force (worked out when `up` starts it,
+  so they do not change under a running team) and its stop. Every `limits.watch.interval` it samples each
+  seat's processes, and tells a seat once when one of its jobs passes 80% of the job limit, or the seat
+  passes 80% of its own limit. It stops nothing and signals no process yet: the limits `check` prints are
+  not enforced yet.
+- **Which processes are a seat's.** Those under the seat's pane, the walk stopping at a tmux server (a
+  private server a seat starts, and what runs under it, are not counted). The chain from the pane's shell
+  down to the seat's `claude` (the launch script and the wrapper between them) is the seat's own; each
+  other child of one of those, with everything under it, is a job. A seat where no `claude` is found has no
+  job. A process is sized by its physical footprint: on macOS what `footprint` reports (RAM, compressed
+  memory and swap), read through `libproc`; on Linux its `Pss` plus `SwapPss` from `smaps_rollup`. One it
+  cannot read is logged once as not sampled and counts for nothing. A process that is ending, or has ended
+  and waits to be reaped, holds no memory and is not logged. On Linux that means every thread of it: a
+  process whose main thread has ended while another runs is sized through that other thread.
+- **What it reads of the team's server.** It finds the seats by reading the team's tmux server, and acts on
+  no session: it runs tmux only as `list-panes` and `show-environment`, always with `-S` the server its
+  session runs on, through the server's own executable. A session counts as a seat only when its
+  environment is this team's (the state folder, the repository) and its `TEAM_ROLE` is one of the team's
+  roles; a session whose environment cannot be read is no seat, and a role that two sessions claim is not
+  sampled, and the log says so.
+- **Its notices.** They go through `say`, labelled `[from fabrikito]`, and name a job by its process id and
+  its executable's name only, escaped on one line and cut to 64 characters, never by its command line.
+  `say` takes the label `fabrikito` only from a process on this team's watch session's pane, refusing it,
+  with the reason, from anywhere else or when that session cannot be read; no seat can be sent to as
+  `fabrikito`. Like every label, it is set by whoever runs `say` ([#29](../../../issues/29)): the check keeps a seat or a script
+  from sending as `fabrikito` by mistake, and authenticates nothing. A notice `say` could not deliver is
+  logged, and tried again ten minutes later (not at each interval: `say` logs each refused send in
+  `messages.log`).
 - **The seat marker.** Each seat's launch script exports `FABRIKITO_SEAT=<state folder>:<role>`, where the
   state folder is its real path. It is for a job that has detached from its seat (the design's section 4,
-  rule 3); the memory watcher does not read it yet. `up` drops an inherited `FABRIKITO_SEAT` before it starts a server or a seat: it leaves it out of
+  rule 3); the memory watcher does not read it yet (it counts only what runs under a seat's pane). `up` drops an inherited `FABRIKITO_SEAT` before it starts a server or a seat: it leaves it out of
   the environment of a server it starts, and removes it from the global environment of one that already
   runs. A team started from a seat's shell then carries its own seats' markers, not the starting seat's.
 
@@ -256,7 +286,7 @@ hook is installed into your own settings.
 | `SessionStart` | `lib/session_start.sh` | At startup, on resume, after `/clear` and after a compaction (no matcher). | Every seat. |
 | `PostToolUse` and `PostToolUseFailure`, matcher `SendMessage` | `lib/log_message.sh` | After each `SendMessage` the seat sends, whether it succeeded or failed. | Every seat. |
 | `Stop` | `lib/stop_gate.sh` | Each time the seat ends a turn. | Only roles with `gate_on_stop: true`. |
-| `SessionStart`, `UserPromptSubmit`, `PostToolUse` and `PostToolUseFailure` (no matcher), `Stop` and `StopFailure`, each a group of its own | `lib/turn_state.sh` | At each of those events of the seat's main conversation: a tool call, failed or not, and the end of a turn, on an API error too. | Every seat. |
+| `SessionStart`, `UserPromptSubmit`, `PostToolUse` and `PostToolUseFailure` (no matcher), `Stop` and `StopFailure`, `Notification` (no matcher), each a group of its own | `lib/turn_state.sh` | At each of those events of the seat's main conversation: a tool call, failed or not, the end of a turn, on an API error too, and a notification, of which only a permission prompt counts. | Every seat. |
 | `SessionStart` (no matcher) and `Stop`, each a group of its own | `lib/access_check.sh` | At each session start and each time the seat ends a turn. | Every seat. |
 | `PreToolUse`, matcher `SendMessage`; `SessionStart` (no matcher) and `SessionEnd` | `lib/message_tag.sh` | Before each `SendMessage`, it adds the tag line to a message to a teammate, when it can make one, and in a seat the team file sets to auto mode it also allows that send, which auto mode then does not review: the one hook here that approves a call. At each session start it records the seat's messaging address, and at the session's end it removes that record if it is this session's. | Every seat, when `message_check` is not `off` ([Tagged messages](messaging.md#tagged-messages)). |
 
@@ -272,8 +302,9 @@ hook is installed into your own settings.
 - **`stop_gate.sh`** runs `repo.gate` in the seat's working directory when the seat stops with
   uncommitted changes. If the gate fails, the seat is sent back to work with the failure. See
   [The gate](#the-gate) below.
-- **`turn_state.sh`** records the seat's turn state in `.state/<team>/turns/<role>`: working or idle,
-  since when, and when the main conversation last fired an event. `status` shows it in its TURN column
+- **`turn_state.sh`** records the seat's turn state in `.state/<team>/turns/<role>`: working, idle or
+  waiting on a person at a permission prompt ([#863](../../../issues/863)), since when, and when the
+  main conversation last fired an event. `status` shows it in its TURN column
   ([`status`](commands.md#status)). It prints nothing, always exits 0, and ignores the events of
   subagents ([#315](../../../issues/315)).
 - **`access_check.sh`** lists the seat's working folder, and its temp folder when it has one, as the

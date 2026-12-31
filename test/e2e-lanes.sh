@@ -124,6 +124,50 @@ run E2E_JOBS=3
   && printf '%s\n' "$(result)" | grep -q ' fail=[1-9]'; st=$?; check "a lane that ends without a RESULT line fails the laned run, and is counted as a failure ($(result))" $st
 [ "$rc" != 0 ] || show
 
+echo "--- a laned run stopped from outside"
+# watcher's stub waits, in a sleep, until the test stops the run; every other lane ends first. The driver must
+# still show what each lane ran and where the stopped one was, then say it was stopped, with no RESULT line.
+# What is left is judged by pids the run itself records in its own test volume: the stopped lane's shell and
+# the stub's sleep, both written there by the stub, and the driver's. Never by a pattern over the host's
+# processes: up to seven e2e runs share a host (the live area runs this file), and one run must neither count
+# nor stop another's.
+el_alive() { local n=0 p; for p in "$@"; do [ -n "$p" ] && kill -0 "$p" 2>/dev/null && n=$((n + 1)); done; echo $n; }
+el_stop() { # el_stop <group|driver>: start the run in a process group of its own, stop it, and set out and rc
+  rm -f "$X/vol/watcher.waiting" "$X/vol/watcher.lane" "$X/vol/watcher.sleep"
+  env -u LIVE_D -u TD -u E2E_AREAS PATH="$el_path" TEST_VOLUME="$X/vol" E2E_NO_LOCK=1 E2E_JOBS=3 /usr/bin/perl -e 'setpgrp(0, 0); exec @ARGV or exit 127' "$BASH" "$X/src/test/e2e.sh" > "$X/stopped.out" 2>&1 &
+  el_pid=$!
+  for i in $(seq 1 120); do [ -e "$X/vol/watcher.waiting" ] && break; sleep 0.5; done
+  sleep 3 # the other lanes end in under a second
+  el_lane=$(cat "$X/vol/watcher.lane" 2>/dev/null); el_sleep=$(cat "$X/vol/watcher.sleep" 2>/dev/null)
+  # The group is the run's own (setpgrp above), so its TERM reaches nothing of another run.
+  if [ "$1" = group ]; then kill -TERM -- "-$el_pid" 2>/dev/null; else kill -TERM "$el_pid" 2>/dev/null; fi
+  rc=0; wait "$el_pid" || rc=$?
+  out=$(cat "$X/stopped.out")
+}
+stubs watcher 'ok "stub watcher started"; echo $$ > "$TEST_VOLUME/watcher.lane"; sleep 120 & echo $! > "$TEST_VOLUME/watcher.sleep"; : > "$TEST_VOLUME/watcher.waiting"; wait $!; ok "stub watcher ran to its end"'
+# A TERM to the run's whole process group, as CI's timeout(1) sends at its limit.
+el_stop group
+[ "$rc" = 143 ] && ! printf '%s\n' "$out" | grep -q '^RESULT ' && printf '%s\n' "$out" | grep -q '^ABORTED: the laned run was stopped'; st=$?
+check "a laned run stopped by a TERM to its process group exits 143, says it was stopped, and prints no RESULT line (exit $rc)" $st
+printf '%s\n' "$out" | grep -qxF 'PASS stub platform' && printf '%s\n' "$out" | grep -qxF 'PASS stub watcher started' \
+  && ! printf '%s\n' "$out" | grep -qF 'stub watcher ran to its end' \
+  && printf '%s\n' "$out" | grep -qE '^=== lane [0-9] of 3 \(owns: [^)]*watcher[^)]*; stopped in area watcher\)$' \
+  && ! printf '%s\n' "$out" | grep -q '^FAIL lane '; st=$?
+check "a stopped laned run shows the lines each lane printed, and the area the stopped lane was in, with no FAIL for it" $st
+[ "$st" = 0 ] || show
+n_left=$(el_alive "$el_pid" "$el_lane" "$el_sleep")
+[ -n "$el_lane" ] && [ -n "$el_sleep" ] && [ "$n_left" = 0 ]; st=$?
+check "a laned run stopped by a TERM to its process group leaves no process: not the driver, the stopped lane or the sleep of its case ($n_left left of the pids the run recorded)" $st
+# A TERM to the driver alone stops each lane's shell, as a TERM to a run in one shell stops that shell; what a
+# case started in the background is the group's to stop (the driver's comment says why).
+el_stop driver
+n_lanes=$(el_alive "$el_lane"); n_sleep=$(el_alive "$el_sleep")
+[ "$rc" = 143 ] && [ -n "$el_lane" ] && [ "$n_lanes" = 0 ] && [ "$n_sleep" = 1 ] && printf '%s\n' "$out" | grep -qE '^=== lane [0-9] of 3 \(owns: [^)]*watcher[^)]*; stopped in area watcher\)$'; st=$?
+check "a TERM to the laned run's driver alone stops the stopped lane's shell, shows where it was, and leaves the sleep of its case, which the count sees ($n_lanes lane, $n_sleep sleep)" $st
+[ "$st" = 0 ] || show
+# That sleep is this run's, by the pid it recorded: stop it, and nothing else.
+[ -n "$el_sleep" ] && kill -TERM "$el_sleep" 2>/dev/null
+
 echo "--- E2E_JOBS refused"
 stubs
 for v in 0 x 2a; do

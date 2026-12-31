@@ -277,6 +277,15 @@ is checked as a throwaway run is, with or without `--default-socket` and whateve
 ([#633](../../../issues/633)), so another team file with the same sessions and repository does not
 reach that team's seats, from this checkout or another.
 
+`fabrikito` is the memory watcher's label ([#423](../../../issues/423),
+[The memory watcher](how-it-works.md#the-memory-watcher)). `say` takes `TEAM_ROLE=fabrikito` only from a
+process on the pane of this team's watch session, `<prefix>-watch`, with this team's state folder and
+repository in its environment. It refuses the label, saying why, from any other terminal, from a command
+with no terminal (as the Bash tool runs one), and when it cannot read a step of that check: its own
+terminal, the session's pane, or the session's environment. No role id can be `fabrikito`, so no seat can
+be sent to under that name either. Like every label it is a claim ([#29](../../../issues/29)): the check
+keeps a seat or a script from sending as `fabrikito` by mistake.
+
 ## The kickoff
 
 `up` gives each seat its kickoff (`kickoff` in the team file, or a role's own) as its first message,
@@ -302,7 +311,7 @@ seat cannot enter that folder, its `SendMessage` sends are not logged, and nothi
 
 Each `say` to one seat appends exactly one line of five tab-separated fields (an `INTERRUPTED` line has a
 sixth, below): the local time
-(`2026-10-30T14:05:09`), the sender (`TEAM_ROLE`, which is a role id or `live-test`; the seat `say` ran inside; `owner`; or `?` when `TEAM_ROLE` is unset and
+(`2026-10-30T14:05:09`), the sender (`TEAM_ROLE`, which is a role id, `live-test` or `fabrikito`; the seat `say` ran inside; `owner`; or `?` when `TEAM_ROLE` is unset and
 `say` refused because it could not tell whether it ran inside a seat), the recipient (a role id, or `all` for a refused `say all` or one stopped between seats, below),
 `delivered`, `NOT-DELIVERED` or `INTERRUPTED` (below), and the message as typed, without its `[from <role>]` label. The
 sender and the message are escaped so the record stays on one line and holds no terminal control
@@ -519,7 +528,11 @@ receiving seat checks it ([Checked on arrival](#checked-on-arrival)).
   60 s old. An earlier tag of the sender's that ends a text sent outside the roster, or sent again later,
   stays, and so does the tag of a send held longer than that at a permission prompt. A message that already ends in a tag line (a forwarded one) gets the sender's tag after it.
   Only the last line is a message's tag, and the log keeps a forwarded tag as text.
-- **Permission modes.** In `bypassPermissions` and `default` the changed input alone is sent. In `auto` it
+- **Permission modes.** The hook tags a message in `bypassPermissions`, `default`, `acceptEdits`,
+  `dontAsk` and `auto`, and in no other mode. In the first four the changed input alone is sent:
+  `acceptEdits` and `dontAsk` were checked live by QA on Claude Code 2.1.316 (#915), and send it as
+  `default` does. In `plan` the changed input alone is not sent, since plan mode reviews the call as auto
+  mode does, so the hook tags nothing there and `check` refuses the message check for a seat set to it. In `auto` it
   is sent only with an `allow`, so there the hook allows the send, and only when it tagged the message in
   that call, to a teammate, with the mode not `off` (the owner's decision on #333). Those messages are
   then not reviewed by auto mode, and `check` names each seat in auto mode. Only a seat the team file sets
@@ -528,13 +541,13 @@ receiving seat checks it ([Checked on arrival](#checked-on-arrival)).
   no tag: its messages go through auto mode's review as they are. What the `allow` approves is a send to
   a teammate as below. A roster session name can be carried by a session outside the team, so a tag
   vouches for the text and its author, not for the reader. `check` and `up` refuse the message check for
-  a seat set to another permission mode (`acceptEdits`, `plan`, `dontAsk`, `manual`), and for a seat set
+  a seat set to another permission mode (`plan`, `manual`), and for a seat set
   to auto mode with a `deny` or `ask` rule on `SendMessage`: whether the hook's `allow` overrides such a
   rule has not been checked. `check` reads the team file's rules only, not those in Claude Code's own
   settings files. A seat whose mode is inherited from Claude Code's own settings is not refused; the hook
-  tags nothing in a mode it was not checked in, and allows nothing in auto mode.
+  tags nothing in a mode outside the five it tags in, and allows nothing in auto mode.
 - **A tag that cannot be made:** no key; a key that is a link, a FIFO, not this user's, not owner-only,
-  hard-linked or not 32 bytes, or in a folder that is a link, not this user's or not owner-only; a mode the hook was not checked in; or auto mode in a seat the team file
+  hard-linked or not 32 bytes, or in a folder that is a link, not this user's or not owner-only; a mode outside the five the hook tags in; or auto mode in a seat the team file
   does not set to it. In `warn` the message goes out
   untagged. In `enforce`, which `check` and `up` refuse in this version, the send is denied with the
   reason, which the seat sees, and so is a send whose hook fails (its ruby killed, missing or exiting with
@@ -635,7 +648,7 @@ line of context for it. It never blocks a message: `warn` marks, it does not dro
   say "teammate": the members of an agent team a seat starts (`agent_teams`) are teammates too, and their
   messages arrive as teammate messages, not cross-session ones, so the rule and the hook leave them alone
   (#906). So in `warn` a peer's message that went out untagged (no key, a
-  permission mode the tag hook was not checked in, or hooks switched off in the user's settings) does not
+  permission mode outside the five the tag hook tags in, or hooks switched off in the user's settings) does not
   count, and a seat with hooks switched off counts no message at all, since nothing names one; `check`'s
   hooks line says so.
 - **A check that fails** (no key, a key that fails the tag's tests, ruby that does not start, is killed or

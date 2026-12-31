@@ -13,12 +13,13 @@ perms() { ruby -rjson -e 'p = JSON.parse(File.read(ARGV[0]))["permissions"] || {
 # rules <file> <deny|ask|allow>: one rule per line
 rules() { ruby -rjson -e 'puts((JSON.parse(File.read(ARGV[0]))["permissions"] || {})[ARGV[1]] || [])' "$1" "$2"; }
 # The deny on mcp__* is fabrikito's, for a seat that is granted no optional tool server (#242): neither role
-# of this team has an mcp key.
-want_em='deny=Read(//**/.env) | Bash(touch tt-deny*) | mcp__*
+# of this team has an mcp key. The plain denies on the seven account tools are fabrikito's too, for a seat
+# whose role names none of them (#897).
+want_em='deny=Read(//**/.env) | Bash(touch tt-deny*) | mcp__* | Artifact | ArtifactData | ArtifactComments | RemoteTrigger | SendToProject | SendToProjectContext | DesignSync
 ask=Bash(gh pr merge *)
 allow=Bash(npm test)
 disable='
-want_w1='deny=Read(//**/.env) | Bash(touch tt-deny*) | Bash(gh pr merge *) | mcp__*
+want_w1='deny=Read(//**/.env) | Bash(touch tt-deny*) | Bash(gh pr merge *) | mcp__* | Artifact | ArtifactData | ArtifactComments | RemoteTrigger | SendToProject | SendToProjectContext | DesignSync
 ask=
 allow=Bash(npm test) | Bash(make *)
 disable=disable'
@@ -644,14 +645,14 @@ tshook() { ruby -rjson -e 'j = JSON.parse(STDIN.read); a = (j["hooks"] || {})[AR
 tsw2=$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/team.yaml settings w2)
 tsbad=""
 for r in em w1 w2; do
-  for ev in SessionStart:1:3:start UserPromptSubmit:0:1:prompt PostToolUse:1:2:tool PostToolUseFailure:1:2:tool Stop:0:2:stop StopFailure:0:1:stop; do
+  for ev in SessionStart:1:3:start UserPromptSubmit:0:1:prompt PostToolUse:1:2:tool PostToolUseFailure:1:2:tool Stop:0:2:stop StopFailure:0:1:stop Notification:0:1:wait; do
     e=${ev%%:*} rest=${ev#*:}; i=${rest%%:*} rest=${rest#*:}; n=${rest%%:*} name=${rest#*:}
     [ "$r:$e" = w1:Stop ] && i=1 n=3
     if [ $r = w2 ]; then got=$(printf '%s' "$tsw2" | tshook "$e" "$i"); else got=$(tshook "$e" "$i" < $T/state/settings/$r.json); fi
     [ "$got" = "$n | false | 1 | command | $RSRC/lib/turn_state.sh | $T/state | $r | $name | 5" ] || tsbad="$tsbad [$r $e: $got]"
   done
 done
-[ -z "$tsbad" ] && ok "every seat (em, w1, w2): the turn-state recorder on SessionStart, UserPromptSubmit, PostToolUse, PostToolUseFailure, Stop and StopFailure, each a group of its own with no matcher, and a gated seat keeps its stop gate beside it (#315)" \
+[ -z "$tsbad" ] && ok "every seat (em, w1, w2): the turn-state recorder on SessionStart, UserPromptSubmit, PostToolUse, PostToolUseFailure, Stop, StopFailure and Notification (#863), each a group of its own with no matcher, and a gated seat keeps its stop gate beside it (#315)" \
   || bad "the turn-state recorder's hooks (#315):$tsbad"
 # The access check (#213): every seat runs lib/access_check.sh on SessionStart (every source) and Stop, with state,
 # role, start or stop, and its working folder, each a group of its own after the turn-state recorder's, so a gated
@@ -1199,6 +1200,26 @@ tsd=""; for r in em w1; do for sp in "$RT" "$T"; do rules $T/state/settings/$r.j
 [ -z "$tsd" ] && ok "the turn-state records (<state>/turns/) are Edit-protected for every seat, in both spellings (#315)" || bad "the turn-state records are not Edit-protected:$tsd"
 acd=""; for r in em w1; do for sp in "$RT" "$T"; do rules $T/state/settings/$r.json deny | grep -qxF "Edit(/$sp/state/access/**)" || acd="$acd $r($sp)"; done; done
 [ -z "$acd" ] && ok "the access records (<state>/access/) are Edit-protected for every seat, in both spellings (#213)" || bad "the access records are not Edit-protected:$acd"
+# The EM's reminder (#317): roles.<id>.idle_on_stop: true runs lib/idle_stop.sh as a Stop group of its own, after the
+# gate's when the role has one and before the turn-state recorder's, told fabrikito, the team file, the state folder,
+# the role and display.idle_recheck in seconds (60 minutes by default). Off by default: no role of the main team has
+# it. What it shows is kept in <state>/idle/, which every seat is denied Edit on.
+sed -e 's#^  em: { title: Manager,#  em: { title: Manager, idle_on_stop: true,#' -e 's#^  w1: { title: Worker One,#  w1: { title: Worker One, idle_on_stop: true,#' $T/team.yaml > $T/is317.yaml
+sed 's#^storage:#display: { idle_recheck: 2h }\nstorage:#' $T/is317.yaml > $T/is317b.yaml
+isd=""
+isem=$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/is317.yaml settings em)
+isw1=$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/is317.yaml settings w1)
+isemb=$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/is317b.yaml settings em)
+[ "$(printf '%s' "$isem" | tshook Stop 0)" = "3 | false | 1 | command | $RSRC/lib/idle_stop.sh | $RSRC/fabrikito | $T/is317.yaml | $T/state | em | 3600 | 15" ] || isd="$isd [em: $(printf '%s' "$isem" | tshook Stop 0)]"
+[ "$(printf '%s' "$isem" | tshook Stop 1)" = "3 | false | 1 | command | $RSRC/lib/turn_state.sh | $T/state | em | stop | 5" ] || isd="$isd [em's turn state after it]"
+printf '%s' "$isw1" | tshook Stop 0 | grep -qF " | $RSRC/lib/stop_gate.sh | " || isd="$isd [w1's gate first: $(printf '%s' "$isw1" | tshook Stop 0)]"
+[ "$(printf '%s' "$isw1" | tshook Stop 1)" = "4 | false | 1 | command | $RSRC/lib/idle_stop.sh | $RSRC/fabrikito | $T/is317.yaml | $T/state | w1 | 3600 | 15" ] || isd="$isd [w1: $(printf '%s' "$isw1" | tshook Stop 1)]"
+printf '%s' "$isemb" | tshook Stop 0 | grep -qF " | em | 7200 | 15" || isd="$isd [idle_recheck 2h: $(printf '%s' "$isemb" | tshook Stop 0)]"
+for r in em w1 w2; do grep -qF idle_stop.sh $T/state/settings/$r.json && isd="$isd [$r has it with the key absent]"; done
+for r in em w1; do for sp in "$RT" "$T"; do rules $T/state/settings/$r.json deny | grep -qxF "Edit(/$sp/state/idle/**)" || isd="$isd [deny $r($sp)]"; done; done
+[ -z "$isd" ] && ok "idle_on_stop (#317): a Stop group of its own running lib/idle_stop.sh with fabrikito, the team file, the state folder, the role and display.idle_recheck (3600 by default), beside a gate and the turn-state recorder; off without the key; <state>/idle/ Edit-protected for every seat" \
+  || bad "idle_on_stop's settings (#317):$isd"
+rm -f "$T/is317.yaml" "$T/is317b.yaml"
 echo "$chk" | grep -qE "^w1 .* on-stop " && echo "$chk" | grep -qE "^em .* - +[^ ]" && ok "check: GATE column (on-stop for w1 only)" || { bad "check GATE column"; echo "$chk" | head -14; }
 echo "$chk" | grep -qF "make check (timeout 120s; a seat may stop after 2 failed gates in a row)" && ok "check: gate command, timeout and limit in the header" || bad "check: gate header"
 # Each start rewrites the file: a stale or edited one is replaced, not reused.
