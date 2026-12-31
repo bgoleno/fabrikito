@@ -9,9 +9,10 @@ notices, what to do when you upgrade, and what the release still does not do. Th
 
 <!-- written to be copied to a public page as it is: no links, paths or names; update at the last pass before the tag -->
 
-- **A team can run on a tmux server of its own.** With `sessions.tmux_server: own`, the seats run on a
-  server at a socket in the team's state folder, so a `tmux kill-server` aimed at another server leaves
-  them running. A record says when the team's server stopped, and whether `down` did it.
+- **Each team runs on a tmux server of its own.** By default the seats now run on a server at a socket in
+  the team's state folder, so a `tmux kill-server` aimed at another server leaves them running. A record
+  says when the team's server stopped, and whether `down` did it. This is a breaking change: stop each
+  running team with the old release before you upgrade, or set the key that keeps it on the default server.
 - **Move a team to another host.** `fabrikito pause --yes` checks that every seat's work is pushed, stops
   the team and writes a record for each worktree seat; `up` on the new host resumes each one from it. A host file
   beside the team file gives each host its own paths, and a new page covers running a team on a rented
@@ -425,6 +426,12 @@ and without a watcher of the new server, as above.
 - A TURN column says whether each seat that is up is `working` (and since when, with its last event) or
   `idle`, from a hook (`lib/turn_state.sh`) that records each seat's turn in `<state>/turns/<role>`;
   `no event` after 15 minutes without one, `?` with no record. Seats are denied `Edit` on the records.
+- A seat at a permission prompt reads `waiting <age>`, from Claude Code's `Notification` event of type
+  `permission_prompt` ([#863](../../../issues/863)). On 2.1.316 that type also came for a question the
+  seat asks with AskUserQuestion. No other notification type counts. Nothing fires when the prompt is
+  answered: the seat's next prompt, or the end of its next tool call, ends the wait, so a prompt answered
+  no reads `waiting` until the seat's next prompt, and one answered yes until the approved tool finishes. A seat that is `waiting` is never listed among the seats without work. `status` shows no
+  usage: each seat's is read with `/usage` in that seat.
 - A **Seats without work** section lists each seat that is up and idle and whose progress note does not
   say `Status: working`, with a reason from the note's first line; a seat whose note says working is
   listed once it has been idle longer than the new `display.idle_after` (default `30m`).
@@ -530,8 +537,8 @@ and without a watcher of the new server, as above.
 - `check` prints a `tmux` line for every team: `the default server for this shell, socket <path>`, or
   `its own server, socket <path> (<n> bytes, at most <limit>)`.
 - `check` prints `ATTENTION` when another team file in `teams/` resolves to the same state folder as
-  this one: the two would share one team's records and, with `sessions.tmux_server: own`, one tmux
-  server. It names the other file; give one of them another `team:` or `state:`.
+  this one: the two would share one team's records and, on a server of the team's own (the default since
+  [#323](../../../issues/323)), one tmux server. It names the other file; give one of them another `team:` or `state:`.
 
 **More of the main checkout's git files are denied to `Edit`** ([#599](../../../issues/599))
 
@@ -577,6 +584,8 @@ and without a watcher of the new server, as above.
 - A new page: Claude Code's agent view (background sessions), and how to turn it off with
   `disableAgentView` or `CLAUDE_CODE_DISABLE_AGENT_VIEW=1` ([#943](../../../issues/943),
   [#949](../../../issues/949)).
+- A new page: Claude Code's `ListAgents` shows `shell` for a session whose turn ended with a background
+  command running, and leaves out a session whose claude exited ([#927](../../../issues/927)).
 
 **A worktree seat starts only in a worktree of its own** ([#411](../../../issues/411), [#710](../../../issues/710))
 
@@ -736,6 +745,19 @@ and without a watcher of the new server, as above.
   or "none", and what the work needs from each dependency, never only "after #A merges". A seat whose
   needs are not all on the base yet writes `Status: waiting:` with the needs still open. Nothing checks
   the line by machine: the manager reads it ([Workflow](workflow.md)).
+- `fabrikito:start-task` treats the `Needs:` line as data, since a brief can carry text copied from an
+  issue: only an issue or PR number of digits alone, or a commit id of 7 to 40 hex characters, goes from it
+  into a command. Anything else it names is checked by reading the base, and a need named any other way
+  goes to the EM as a question. `fabrikito:assign` names each need by its issue or PR number where it has
+  one ([#917](../../../issues/917)).
+
+**The shared prompt names `ListAgents`' states** ([#927](../../../issues/927))
+
+- Every seat's prompt says what `ListAgents` shows: `busy`, `idle`, `waiting` (at a prompt), `offline`
+  (Remote Control) or `shell` (a background command running), and that a seat whose claude exited is not
+  listed. `fabrikito:team-status` treats `shell` as working, not down, and before the EM reports a seat
+  down, exited or stuck it quotes that seat's row of `status` and any `NOTICE` naming it, never all of
+  `status`'s output.
 
 **`check` and `up` warn about a `fabrikito:` skill the plugin does not ship** ([#294](../../../issues/294))
 
@@ -798,6 +820,9 @@ and without a watcher of the new server, as above.
   one included, or a name that is not a folder, at any step. Before, a link was refused only at the folder
   and at its `claude/`. Links at or above the volume itself stay yours. When a folder below the volume is a
   link, the generated settings give no allow for the spelling through it.
+- A folder on that path that the shell running `check` cannot enter (by its mode, or on macOS for want of a
+  privacy grant) is a `NOTICE` in `check`, naming the folder and the reason, not two shell errors; `up`
+  proves the path again and refuses if it cannot enter it either ([#940](../../../issues/940)).
 - `check` warns when another team file in `teams/` has this file's `team:`, naming both files and the
   roles whose temp folders are one folder, and when a team file of another name shares temp folders with
   this one. A file it cannot compare is named with the reason, never taken to hold no such team. It is a
@@ -1154,7 +1179,9 @@ and without a watcher of the new server, as above.
   `test/e2e-removes.sh` and `test/e2e-pid-names.sh` in its layout ([#764](../../../issues/764)).
 - `view` (and `up`'s view) no longer stops with an unbound variable when iTerm's bounds of the window or the
   screen's usable area is not four integers: it leaves the window at its size, prints one line naming that
-  answer, and exits 0 ([#947](../../../issues/947), [The iTerm view](commands.md#the-iterm-view)).
+  answer, and exits 0 ([#947](../../../issues/947), [The iTerm view](commands.md#the-iterm-view)). A number
+  of more than six digits counts as such an answer, since bash's arithmetic would wrap one past 64 bits with
+  no error ([#953](../../../issues/953)).
 
 ## Known limits
 
