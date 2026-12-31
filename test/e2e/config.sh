@@ -366,7 +366,7 @@ team: tv
 repo: { path: $2, github: local/origin.git }
 project: { name: B, url: "https://github.com/users/x/projects/9" }
 storage: { volume: $VOL, root: $ROOT }
-sessions: { prefix: tv }
+sessions: { tmux_server: default, prefix: tv }
 roles:
   em: { title: M, workdir: { type: project, path: $3 }, prompt_text: "p" }
 Y
@@ -423,7 +423,7 @@ team: $2
 repo: { path: $3, github: local/origin.git }
 project: { name: B, url: "https://github.com/users/x/projects/9" }
 storage: { volume: $4, root: $ROOT }
-sessions: { prefix: tv, claude: { $5 } }
+sessions: { tmux_server: default, prefix: tv, claude: { $5 } }
 $6
 roles:
   em: { title: M, workdir: { type: project, path: $T/proj }, prompt_text: "p" }
@@ -993,7 +993,7 @@ team: tcp
 repo: { path: $T/repo, github: local/origin.git }
 project: { name: B, url: "https://github.com/users/x/projects/9" }
 storage: { volume: $VOL, root: $ROOT }
-sessions: { prefix: tcp }
+sessions: { tmux_server: default, prefix: tcp }
 roles:
   em: { title: M, workdir: { type: project, path: $T/proj }, prompt_text: "p" }
 CPY
@@ -1074,7 +1074,8 @@ mkdir -p "$q_d/inst/teams" "$q_d/tf" $T/qproj && cp $SRC/fabrikito "$QS"
 for p in lib roles plugin test; do ln -s $SRC/$p "$q_d/inst/$p"; done
 sed -e 's/^team: tcp$/team: tq/' -e 's/prefix: tcp }/prefix: tq }/' $T/cp.yaml > "$QF"
 echo "  b: { title: B, workdir: { type: project, path: $T/qproj }, prompt_text: \"p\" }" >> "$QF"
-sed -e 's/^team: tcp$/team: tqo/' -e 's/prefix: tcp }/prefix: tqo, tmux_server: own }/' $T/cp.yaml > "$q_d/tf/own.yaml"
+sed -e 's/^team: tcp$/team: tqo/' -e 's/tmux_server: default, prefix: tcp }/tmux_server: own, prefix: tqo }/' $T/cp.yaml > "$q_d/tf/own.yaml"
+grep -qF 'tmux_server: own, prefix: tqo }' "$q_d/tf/own.yaml" && [ "$(grep -o tmux_server "$q_d/tf/own.yaml" | wc -l | tr -d ' ')" = 1 ] || bad "own.yaml was not made with one tmux_server key, own"
 # q_words <command text>: the words a shell reads the text as, one to a line. The text is the operand of set,
 # so no command in it runs; no text given here holds a command substitution. q_is <command text> <word>...:
 # the shell reads it as exactly those words.
@@ -1448,7 +1449,7 @@ team: th
 repo: { path: $T/hf768-norepo, github: local/origin.git }
 project: { name: B, url: "https://github.com/users/x/projects/9" }
 storage: { volume: $T/hf768-novol, root: $ROOT }
-sessions: { prefix: th, claude: { } }
+sessions: { tmux_server: default, prefix: th, claude: { } }
 roles:
   em: { title: M, workdir: { type: project, path: $T/proj }, prompt_text: "p" }
 Y
@@ -1554,7 +1555,7 @@ team: te
 repo: { path: $T/repo, github: local/origin.git }
 project: { name: B, url: "https://github.com/users/x/projects/9" }
 storage: { volume: $VOL, root: $ROOT }
-sessions: { prefix: te, claude: { } }
+sessions: { tmux_server: default, prefix: te, claude: { } }
 roles:
   em: { title: M, workdir: { type: project, path: $T/proj }, prompt_text: "p" }
 Y
@@ -1914,7 +1915,7 @@ mk "" "$MS242" ", mcp: [probe]"; out=$(v933 --missing-project-ok); rc=$?
 mkdir -p $T/p933a $T/p933b
 mk933() {
   { printf 'team: tn\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\n' "$T"
-    printf 'storage: { volume: %s, root: %s }\nsessions: { prefix: tn, claude: { %s } }\nroles:\n' "$VOL" "$ROOT" "${1:-}"
+    printf 'storage: { volume: %s, root: %s }\nsessions: { tmux_server: default, prefix: tn, claude: { %s } }\nroles:\n' "$VOL" "$ROOT" "${1:-}"
     printf '  a: { title: R a, workdir: { type: project, path: %s/p933a }, prompt_text: "p" %s }\n' "$T" "${2:-}"
     printf '  b: { title: R b, workdir: { type: project, path: %s/p933b }, prompt_text: "p" }\n' "$T"
   } > $T/n.yaml

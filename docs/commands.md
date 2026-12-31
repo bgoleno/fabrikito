@@ -267,19 +267,29 @@ Options:
   does not stop them. Only seats whose workdir is a worktree, and only this user's processes named `claude`,
   are looked at, in one `lsof` call (macOS) or from `/proc` (Linux). Nothing is stopped
   ([Troubleshooting](troubleshooting.md)).
-- `status`'s TURN column says whether each seat that is up is in a turn or idle, and since when
-  ([#315](../../../issues/315)), so a seat idle for hours shows without reading its pane:
+- `status`'s TURN column says whether each seat that is up is in a turn, idle or waiting at a permission
+  prompt, and since when ([#315](../../../issues/315)), so a seat idle for hours shows without reading its
+  pane:
   - `working 12m (last 20s)`: in a turn that began 12 minutes ago, whose last event (a prompt, a tool
     call) was 20 seconds ago. `idle 3h`: its last turn ended 3 hours ago. Ages are in `s`, `m`, `h` and
     `d`.
+  - `waiting 4m`: the seat has been at a permission prompt for 4 minutes, waiting on a person
+    ([#863](../../../issues/863)). Claude Code's `Notification` event of type `permission_prompt` starts
+    it; on 2.1.316 that type also came for a question the seat asks with AskUserQuestion, and for a
+    prompt a background subagent raises after the turn ended. It has no stale form: a person may take
+    hours, and no event comes meanwhile. Nothing fires when the person answers: the seat's next prompt,
+    or the end of its next tool call, makes it `working` again (its age counted from then), and its next
+    stop `idle`. No other notification type counts, the
+    `idle_prompt` Claude Code sends about a minute after each turn included, and nor does one that 2.1.316
+    did not show (an MCP server's dialog, a held message).
   - `no event 16m`: the seat read `working`, but its main conversation has fired no event for more than
     15 minutes, longer than a foreground command may run (Claude Code's Bash tool stops one at 2 minutes
     by default and at 10 at most, unless `BASH_MAX_TIMEOUT_MS` raises that). An interrupted turn (Escape)
     fires no event at all, and nor does a `claude` that died in a turn, so either shows this way once the
     15 minutes pass, and as `working` before (one that died while idle keeps reading `idle`). So does a
     turn that waits longer than that on one call of the main conversation: a command under a raised time
-    limit, a foreground subagent (whose own events are not the seat's), a long MCP call, or a permission
-    dialog or question nobody answers. Claude Code 2.1.335 and later fire an `Interrupt` event for an
+    limit, a foreground subagent (whose own events are not the seat's) or a long MCP call. A permission
+    dialog or a question nobody answers reads `waiting` instead (above). Claude Code 2.1.335 and later fire an `Interrupt` event for an
     interrupted turn; the recorder is not wired on it, since the 2.1.316 this release is checked against
     has no such event.
   - `?`: no record (a seat started before this release, until it is restarted, or one whose hooks are
@@ -291,16 +301,30 @@ Options:
     `repo.gate_timeout`), and if the gate sends it back to work, until its next tool call; its `working`
     age then counts from that call, not from the start of the turn. A turn spent waiting on one long
     command reads `working`, with its last event as old as the command, until the 15 minutes pass.
+    `waiting` comes some seconds after a prompt shows (6 in each case seen), so one answered at once may
+    never show. A prompt answered yes fires nothing at the answer, so the seat reads `waiting` until the
+    approved tool has finished: a test suite approved and then run for 12 minutes reads `waiting 12m`.
+    After a subagent's prompt is answered, only the subagent's events follow, so the seat reads `waiting`
+    until the subagent has finished, or until the seat's own next event. A prompt answered no, or closed
+    with Escape, fires no event at all: the seat reads `waiting` until its next prompt, though it is at
+    its input box. A `claude` that died at a prompt keeps reading `waiting` until the seat is restarted.
+    Not seen on 2.1.316, and possible: a wait that ends while the prompt is still open, when a background
+    subagent asks while the main turn still works (the main conversation's next tool call makes the seat
+    `working`), or when a message is delivered while the dialog is open (any prompt event ends a wait).
+    For the screen itself, attach to the seat.
   - Each seat's hook (`lib/turn_state.sh`, [The hooks](how-it-works.md#the-hooks)) writes
     `<state>/turns/<role>` at each `SessionStart`, prompt, tool call (`PostToolUse`, or
-    `PostToolUseFailure` for one that failed) and end of a turn (`Stop`, or `StopFailure` for a turn that
-    ended on an API error, such as a rate limit) of its main conversation:
+    `PostToolUseFailure` for one that failed), end of a turn (`Stop`, or `StopFailure` for a turn that
+    ended on an API error, such as a rate limit) and permission prompt (`Notification`) of its main
+    conversation:
     one line, written whole and renamed into place, never through a link or a file with a second name.
     A seat's settings deny `Edit` on the folder, and `up` removes a seat's record when it starts it (and
     refuses, before any seat starts, a folder at that name). A hook stopped at its 5-second limit can
     leave a temporary file (`.<role>.*.tmp`) in the folder, which `status` does not read.
     `status` shows only the state and ages it computes, nothing of the file as text. Reading the column
     types into no pane and makes no tmux call.
+  - Usage is not in `status`: each seat's token and cost usage is read with `/usage` in that seat.
+    fabrikito collects none and adds none up ([#863](../../../issues/863)).
 - `status` starts its table with a **Seats without work** section when there is one
   ([#316](../../../issues/316), the design in [#312](../../../issues/312)): each seat that is up and idle
   by its TURN record, and whose progress note does not start with `Status: working`. `status --idle`
@@ -363,12 +387,14 @@ Options:
   another team's session with a seat's name. With no seat to list, the heading is not printed either.
 - `attach` with no role attaches to the first role in the team file. Run from a pane of the seat's own
   tmux server, it switches your tmux client to the seat instead of attaching. Run from a pane of
-  another tmux server (your own tmux, with the team on `sessions.tmux_server: own`), it stops and
+  another tmux server (your own tmux, with the team on its own server), it stops and
   prints the command to run from a plain terminal, `tmux -S '<socket>' attach -t '=<session>:'`,
   because switching a client of the seat's server could move someone else's view.
-- With `sessions.tmux_server: own` ([The team file](team-file.md#its-parts)):
+- On the team's own server, the default since 0.5.0 (`sessions.tmux_server: own`, or no key:
+  [The team file](team-file.md#its-parts)):
   - `check` prints the team's socket and its length against tmux's limit (`tmux      : its own server,
-    socket ...`), and refuses a socket it cannot use. Every command that reaches the server refuses it
+    socket ...`), and refuses a socket it cannot use. That socket is how you reach the team's server
+    yourself: `tmux -S <socket> ls` lists its sessions. A plain `tmux` reaches another server. Every command that reaches the server refuses it
     too, before any tmux call. Each refusal names the two ways out: a shorter state folder, or
     `sessions.tmux_server: default`.
   - `status` starts with a line for the server: `tmux server: <socket>, running, pid <pid>`, or
@@ -377,11 +403,18 @@ Options:
     pid in `<state>/tmux/server.pid`.
   - `down` kills the team's sessions by name on its socket and never the server, which ends by itself
     after its last session.
-- `--default-socket` (on `up`, `down`, `pause`, `say`, `flush`, `attach`, `view` and `titles`) lets a team file
-  outside `teams/` run where the team with that file runs: on the default tmux server, or, with
-  `sessions.tmux_server: own`, on the server in its state folder, which for a copy of a real team's file
-  is the real team's server. So it is only for a team meant to run there: see
-  [Throwaway teams](#throwaway-teams). On `say`, `flush` and `attach` it must be the first argument.
+  - Upgrading from 0.4.0, where a team file without the key ran on the default server: `down --yes` the
+    team with 0.4.0, upgrade, set `sessions.tmux_server: default` in the team file if you want the old
+    place, then `up`. A team left running across the upgrade is not found by 0.5.0's commands, which
+    look on its own server: stop it with 0.4.0 ([Release notes: 0.5.0](release-0.5.0.md)).
+- `--real-team` (on `up`, `down`, `pause`, `say`, `flush`, `attach`, `view` and `titles`) says that a team
+  file outside `teams/` is the real team's, and lifts the throwaway rule for it: the team runs where the
+  team with that file runs, on the server in its state folder, or, with `sessions.tmux_server: default`,
+  on the default tmux server. For a copy of a real team's file that is the real team's server. So it is
+  only for a team meant to run there: see [Throwaway teams](#throwaway-teams). On `say`, `flush` and
+  `attach` it must be the first argument. Before 0.5.0 it was `--default-socket`
+  ([#323](../../../issues/323)): the old name still works in 0.5.0, in the same places, and prints a
+  notice naming `--real-team`. It goes in the next release.
 - `--state-from-env` (on `up`, `down`, `pause` and `migrate`) says that the state folder in `TEAM_STATE_DIR` is
   meant for a team file that has a state folder of its own: see
   [The state folder from the environment](#the-state-folder-from-the-environment).
@@ -483,20 +516,22 @@ socket), any other character that could act on a terminal, such as a bidi mark, 
 
 ## Throwaway teams
 
-`up` takes a team file outside `teams/` for a throwaway one (a test) and will not start its seats on your
-default tmux server, where a real team runs: run it on a private server (see
-[Live tests](testing.md#live-tests)), or pass `up --default-socket` if that team is meant to run there. `down`
+`up` takes a team file outside `teams/` for a throwaway one (a test) and will not start its seats where
+the real team with that file runs: on the team's own server, the one in the state folder the file names,
+or, with `sessions.tmux_server: default`, on your default tmux server. Run it with a state folder and a
+server of its own (see [Live tests](testing.md#live-tests)), or pass `up --real-team` if the file is the
+real team's. `down`
 (with or without `--yes`), `say`, `flush`, `attach`, `view` and `titles` apply the same rule before any tmux call,
 because a copy of a real team file shares its session prefix and would reach the real seats: kill them,
 type into them, show them or relabel them ([#105](../../../issues/105), [#124](../../../issues/124)).
 `status` only reads, and `migrate` keeps any worktree a running process works in, on whatever server
 ([#121](../../../issues/121)). It reads each worktree's path whole, so a path with a newline in it is
 acted on under its full path and shown escaped, never split in two ([#134](../../../issues/134)).
-`up --default-socket` passes the option on to the view it opens. So a throwaway team file never goes in
+`up --real-team` passes the option on to the view it opens. So a throwaway team file never goes in
 `teams/`, neither this checkout's nor a worktree's copy of it: there every command takes it for a real
 one. Put it in a temporary folder and run it on a private server.
 
-With `sessions.tmux_server: own`, the real team with a file runs on the server in its state folder, and
+On its own server, the real team with a file runs on the server in its state folder, and
 a copy of the file resolves to the same folder, so to the same server ([#320](../../../issues/320)).
 There a throwaway run needs a state folder of its own: `TEAM_STATE_DIR` naming a folder other than the
 one the team file names itself (`test/live-env.sh run` sets one), and other than the one any team file
@@ -532,7 +567,7 @@ file other than that seat's own team file when `TEAM_STATE_DIR` names that seat'
 the seat does not say which folder is its team's, because a real team's seats carry the variable too.
 Otherwise the commands above refuse the same way, before any tmux call.
 
-`--default-socket` is still the override, and here it runs the file on the server in its state
+`--real-team` is the override, and here it runs the file on the server in its state
 folder, where the real team with that file runs, so it is only for a team meant to run there: with it,
 `up` writes its own record over the one that is there. It does not take `up` past the record in a folder
 `TEAM_STATE_DIR` names that is not the team file's own: that takes `--state-from-env`
@@ -543,8 +578,8 @@ it writes there only when the record says the folder is that file's
 ([The message log](messaging.md#the-message-log)).
 
 Not covered: `status` and `migrate` do not apply the throwaway rule (above), and a team file under
-`teams/` whose name does not end in `.yaml` or `.yml` is not found by the lookup. Without
-`sessions.tmux_server: own` the throwaway rule does not read the record: a throwaway run is kept apart
+`teams/` whose name does not end in `.yaml` or `.yml` is not found by the lookup. With
+`sessions.tmux_server: default` the throwaway rule does not read the record: a throwaway run is kept apart
 there by its tmux server (above), not by its state folder, and only `up`'s check below reads it.
 
 ### The state folder from the environment
@@ -573,7 +608,7 @@ other folder, and every seat's rules computed from it. So:
   whose record names this team file (as the same file on the disk), is taken as before. A team file
   that has moved or been renamed since it started the folder is another file to the record, so `up`
   refuses that folder too until you pass `--state-from-env` once, which writes the new path as the
-  record ([#694](../../../issues/694)). A throwaway team file with `sessions.tmux_server: own` is held
+  record ([#694](../../../issues/694)). A throwaway team file on its own server (the default) is held
   to the throwaway rule instead, which refuses the same folders and takes no flag.
 - Not covered by that: a real team that was never started has no state folder yet. The second line
   there is `up`'s check for a process at work in an existing worktree (above).

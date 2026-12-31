@@ -72,9 +72,14 @@ chase or what is ready.
    says. The note is the seat's own account. It can be stale, and it cannot name work the seat was
    never told about: only your own record of what is unassigned can.
 
-   Do not infer more than these say. `shell` means the session is running a shell command, which
-   is often a long gate run: it is working, not down. A seat is down only if `status` says so, or
-   if its session is missing from `ListAgents`. If neither shows it, say you could not tell.
+   Do not infer more than these say. `shell` means the session's turn is over with a command it
+   started in the background still running, often a long gate run: it is working, not down. A seat
+   is down only if `status` says so, or if its session is missing from `ListAgents`. If neither
+   shows it, say you could not tell. Before you report a seat down, exited or stuck, quote its row of
+   `status` and any `NOTICE` naming it, never all of `status`'s output, which also prints local paths.
+   `EXE` is `-` for a seat with no claude on its pane, even if `STATE` is `up`. A `NOTICE` that its
+   claude works off its pane is a background session at work, and `EXE` `?` means `status` cannot
+   tell: neither shows that a seat is down.
    A seat that is down is never a seat without work, whatever its note says (`status --idle` never
    lists one), and it goes in the `Seats down:` line (What to report).
    A `waiting` session state in `ListAgents` may mean a prompt nobody is answering. It is not the

@@ -187,8 +187,8 @@ DOCS_REPOS_MAX = 10
 REPO_RE = %r{\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\z}.freeze
 STORAGE_KEYS = %w[volume root].freeze
 SESSION_KEYS = %w[prefix claude tmux_server].freeze
-# sessions.tmux_server (#320): own, a tmux server of the team's own at a socket in its state folder; default,
-# the server a plain tmux call reaches, as before (and when the key is absent).
+# sessions.tmux_server (#320): own, a tmux server of the team's own at a socket in its state folder (and when the
+# key is absent, since #323); default, the server a plain tmux call reaches, as before 0.5.0.
 TMUX_SERVERS = %w[own default].freeze
 CLAUDE_KEYS = %w[wrapper args model effort permission_mode plugin auto_memory agent_teams].freeze
 PROMPT_KEYS = %w[common project].freeze
@@ -894,8 +894,12 @@ class TeamConfig
     (@c['owner'] || 'the owner').to_s
   end
 
+  # A team file without the key runs on its own server (#323, the last step of #305): a stray tmux call, another
+  # team's down or the loss of the default server then ends none of its seats. There is no carry-over for a team
+  # left running on the default server across the upgrade (the owner's decision on #321): docs/release-0.5.0.md
+  # says to stop it with the old version first.
   def tmux_server
-    (sessions.key?('tmux_server') ? sessions['tmux_server'] : 'default').to_s
+    (sessions.key?('tmux_server') ? sessions['tmux_server'] : 'own').to_s
   end
 
   # The other team files in <dir> (the launcher's teams/) whose own state folder is this file's (#320): the same
@@ -3901,7 +3905,7 @@ class TeamConfig
   end
 
   # The turn-state recorder every seat gets (#315): lib/turn_state.sh on SessionStart, UserPromptSubmit,
-  # PostToolUse and PostToolUseFailure (no matcher), and Stop and StopFailure, with the event's own name as an
+  # PostToolUse and PostToolUseFailure (no matcher), Stop and StopFailure, and Notification (#863), with the event's own name as an
   # argument, so the script does not take it from the input. It prints nothing and exits 0 whatever happens; 5s is a backstop (a run is one ruby
   # start). Each is a group of its own in settings, so it never shares a fate with the seat's other hooks.
   def turn_state_hook(id, event)
@@ -4028,9 +4032,11 @@ class TeamConfig
     # call that fails fires PostToolUseFailure instead of PostToolUse, and a turn that ends on an API error (a rate
     # limit, say) fires StopFailure instead of Stop (Claude Code's hooks reference), so each is wired to the same
     # event as its success (tl2 on #869): without them, a seat whose first calls after a stop fail reads idle, and
-    # one stopped by an API error reads working, then "no event".
+    # one stopped by an API error reads working, then "no event". Notification (#863) with no matcher: the recorder
+    # itself keeps the one list of types that mean a person is waited on (TurnState::WAIT_TYPES), and the other
+    # types, idle_prompt about a minute after each turn among them, cost one ruby start each and change nothing.
     { 'SessionStart' => 'start', 'UserPromptSubmit' => 'prompt', 'PostToolUse' => 'tool', 'PostToolUseFailure' => 'tool',
-      'Stop' => 'stop', 'StopFailure' => 'stop' }.each do |e, ev|
+      'Stop' => 'stop', 'StopFailure' => 'stop', 'Notification' => 'wait' }.each do |e, ev|
       (out['hooks'][e] ||= []) << { 'hooks' => [turn_state_hook(id, ev)] }
     end
     # --settings outranks project and local settings, so a disableAllHooks: true in a settings file

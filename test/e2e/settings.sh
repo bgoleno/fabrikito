@@ -82,7 +82,7 @@ team: tm
 repo: { path: $T/repo, github: local/origin.git, base: origin/main }
 project: { name: TestBoard, url: "https://github.com/users/x/projects/9" }
 storage: { volume: $VOL, root: $ROOT }
-sessions: { prefix: tm }
+sessions: { tmux_server: default, prefix: tm }
 prompts: { common: $SRC/roles/common.md }
 roles:
   c1: { title: C1, workdir: { type: project, path: $M/clone }, prompt_text: "p" }
@@ -140,7 +140,7 @@ team: tm
 repo: { path: $T/repo, github: local/origin.git, base: origin/main }
 project: { name: TestBoard, url: "https://github.com/users/x/projects/9" }
 storage: { volume: $VOL, root: $ROOT }
-sessions: { prefix: tm }
+sessions: { tmux_server: default, prefix: tm }
 prompts: { common: $SRC/roles/common.md }
 roles:
   k1: { title: K1, workdir: { type: project, path: $K/k1 }, prompt_text: "p" }
@@ -231,7 +231,7 @@ team: tm
 repo: { path: $T/repo, github: local/origin.git, base: origin/main }
 project: { name: TestBoard, url: "https://github.com/users/x/projects/9" }
 storage: { volume: $VOL, root: $ROOT }
-sessions: { prefix: tm }
+sessions: { tmux_server: default, prefix: tm }
 prompts: { common: $SRC/roles/common.md }
 roles:
   u2: { title: U2, workdir: { type: project, path: $U/u2 }, prompt_text: "p" }
@@ -278,7 +278,7 @@ team: tm
 repo: { path: $T/repo, github: local/origin.git, base: origin/main }
 project: { name: TestBoard, url: "https://github.com/users/x/projects/9" }
 storage: { volume: $VOL, root: $ROOT }
-sessions: { prefix: tm }
+sessions: { tmux_server: default, prefix: tm }
 prompts: { common: $SRC/roles/common.md }
 roles:
   n1: { title: N1, workdir: { type: project, path: $N/links/n1 }, prompt_text: "p" }
@@ -367,7 +367,7 @@ team: tg
 repo: { path: $G/main, github: local/origin.git, base: origin/main }
 project: { name: TestBoard, url: "https://github.com/users/x/projects/9" }
 storage: { volume: $VOL, root: $ROOT }
-sessions: { prefix: tg }
+sessions: { tmux_server: default, prefix: tg }
 prompts: { common: $SRC/roles/common.md }
 roles:
   p1: { title: P1, workdir: { type: project, path: $G/p1 }, prompt_text: "p" }
@@ -645,14 +645,14 @@ tshook() { ruby -rjson -e 'j = JSON.parse(STDIN.read); a = (j["hooks"] || {})[AR
 tsw2=$(TEAM_STATE_DIR=$T/state ruby $SRC/lib/team_config.rb $T/team.yaml settings w2)
 tsbad=""
 for r in em w1 w2; do
-  for ev in SessionStart:1:2:start UserPromptSubmit:0:1:prompt PostToolUse:1:2:tool PostToolUseFailure:1:2:tool Stop:0:1:stop StopFailure:0:1:stop; do
+  for ev in SessionStart:1:2:start UserPromptSubmit:0:1:prompt PostToolUse:1:2:tool PostToolUseFailure:1:2:tool Stop:0:1:stop StopFailure:0:1:stop Notification:0:1:wait; do
     e=${ev%%:*} rest=${ev#*:}; i=${rest%%:*} rest=${rest#*:}; n=${rest%%:*} name=${rest#*:}
     [ "$r:$e" = w1:Stop ] && i=1 n=2
     if [ $r = w2 ]; then got=$(printf '%s' "$tsw2" | tshook "$e" "$i"); else got=$(tshook "$e" "$i" < $T/state/settings/$r.json); fi
     [ "$got" = "$n | false | 1 | command | $RSRC/lib/turn_state.sh | $T/state | $r | $name | 5" ] || tsbad="$tsbad [$r $e: $got]"
   done
 done
-[ -z "$tsbad" ] && ok "every seat (em, w1, w2): the turn-state recorder on SessionStart, UserPromptSubmit, PostToolUse, PostToolUseFailure, Stop and StopFailure, each a group of its own with no matcher, and a gated seat keeps its stop gate beside it (#315)" \
+[ -z "$tsbad" ] && ok "every seat (em, w1, w2): the turn-state recorder on SessionStart, UserPromptSubmit, PostToolUse, PostToolUseFailure, Stop, StopFailure and Notification (#863), each a group of its own with no matcher, and a gated seat keeps its stop gate beside it (#315)" \
   || bad "the turn-state recorder's hooks (#315):$tsbad"
 # Every seat gets one SessionStart hook (#5), for every start source (no matcher: startup, resume,
 # clear and compact), that shows it its progress note, branch and recent commits.
@@ -1572,7 +1572,7 @@ repo: { path: "$Q/r${Z}epo", github: local/origin.git, base: origin/main }
 project: { name: TestBoard, url: "https://github.com/users/x/projects/9" }
 storage: { volume: "$Q/v${Z}ol", root: "r${Z}oot" }
 state: "$Q/st${Z}ate"
-sessions: { prefix: tz }
+sessions: { tmux_server: default, prefix: tz }
 prompts: { common: $SRC/roles/common.md }
 roles:
   z1: { title: Z1, workdir: { type: project, path: "$Q/s${Z}eat" }, tmpdir: "$Q/v${Z}ol/t${Z}mp/tz/z1", prompt_text: "p" }
@@ -1667,7 +1667,7 @@ team: tr
 repo: { path: $L195/repo, github: local/origin.git }
 project: { name: B, url: "https://github.com/users/x/projects/9" }
 storage: { volume: $VOL, root: $ROOT }
-sessions: { prefix: tr }
+sessions: { tmux_server: default, prefix: tr }
 ${1:-}
 roles:
   em: { title: M, workdir: { type: project, path: $L195/proj }, prompt_text: "p" }
