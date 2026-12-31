@@ -579,6 +579,77 @@ module Platform
     nil
   end
 
+  ENV_NAME = /\A[A-Za-z_][A-Za-z0-9_]*\z/.freeze
+
+  # One variable of another process's environment, as bytes (binary, whatever they are), or nil: the process lacks
+  # it, is gone, or is another user's, or its environment cannot be read (#423, part 5: the memory watcher reads a
+  # process's FABRIKITO_SEAT, and nothing else, and sec reviews this read). The rest of the environment is looked
+  # at only to find the name, and never returned, logged or kept. A name that is not a variable's gives nil.
+  # macOS: sysctl's KERN_PROCARGS2, the arguments and environment the process was started with, which macOS gives
+  # the same user except for Apple's platform binaries (it leaves their environment out). Its layout: argc as a
+  # 32-bit int, the executable's path, NULs to align, argc strings, then the environment's strings up to an empty
+  # one. Linux: /proc/<pid>/environ, NUL-separated, readable by the same user. On both, a process that rewrote its
+  # arguments in place to change its title can leave this read wrong or empty (docs/design-resources.md section 4
+  # lists it among what the watcher cannot see).
+  def env_var(pid, name, on = os)
+    pid = Integer(pid)
+    return nil unless pid.positive? && name.is_a?(String) && name =~ ENV_NAME
+
+    key = "#{name}=".b
+    words = on == :macos ? mac_env_words(pid) : File.binread("/proc/#{pid}/environ").split("\0")
+    w = words&.find { |s| s.start_with?(key) }
+    w && w[key.size..-1]
+  rescue SystemCallError, ArgumentError, TypeError
+    nil
+  end
+
+  # The environment's strings of a macOS process, from KERN_PROCARGS2 (env_var's comment has its layout), or nil.
+  def mac_env_words(pid)
+    fn = libproc_fn(:sysctl) # first: it loads Fiddle
+    len = libproc_buf(:sysctl_len, 8) # sysctl writes the length it gave back here, a size_t
+    max = @argmax ||= begin
+      out = libproc_buf(:argmax, 8)
+      len[0, 8] = [4].pack('Q')
+      fn.call([1, 8].pack('l2'), 2, out, len, nil, 0).zero? ? out[0, 4].unpack1('l') : 0 # CTL_KERN, KERN_ARGMAX
+    end
+    return nil unless max.positive?
+
+    buf = libproc_buf(:procargs, max)
+    len[0, 8] = [max].pack('Q')
+    return nil unless fn.call([1, 49, pid].pack('l3'), 3, buf, len, nil, 0).zero? # CTL_KERN, KERN_PROCARGS2
+
+    n = [len[0, 8].unpack1('Q'), max].min
+    return nil if n < 4
+
+    s = buf[0, n]
+    argc = s[0, 4].unpack1('l')
+    i = s.index("\0", 4) or return nil
+    i += 1 while i < n && s.getbyte(i).zero?
+    argc.times do
+      j = s.index("\0", i) or return nil
+      i = j + 1
+    end
+    words = []
+    while i < n
+      j = s.index("\0", i) || n
+      break if j == i
+
+      words << s[i...j]
+      i = j + 1
+    end
+    words
+  end
+
+  # Whether a process with this parent has been taken by the system's first process: macOS launchd (pid 1); Linux
+  # init (pid 1) or a user's systemd manager, which takes the orphans of that user's session as a subreaper. A
+  # process whose parent ended is re-parented to one of them (section 4, rule 3; section 9, the kill guard).
+  def first_process?(ppid, on = os)
+    return true if ppid == 1
+    return false if on == :macos
+
+    File.basename(exe_path(ppid, on).to_s) == 'systemd'
+  end
+
   # One process's row of process_table, [ppid, pgid, uid, start], read now; nil when it is not there or cannot be
   # read. The memory watcher's signalling function reads a pid's start time again with it just before each signal
   # (#423): a pid that exited or was reused since the sample has another start, or none.
@@ -660,7 +731,9 @@ module Platform
         pidinfo: Fiddle::Function.new(lib['proc_pidinfo'], [i, i, Fiddle::TYPE_LONG_LONG, p, i], i),
         rusage: Fiddle::Function.new(lib['proc_pid_rusage'], [i, i, p], i),
         name: Fiddle::Function.new(lib['proc_name'], [i, p, i], i),
-        path: Fiddle::Function.new(lib['proc_pidpath'], [i, p, i], i) }
+        path: Fiddle::Function.new(lib['proc_pidpath'], [i, p, i], i),
+        # libc's sysctl, for env_var (sysctl(name, namelen, oldp, oldlenp, newp, newlen)).
+        sysctl: Fiddle::Function.new(Fiddle.dlopen(nil)['sysctl'], [p, i, p, p, p, Fiddle::TYPE_SIZE_T], i) }
     end
     @libproc.fetch(which)
   end

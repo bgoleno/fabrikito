@@ -234,25 +234,29 @@ above: its name, its session and its files are its own.
   it) are told of each stop, with the job's process id, name and size; the same job back again (the same seat,
   the same name at its root and for its largest process, run after the one stopped before has ended) stopped
   within ten minutes gets no new notice, and the log counts it. Two jobs of one program at the same time are
-  two jobs: each one's stop is told. Not yet: a job that has detached from its seat (the marker below) is not found, and a
-  seat's private tmux server is not counted.
+  two jobs: each one's stop is told. A seat's private tmux server (one it started, found by the marker below)
+  counts toward the seat with everything under it, and is never signalled: when it puts the seat past its
+  limit, the seat and the EM are told, once, to stop it with its own `down` or helper. Not yet: a job that
+  has detached from its seat is not found.
 - **How it signals.** Through one function, which checks each process id just before it signals it: it
   still has the start time it was sampled with (one that exited, or whose id was reused, is logged and
   left), it still belongs to the seat, it is not one of the seat's own processes, neither it nor anything
   under it is a tmux server, and it is this user's; then its start time once more. That last read narrows
   the time in which a process id could be reused and does not close it: a signal takes a process id, and
   macOS has no handle to signal a process through. A job whose process group holds only its own processes is
-  signalled as a group, each member checked and the group listed again just before; a job any of whose
-  processes a check refuses is not signalled at all; any other is signalled process by process, from the
-  leaves up. It signals process ids only, never a tmux session or pane: `down` stays the only way to stop a
+  signalled as a group, each member checked and the group listed again just before, and such a job any of
+  whose members a check refuses is not signalled at all; any other job is signalled process by process, from
+  the leaves up, each process that passes the checks signalled and each that fails them left. It signals process ids only, never a tmux session or pane: `down` stays the only way to stop a
   seat.
 - **The kill guard, under test.** In a guarded run (`TMUX_GUARD_DIR` in its environment, as `test/e2e.sh`
   and `test/live-env.sh run` set it) the same function refuses any process outside the run: one that is
   neither under the tmux server the watcher runs on nor seen under it, with the same start time, earlier in
-  the run. A refusal is logged and written to `TMUX_GUARD_LOG`, which fails the e2e run; a server it cannot
+  the run, nor detached (its parent `launchd`, or on Linux init or the user's `systemd`) with a marker that
+  names the run's state folder. A refusal is logged and written to `TMUX_GUARD_LOG`, which fails the e2e run; a server it cannot
   read refuses every signal. The watcher logs at its start whether the guard is on, and its root.
-- **Which processes are a seat's.** Those under the seat's pane, the walk stopping at a tmux server (a
-  private server a seat starts, and what runs under it, are not counted). The chain from the pane's shell
+- **Which processes are a seat's.** Those under the seat's pane, the walk stopping at a tmux server; and a
+  private tmux server the seat started, with everything under it, found by its marker once it has detached,
+  as a tmux server does (none of it is a job). The chain from the pane's shell
   down to the seat's `claude` (the launch script and the wrapper between them) is the seat's own; each
   other child of one of those, with everything under it, is a job. A seat where no `claude` is found has no
   job. A process is sized by its physical footprint: on macOS what `footprint` reports (RAM, compressed
@@ -275,8 +279,11 @@ above: its name, its session and its files are its own.
   logged, and tried again ten minutes later (not at each interval: `say` logs each refused send in
   `messages.log`).
 - **The seat marker.** Each seat's launch script exports `FABRIKITO_SEAT=<state folder>:<role>`, where the
-  state folder is its real path. It is for a job that has detached from its seat (the design's section 4,
-  rule 3); the memory watcher does not read it yet (it counts only what runs under a seat's pane). `up` drops an inherited `FABRIKITO_SEAT` before it starts a server or a seat: it leaves it out of
+  state folder is its real path (the design's section 4, rule 3). The memory watcher reads that one variable,
+  and nothing else, of the environment of a process whose parent is `launchd` (or on Linux init or the user's
+  `systemd`): to find a seat's private tmux servers, and, under test, for the kill guard. macOS shows another
+  process's environment to the same user, but not for its own platform binaries, so a marker on one of those is
+  not seen. `up` drops an inherited `FABRIKITO_SEAT` before it starts a server or a seat: it leaves it out of
   the environment of a server it starts, and removes it from the global environment of one that already
   runs. A team started from a seat's shell then carries its own seats' markers, not the starting seat's.
 

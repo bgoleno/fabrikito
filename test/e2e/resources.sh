@@ -753,6 +753,52 @@ done
   && ok "two jobs of one program stopped at once are two jobs: the seat and the EM are told of each" \
   || { bad "two jobs of one program at once (pids '$rs_c1' '$rs_c2')"; grep -F "	oa	" $T/rs/resources.log | tail -6; grep -F fabrikito $T/rs/messages.log | grep -F "(rsjob2)"; }
 rs_waitl sh -c "! kill -0 '${rs_c1:-1}' 2>/dev/null"; kill -9 "${rs_c1:-}" 2>/dev/null
+# Each half of that rule by itself (tl's optional 5 on #959): in the case above both hold, so it passes with either
+# removed. Each case below uses a program of its own, so no earlier stop's ten minutes count.
+# First: a job that was there beside the one stopped, and is stopped only once that one has ended. B is there, small,
+# when A is stopped: it waits for a file, then execs the program, keeping its pid and start time. A dies of its TERM
+# at once. The file comes only after A's notices, so at B's stop A is gone, and only the record of the jobs beside A
+# says B is another job.
+cc -o $T/rsjob3 $T/rsjob.c && cc -o $T/rsjob4 $T/rsjob.c || bad "the third and fourth job stand-ins did not compile"
+# rs_any <tag>: whether any process of this user's has the tag as its last word, a shell included (rs_tag skips one).
+rs_any() { ps -ax -o uid=,args= | RS_T="$1" RS_U="$(id -u)" awk '$NF == ENVIRON["RS_T"] && $1 == ENVIRON["RS_U"] { f = 1 } END { exit !f }'; }
+rs_job oa 200 rs-w2-423.$rs_id "sh' -c 'while [ ! -e $T/rs-wgo ]; do sleep 0.2; done; exec $T/rsjob3 \"\$@\"' 'sh"
+rs_waitl rs_any rs-w2-423.$rs_id
+rs_job oa 200 rs-w1-423.$rs_id "$T/rsjob3"
+rs_wait rs_tag rs-w1-423.$rs_id >/dev/null; rs_w1=$(rs_tag rs-w1-423.$rs_id)
+rs_waitl sh -c "! kill -0 '${rs_w1:-1}' 2>/dev/null"
+rs_waitl sh -c "grep -F 'seat oa'\''s job pid ${rs_w1:-x} (rsjob3)' $T/rs/messages.log | grep -qF fabrikito"
+: > $T/rs-wgo
+rs_wait rs_tag rs-w2-423.$rs_id >/dev/null; rs_w2=$(rs_tag rs-w2-423.$rs_id)
+rs_waitl sh -c "! kill -0 '${rs_w2:-1}' 2>/dev/null"
+rs_waitl sh -c "grep -F 'seat oa'\''s job pid ${rs_w2:-x} (rsjob3)' $T/rs/messages.log | grep -qF fabrikito"
+[ -n "$rs_w1" ] && [ -n "$rs_w2" ] && [ "$rs_w1" != "$rs_w2" ] \
+  && grep -F "your job pid $rs_w2 (rsjob3)" $T/rs/messages.log | grep -F "	oa	" | grep -qF fabrikito \
+  && grep -F "seat oa's job pid $rs_w2 (rsjob3)" $T/rs/messages.log | grep -F "	em	" | grep -qF fabrikito \
+  && ! grep -F "	oa	$rs_w2	rsjob3	" $T/rs/resources.log | grep -qF "times in 10 minutes" \
+  && ok "a job that was there beside the one stopped before, stopped once that one has ended, is another job: the seat and the EM are told" \
+  || { bad "a job beside the one stopped before (pids '$rs_w1' '$rs_w2')"; grep -F "	oa	" $T/rs/resources.log | tail -6; grep -F fabrikito $T/rs/messages.log | grep -F "(rsjob3)"; }
+kill "${rs_w2:-}" 2>/dev/null
+# Second: a job that was not there at the stop before, stopped while the one stopped then is still there. A ignores
+# TERM, so it waits for its KILL, ten seconds or more after its TERM. B starts only once A's stop is logged, after
+# the sample that recorded the jobs beside A, and it passes its limit at once: it is stopped at a sample before A's
+# KILL or at the one that sends it, whose snapshot still holds A. Only A being there says B is another job.
+rs_job oa 200 rs-v1-423.$rs_id "sh' -c 'trap \"\" TERM; exec $T/rsjob4 \"\$@\"' 'sh"
+rs_wait rs_tag rs-v1-423.$rs_id >/dev/null; rs_v1=$(rs_tag rs-v1-423.$rs_id)
+rs_waitl sh -c "grep -F '	oa	${rs_v1:-x}	rsjob4	' $T/rs/resources.log | grep -qF 'stopped: job past its limit'"
+rs_job oa 200 rs-v2-423.$rs_id "$T/rsjob4"
+rs_wait rs_tag rs-v2-423.$rs_id >/dev/null; rs_v2=$(rs_tag rs-v2-423.$rs_id)
+rs_waitl sh -c "! kill -0 '${rs_v2:-1}' 2>/dev/null"
+for rs_c in "${rs_v1:-x}" "${rs_v2:-x}"; do
+  rs_waitl sh -c "grep -F 'seat oa'\''s job pid $rs_c (rsjob4)' $T/rs/messages.log | grep -qF fabrikito"
+done
+[ -n "$rs_v1" ] && [ -n "$rs_v2" ] \
+  && grep -F "your job pid $rs_v2 (rsjob4)" $T/rs/messages.log | grep -F "	oa	" | grep -qF fabrikito \
+  && grep -F "seat oa's job pid $rs_v2 (rsjob4)" $T/rs/messages.log | grep -F "	em	" | grep -qF fabrikito \
+  && ! grep -F "	oa	$rs_v2	rsjob4	" $T/rs/resources.log | grep -qF "times in 10 minutes" \
+  && ok "a job stopped while the one stopped before is still there is another job: the seat and the EM are told" \
+  || { bad "a job stopped while the one before is still there (pids '$rs_v1' '$rs_v2')"; grep -F "	oa	" $T/rs/resources.log | tail -6; grep -F fabrikito $T/rs/messages.log | grep -F "(rsjob4)"; }
+rs_waitl sh -c "! kill -0 '${rs_v1:-1}' 2>/dev/null"; kill -9 "${rs_v1:-}" "${rs_v2:-}" 2>/dev/null
 # A job that ignores TERM is stopped by KILL ten seconds later, through the same checks.
 rs_job oa 200 rs-k-423.$rs_id "sh' -c 'trap \"\" TERM; exec $T/rsjob \"\$@\"' 'sh"
 rs_wait rs_tag rs-k-423.$rs_id >/dev/null; rs_k=$(rs_tag rs-k-423.$rs_id)
@@ -804,6 +850,27 @@ rs_waitl sh -c "! kill -0 '${rs_o2:-1}' 2>/dev/null"; sleep 2
   && ok "a seat past its limit loses its largest job, and the smaller one survives" \
   || { bad "the order of stopping (larger '$rs_o2', smaller '$rs_o1')"; grep -F "	ob	" $T/rs/resources.log | tail -4; }
 kill "$rs_o1" 2>/dev/null
+
+# A seat's private tmux server (#423, section 4; tl's ruling 1 on #423, part 5): ob starts one, as a seat starts
+# one for a test, and it carries ob's marker from the launch script. A 280 MB job runs under it. The server has
+# launchd (or init) for its parent once it detaches, so the walk never reaches it: the watcher finds it by its
+# marker and counts its whole subtree toward ob. That alone puts ob past its 256M limit, so ob and the EM are told
+# to stop it with its own down or helper, and nothing of it, nor anything of ob, is signalled.
+rs_ps=$T/rsps.sock
+tmux -S "$RSS" send-keys -t '=rs-ob:' -l "!exec tmux -S $rs_ps -f /dev/null new-session -d -s rsp 'exec $T/rsjob w280 rs-p-423.$rs_id'"; tmux -S "$RSS" send-keys -t '=rs-ob:' Enter
+rs_wait rs_tag rs-p-423.$rs_id >/dev/null; rs_p=$(rs_tag rs-p-423.$rs_id)
+rs_psp=$(ps -o ppid= -p "${rs_p:-1}" 2>/dev/null | tr -d ' ')
+rs_psn() { grep -F "fabrikito" $T/rs/messages.log | grep -F "	em	" | grep -F "seat ob" | grep -qF "tmux server pid $rs_psp"; }
+rs_waitl rs_psn; sleep 2
+[ -n "$rs_p" ] && [ -n "$rs_psp" ] && [ "$rs_psp" != 1 ] && kill -0 "$rs_p" 2>/dev/null && kill -0 "$rs_psp" 2>/dev/null \
+  && [ "$(ps -o ppid= -p "$rs_psp" | tr -d ' ')" != "$(rs_lpid ob)" ] \
+  && grep -F "	ob	$rs_psp	tmux	" $T/rs/resources.log | grep -qF "notice: its private tmux server puts it past its limit (256 MB)" \
+  && grep -F "fabrikito" $T/rs/messages.log | grep -F "	ob	" | grep -F "tmux server pid $rs_psp" | grep -qF "its own down or helper" && rs_psn \
+  && ! grep -F "	ob	" $T/rs/resources.log | grep -F -e "	$rs_p	" -e "	$rs_psp	" | grep -qF -e "stopped" -e "refused" -e "not signalled" \
+  && ok "a seat's private tmux server, found by its marker, counts toward the seat: past its limit, the seat and the EM are told to stop it, and nothing of it is signalled" \
+  || { bad "a seat's private tmux server (server '$rs_psp', its job '$rs_p')"; grep -F "	ob	" $T/rs/resources.log | tail -4; grep -F fabrikito $T/rs/messages.log | tail -3
+       ps -o pid=,ppid=,args= -p "${rs_psp:-1}" | cut -c1-160; }
+tmux -S "$rs_ps" kill-server 2>/dev/null; rs_waitl sh -c "! kill -0 '${rs_p:-1}' 2>/dev/null"
 
 # Protected processes: ob's claude past its seat's limit is never signalled; the seat and the EM are told to hand
 # off and restart the seat.
@@ -920,6 +987,44 @@ rs_g2r=$(rs_kgr oa "${rs_g2:-1}"); rs_g3r=$(rs_kgr oa "${rs_g3:-1}")
   && ok "the kill guard refuses a detached process with another state folder's marker, or none, that it never saw under the root" \
   || { bad "the kill guard and detached processes (pids '$rs_g2' '$rs_g3': '$rs_g2r' '$rs_g3r')"; cat $T/rskg/guard.log; }
 kill "${rs_g2:-}" "${rs_g3:-}" 2>/dev/null
+# Rule 3 of the guard (section 9; tl's ruling 1 on #423, part 5): a detached process whose marker names this run's
+# state folder counts as in the run, though the watcher never saw it under the root. The guard lets it through, and
+# the next check, the seat's, refuses it (it is not under oa's pane: rule 3 of section 4, which would make it the
+# seat's, is memory D's), so no kill-guard line is written and it runs on. The marker counts only for a process
+# whose parent is launchd (or init): the same marker on a process whose parent is alive, outside the root, is
+# refused by the guard. The process is a compiled stand-in: macOS shows no other process's environment for its own
+# platform binaries.
+: > $T/rskg/guard.log
+rs_fp1() { r=$(ps -o ppid= -p "${1:-1}" 2>/dev/null | tr -d ' '); [ "$r" = 1 ] || [ "$(ps -o comm= -p "${r:-1}" 2>/dev/null)" = systemd ]; }
+sh -c "FABRIKITO_SEAT='$RSR:oa' $T/rsjob 1 rs-g4-423.$rs_id &" </dev/null >/dev/null 2>&1
+FABRIKITO_SEAT="$RSR:oa" $T/rsjob 1 rs-g5-423.$rs_id & rs_g5=$!
+rs_wait rs_tag rs-g4-423.$rs_id >/dev/null; rs_g4=$(rs_tag rs-g4-423.$rs_id); rs_waitl rs_fp1 "$rs_g4"; sleep 0.5
+rs_g4r=$(rs_kgr oa "${rs_g4:-1}"); rs_g5r=$(rs_kgr oa "$rs_g5")
+[ -n "$rs_g4" ] && [ "$rs_g4r" = refused ] && kill -0 "$rs_g4" 2>/dev/null && ! grep -q "^kill-guard: refused pid $rs_g4 " $T/rskg/guard.log \
+  && grep -F "	oa	$rs_g4	" $T/rskg/resources.log | grep -qF "not signalled: it no longer belongs to the seat" \
+  && ok "the kill guard lets through a detached process whose marker names this run's state folder, and the seat's check refuses it" \
+  || { bad "the kill guard and a detached process with this run's marker (pid '$rs_g4': '$rs_g4r')"; cat $T/rskg/guard.log; grep -F "	$rs_g4	" $T/rskg/resources.log; ps -o pid=,ppid=,comm= -p "${rs_g4:-1}"; }
+[ "$rs_g5r" = refused ] && kill -0 "$rs_g5" 2>/dev/null && grep -q "^kill-guard: refused pid $rs_g5 " $T/rskg/guard.log \
+  && ok "the kill guard refuses a process with this run's marker whose parent is alive outside the run's root" \
+  || { bad "the kill guard and this run's marker on a process with a live parent (pid $rs_g5: '$rs_g5r')"; cat $T/rskg/guard.log; }
+kill "${rs_g4:-}" "$rs_g5" 2>/dev/null; wait "$rs_g5" 2>/dev/null
+: > $T/rskg/guard.log
+# Platform.env_var, the one read of another process's environment (#423, part 5): one variable's bytes, read as
+# they are (a value that is not UTF-8 included), or nil for a variable the process lacks, for a pid that is gone,
+# and for another user's process (pid 1); a name that is not a variable's raises nothing and gives nil.
+cat > $T/rsenv.rb <<'RSENV'
+require ARGV[0]
+puts ARGV[1..-1].each_slice(2).map { |pid, name| Platform.env_var(Integer(pid), name).inspect }.join(' ')
+RSENV
+FABRIKITO_SEAT="$RSR:oa" $T/rsjob 1 rs-e1-423.$rs_id & rs_e1=$!
+FABRIKITO_SEAT="$(printf 'st\377\376ate:oa')" $T/rsjob 1 rs-e2-423.$rs_id & rs_e2=$!
+rs_ex=$(ruby -e 'p = fork { exit!(0) }; Process.wait(p); print p'); sleep 0.5
+rs_er=$(ruby --disable-gems $T/rsenv.rb "$SRC/lib/platform.rb" "$rs_e1" FABRIKITO_SEAT "$rs_e1" RS_NOT_SET_423 "$rs_e2" FABRIKITO_SEAT "$rs_ex" FABRIKITO_SEAT 1 PATH "$rs_e1" 'A=B' 2>&1)
+rs_ee=$(printf '"%s:oa" nil "st\\xFF\\xFEate:oa" nil nil nil' "$RSR")
+[ "$rs_er" = "$rs_ee" ] \
+  && ok "Platform.env_var reads one variable of another process's environment, bytes as they are, and nil for one it lacks, a pid gone, another user's process or a bad name" \
+  || { bad "Platform.env_var gave '$(printf '%s' "$rs_er" | head -1 | LC_ALL=C cut -c1-300)', not '$rs_ee'"; printf '%s\n' "$rs_er" | sed -n '2,6p' | LC_ALL=C cut -c1-300; } # one line for the name: ruby's error can run to many
+kill "$rs_e1" "$rs_e2" 2>/dev/null; wait "$rs_e1" "$rs_e2" 2>/dev/null
 owr $T/rs $S -c $T/rs.yaml down --yes
 rs_reap
 e2e_end=resources # the last line: test/e2e.sh checks that the file ran to here
