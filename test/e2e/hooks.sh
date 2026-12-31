@@ -839,8 +839,9 @@ acv=$(printf 'w9\0%s\0%s\0' "$T/ac-engone" "$T/ac-engone" | acin --no-tmp "w9" w
 # check names a running seat's temp folder that it cannot enter once (#940's notice, which names the folder and why),
 # not again in the access notice; status, which has no #940 notice, still gives the access one. A temp folder that is
 # missing gets no #940 notice, so check keeps the access one. em, which is up, is given a temp folder here.
-sed "s#  em: { title: Manager, #  em: { title: Manager, tmpdir: $VOL/$ROOT/tmp-ac213c, #" $T/team.yaml > $T/team213c.yaml
-actc=$VOL/$ROOT/tmp-ac213c; acctmp="NOTICE em: this shell cannot enter the seat's temp folder (denied).$acsee"
+# A tmpdir must end in /<team>/<role> (team_config.rb): the main team is tt.
+sed "s#  em: { title: Manager, #  em: { title: Manager, tmpdir: $VOL/$ROOT/ac213c/tt/em, #" $T/team.yaml > $T/team213c.yaml
+actc=$VOL/$ROOT/ac213c/tt/em; acctmp="NOTICE em: this shell cannot enter the seat's temp folder (denied).$acsee"
 grep -qF "tmpdir: $actc" $T/team213c.yaml || aex="$aex [em's tmpdir not set in the copy]"
 mkdir -p -m 700 "$actc"; chmod 000 "$actc"
 acv1=$($S -c $T/team213c.yaml check 2>/dev/null); acv2=$($S -c $T/team213c.yaml status 2>/dev/null); chmod 700 "$actc"
@@ -853,7 +854,7 @@ rmdir "$actc"; acv1=$($S -c $T/team213c.yaml check 2>/dev/null)
 printf '%s\n' "$acv1" | grep -qxF "NOTICE em: this shell cannot enter the seat's temp folder (missing).$acsee" \
   && ! printf '%s\n' "$acv1" | grep -qF "so check did not see where that temp folder leads" \
   || aex="$aex [check, missing temp: $(printf '%s\n' "$acv1" | grep '^NOTICE em')]"
-rm -f "$T/team213c.yaml"
+rmdir "$VOL/$ROOT/ac213c/tt" "$VOL/$ROOT/ac213c"; rm -f "$T/team213c.yaml"
 if [ -n "$tsdown" ]; then
   tsdw=$(ruby $SRC/lib/team_config.rb $T/team.yaml workdir "$tsdown")
   # Unenterable either way: mode 000 when its folder is there, missing when it is not.
