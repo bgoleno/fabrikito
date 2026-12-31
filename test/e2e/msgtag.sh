@@ -699,10 +699,12 @@ printf '%s' "$w" | ruby -rjson -e "$n334rb" check turn \
 wd=$(printf '%s' "$w" | ruby -rjson -e 'puts JSON.parse(STDIN.read).dig("permissions", "deny")'); od=$(printf '%s' "$o" | ruby -rjson -e 'puts JSON.parse(STDIN.read).dig("permissions", "deny")')
 n334ed="with message_check: warn every seat is denied Edit on the check's failure record, not Read; with it off, neither (#334)"
 printf '%s\n' "$wd" | grep -qxF "Edit(/$mts/message-check.log)" && ! printf '%s\n' "$wd" | grep -qF "Read(/$mts/message-check" && ! printf '%s\n' "$od" | grep -qF "message-check" && ok "$n334ed" || { bad "$n334ed"; printf '%s\n' "$wd" | grep message-check; }
-sed 's/^sessions: { prefix: tv,/sessions: { prefix: tv, tmux_server: own,/' $T/v.yaml > $mt/own.yaml
+# v.yaml (lib.sh) says tmux_server: default, as the run's team files do (#323); the case first checks the edit
+# took, so a sessions line that changes again fails here by name rather than as a hook without the socket.
+sed 's/^sessions: { tmux_server: default, prefix: tv,/sessions: { tmux_server: own, prefix: tv,/' $T/v.yaml > $mt/own.yaml
 printf 'message_check: warn\n' >> $mt/own.yaml
 n333ow="with sessions.tmux_server: own the tag hook is told the team's socket for its fallback lookup (#333)"
-mtcfg $mt/own.yaml | mthooks | grep -qE "^PreToolUse SendMessage message_tag.sh tag warn $mts/key/team.key $mts/addresses tv em --tmux-socket=[^ ]+ tv-em=em 10$" && ok "$n333ow" || { bad "$n333ow"; mtcfg $mt/own.yaml 2>&1 | mthooks 2>&1 | grep -E 'PreToolUse|error'; }
+grep -q '^sessions: { tmux_server: own, prefix: tv,' $mt/own.yaml && mtcfg $mt/own.yaml | mthooks | grep -qE "^PreToolUse SendMessage message_tag.sh tag warn $mts/key/team.key $mts/addresses tv em --tmux-socket=[^ ]+ tv-em=em 10$" && ok "$n333ow" || { bad "$n333ow"; mtcfg $mt/own.yaml 2>&1 | mthooks 2>&1 | grep -E 'PreToolUse|error'; }
 # The tag hook is told a seat is set to auto mode only when the team file sets it, by permission_mode or by
 # --permission-mode in sessions.claude.args; a seat in another mode, or whose mode is inherited, is not.
 mk "permission_mode: auto" "message_check: warn"; a1=$(mtcfg | mthooks | grep '^PreToolUse ')

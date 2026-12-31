@@ -6,7 +6,7 @@ echo "--- live tests: up refuses the default tmux server for a throwaway team; t
 # can reach a real tmux server, the user's default one included, even when the refusal is missing.
 mkdir -p $T/notmux $T/ltproj
 printf '#!/bin/sh\necho "$*" >> %s/notmux.log\nexit 1\n' $T > $T/notmux/tmux; chmod +x $T/notmux/tmux
-printf 'team: lt\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { prefix: lt, claude: { wrapper: %s/bin/wrap } }\nroles:\n  x: { title: X, workdir: { type: project, path: %s/ltproj }, prompt_text: "x" }\n' $T $VOL $ROOT $T $T > $T/lt.yaml
+printf 'team: lt\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { tmux_server: default, prefix: lt, claude: { wrapper: %s/bin/wrap } }\nroles:\n  x: { title: X, workdir: { type: project, path: %s/ltproj }, prompt_text: "x" }\n' $T $VOL $ROOT $T $T > $T/lt.yaml
 DEFSOCK=/tmp/tmux-$(id -u)/default
 # lt <env assignments...>: up for lt.yaml through the stand-in tmux; sets out, rc and calls (stand-in calls)
 lt() {
@@ -14,7 +14,7 @@ lt() {
   out=$(env -u TMUX -u TMUX_TMPDIR "PATH=$T/notmux:$PATH" TEAM_STATE_DIR=$T/ltstate TEAM_VIEW=0 "$@" 2>&1); rc=$?
   calls=$(wc -l < $T/notmux.log | tr -d ' ')
 }
-refused_default() { [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "default tmux server" && echo "$out" | grep -qF -- "--default-socket"; }
+refused_default() { [ $rc -ne 0 ] && [ "$calls" = 0 ] && echo "$out" | grep -qF "default tmux server" && echo "$out" | grep -qF -- "--real-team"; }
 lt $S -c $T/lt.yaml up --no-view
 refused_default && echo "$out" | grep -qF "$T/lt.yaml" && ok "up refuses a team file outside teams/ on the default tmux server (TMUX and TMUX_TMPDIR unset), before any tmux call" || { bad "up on the default server, unset (rc=$rc, tmux calls=$calls)"; echo "$out"; }
 lt TMUX_TMPDIR=/tmp $S -c $T/lt.yaml up --no-view
@@ -117,8 +117,8 @@ lt TMUX_TMPDIR=$T/tmux $S -c $T/lt.yaml up --no-view
 [ "$calls" -gt 0 ] && ! echo "$out" | grep -qF "default tmux server" && ok "up goes ahead on a private TMUX_TMPDIR" || { bad "up on a private server was refused (rc=$rc, calls=$calls)"; echo "$out"; }
 lt CDPATH=/ TMUX_TMPDIR=tmp sh -c 'cd / && exec "$@"' sh $S -c $T/lt.yaml up --no-view
 refused_default && ok "up refuses a relative TMUX_TMPDIR that resolves to /tmp, with CDPATH set" || { bad "up with CDPATH and a relative TMUX_TMPDIR (rc=$rc, calls=$calls)"; echo "$out"; }
-lt $S -c $T/lt.yaml up --no-view --default-socket
-[ "$calls" -gt 0 ] && ! echo "$out" | grep -qF "default tmux server" && ok "up --default-socket goes ahead on the default server" || { bad "up --default-socket (rc=$rc, calls=$calls)"; echo "$out"; }
+lt $S -c $T/lt.yaml up --no-view --real-team
+[ "$calls" -gt 0 ] && ! echo "$out" | grep -qF "default tmux server" && ok "up --real-team goes ahead on the default server" || { bad "up --real-team (rc=$rc, calls=$calls)"; echo "$out"; }
 # a team file in teams/ next to fabrikito: an install under $T (links to lib, roles and plugin), so nothing is written in the checkout
 # fabrikito is copied, not linked: a link to the file is the real install (#263), so a linked file would make $SRC the install.
 # Its state folder is its own ($T/ltinst, set on each call): ltstate's record names lt.yaml, and up refuses a
@@ -175,7 +175,7 @@ lt TMUX_TMPDIR=$T/tmpdir-file TMUX=$T/tmux/tmux-$lt_uid/default,1,0 TEAM_STATE_D
 # time with the same pane process, and no key typed into either. down --yes comes last, so a red run
 # kills them last.
 PRIV=$T/tmux/tmux-$(id -u)/default
-printf 'team: fw\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { prefix: fw, claude: { wrapper: %s/bin/wrap } }\nroles:\n  fa: { title: FA, workdir: { type: project, path: %s/proj }, prompt_text: "fa" }\n  fb: { title: FB, workdir: { type: project, path: %s/proj }, prompt_text: "fb" }\n' $T $VOL $ROOT $T $T $T > $T/fw.yaml
+printf 'team: fw\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { tmux_server: default, prefix: fw, claude: { wrapper: %s/bin/wrap } }\nroles:\n  fa: { title: FA, workdir: { type: project, path: %s/proj }, prompt_text: "fa" }\n  fb: { title: FB, workdir: { type: project, path: %s/proj }, prompt_text: "fb" }\n' $T $VOL $ROOT $T $T $T > $T/fw.yaml
 TEAM_STATE_DIR=$T/fwstate TEAM_VIEW=0 $S -c $T/fw.yaml up --no-view >/dev/null 2>&1
 # The launcher names the default socket with -S on each call (#319); the stand-in puts the private one in its place.
 mkdir -p $T/fwdtmux; printf '#!/bin/sh\necho "$*" >> %s/fwd.log\n[ "$1" = -S ] && shift 2\nexec %s -S %s "$@"\n' $T "$(command -v tmux)" $PRIV > $T/fwdtmux/tmux; chmod +x $T/fwdtmux/tmux
@@ -194,25 +194,25 @@ for c in "down" "down fb" "say fb hello-from-a-copy" "say all hello-from-a-copy"
   refused_default && echo "$out" | grep -qF "$T/copy.yaml" && [ "$(seats)" = "$before" ] && [ "$(keys)" = "$kb" ] && [ "$(ttl)" = "$tb" ] \
     && ok "$c, with a copy of the team file on the default server: refused before any tmux call, every seat as it was (titles too)" || { bad "$c with a copy on the default server (rc=$rc, tmux calls=$calls)"; echo "$out" | head -3; }
 done
-# The owner's real team file (in teams/) works on the default server as before, and --default-socket
+# The owner's real team file (in teams/) works on the default server as before, and --real-team
 # lets a team that is meant to run there through. None of these kills a seat or opens iTerm.
 cp $T/fw.yaml $T/inst/teams/fw.yaml
 fw $T/inst/fabrikito -c $T/inst/teams/fw.yaml down
 [ "$calls" -gt 0 ] && echo "$out" | grep -qF "would kill fa (fw-fa)" && [ "$(seats)" = "$before" ] && ok "down for a team file in teams/ goes ahead on the default server (would kill, nothing killed)" || { bad "down for a team file in teams/ (rc=$rc, calls=$calls)"; echo "$out"; }
 fw $T/inst/fabrikito -c $T/inst/teams/fw.yaml attach fa
 [ "$calls" -gt 0 ] && ! echo "$out" | grep -qF "default tmux server" && ok "attach for a team file in teams/ goes ahead on the default server" || { bad "attach for a team file in teams/ (rc=$rc, calls=$calls)"; echo "$out"; }
-fw $S -c $T/copy.yaml down --default-socket
-[ "$calls" -gt 0 ] && echo "$out" | grep -qF "would kill fa (fw-fa)" && [ "$(seats)" = "$before" ] && ok "down --default-socket goes ahead on the default server" || { bad "down --default-socket (rc=$rc, calls=$calls)"; echo "$out"; }
-fw $S -c $T/copy.yaml attach --default-socket fa
-[ "$calls" -gt 0 ] && ! echo "$out" | grep -qF "default tmux server" && ok "attach --default-socket goes ahead on the default server" || { bad "attach --default-socket (rc=$rc, calls=$calls)"; echo "$out"; }
-fw $S -c $T/copy.yaml view --print --default-socket
-[ $rc = 0 ] && echo "$out" | grep -qF "fw-fa" && ok "view --print --default-socket goes ahead on the default server" || { bad "view --print --default-socket (rc=$rc)"; echo "$out" | head -3; }
-fw $S -c $T/copy.yaml say --default-socket fb hello-from-the-default-socket
-! echo "$out" | grep -qF "default tmux server" && [ "$calls" -gt 0 ] && ok "say --default-socket goes ahead on the default server" || { bad "say --default-socket (rc=$rc, calls=$calls)"; echo "$out"; }
+fw $S -c $T/copy.yaml down --real-team
+[ "$calls" -gt 0 ] && echo "$out" | grep -qF "would kill fa (fw-fa)" && [ "$(seats)" = "$before" ] && ok "down --real-team goes ahead on the default server" || { bad "down --real-team (rc=$rc, calls=$calls)"; echo "$out"; }
+fw $S -c $T/copy.yaml attach --real-team fa
+[ "$calls" -gt 0 ] && ! echo "$out" | grep -qF "default tmux server" && ok "attach --real-team goes ahead on the default server" || { bad "attach --real-team (rc=$rc, calls=$calls)"; echo "$out"; }
+fw $S -c $T/copy.yaml view --print --real-team
+[ $rc = 0 ] && echo "$out" | grep -qF "fw-fa" && ok "view --print --real-team goes ahead on the default server" || { bad "view --print --real-team (rc=$rc)"; echo "$out" | head -3; }
+fw $S -c $T/copy.yaml say --real-team fb hello-from-the-default-socket
+! echo "$out" | grep -qF "default tmux server" && [ "$calls" -gt 0 ] && ok "say --real-team goes ahead on the default server" || { bad "say --real-team (rc=$rc, calls=$calls)"; echo "$out"; }
 fw $T/inst/fabrikito -c $T/inst/teams/fw.yaml titles
 [ $rc = 0 ] && echo "$out" | grep -qF "set the terminal title of 2 running seat(s)" && [ "$(ttl)" = "$tb" ] && ok "titles for a team file in teams/ goes ahead on the default server" || { bad "titles for a team file in teams/ (rc=$rc, calls=$calls)"; echo "$out"; }
-fw $S -c $T/copy.yaml titles --default-socket
-[ $rc = 0 ] && ttl | grep -qxF "fa | COPY-A | fw-fa" && ok "titles --default-socket goes ahead on the default server (the copy's titles are set)" || { bad "titles --default-socket (rc=$rc, calls=$calls)"; echo "$out"; ttl; }
+fw $S -c $T/copy.yaml titles --real-team
+[ $rc = 0 ] && ttl | grep -qxF "fa | COPY-A | fw-fa" && ok "titles --real-team goes ahead on the default server (the copy's titles are set)" || { bad "titles --real-team (rc=$rc, calls=$calls)"; echo "$out"; ttl; }
 TEAM_STATE_DIR=$T/fwstate $S -c $T/fw.yaml down --yes >/dev/null 2>&1
 echo "--- every tmux call of a command names one socket, with -S (#319)"
 # A team of two stand-in seats (sk-sa, sk-sb), run through a recording stand-in tmux first on PATH: one line
@@ -232,7 +232,7 @@ cat > $T/sktmux/tmux <<SKEOF
 exec "$skg" "\$@"
 SKEOF
 chmod +x $T/sktmux/tmux; : > $T/sk-all.log
-printf 'team: sk\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { prefix: sk, claude: { wrapper: %s/bin/wrap } }\nroles:\n  sa: { title: SA, workdir: { type: project, path: %s/proj }, prompt_text: "sa" }\n  sb: { title: SB, workdir: { type: project, path: %s/proj }, prompt_text: "sb" }\n' $T $VOL $ROOT $T $T $T > $T/sk.yaml
+printf 'team: sk\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { tmux_server: default, prefix: sk, claude: { wrapper: %s/bin/wrap } }\nroles:\n  sa: { title: SA, workdir: { type: project, path: %s/proj }, prompt_text: "sa" }\n  sb: { title: SB, workdir: { type: project, path: %s/proj }, prompt_text: "sb" }\n' $T $VOL $ROOT $T $T $T > $T/sk.yaml
 cp $T/sk.yaml $T/inst/teams/sk.yaml
 # skr <env assignments...> <command...>: runs it through the recording stand-in; sets out, rc and calls
 skr() { : > $T/sk.log; out=$(env -u TMUX -u TMUX_TMPDIR -u SK_PASS SK_LOG=$T/sk.log "PATH=$T/sktmux:$PATH" TEAM_STATE_DIR=$T/skstate TEAM_ROLE=sa "$@" 2>&1 </dev/null); rc=$?; calls=$(grep -c . $T/sk.log); cat $T/sk.log >> $T/sk-all.log; }
