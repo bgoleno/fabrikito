@@ -4,13 +4,14 @@
 # last fired a hook event. lib/turn_state.sh runs this as a hook in every seat; `status` runs it to show the
 # TURN column. It is the one reader and writer of the record, so the format lives here only.
 #
-#   turn_state.rb record <state dir> <role> <event>   the hook: event is start, prompt, tool or stop, named by
-#                                                    the seat's settings (never read from the input: tool is
+#   turn_state.rb record <state dir> <role> <event>   the hook: event is start, prompt, tool, stop or wait, named
+#                                                    by the seat's settings (never read from the input: tool is
 #                                                    PostToolUse and PostToolUseFailure, stop is Stop and
-#                                                    StopFailure); the hook input (JSON) arrives on stdin
+#                                                    StopFailure, wait is Notification); the hook input (JSON)
+#                                                    arrives on stdin
 #   turn_state.rb show <state dir> <role>...          for status: one line per role, "<role>\t<column>"
 #
-# The record is <state>/turns/<role>, one line of four tab-separated fields: working or idle, the time that state
+# The record is <state>/turns/<role>, one line of four tab-separated fields: working, idle or waiting, the time that state
 # began (epoch seconds), the prompt id of the turn (hex digits and dashes, or empty), and the time of the main
 # conversation's last event. The folder is in HOOK_DIRS (lib/team_config.rb): every seat has an Edit deny on it,
 # and up refuses a link there and removes a seat's record when it starts that seat.
@@ -30,11 +31,26 @@
 # - Events of a subagent, and of Claude Code's own agent that runs about a second after each Stop, carry an
 #   agent_id: they are not the seat's turn, and are ignored. A seat whose turn ended while a subagent it started
 #   still runs reads idle (docs/commands.md says the column misses it).
+# And for the waiting state (#863), what 2.1.316 showed in a throwaway team (the live check on its PR):
+# - Notification fires with notification_type permission_prompt for a permission prompt, for AskUserQuestion's
+#   question, and for a prompt a background subagent raises after the turn has stopped. That last Notification
+#   carries no agent_id (the PermissionRequest before it does), so the agent_id rule above does not drop it. It
+#   comes some seconds after the prompt shows (6 in each case seen).
+# - idle_prompt fires about 60 seconds after a turn ends, at the input box: no person is being waited on, so it
+#   counts for nothing, nor does any other type.
+# - Answering yes fires nothing at the answer: the tool's PostToolUse comes when the approved tool has finished
+#   (working again), then Stop, so the record says waiting while that tool runs. After a subagent's prompt is
+#   answered, only the subagent's events (with agent_id) follow, so it says waiting until the subagent finishes or
+#   the seat's own next event. Answering no, or Escape, fires no event at all, idle_prompt included: the record
+#   says waiting until the seat's next event. A claude that died at a prompt fires nothing more (docs/commands.md).
 require 'json'
 
 module TurnState
-  EVENTS = %w[start prompt tool stop].freeze
-  STATES = %w[working idle].freeze
+  EVENTS = %w[start prompt tool stop wait].freeze
+  STATES = %w[working idle waiting].freeze
+  # The notification types that mean the seat waits on a person (#863). Only what the live check saw: an
+  # elicitation_dialog (an MCP server asking) would fit too, but none was seen, so none is counted.
+  WAIT_TYPES = %w[permission_prompt].freeze
   # A role id as lib/team_config.rb takes one (ID_RE): the record's file name, so nothing else may be one.
   ROLE_RE = /\A[a-z][a-z0-9]*\z/.freeze
   PROMPT_ID_RE = /\A[0-9A-Fa-f-]{1,64}\z/.freeze
@@ -145,6 +161,14 @@ module TurnState
       { state: 'working', since: now, prompt_id: cur ? cur[:prompt_id] : '', last: now }
     when 'stop'
       { state: 'idle', since: now, prompt_id: cur ? cur[:prompt_id] : '', last: now }
+    when 'wait'
+      # A person is waited on (#863), whatever the state was: a background subagent can ask after a stop. A second
+      # prompt while waiting keeps the wait's start. The next prompt, tool call or stop ends it, as each ends idle:
+      # neither is working, so those events start afresh. The prompt id is the input's, else the record's.
+      return nil unless WAIT_TYPES.include?(input['notification_type'])
+      return cur.merge(last: now) if cur && cur[:state] == 'waiting'
+
+      { state: 'waiting', since: now, prompt_id: pid.empty? && cur ? cur[:prompt_id] : pid, last: now }
     end
   end
 
@@ -191,6 +215,8 @@ module TurnState
   def column(cur, now)
     return '?' unless cur.is_a?(Hash) && cur[:since] <= now && cur[:last] <= now
     return "idle #{age(now - cur[:since])}" if cur[:state] == 'idle'
+    # No stale form: a person may take hours to answer, and no event comes while they do (#863).
+    return "waiting #{age(now - cur[:since])}" if cur[:state] == 'waiting'
     return "no event #{age(now - cur[:last])}" if now - cur[:last] > STALE
 
     "working #{age(now - cur[:since])} (last #{age(now - cur[:last])})"
