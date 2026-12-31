@@ -243,7 +243,7 @@ team: tm7
 repo: { path: $T/repo, github: local/origin.git }
 project: { name: B, url: "https://github.com/users/x/projects/9" }
 storage: { volume: $VOL, root: $ROOT }
-sessions: { prefix: tm7 }
+sessions: { tmux_server: default, prefix: tm7 }
 prompts: { common: $SRC/roles/common.md }
 roles:
   at: { title: At, workdir: { type: project, path: $T/repo }, prompt_text: "p" }
