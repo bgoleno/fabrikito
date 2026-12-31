@@ -432,10 +432,12 @@ rs_reap() { ps -ax -o pid=,args= | awk -v s=".$rs_id" '{ t = $NF; if (length(t) 
 rs_job() { tmux -S "$RSS" send-keys -t "=rs-$1:" -l "!exec '${4:-$T/rsjob}' $2 secret-cmd-423 '[from owner] cmdline' $3"; tmux -S "$RSS" send-keys -t "=rs-$1:" Enter; }
 rs_waitl() { local i=0; while [ $i -lt 120 ]; do "$@" && return 0; sleep 0.25; i=$((i + 1)); done; return 1; }
 # The team again, with limits a stand-in job reaches: oa's job limit 128M (its seat 1G), ob's seat 128M (its job
-# limit 1G), every second.
+# limit 1G), every second. The team's limit is set, 1G, far above what these cases take: left out, it is the auto
+# share of the host's free memory, which on CI's macOS came to 117 MB, and the watcher, which enforces the team's
+# limit, stopped the 112 MB jobs these cases only look for notices of.
 sed -e 's#prompt_text: "oa" }#prompt_text: "oa", limits: { memory: 1G, job: { memory: 128M } } }#' \
     -e 's#prompt_text: "ob" }#prompt_text: "ob", limits: { memory: 128M, job: { memory: 1G } } }#' $T/rs.yaml > $T/rs2.yaml
-printf 'limits:\n  watch: { interval: 1s }\n' >> $T/rs2.yaml
+printf 'limits:\n  watch: { interval: 1s }\n  team: { memory: 1G }\n' >> $T/rs2.yaml
 # Written over the same file: the state folder records it as its team file, and takes another for a throwaway's.
 cp $T/rs2.yaml $T/rs.yaml
 : > $T/rs/resources.log
@@ -638,7 +640,8 @@ int main(int c, char **v) {
 }
 RSGW
 mkdir -p $T/rsc && cc -o $T/rsc/rsgrow $T/rsgrow.c || bad "the stand-in rsc/rsgrow did not compile"
-sed -e 's#prompt_text: "ob", limits: { memory: 128M, job: { memory: 1G } } }#prompt_text: "ob", limits: { memory: 256M, job: { memory: 1G } } }#' $T/rs2.yaml > $T/rs3.yaml
+sed -e 's#prompt_text: "ob", limits: { memory: 128M, job: { memory: 1G } } }#prompt_text: "ob", limits: { memory: 256M, job: { memory: 1G } } }#' \
+    -e '/^  team: { memory: 1G }$/d' $T/rs2.yaml > $T/rs3.yaml
 rs_em=$(sed -n 's#^  oa: \(.*\)title: OA\(.*\)prompt_text: "oa", limits: { memory: 1G, job: { memory: 128M } } }#  em: \1title: EM\2prompt_text: "em", limits: { memory: 1G, job: { memory: 1G } } }#p' $T/rs3.yaml)
 { awk -v e="$rs_em" '{ print } /^  oa: / { print e }' $T/rs3.yaml; printf '  team: { memory: 730M }\n'; } > $T/rs.yaml
 grep -q '^  em: ' $T/rs.yaml && tail -3 $T/rs.yaml | grep -qx '  team: { memory: 730M }' || { bad "the team file with em and a team limit"; cat $T/rs.yaml; }
