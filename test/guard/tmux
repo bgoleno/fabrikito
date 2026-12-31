@@ -34,7 +34,7 @@
 # its Bash tool (#353); test/e2e.sh also has its stand-in claude put the guard first. A shell started by
 # hand in a pane, and a command that sets its own PATH, are still not held (docs/testing.md).
 # Its messages must not hold the words the launcher's own refusals are recognised by in the tests
-# ("default tmux server", "--default-socket"): test/e2e-tmux-guard.sh checks that.
+# ("default tmux server", "--real-team", "--default-socket"): test/e2e-tmux-guard.sh checks that.
 call="tmux $*"
 refuse() {
   msg="tmux-guard: refused: $call: $1"

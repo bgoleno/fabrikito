@@ -86,7 +86,15 @@ vb_scr="warning: left the iTerm window at its size: the screen's usable area (li
 vb_case() {
   local o
   o=$(vb_run "$2" "$3")
-  [ "$o" = "$4"$'\n'"rc=0" ] && [ ! -e $T/vb/set.log ] && ok "view (#947): $1" || { bad "view (#947): $1"; printf '%s\n' "$o" | head -4; cat $T/vb/set.log 2>/dev/null; }
+  [ "$o" = "$4"$'\n'"rc=0" ] && [ ! -e $T/vb/set.log ] && ok "view (${vb_tag:-#947}): $1" || { bad "view (${vb_tag:-#947}): $1"; printf '%s\n' "$o" | head -4; cat $T/vb/set.log 2>/dev/null; }
+}
+# vb_set <name> <window answer> <screen answer> <expected set bounds list>: nothing printed, exit 0, and one set
+# bounds call with that list.
+vb_set() {
+  local o
+  o=$(vb_run "$2" "$3")
+  [ "$o" = "rc=0" ] && [ "$(cat $T/vb/set.log 2>/dev/null)" = "set: -e tell application \"iTerm2\" to set bounds of window id 4242 to {$4}" ] \
+    && ok "view (${vb_tag:-#947}): $1" || { bad "view (${vb_tag:-#947}): $1"; printf '%s\n' "$o" | head -3; cat $T/vb/set.log 2>/dev/null; }
 }
 vb_case "a window bounds answer of one field is named, and the window left at its size" "100" "0 25 1440 875" "$vb_win '100'"
 vb_case "an empty window bounds answer is named, and the window left at its size" "" "0 25 1440 875" "$vb_win ''"
@@ -105,4 +113,15 @@ vb_o=$(vb_run "0, 25, 1440, 900" "0 25 1440 875")
 vb_o=$(vb_run "-1440, 25, -100, 900" "-1920 0 0 1055")
 [ "$vb_o" = "rc=0" ] && [ "$(cat $T/vb/set.log 2>/dev/null)" = "set: -e tell application \"iTerm2\" to set bounds of window id 4242 to {-1920, 0, 0, 1055}" ] \
   && ok "view (#947): negative integers (a display left of the menu-bar screen) size the window as before" || { bad "view (#947): negative integers size the window"; printf '%s\n' "$vb_o" | head -3; cat $T/vb/set.log 2>/dev/null; }
+# A number of more than six digits is a bad answer like any other (#953): past 64 bits, bash's arithmetic wraps it
+# with no error, and a screen number would reach set bounds as given. Six digits, negative or not, and -0 still size
+# the window as before.
+vb_tag=#953
+vb_case "a window bounds answer with a number past 64 bits is named, and the window left at its size" "0, 25, 99999999999999999999, 900" "0 25 1440 875" "$vb_win '0, 25, 99999999999999999999, 900'"
+vb_case "a screen bounds answer with a number past 64 bits is named, and nothing is set" "0, 25, 1440, 900" "0 25 1440 99999999999999999999" "$vb_scr '0 25 1440 99999999999999999999'"
+vb_case "a window bounds answer with a seven-digit negative number is named" "-1000000, 25, 1440, 900" "0 25 1440 875" "$vb_win '-1000000, 25, 1440, 900'"
+vb_case "a screen bounds answer with a seven-digit number is named" "0, 25, 1440, 900" "0 25 1000000 875" "$vb_scr '0 25 1000000 875'"
+vb_set "six-digit numbers, negative or not, in both answers size the window as before" "-999999, 0, 999999, 900" "-999999 0 999999 1055" "-999999, 0, 999999, 1055"
+vb_set "-0 in both answers sizes the window as before" "-0, 25, 1440, 900" "-0 25 1440 875" "-0, 25, 1440, 875"
+vb_tag=
 e2e_end=view # the last line: test/e2e.sh checks that the file ran to here

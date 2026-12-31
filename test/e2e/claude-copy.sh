@@ -21,7 +21,7 @@ $S -c $T/team.yaml status | grep -E "^em " | grep -q REPLACED && ok "status: a s
 cc_t=$SECONDS; cc_up=$(TEAM_VIEW=0 $S -c $T/team.yaml up --no-view em 2>&1); cc_rc=$?; cc_t=$((SECONDS - cc_t))
 printf '%s\n' "$cc_up" | grep -q "ATTENTION em .*replaced" && ok "up: ATTENTION for a running seat whose claude was replaced" \
   || { bad "up: ATTENTION for a replaced claude"; echo "up printed (rc=$cc_rc, in about $cc_t s):"; printf '%s\n' "$cc_up"; echo "status after it:"; $S -c $T/team.yaml status; cc_seat; }
-printf 'team: tc\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { prefix: tc, claude: { wrapper: %s/bin/wrap } }\nroles:\n  x: { title: X, workdir: { type: project, path: %s/proj }, prompt_text: "x" }\n' $T $VOL $ROOT $T $T > $T/tc.yaml
+printf 'team: tc\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { tmux_server: default, prefix: tc, claude: { wrapper: %s/bin/wrap } }\nroles:\n  x: { title: X, workdir: { type: project, path: %s/proj }, prompt_text: "x" }\n' $T $VOL $ROOT $T $T > $T/tc.yaml
 # Each state folder below that a case fills before up stands for this team's own, so it gets the record up
 # writes, naming tc.yaml: up refuses a TEAM_STATE_DIR that holds anything and has no record (#694). The up under
 # test is unchanged.
@@ -81,7 +81,7 @@ echo "--- check, status and up show a path that holds a tab or U+202E escaped (#
 e8n=$(printf 'st\tx\342\200\256y'); e8sn=$(printf 'st\342\200\256y'); e8=$T/st561/$e8sn; e8w=$T/wd561/$e8n
 e8esc='st\tx\xE2\x80\xAEy'; e8sesc='st\xE2\x80\xAEy'
 mkdir -p "$e8" "$e8w"
-printf 'team: tc\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { prefix: tc, claude: { wrapper: %s/bin/wrap } }\nroles:\n  x: { title: X, workdir: { type: project, path: "%s" }, prompt_text: "x" }\n' $T $VOL $ROOT $T "$e8w" > $T/t561.yaml
+printf 'team: tc\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { tmux_server: default, prefix: tc, claude: { wrapper: %s/bin/wrap } }\nroles:\n  x: { title: X, workdir: { type: project, path: "%s" }, prompt_text: "x" }\n' $T $VOL $ROOT $T "$e8w" > $T/t561.yaml
 e8s() { TEAM_STATE_DIR="$e8" TEAM_VIEW=0 $S -c $T/t561.yaml "$@"; }
 # e8raw <text>: whether it holds the raw tab or U+202E of the folder name.
 e8raw() { printf '%s' "$1" | LC_ALL=C grep -qF -e "$(printf 'st\t')" -e "$(printf '\342\200\256')"; }
@@ -116,7 +116,7 @@ e8us down --yes >/dev/null 2>&1
 # up's lines for a worktree seat name its folder too: storage.root holds the tab and U+202E, so the worktree's path
 # does. First the line for a new worktree and the start line.
 e8wt=$VOL/$ROOT/$e8n/team-w; e8wesc=$VOL/$ROOT/$e8esc/team-w; mkdir -p "$T/sw561/s"
-e8wy() { printf 'team: tc\nrepo: { path: %s/repo, github: local/origin.git, bootstrap: "true" }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: "%s" }\nsessions: { prefix: tc, claude: { wrapper: %s/bin/wrap } }\nroles:\n  w: { title: W, workdir: { type: worktree }, prompt_text: "w" }\n' $T $VOL "$ROOT/$1" $T > $T/t561w.yaml; }
+e8wy() { printf 'team: tc\nrepo: { path: %s/repo, github: local/origin.git, bootstrap: "true" }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: "%s" }\nsessions: { tmux_server: default, prefix: tc, claude: { wrapper: %s/bin/wrap } }\nroles:\n  w: { title: W, workdir: { type: worktree }, prompt_text: "w" }\n' $T $VOL "$ROOT/$1" $T > $T/t561w.yaml; }
 e8wy "$e8n"
 e8ws() { TEAM_STATE_DIR="$T/sw561/s" TEAM_VIEW=0 $S -c $T/t561w.yaml "$@"; }
 e8o=$(e8ws up --no-view 2>&1); e8rc=$?
@@ -141,18 +141,18 @@ e8h=$(printf '%s\n' "$e8o" | LC_ALL=C sed -n 's/.*run the bootstrap by hand: cd 
   && ok "up: the line for a changed worktree that is not marked set up shows its folder escaped, and the folder in the bootstrap to run by hand is ASCII only and reads back" || { bad "up: the line for a changed worktree that is not marked set up shows its folder escaped, and the folder in the bootstrap to run by hand is ASCII only and reads back (rc=$e8rc)"; printf '%s\n' "$e8o" | LC_ALL=C grep -F "not marked set up" | LC_ALL=C cat -v | cut -c1-400; printf '%s\n' "$e8h" | LC_ALL=C cat -v; }
 e8ws down --yes >/dev/null 2>&1; git -C $T/repo worktree remove --force "$e8wt" 2>/dev/null; rmdir "$VOL/$ROOT/$e8wn" 2>/dev/null
 # check's config errors print the team file's values escaped too (tl on #617): repo.path, a folder that is not there.
-printf 'team: tc\nrepo: { path: "%s/nope", github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { prefix: tc }\nroles:\n  x: { title: X, workdir: { type: project, path: %s/proj }, prompt_text: "x" }\n' "$e8w" $VOL $ROOT $T > $T/t561e.yaml
+printf 'team: tc\nrepo: { path: "%s/nope", github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { tmux_server: default, prefix: tc }\nroles:\n  x: { title: X, workdir: { type: project, path: %s/proj }, prompt_text: "x" }\n' "$e8w" $VOL $ROOT $T > $T/t561e.yaml
 e8o=$(TEAM_STATE_DIR="$e8" $S -c $T/t561e.yaml check 2>&1); e8rc=$?
 [ $e8rc != 0 ] && printf '%s\n' "$e8o" | grep -qF "team config error: repo.path is not a directory: $T/wd561/$e8esc/nope" && ! e8raw "$e8o" \
   && ok "check: a config error shows a team-file value holding a tab and U+202E escaped" || { bad "check: a config error shows a team-file value holding a tab and U+202E escaped (rc=$e8rc)"; printf '%s\n' "$e8o" | LC_ALL=C cat -v | tail -3; }
 # Another: a role's tmpdir outside storage.volume, named in the error.
-printf 'team: tc\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { prefix: tc }\nroles:\n  x: { title: X, workdir: { type: project, path: "%s" }, tmpdir: "%s", prompt_text: "x" }\n' $T $VOL $ROOT "$e8w" "/$e8n" > $T/t561t.yaml
+printf 'team: tc\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { tmux_server: default, prefix: tc }\nroles:\n  x: { title: X, workdir: { type: project, path: "%s" }, tmpdir: "%s", prompt_text: "x" }\n' $T $VOL $ROOT "$e8w" "/$e8n" > $T/t561t.yaml
 e8o=$(TEAM_STATE_DIR="$e8" $S -c $T/t561t.yaml check 2>&1); e8rc=$?
 [ $e8rc != 0 ] && printf '%s\n' "$e8o" | grep -qF "team config error: roles.x.tmpdir (/$e8esc) must be a folder inside storage.volume" && ! e8raw "$e8o" \
   && ok "check: a config error naming a role's folder holding a tab and U+202E shows it escaped" || { bad "check: a config error naming a role's folder holding a tab and U+202E shows it escaped (rc=$e8rc)"; printf '%s\n' "$e8o" | LC_ALL=C cat -v | tail -3; }
 # The warnings name those folders escaped too (sec on #634). status, which goes on when a project seat's folder is
 # missing, warns about it.
-printf 'team: tc\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { prefix: tc }\nroles:\n  x: { title: X, workdir: { type: project, path: "%s/gone" }, prompt_text: "x" }\n' $T $VOL $ROOT "$e8w" > $T/t561m.yaml
+printf 'team: tc\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { tmux_server: default, prefix: tc }\nroles:\n  x: { title: X, workdir: { type: project, path: "%s/gone" }, prompt_text: "x" }\n' $T $VOL $ROOT "$e8w" > $T/t561m.yaml
 e8o=$(TEAM_STATE_DIR="$e8" $S -c $T/t561m.yaml status 2>&1)
 printf '%s\n' "$e8o" | grep -qF "warning: roles.x.workdir.path is not a directory: $T/wd561/$e8esc/gone" && ! e8raw "$e8o" \
   && ok "status: the warning for a missing seat folder holding a tab and U+202E shows it escaped" || { bad "status: the warning for a missing seat folder holding a tab and U+202E shows it escaped"; printf '%s\n' "$e8o" | LC_ALL=C cat -v | tail -3; }
@@ -160,7 +160,7 @@ printf '%s\n' "$e8o" | grep -qF "warning: roles.x.workdir.path is not a director
 # state warning names both, and the triage warning (a seat that lists the triage skill but holds no record folder)
 # names the folder in the state folder.
 e8o2=$T/so561/$e8sn; mkdir -p "$e8o2/settings" "$e8o2/launch" "$e8o2/prompts"
-printf 'team: tc\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nstate: "%s"\nsessions: { prefix: tc }\nroles:\n  x: { title: X, workdir: { type: project, path: "%s" }, prompt_text: "x", skills: ["fabrikito:security-triage"] }\n' $T $VOL $ROOT "$e8o2" "$e8w" > $T/t561s.yaml
+printf 'team: tc\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nstate: "%s"\nsessions: { tmux_server: default, prefix: tc }\nroles:\n  x: { title: X, workdir: { type: project, path: "%s" }, prompt_text: "x", skills: ["fabrikito:security-triage"] }\n' $T $VOL $ROOT "$e8o2" "$e8w" > $T/t561s.yaml
 e8o=$(TEAM_STATE_DIR="$e8" $S -c $T/t561s.yaml check 2>&1); e8rc=$?
 [ $e8rc = 0 ] && printf '%s\n' "$e8o" | grep -qF "warning: the state folder is $T/st561/$e8sesc (from TEAM_STATE_DIR in the environment), but the team file's own state folder ($T/so561/$e8sesc, from state: in the team file)" \
   && printf '%s\n' "$e8o" | grep -qF "($T/st561/$e8sesc/triage/), so it may not write records there" && ! e8raw "$e8o" \
@@ -173,7 +173,7 @@ e8o=$(TEAM_STATE_DIR="$e8" $S -c $T/t561s.yaml check 2>&1); e8rc=$?
 e8p=$T/sp561; e8pn=$(printf 'ot\tx\342\200\256y'); e8pesc='ot\tx\xE2\x80\xAEy'; e8ln=$(printf 'ln\tx\342\200\256y'); e8lesc='ln\tx\xE2\x80\xAEy'
 mkdir -p "$e8p/$e8sn" "$e8p/$e8pn/settings" "$e8p/$e8pn/launch" "$e8p/$e8pn/prompts" "$T/sq561/tz/settings" "$T/sq561/tz/launch" "$T/sq561/tz/prompts"
 ln -s "$T/sq561/tz" "$e8p/$e8ln"
-printf 'team: tc\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { prefix: tc }\nother_teams: [ { state: "%s", observers: [x] } ]\nlimits: { team: { memory: 50%% } }\nroles:\n  x: { title: X, workdir: { type: project, path: "%s" }, prompt_text: "x", triage: true }\n' $T $VOL $ROOT "$e8p/$e8pn" "$e8w" > $T/t561o.yaml
+printf 'team: tc\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { tmux_server: default, prefix: tc }\nother_teams: [ { state: "%s", observers: [x] } ]\nlimits: { team: { memory: 50%% } }\nroles:\n  x: { title: X, workdir: { type: project, path: "%s" }, prompt_text: "x", triage: true }\n' $T $VOL $ROOT "$e8p/$e8pn" "$e8w" > $T/t561o.yaml
 e8o=$(TEAM_STATE_DIR="$e8p/$e8sn" $S -c $T/t561o.yaml check 2>&1); e8rc=$?
 [ $e8rc = 0 ] && printf '%s\n' "$e8o" | grep -qF "other teams: $e8p/$e8pesc (" && printf '%s\n' "$e8o" | grep -qF "skipped   : $e8p/$e8lesc (a symlink" \
   && printf '%s\n' "$e8o" | grep -qF "(observer of $e8p/$e8pesc: may read its log and notes; its log can carry private security reports: never quote it, only a pointer to the EM and \`x\`)" && printf '%s\n' "$e8o" | grep -qF "triage    : $e8p/$e8sesc/triage/ held by x" \
@@ -297,7 +297,7 @@ echo "--- up, say and the stop hook make the state the same under umask 0002 as 
 # state folder has a mode set by them, not by the umask: the same tree under both, path for path. The say
 # goes to a seat whose box holds text, so it makes say's state and a box record; the stop hook runs a
 # failing gate in a dirty tree, so it makes its folder, log and count.
-printf 'team: tu\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { prefix: tu, claude: { wrapper: %s/bin/wrap } }\nroles:\n  em: { title: M, workdir: { type: project, path: %s/proj }, prompt_text: "m" }\n  u1: { title: U, workdir: { type: project, path: %s/proj }, prompt_text: "u" }\n' $T $VOL $ROOT $T $T $T > $T/tu.yaml
+printf 'team: tu\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { tmux_server: default, prefix: tu, claude: { wrapper: %s/bin/wrap } }\nroles:\n  em: { title: M, workdir: { type: project, path: %s/proj }, prompt_text: "m" }\n  u1: { title: U, workdir: { type: project, path: %s/proj }, prompt_text: "u" }\n' $T $VOL $ROOT $T $T $T > $T/tu.yaml
 mkdir -p $T/gu && git -C $T/gu init -q && touch $T/gu/dirty
 echo prefill > $T/fake-u1-mode.txt
 for u in 0022 0002; do
@@ -321,7 +321,7 @@ echo "--- up starts a seat whose state folder path holds shell syntax, and types
 # a state folder's path: the space is what still splits a typed line.
 e9n='st562 x;touch ran562;y a'"'"'b\c$HOME d'; e9=$T/s562/$e9n
 mkdir -p "$e9" "$T/w562" "$T/k562"
-printf 'team: tc\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { prefix: tc, claude: { wrapper: %s/bin/wrap } }\nroles:\n  x: { title: X, workdir: { type: project, path: %s/w562 }, prompt_text: "x" }\n' $T $VOL $ROOT $T $T > $T/t562.yaml
+printf 'team: tc\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { tmux_server: default, prefix: tc, claude: { wrapper: %s/bin/wrap } }\nroles:\n  x: { title: X, workdir: { type: project, path: %s/w562 }, prompt_text: "x" }\n' $T $VOL $ROOT $T $T > $T/t562.yaml
 printf '#!/bin/sh\nfor a in "$@"; do if [ "$a" = send-keys ]; then printf "%%s\\n" "$*" >> %s/k562/keys.log; break; fi; done\nexec %s "$@"\n' "$T" "$(command -v tmux)" > $T/k562/tmux && chmod +x $T/k562/tmux
 e9s() { TEAM_STATE_DIR="$e9" TEAM_VIEW=0 $S -c $T/t562.yaml "$@"; }
 PATH=$T/k562:$PATH e9s up --no-view >/dev/null 2>&1
