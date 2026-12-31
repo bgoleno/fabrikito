@@ -107,6 +107,7 @@ cp teams/example.yaml teams/team.yaml     then edit it: repo, project, storage, 
 ./fabrikito check                        validate the team file, show where everything lives
 ./fabrikito up [role...]                 start the team (all roles, in file order)
 ./fabrikito status                       which seats are up, and where each works
+./fabrikito status --idle                only the seats without work (nothing when every seat has work)
 ./fabrikito view                         open an iTerm tab with every running seat in a pane
 ./fabrikito titles                       set each running seat's terminal title (role | title | session)
 ./fabrikito say <role|all> "..."         type a message into a seat (seats use SendMessage)
@@ -259,19 +260,36 @@ Options:
   - A running seat with no record is named too, because a change could not be seen for it: a seat that an
     earlier release started, until it is restarted, or one whose record was removed. So is a seat whose
     record cannot be read.
-- `status`'s TURN column says whether each seat that is up is in a turn or idle, and since when
-  ([#315](../../../issues/315)), so a seat idle for hours shows without reading its pane:
+- `status` prints a `NOTICE` for each claude process at work in a seat's worktree that is not on the seat's
+  pane ([#928](../../../issues/928)). It is called a Claude Code background session (agent view) when it has
+  no terminal or runs under Claude Code's `bg-pty-host` (as a session moved with `/bg` does), and another claude
+  session, with its terminal, otherwise. The table, `say` and `down` do not reach either. `down` names the same processes for the seats it stops, and says it
+  does not stop them. Only seats whose workdir is a worktree, and only this user's processes named `claude`,
+  are looked at, in one `lsof` call (macOS) or from `/proc` (Linux). Nothing is stopped
+  ([Troubleshooting](troubleshooting.md)).
+- `status`'s TURN column says whether each seat that is up is in a turn, idle or waiting at a permission
+  prompt, and since when ([#315](../../../issues/315)), so a seat idle for hours shows without reading its
+  pane:
   - `working 12m (last 20s)`: in a turn that began 12 minutes ago, whose last event (a prompt, a tool
     call) was 20 seconds ago. `idle 3h`: its last turn ended 3 hours ago. Ages are in `s`, `m`, `h` and
     `d`.
+  - `waiting 4m`: the seat has been at a permission prompt for 4 minutes, waiting on a person
+    ([#863](../../../issues/863)). Claude Code's `Notification` event of type `permission_prompt` starts
+    it; on 2.1.316 that type also came for a question the seat asks with AskUserQuestion, and for a
+    prompt a background subagent raises after the turn ended. It has no stale form: a person may take
+    hours, and no event comes meanwhile. Nothing fires when the person answers: the seat's next prompt,
+    or the end of its next tool call, makes it `working` again (its age counted from then), and its next
+    stop `idle`. No other notification type counts, the
+    `idle_prompt` Claude Code sends about a minute after each turn included, and nor does one that 2.1.316
+    did not show (an MCP server's dialog, a held message).
   - `no event 16m`: the seat read `working`, but its main conversation has fired no event for more than
     15 minutes, longer than a foreground command may run (Claude Code's Bash tool stops one at 2 minutes
     by default and at 10 at most, unless `BASH_MAX_TIMEOUT_MS` raises that). An interrupted turn (Escape)
     fires no event at all, and nor does a `claude` that died in a turn, so either shows this way once the
     15 minutes pass, and as `working` before (one that died while idle keeps reading `idle`). So does a
     turn that waits longer than that on one call of the main conversation: a command under a raised time
-    limit, a foreground subagent (whose own events are not the seat's), a long MCP call, or a permission
-    dialog or question nobody answers. Claude Code 2.1.335 and later fire an `Interrupt` event for an
+    limit, a foreground subagent (whose own events are not the seat's) or a long MCP call. A permission
+    dialog or a question nobody answers reads `waiting` instead (above). Claude Code 2.1.335 and later fire an `Interrupt` event for an
     interrupted turn; the recorder is not wired on it, since the 2.1.316 this release is checked against
     has no such event.
   - `?`: no record (a seat started before this release, until it is restarted, or one whose hooks are
@@ -283,16 +301,66 @@ Options:
     `repo.gate_timeout`), and if the gate sends it back to work, until its next tool call; its `working`
     age then counts from that call, not from the start of the turn. A turn spent waiting on one long
     command reads `working`, with its last event as old as the command, until the 15 minutes pass.
+    `waiting` comes some seconds after a prompt shows (6 in each case seen), so one answered at once may
+    never show. A prompt answered yes fires nothing at the answer, so the seat reads `waiting` until the
+    approved tool has finished: a test suite approved and then run for 12 minutes reads `waiting 12m`.
+    After a subagent's prompt is answered, only the subagent's events follow, so the seat reads `waiting`
+    until the subagent has finished, or until the seat's own next event. A prompt answered no, or closed
+    with Escape, fires no event at all: the seat reads `waiting` until its next prompt, though it is at
+    its input box. A `claude` that died at a prompt keeps reading `waiting` until the seat is restarted.
+    Not seen on 2.1.316, and possible: a wait that ends while the prompt is still open, when a background
+    subagent asks while the main turn still works (the main conversation's next tool call makes the seat
+    `working`), or when a message is delivered while the dialog is open (any prompt event ends a wait).
+    For the screen itself, attach to the seat.
   - Each seat's hook (`lib/turn_state.sh`, [The hooks](how-it-works.md#the-hooks)) writes
     `<state>/turns/<role>` at each `SessionStart`, prompt, tool call (`PostToolUse`, or
-    `PostToolUseFailure` for one that failed) and end of a turn (`Stop`, or `StopFailure` for a turn that
-    ended on an API error, such as a rate limit) of its main conversation:
+    `PostToolUseFailure` for one that failed), end of a turn (`Stop`, or `StopFailure` for a turn that
+    ended on an API error, such as a rate limit) and permission prompt (`Notification`) of its main
+    conversation:
     one line, written whole and renamed into place, never through a link or a file with a second name.
     A seat's settings deny `Edit` on the folder, and `up` removes a seat's record when it starts it (and
     refuses, before any seat starts, a folder at that name). A hook stopped at its 5-second limit can
     leave a temporary file (`.<role>.*.tmp`) in the folder, which `status` does not read.
     `status` shows only the state and ages it computes, nothing of the file as text. Reading the column
     types into no pane and makes no tmux call.
+  - Usage is not in `status`: each seat's token and cost usage is read with `/usage` in that seat.
+    fabrikito collects none and adds none up ([#863](../../../issues/863)).
+- `status` starts its table with a **Seats without work** section when there is one
+  ([#316](../../../issues/316), the design in [#312](../../../issues/312)): each seat that is up and idle
+  by its TURN record, and whose progress note does not start with `Status: working`. `status --idle`
+  prints only that section, and nothing at all when it is empty; with no such seat, `status` is as it was.
+  `status --idle --tsv` prints the same seats as tab-separated lines (role, class, the time it has been idle
+  since in seconds, the line), for the manager's reminder on its stop ([#317](../../../issues/317),
+  [The reminder on the manager's stop](workflow.md#the-reminder-on-the-managers-stop)); on a failure it prints
+  nothing and exits 1.
+  The EM's `team-status` takes its list from `status --idle`. One line per seat: role, its turn, reason.
+  ```
+  Seats without work (up and idle, and the progress note does not say working):
+    qa    idle 2h      available
+    tl    idle 5m      blocked on: #12 at its head, for qa's check
+    dw    idle 40m     no Status line
+    fs1   idle 45m     says working, idle 45m
+  ```
+  - The reason comes from the first line of the seat's note (`<state>/notes/<role>.md`): `Status: free`
+    reads `available`, `Status: waiting: <text>` reads `blocked on: <text>`, and any other line, an empty
+    note or none reads `no Status line` (the seat's session-start hook asks it for one). A seat whose line
+    says `working` is listed only once it has been idle longer than `display.idle_after` in the team file
+    (default `30m`), as `says working, idle <age>`: a stalled seat or a stale note.
+  - A seat that reads `no event` in the TURN column counts as idle since its last event: an interrupted turn
+    fires no event, so the record cannot vouch that it is working. A seat with no record (`?`) is listed
+    whatever its note says, as `no turn record (note: <reason>)`. A seat that is down is never listed, and
+    neither is a seat waiting at a permission prompt ([#863](../../../issues/863)): it has work and is blocked
+    on a person, which its TURN column already shows. A session with a seat's name that is another team's
+    is not listed either: the record and note here are not its own, and the table's `NOTICE` names it.
+  - The `<text>` is another seat's: `status` prints at most 200 characters of it (`...` after a cut),
+    escaped as the message log escapes a field. A note that is a link or anything but a regular file is not
+    read, and reads `note not read`. The seat's session-start hook does read through a link, so it does not
+    ask that seat for a Status line: replace the link with the note itself.
+  - What it cannot see. The note is the seat's own account: a line it did not rewrite is stale, and it
+    cannot name work the seat was never told about. A seat that says `free` while a pull request waits on
+    its verdict is listed as available (`team-status` marks it `idle but owes`). It sees what the TURN column
+    sees, and misses what that misses (above). A seat waiting at a dialog nobody answers reads `working`, then
+    `no event`.
 - `up` starts no seat in an existing worktree where a process is already at work: a seat of the same
   team on another tmux server looks down from here, and a second session would start in its worktree.
   It asks `lsof` once, with a time limit (on Linux it reads `/proc` instead: see [Linux](#linux)),
@@ -548,7 +616,11 @@ The view is macOS only: on Linux there is none ([Linux](#linux)).
 is `false`; `view` opens it any time. The primary seat (`display.primary`, default the first role) is
 the left half at full height, since it is the one you talk to. The others fill rows on the right, two
 per row, and an odd last seat gets a full-width row. The window is sized to the usable area of the
-screen it is on (`display.window: full`). Each pane is a `tmux attach` to the seat's session, so
+screen it is on (`display.window: full`). When iTerm's bounds of the window, or that usable area as
+`lib/screen_bounds.js` gives it, is not four integers, the window is left at its size with one line,
+`warning: left the iTerm window at its size: ... is not four integers: '<answer>'`, naming which
+answer it was ([#947](../../../issues/947)); when the call that asks fails, the line is `warning: could
+not resize the iTerm window`. Either way the tab is open: `view` exits 0, and `up` goes on. Each pane is a `tmux attach` to the seat's session, so
 closing the tab detaches and never stops a seat. Each pane's header reads `<role> | <title> | <session>`:
 the launcher sets tmux's `set-titles-string` on every seat (at start, and again by `view` or `titles`).
 The first run asks macOS for permission to control iTerm.

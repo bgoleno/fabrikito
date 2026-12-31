@@ -192,7 +192,25 @@ case ${1:-} in
     if [ -d "$o" ] && [ ! -L "$o" ] && [ -O "$o" ] && [ -S "$o/server" ] && [ ! -L "$o/server" ]; then
       tmux -S "$o/server" kill-server 2>/dev/null || true
     fi
-    rm -rf "$r"
+    # The removal, tried again while something is left (#930). kill-server returns before what the server ran has
+    # ended, and a program that writes as it ends can make a file in the folder while rm walks it: a team's memory
+    # watcher (lib/resources.rb) writes its stop line to <state>/resources.log, opened with create, and when that
+    # lands after rm has unlinked the log and before it removes state/, rm fails with "Directory not empty".
+    # Neither watcher makes the folder again once it is gone, so the folder being gone is the end. At most 10 tries,
+    # 0.2 seconds apart, and no wait after a try that leaves nothing; then down says what is left and fails.
+    i=0
+    while :; do
+      out=$(rm -rf "$r" 2>&1) || true
+      [ -e "$r" ] || [ -L "$r" ] || break
+      i=$((i + 1))
+      if [ "$i" -ge 10 ]; then
+        [ -z "$out" ] || printf '%s\n' "$out" >&2
+        echo "live-env: could not remove $r after $i tries. What is left (the first 20):" >&2
+        find "$r" 2>/dev/null | sed -n '1,20p' >&2 || true
+        exit 1
+      fi
+      sleep 0.2
+    done
     ;;
   *) usage ;;
 esac

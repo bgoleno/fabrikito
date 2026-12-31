@@ -16,7 +16,8 @@
 #   view [--print]             open a new iTerm tab with every running seat in a pane: the primary seat
 #                              (display.primary, default the first role) on the left at full height, the others
 #                              in rows on the right; the window is sized to its screen (display.window)
-#   status                     which seats are up, and where each one works
+#   status [--idle [--tsv]]    which seats are up, and where each one works (--idle: the seats without work only;
+#                              --tsv: as tab-separated lines, for the EM's reminder on its stop, #317)
 #   say <role|all> <message>   type a message into a seat's input box (seats use SendMessage; this is the fallback)
 #   flush <role>               submit, with one Enter, a message fragment say itself left in a seat's input box
 #   attach <role>              attach your terminal to a seat (detach: ctrl-b d)
@@ -295,7 +296,8 @@ cfg() { ruby "$RB" "$CONFIG" "$@"; }
 # Every command validates the file first: a typo or a missing prompt stops here, not after
 # half a team has started. A project seat's folder that is not there (a volume that is not mounted)
 # stops up, migrate and check, which would make or start something there or say all is well, but not
-# the commands that stop, list or message a running team: they warn and go on (#410).
+# the commands that stop, list or message a running team: they warn and go on (#410). The same for what
+# the MCP check refuses (a grant, a server's name, an --agents value): those commands read no MCP data (#933).
 case ${1:-} in
   down | status | say | flush | attach | view | titles | notify) cfg validate --missing-project-ok ;;
   *) cfg validate ;;
@@ -2649,18 +2651,42 @@ attach_cmd() {
 # What up and view say on Linux, where there is no iTerm view (docs/design-linux.md, section 4).
 no_view_line() { echo "no view on Linux (the iTerm view is macOS only): attach with $SELF_Q attach <role>"; }
 
+# four_ints <text>: true when the text is four integers and nothing else, each pair apart by one comma or by spaces,
+# with spaces allowed around them: the form of iTerm's "12, 34, 1200, 800" and of lib/screen_bounds.js's
+# "12 34 1200 800", which `IFS=', ' read` splits into four fields. An integer may be negative (a display left of or
+# above the menu-bar screen) and has no leading zero, which bash's arithmetic would read as octal.
+four_ints() {
+  local re='^ *-?(0|[1-9][0-9]*)(( *, *| +)-?(0|[1-9][0-9]*)){3} *$'
+  [[ $1 =~ $re ]]
+}
+
 # Resize the iTerm window to the usable area of the screen it is on (not the menu bar or Dock).
 # Finder's desktop bounds are no use: with two displays they describe one rectangle spanning both.
+# An answer that is not four integers (#947: one field was seen, and under set -u it stopped view with an unbound
+# variable after the tab was open) leaves the window at its size, with one line naming that answer, and returns 0:
+# the view is open and usable, so view exits 0. A failed osascript returns 1, and view warns that it could not
+# resize.
 size_window() {
   local wid=$1 b l t r bt cx cy sb
   b=$(run_osa -e "tell application \"iTerm2\" to get bounds of window id $wid") || return 1
+  if ! four_ints "$b"; then
+    echo "warning: left the iTerm window at its size: iTerm's bounds of the window are not four integers: '$(log_field "$b")'" >&2
+    return 0
+  fi
   IFS=', ' read -r l t r bt <<EOF2
 $b
 EOF2
   cx=$(((l + r) / 2))
   cy=$(((t + bt) / 2))
   sb=$(run_osa -l JavaScript "$HERE/lib/screen_bounds.js" "$cx" "$cy") || return 1
-  set -- $sb
+  if ! four_ints "$sb"; then
+    echo "warning: left the iTerm window at its size: the screen's usable area (lib/screen_bounds.js) is not four integers: '$(log_field "$sb")'" >&2
+    return 0
+  fi
+  IFS=', ' read -r l t r bt <<EOF2
+$sb
+EOF2
+  set -- "$l" "$t" "$r" "$bt"
   run_osa -e "tell application \"iTerm2\" to set bounds of window id $wid to {$1, $2, $3, $4}" >/dev/null
 }
 
@@ -2720,8 +2746,48 @@ cmd_view() {
   fi
 }
 
+# idle_section: status's "Seats without work" (#316): the seats that are up, idle by their turn record, and whose
+# progress note does not say working, or says it while idle past display.idle_after (lib/team_config.rb idle_seats
+# decides and writes the lines). Nothing when there is none. Read from files and has-session only: no seat is
+# asked anything. When the lines cannot be worked out it says so, and returns 1: an empty section would read as
+# "every seat has work". A session with a seat's name that is another team's (foreign_session) is left out: its turn
+# record and note here are not that session's, and the table's NOTICE names it. foreign_session only reads (one
+# show-environment for a session that is there). idle_section [--own <role>... | --tsv]: plain status passes the seats
+# it has already found up and this team's (--own, possibly none), so each session is asked once per status (#889);
+# status --idle passes nothing and asks here, and so does status --idle --tsv.
+# With --tsv, the machine form the EM's reminder reads instead (#317, lib/idle_stop.rb): one tab-separated line per
+# seat, and on a failure no line but status 1, which the reminder takes as "let the stop through".
+idle_section() {
+  local r up="" out tsv=""
+  if [ "${1:-}" = --own ]; then
+    shift; up="$*"
+  else
+    [ "${1:-}" != --tsv ] || tsv=--tsv
+    for r in $ROLES; do alive "$r" && [ -z "$(foreign_session "$r")" ] && up="$up $r"; done
+  fi
+  [ -n "$up" ] || return 0
+  if [ "$tsv" = --tsv ]; then
+    # shellcheck disable=SC2086 # the role list is split on purpose
+    out=$(cfg idle_seats --tsv $up 2>/dev/null) || return 1
+    [ -z "$out" ] || printf '%s\n' "$out"
+    return 0
+  fi
+  # shellcheck disable=SC2086 # the role list is split on purpose
+  out=$(cfg idle_seats $up 2>/dev/null) || { echo "Seats without work: could not be worked out (lib/team_config.rb idle_seats failed)"; return 1; }
+  [ -z "$out" ] || printf '%s\n' "$out"
+}
+
 cmd_status() {
   local r sess where d dq pid own=""
+  case ${1:-} in
+    '') ;;
+    --idle)
+      # --tsv: the machine form for the EM's reminder on its Stop (#317), the only option --idle takes.
+      case $# in 1) idle_section ;; 2) [ "$2" = --tsv ] || die "status --idle takes nothing after it but --tsv"; idle_section --tsv ;;
+        *) die "status --idle takes nothing after it but --tsv" ;; esac
+      return ;;
+    *) die "status takes no argument but --idle (the seats without work only)" ;;
+  esac
   # The team's own server (#320): its socket, and whether a server answers there, with its pid. has-session
   # comes first, so with no server status still makes no call but has-session and each seat's lookup (see below).
   if [ -n "$OWN_SOCK_DIR" ]; then
@@ -2731,14 +2797,31 @@ cmd_status() {
       echo "tmux server: $(log_field "$TMUX_SOCK"), not running"
     fi
   fi
-  status_not_at_box
+  # STATE says up for any session with the seat's name. One that is another team's (foreign_session)
+  # gets a notice, since up, down, say, flush, attach, view and titles will all refuse it: the
+  # reader learns that here, before a say. status still only reads, and asks this only of a session
+  # that is there: for a seat that is down, and when tmux cannot be reached at all, it makes no call
+  # but has-session and seat_sid's display-message, which only read (a case of the tests' tmux guard
+  # holds status to that). Asked once per status, here: the seats not at their input box, the seats without
+  # work and drift_notices take this team's seats from it (#889: each asking again cost about 2 s per pass
+  # with 12 seats); the notices are printed after the table, where they were.
+  local foreign=""
+  for r in $ROLES; do
+    alive "$r" || continue
+    d=$(foreign_session "$r"); if [ -z "$d" ]; then own="$own $r"; else foreign="${foreign}NOTICE $r: $d"$'\n'; fi
+  done
+  # shellcheck disable=SC2086 # the role list is split on purpose
+  status_not_at_box $own
   # TURN (#315): what the seat's turn-state hook last recorded (lib/turn_state.rb show), for a seat that is up:
-  # working or idle with its age, "no event" for one that reads working with no event for 15 minutes, ? with no
-  # record; - for a seat that is down. Read from files: no tmux call more, and nothing is typed into a pane.
+  # working, idle or waiting (at a permission prompt, #863) with its age, "no event" for one that reads working with
+  # no event for 15 minutes, ? with no record; - for a seat that is down. Read from files: no tmux call more, and nothing is typed into a pane.
   # EXE: the claude executable a running seat runs, or REPLACED (restart it: see seat_exe).
   local turns turn
   # shellcheck disable=SC2086 # the role list is split on purpose
   turns=$(ruby --disable-gems "$HERE/lib/turn_state.rb" show "$STATE" $ROLES 2>/dev/null) || turns=""
+  # The seats without work first (#316), above the table, so the reader who looks for them sees them at once.
+  # shellcheck disable=SC2086 # the role list is split on purpose
+  idle_section --own $own || true
   printf '%-5s %-36s %-18s %-6s %-24s %s  %s\n' ROLE SEAT SESSION STATE TURN WORKDIR EXE
   # WORKDIR and EXE are shown as log_field shows a field (#561): a control or bidi character in a seat's folder or
   # in the state folder (where the claude copy is) would act on the terminal. What is used is the path itself.
@@ -2764,19 +2847,17 @@ cmd_status() {
       printf '%-5s %-36s %-18s %-6s %-24s %s  %s\n' "$r" "$(title "$r")" "$sess" down - "$where" -
     fi
   done
-  # STATE says up for any session with the seat's name. One that is another team's (foreign_session)
-  # gets a notice, since up, down, say, flush, attach, view and titles will all refuse it: the
-  # reader learns that here, before a say. status still only reads, and asks this only of a session
-  # that is there: for a seat that is down, and when tmux cannot be reached at all, it makes no call
-  # but has-session and seat_sid's display-message, which only read (a case of the tests' tmux guard
-  # holds status to that).
-  for r in $ROLES; do
-    alive "$r" || continue
-    d=$(foreign_session "$r"); if [ -z "$d" ]; then own="$own $r"; else echo "NOTICE $r: $d"; fi
-  done
+  # The notices for sessions that are another team's, from the loop above the table.
+  printf '%s' "$foreign"
   # This team's running seats whose team file or prompt files changed since their start (#331). No tmux call
   # more: the loop above already asked which sessions are this team's.
   drift_notices $own
+  # A claude process at work in a seat's worktree off its pane (#928): a background session, which status's table,
+  # say and down do not see. A notice only: nothing is stopped or changed.
+  local bgl bgrc=0
+  # shellcheck disable=SC2086 # the role lists are split on purpose
+  bgl=$(BG_OWN=$own bg_sessions $ROLES) || bgrc=$?
+  bg_report NOTICE "Status, say and down do not reach it." "$bgrc" "$bgl"
   # This team's seats that the team file no longer names (#412): down --yes stops them.
   local lo_id lo_r lo_fx lo_s
   while IFS=$'\t' read -r lo_id lo_r lo_fx lo_s; do
@@ -2908,11 +2989,11 @@ EOF
 # before. Nothing is typed into any seat: status only reads. The attach command names the team file (-c): the
 # owner runs status as fabrikito -c teams/<team>.yaml status, with no TEAM_CONFIG, and attach without -c reads
 # teams/team.yaml, another team's file or none (tl on #887).
+# status_not_at_box <role>...: the roles are this team's running seats, as cmd_status found them (foreign_session
+# asked once there, #889), so no session is asked again here.
 status_not_at_box() {
   local r st out=""
-  for r in $ROLES; do
-    alive "$r" || continue
-    [ -z "$(foreign_session "$r")" ] || continue
+  for r in "$@"; do
     st=$(box_state "$r")
     case ${st%%	*} in empty|text) ;; *) out="$out$r: not at its input box: $SELF_Q -c $CONFIG_Q attach $r"$'\n' ;; esac
   done
@@ -3053,6 +3134,83 @@ seat_claude_pid() {
     awk '{ p = $1; sub(/^[ \t]*[0-9]+[ \t]+/, ""); if ($0 ~ /(^|\/)claude(\.exe)?$/) { print p; exit } }')
   [ -n "$pid" ] || return 2
   echo "$pid"
+}
+
+# bg_sessions <role>...: the claude processes at work in a seat's worktree that are not on the seat's pane (#928),
+# one line each, "<role> <pid> <tty>" (tty as ps gives it: ?? or ? for none), for each role given whose workdir is
+# a worktree. A Claude Code background session (agent view: /bg, the detach key, claude --bg) runs under Claude
+# Code's supervisor (one per config folder), off the pane, so status, say and down do not reach it; this finds it by
+# its working folder instead. A claude process is one whose name (comm) is claude, a path ending in /claude, or claude
+# and a word (Claude Code names its background processes "claude bg-spare", "claude bg-pty-host"), this user's
+# only. A "bg-pty-host" is left out: it holds the terminal of the session below it, which is the one named. Seen on
+# Claude Code 2.1.316 (#928): a session moved with /bg runs as "claude bg-spare" under a "claude bg-pty-host", one
+# started there by the supervisor as the claude executable's path under one, each on a terminal of the host's own.
+# So the kind is "bg" (a background session) when the parent is such a host, the name has a bg- word, or there is no
+# terminal; else "term" (another claude session, on a terminal of its own). The seat's own pane is left out by its
+# tty, for a seat that is up and this team's (BG_OWN, set by the caller: a session with the seat's name that is
+# another team's has no pane of ours). Lines "<role> <pid> <tty> <kind>". Status 0 with nothing when no claude process
+# runs; otherwise cwd_list's status when it gave no answer (2, or 4 for no lsof). A seat whose worktree path cannot be
+# matched in that list (cwd_form) gets a line "<role> unmatched - -". It only reads: ps, lsof or /proc, and
+# display-message for each pane's tty.
+bg_sessions() {
+  local r d p cands snap rc=0 users pid t tg tty
+  cands=$(ps -U "$(id -u)" -o pid=,ppid=,tty=,comm= 2>/dev/null |
+    awk '{ p = $1; pp[p] = $2; t[p] = $3; c = $0; sub(/^[ \t]*[0-9]+[ \t]+[0-9]+[ \t]+[^ \t]+[ \t]+/, "", c); n[p] = c; o[++k] = p }
+      END {
+        for (i = 1; i <= k; i++) {
+          p = o[i]; c = n[p]
+          if (c !~ /(^|\/)claude(\.exe)?([ \t]|$)/ || c ~ /[ \t]bg-pty-h/) continue
+          kind = (n[pp[p]] ~ /[ \t]bg-pty-h/ || c ~ /[ \t]bg-/ || t[p] ~ /^\?+$/) ? "bg" : "term"
+          print p, t[p], kind
+        }
+      }')
+  [ -n "$cands" ] || return 0
+  snap=$(cwd_list) || return $?
+  for r in "$@"; do
+    [ "$(wtype "$r")" = worktree ] || continue
+    d=$(workdir "$r")
+    [ -d "$d" ] || continue
+    rc=0; p=$(cwd_form "$d") || rc=$?
+    [ "$rc" -eq 0 ] || { echo "$r unmatched - -"; continue; }
+    users=$(printf '%s\n' "$snap" | cwd_match "$p") || continue
+    [ -n "$users" ] || continue
+    tty=""
+    case " ${BG_OWN:-} " in
+      *" $r "*) tg=$(seat_t "$r") && tty=$(tmux_call display-message -p -t "$tg" '#{pane_tty}' 2>/dev/null) || tty="" ;;
+    esac
+    tty=${tty#/dev/}
+    for pid in $users; do
+      t=$(printf '%s\n' "$cands" | awk -v p="$pid" '$1 == p { print $2, $3; exit }')
+      [ -n "$t" ] || continue
+      [ -z "$tty" ] || [ "${t% *}" != "$tty" ] || continue
+      echo "$r $pid $t"
+    done
+  done
+}
+
+# bg_line <role> <pid> <tty> <kind> <what down does>: the words for one of bg_sessions' lines.
+bg_line() {
+  local how
+  if [ "$4" = bg ]; then how="off its pane: a Claude Code background session (agent view)"
+  else how="on $(log_field "$3"), not the seat's pane: another claude session"; fi
+  echo "$1: claude process $2 works in its worktree, $how. $5 Claude Code's own \`claude agents\` lists background sessions, and \`claude stop <id>\` ends one."
+}
+
+# bg_report <lead> <what down does> <bg_sessions' status> <its lines>: one line for each process bg_sessions found,
+# after <lead> (NOTICE in status, note: in down), and a note for a seat it could not look in, or for no answer.
+bg_report() {
+  local r p t k
+  if [ "$3" -ne 0 ]; then
+    echo "note: could not look for claude processes in the seats' worktrees that are off their panes (background sessions, which down does not stop): $(cwd_why "$3")"
+    return 0
+  fi
+  while read -r r p t k; do
+    case $p in
+      '') ;;
+      unmatched) echo "note: $r: could not look for claude processes in its worktree that are off its pane: $(cwd_why 3)" ;;
+      *) echo "$1 $(bg_line "$r" "$p" "$t" "$k" "$2")" ;;
+    esac
+  done <<<"$4"
 }
 
 # address_clear <role>: the seat's address record (#333), which its SessionStart hook writes and the tag hook
@@ -4607,6 +4765,11 @@ cmd_down() {
     a=$(foreign_session "$r"); [ -z "$a" ] || die "refusing to stop seats: $a"
   done
   [ -n "$named" ] && lo="" || lo=$(leftover_sessions)
+  # A claude process at work in a named seat's worktree off its pane (#928): read before the kills, since the pane's
+  # own claude goes with its session, and said after them. down stops nothing but the seats' tmux sessions.
+  local bgl="" bgrc=0
+  # shellcheck disable=SC2086 # the role list is split on purpose
+  bgl=$(BG_OWN=$roles bg_sessions $roles) || bgrc=$?
   # down's mark for the watcher (#324): written before the kills when they will leave nothing of the team's
   # running (no seat, and no leftover session: one a named down leaves alone keeps an own server alive, tl on
   # #632), so a server that ends with the last of them is recorded as stopped by down, and by whom. A down that
@@ -4703,6 +4866,9 @@ cmd_down() {
       fi
     fi
   fi
+  # The background sessions found above (#928): down neither stops nor ends them.
+  if [ $yes -eq 1 ]; then bg_report note: "down does not stop it." "$bgrc" "$bgl"
+  else bg_report note: "down --yes would not stop it." "$bgrc" "$bgl"; fi
   # A dry run says what --yes would do with the team key, by key_remove's own tests (a linked folder is left alone).
   [ -n "$named" ] || [ $yes -eq 1 ] || cfg key remove --dry-run
   if [ $DOWN_MARKED = 1 ] || [ $DOWN_KEY = 1 ]; then
@@ -5056,7 +5222,7 @@ case ${1:-} in up | status | view | titles | say | flush | attach | migrate | do
 case "${1:-}" in
   check) cmd_check ;;
   up) shift; cmd_up "$@" ;;
-  status) cmd_status ;;
+  status) shift; cmd_status "$@" ;;
   view) shift; cmd_view "$@" ;;
   titles) shift; cmd_titles "$@" ;;
   say) shift; cmd_say "$@" ;;

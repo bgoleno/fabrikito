@@ -464,6 +464,18 @@ What the rules cannot do:
 - Seats push with `git push origin <branch>:<branch>` on a branch cut with `--no-track`. A branch cut
   with `git switch -c <branch> origin/main` has the base as its upstream, so under
   `push.default=upstream` a bare `git push`, or even `git push origin <branch>`, would push to the base.
+- **An accepted risk: a seat's background session** ([#928](../../../issues/928)). Claude Code's agent
+  view (`/bg`, the detach key, `claude --bg`) moves a session to Claude Code's supervisor (one per config
+  folder), off the seat's pane, where it keeps working after the pane and `down` are gone. The owner keeps
+  background sessions allowed, so nothing turns agent view off. Such a session keeps the seat's
+  `--settings` and so its permission rules. The flags Claude Code's docs list as carried over do not
+  include the `--append-system-prompt` that carries the team instructions. The docs do not say it is
+  dropped, and #928's live check did not test it, so take it that the session may lack them. A session
+  started with `claude --bg` keeps none of the seat's flags. `say` types into the pane, not into
+  it, and `down` does not stop it. `status` names each claude process at work in a seat's worktree off
+  its pane, and `down` says it does not stop one; ending one is Claude Code's own `claude stop <id>`
+  ([Troubleshooting](troubleshooting.md)). The setting `disableAgentView` turns agent view off, for a
+  team that wants it off.
 
 The [sandbox](https://code.claude.com/docs/en/sandboxing) is the OS-level control that would hold
 whatever the command text, but the launcher does not turn it on: seats run without one unless settings
@@ -527,7 +539,7 @@ tools (Claude in Chrome) where they are on. A seat loads none of them unless the
 - **What stops `up` and `check`:** a name in `mcp:` that `mcp_servers` does not have; a grant beside a deny
   that takes all of that server's tools (`mcp__*` or `mcp__<server>__*`, in the team's `permissions` or the
   role's), since the seat would start the server and have none of its tools; a server named `inherit`,
-  `browser` or `claude-in-chrome`, or with a character outside letters, digits, `-` and `_`, a double
+  `browser`, `claude-in-chrome` or after an [account tool](#account-tools-a-seat-is-granted), or with a character outside letters, digits, `-` and `_`, a double
   underscore, or an underscore at either end; `mcp_no_ask` without the `browser` grant; `--mcp-config`,
   `--strict-mcp-config`, `--chrome` or `--no-chrome` in `args`; and, unless every role says `mcp: inherit`,
   an `--agents` value in `args` whose agent defines a server inside its `mcpServers`. Claude Code's
@@ -537,6 +549,13 @@ tools (Claude in Chrome) where they are on. A seat loads none of them unless the
   one that does not parse as JSON (a trailing comma, an unpaired high surrogate escape, more than 100 levels
   of nesting) or is not a JSON object, and one with an `mcpServers` that holds a definition at the top of the
   value, beside the agents (so no agent can be named `mcpServers`).
+- **What does not stop a running team.** `down`, `status`, `say`, `flush`, `attach`, `view`, `titles` and
+  `notify` read no MCP data: only `up` writes a seat's MCP config. When the file of a running team gains a
+  value this check refuses (a grant, a server's name or definition, `mcp_no_ask`, an `--agents` value), they
+  print the first such refusal as a `warning:` and go on, so the team can still be listed, messaged and
+  stopped ([#933](../../../issues/933)). `up`, `migrate`, `check` and `pause` refuse it as before. One of the
+  four flags in `args`, and a key of the wrong shape (an `mcp:` that is neither `inherit` nor a list, an
+  `mcp_servers` that is not a mapping), still stop every command, as any other refusal of the team file does.
 
 Checked on Claude Code 2.1.316, with throwaway servers, in seats started by `up` in `bypassPermissions`:
 a granted seat called its server's tool, the seat beside it had no such tool, and an ask on a tool held in
@@ -547,10 +566,46 @@ gets both. Not checked: the ask on the browser tools themselves, `mcp: inherit` 
 seat or in a `url` (it was checked in the `args` and `env` of a server, in a session started by hand), and
 any other version.
 
+### Account tools a seat is granted
+
+Claude Code has built-in tools that act through your claude.ai account without a tool server: `Artifact`
+(publish a page), `ArtifactData` and `ArtifactComments` (write to a page's data and comments),
+`RemoteTrigger` (start or manage a cloud agent), `SendToProject` and `SendToProjectContext` (send to a
+project), and `DesignSync` (read, create and write a design-system project). Each is outward-facing, and
+neither `--strict-mcp-config` nor the `mcp__*` deny reaches them, so a seat gets a plain deny on each one by
+name unless the team file grants it ([#897](../../../issues/897)). The list is these seven names, fixed in
+fabrikito: an account tool a later Claude Code adds is not denied until it is added there, so the default is
+not a complete list.
+
+- **Granting one.** Name it in the role's `mcp:` list, as written above, beside any servers and `browser`:
+  `mcp: [Artifact]`, one line per seat. That seat has no deny on it; the other six stay denied, and so does
+  every tool server the list does not name. The names are Claude Code's, in its case: `artifact` is not one,
+  and stops `up` and `check` as an unknown server. No server may be named after one.
+- **`check`** shows each seat's account tools on its `tools:` line, under its `mcp  :` line: `none`, the
+  granted names, or `inherit`.
+- **`mcp: inherit`** adds no deny on them either: the seat has them as a session of your own would, and only
+  its deny rules limit them.
+- **A team file written before this keeps working,** and gets the default at its next `up`. A team-level
+  `deny` on these names (the rule to add until fabrikito denied them) stays valid beside fabrikito's own; to
+  grant one to a role, take its name out of that `deny` first, since a grant beside a deny of the same name
+  (or of `Name(*)`, which Claude Code reads as the whole tool, or of a glob with no specifier that matches
+  the name, such as `Artifact*`) stops `up` and `check`. An `allow` or `ask` of
+  the team's on one of them, in a seat with no grant, is dropped beside the deny, and `check` names each such
+  `allow` in a `note` with the line to add. A deny with another specifier, such as `RemoteTrigger(...)`,
+  beside a grant narrows the tool and is kept.
+- **What the deny does,** seen live in `bypassPermissions` (Claude Code 2.1.316): a tool denied by name is not
+  in the session at all. It is not in the tool list, and a tool search finds no match for it, so the seat
+  cannot call it. A seat granted `Artifact` and `RemoteTrigger` had both, and only those two of the six
+  checked. In print mode (`claude -p`) Claude Code offers none of the `Artifact` tools, whatever the grant.
+  `DesignSync` was added to the list after that run and was not run live; its deny is the same plain rule.
+- **A known gap: the `Agent` tool's remote isolation.** Where an account offers it, the `Agent` tool can start
+  its agent remotely, as a cloud agent, through the account. The deny rules match tool names, not a tool's
+  options, so this default does not block it: a seat that is allowed the `Agent` tool can use it. It was not
+  checked live. This is the owner's decision on #897: the gap is named here, and no rule is added for it.
+
 A grant decides what the seat's own session loads when it starts. Like the other rules it is an accident
 guard: it does not limit what a granted server can reach once it runs, nor what a command the seat runs
-can start. Claude Code's built-in tools that act on your account without a tool server are not part of a
-grant ([#897](../../../issues/897)).
+can start.
 
 ## The owner's notifier
 

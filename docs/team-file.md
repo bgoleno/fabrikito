@@ -141,8 +141,10 @@ the reference for each key, and the file to copy.
   name (letters, digits, `-` and `_`, no double underscore, no underscore at either end) to a definition in
   the shape of an entry of a `.mcp.json` file, with a `command` or a `url`; write `${VAR}` for a secret,
   never its value. A role's `mcp:`
-  is a list of those names, with `browser` for the browser tools, or the word `inherit` for everything your
-  own Claude Code configuration loads. `roles.<id>.mcp_no_ask: [browser]` takes away the ask that comes with
+  is a list of those names, with `browser` for the browser tools and the names of Claude Code's account tools
+  (`Artifact`, `ArtifactData`, `ArtifactComments`, `RemoteTrigger`, `SendToProject`, `SendToProjectContext`, `DesignSync`,
+  denied to a seat unless named, [#897](../../../issues/897)), or the word `inherit` for everything your own
+  Claude Code configuration loads. `roles.<id>.mcp_no_ask: [browser]` takes away the ask that comes with
   the `browser` grant. A team file without these keys keeps working, with no server in any seat. `check`
   lists each seat's grant, and a seat picks up a change at its next `up`: see
   [Safety](safety.md#tool-servers-a-seat-is-granted).
@@ -223,6 +225,11 @@ the reference for each key, and the file to copy.
   marker or that review goes ([#616](../../../issues/616)). With no holder at all, the rules still name
   `sec`, and `check` warns, since no seat can then write a triage record.
   `check` names the holders and each seat's access. See [Second security seat](safety.md#second-security-seat).
+- `idle_on_stop` (per role): `true` or `false`, off by default; `teams/example.yaml` sets it on `em`. When that
+  seat ends a turn and the list of seats without work holds an entry it has not been shown, its stop is sent
+  back once with the list ([#317](../../../issues/317)). `display.idle_recheck` (default `60m`, at least one
+  minute) is how long after it showed a blocked seat it shows that seat again. See
+  [The reminder on the manager's stop](workflow.md#the-reminder-on-the-managers-stop).
   A role added while the team runs is started by the next `up`, but the seats already running do not
   know it until they are restarted: see [What `up` does](how-it-works.md#what-up-does), step 4.
 - `review` (optional): `review.knowledge` lists the role ids that review a pull request that changes a
