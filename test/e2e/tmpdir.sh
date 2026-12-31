@@ -148,6 +148,51 @@ out=$(TEAM_STATE_DIR=$T/state-ta $S -c $T/td-ta.yaml up --no-view 2>&1); rc=$?
 out=$($S -c $T/td-ta.yaml check 2>&1); rc=$?
 [ $rc -ne 0 ] && echo "$out" | grep -qF "$TL/claude is not a real folder" && ok "check refuses a symlink at the temp folder's claude/" || { bad "check with a link at claude/ (rc=$rc)"; echo "$out" | tail -2; }
 rm "$TL/claude"; rm -rf "$TD"; ! tmux has-session -t '=ta-w1' 2>/dev/null || tmux kill-session -t '=ta-w1'
+# A temp folder this shell cannot enter (#940): by its mode here, which stands in for a macOS privacy grant the
+# shell lacks. The mount proof enters the deepest folder of the path that is there (cd -P) and asked df about the
+# empty path that left, so check stopped on two shell errors (cd:, df:) and said nothing of its own. check now
+# gives a notice naming the seat and the folder, skips that proof and goes on; up, which would make the folder,
+# still refuses before any seat starts. A user that enters a folder of mode 000 (root) cannot make the state:
+# skipped then. The mode is put back straight after each command, so nothing here leaves a folder the run
+# cannot remove.
+mkdir -p "$TL"; chmod 700 "$TD/ta" "$TL"
+td_team ta "$TL" '  w2: { title: X, workdir: { type: project, path: '$T'/proj }, prompt_text: "p" }'
+n940a="check with a temp folder of mode 000 gives a notice naming the seat and the folder, prints no shell error and goes on to valid (#940)"
+n940b="check with a temp folder below a folder of mode 000 names that folder and the temp folder in its notice (#940)"
+n940c="check with a temp folder not made yet below a folder of mode 000 gives the same notice (#940)"
+n940u="up refuses a temp folder it cannot enter before any seat starts, saying so, with no df error, and changes nothing there (#940)"
+td940_tail="so check did not see where that temp folder leads (the volume it is on, and a link at its claude/). up checks both again before it makes anything."
+# Below a folder it cannot enter, check sees no link at the temp folder either, nor in a folder between.
+td940_ptail="so check did not see where that temp folder leads (the volume it is on, and any link below the folder it cannot enter). up checks both again before it makes anything."
+# up's refusal, as a whole line: the stop is the proof's, not an earlier refusal of up, and it gives the cause
+# (on the base up ended at df's error, with no line of its own).
+td940_up="error: cannot enter temp folder $TL or a folder above it (the line above says why), so up cannot prove it is on the storage volume $VOL"
+td940_sh() { printf '%s\n' "$1" | grep -qE '(^|: )(cd|df): '; } # a shell's or df's own error line
+chmod 000 "$TL"
+if ( cd "$TL" ) 2>/dev/null; then
+  chmod 700 "$TL"
+  for n in "$n940a" "$n940b" "$n940c" "$n940u"; do skip "$n" "this user enters a folder of mode 000"; done
+else
+  out=$($S -c $T/td-ta.yaml check 2>&1); rc=$?
+  uout=$(TEAM_STATE_DIR=$T/state-ta $S -c $T/td-ta.yaml up --no-view 2>&1); urc=$?; umode=$(fs_mode "$TL")
+  chmod 700 "$TL"
+  [ $rc -eq 0 ] && echo "$out" | grep -qxF "NOTICE w1: this shell cannot enter the seat's temp folder $TL (denied), $td940_tail" && ! td940_sh "$out" \
+    && echo "$out" | grep -qxF "  w2    (inherit)" && [ "$(echo "$out" | tail -1)" = "valid." ] && [ -z "$(ls -A "$TL")" ] \
+    && ok "$n940a" || { bad "check with a temp folder of mode 000 (rc=$rc)"; echo "$out" | grep -E '^NOTICE|(^|: )(cd|df): ' | tail -3; echo "$out" | tail -1; }
+  [ $urc -ne 0 ] && echo "$uout" | grep -qxF "$td940_up" && ! echo "$uout" | grep -qE '(^|: )df: ' && [ "$umode" = 0 ] && [ -z "$(ls -A "$TL")" ] && ! tmux has-session -t '=ta-w1' 2>/dev/null && ! tmux has-session -t '=ta-w2' 2>/dev/null \
+    && ok "$n940u" || { bad "up with a temp folder of mode 000 (rc=$urc, mode $umode)"; echo "$uout" | tail -3; }
+  chmod 000 "$TD/ta"
+  out=$($S -c $T/td-ta.yaml check 2>&1); rc=$?
+  chmod 700 "$TD/ta"
+  [ $rc -eq 0 ] && echo "$out" | grep -qxF "NOTICE w1: this shell cannot enter $TD/ta (denied), a folder on the path of the seat's temp folder $TL, $td940_ptail" && ! td940_sh "$out" \
+    && [ "$(echo "$out" | tail -1)" = "valid." ] && ok "$n940b" || { bad "check with a temp folder below a folder of mode 000 (rc=$rc)"; echo "$out" | grep -E '^NOTICE|(^|: )(cd|df): ' | tail -3; echo "$out" | tail -1; }
+  rmdir "$TL"; chmod 000 "$TD/ta"
+  out=$($S -c $T/td-ta.yaml check 2>&1); rc=$?
+  chmod 700 "$TD/ta"
+  [ $rc -eq 0 ] && echo "$out" | grep -qxF "NOTICE w1: this shell cannot enter $TD/ta (denied), a folder on the path of the seat's temp folder $TL, $td940_ptail" && ! td940_sh "$out" \
+    && [ "$(echo "$out" | tail -1)" = "valid." ] && [ ! -e "$TL" ] && ok "$n940c" || { bad "check with a temp folder not made yet below a folder of mode 000 (rc=$rc)"; echo "$out" | grep -E '^NOTICE|(^|: )(cd|df): ' | tail -3; echo "$out" | tail -1; }
+fi
+rm -rf "$TD"; ! tmux has-session -t '=ta-w1' 2>/dev/null || tmux kill-session -t '=ta-w1'; ! tmux has-session -t '=ta-w2' 2>/dev/null || tmux kill-session -t '=ta-w2'
 # A link in any folder above the temp folder, below the volume (#251): mkdir -p and chmod follow it as they
 # follow one at the folder, so the seat's folder would be wherever it leads, another team's included, while
 # check shows the path as written. check and up refuse it, naming the link, and nothing reaches its target.
