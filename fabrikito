@@ -1245,14 +1245,16 @@ require_volume() {
 # The mount proof enters the deepest folder of the path that is there (deepest_real_dir: cd -P). One this shell
 # cannot enter (the folder's mode, or on macOS a privacy grant the shell lacks) is a result of its own (#940):
 # there is no real path to ask df about, and df asked about '' failed, which stopped check on two shell errors
-# (cd:, df:) before it said anything of its own. Both callers name the role as $2. check, which makes nothing,
-# gets a notice for that seat in place of the proof (tmpdir_noenter_notice) and goes on, because up proves the
-# folder again before it makes anything. up ($3 is "up") stops here, with one line of its own that names the seat
-# and the folder in the notice's words (#951): cd's own line, which named the folder but no seat, no longer
-# reaches its output, and its reason is the word in the brackets. The same for a df that fails on a folder the
-# shell did enter: under set -e up ended at df's line, with none of its own. check's read of df is as it was.
+# (cd:, df:) before it said anything of its own. Both callers name the role as $2 and themselves as $3. check,
+# which makes nothing, gets a notice for that seat in place of the proof (tmpdir_noenter_notice) and goes on,
+# because up proves the folder again before it makes anything. up stops here, with one line of its own that names
+# the seat and the folder in the notice's words (#951): cd's own line, which named the folder but no seat, no
+# longer reaches its output, and its reason is the word in the brackets. The same for a df that fails on a folder
+# the shell did enter: under set -e up ended at df's line, with none of its own. check's read of df is as it was.
+# Only the word "check" as $3 gets the notice. Any other word, or none, refuses as up does, so a caller that
+# leaves the word out cannot go on without the proof (sec on #951's pull request).
 tmpdir_on_volume() {
-  local t=$1 role=$2 by=${3:-check} d on rest part real
+  local t=$1 role=$2 by=${3:-up} d on rest part real
   # team_config.rb refused a folder outside the volume; this walk counts on it, so it says so if not.
   case $t in "${VOLUME%/}"/?*) ;; *) die "temp folder $(log_field "$t") is not inside the storage volume $(log_field "$VOLUME")" ;; esac
   d=${VOLUME%/} rest=${t#"${VOLUME%/}"/}/claude
@@ -1269,14 +1271,14 @@ tmpdir_on_volume() {
     [ -e "$d" ] || break
   done
   if ! real=$(deepest_real_dir "$t" 2>/dev/null); then
-    [ "$by" = up ] || { tmpdir_noenter_notice "$role" "$t"; return 0; }
+    [ "$by" != check ] || { tmpdir_noenter_notice "$role" "$t"; return 0; }
     tmpdir_noenter_words "$t"
     die "$role: this shell cannot enter $NOENTER_WHAT, so up cannot see where that temp folder leads (the volume it is on, and $NOENTER_UNSEEN), and starts no seat"
   fi
-  if [ "$by" = up ]; then
-    on=$(mount_of "$real" 2>/dev/null) || die "$role: df failed on the path of the seat's temp folder $(log_field "$t"), so up cannot prove which volume it is on, and starts no seat"
-  else
+  if [ "$by" = check ]; then
     on=$(mount_of "$real")
+  else
+    on=$(mount_of "$real" 2>/dev/null) || die "$role: df failed on the path of the seat's temp folder $(log_field "$t"), so up cannot prove which volume it is on, and starts no seat"
   fi
   [ "$on" = "$VOLUME" ] || die "temp folder $t is on '$on', not on the storage volume $VOLUME"
 }
@@ -2166,8 +2168,9 @@ EOF
   for r in $ROLES; do
     t=$(cfg role "$r" tmpdir)
     if [ -n "$t" ]; then printf '  %-5s %s\n' "$r" "$(log_field "$t")"; else printf '  %-5s %s\n' "$r" "(inherit)"; fi
-    # With the role: a folder this shell cannot enter is a notice for that seat here, not a stop (#940).
-    if [ -n "$t" ] && [ "$on" = mounted ]; then tmpdir_on_volume "$t" "$r"; fi
+    # With the role and "check": a folder this shell cannot enter is a notice for that seat here, not a stop
+    # (#940). Without that word the proof refuses, as it does for up.
+    if [ -n "$t" ] && [ "$on" = mounted ]; then tmpdir_on_volume "$t" "$r" check; fi
   done
   echo "(inherit = no roles.<id>.tmpdir: the seat takes TMPDIR and CLAUDE_CODE_TMPDIR from whatever started it)"
   echo
