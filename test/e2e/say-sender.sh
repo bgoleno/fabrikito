@@ -156,10 +156,10 @@ waitfile $XLOG "$n"; sleep 1
 # 4. live-test addressed to the default server is refused before say runs any tmux command: TMUX and
 # TMUX_TMPDIR unset, and a stand-in tmux first on PATH that records every call and runs none. The team
 # file here is a throwaway one, which say refuses on the default server anyway (#105), so
-# --default-socket lets say past that guard to show that live-test is refused on its own.
+# --real-team lets say past that guard to show that live-test is refused on its own.
 mkdir -p $T/rec && printf '#!/bin/sh\necho "tmux $*" >> %s/rec.log\nexit 1\n' "$T" > $T/rec/tmux && chmod +x $T/rec/tmux; rm -f "$T/rec.log"
 n=$(wc -l < $T/state/messages.log)
-out=$(env -u TMUX -u TMUX_TMPDIR PATH="$T/rec:$PATH" TEAM_ROLE=live-test $S -c $T/team.yaml say --default-socket w1 "live-test to the default server" 2>&1); rc=$?
+out=$(env -u TMUX -u TMUX_TMPDIR PATH="$T/rec:$PATH" TEAM_ROLE=live-test $S -c $T/team.yaml say --real-team w1 "live-test to the default server" 2>&1); rc=$?
 [ $rc -ne 0 ] && [ ! -e $T/rec.log ] && lastlog live-test w1 'live-test to the default server' && echo "$out" | grep -q "default tmux server" &&
   ok "TEAM_ROLE=live-test addressed to the default tmux server is refused before any tmux command, logged NOT-DELIVERED" || { bad "live-test on the default server (rc=$rc)"; echo "$out"; cat $T/rec.log 2>&1; tail -1 $T/state/messages.log; }
 # 4b. When the socket path cannot be resolved, say cannot tell whether it addresses the default server,
@@ -171,14 +171,14 @@ printf '#!/bin/sh\ncase "$1 $2" in "-e "*"File.realpath(p).b"*) case "$4" in "%s
 ss_s='p = ARGV[0]; (File.realpath(p).b rescue nil); print 1'
 [ -z "$(PATH=$T/norp:$PATH ruby -e "$ss_s" -- "$T/tmux/" 2>/dev/null)" ] && [ "$(PATH=$T/norp:$PATH ruby -e "$ss_s" -- /)" = 1 ] && ss_norp=1 || ss_norp=0
 rm -f "$T/rec.log"; n=$(wc -l < $T/state/messages.log)
-out=$(env -u TMUX TMUX_TMPDIR=$T/tmux PATH="$T/rec:$T/norp:$PATH" TEAM_ROLE=live-test $S -c $T/team.yaml say --default-socket w1 "live-test, socket path not resolved" 2>&1); rc=$?
+out=$(env -u TMUX TMUX_TMPDIR=$T/tmux PATH="$T/rec:$T/norp:$PATH" TEAM_ROLE=live-test $S -c $T/team.yaml say --real-team w1 "live-test, socket path not resolved" 2>&1); rc=$?
 [ $ss_norp = 1 ] && [ $rc -ne 0 ] && [ ! -e $T/rec.log ] && lastlog live-test w1 'live-test, socket path not resolved' && echo "$out" | grep -qF "could not be resolved" && echo "$out" | grep -qF "$T/tmux/tmux-$(id -u)/default" &&
   ok "TEAM_ROLE=live-test is refused before any tmux command when the tmux socket path cannot be resolved, naming the path" || { bad "live-test with a socket path real_path cannot resolve (stand-in=$ss_norp rc=$rc)"; echo "$out"; cat $T/rec.log 2>&1; tail -1 $T/state/messages.log; }
 # 4c. A TMUX whose socket part is empty (it starts with a comma) is ignored by tmux, which then takes
 # TMUX_TMPDIR, or /tmp (#469). With TMUX_TMPDIR unset that is the default server: live-test is refused
 # as in 4. With the run's private TMUX_TMPDIR it is that server, and the message is delivered to w1 there.
 rm -f "$T/rec.log"
-out=$(env -u TMUX_TMPDIR TMUX=,1,0 PATH="$T/rec:$PATH" TEAM_ROLE=live-test $S -c $T/team.yaml say --default-socket w1 "live-test, empty TMUX socket part" 2>&1); rc=$?
+out=$(env -u TMUX_TMPDIR TMUX=,1,0 PATH="$T/rec:$PATH" TEAM_ROLE=live-test $S -c $T/team.yaml say --real-team w1 "live-test, empty TMUX socket part" 2>&1); rc=$?
 [ $rc -ne 0 ] && [ ! -e $T/rec.log ] && lastlog live-test w1 'live-test, empty TMUX socket part' && echo "$out" | grep -q "default tmux server" &&
   ok "TEAM_ROLE=live-test with a TMUX whose socket part is empty and TMUX_TMPDIR unset is refused before any tmux command (tmux takes the default server)" || { bad "live-test with TMUX=,1,0 and TMUX_TMPDIR unset (rc=$rc)"; echo "$out"; cat $T/rec.log 2>&1; tail -1 $T/state/messages.log; }
 n=$(wc -l < $T/state/messages.log); k=$(wc -c < $T/keys-w1.log)

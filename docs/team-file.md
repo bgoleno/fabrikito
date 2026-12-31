@@ -96,10 +96,10 @@ the reference for each key, and the file to copy.
   started before the hex copy was stored is compared by the path: on those tmux versions, with such a
   state folder, the team's commands stop at it as at another team's, until it restarts or is handed
   over with the command the refusal prints, which sets both.
-- `sessions.tmux_server` ([#320](../../../issues/320)): which tmux server the seats run on.
-  - `default` (also when the key is absent): the server a plain `tmux` reaches from the shell that
-    runs fabrikito, as before.
-  - `own`: a server of the team's own, at the socket `<state>/tmux/server`. Every command finds it from
+- `sessions.tmux_server` ([#320](../../../issues/320), [#323](../../../issues/323)): which tmux server
+  the seats run on.
+  - `own` (also when the key is absent, since 0.5.0): a server of the team's own, at the socket
+    `<state>/tmux/server`. Every command finds it from
     its state folder alone (the team file's, or the one `TEAM_STATE_DIR` names), whatever `TMUX` or
     `TMUX_TMPDIR` say, so `down` finds the seats only in the state folder `up` used. A
     `tmux kill-server` run against another server, the default one or another team's, ends none of the
@@ -109,15 +109,22 @@ the reference for each key, and the file to copy.
     is a link, not a folder, not yours, open to others, or holds a link named `server`
     ([Troubleshooting](troubleshooting.md#check-or-up-stops-refusing-to--with-sessionstmux_server-own)).
     A team file outside `teams/` runs in this mode only with a state folder of its own, or with
-    `--default-socket`, which runs it on the server in its state folder: for a copy of a real team's
+    `--real-team`, which runs it on the server in its state folder: for a copy of a real team's
     file, the real team's server ([Throwaway teams](commands.md#throwaway-teams)).
+    Reach the server yourself with `tmux -S <the socket check prints>`, for example
+    `tmux -S <socket> ls`.
+  - `default`: the server a plain `tmux` reaches from the shell that runs fabrikito, as before 0.5.0,
+    when it was also the value with no key. A team file that leaves the key out moved to its own server
+    in 0.5.0: stop such a team with the old version before you upgrade
+    ([Release notes: 0.5.0](release-0.5.0.md)).
 
   Keep `sessions.prefix` unique on the machine in either mode: Claude Code's `SendMessage` addresses a
   seat by its session name across every server. To switch a running team from one server to the other,
   run `down` first, then change the key and run `up`. Each command looks on the server the key names,
-  so with the key changed under running seats it does not find them. `up` then stops at the running
-  seats' worktrees and starts no seat; only a seat that works in a project folder would get a second
-  session beside the running one ([The commands](commands.md#the-commands)). Two team files in `teams/` with one state folder (the same `team:` and no `state:`, or
+  so with the key changed under running seats it does not find them. `up` then starts no seat at all
+  when a seat it would start has a worktree that a running seat works in; only when every seat it would
+  start works in a project folder does it start them, each a second session beside the running one
+  ([The commands](commands.md#the-commands)). Two team files in `teams/` with one state folder (the same `team:` and no `state:`, or
   one `state:`) share one team's records and, in this mode, one server: `check` names the other file.
 - **Removing or renaming a role, or changing `sessions.prefix` or a role's `session`,** changes the
   session names the file gives, while the seats started from the old file keep running under their old
@@ -224,6 +231,11 @@ the reference for each key, and the file to copy.
   marker or that review goes ([#616](../../../issues/616)). With no holder at all, the rules still name
   `sec`, and `check` warns, since no seat can then write a triage record.
   `check` names the holders and each seat's access. See [Second security seat](safety.md#second-security-seat).
+- `idle_on_stop` (per role): `true` or `false`, off by default; `teams/example.yaml` sets it on `em`. When that
+  seat ends a turn and the list of seats without work holds an entry it has not been shown, its stop is sent
+  back once with the list ([#317](../../../issues/317)). `display.idle_recheck` (default `60m`, at least one
+  minute) is how long after it showed a blocked seat it shows that seat again. See
+  [The reminder on the manager's stop](workflow.md#the-reminder-on-the-managers-stop).
   A role added while the team runs is started by the next `up`, but the seats already running do not
   know it until they are restarted: see [What `up` does](how-it-works.md#what-up-does), step 4.
 - `review` (optional): `review.knowledge` lists the role ids that review a pull request that changes a

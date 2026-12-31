@@ -69,9 +69,10 @@ rules. Where the two differ, the role prompt wins.
    - `Branch:` its name, cut from the base ref, with the base's current commit
      (`git ls-remote <remote> <base>`).
    - `Needs:` each thing that must be on the base branch before the work can start (a file, a
-     feature, a decision), named for what the work needs from each dependency, with its issue or PR,
-     or "none". Never only "after #A, #B and #C merge": a merged PR or one the work needs nothing
-     from is not a need. Until each need is on the base, the seat waits with `Status: waiting:`.
+     feature, a decision), named for what the work needs from each dependency, and by its issue or PR
+     number where it has one, so the seat can check it, or "none". Never only "after #A, #B and #C
+     merge": a merged PR or one the work needs nothing from is not a need. Until each need is on the
+     base, the seat waits with `Status: waiting:`.
    - `Tools and sources:` files, docs, earlier PRs or reviews to read first; anything to use or avoid.
    - `Boundaries:` what is out of scope; what other seats own or have in flight in these files (seat,
      PR). When the seat works outside its usual role (your role prompt's rule on balancing the load: a

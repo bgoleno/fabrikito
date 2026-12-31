@@ -260,7 +260,7 @@ g TMUX_TMPDIR= -- kill-server
 g TMUX_TMPDIR= "TMUX_GUARD_LOG=$X/gone/refused.log" -- kill-server; refused && [ "$(printf '%s\n' "$err" | wc -l | tr -d ' ')" = 1 ]; check "refused all the same when TMUX_GUARD_LOG cannot be written, with one line printed" $?
 # The launcher's own refusals are found in its output by these words (test/e2e/live.sh, say-sender.sh):
 # a guard that printed them could make one of those cases pass without the launcher refusing anything.
-! printf '%s' "$allerr" | grep -q -e "default tmux server" -e "--default-socket" -e "another tmux server" -e "terminal outside tmux"; check "no message of the guard holds the words the launcher's own refusals are recognised by" $?
+! printf '%s' "$allerr" | grep -q -e "default tmux server" -e "--default-socket" -e "--real-team" -e "another tmux server" -e "terminal outside tmux"; check "no message of the guard holds the words the launcher's own refusals are recognised by" $?
 
 echo "--- test/live-env.sh: run and down give a live test the same guard, for the environment's own folder"
 LE=$X/src/test/live-env.sh

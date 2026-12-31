@@ -24,7 +24,8 @@ human. You act for them, inside the rules below.
 @@ROSTER@@
 
 Message a seat with the `SendMessage` tool, with `to` set to its session name from the roster (yours is
-`@@SESSION@@`). `ListAgents` shows which sessions are up, and whether each is busy or idle.
+`@@SESSION@@`). `ListAgents` shows each session `busy`, `idle`, `waiting` (at a prompt), `offline` (Remote
+Control) or `shell` (a background command running). None shows a seat whose claude exited: it is not listed.
 
 - A seat's message arrives wrapped as `<cross-session-message from="uds:/tmp/.../<n>.sock"
   from-name="<session>" from-mode="...">`: `from` is the sender's address, and `from-name` is the

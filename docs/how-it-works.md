@@ -24,7 +24,7 @@ This page shows how the parts fit together. Each section links to the page with 
 | `lib/session_start.sh` | A `SessionStart` hook: shows a seat its progress note and the state of its working directory. |
 | `lib/log_message.sh` | A `PostToolUse` and `PostToolUseFailure` hook on `SendMessage`: writes each message a seat sends to the message log. |
 | `lib/stop_gate.sh` | A `Stop` hook: runs the repository's gate when a seat ends a turn with uncommitted work. |
-| `lib/turn_state.sh`, `lib/turn_state.rb` | The turn-state recorder, a hook on four events: records whether a seat is in a turn or idle, and since when, for `status`'s TURN column ([#315](../../../issues/315)). |
+| `lib/turn_state.sh`, `lib/turn_state.rb` | The turn-state recorder, a hook on the events of a turn: records whether a seat is in a turn, idle or waiting at a permission prompt, and since when, for `status`'s TURN column ([#315](../../../issues/315), [#863](../../../issues/863)). |
 | `lib/screen_bounds.js` | Finds the usable area of the screen, for sizing the iTerm window. |
 | `roles/` | Generic prompts: `common.md`, shared by every seat, and one for each standard role (`em`, `tl`, `fs`, `qa`, `sec`). A project can use its own prompts instead. |
 | `plugin/` | The fabrikito plugin: skills that every seat loads. |
@@ -40,10 +40,10 @@ Every command first validates the whole team file: unknown keys, missing prompt 
 session names, unknown placeholders and invalid UTF-8 stop the command before anything starts. Then
 `up`:
 
-1. **Refuses a throwaway team on the default tmux server.** A team file outside `teams/` looks like a
-   test copy, and a copy shares the real team's session names. Unless `--default-socket` is given,
-   `up` stops before any tmux call. With `sessions.tmux_server: own`, the test is a state folder of its
-   own instead of the server. See [Throwaway teams](commands.md#throwaway-teams).
+1. **Refuses a throwaway team where the real team runs.** A team file outside `teams/` looks like a
+   test copy, and a copy shares the real team's session names. Unless `--real-team` is given,
+   `up` stops before any tmux call. On the team's own server (the default), the test is a state folder
+   of its own; with `sessions.tmux_server: default`, the server. See [Throwaway teams](commands.md#throwaway-teams).
 2. **Makes the state folders**, the progress-note folder and, when a role holds it (`sec` by default,
    or a role the team file names with `triage: true`), the security-triage record folder.
 3. **Makes the team's own copy of claude.** It finds `claude` on the `PATH`, reads its version and,
@@ -95,8 +95,8 @@ session names, unknown placeholders and invalid UTF-8 stop the command before an
      environment (`TEAM_LAUNCH`), and the line typed into the shell is a constant that holds none of
      it, so a space, a quote, a `$` or a `;` in the state folder's path is never split, expanded or
      run ([#562](../../../issues/562)).
-   - **With `sessions.tmux_server: own`,** every tmux call names the team's socket,
-     `<state>/tmux/server`, with `-S`, after checking its folder (made with mode 700, the user's, not a
+   - **On the team's own server** (`sessions.tmux_server: own`, or no key), every tmux call names the
+     team's socket, `<state>/tmux/server`, with `-S`, after checking its folder (made with mode 700, the user's, not a
      link). The first seat's session starts the server, with the variables that make a shell a seat's
      left out of its environment ([Safety](safety.md)). `up` then sets `exit-empty` on, so the server
      ends with its last session, and records its pid in `<state>/tmux/server.pid`. The message-log hook
@@ -285,7 +285,7 @@ hook is installed into your own settings.
 | `SessionStart` | `lib/session_start.sh` | At startup, on resume, after `/clear` and after a compaction (no matcher). | Every seat. |
 | `PostToolUse` and `PostToolUseFailure`, matcher `SendMessage` | `lib/log_message.sh` | After each `SendMessage` the seat sends, whether it succeeded or failed. | Every seat. |
 | `Stop` | `lib/stop_gate.sh` | Each time the seat ends a turn. | Only roles with `gate_on_stop: true`. |
-| `SessionStart`, `UserPromptSubmit`, `PostToolUse` and `PostToolUseFailure` (no matcher), `Stop` and `StopFailure`, each a group of its own | `lib/turn_state.sh` | At each of those events of the seat's main conversation: a tool call, failed or not, and the end of a turn, on an API error too. | Every seat. |
+| `SessionStart`, `UserPromptSubmit`, `PostToolUse` and `PostToolUseFailure` (no matcher), `Stop` and `StopFailure`, `Notification` (no matcher), each a group of its own | `lib/turn_state.sh` | At each of those events of the seat's main conversation: a tool call, failed or not, the end of a turn, on an API error too, and a notification, of which only a permission prompt counts. | Every seat. |
 | `PreToolUse`, matcher `SendMessage`; `SessionStart` (no matcher) and `SessionEnd` | `lib/message_tag.sh` | Before each `SendMessage`, it adds the tag line to a message to a teammate, when it can make one, and in a seat the team file sets to auto mode it also allows that send, which auto mode then does not review: the one hook here that approves a call. At each session start it records the seat's messaging address, and at the session's end it removes that record if it is this session's. | Every seat, when `message_check` is not `off` ([Tagged messages](messaging.md#tagged-messages)). |
 
 - **`session_start.sh`** prints the seat's progress note, its branch, its uncommitted files and its
@@ -300,8 +300,9 @@ hook is installed into your own settings.
 - **`stop_gate.sh`** runs `repo.gate` in the seat's working directory when the seat stops with
   uncommitted changes. If the gate fails, the seat is sent back to work with the failure. See
   [The gate](#the-gate) below.
-- **`turn_state.sh`** records the seat's turn state in `.state/<team>/turns/<role>`: working or idle,
-  since when, and when the main conversation last fired an event. `status` shows it in its TURN column
+- **`turn_state.sh`** records the seat's turn state in `.state/<team>/turns/<role>`: working, idle or
+  waiting on a person at a permission prompt ([#863](../../../issues/863)), since when, and when the
+  main conversation last fired an event. `status` shows it in its TURN column
   ([`status`](commands.md#status)). It prints nothing, always exits 0, and ignores the events of
   subagents ([#315](../../../issues/315)).
 

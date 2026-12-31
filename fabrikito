@@ -8,7 +8,7 @@
 #   fabrikito [-c <team name> | -c <team file>] <command>    e.g. fabrikito -c myteam attach qa
 #
 #   check                      validate the team file and show where everything will live
-#   up [--no-view] [--default-socket] [role...]
+#   up [--no-view] [--real-team] [role...]
 #                              start the team (default: every role, in file order); skips seats that are up,
 #                              then opens the iTerm tab (see `view`) unless --no-view or display.iterm is false
 #   titles                     set each running seat's terminal title to "<role> | <title> | <session>" (up and
@@ -16,7 +16,8 @@
 #   view [--print]             open a new iTerm tab with every running seat in a pane: the primary seat
 #                              (display.primary, default the first role) on the left at full height, the others
 #                              in rows on the right; the window is sized to its screen (display.window)
-#   status [--idle]            which seats are up, and where each one works (--idle: the seats without work only)
+#   status [--idle [--tsv]]    which seats are up, and where each one works (--idle: the seats without work only;
+#                              --tsv: as tab-separated lines, for the EM's reminder on its stop, #317)
 #   say <role|all> <message>   type a message into a seat's input box (seats use SendMessage; this is the fallback)
 #   flush <role>               submit, with one Enter, a message fragment say itself left in a seat's input box
 #   attach <role>              attach your terminal to a seat (detach: ctrl-b d)
@@ -31,10 +32,11 @@
 #   run-exclusive -- <cmd...>  run a heavy command (a full gate, an e2e run) when no other run-exclusive
 #                              on this host runs one: waits, saying who holds the lock; needs no team file
 #
-# up, view, titles, say, flush, attach and down refuse a team file outside teams/ on the default tmux
-# server, where the real team runs: it looks like a throwaway copy. Run it on a private server
-# (test/live-env.sh), or pass --default-socket (say and attach: as the first argument) for a team
-# meant to run there.
+# up, view, titles, say, flush, attach, pause and down refuse a team file outside teams/ that would reach
+# the real team's seats: it looks like a throwaway copy. On the team's own server (the default since
+# 0.5.0) that is one with no state folder of its own (TEAM_STATE_DIR); on the default server, any.
+# Run it under test/live-env.sh, or pass --real-team (say, flush and attach: as the first argument)
+# for a team file that is the real team's. --default-socket, its name before 0.5.0, still works.
 # up, down and migrate refuse, in a shell with TEAM_ROLE or TEAM_CONFIG set (a seat's, a live test's), a
 # team file whose own state folder holds a team's state while TEAM_STATE_DIR names another: --state-from-env.
 #
@@ -447,7 +449,7 @@ foreign_session() {
   # folder and repository. What they do not have is this team file: up stores the file that started each
   # session (TEAM_CONFIG), and a throwaway run's own seats were started with its own file. So there, a session
   # started with another file (by real path), or with none recorded, is not this team's, whatever shell or
-  # checkout runs the command. A real team (a file in teams/, or --default-socket) is not a throwaway run, so
+  # checkout runs the command. A real team (a file in teams/, or --real-team) is not a throwaway run, so
   # its seats started from another copy of its file (docs/pinned-release.md) stay its own.
   if [ -n "$THROWAWAY_OWN" ] && { [ -z "$file" ] || [ "$(real_path "$file")" != "$(real_path "$CONFIG")" ]; }; then
     if [ -n "$file" ]; then from="the team file $(log_field "$file")"; else from="no team file recorded (its session has no TEAM_CONFIG)"; fi
@@ -983,7 +985,7 @@ tmux_call_fresh() (
 # up, down, say, attach, view and titles call this first, before any tmux call (#105, #124).
 # Two commands that reach seats do not: status only reads, and migrate removes worktrees, not
 # sessions, and keeps any worktree a running process works in, whatever server it reaches (#121).
-# --default-socket overrides it for a team that is meant to run there.
+# --real-team (real_team_opt) overrides it for a team file that is the real team's.
 # Usage: refuse_default_tmux <command> <what it would do>.
 # Whether this command's state folder was named by TEAM_STATE_DIR and is another folder than the one the team
 # file names itself (its state:, or the default): what makes a run in own mode a throwaway one (#320). A
@@ -1065,17 +1067,17 @@ state_record_ok() {
   esac
 }
 # A say or flush as a live test (TEAM_ROLE=live-test) in own mode is a throwaway run, whatever its team file and
-# with or without --default-socket (#646): the label is accepted only in a state folder of its own
+# with or without --real-team (#646): the label is accepted only in a state folder of its own
 # (state_of_its_own), and then the command acts only on the sessions its own team file started (THROWAWAY_OWN:
 # foreign_session). It is decided here, in the command's own shell, before anything is written: sender_refusal
 # runs in $(...), where it can set nothing for the command, so on its own it let a live test with
-# --default-socket, from another checkout, past the session check. Where the label is refused and the state
+# --real-team, from another checkout, past the session check. Where the label is refused and the state
 # folder is not the team file's own (TEAM_STATE_DIR names another team's, or one whose record is not this
 # file's), the command stops here and writes nothing: that folder's message log is another team's. Where the
 # state folder is the one the team file names itself, the refusal goes on to sender_refusal and is logged there
 # as any refused attempt in a team's own log, but only where the folder's record says it is this file's, or
 # nobody's yet (state_record_ok). A copy of a real team's file names that team's folder itself (the same state:,
-# or none and the same checkout), and --default-socket takes it past the throwaway rule: the record there names
+# or none and the same checkout), and --real-team takes it past the throwaway rule: the record there names
 # the real team's file, so the log is that team's, and the command stops here with nothing written. So does one
 # in a folder with files and no record, or with a record that cannot be read: it may be another team's.
 # Usage: live_test_own <what was not done: delivered|flushed>.
@@ -1122,6 +1124,23 @@ throwaway_claim() {
   [ -n "$OWN_STATE_FREE" ] || return 0
   cfg claim_state_record || exit 1
 }
+# --real-team (#323) lifts the throwaway-team rule above for a team file outside teams/ that is the real
+# team's. Before 0.5.0 it was --default-socket, when every team without sessions.tmux_server ran on the
+# default server; with the team's own server as the default the option puts nothing on the default server
+# (the key decides the server), so the old name said the wrong thing. The old name works for one release,
+# with a notice naming the new one, once per command: remove it in the release after 0.5.0, as factory.sh.
+# Usage: real_team_opt <argument>: true for either name.
+real_team_opt() {
+  case $1 in
+    --real-team) return 0 ;;
+    --default-socket)
+      [ -n "$REAL_TEAM_NOTICE" ] || echo "notice: --default-socket is now --real-team, which does the same: it lifts the throwaway-team rule for a team file outside teams/ that is the real team's, and the team's server is the one sessions.tmux_server names. The old name works until the release after 0.5.0." >&2
+      REAL_TEAM_NOTICE=1
+      return 0 ;;
+  esac
+  return 1
+}
+REAL_TEAM_NOTICE=""
 refuse_default_tmux() {
   local cmd=$1 what=$2 rc=0 how
   ! config_in_teams || return 0
@@ -1130,11 +1149,11 @@ refuse_default_tmux() {
   # what makes a run a throwaway one there is a state folder of its own (state_of_its_own).
   if [ "$TMUX_SERVER" = own ]; then
     if state_of_its_own; then THROWAWAY_OWN=1; return 0; fi
-    die "refusing to $what for $CONFIG: the team file is outside $HERE/teams/, so it looks like a throwaway team, and with sessions.tmux_server: own it would run on the server in its state folder ($TMUX_SOCK), where the real team with this file runs ($OWN_STATE_WHY). Give it a state folder of its own, other than the one the team file names, with TEAM_STATE_DIR: d=\$($LIVE_ENV_Q new); $LIVE_ENV_Q run \"\$d\" $SELF_Q -c $CONFIG_Q $cmd. If this team is meant to run there, pass $cmd --default-socket."
+    die "refusing to $what for $CONFIG: the team file is outside $HERE/teams/, so it looks like a throwaway team, and with sessions.tmux_server: own it would run on the server in its state folder ($TMUX_SOCK), where the real team with this file runs ($OWN_STATE_WHY). Give it a state folder of its own, other than the one the team file names, with TEAM_STATE_DIR: d=\$($LIVE_ENV_Q new); $LIVE_ENV_Q run \"\$d\" $SELF_Q -c $CONFIG_Q $cmd. If this team is meant to run there, pass $cmd --real-team."
   fi
   on_default_tmux || rc=$?
   [ $rc != 1 ] || return 0
-  how="Run it on a private server: d=\$($LIVE_ENV_Q new); $LIVE_ENV_Q run \"\$d\" $SELF_Q -c $CONFIG_Q $cmd (or unset TMUX, TEAM_CONFIG and TEAM_SCRIPT, point TMUX_TMPDIR at a folder that exists, and keep the -c). If this team is meant to run on the default server, pass $cmd --default-socket."
+  how="Run it on a private server: d=\$($LIVE_ENV_Q new); $LIVE_ENV_Q run \"\$d\" $SELF_Q -c $CONFIG_Q $cmd (or unset TMUX, TEAM_CONFIG and TEAM_SCRIPT, point TMUX_TMPDIR at a folder that exists, and keep the -c). If this team is meant to run on the default server, pass $cmd --real-team."
   [ $rc != 2 ] || die "refusing to $what for $CONFIG: the tmux socket path $(printf '%q' "$UNRESOLVED") could not be resolved, so this may be the default tmux server, where your real team runs, and the team file is outside $HERE/teams/, so it looks like a throwaway team. $how"
   die "refusing to $what for $CONFIG on the default tmux server ($DEFAULT_SOCK), where your real team runs: the team file is outside $HERE/teams/, so it looks like a throwaway team. $how"
 }
@@ -2175,7 +2194,7 @@ cmd_up() {
   for a in "$@"; do
     case $a in
       --no-view) want_view=0 ;;
-      --default-socket) default_ok=1 ;;
+      --real-team|--default-socket) real_team_opt "$a"; default_ok=1 ;;
       --state-from-env) state_ok=1 ;;
       *) args="$args $a" ;;
     esac
@@ -2286,7 +2305,7 @@ cmd_up() {
   # Which team file started this state folder (#646): what a throwaway run reads before it takes the folder
   # for its own (state_of_its_own). Written by every up, before anything else goes into the folder and before a
   # session starts, as a new file renamed into place (lib/team_config.rb: write_state_record), so a link or a
-  # FIFO at the name is replaced, never written through. up --default-socket writes it too: that is the
+  # FIFO at the name is replaced, never written through. up --real-team writes it too: that is the
   # explicit override of the throwaway rule, and the folder is then this file's. A throwaway up into a folder
   # that was nobody's makes the record instead, and stops if another run made one first (throwaway_claim).
   if [ -n "$THROWAWAY_OWN" ] && [ -n "$OWN_STATE_FREE" ]; then throwaway_claim; else cfg write_state_record || exit 1; fi
@@ -2562,8 +2581,8 @@ cmd_up() {
     # display.iterm is ignored on Linux, so one team file works on either host: one line, and up succeeds.
     no_view_line
   elif [ "$started" -gt 0 ] && [ "$want_view" = 1 ] && [ "$VIEW_ITERM" = true ] && [ "${TEAM_VIEW:-1}" != 0 ]; then
-    # up's own --default-socket carries over to the view, which applies the same rule (#105).
-    if [ "$default_ok" = 1 ]; then set -- --default-socket; else set --; fi
+    # up's own --real-team carries over to the view, which applies the same rule (#105).
+    if [ "$default_ok" = 1 ]; then set -- --real-team; else set --; fi
     cmd_view "$@" || echo "warning: could not open the iTerm view (the seats are running; try: $SELF_Q view)" >&2
   fi
   # A seat refused for its resume record (#769) is named again here, so the last line says up did not do it all.
@@ -2588,9 +2607,9 @@ apply_title() {
 cmd_titles() {
   local r n=0
   case ${1:-} in
-    --default-socket) ;;
+    --real-team|--default-socket) real_team_opt "$1" ;;
     '') refuse_default_tmux titles "set the titles of seats" ;;
-    *) die "usage: titles [--default-socket]" ;;
+    *) die "usage: titles [--real-team]" ;;
   esac
   local why
   for r in $ROLES; do
@@ -2678,18 +2697,44 @@ attach_cmd() {
 # What up and view say on Linux, where there is no iTerm view (docs/design-linux.md, section 4).
 no_view_line() { echo "no view on Linux (the iTerm view is macOS only): attach with $SELF_Q attach <role>"; }
 
+# four_ints <text>: true when the text is four integers and nothing else, each pair apart by one comma or by spaces,
+# with spaces allowed around them: the form of iTerm's "12, 34, 1200, 800" and of lib/screen_bounds.js's
+# "12 34 1200 800", which `IFS=', ' read` splits into four fields. An integer may be negative (a display left of or
+# above the menu-bar screen) and has no leading zero, which bash's arithmetic would read as octal. It has at most six
+# digits (#953): a screen coordinate is a few thousand pixels, and a number past 64 bits would be wrapped by bash's
+# arithmetic with no error, so the window would be sized from a number nobody gave.
+four_ints() {
+  local re='^ *-?(0|[1-9][0-9]{0,5})(( *, *| +)-?(0|[1-9][0-9]{0,5})){3} *$'
+  [[ $1 =~ $re ]]
+}
+
 # Resize the iTerm window to the usable area of the screen it is on (not the menu bar or Dock).
 # Finder's desktop bounds are no use: with two displays they describe one rectangle spanning both.
+# An answer that is not four integers (#947: one field was seen, and under set -u it stopped view with an unbound
+# variable after the tab was open) leaves the window at its size, with one line naming that answer, and returns 0:
+# the view is open and usable, so view exits 0. A failed osascript returns 1, and view warns that it could not
+# resize.
 size_window() {
   local wid=$1 b l t r bt cx cy sb
   b=$(run_osa -e "tell application \"iTerm2\" to get bounds of window id $wid") || return 1
+  if ! four_ints "$b"; then
+    echo "warning: left the iTerm window at its size: iTerm's bounds of the window are not four integers: '$(log_field "$b")'" >&2
+    return 0
+  fi
   IFS=', ' read -r l t r bt <<EOF2
 $b
 EOF2
   cx=$(((l + r) / 2))
   cy=$(((t + bt) / 2))
   sb=$(run_osa -l JavaScript "$HERE/lib/screen_bounds.js" "$cx" "$cy") || return 1
-  set -- $sb
+  if ! four_ints "$sb"; then
+    echo "warning: left the iTerm window at its size: the screen's usable area (lib/screen_bounds.js) is not four integers: '$(log_field "$sb")'" >&2
+    return 0
+  fi
+  IFS=', ' read -r l t r bt <<EOF2
+$sb
+EOF2
+  set -- "$l" "$t" "$r" "$bt"
   run_osa -e "tell application \"iTerm2\" to set bounds of window id $wid to {$1, $2, $3, $4}" >/dev/null
 }
 
@@ -2698,8 +2743,8 @@ cmd_view() {
   for a in "$@"; do
     case $a in
       --print) print=1 ;;
-      --default-socket) default_ok=1 ;;
-      *) die "usage: view [--print] [--default-socket]" ;;
+      --real-team|--default-socket) real_team_opt "$a"; default_ok=1 ;;
+      *) die "usage: view [--print] [--real-team]" ;;
     esac
   done
   # --print touches no seat, but is refused too: one rule for the whole command (#105).
@@ -2721,7 +2766,7 @@ cmd_view() {
   if [ $print -eq 0 ] && [ "$FAB_OS" != macos ]; then
     no_view_line >&2
     for r in $list; do
-      if [ "$default_ok" = 1 ]; then a=" --default-socket"; else a=""; fi
+      if [ "$default_ok" = 1 ]; then a=" --real-team"; else a=""; fi
       # The escaped forms, as every other command fabrikito prints (#759): %q in the user's own locale
       # leaves a format character in the team file's path as it is.
       printf '  %s -c %s attach%s %s\n' "$SELF_Q" "$CONFIG_Q" "$a" "$r"
@@ -2755,17 +2800,26 @@ cmd_view() {
 # asked anything. When the lines cannot be worked out it says so, and returns 1: an empty section would read as
 # "every seat has work". A session with a seat's name that is another team's (foreign_session) is left out: its turn
 # record and note here are not that session's, and the table's NOTICE names it. foreign_session only reads (one
-# show-environment for a session that is there). idle_section [--own <role>...]: plain status passes the seats it
-# has already found up and this team's (--own, possibly none), so each session is asked once per status (#889);
-# status --idle passes nothing and asks here.
+# show-environment for a session that is there). idle_section [--own <role>... | --tsv]: plain status passes the seats
+# it has already found up and this team's (--own, possibly none), so each session is asked once per status (#889);
+# status --idle passes nothing and asks here, and so does status --idle --tsv.
+# With --tsv, the machine form the EM's reminder reads instead (#317, lib/idle_stop.rb): one tab-separated line per
+# seat, and on a failure no line but status 1, which the reminder takes as "let the stop through".
 idle_section() {
-  local r up="" out
+  local r up="" out tsv=""
   if [ "${1:-}" = --own ]; then
     shift; up="$*"
   else
+    [ "${1:-}" != --tsv ] || tsv=--tsv
     for r in $ROLES; do alive "$r" && [ -z "$(foreign_session "$r")" ] && up="$up $r"; done
   fi
   [ -n "$up" ] || return 0
+  if [ "$tsv" = --tsv ]; then
+    # shellcheck disable=SC2086 # the role list is split on purpose
+    out=$(cfg idle_seats --tsv $up 2>/dev/null) || return 1
+    [ -z "$out" ] || printf '%s\n' "$out"
+    return 0
+  fi
   # shellcheck disable=SC2086 # the role list is split on purpose
   out=$(cfg idle_seats $up 2>/dev/null) || { echo "Seats without work: could not be worked out (lib/team_config.rb idle_seats failed)"; return 1; }
   [ -z "$out" ] || printf '%s\n' "$out"
@@ -2775,7 +2829,11 @@ cmd_status() {
   local r sess where d dq pid own=""
   case ${1:-} in
     '') ;;
-    --idle) [ $# = 1 ] || die "status --idle takes nothing after it"; idle_section; return ;;
+    --idle)
+      # --tsv: the machine form for the EM's reminder on its Stop (#317), the only option --idle takes.
+      case $# in 1) idle_section ;; 2) [ "$2" = --tsv ] || die "status --idle takes nothing after it but --tsv"; idle_section --tsv ;;
+        *) die "status --idle takes nothing after it but --tsv" ;; esac
+      return ;;
     *) die "status takes no argument but --idle (the seats without work only)" ;;
   esac
   # The team's own server (#320): its socket, and whether a server answers there, with its pid. has-session
@@ -2803,8 +2861,8 @@ cmd_status() {
   # shellcheck disable=SC2086 # the role list is split on purpose
   status_not_at_box $own
   # TURN (#315): what the seat's turn-state hook last recorded (lib/turn_state.rb show), for a seat that is up:
-  # working or idle with its age, "no event" for one that reads working with no event for 15 minutes, ? with no
-  # record; - for a seat that is down. Read from files: no tmux call more, and nothing is typed into a pane.
+  # working, idle or waiting (at a permission prompt, #863) with its age, "no event" for one that reads working with
+  # no event for 15 minutes, ? with no record; - for a seat that is down. Read from files: no tmux call more, and nothing is typed into a pane.
   # EXE: the claude executable a running seat runs, or REPLACED (restart it: see seat_exe).
   local turns turn
   # shellcheck disable=SC2086 # the role list is split on purpose
@@ -4186,7 +4244,7 @@ cmd_notify() {
 
 cmd_say() {
   # Before anything else, tmux, caller_seat and the log included (#105).
-  if [ "${1:-}" = --default-socket ]; then shift; else refuse_default_tmux say "type into seats"; fi
+  if real_team_opt "${1:-}"; then shift; else refuse_default_tmux say "type into seats"; fi
   local to=${1:-} from=${TEAM_ROLE:-} why="" label r rc=0 lrc=0 lerr="" held out="" body text sst swhy chunk heldout="" i lines lfrom ldate
   local -a seats=() sstats=() swhys=()
   [ -n "$to" ] && [ $# -ge 2 ] || die "usage: say <role|all> <message...>"
@@ -4429,7 +4487,7 @@ say_send() {
 # (a seat at a shell or a dialog is refused), the box is read again right before the Enter and a change
 # since the first read is refused, and there is one Enter, no retry.
 cmd_flush() {
-  if [ "${1:-}" = --default-socket ]; then shift; else refuse_default_tmux flush "type into seats"; fi
+  if real_team_opt "${1:-}"; then shift; else refuse_default_tmux flush "type into seats"; fi
   local to=${1:-} from=${TEAM_ROLE:-} why="" rec sender when label body st st2 vis rtext v rt lab ph out="" status=NOT-FLUSHED sess tg
   [ -n "$to" ] && [ $# -eq 1 ] || die "usage: flush <role>"
   check_role "$to"
@@ -4511,7 +4569,7 @@ EOF
 }
 
 cmd_attach() {
-  if [ "${1:-}" = --default-socket ]; then shift; else refuse_default_tmux attach "attach to a seat"; fi
+  if real_team_opt "${1:-}"; then shift; else refuse_default_tmux attach "attach to a seat"; fi
   local r=${1:-} why tg
   [ -n "$r" ] || r=${ROLES%% *}
   check_role "$r"
@@ -4736,7 +4794,7 @@ cmd_down() {
   for a in "$@"; do
     case $a in
       --yes) yes=1 ;;
-      --default-socket) default_ok=1 ;;
+      --real-team|--default-socket) real_team_opt "$a"; default_ok=1 ;;
       --state-from-env) state_ok=1 ;;
       *) roles="$roles $a" ;;
     esac
@@ -5092,7 +5150,7 @@ cmd_pause() {
     case $a in
       --yes) yes=1 ;;
       --force) force=1 ;;
-      --default-socket) default_ok=1; downargs+=(--default-socket) ;;
+      --real-team|--default-socket) real_team_opt "$a"; default_ok=1; downargs+=(--real-team) ;;
       --state-from-env) state_ok=1; downargs+=(--state-from-env) ;;
       *) die "pause takes no role: it pauses the whole team (got '$(log_field "$a")'). Usage: pause [--yes] [--force]" ;;
     esac
