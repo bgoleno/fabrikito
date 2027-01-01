@@ -1064,6 +1064,10 @@ and without a watcher of the new server, as above.
   says how to confirm it from the seat, the recovery (handoff if the seat can still write its note, then
   `down --yes <role>` and `up <role>`), and why the seat should not go on working in a clone outside the
   team's worktrees ([#213](../../../issues/213)).
+- `status` and `check` give a `NOTICE` for a running seat that could not read its working or temp folder,
+  from a hook in each seat at each session start and turn's end, and for one whose folder they cannot
+  enter, in which no hook of the seat can start ([`status`](commands.md#status),
+  [#213](../../../issues/213)).
 
 **A host file sets this host's values** ([#768](../../../issues/768), [#782](../../../issues/782))
 

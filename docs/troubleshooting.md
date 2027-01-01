@@ -283,6 +283,18 @@ the volume. A worktree seat should stop and tell the EM rather than work elsewhe
 macOS only. A seat that worked in its worktree earlier now gets "Operation not permitted" (EPERM) from
 `ls`, git or its Read tool there, while the volume is still mounted. The cause is not known in every case
 ([#213](../../../issues/213)).
+- **Seen by `status` and `check`.** Each seat's access check lists its working folder, and its temp folder
+  when it has one, at each session start and each turn's end, from the seat's own process tree
+  ([The hooks](how-it-works.md#the-hooks)). When it could not, `status` and `check` print
+  `NOTICE <role>: at <time> (<age> ago) the seat could not read its working folder (...)`, which points here.
+  The age says how fresh that is: a seat idle since then has not checked again.
+- **A folder the seat cannot even enter.** Then no hook of the seat starts (Claude Code starts each in
+  the seat's folder), so it records nothing, and the notice above never comes. `status` and `check` try
+  to enter each running seat's folders themselves and print `NOTICE <role>: this shell cannot enter the
+  seat's working folder (...)`, which points here too. While that lasts, a hook that cannot start logs
+  nothing: the seat's turn state stops and its `SendMessage` sends are not logged. Its pane shows
+  `Stop hook error` with `EACCES` and `posix_spawn`. Look at the folder's mode (`ls -ld`) and that it is
+  still there, then restart the seat as below.
 - **Confirm it.** Ask the seat to run `ls` in its worktree (with `say`, or attach to it). Check that
   `mount` lists the volume, so this is not the "(missing)" case above. Listing the folder from your own
   terminal proves nothing: your terminal has privacy grants the seat does not. Then run `status`: `REPLACED`

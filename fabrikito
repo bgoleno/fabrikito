@@ -1271,7 +1271,8 @@ tmpdir_on_volume() {
     [ -e "$d" ] || break
   done
   if ! real=$(deepest_real_dir "$t" 2>/dev/null); then
-    [ "$by" != check ] || { tmpdir_noenter_notice "$role" "$t"; return 0; }
+    # check keeps the role in TMPDIR_NOENTER_ROLES, so its access notices leave out this temp folder (#213).
+    [ "$by" != check ] || { tmpdir_noenter_notice "$role" "$t"; TMPDIR_NOENTER_ROLES="${TMPDIR_NOENTER_ROLES:-} $role"; return 0; }
     tmpdir_noenter_words "$t"
     die "$role: this shell cannot enter $NOENTER_WHAT, so up cannot see where that temp folder leads (the volume it is on, and $NOENTER_UNSEEN), and starts no seat"
   fi
@@ -2165,6 +2166,9 @@ EOF
   echo "(MEMORY off = Claude Code's auto memory is off in that seat; (inherit) = auto_memory: true, Claude Code's own settings decide)"
   echo
   echo "temp files (TMPDIR; Claude's scratchpads and task output go under <folder>/claude):"
+  # The loop below fills this list for access_notices (#213); a value from check's environment must not leave a
+  # temp folder out of them, so it starts empty.
+  TMPDIR_NOENTER_ROLES=""
   for r in $ROLES; do
     t=$(cfg role "$r" tmpdir)
     if [ -n "$t" ]; then printf '  %-5s %s\n' "$r" "$(log_field "$t")"; else printf '  %-5s %s\n' "$r" "(inherit)"; fi
@@ -2189,6 +2193,9 @@ EOF
     [ -n "$(foreign_session "$r")" ] || own="$own $r"
   done
   drift_notices $own
+  # A temp folder the loop above already gave a notice for (#940) is not named again by the access notices (#213):
+  # that notice names the folder and why. A temp folder that is missing gets no notice there, so it keeps this one.
+  access_notices --no-tmp "${TMPDIR_NOENTER_ROLES:-}" $own
   echo "valid."
 }
 
@@ -2284,14 +2291,18 @@ cmd_up() {
     dirname "$CLAUDE_COPY"
     for a in $hdirs; do echo "$STATE/$a"; done
     printf '%s\n' "$ndir" "$tdir")
-  # The turn record of each seat this up starts (#315), which it removes just before that seat starts: here,
-  # before any seat starts, anything at it that rm -f cannot take away (a folder) is refused, so the refusal does
-  # not come between two seats. A link or a file is removed there, by name.
+  # The turn record (#315) and the access record (#213) of each seat this up starts, which it removes just before
+  # that seat starts: here, before any seat starts, anything at one that rm -f cannot take away (a folder) is
+  # refused, so the refusal does not come between two seats. A link or a file is removed there, by name.
   for r in $roles; do
     if alive "$r"; then continue; fi
     t="$STATE/turns/$r"
     if [ -e "$t" ] && [ ! -L "$t" ] && [ ! -f "$t" ]; then
       die "$t is not a file (a folder, or something else): up removes a seat's turn record when it starts the seat. Remove it, then run up again"
+    fi
+    t="$STATE/access/$r"
+    if [ -e "$t" ] && [ ! -L "$t" ] && [ ! -f "$t" ]; then
+      die "$t is not a file (a folder, or something else): up removes a seat's access record when it starts the seat. Remove it, then run up again"
     fi
   done
   # State files are for the owner only, whatever umask up runs under: the state folder holds every seat's
@@ -2385,6 +2396,8 @@ cmd_up() {
     # The seat's turn state (#315) from before this start goes: the new session writes its own. By its exact path,
     # in a folder checked above to be a real one; rm -f removes a link itself, never what it points at.
     rm -f "$STATE/turns/$r" 2>/dev/null || die "could not remove the old turn record $STATE/turns/$r"
+    # Its access record (#213) goes too, the same way: a notice from before this start must not outlive the fix.
+    rm -f "$STATE/access/$r" 2>/dev/null || die "could not remove the old access record $STATE/access/$r"
     cfg project_settings "$r"
     # A fabrikito: skill the seat lists and cannot load (#294), as check names it. A warning only.
     cfg skill_warnings "$r"
@@ -2903,6 +2916,7 @@ cmd_status() {
   # This team's running seats whose team file or prompt files changed since their start (#331). No tmux call
   # more: the loop above already asked which sessions are this team's.
   drift_notices $own
+  access_notices $own
   # A claude process at work in a seat's worktree off its pane (#928): a background session, which status's table,
   # say and down do not see. A notice only: nothing is stopped or changed.
   local bgl bgrc=0
@@ -2984,6 +2998,24 @@ trace_notice() {
   n=$(wc -l < "$t" 2>/dev/null | tr -d ' ') && [ -n "$n" ] || return 0
   last=$(tail -n 1 "$t" 2>/dev/null | cut -f1)
   echo "NOTICE message log: $n line(s) in the trace of the SendMessage hook, each a call it did not log and why, the last at $(log_field "$last"): see $(log_field "$t") (docs/messaging.md, The message log)"
+}
+
+# access_notices <role>...: one notice for each of these seats whose access check (#213, lib/access_check.rb) last
+# found a folder it could not read, with when and how long ago, and one for a seat whose record cannot be read. Before
+# it, one for a seat whose working or temp folder this shell cannot enter: a seat that cannot enter its working folder
+# starts none of its hooks, so it writes no record at all (qa on #881). The caller names the running seats of this
+# team: a seat that is down is not checking, and its record is removed when up starts it again. No tmux call and
+# nothing typed into a pane: the folders come from the team file (one cfg call for every seat), each is entered in a
+# child process that is given up on after 3 seconds, and only computed values are printed. A child blocked on a hung
+# volume may not die even of a KILL, so while a volume hangs each status or check can leave one such child per folder
+# that hangs, until the volume comes back (sec on #881); each holds only /dev/null. A notice does not change the
+# status of the command. With --no-tmp "<roles>" first, the temp folders of those roles are not entered or named:
+# check passes the ones its temp-folder loop already gave a notice for (#940).
+access_notices() {
+  local no_tmp=""
+  if [ "${1:-}" = --no-tmp ]; then no_tmp=${2:-}; shift 2; fi
+  [ $# -gt 0 ] || return 0
+  cfg access_folders "$@" 2>/dev/null | ruby --disable-gems "$HERE/lib/access_check.rb" notices "$STATE" --enter --no-tmp "$no_tmp" "$@" 2>/dev/null || true
 }
 
 # drift_notices <role>...: one notice for each of these seats whose files changed since up started it (#331).
