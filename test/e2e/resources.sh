@@ -588,7 +588,7 @@ rs_wait test -S $T/rsp/s && tmux -S $T/rsp/s new-session -d -s rsp "$T/rsjob 112
 if rs_wait rs_tag rs-p-423.$rs_id >/dev/null; then
   sleep 4
   rs_p=$(rs_tag rs-p-423.$rs_id)
-  ! grep -qF "	oa	$rs_p	" $T/rs/resources.log && ! grep "	oa	" $T/rs/resources.log | grep -qF "	tmux	" \
+  ! grep -qF "	oa	$rs_p	" $T/rs/resources.log && ! grep "	oa	" $T/rs/resources.log | grep -qE "	tmux(: server)?	" \
     && ok "the walk stops at a tmux server a seat runs: no notice for it or a job under it" || { bad "a job under a seat's private tmux server (pid '$rs_p')"; grep -F "	oa	" $T/rs/resources.log | tail -3; }
   [ -S $T/rsp/s ] && tmux -S $T/rsp/s kill-server 2>/dev/null
 else
@@ -865,11 +865,13 @@ rs_ps=$T/rsps.sock
 tmux -S "$RSS" send-keys -t '=rs-ob:' -l "!exec tmux -S $rs_ps -f /dev/null new-session -d -s rsp 'exec $T/rsjob w280 rs-p-423.$rs_id'"; tmux -S "$RSS" send-keys -t '=rs-ob:' Enter
 rs_wait rs_tag rs-p-423.$rs_id >/dev/null; rs_p=$(rs_tag rs-p-423.$rs_id)
 rs_psp=$(ps -o ppid= -p "${rs_p:-1}" 2>/dev/null | tr -d ' ')
+# The server's name in the record is what ps gives: tmux on macOS, "tmux: server" on Linux, where tmux renames its
+# server process. The watcher knows it by its executable, not by that name.
 rs_psn() { grep -F "fabrikito" $T/rs/messages.log | grep -F "	em	" | grep -F "seat ob" | grep -qF "tmux server pid $rs_psp"; }
 rs_waitl rs_psn; sleep 2
 [ -n "$rs_p" ] && [ -n "$rs_psp" ] && [ "$rs_psp" != 1 ] && kill -0 "$rs_p" 2>/dev/null && kill -0 "$rs_psp" 2>/dev/null \
   && [ "$(ps -o ppid= -p "$rs_psp" | tr -d ' ')" != "$(rs_lpid ob)" ] \
-  && grep -F "	ob	$rs_psp	tmux	" $T/rs/resources.log | grep -qF "notice: its private tmux server puts it past its limit (256 MB)" \
+  && grep -F "	ob	$rs_psp	tmux" $T/rs/resources.log | grep -qF "notice: its private tmux server puts it past its limit (256 MB)" \
   && grep -F "fabrikito" $T/rs/messages.log | grep -F "	ob	" | grep -F "tmux server pid $rs_psp" | grep -qF "its own down or helper" && rs_psn \
   && ! grep -F "	ob	" $T/rs/resources.log | grep -F -e "	$rs_p	" -e "	$rs_psp	" | grep -qF -e "stopped" -e "refused" -e "not signalled" \
   && ok "a seat's private tmux server, found by its marker, counts toward the seat: past its limit, the seat and the EM are told to stop it, and nothing of it is signalled" \
@@ -1037,7 +1039,7 @@ kill "$rs_e1" "$rs_e2" 2>/dev/null; wait "$rs_e1" "$rs_e2" 2>/dev/null
 rs_ts=$T/rsts.sock
 rs_job oa 1 rs-t-423.$rs_id "sh' -c 'env -u TMUX tmux -S $rs_ts -f /dev/null -D </dev/null >/dev/null 2>&1 & exec $T/rsjob \"\$@\"' 'sh"
 rs_wait rs_tag rs-t-423.$rs_id >/dev/null; rs_t=$(rs_tag rs-t-423.$rs_id); rs_waitl test -S $rs_ts
-rs_tsp=$(ps -ax -o pid=,ppid=,comm= | awk -v p="${rs_t:-x}" '$2 == p && $3 ~ /(^|\/)tmux$/ { print $1; exit }')
+rs_tsp=$(ps -ax -o pid=,ppid=,comm= | awk -v p="${rs_t:-x}" '$2 == p && ($3 ~ /(^|\/)tmux$/ || $3 == "tmux:") { print $1; exit }') # "tmux: server" on Linux
 rs_tr=$(rs_kgr oa "${rs_t:-1}")
 [ -n "$rs_t" ] && [ -n "$rs_tsp" ] && [ "$rs_tr" = refused ] && kill -0 "$rs_t" 2>/dev/null && kill -0 "$rs_tsp" 2>/dev/null \
   && grep -F "	oa	$rs_t	" $T/rskg/resources.log | grep -qF "not signalled: it is, or runs, a tmux server" && [ ! -s $T/rskg/guard.log ] \
