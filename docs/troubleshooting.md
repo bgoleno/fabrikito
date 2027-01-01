@@ -184,8 +184,8 @@ not inside tmux: `tmux -S '<socket>' attach -t '=<session>:'`.
 The team's tmux server ended without `down`, and every seat ended with it. The notice gives the time the
 watcher saw the stop and the path of its record. Read the record to see how long the server ran, and its
 snapshot of the processes running a moment after the stop: a script still running there, and its working
-folder, can name the seat that stopped the server. A seat other than the EM is denied reading the record, so
-a seat looking into a stop asks the EM for its lines. `up` starts
+folder, can name the seat that stopped the server. Every seat but the role with id `em` is denied `Read` on
+the record, so a seat looking into a stop asks the EM for its lines. `up` starts
 the team again, and the notice then goes away. If the notice says no stop was recorded, either the machine
 restarted or the watcher was not running. A team that `down` stopped gets no notice: on the default server,
 `status` says that `down` stopped the seats and, once that server has ended too, that it has since ended. See
