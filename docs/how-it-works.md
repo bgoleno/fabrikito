@@ -225,21 +225,27 @@ above: its name, its session and its files are its own.
 - **What it does.** It logs its start, each seat's limits in force and the team's (worked out when `up`
   starts it, so they do not change under a running team) and its stop. Every `limits.watch.interval` it
   samples each seat's processes, and tells a seat once when one of its jobs passes 80% of the job limit, or
-  the seat passes 80% of its own limit. A job past the job limit is stopped: `TERM`, then `KILL` ten seconds
-  later if it is still there. A seat past its limit, or the team past `limits.team.memory`, loses its
-  largest job, one in each sample. A seat whose own processes (its `claude` and the chain that starts it)
-  alone pass its limit has nothing stopped: the seat and the EM are told to hand off and restart it. The
-  seat and the EM (the role `em`, when the team has it) are told of each stop, with the job's process id,
-  name and size; a job of the same seat and name stopped again within ten minutes gets no new notice, and the
-  log counts it. Not yet: a job that has detached from its seat (the marker below) is not found, and a
+  the seat passes 80% of its own limit. A job past the job limit is stopped: `TERM`, then `KILL` at the first
+  sample at least ten seconds later if it is still there. A seat past its limit, or the team past
+  `limits.team.memory`, loses its largest job, one in each sample. A seat whose own processes (its `claude`
+  and the chain that starts it) alone pass its limit has nothing stopped: the seat and the EM are told to
+  hand off and restart it. In the same way, a team whose seats' own processes alone pass the team's limit
+  has no job stopped for it, and the EM is told once. The seat and the EM (the role `em`, when the team has
+  it) are told of each stop, with the job's process id, name and size; the same job back again (the same seat,
+  the same name at its root and for its largest process, run after the one stopped before has ended) stopped
+  within ten minutes gets no new notice, and the log counts it. Two jobs of one program at the same time are
+  two jobs: each one's stop is told. Not yet: a job that has detached from its seat (the marker below) is not found, and a
   seat's private tmux server is not counted.
 - **How it signals.** Through one function, which checks each process id just before it signals it: it
   still has the start time it was sampled with (one that exited, or whose id was reused, is logged and
   left), it still belongs to the seat, it is not one of the seat's own processes, neither it nor anything
-  under it is a tmux server, and it is this user's; then its start time once more. A job whose process group
-  holds only its own processes is signalled as a group, its members listed and checked again just before;
-  any other is signalled process by process, from the leaves up. It signals process ids only, never a tmux
-  session or pane: `down` stays the only way to stop a seat.
+  under it is a tmux server, and it is this user's; then its start time once more. That last read narrows
+  the time in which a process id could be reused and does not close it: a signal takes a process id, and
+  macOS has no handle to signal a process through. A job whose process group holds only its own processes is
+  signalled as a group, each member checked and the group listed again just before; a job any of whose
+  processes a check refuses is not signalled at all; any other is signalled process by process, from the
+  leaves up. It signals process ids only, never a tmux session or pane: `down` stays the only way to stop a
+  seat.
 - **The kill guard, under test.** In a guarded run (`TMUX_GUARD_DIR` in its environment, as `test/e2e.sh`
   and `test/live-env.sh run` set it) the same function refuses any process outside the run: one that is
   neither under the tmux server the watcher runs on nor seen under it, with the same start time, earlier in

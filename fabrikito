@@ -882,7 +882,12 @@ memw_ensure() {
     # in a new one.
     tmux_call kill-session -t "$mid" 2>/dev/null || { echo "warning: the memory watcher's session $MEMW_SESS holds no live watcher pane, and up could not end it; $SELF_Q -c $CONFIG_Q up tries again" >&2; return 0; }
   fi
-  ruby=$(command -v ruby) && iv=$(cfg watch_interval) && lim=$(cfg watch_limits) && tlim=$(cfg watch_team) || { echo "warning: could not start the memory watcher (ruby, or the team file's limits, could not be read); $SELF_Q -c $CONFIG_Q up starts it again" >&2; return 0; }
+  # The real interpreter, not the first ruby on PATH: that may be a shim (rbenv's, asdf's) that execs it, and the
+  # watcher's pane then runs the real one, which memw_pane, comparing the pane's process with this path, would read
+  # as another command: status would say stopped, up would start another, and say would refuse every notice (tl on
+  # #959). With no RUBYOPT, as the watcher itself runs.
+  ruby=$(ruby --disable-gems --disable=rubyopt -e 'require "rbconfig"; print RbConfig.ruby' 2>/dev/null) && [ -x "$ruby" ] \
+    && iv=$(cfg watch_interval) && lim=$(cfg watch_limits) && tlim=$(cfg watch_team) || { echo "warning: could not start the memory watcher (ruby, or the team file's limits, could not be read); $SELF_Q -c $CONFIG_Q up starts it again" >&2; return 0; }
   sreal=$(real_path "$STATE") || sreal=$STATE
   shex=$(hex_of "$sreal") || shex=""
   fhex=$(hex_of "$CONFIG") || fhex=""

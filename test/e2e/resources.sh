@@ -211,6 +211,13 @@ grep -q 'server_watch\.rb$' $T/rs-ropt.log && ! grep -q 'resources\.rb$' $T/rs-r
   && ok "the memory watcher runs with no RUBYOPT of the environment it starts in, which another ruby of up's took" || { bad "the memory watcher and RUBYOPT"; cat $T/rs-ropt.log; ow_show; }
 grep -qx other $T/rs-benv.log && ! grep -qvx other $T/rs-benv.log \
   && ok "the memory watcher's shells source no BASH_ENV of the environment it starts in, which up's own bash did" || { bad "the memory watcher and BASH_ENV"; sort $T/rs-benv.log | uniq -c; }
+# The ruby first on that up's PATH is a shim, as rbenv's and asdf's are: a script that execs the real ruby (tl on
+# #959). The watcher's pane then runs the real ruby, so a check of its process against the shim's path read it as
+# stopped: status said so, each up started another, and say refused every notice. The watcher is the one running.
+rw5=$(rs_wpid); owr $T/rs $S -c $T/rs.yaml status
+[ -n "$rw5" ] && echo "$out" | grep -qF "memory watcher: running, pid $rw5 (" \
+  && ok "a memory watcher started through a shim ruby on up's PATH reads as running" \
+  || { bad "a watcher started through a shim ruby (pid '$rw5')"; echo "$out" | grep -F "memory watcher"; ps -ww -o args= -p "${rw5:-1}" | cut -c1-200; }
 rs_wait grep -q '^ob ' $T/rs-marker.log
 rs_g=$(tmux -S "$RSS" show-environment -g 2>/dev/null | grep -c '^FABRIKITO_SEAT=')
 grep -qxF "oa $RSR:oa" $T/rs-marker.log && grep -qxF "ob $RSR:ob" $T/rs-marker.log && ! grep -qF elsewhere $T/rs-marker.log && [ "$rs_g" = 0 ] \
@@ -235,13 +242,14 @@ owr $T/rs $S -c $T/rs.yaml up --no-view
 # environment. The watcher is stopped and a guarded up (the guard first on its PATH, TMUX_GUARD_DIR naming it)
 # starts it again, its ruby a stand-in that records what the watcher's process has: the first PATH entry, the tmux
 # a command finds there (command -v), and the guard's variables. Before #900 that process ran under the default
-# shell's -c and had the server's TMUX_GUARD_DIR.
+# shell's -c and had the server's TMUX_GUARD_DIR. up runs the interpreter ruby names as its own (RbConfig.ruby,
+# tl on #959), so the stand-in names itself, as an interpreter does, and is the one the watcher's pane runs.
 rs_ge=$(tmux -S "$RSS" show-environment -t '=rs-watch:' 2>&1); rs_gerc=$?
 [ $rs_gerc = 0 ] && printf '%s\n' "$rs_ge" | grep -qx 'TEAM_MEMORY_WATCH=1' && ! printf '%s\n' "$rs_ge" | grep -qE '^(PATH|TMUX_GUARD_[A-Z]+|PROMPT_COMMAND)=' \
   && ok "a run that is not guarded starts the memory watcher's session with none of the guard's values" \
   || { bad "an unguarded watch session holds guard values, or its environment could not be read (status $rs_gerc)"; printf '%s\n' "$rs_ge" | grep -E '^(PATH|TMUX_GUARD_[A-Z]+|PROMPT_COMMAND|TEAM_MEMORY_WATCH)=|^[^A-Z-]' | cut -c1-200; }
 mkdir -p $T/rsgruby $T/rsevil $T/rssh
-printf '#!/bin/sh\ncase "$*" in *"resources.rb watch"*) printf "%%s|%%s|%%s|%%s\\n" "${PATH%%%%:*}" "$(command -v tmux)" "${TMUX_GUARD_DIR-unset}" "${TMUX_GUARD_ROOTS-unset}" >> %s/rs-gpath.log ;; esac\nexec "%s" "$@"\n' "$T" "$rs_ruby" > $T/rsgruby/ruby
+printf '#!/bin/sh\ncase "$*" in *"resources.rb watch"*) printf "%%s|%%s|%%s|%%s\\n" "${PATH%%%%:*}" "$(command -v tmux)" "${TMUX_GUARD_DIR-unset}" "${TMUX_GUARD_ROOTS-unset}" >> %s/rs-gpath.log ;; *RbConfig.ruby*) printf %%s "$0"; exit 0 ;; esac\nexec "%s" "$@"\n' "$T" "$rs_ruby" > $T/rsgruby/ruby
 printf '#!/bin/sh\nexit 0\n' > $T/rsevil/tmux
 printf '#!/bin/sh\nPATH=%s/rsevil:$PATH; export PATH\nexec /bin/sh "$@"\n' "$T" > $T/rssh/sh; chmod +x $T/rsgruby/ruby $T/rsevil/tmux $T/rssh/sh
 : > $T/rs-gpath.log
@@ -689,8 +697,8 @@ rs_sg && echo "$rs_sl" | grep -qF "stopped: job past its limit (128 MB): TERM to
   && kill -0 "$rs_so" 2>/dev/null && kill -0 "${rs_se:-1}" 2>/dev/null && kill -0 "${rs_ka:-1}" 2>/dev/null && kill -0 "${rs_kb:-1}" 2>/dev/null && kill -0 "${rs_ca:-1}" 2>/dev/null \
   && ok "a job past its limit is stopped by TERM to its group, its seat and the EM are told, and no other process is signalled" \
   || { bad "the stop of a job past its limit (job '$rs_s', outside $rs_so, em's job '$rs_se', claudes '$rs_ka' '$rs_kb', oa's rsgrow '$rs_ca')"; grep -F -e "	oa	" -e "	em	" $T/rs/resources.log | tail -5; grep -F fabrikito $T/rs/messages.log | tail -3; rs_tags rs-s-423.$rs_id; }
-! grep -F "secret-cmd-423" $T/rs/resources.log $T/rs/messages.log >/dev/null \
-  && ok "a stop's notices and log line hold no part of the job's command line" || bad "a stop's notice or log line holds the job's command line"
+[ -n "$rs_sl" ] && grep -F "seat oa's job pid $rs_s (rsjob)" $T/rs/messages.log | grep -qF fabrikito && ! grep -F "secret-cmd-423" $T/rs/resources.log $T/rs/messages.log >/dev/null \
+  && ok "a stop's notices and log line hold no part of the job's command line" || bad "a stop's notice or log line holds the job's command line, or there was no stop (log line '$rs_sl')"
 kill "$rs_so" 2>/dev/null; wait "$rs_so" 2>/dev/null
 # The same job back (the seat runs it again) is stopped again, but its seat and the EM are told once in ten
 # minutes, with a count in the log.
@@ -704,6 +712,47 @@ sleep 1
   && grep -F "	oa	$rs_s2	rsjob	" $T/rs/resources.log | grep -qF "stopped 2 times in 10 minutes: no notice until 10 minutes after the last" \
   && ok "a job stopped and back again is stopped, and its seat and the EM are told once in ten minutes, with a count" \
   || { bad "a job stopped again (pid '$rs_s2')"; grep -F "	oa	" $T/rs/resources.log | tail -3; grep -F fabrikito $T/rs/messages.log | grep -F "was stopped"; }
+# Two different jobs, each run under a shell as a Bash-tool command is, so both are rooted at sh (tl on #959): the
+# second is told of though it comes within ten minutes of the first, and the first back again is counted, not told.
+# The two programs are two builds of the same stand-in under two names. The root's name is read from the log, as
+# the system names sh's executable (bash on macOS, where sh runs bash; dash or another on Linux).
+cc -o $T/rsjob2 $T/rsjob.c || bad "the second job stand-in did not compile"
+rs_shj() { rs_job oa w200 "$2" "sh' -c '$T/$1 \"\$@\"; :' 'sh"; rs_wait rs_tag "$2" >/dev/null; rs_shp=$(rs_tag "$2"); rs_shr=$(ps -o ppid= -p "${rs_shp:-1}" 2>/dev/null | tr -d ' ')
+  rs_waitl sh -c "! kill -0 '${rs_shp:-1}' 2>/dev/null"; rs_waitl grep -qF "	oa	${rs_shr:-x}	" $T/rs/resources.log; sleep 1
+  rs_shn=$(awk -F "	" -v r="${rs_shr:-x}" '$2 == "oa" && $3 == r { print $4; exit }' $T/rs/resources.log); }
+rs_shj rsjob rs-n1-423.$rs_id; rs_n1=$rs_shr
+rs_waitl sh -c "grep -F 'seat oa'\''s job pid ${rs_n1:-x} ($rs_shn)' $T/rs/messages.log | grep -qF fabrikito"
+rs_shj rsjob2 rs-n2-423.$rs_id; rs_n2=$rs_shr
+rs_waitl sh -c "grep -F 'seat oa'\''s job pid ${rs_n2:-x} ($rs_shn)' $T/rs/messages.log | grep -qF fabrikito"
+rs_shj rsjob rs-n3-423.$rs_id; rs_n3=$rs_shr
+[ -n "$rs_n1" ] && [ -n "$rs_n2" ] && [ -n "$rs_n3" ] && [ -n "$rs_shn" ] \
+  && grep -F "your job pid $rs_n1 ($rs_shn)" $T/rs/messages.log | grep -F "	oa	" | grep -qF fabrikito \
+  && grep -F "your job pid $rs_n2 ($rs_shn)" $T/rs/messages.log | grep -F "	oa	" | grep -qF fabrikito \
+  && grep -F "seat oa's job pid $rs_n2 ($rs_shn)" $T/rs/messages.log | grep -F "	em	" | grep -qF fabrikito \
+  && ! grep -qF "job pid $rs_n3 ($rs_shn)" $T/rs/messages.log \
+  && grep -F "	oa	$rs_n3	$rs_shn	" $T/rs/resources.log | grep -qF "stopped 2 times in 10 minutes" \
+  && ok "two different jobs rooted at a shell, stopped within ten minutes, are each told of, and the first back again is counted" \
+  || { bad "two jobs rooted at a shell (roots '$rs_n1' '$rs_n2' '$rs_n3')"; grep -F "	oa	" $T/rs/resources.log | tail -6; grep -F fabrikito $T/rs/messages.log | grep -F "($rs_shn)"; }
+# Two jobs of one program at once (qa2 on #959): the same key, but the second is stopped while the first, which
+# ignores TERM, is still there, so it is another job and its seat is told of it too. A stop's notices are sent as
+# it is made, a few seconds each, so the case waits for all four before it reads them.
+rs_job oa 200 rs-c1-423.$rs_id "sh' -c 'trap \"\" TERM; exec $T/rsjob2 \"\$@\"' 'sh"
+rs_job oa 200 rs-c2-423.$rs_id "sh' -c 'exec $T/rsjob2 \"\$@\"' 'sh"
+rs_wait rs_tag rs-c1-423.$rs_id >/dev/null; rs_c1=$(rs_tag rs-c1-423.$rs_id)
+rs_wait rs_tag rs-c2-423.$rs_id >/dev/null; rs_c2=$(rs_tag rs-c2-423.$rs_id)
+rs_waitl sh -c "! kill -0 '${rs_c2:-1}' 2>/dev/null"
+for rs_c in "${rs_c1:-x}" "${rs_c2:-x}"; do
+  rs_waitl sh -c "grep -F 'seat oa'\''s job pid $rs_c (rsjob2)' $T/rs/messages.log | grep -qF fabrikito"
+done
+[ -n "$rs_c1" ] && [ -n "$rs_c2" ] \
+  && grep -F "your job pid $rs_c1 (rsjob2)" $T/rs/messages.log | grep -F "	oa	" | grep -qF fabrikito \
+  && grep -F "your job pid $rs_c2 (rsjob2)" $T/rs/messages.log | grep -F "	oa	" | grep -qF fabrikito \
+  && grep -F "seat oa's job pid $rs_c1 (rsjob2)" $T/rs/messages.log | grep -F "	em	" | grep -qF fabrikito \
+  && grep -F "seat oa's job pid $rs_c2 (rsjob2)" $T/rs/messages.log | grep -F "	em	" | grep -qF fabrikito \
+  && ! grep -F -e "	oa	$rs_c1	rsjob2	" -e "	oa	$rs_c2	rsjob2	" $T/rs/resources.log | grep -qF "times in 10 minutes" \
+  && ok "two jobs of one program stopped at once are two jobs: the seat and the EM are told of each" \
+  || { bad "two jobs of one program at once (pids '$rs_c1' '$rs_c2')"; grep -F "	oa	" $T/rs/resources.log | tail -6; grep -F fabrikito $T/rs/messages.log | grep -F "(rsjob2)"; }
+rs_waitl sh -c "! kill -0 '${rs_c1:-1}' 2>/dev/null"; kill -9 "${rs_c1:-}" 2>/dev/null
 # A job that ignores TERM is stopped by KILL ten seconds later, through the same checks.
 rs_job oa 200 rs-k-423.$rs_id "sh' -c 'trap \"\" TERM; exec $T/rsjob \"\$@\"' 'sh"
 rs_wait rs_tag rs-k-423.$rs_id >/dev/null; rs_k=$(rs_tag rs-k-423.$rs_id)
@@ -713,6 +762,22 @@ rs_wait sh -c "! kill -0 '${rs_k:-1}' 2>/dev/null"; rs_wait sh -c "! kill -0 '${
 [ -n "$rs_k" ] && [ $rs_k3 = 0 ] && ! kill -0 "$rs_k" 2>/dev/null && grep -F "	oa	$rs_k	" $T/rs/resources.log | grep -qF "KILL" \
   && ok "a job that ignores TERM is still there three seconds later, and stopped by KILL ten seconds after TERM" \
   || { bad "a job that ignores TERM (pid '$rs_k', there at 3 s: $rs_k3)"; grep -F "	oa	" $T/rs/resources.log | tail -4; }
+kill -9 "${rs_k:-}" 2>/dev/null # on a failure it would outlive the run: it ignores TERM
+# Rule 2 of the kill guard: a process the watcher saw under the root counts as in the run after it detaches (tl on
+# #959). Here a job started long after the watcher's first sample: a shell waiting on a child that ignores TERM. The
+# TERM to the job's group ends the shell, launchd (or init) takes the child, and the KILL ten seconds later reaches
+# it detached. The guard must know it from the samples, so it lets it through, and the seat's check refuses it,
+# since it is no longer under oa's pane (memory D finds detached jobs). A guard that never recorded it would write
+# a kill-guard line, which fails the whole run, and this case.
+rs_job oa 200 rs-d-423.$rs_id "sh' -c '(trap \"\" TERM; exec $T/rsjob \"\$@\") & wait' 'sh"
+rs_wait rs_tag rs-d-423.$rs_id >/dev/null; rs_d=$(rs_tag rs-d-423.$rs_id)
+rs_dn() { grep -F "	oa	${rs_d:-x}	" $T/rs/resources.log | grep -qF -e "not signalled" -e "kill guard: refused" -e KILL; }
+rs_waitl rs_dn; rs_waitl rs_dn
+[ -n "$rs_d" ] && kill -0 "$rs_d" 2>/dev/null && grep -F "	oa	$rs_d	" $T/rs/resources.log | grep -qF "not signalled: it no longer belongs to the seat" \
+  && ! grep -F "	oa	$rs_d	" $T/rs/resources.log | grep -qF "kill guard: refused" \
+  && ok "the kill guard lets through a job it saw under the root, after the job detached, and the seat's check refuses it" \
+  || { bad "a job that detached after its TERM (pid '$rs_d')"; grep -F "	oa	" $T/rs/resources.log | tail -4; ps -o pid=,ppid=,args= -p "${rs_d:-1}" | cut -c1-120; }
+kill -9 "${rs_d:-}" 2>/dev/null
 
 # A job in claude's process group (an MCP server, tl's ruling on #423): its group holds protected processes, so its
 # own pids are signalled one by one, and the stand-in claude, the wrapper's process and the launch script run on.
@@ -764,6 +829,23 @@ rs_waitl sh -c "! kill -0 '${rs_t3:-1}' 2>/dev/null"; sleep 2
   && ok "the team past its limit loses its largest job, and the others survive" \
   || { bad "the team's limit (largest '$rs_t3', others '$rs_t1' '$rs_t2')"; grep -F "team" $T/rs/resources.log | tail -4; }
 kill "$rs_t1" "$rs_t2" "${rs_se:-}" 2>/dev/null
+# The team past its limit through its seats' protected processes alone (tl on #959): stopping jobs cannot bring it
+# under, so none is stopped, and the EM is told once. ob's claude still holds 300 MB; the team's limit becomes
+# 280M, under that, and the watcher is started again to take it (up starts a watcher that has ended). oa's 50 MB
+# job, under every limit of its own, runs on.
+sed -e 's#^  team: { memory: 730M }$#  team: { memory: 280M }#' $T/rs.yaml > $T/rs4.yaml && cp $T/rs4.yaml $T/rs.yaml
+rs_w6=$(rs_wpid); kill "${rs_w6:-}" 2>/dev/null; rs_waitl sh -c "! kill -0 '${rs_w6:-1}' 2>/dev/null"
+owr $T/rs $S -c $T/rs.yaml up --no-view
+rs_waitl grep -qF "limits: team 280 MB" $T/rs/resources.log || { bad "the watcher did not start again with the team limit 280M"; grep -F limits $T/rs/resources.log | tail -3; }
+rs_job oa 50 rs-th-423.$rs_id
+rs_wait rs_tag rs-th-423.$rs_id >/dev/null; rs_th=$(rs_tag rs-th-423.$rs_id)
+rs_waitl sh -c "grep -F fabrikito $T/rs/messages.log | grep -F '	em	' | grep -qF 'the team uses'"; sleep 4
+[ -n "$rs_th" ] && kill -0 "$rs_th" 2>/dev/null && ! grep -F "	oa	$rs_th	" $T/rs/resources.log | grep -qF stopped \
+  && [ "$(grep -F fabrikito $T/rs/messages.log | grep -F '	em	' | grep -cF 'the team uses')" = 1 ] \
+  && [ "$(grep -cF "notice: the team's own processes alone are past its limit (280 MB)" $T/rs/resources.log)" = 1 ] \
+  && ok "a team whose seats' own processes alone pass its limit has no job stopped, and the EM is told once" \
+  || { bad "the team past its limit through protected processes (job '$rs_th')"; grep -F -e team -e "	oa	" $T/rs/resources.log | tail -5; grep -F 'the team uses' $T/rs/messages.log; }
+kill "${rs_th:-}" 2>/dev/null
 
 # The one signalling function, called as the watcher calls it, set up by the watcher's own constructor from the
 # environment of a guarded run: TMUX names the team's server, TMUX_GUARD_DIR turns the guard on, and TMUX_GUARD_LOG
@@ -774,6 +856,16 @@ require ARGV[0]
 pid = Integer(ARGV[2])
 cfg = Resources.setup(ENV['TEAM_WATCH_STATE'])
 start = ARGV[3] == 'gone' ? 'gone-start' : Platform.process_info(pid)&.last
+# noroot: the guard built again by the watcher's own function once TMUX names a pid with no process, so it is on
+# and its root cannot be read. setup itself refuses such a TMUX before it builds the guard (qa2 and tl on #959), so
+# the config is built first under the run's own TMUX.
+if ARGV[3] == 'noroot'
+  dead = fork { exit!(0) }
+  Process.wait(dead)
+  ENV['TMUX'] = "#{ENV['TMUX'].split(',')[0]},#{dead},0"
+  cfg[:guard] = Resources.guard_setup
+  abort 'noroot: the guard is not on with no root' unless cfg[:guard][:on] && cfg[:guard][:root].nil?
+end
 print Resources.signal(cfg, ARGV[1], { pids: { pid => start }, name: 'rsjob' }, 'TERM')
 RSKG
 rs_kgr() {
@@ -788,6 +880,27 @@ rs_xr=$(rs_kgr oa "$rs_x" gone)
   && grep -qF "kill guard: on, rooted at the tmux server, pid $rs_spid" $T/rskg/resources.log \
   && ok "a job that exited between the sample and the signal is not signalled, and the record says so" \
   || { bad "pid reuse (pid $rs_x: '$rs_xr')"; cat $T/rskg/resources.log $T/rskg/guard.log; }
+# The checks after the guard, each reached by a pid the guard lets through, under the run's root (sec and tl on
+# #959): each refuses with its own line, nothing is written to the guard's log, and the process runs on. A live pid
+# given another start time than its own, as a reused pid has, is not signalled either, and is no refusal.
+: > $T/rskg/guard.log
+rs_cr1=$(rs_kgr oa "${rs_ka:-1}"); rs_cr2=$(rs_kgr oa "${rs_kb:-1}"); rs_cr3=$(rs_kgr oa "${rs_ka:-1}" gone)
+[ "$rs_cr1" = refused ] && kill -0 "${rs_ka:-1}" 2>/dev/null && grep -F "	oa	$rs_ka	" $T/rskg/resources.log | grep -qF "not signalled: it is protected" \
+  && ok "the signalling function refuses the seat's own claude: it is protected, and runs on" \
+  || { bad "a protected pid given to signal (claude '$rs_ka': '$rs_cr1')"; grep -F "	$rs_ka	" $T/rskg/resources.log; }
+[ "$rs_cr2" = refused ] && kill -0 "${rs_kb:-1}" 2>/dev/null && grep -F "	oa	$rs_kb	" $T/rskg/resources.log | grep -qF "not signalled: it no longer belongs to the seat" \
+  && ok "the signalling function refuses another seat's process for this seat, and it runs on" \
+  || { bad "another seat's pid given to signal (ob's claude '$rs_kb': '$rs_cr2')"; grep -F "	$rs_kb	" $T/rskg/resources.log; }
+[ "$rs_cr3" = gone ] && kill -0 "${rs_ka:-1}" 2>/dev/null && [ "$(grep -F "	oa	$rs_ka	" $T/rskg/resources.log | grep -cF "not signalled: it exited, or its pid was reused")" = 1 ] \
+  && [ ! -s $T/rskg/guard.log ] \
+  && ok "a live pid with another start time than the one sampled is not signalled, as a reused pid, and is no refusal" \
+  || { bad "a live pid with another start time ('$rs_cr3')"; grep -F "	$rs_ka	" $T/rskg/resources.log; cat $T/rskg/guard.log; }
+# A guard whose root cannot be read refuses every signal (it fails closed), a pid under the run's root included.
+rs_cr4=$(rs_kgr oa "${rs_ka:-1}" noroot)
+[ "$rs_cr4" = refused ] && kill -0 "${rs_ka:-1}" 2>/dev/null && grep -q "^kill-guard: refused pid $rs_ka (started [^)]*): the run's root, the tmux server in TMUX, could not be read" $T/rskg/guard.log \
+  && grep -F "	oa	$rs_ka	" $T/rskg/resources.log | grep -qF "kill guard: refused: the run's root, the tmux server in TMUX, could not be read" \
+  && ok "a kill guard whose root cannot be read refuses a pid under the run's root, records it, and the process runs on" \
+  || { bad "a guard with no root ('$rs_cr4')"; cat $T/rskg/guard.log; }
 # A process outside the run's root: refused, recorded, and still running.
 $T/rsjob 1 rs-g1-423.$rs_id & rs_g1=$!
 sleep 0.5; rs_g1r=$(rs_kgr oa "$rs_g1")
