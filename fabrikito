@@ -1283,18 +1283,14 @@ tmpdir_on_volume() {
   [ "$on" = "$VOLUME" ] || die "temp folder $t is on '$on', not on the storage volume $VOLUME"
 }
 
-# The words for a temp folder $1 that the mount proof could not enter, set as NOENTER_WHAT and NOENTER_UNSEEN for
-# check's notice (#940) and up's refusal (#951), so both name the same folder and reason. They name the folder
-# that stopped the proof, which is the temp folder or one above it (the same walk up as deepest_real_dir), and
-# why, in the words of the other access notices: denied (EPERM or EACCES: macOS privacy gives EPERM, a folder's
-# mode EACCES), missing, not a folder, or error for anything else, a folder that can be entered by now included.
-# The reason is read by entering once more, in ruby, which names the errno: bash's cd gives only its text.
-# What the caller did not see differs: with the temp folder itself closed, the link walk still saw a link at that
-# folder (that needs only its parent) and missed one at its claude/; below a closed folder above it, it saw no
-# link at the temp folder either, nor in a folder between (sec on #954).
-tmpdir_noenter_words() {
-  local t=$1 d=$1 why
-  while [ ! -d "$d" ]; do d=$(dirname "$d"); done
+# Why this shell cannot enter folder $1, as one word, in the words of the other access notices: denied (EPERM or
+# EACCES: macOS privacy gives EPERM, a folder's mode EACCES), missing, "not a folder", or error for anything
+# else. Read by entering in ruby, which names the errno: bash's cd gives only its text. For a folder a cd just
+# failed on: one that can be entered by now (it was opened in between) reads error, and so does a ruby that
+# fails or prints nothing, so a caller that refuses on any word still refuses. One reading for the temp
+# folder's refusal and notice (#951, #940) and the working folder's refusal (#964).
+enter_why() {
+  local why
   why=$(ruby --disable-gems -e '
     begin
       Dir.chdir(ARGV[0])
@@ -1307,7 +1303,22 @@ tmpdir_noenter_words() {
       print "not a folder"
     rescue SystemCallError
       print "error"
-    end' -- "$d" 2>/dev/null) || why=error
+    end' -- "$1" 2>/dev/null) || why=error
+  printf '%s' "${why:-error}"
+}
+
+# The words for a temp folder $1 that the mount proof could not enter, set as NOENTER_WHAT and NOENTER_UNSEEN for
+# check's notice (#940) and up's refusal (#951), so both name the same folder and reason. They name the folder
+# that stopped the proof, which is the temp folder or one above it (the same walk up as deepest_real_dir), and
+# why, as enter_why reads it by entering once more: denied, missing, not a folder, or error for anything else,
+# a folder that can be entered by now included.
+# What the caller did not see differs: with the temp folder itself closed, the link walk still saw a link at that
+# folder (that needs only its parent) and missed one at its claude/; below a closed folder above it, it saw no
+# link at the temp folder either, nor in a folder between (sec on #954).
+tmpdir_noenter_words() {
+  local t=$1 d=$1 why
+  while [ ! -d "$d" ]; do d=$(dirname "$d"); done
+  why=$(enter_why "$d")
   if [ "$d" = "$t" ]; then
     NOENTER_WHAT="the seat's temp folder $(log_field "$t") (${why:-error})" NOENTER_UNSEEN="a link at its claude/"
   else
@@ -1320,26 +1331,6 @@ tmpdir_noenter_words() {
 tmpdir_noenter_notice() {
   tmpdir_noenter_words "$2"
   echo "NOTICE $1: this shell cannot enter $NOENTER_WHAT, so check did not see where that temp folder leads (the volume it is on, and $NOENTER_UNSEEN). up checks both again before it makes anything."
-}
-
-# Why this shell cannot enter folder $1, as one word: denied, missing, "not a folder" or error. Read by entering
-# in ruby, which names the errno: bash's cd gives only its text. For a folder a cd just failed on: one that can
-# be entered by now (it was opened in between) reads error, never nothing, so a caller that refuses on any word
-# still refuses.
-enter_why() {
-  ruby --disable-gems -e '
-    begin
-      Dir.chdir(ARGV[0])
-      print "error"
-    rescue Errno::EACCES, Errno::EPERM
-      print "denied"
-    rescue Errno::ENOENT
-      print "missing"
-    rescue Errno::ENOTDIR
-      print "not a folder"
-    rescue SystemCallError
-      print "error"
-    end' -- "$1" 2>/dev/null || printf error
 }
 
 # up's check of the working folder of seat $1, which is about to start (#964): a folder that is there and that
