@@ -760,16 +760,21 @@ rs_waitl sh -c "! kill -0 '${rs_c1:-1}' 2>/dev/null"; kill -9 "${rs_c1:-}" 2>/de
 # at once. The file comes only after A's notices, so at B's stop A is gone, and only the record of the jobs beside A
 # says B is another job.
 cc -o $T/rsjob3 $T/rsjob.c && cc -o $T/rsjob4 $T/rsjob.c || bad "the third and fourth job stand-ins did not compile"
-# rs_any <tag>: whether any process of this user's has the tag as its last word, a shell included (rs_tag skips one).
-rs_any() { ps -ax -o uid=,args= | RS_T="$1" RS_U="$(id -u)" awk '$NF == ENVIRON["RS_T"] && $1 == ENVIRON["RS_U"] { f = 1 } END { exit !f }'; }
+# Neither pid is read from a process that may already be gone: a job past its limit that dies of its TERM can be
+# stopped before a look at ps finds it. B's pid is read while it is still the shell that waits, which its exec keeps;
+# A's from the watcher's line for its stop, the first of this program's.
+# rs_any <tag>: the pid of a process of this user's with the tag as its last word, a shell included (rs_tag skips
+# one); it fails when there is none.
+rs_any() { ps -ax -o pid=,uid=,args= | RS_T="$1" RS_U="$(id -u)" awk '$NF == ENVIRON["RS_T"] && $2 == ENVIRON["RS_U"] { print $1; f = 1; exit } END { exit !f }'; }
+# rs_stop1 <program> [<pid>]: the pid in oa's first stop line for that program, a line for that pid skipped.
+rs_stop1() { awk -F "	" -v p="$1" -v n="${2:-x}" '$2 == "oa" && $4 == p && $3 != n && index($0, "stopped: job past its limit") { print $3; f = 1; exit } END { exit !f }' $T/rs/resources.log; }
 rs_job oa 200 rs-w2-423.$rs_id "sh' -c 'while [ ! -e $T/rs-wgo ]; do sleep 0.2; done; exec $T/rsjob3 \"\$@\"' 'sh"
-rs_waitl rs_any rs-w2-423.$rs_id
+rs_waitl rs_any rs-w2-423.$rs_id >/dev/null; rs_w2=$(rs_any rs-w2-423.$rs_id)
 rs_job oa 200 rs-w1-423.$rs_id "$T/rsjob3"
-rs_wait rs_tag rs-w1-423.$rs_id >/dev/null; rs_w1=$(rs_tag rs-w1-423.$rs_id)
+rs_waitl rs_stop1 rsjob3 >/dev/null; rs_w1=$(rs_stop1 rsjob3)
 rs_waitl sh -c "! kill -0 '${rs_w1:-1}' 2>/dev/null"
 rs_waitl sh -c "grep -F 'seat oa'\''s job pid ${rs_w1:-x} (rsjob3)' $T/rs/messages.log | grep -qF fabrikito"
 : > $T/rs-wgo
-rs_wait rs_tag rs-w2-423.$rs_id >/dev/null; rs_w2=$(rs_tag rs-w2-423.$rs_id)
 rs_waitl sh -c "! kill -0 '${rs_w2:-1}' 2>/dev/null"
 rs_waitl sh -c "grep -F 'seat oa'\''s job pid ${rs_w2:-x} (rsjob3)' $T/rs/messages.log | grep -qF fabrikito"
 [ -n "$rs_w1" ] && [ -n "$rs_w2" ] && [ "$rs_w1" != "$rs_w2" ] \
@@ -787,12 +792,12 @@ rs_job oa 200 rs-v1-423.$rs_id "sh' -c 'trap \"\" TERM; exec $T/rsjob4 \"\$@\"' 
 rs_wait rs_tag rs-v1-423.$rs_id >/dev/null; rs_v1=$(rs_tag rs-v1-423.$rs_id)
 rs_waitl sh -c "grep -F '	oa	${rs_v1:-x}	rsjob4	' $T/rs/resources.log | grep -qF 'stopped: job past its limit'"
 rs_job oa 200 rs-v2-423.$rs_id "$T/rsjob4"
-rs_wait rs_tag rs-v2-423.$rs_id >/dev/null; rs_v2=$(rs_tag rs-v2-423.$rs_id)
+rs_waitl rs_stop1 rsjob4 "${rs_v1:-x}" >/dev/null; rs_v2=$(rs_stop1 rsjob4 "${rs_v1:-x}") # its stop line: it dies of its TERM, maybe before ps finds it
 rs_waitl sh -c "! kill -0 '${rs_v2:-1}' 2>/dev/null"
 for rs_c in "${rs_v1:-x}" "${rs_v2:-x}"; do
   rs_waitl sh -c "grep -F 'seat oa'\''s job pid $rs_c (rsjob4)' $T/rs/messages.log | grep -qF fabrikito"
 done
-[ -n "$rs_v1" ] && [ -n "$rs_v2" ] \
+[ -n "$rs_v1" ] && [ -n "$rs_v2" ] && [ "$rs_v1" != "$rs_v2" ] \
   && grep -F "your job pid $rs_v2 (rsjob4)" $T/rs/messages.log | grep -F "	oa	" | grep -qF fabrikito \
   && grep -F "seat oa's job pid $rs_v2 (rsjob4)" $T/rs/messages.log | grep -F "	em	" | grep -qF fabrikito \
   && ! grep -F "	oa	$rs_v2	rsjob4	" $T/rs/resources.log | grep -qF "times in 10 minutes" \
@@ -1025,6 +1030,21 @@ rs_ee=$(printf '"%s:oa" nil "st\\xFF\\xFEate:oa" nil nil nil' "$RSR")
   && ok "Platform.env_var reads one variable of another process's environment, bytes as they are, and nil for one it lacks, a pid gone, another user's process or a bad name" \
   || { bad "Platform.env_var gave '$(printf '%s' "$rs_er" | head -1 | LC_ALL=C cut -c1-300)', not '$rs_ee'"; printf '%s\n' "$rs_er" | sed -n '2,6p' | LC_ALL=C cut -c1-300; } # one line for the name: ruby's error can run to many
 kill "$rs_e1" "$rs_e2" 2>/dev/null; wait "$rs_e1" "$rs_e2" 2>/dev/null
+# The tmux-server check (sec on #959): a job of oa's that runs a tmux server under it, in the foreground (-D, which
+# also keeps it up with no session), is in the seat and not protected, so this check alone refuses it. The walk stops
+# at the server, so the job is in the seat and the server is not. Nothing goes to the guard's log, and both run on.
+: > $T/rskg/guard.log
+rs_ts=$T/rsts.sock
+rs_job oa 1 rs-t-423.$rs_id "sh' -c 'env -u TMUX tmux -S $rs_ts -f /dev/null -D </dev/null >/dev/null 2>&1 & exec $T/rsjob \"\$@\"' 'sh"
+rs_wait rs_tag rs-t-423.$rs_id >/dev/null; rs_t=$(rs_tag rs-t-423.$rs_id); rs_waitl test -S $rs_ts
+rs_tsp=$(ps -ax -o pid=,ppid=,comm= | awk -v p="${rs_t:-x}" '$2 == p && $3 ~ /(^|\/)tmux$/ { print $1; exit }')
+rs_tr=$(rs_kgr oa "${rs_t:-1}")
+[ -n "$rs_t" ] && [ -n "$rs_tsp" ] && [ "$rs_tr" = refused ] && kill -0 "$rs_t" 2>/dev/null && kill -0 "$rs_tsp" 2>/dev/null \
+  && grep -F "	oa	$rs_t	" $T/rskg/resources.log | grep -qF "not signalled: it is, or runs, a tmux server" && [ ! -s $T/rskg/guard.log ] \
+  && ok "the signalling function refuses a job of the seat that runs a tmux server, and both run on" \
+  || { bad "a job that runs a tmux server given to signal (job '$rs_t', server '$rs_tsp': '$rs_tr')"; grep -F "	$rs_t	" $T/rskg/resources.log; cat $T/rskg/guard.log
+       ps -ax -o pid=,ppid=,comm= | awk -v p="${rs_t:-x}" '$1 == p || $2 == p'; }
+[ -S $rs_ts ] && tmux -S $rs_ts kill-server 2>/dev/null; kill "${rs_t:-}" 2>/dev/null
 owr $T/rs $S -c $T/rs.yaml down --yes
 rs_reap
 e2e_end=resources # the last line: test/e2e.sh checks that the file ran to here
