@@ -357,6 +357,114 @@ mk "" "" ", tmpdir: \"$TD/tv/em\""; tdo_w2 worktree "$TD/tv/w2" >> $T/v.yaml
 out=$(TEAM_STATE_DIR=$TS/tdo-state $S -c $T/v.yaml check 2>&1); rc=$?
 [ $rc -eq 0 ] && [ ! -e $TD ] && [ ! -e $TS ] && ok "accepts two roles' tmpdirs side by side inside the worktree folder, beside a worktree and a state folder on the volume, and check makes none of them" || { bad "tmpdirs side by side (rc=$rc)"; echo "$out" | tail -2; }
 
+echo "--- working folders: a seat's folder that up cannot enter (#964)"
+# up checked only that a seat's working folder is there. One that is there and cannot be entered (by its mode
+# here) is refused as a temp folder is (#951): before anything is made or started, with one line that names the
+# seat and the folder. A worktree seat's folder too. And a seat's launch script stops when its change into the
+# folder fails, so the seat's program is not started by it. A user that enters a folder of mode 000 (root) cannot
+# make the state: those cases are skipped then. Each mode is put back straight after the command it is for.
+WD=$T/wd964; WDS=$T/state-wd; WDW=$VOL/$ROOT/team-wq
+mkdir -p "$WD/p1" "$WD/above/p2"
+wd_team() { # wd_team <w1's working folder>
+  cat > $T/wd.yaml <<Y
+team: wd
+repo: { path: $T/repo, github: local/origin.git }
+project: { name: B, url: "https://github.com/users/x/projects/9" }
+storage: { volume: $VOL, root: $ROOT }
+sessions: { tmux_server: default, prefix: wd }
+roles:
+  a1: { title: A, workdir: { type: project, path: $T/proj }, prompt_text: "p" }
+  w1: { title: W, workdir: { type: project, path: $1 }, prompt_text: "p" }
+  wq: { title: Q, workdir: { type: worktree }, prompt_text: "p" }
+Y
+}
+wd_up() { TEAM_STATE_DIR=$WDS $S -c $T/wd.yaml up --no-view "$@" 2>&1; }
+wd_down() { TEAM_STATE_DIR=$WDS $S -c $T/wd.yaml down --yes >/dev/null 2>&1; }
+wd_has() { tmux has-session -t "=wd-$1" 2>/dev/null; }
+wd_none() { ! wd_has a1 && ! wd_has w1 && ! wd_has wq; }
+# No launch script of an earlier up is left, so one that is there after an up was written by it.
+wd_fresh() { rm -f "$WDS/launch/a1.sh" "$WDS/launch/w1.sh" "$WDS/launch/wq.sh"; }
+wd_nolaunch() { [ ! -e "$WDS/launch/a1.sh" ] && [ ! -e "$WDS/launch/w1.sh" ] && [ ! -e "$WDS/launch/wq.sh" ]; }
+# The refusal: the only line of the output that names the folder, and the whole of that line.
+wd_line() { # wd_line <output> <role> <folder> <reason>
+  [ "$(printf '%s\n' "$1" | grep -cF -- "$3")" = 1 ] \
+    && printf '%s\n' "$1" | grep -qxF "error: $2: this shell cannot enter the seat's working folder $3 ($4), so up starts no seat"
+}
+wd_sh() { printf '%s\n' "$1" | grep -qE '(^|: )cd: '; } # a shell's own error line
+# The folder the seat's program runs in, as a command in its Bash tool sees it.
+wd_pwd() { # wd_pwd <session> <output file>
+  local i
+  tmux send-keys -t "=$1:" -l "!pwd -P > $2 2>&1"; tmux send-keys -t "=$1:" Enter
+  for i in $(seq 1 100); do [ -s "$2" ] && return 0; sleep 0.1; done
+  return 1
+}
+# A folder that can be entered: the seat starts in it, as before.
+wd_team "$WD/p1"
+out=$(wd_up a1 w1); rc=$?
+wd_pwd wd-w1 $T/wd-pwd.out
+[ $rc -eq 0 ] && wd_has a1 && wd_has w1 && [ "$(cat $T/wd-pwd.out 2>/dev/null)" = "$(cd "$WD/p1" && pwd -P)" ] \
+  && ok "up starts a seat whose working folder can be entered, and its program runs in that folder (#964)" || { bad "up with a working folder that can be entered (rc=$rc)"; echo "$out" | tail -3; cat $T/wd-pwd.out 2>&1; }
+wd_down
+# The launch script that up wrote, run once its folder is no longer there: it stops at the change of folder.
+# Not by a mode, so this case runs for every user. Its input is empty, so a stand-in that did start ends at once.
+# The stand-in opens its key log as it starts and draws a head: neither is there when it never started.
+mv "$WD/p1" "$WD/p1.away"
+out=$(FAKE_KEYLOG=$T/wd-keys.log bash "$WDS/launch/w1.sh" </dev/null 2>&1); rc=$?
+mv "$WD/p1.away" "$WD/p1"
+[ $rc -eq 1 ] && [ ! -e $T/wd-keys.log ] && ! printf '%s\n' "$out" | grep -qF "FAKE-CLAUDE" \
+  && [ "$out" = "error: w1: cannot change into the seat's working folder $WD/p1, so this script stops and the seat's program is not started" ] \
+  && ok "a seat's launch script stops when it cannot change into the working folder, and does not start the seat's program (#964)" || { bad "a launch script whose change of folder fails (rc=$rc)"; printf '%s\n' "$out" | LC_ALL=C tr -d '\033' | cut -c1-300 | tail -3; }
+n964p="up refuses a seat whose working folder it cannot enter, with one line naming the seat and the folder, and starts no seat (#964)"
+n964a="up refuses a seat whose working folder is below a folder it cannot enter, naming the seat and the folder, and starts no seat (#964)"
+n964w="up refuses a worktree seat whose folder it cannot enter, in the same words, and starts no seat (#964)"
+chmod 000 "$WD/p1"
+if ( cd "$WD/p1" ) 2>/dev/null; then
+  chmod 700 "$WD/p1"
+  for n in "$n964p" "$n964a" "$n964w"; do skip "$n" "this user enters a folder of mode 000"; done
+else
+  wd_fresh
+  out=$(wd_up a1 w1); rc=$?
+  chmod 700 "$WD/p1"
+  [ $rc -eq 1 ] && wd_line "$out" w1 "$WD/p1" denied && ! wd_sh "$out" && wd_none && wd_nolaunch \
+    && ok "$n964p" || { bad "up with a working folder of mode 000 (rc=$rc)"; echo "$out" | tail -3; }
+  wd_down
+  # Below a folder that cannot be entered, up does not see the seat's folder at all: the team file's check refuses it,
+  # as before, in its own words.
+  wd_team "$WD/above/p2"; wd_fresh
+  chmod 000 "$WD/above"
+  out=$(wd_up a1 w1); rc=$?
+  chmod 700 "$WD/above"
+  [ $rc -eq 1 ] && [ "$out" = "team config error: roles.w1.workdir.path is not a directory: $WD/above/p2" ] && wd_none && wd_nolaunch \
+    && ok "$n964a" || { bad "up with a working folder below a folder of mode 000 (rc=$rc)"; echo "$out" | tail -3; }
+  wd_down
+  # A worktree seat: up makes its folder first, as a worktree, and the seat is stopped before the mode changes.
+  wd_team "$WD/p1"
+  out=$(wd_up wq); rc=$?
+  wd_down
+  if [ $rc -ne 0 ] || [ ! -d "$WDW" ]; then
+    bad "test setup: the worktree seat of the working-folder cases did not start (rc=$rc)"; echo "$out" | tail -3
+  else
+    wd_fresh
+    chmod 000 "$WDW"
+    out=$(wd_up a1 wq); rc=$?
+    chmod 700 "$WDW"
+    [ $rc -eq 1 ] && wd_line "$out" wq "$WDW" denied && ! wd_sh "$out" && wd_none && wd_nolaunch \
+      && ok "$n964w" || { bad "up with a worktree folder of mode 000 (rc=$rc)"; echo "$out" | tail -3; }
+    wd_down
+    # A link at a worktree seat's path is refused as a link (#710), whatever it leads to: up does not enter it,
+    # so the line is the link's, not this one.
+    git -C $T/repo worktree remove --force "$WDW" 2>/dev/null
+    chmod 000 "$WD/p1"; ln -s "$WD/p1" "$WDW"
+    out=$(wd_up a1 wq); rc=$?
+    chmod 700 "$WD/p1"; rm "$WDW"
+    [ $rc -eq 1 ] && echo "$out" | grep -qF "roles.wq: $WDW is not a worktree of" && echo "$out" | grep -qF "(it is a link to $WD/p1)" && ! echo "$out" | grep -qF "cannot enter" && wd_none \
+      && ok "up refuses a link at a worktree seat's path as a link, whatever the link leads to (#964)" || { bad "up with a link at a worktree seat's path to a folder of mode 000 (rc=$rc)"; echo "$out" | tail -3; }
+    wd_down
+  fi
+fi
+git -C $T/repo worktree remove --force "$WDW" 2>/dev/null
+rm -rf "$WD"; for n in a1 w1 wq; do ! wd_has $n || tmux kill-session -t "=wd-$n"; done
+
 echo "--- two team files with one session prefix: a command acts only on its own team's sessions"
 # Two team files that share sessions.prefix give the same session names on one tmux server. up stores
 # in each session it starts the real path of its state folder and the team's repository, and every

@@ -1310,6 +1310,44 @@ tmpdir_noenter_notice() {
   echo "NOTICE $role: this shell cannot enter $what, so check did not see where that temp folder leads (the volume it is on, and $unseen). up checks both again before it makes anything."
 }
 
+# Why this shell cannot enter folder $1, as one word: denied, missing, "not a folder" or error. Read by entering
+# in ruby, which names the errno: bash's cd gives only its text. For a folder a cd just failed on: one that can
+# be entered by now (it was opened in between) reads error, never nothing, so a caller that refuses on any word
+# still refuses.
+enter_why() {
+  ruby --disable-gems -e '
+    begin
+      Dir.chdir(ARGV[0])
+      print "error"
+    rescue Errno::EACCES, Errno::EPERM
+      print "denied"
+    rescue Errno::ENOENT
+      print "missing"
+    rescue Errno::ENOTDIR
+      print "not a folder"
+    rescue SystemCallError
+      print "error"
+    end' -- "$1" 2>/dev/null || printf error
+}
+
+# up's check of the working folder of seat $1, which is about to start (#964): a folder that is there and that
+# this shell cannot enter is refused here, with the seat and the folder named, before up makes or starts
+# anything. up saw only that the folder was there.
+# - A folder that is not there passes: a worktree seat's is made later (ensure_worktree), and a project seat's
+#   keeps its own message in the loop that starts the seats.
+# - A link at a worktree seat's path is not entered: ensure_worktree refuses it as a link, whatever it leads
+#   to (#710). A project seat's folder is entered as it is, link or not, as the seat enters it.
+# - ruby runs only once the cd has failed, so an up of folders that can be entered starts none for this.
+workdir_enter_check() {
+  local role=$1 dir why
+  dir=$(workdir "$role")
+  if [ "$(wtype "$role")" = worktree ] && [ -L "$dir" ]; then return 0; fi
+  if (CDPATH='' cd -- "$dir") 2>/dev/null; then return 0; fi
+  why=$(enter_why "$dir")
+  case $why in missing | "not a folder") return 0 ;; esac
+  die "$role: this shell cannot enter the seat's working folder $(log_field "$dir") (${why:-error}), so up starts no seat"
+}
+
 # Make temp folder $1 for a seat about to start, after the proofs: `mkdir -p` under an unmounted
 # /Volumes path would quietly create it on the internal disk (require_volume). Owner-only, as the
 # per-user TMPDIR macOS gives a login is, because temp files can hold what a seat was working on. It
@@ -2238,6 +2276,13 @@ cmd_up() {
   for r in $ROLES; do
     t=$(foreign_session "$r"); [ -z "$t" ] || die "refusing to start seats: $t"
   done
+  # Each seat's working folder (#964), before anything is made or started, so a refusal leaves no part of the
+  # team running. Before the check of busy worktrees too, which has to enter a worktree's folder and says, of
+  # one it cannot read, only that it cannot tell who works there.
+  for r in $roles; do
+    if alive "$r"; then continue; fi
+    workdir_enter_check "$r"
+  done
   # shellcheck disable=SC2086 # the role list is split on purpose
   refuse_busy_worktrees $roles
   # Before anything is made or started, so a refusal leaves no part of the team running.
@@ -2416,7 +2461,12 @@ cmd_up() {
     { exec 5>"$launch"; } 2>/dev/null || die "could not write the launch script $launch"
     {
       echo '#!/usr/bin/env bash'
-      printf 'cd %q\n' "$dir"
+      # The script stops when its change into the working folder fails (#964): up checked the folder before it
+      # started anything, and this is the check at the seat's own start. The line is built here, the folder as
+      # log_field shows it (#561) and the whole through %q, so nothing in it is read when the script runs. cd's
+      # own line, which would show the path as it is, is dropped.
+      printf 'cd -- %q 2>/dev/null || { printf "%%s\\n" %q >&2; exit 1; }\n' "$dir" \
+        "error: $r: cannot change into the seat's working folder $(log_field "$dir"), so this script stops and the seat's program is not started"
       echo '# The wrapper (sessions.claude.wrapper) is a program that runs claude, passing on to its child'
       echo '# what it holds (on macOS, the privacy grants a seat started from tmux lacks). If it is'
       echo '# configured but missing, claude runs directly.'

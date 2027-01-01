@@ -878,8 +878,11 @@ pv_wt() { [ "$(git -C "$PVWB/team-$1" symbolic-ref -q --short HEAD)" = "$2" ] &&
   && ok "up on the second host starts each seat of the moved team in a worktree on its branch at its pushed head, from the carried records (#770)" || { bad "up on the second host of the move"; pz_show; }
 cmp -s "$PVA/st/notes/va.md" "$PVB/st/notes/va.md" && cmp -s "$PVA/st/notes/vb.md" "$PVB/st/notes/vb.md" && grep -qF "worktree $PVWA/team-va," "$PVB/st/notes/va.md" \
   && ok "each seat's note is in the moved state folder as it was written, the first host's paths in it included (#770)" || { bad "the notes of the moved team"; ls -l "$PVB/st/notes"; }
-[ -z "$(pv_gen)" ] && grep -qxF "cd $PVWB/team-va" "$PVB/st/launch/va.sh" && grep -qxF "export TMPDIR=$PVWB/tmp/pv/va" "$PVB/st/launch/va.sh" && grep -qxF "wrapper=$PVB/wrap" "$PVB/st/launch/va.sh" \
-  && grep -qxF "cd $PVWB/team-vb" "$PVB/st/launch/vb.sh" && grep -qxF "export TMPDIR=$PVWB/tmp/pv/vb" "$PVB/st/launch/vb.sh" \
+# pv_cd <role> <folder>: the seat's launch script on the second host changes into that folder, as a whole line
+# (since #964 the line stops the script when the change fails, and names the seat and the folder).
+pv_cd() { grep -qxF "$(printf 'cd -- %s 2>/dev/null || { printf "%%s\\n" %q >&2; exit 1; }' "$2" "error: $1: cannot change into the seat's working folder $2, so this script stops and the seat's program is not started")" "$PVB/st/launch/$1.sh"; }
+[ -z "$(pv_gen)" ] && pv_cd va "$PVWB/team-va" && grep -qxF "export TMPDIR=$PVWB/tmp/pv/va" "$PVB/st/launch/va.sh" && grep -qxF "wrapper=$PVB/wrap" "$PVB/st/launch/va.sh" \
+  && pv_cd vb "$PVWB/team-vb" && grep -qxF "export TMPDIR=$PVWB/tmp/pv/vb" "$PVB/st/launch/vb.sh" \
   && grep -qF "Edit(/$PVB/st/notes/va.md)" "$PVB/st/settings/va.json" && [ -s "$PVB/st/prompts/va.md" ] && [ -s "$PVB/st/prompts/vb.md" ] \
   && ok "no file under launch, settings and prompts of the moved state folder names a path of the first host after up (#770)" || { bad "the generated files of the moved team name the first host"; pv_gen | head -6; }
 # A seat's wrapper writes its environment down when the seat starts, which up does not wait for.
