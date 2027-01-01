@@ -1245,14 +1245,16 @@ require_volume() {
 # The mount proof enters the deepest folder of the path that is there (deepest_real_dir: cd -P). One this shell
 # cannot enter (the folder's mode, or on macOS a privacy grant the shell lacks) is a result of its own (#940):
 # there is no real path to ask df about, and df asked about '' failed, which stopped check on two shell errors
-# (cd:, df:) before it said anything of its own. check, which makes nothing, names its role as $2: it gets a
-# notice for that seat in place of the proof (tmpdir_noenter_notice) and goes on, because up proves the folder
-# again before it makes anything. up names no role and still stops here, now with a line that gives the cause:
-# before, it ended at df's error under set -e and never reached a refusal of its own, and the refusal below
-# ("is on ''") would name the wrong cause. cd's own line, which names the folder and the reason, stays above it
-# (#951 is about that line).
+# (cd:, df:) before it said anything of its own. Both callers name the role as $2 and themselves as $3. check,
+# which makes nothing, gets a notice for that seat in place of the proof (tmpdir_noenter_notice) and goes on,
+# because up proves the folder again before it makes anything. up stops here, with one line of its own that names
+# the seat and the folder in the notice's words (#951): cd's own line, which named the folder but no seat, no
+# longer reaches its output, and its reason is the word in the brackets. The same for a df that fails on a folder
+# the shell did enter: under set -e up ended at df's line, with none of its own. check's read of df is as it was.
+# Only the word "check" as $3 gets the notice. Any other word, or none, refuses as up does, so a caller that
+# leaves the word out cannot go on without the proof (sec on #951's pull request).
 tmpdir_on_volume() {
-  local t=$1 role=${2:-} d on rest part real
+  local t=$1 role=$2 by=${3:-up} d on rest part real
   # team_config.rb refused a folder outside the volume; this walk counts on it, so it says so if not.
   case $t in "${VOLUME%/}"/?*) ;; *) die "temp folder $(log_field "$t") is not inside the storage volume $(log_field "$VOLUME")" ;; esac
   d=${VOLUME%/} rest=${t#"${VOLUME%/}"/}/claude
@@ -1268,25 +1270,30 @@ tmpdir_on_volume() {
     # Nothing deeper exists below a name that is not there.
     [ -e "$d" ] || break
   done
-  if [ -n "$role" ]; then
-    real=$(deepest_real_dir "$t" 2>/dev/null) || { tmpdir_noenter_notice "$role" "$t"; return 0; }
-  else
-    real=$(deepest_real_dir "$t") || die "cannot enter temp folder $t or a folder above it (the line above says why), so up cannot prove it is on the storage volume $VOLUME"
+  if ! real=$(deepest_real_dir "$t" 2>/dev/null); then
+    [ "$by" != check ] || { tmpdir_noenter_notice "$role" "$t"; return 0; }
+    tmpdir_noenter_words "$t"
+    die "$role: this shell cannot enter $NOENTER_WHAT, so up cannot see where that temp folder leads (the volume it is on, and $NOENTER_UNSEEN), and starts no seat"
   fi
-  on=$(mount_of "$real")
+  if [ "$by" = check ]; then
+    on=$(mount_of "$real")
+  else
+    on=$(mount_of "$real" 2>/dev/null) || die "$role: df failed on the path of the seat's temp folder $(log_field "$t"), so up cannot prove which volume it is on, and starts no seat"
+  fi
   [ "$on" = "$VOLUME" ] || die "temp folder $t is on '$on', not on the storage volume $VOLUME"
 }
 
-# check's notice for role $1, whose temp folder $2 the mount proof could not enter (#940). It names the folder
+# The words for a temp folder $1 that the mount proof could not enter, set as NOENTER_WHAT and NOENTER_UNSEEN for
+# check's notice (#940) and up's refusal (#951), so both name the same folder and reason. They name the folder
 # that stopped the proof, which is the temp folder or one above it (the same walk up as deepest_real_dir), and
 # why, in the words of the other access notices: denied (EPERM or EACCES: macOS privacy gives EPERM, a folder's
 # mode EACCES), missing, not a folder, or error for anything else, a folder that can be entered by now included.
 # The reason is read by entering once more, in ruby, which names the errno: bash's cd gives only its text.
-# What check did not see differs: with the temp folder itself closed, the link walk still saw a link at that
+# What the caller did not see differs: with the temp folder itself closed, the link walk still saw a link at that
 # folder (that needs only its parent) and missed one at its claude/; below a closed folder above it, it saw no
 # link at the temp folder either, nor in a folder between (sec on #954).
-tmpdir_noenter_notice() {
-  local role=$1 t=$2 d=$2 why what unseen
+tmpdir_noenter_words() {
+  local t=$1 d=$1 why
   while [ ! -d "$d" ]; do d=$(dirname "$d"); done
   why=$(ruby --disable-gems -e '
     begin
@@ -1302,12 +1309,17 @@ tmpdir_noenter_notice() {
       print "error"
     end' -- "$d" 2>/dev/null) || why=error
   if [ "$d" = "$t" ]; then
-    what="the seat's temp folder $(log_field "$t") (${why:-error})" unseen="a link at its claude/"
+    NOENTER_WHAT="the seat's temp folder $(log_field "$t") (${why:-error})" NOENTER_UNSEEN="a link at its claude/"
   else
-    what="$(log_field "$d") (${why:-error}), a folder on the path of the seat's temp folder $(log_field "$t")"
-    unseen="any link below the folder it cannot enter"
+    NOENTER_WHAT="$(log_field "$d") (${why:-error}), a folder on the path of the seat's temp folder $(log_field "$t")"
+    NOENTER_UNSEEN="any link below the folder it cannot enter"
   fi
-  echo "NOTICE $role: this shell cannot enter $what, so check did not see where that temp folder leads (the volume it is on, and $unseen). up checks both again before it makes anything."
+}
+
+# check's notice for role $1, whose temp folder $2 the mount proof could not enter (#940).
+tmpdir_noenter_notice() {
+  tmpdir_noenter_words "$2"
+  echo "NOTICE $1: this shell cannot enter $NOENTER_WHAT, so check did not see where that temp folder leads (the volume it is on, and $NOENTER_UNSEEN). up checks both again before it makes anything."
 }
 
 # Why this shell cannot enter folder $1, as one word: denied, missing, "not a folder" or error. Read by entering
@@ -1355,9 +1367,9 @@ workdir_enter_check() {
 # as the same user, and on a volume mounted noowners (Finder's "ignore ownership") it keeps out nobody.
 # What separates two teams is that their folders differ. chmod gives an existing folder the mode too.
 prepare_tmpdir() {
-  local t=$1 p
+  local t=$1 role=$2 p
   volume_ok || die "storage volume $VOLUME is not mounted; refusing to put temp files on another disk"
-  tmpdir_on_volume "$t"
+  tmpdir_on_volume "$t" "$role" up
   mkdir -p "$t/claude" || die "cannot create $t/claude"
   chmod 700 "$t" "$t/claude" || die "cannot make $t owner-only"
   p=$(mktemp "$t/.write-test.XXXXXX") || die "cannot write to $t"
@@ -2194,8 +2206,9 @@ EOF
   for r in $ROLES; do
     t=$(cfg role "$r" tmpdir)
     if [ -n "$t" ]; then printf '  %-5s %s\n' "$r" "$(log_field "$t")"; else printf '  %-5s %s\n' "$r" "(inherit)"; fi
-    # With the role: a folder this shell cannot enter is a notice for that seat here, not a stop (#940).
-    if [ -n "$t" ] && [ "$on" = mounted ]; then tmpdir_on_volume "$t" "$r"; fi
+    # With the role and "check": a folder this shell cannot enter is a notice for that seat here, not a stop
+    # (#940). Without that word the proof refuses, as it does for up.
+    if [ -n "$t" ] && [ "$on" = mounted ]; then tmpdir_on_volume "$t" "$r" check; fi
   done
   echo "(inherit = no roles.<id>.tmpdir: the seat takes TMPDIR and CLAUDE_CODE_TMPDIR from whatever started it)"
   echo
@@ -2289,7 +2302,7 @@ cmd_up() {
   for r in $roles; do
     if alive "$r"; then continue; fi
     t=$(cfg role "$r" tmpdir)
-    [ -z "$t" ] || prepare_tmpdir "$t"
+    [ -z "$t" ] || prepare_tmpdir "$t" "$r"
   done
   # Assignments, so a cfg failure stops up here (set -e) rather than leaving the list below short.
   ndir=$(cfg get state.notes_dir)
