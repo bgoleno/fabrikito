@@ -35,7 +35,8 @@
 # That is expected, not a bug: to check the owner label from such a pane, run say with env -u TEAM_ROLE.
 #
 # run also gives the environment a run lock of its own (#348): FABRIKITO_RUN_LOCK, and the old name
-# FACTORY_RUN_LOCK that a release from before the rename reads (#273), both name <dir>/lock/run-exclusive.lock,
+# FACTORY_RUN_LOCK that a release from before the rename reads, and 0.4.0 when the new name is unset (#273;
+# 0.5.0 does not, #911), so that such a release run inside the environment stays off the host's lock too. Both name <dir>/lock/run-exclusive.lock,
 # whatever the caller had. A run-exclusive inside the environment (a throwaway seat's gate, say) then never
 # takes a ticket in, or holds, the host's real lock, where it would wait behind the real team's runs.
 # run-exclusive makes the lock/ folder, owner-only, in <dir>, which is the caller's alone; down removes it.
@@ -184,14 +185,32 @@ case ${1:-} in
     # knows that run's folders only, and would refuse this environment's socket.
     guard_on "$r"
     if [ -S "$u/default" ]; then tmux -S "$u/default" kill-server 2>/dev/null || true; fi
-    # A team with sessions.tmux_server: own (#320) runs on a server of its own at <state>/tmux/server. Removing
+    # A team with sessions.tmux_server: own (#320; the default since #323) runs on a server at <state>/tmux/server. Removing
     # the folder would leave that server running with its socket gone, out of every command's reach. So it is
     # stopped too, by -S, when its folder is a real folder of yours and the socket is no link.
     o=$r/state/tmux
     if [ -d "$o" ] && [ ! -L "$o" ] && [ -O "$o" ] && [ -S "$o/server" ] && [ ! -L "$o/server" ]; then
       tmux -S "$o/server" kill-server 2>/dev/null || true
     fi
-    rm -rf "$r"
+    # The removal, tried again while something is left (#930). kill-server returns before what the server ran has
+    # ended, and a program that writes as it ends can make a file in the folder while rm walks it: a team's memory
+    # watcher (lib/resources.rb) writes its stop line to <state>/resources.log, opened with create, and when that
+    # lands after rm has unlinked the log and before it removes state/, rm fails with "Directory not empty".
+    # Neither watcher makes the folder again once it is gone, so the folder being gone is the end. At most 10 tries,
+    # 0.2 seconds apart, and no wait after a try that leaves nothing; then down says what is left and fails.
+    i=0
+    while :; do
+      out=$(rm -rf "$r" 2>&1) || true
+      [ -e "$r" ] || [ -L "$r" ] || break
+      i=$((i + 1))
+      if [ "$i" -ge 10 ]; then
+        [ -z "$out" ] || printf '%s\n' "$out" >&2
+        echo "live-env: could not remove $r after $i tries. What is left (the first 20):" >&2
+        find "$r" 2>/dev/null | sed -n '1,20p' >&2 || true
+        exit 1
+      fi
+      sleep 0.2
+    done
     ;;
   *) usage ;;
 esac

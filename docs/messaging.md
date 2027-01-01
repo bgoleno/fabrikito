@@ -142,10 +142,9 @@ message to that seat, and senders used to retry in a loop. Now:
   kept per text (the last eight refused texts of each seat), so another sender's refusal in between, or
   alternating two texts, does not hide a repeat. A message to or from `sec` is never hashed, so it is
   refused for the box each time and not as a repeat. The `FABRIKITO_SAY_RESEND_WINDOW` environment variable
-  changes the 300 seconds (a value that is not a whole number means the default; the old name
-  `FACTORY_SAY_RESEND_WINDOW` is still read, and a later release is to remove it, [#273](../../../issues/273));
+  changes the 300 seconds (a value that is not a whole number means the default);
 - `status` prints one `NOTICE <role>` line for a seat once three sends to it were refused for its box
-  (`FABRIKITO_SAY_NOTICE_COUNT`; the old name `FACTORY_SAY_NOTICE_COUNT` is still read too), however
+  (`FABRIKITO_SAY_NOTICE_COUNT`), however
   many more are refused. It says when the last refusal was: only a later `say` clears it, and `status`
   does not read the pane. Nothing is typed into any seat by it;
 - the records of that seat (what `say` keeps for the two points above, mode 600 files in
@@ -204,7 +203,7 @@ inside a seat of another team on the same tmux server (any session `up` started,
 `TEAM_ROLE`), or when it runs in a pane of a tmux server other than the one `say` addresses, whose seats `say`
 cannot see from there ([#115](../../../issues/115)). A pane of such a server is taken for the owner's when that
 server hosts no team seat ([#322](../../../issues/322)): your own tmux, with the team on
-`sessions.tmux_server: own`. `say` asks that server, through the socket `TMUX` names in the pane, for its
+its own server (the default since 0.5.0). `say` asks that server, through the socket `TMUX` names in the pane, for its
 sessions and its global environment. It sends as `[from owner]` when none of them sets `TEAM_ROLE`, and
 refuses when one does: a session that sets it is a seat of some team (`up` sets it for every seat), and a
 server whose global environment sets it was started from a seat, which copies its environment there. It also refuses when it cannot tell: `TMUX` names no
@@ -259,7 +258,7 @@ delivered as before. A label grants nothing in any case: it is a claim, not an i
 `live-test` is the driver label. `test/live-env.sh run` sets `TEAM_ROLE=live-test`, so a live test that a
 seat drives sends as `[from live-test]`, never as `[from owner]`. No role id can be `live-test`, since role
 ids hold no hyphen. `say` refuses it when it addresses the default tmux server, where the real team runs,
-even with `--default-socket`.
+even with `--real-team`.
 It works that out from `TMUX` and `TMUX_TMPDIR`, before any tmux command. The limit: a real team the owner
 runs on a tmux server other than the default one, and not with `sessions.tmux_server: own`, is not told
 apart from a test team, and can receive `[from live-test]`.
@@ -268,15 +267,24 @@ With `sessions.tmux_server: own` ([#320](../../../issues/320)), `say` decides by
 instead: it accepts `live-test` only when `TEAM_STATE_DIR` names a state folder other than the one the
 team file names itself, as the rule for throwaway teams does
 ([Throwaway teams](commands.md#throwaway-teams)), and refuses it otherwise, even with
-`--default-socket`. So `say` refuses `[from live-test]` to a real team on its own server, in the state
+`--real-team`. So `say` refuses `[from live-test]` to a real team on its own server, in the state
 folder its file names, from its own team file or a copy of it. A `TEAM_STATE_DIR` naming the state
 folder of a team file in `teams/` does not count as one of its own either, nor one whose record
 (`team-file`) names another team file or cannot be read
 ([Throwaway teams](commands.md#throwaway-teams)). And a `say` or `flush` accepted as `live-test` there
-is checked as a throwaway run is, with or without `--default-socket` and whatever its team file
+is checked as a throwaway run is, with or without `--real-team` and whatever its team file
 ([#646](../../../issues/646)): it delivers only to a session that was started with its own team file
 ([#633](../../../issues/633)), so another team file with the same sessions and repository does not
 reach that team's seats, from this checkout or another.
+
+`fabrikito` is the memory watcher's label ([#423](../../../issues/423),
+[The memory watcher](how-it-works.md#the-memory-watcher)). `say` takes `TEAM_ROLE=fabrikito` only from a
+process on the pane of this team's watch session, `<prefix>-watch`, with this team's state folder and
+repository in its environment. It refuses the label, saying why, from any other terminal, from a command
+with no terminal (as the Bash tool runs one), and when it cannot read a step of that check: its own
+terminal, the session's pane, or the session's environment. No role id can be `fabrikito`, so no seat can
+be sent to under that name either. Like every label it is a claim ([#29](../../../issues/29)): the check
+keeps a seat or a script from sending as `fabrikito` by mistake.
 
 ## The kickoff
 
@@ -296,9 +304,14 @@ authenticated (#29): it keeps the kickoff from looking like owner input, nothing
 `.state/<team>/messages.log` records every `say` with its delivery outcome, and every `SendMessage` a seat
 sends (#39), through a hook in each seat's generated settings.
 
+A hook that cannot start logs nothing. Claude Code starts a seat's hooks in the seat's folder, so while the
+seat cannot enter that folder, its `SendMessage` sends are not logged, and nothing in the log says so;
+`status` and `check` name such a seat (`this shell cannot enter the seat's working folder`,
+[`status`](commands.md#status), [#213](../../../issues/213)).
+
 Each `say` to one seat appends exactly one line of five tab-separated fields (an `INTERRUPTED` line has a
 sixth, below): the local time
-(`2026-10-30T14:05:09`), the sender (`TEAM_ROLE`, which is a role id or `live-test`; the seat `say` ran inside; `owner`; or `?` when `TEAM_ROLE` is unset and
+(`2026-10-30T14:05:09`), the sender (`TEAM_ROLE`, which is a role id, `live-test` or `fabrikito`; the seat `say` ran inside; `owner`; or `?` when `TEAM_ROLE` is unset and
 `say` refused because it could not tell whether it ran inside a seat), the recipient (a role id, or `all` for a refused `say all` or one stopped between seats, below),
 `delivered`, `NOT-DELIVERED` or `INTERRUPTED` (below), and the message as typed, without its `[from <role>]` label. The
 sender and the message are escaped so the record stays on one line and holds no terminal control
@@ -359,7 +372,7 @@ throwaway run with `sessions.tmux_server: own` ([Throwaway teams](commands.md#th
 team's. The log it would write to is that team's, so it writes nothing into that state folder (no log
 line, no lock, no temporary file) and prints the reason to the terminal only. The state folder a team
 file names itself can be another team's too: a copy of a real team's file names that team's folder, and
-`--default-socket` takes a `live-test` call from the copy past the throwaway rule. The label is refused
+`--real-team` takes a `live-test` call from the copy past the throwaway rule. The label is refused
 there in any case, and that refusal is logged only where the folder's record (`team-file`) names the
 caller's own team file, or the folder is new or empty (the call then makes the record first). Where the
 record names another team file, is missing from a folder that holds files, or cannot be read, nothing
@@ -515,7 +528,11 @@ receiving seat checks it ([Checked on arrival](#checked-on-arrival)).
   60 s old. An earlier tag of the sender's that ends a text sent outside the roster, or sent again later,
   stays, and so does the tag of a send held longer than that at a permission prompt. A message that already ends in a tag line (a forwarded one) gets the sender's tag after it.
   Only the last line is a message's tag, and the log keeps a forwarded tag as text.
-- **Permission modes.** In `bypassPermissions` and `default` the changed input alone is sent. In `auto` it
+- **Permission modes.** The hook tags a message in `bypassPermissions`, `default`, `acceptEdits`,
+  `dontAsk` and `auto`, and in no other mode. In the first four the changed input alone is sent:
+  `acceptEdits` and `dontAsk` were checked live by QA on Claude Code 2.1.316 (#915), and send it as
+  `default` does. In `plan` the changed input alone is not sent, since plan mode reviews the call as auto
+  mode does, so the hook tags nothing there and `check` refuses the message check for a seat set to it. In `auto` it
   is sent only with an `allow`, so there the hook allows the send, and only when it tagged the message in
   that call, to a teammate, with the mode not `off` (the owner's decision on #333). Those messages are
   then not reviewed by auto mode, and `check` names each seat in auto mode. Only a seat the team file sets
@@ -524,13 +541,13 @@ receiving seat checks it ([Checked on arrival](#checked-on-arrival)).
   no tag: its messages go through auto mode's review as they are. What the `allow` approves is a send to
   a teammate as below. A roster session name can be carried by a session outside the team, so a tag
   vouches for the text and its author, not for the reader. `check` and `up` refuse the message check for
-  a seat set to another permission mode (`acceptEdits`, `plan`, `dontAsk`, `manual`), and for a seat set
+  a seat set to another permission mode (`plan`, `manual`), and for a seat set
   to auto mode with a `deny` or `ask` rule on `SendMessage`: whether the hook's `allow` overrides such a
   rule has not been checked. `check` reads the team file's rules only, not those in Claude Code's own
   settings files. A seat whose mode is inherited from Claude Code's own settings is not refused; the hook
-  tags nothing in a mode it was not checked in, and allows nothing in auto mode.
+  tags nothing in a mode outside the five it tags in, and allows nothing in auto mode.
 - **A tag that cannot be made:** no key; a key that is a link, a FIFO, not this user's, not owner-only,
-  hard-linked or not 32 bytes, or in a folder that is a link, not this user's or not owner-only; a mode the hook was not checked in; or auto mode in a seat the team file
+  hard-linked or not 32 bytes, or in a folder that is a link, not this user's or not owner-only; a mode outside the five the hook tags in; or auto mode in a seat the team file
   does not set to it. In `warn` the message goes out
   untagged. In `enforce`, which `check` and `up` refuse in this version, the send is denied with the
   reason, which the seat sees, and so is a send whose hook fails (its ruby killed, missing or exiting with
@@ -631,7 +648,7 @@ line of context for it. It never blocks a message: `warn` marks, it does not dro
   say "teammate": the members of an agent team a seat starts (`agent_teams`) are teammates too, and their
   messages arrive as teammate messages, not cross-session ones, so the rule and the hook leave them alone
   (#906). So in `warn` a peer's message that went out untagged (no key, a
-  permission mode the tag hook was not checked in, or hooks switched off in the user's settings) does not
+  permission mode outside the five the tag hook tags in, or hooks switched off in the user's settings) does not
   count, and a seat with hooks switched off counts no message at all, since nothing names one; `check`'s
   hooks line says so.
 - **A check that fails** (no key, a key that fails the tag's tests, ruby that does not start, is killed or

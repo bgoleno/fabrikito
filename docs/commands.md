@@ -107,6 +107,7 @@ cp teams/example.yaml teams/team.yaml     then edit it: repo, project, storage, 
 ./fabrikito check                        validate the team file, show where everything lives
 ./fabrikito up [role...]                 start the team (all roles, in file order)
 ./fabrikito status                       which seats are up, and where each works
+./fabrikito status --idle                only the seats without work (nothing when every seat has work)
 ./fabrikito view                         open an iTerm tab with every running seat in a pane
 ./fabrikito titles                       set each running seat's terminal title (role | title | session)
 ./fabrikito say <role|all> "..."         type a message into a seat (seats use SendMessage)
@@ -263,6 +264,155 @@ Options:
   - A running seat with no record is named too, because a change could not be seen for it: a seat that an
     earlier release started, until it is restarted, or one whose record was removed. So is a seat whose
     record cannot be read.
+- `status` prints a `NOTICE` for each claude process at work in a seat's worktree that is not on the seat's
+  pane ([#928](../../../issues/928)). It is called a Claude Code background session (agent view) when it has
+  no terminal or runs under Claude Code's `bg-pty-host` (as a session moved with `/bg` does), and another claude
+  session, with its terminal, otherwise. The table, `say` and `down` do not reach either. `down` names the same processes for the seats it stops, and says it
+  does not stop them. Only seats whose workdir is a worktree, and only this user's processes named `claude`,
+  are looked at, in one `lsof` call (macOS) or from `/proc` (Linux). Nothing is stopped
+  ([Troubleshooting](troubleshooting.md)).
+- `status`'s TURN column says whether each seat that is up is in a turn, idle or waiting at a permission
+  prompt, and since when ([#315](../../../issues/315)), so a seat idle for hours shows without reading its
+  pane:
+  - `working 12m (last 20s)`: in a turn that began 12 minutes ago, whose last event (a prompt, a tool
+    call) was 20 seconds ago. `idle 3h`: its last turn ended 3 hours ago. Ages are in `s`, `m`, `h` and
+    `d`.
+  - `waiting 4m`: the seat has been at a permission prompt for 4 minutes, waiting on a person
+    ([#863](../../../issues/863)). Claude Code's `Notification` event of type `permission_prompt` starts
+    it; on 2.1.316 that type also came for a question the seat asks with AskUserQuestion, and for a
+    prompt a background subagent raises after the turn ended. It has no stale form: a person may take
+    hours, and no event comes meanwhile. Nothing fires when the person answers: the seat's next prompt,
+    or the end of its next tool call, makes it `working` again (its age counted from then), and its next
+    stop `idle`. No other notification type counts, the
+    `idle_prompt` Claude Code sends about a minute after each turn included, and nor does one that 2.1.316
+    did not show (an MCP server's dialog, a held message).
+  - `no event 16m`: the seat read `working`, but its main conversation has fired no event for more than
+    15 minutes, longer than a foreground command may run (Claude Code's Bash tool stops one at 2 minutes
+    by default and at 10 at most, unless `BASH_MAX_TIMEOUT_MS` raises that). An interrupted turn (Escape)
+    fires no event at all, and nor does a `claude` that died in a turn, so either shows this way once the
+    15 minutes pass, and as `working` before (one that died while idle keeps reading `idle`). So does a
+    turn that waits longer than that on one call of the main conversation: a command under a raised time
+    limit, a foreground subagent (whose own events are not the seat's) or a long MCP call. A permission
+    dialog or a question nobody answers reads `waiting` instead (above). Claude Code 2.1.335 and later fire an `Interrupt` event for an
+    interrupted turn; the recorder is not wired on it, since the 2.1.316 this release is checked against
+    has no such event.
+  - `?`: no record (a seat started before this release, until it is restarted, or one whose hooks are
+    off: `check` names those), or a record `status` will not read: a link, anything but a regular file
+    with one name, or times from the future. `-`: the seat is down. A seat just started reads `idle` once
+    its session has started.
+  - What it misses. A seat whose turn ended while a subagent it started still runs reads `idle`: the
+    subagent's events are not the seat's. A gated seat reads `idle` while its stop gate runs (up to
+    `repo.gate_timeout`), and if the gate sends it back to work, until its next tool call; its `working`
+    age then counts from that call, not from the start of the turn. A turn spent waiting on one long
+    command reads `working`, with its last event as old as the command, until the 15 minutes pass.
+    `waiting` comes some seconds after a prompt shows (6 in each case seen), so one answered at once may
+    never show. A prompt answered yes fires nothing at the answer, so the seat reads `waiting` until the
+    approved tool has finished: a test suite approved and then run for 12 minutes reads `waiting 12m`.
+    After a subagent's prompt is answered, only the subagent's events follow, so the seat reads `waiting`
+    until the subagent has finished, or until the seat's own next event. A prompt answered no, or closed
+    with Escape, fires no event at all: the seat reads `waiting` until its next prompt, though it is at
+    its input box. A `claude` that died at a prompt keeps reading `waiting` until the seat is restarted.
+    Not seen on 2.1.316, and possible: a wait that ends while the prompt is still open, when a background
+    subagent asks while the main turn still works (the main conversation's next tool call makes the seat
+    `working`), or when a message is delivered while the dialog is open (any prompt event ends a wait).
+    For the screen itself, attach to the seat.
+  - Each seat's hook (`lib/turn_state.sh`, [The hooks](how-it-works.md#the-hooks)) writes
+    `<state>/turns/<role>` at each `SessionStart`, prompt, tool call (`PostToolUse`, or
+    `PostToolUseFailure` for one that failed), end of a turn (`Stop`, or `StopFailure` for a turn that
+    ended on an API error, such as a rate limit) and permission prompt (`Notification`) of its main
+    conversation:
+    one line, written whole and renamed into place, never through a link or a file with a second name.
+    A seat's settings deny `Edit` on the folder, and `up` removes a seat's record when it starts it (and
+    refuses, before any seat starts, a folder at that name). A hook stopped at its 5-second limit can
+    leave a temporary file (`.<role>.*.tmp`) in the folder, which `status` does not read.
+    `status` shows only the state and ages it computes, nothing of the file as text. Reading the column
+    types into no pane and makes no tmux call.
+  - Usage is not in `status`: each seat's token and cost usage is read with `/usage` in that seat.
+    fabrikito collects none and adds none up ([#863](../../../issues/863)).
+- `status` and `check` print a `NOTICE` for each running seat of the team that last found it could not
+  read its working folder, or its temp folder (`roles.<id>.tmpdir`), as that seat's own claude sees it
+  ([#213](../../../issues/213)):
+  `NOTICE w1: at 2026-12-23T09:30:00 (4m ago) the seat could not read its working folder (denied). See
+  docs/troubleshooting.md: A seat that could read its worktree now gets "Operation not permitted". Do
+  not move its work outside the team's worktrees.`
+  - Why the seat checks and not `status`: macOS privacy grants (a removable volume) belong to the process
+    tree a seat's claude runs in, not to the shell you run `status` from, which can read a folder the seat
+    cannot. So each seat's hook (`lib/access_check.sh`, [The hooks](how-it-works.md#the-hooks)) lists the
+    folders at each session start and each turn's end, and records what it found in
+    `<state>/access/<role>`; `status` and `check` read that record.
+  - The classes: `denied` (the listing was refused: macOS privacy, or the folder's mode), `missing`
+    (not there: a volume that is not mounted, or a folder removed), `slow` (the listing did not end in 3
+    seconds: a volume that hangs) and `error` (anything else). The fix is the troubleshooting entry's: a
+    restart through the wrapper, after a handoff if the seat can still write its note. A listing blocked
+    on a hung volume may not end even when it is killed, so while the volume hangs each turn can leave one
+    such process for each folder that hangs, until the volume comes back or the seat is restarted.
+  - The time and age are the record's. A seat that is idle is not checked until its next turn, so an old
+    record can be out of date either way. When the state folder is on the volume that was lost, the hook
+    cannot write and the record keeps its last time: an old age can mean that too.
+  - **A folder the seat cannot enter** gives a notice from `status` itself, before the record's:
+    `NOTICE w1: this shell cannot enter the seat's working folder (denied): its hooks cannot start there
+    either, so it records no turn state or access check and its SendMessage sends are not logged. See
+    docs/troubleshooting.md: ...`. Claude Code starts every hook in the seat's folder, so a seat that cannot
+    enter it (the folder's mode, or a folder removed) runs none of its hooks and writes no record: the
+    record's notice above never comes. `status` and `check` run as the seats' user, so for each running
+    seat they try to enter its working folder and its temp folder, each in a process of its own that is
+    given up on after 3 seconds (`slow`). As with the hook's listing, a process blocked on a hung volume may
+    not end even when it is killed, so while the volume hangs each `status` or `check` can leave one such
+    process for each folder that hangs, until the volume comes back. For `slow` and `error` the notice says
+    the seat's hooks may hang or fail there, since that case was not seen. The temp folder alone gives the
+    notice without the part about hooks. `check` leaves out a temp folder that its own temp-folder notice
+    ([#940](../../../issues/940)) already named, with the folder and why; a temp folder that is missing gets
+    no notice there, so it keeps this one. Entering a folder is not reading it: a folder that can be entered
+    but not listed (the field case behind [#213](../../../issues/213)) is the record's to show, and macOS
+    privacy grants can still differ between your shell and the seat's process tree either way.
+  - No notice for a seat whose record says both folders were readable, a seat with no record (one started
+    before this release, until it is restarted, or one whose hooks are off: `check` names those) or a
+    seat that is down. A record that is a link, anything but a regular file with one name, or a line
+    that is not a record, gives `NOTICE <role>: its access record cannot be read`.
+  - At a session start (startup, resume, `/clear`, a compaction) the hook also prints one line into the
+    seat's context when a folder cannot be read, so a seat back from a restart knows at once:
+    `fabrikito: your working folder cannot be read from this session (denied). Tell the EM, and do not
+    work outside your worktree.`
+  - The record is written as the turn record is: whole, renamed into place, never through a link or a
+    file with a second name. A seat's settings deny `Edit` on the folder, and `up` removes a seat's record
+    when it starts it (and refuses, before any seat starts, a folder at that name). The hook lists each
+    folder and nothing more: it writes nothing there and runs no git. Only computed values are printed.
+- `status` starts its table with a **Seats without work** section when there is one
+  ([#316](../../../issues/316), the design in [#312](../../../issues/312)): each seat that is up and idle
+  by its TURN record, and whose progress note does not start with `Status: working`. `status --idle`
+  prints only that section, and nothing at all when it is empty; with no such seat, `status` is as it was.
+  `status --idle --tsv` prints the same seats as tab-separated lines (role, class, the time it has been idle
+  since in seconds, the line), for the manager's reminder on its stop ([#317](../../../issues/317),
+  [The reminder on the manager's stop](workflow.md#the-reminder-on-the-managers-stop)); on a failure it prints
+  nothing and exits 1.
+  The EM's `team-status` takes its list from `status --idle`. One line per seat: role, its turn, reason.
+  ```
+  Seats without work (up and idle, and the progress note does not say working):
+    qa    idle 2h      available
+    tl    idle 5m      blocked on: #12 at its head, for qa's check
+    dw    idle 40m     no Status line
+    fs1   idle 45m     says working, idle 45m
+  ```
+  - The reason comes from the first line of the seat's note (`<state>/notes/<role>.md`): `Status: free`
+    reads `available`, `Status: waiting: <text>` reads `blocked on: <text>`, and any other line, an empty
+    note or none reads `no Status line` (the seat's session-start hook asks it for one). A seat whose line
+    says `working` is listed only once it has been idle longer than `display.idle_after` in the team file
+    (default `30m`), as `says working, idle <age>`: a stalled seat or a stale note.
+  - A seat that reads `no event` in the TURN column counts as idle since its last event: an interrupted turn
+    fires no event, so the record cannot vouch that it is working. A seat with no record (`?`) is listed
+    whatever its note says, as `no turn record (note: <reason>)`. A seat that is down is never listed, and
+    neither is a seat waiting at a permission prompt ([#863](../../../issues/863)): it has work and is blocked
+    on a person, which its TURN column already shows. A session with a seat's name that is another team's
+    is not listed either: the record and note here are not its own, and the table's `NOTICE` names it.
+  - The `<text>` is another seat's: `status` prints at most 200 characters of it (`...` after a cut),
+    escaped as the message log escapes a field. A note that is a link or anything but a regular file is not
+    read, and reads `note not read`. The seat's session-start hook does read through a link, so it does not
+    ask that seat for a Status line: replace the link with the note itself.
+  - What it cannot see. The note is the seat's own account: a line it did not rewrite is stale, and it
+    cannot name work the seat was never told about. A seat that says `free` while a pull request waits on
+    its verdict is listed as available (`team-status` marks it `idle but owes`). It sees what the TURN column
+    sees, and misses what that misses (above). A seat waiting at a dialog other than a permission prompt or a
+    question, which nobody answers, reads `working`, then `no event`.
 - `up` starts no seat in an existing worktree where a process is already at work: a seat of the same
   team on another tmux server looks down from here, and a second session would start in its worktree.
   It asks `lsof` once, with a time limit (on Linux it reads `/proc` instead: see [Linux](#linux)),
@@ -279,14 +429,24 @@ Options:
   `check` refuse, naming it. `down`, `status`, `say`, `flush`, `attach`, `view` and `titles` warn and go
   on, so a running team can still be listed, messaged and stopped, and `status` shows the folder as
   "(missing)". See [Troubleshooting](troubleshooting.md).
+- `status` reads the screen of each running seat of the team, as `say` does before it types
+  ([#232](../../../issues/232)). A seat whose screen does not end with its input box (a permission prompt,
+  a dialog, a menu, copy mode, or a pane it cannot read) waits for a human, and cannot say so itself.
+  `status` lists every such seat first (after only the line for the team's own server, with
+  `sessions.tmux_server: own`), under the heading `Seats not at their input box (may be waiting on
+  you):`, one line each: `<role>: not at its input box: ./fabrikito -c teams/<team>.yaml attach <role>`, which names the team file. It does not name
+  the kind of prompt: attach and look. A seat at its input box is not listed, nor a seat that is down, nor
+  another team's session with a seat's name. With no seat to list, the heading is not printed either.
 - `attach` with no role attaches to the first role in the team file. Run from a pane of the seat's own
   tmux server, it switches your tmux client to the seat instead of attaching. Run from a pane of
-  another tmux server (your own tmux, with the team on `sessions.tmux_server: own`), it stops and
+  another tmux server (your own tmux, with the team on its own server), it stops and
   prints the command to run from a plain terminal, `tmux -S '<socket>' attach -t '=<session>:'`,
   because switching a client of the seat's server could move someone else's view.
-- With `sessions.tmux_server: own` ([The team file](team-file.md#its-parts)):
+- On the team's own server, the default since 0.5.0 (`sessions.tmux_server: own`, or no key:
+  [The team file](team-file.md#its-parts)):
   - `check` prints the team's socket and its length against tmux's limit (`tmux      : its own server,
-    socket ...`), and refuses a socket it cannot use. Every command that reaches the server refuses it
+    socket ...`), and refuses a socket it cannot use. That socket is how you reach the team's server
+    yourself: `tmux -S <socket> ls` lists its sessions. A plain `tmux` reaches another server. Every command that reaches the server refuses it
     too, before any tmux call. Each refusal names the two ways out: a shorter state folder, or
     `sessions.tmux_server: default`.
   - `status` starts with a line for the server: `tmux server: <socket>, running, pid <pid>`, or
@@ -295,11 +455,18 @@ Options:
     pid in `<state>/tmux/server.pid`.
   - `down` kills the team's sessions by name on its socket and never the server, which ends by itself
     after its last session.
-- `--default-socket` (on `up`, `down`, `pause`, `say`, `flush`, `attach`, `view` and `titles`) lets a team file
-  outside `teams/` run where the team with that file runs: on the default tmux server, or, with
-  `sessions.tmux_server: own`, on the server in its state folder, which for a copy of a real team's file
-  is the real team's server. So it is only for a team meant to run there: see
-  [Throwaway teams](#throwaway-teams). On `say`, `flush` and `attach` it must be the first argument.
+  - Upgrading from 0.4.0, where a team file without the key ran on the default server: `down --yes` the
+    team with 0.4.0, upgrade, set `sessions.tmux_server: default` in the team file if you want the old
+    place, then `up`. A team left running across the upgrade is not found by 0.5.0's commands, which
+    look on its own server: stop it with 0.4.0 ([Release notes: 0.5.0](release-0.5.0.md)).
+- `--real-team` (on `up`, `down`, `pause`, `say`, `flush`, `attach`, `view` and `titles`) says that a team
+  file outside `teams/` is the real team's, and lifts the throwaway rule for it: the team runs where the
+  team with that file runs, on the server in its state folder, or, with `sessions.tmux_server: default`,
+  on the default tmux server. For a copy of a real team's file that is the real team's server. So it is
+  only for a team meant to run there: see [Throwaway teams](#throwaway-teams). On `say`, `flush` and
+  `attach` it must be the first argument. Before 0.5.0 it was `--default-socket`
+  ([#323](../../../issues/323)): the old name still works in 0.5.0, in the same places, and prints a
+  notice naming `--real-team`. It goes in the next release.
 - `--state-from-env` (on `up`, `down`, `pause` and `migrate`) says that the state folder in `TEAM_STATE_DIR` is
   meant for a team file that has a state folder of its own: see
   [The state folder from the environment](#the-state-folder-from-the-environment).
@@ -401,20 +568,22 @@ socket), any other character that could act on a terminal, such as a bidi mark, 
 
 ## Throwaway teams
 
-`up` takes a team file outside `teams/` for a throwaway one (a test) and will not start its seats on your
-default tmux server, where a real team runs: run it on a private server (see
-[Live tests](testing.md#live-tests)), or pass `up --default-socket` if that team is meant to run there. `down`
+`up` takes a team file outside `teams/` for a throwaway one (a test) and will not start its seats where
+the real team with that file runs: on the team's own server, the one in the state folder the file names,
+or, with `sessions.tmux_server: default`, on your default tmux server. Run it with a state folder and a
+server of its own (see [Live tests](testing.md#live-tests)), or pass `up --real-team` if the file is the
+real team's. `down`
 (with or without `--yes`), `say`, `flush`, `attach`, `view` and `titles` apply the same rule before any tmux call,
 because a copy of a real team file shares its session prefix and would reach the real seats: kill them,
 type into them, show them or relabel them ([#105](../../../issues/105), [#124](../../../issues/124)).
 `status` only reads, and `migrate` keeps any worktree a running process works in, on whatever server
 ([#121](../../../issues/121)). It reads each worktree's path whole, so a path with a newline in it is
 acted on under its full path and shown escaped, never split in two ([#134](../../../issues/134)).
-`up --default-socket` passes the option on to the view it opens. So a throwaway team file never goes in
+`up --real-team` passes the option on to the view it opens. So a throwaway team file never goes in
 `teams/`, neither this checkout's nor a worktree's copy of it: there every command takes it for a real
 one. Put it in a temporary folder and run it on a private server.
 
-With `sessions.tmux_server: own`, the real team with a file runs on the server in its state folder, and
+On its own server, the real team with a file runs on the server in its state folder, and
 a copy of the file resolves to the same folder, so to the same server ([#320](../../../issues/320)).
 There a throwaway run needs a state folder of its own: `TEAM_STATE_DIR` naming a folder other than the
 one the team file names itself (`test/live-env.sh run` sets one), and other than the one any team file
@@ -450,7 +619,7 @@ file other than that seat's own team file when `TEAM_STATE_DIR` names that seat'
 the seat does not say which folder is its team's, because a real team's seats carry the variable too.
 Otherwise the commands above refuse the same way, before any tmux call.
 
-`--default-socket` is still the override, and here it runs the file on the server in its state
+`--real-team` is the override, and here it runs the file on the server in its state
 folder, where the real team with that file runs, so it is only for a team meant to run there: with it,
 `up` writes its own record over the one that is there. It does not take `up` past the record in a folder
 `TEAM_STATE_DIR` names that is not the team file's own: that takes `--state-from-env`
@@ -461,8 +630,8 @@ it writes there only when the record says the folder is that file's
 ([The message log](messaging.md#the-message-log)).
 
 Not covered: `status` and `migrate` do not apply the throwaway rule (above), and a team file under
-`teams/` whose name does not end in `.yaml` or `.yml` is not found by the lookup. Without
-`sessions.tmux_server: own` the throwaway rule does not read the record: a throwaway run is kept apart
+`teams/` whose name does not end in `.yaml` or `.yml` is not found by the lookup. With
+`sessions.tmux_server: default` the throwaway rule does not read the record: a throwaway run is kept apart
 there by its tmux server (above), not by its state folder, and only `up`'s check below reads it.
 
 ### The state folder from the environment
@@ -491,7 +660,7 @@ other folder, and every seat's rules computed from it. So:
   whose record names this team file (as the same file on the disk), is taken as before. A team file
   that has moved or been renamed since it started the folder is another file to the record, so `up`
   refuses that folder too until you pass `--state-from-env` once, which writes the new path as the
-  record ([#694](../../../issues/694)). A throwaway team file with `sessions.tmux_server: own` is held
+  record ([#694](../../../issues/694)). A throwaway team file on its own server (the default) is held
   to the throwaway rule instead, which refuses the same folders and takes no flag.
 - Not covered by that: a real team that was never started has no state folder yet. The second line
   there is `up`'s check for a process at work in an existing worktree (above).
@@ -510,7 +679,11 @@ The view is macOS only: on Linux there is none ([Linux](#linux)).
 is `false`; `view` opens it any time. The primary seat (`display.primary`, default the first role) is
 the left half at full height, since it is the one you talk to. The others fill rows on the right, two
 per row, and an odd last seat gets a full-width row. The window is sized to the usable area of the
-screen it is on (`display.window: full`). Each pane is a `tmux attach` to the seat's session, so
+screen it is on (`display.window: full`). When iTerm's bounds of the window, or that usable area as
+`lib/screen_bounds.js` gives it, is not four integers, the window is left at its size with one line,
+`warning: left the iTerm window at its size: ... is not four integers: '<answer>'`, naming which
+answer it was ([#947](../../../issues/947)); when the call that asks fails, the line is `warning: could
+not resize the iTerm window`. Either way the tab is open: `view` exits 0, and `up` goes on. Each pane is a `tmux attach` to the seat's session, so
 closing the tab detaches and never stops a seat. Each pane's header reads `<role> | <title> | <session>`:
 the launcher sets tmux's `set-titles-string` on every seat (at start, and again by `view` or `titles`).
 The first run asks macOS for permission to control iTerm.

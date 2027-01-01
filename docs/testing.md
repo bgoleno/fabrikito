@@ -19,6 +19,14 @@ test/live-env.sh run "$d" tmux ls                          any command, with TMU
 test/live-env.sh down "$d"                                 stop its tmux server, remove the folder
 ```
 
+A throwaway team file without `sessions.tmux_server` runs on a server of its own, as every team does since
+0.5.0 ([#323](../../../issues/323)): its socket is `$d/state/tmux/server`, the path
+`test/live-env.sh run "$d" ./fabrikito -c /path/to/throwaway.yaml check` prints. Reach it with
+`test/live-env.sh run "$d" tmux -S "$d/state/tmux/server" ls`; a plain `tmux ls` there lists the private
+server under `$d/tmux`, where only a team with `sessions.tmux_server: default` runs. `down` stops both. A
+throwaway team that 0.4.0 started is on that private server, not on its own: stop it with 0.4.0's
+`test/live-env.sh down` before you upgrade, as for a real team ([Release notes: 0.5.0](release-0.5.0.md)).
+
 Always name the throwaway team file with `-c`. The helper drops a seat's `TEAM_CONFIG`, but without `-c`
 the launcher would still fall back to `teams/team.yaml` next to it, which is where a real team's file
 usually is. So `up`, `down` and `migrate` refuse to run without `-c` in the helper's environment, and in
@@ -51,7 +59,8 @@ that calls the helper exported a function named `tmux`.
 
 `run` also gives the environment a run lock of its own ([#348](../../../issues/348)): `FABRIKITO_RUN_LOCK`
 names `$d/lock/run-exclusive.lock`, whatever the caller had, and so does the old name `FACTORY_RUN_LOCK`,
-which a release from before the rename reads. A `run-exclusive` inside the environment, such as the gate a
+which a release from before the rename reads, and 0.4.0 when the new name is unset; 0.5.0 does not
+([#911](../../../issues/911)). A `run-exclusive` inside the environment, such as the gate a
 throwaway seat runs, then never takes a ticket in, or holds, the host's real lock
 ([One heavy run at a time](gate.md#one-heavy-run-at-a-time)), where it would wait behind the real team's
 runs. Sessions on the environment's tmux server, a throwaway team's seats among them, have the variables
@@ -82,6 +91,13 @@ gives the reason for each. A test that needs another variable passes it after `r
 A `tmux kill-server` or `tmux kill-session` that a seat types is denied by a permission rule, with or
 without `-S`, `-L` and `-t` ([Safety](safety.md)). `test/live-env.sh down` is how a test server is stopped,
 and `test/live-env.sh run "$d" tmux kill-session -t <name>` ends one session on it.
+
+`down` stops the servers first, each by its own socket, and then removes the folder. A program that the stop
+ends can still write into the folder while it is being removed: a team's memory watcher writes its stop line
+to `<state>/resources.log` as its session ends, and that can make the file again after the removal has
+passed it ([#930](../../../issues/930)). So `down` removes the folder again while something is left, at most
+10 times, 0.2 seconds apart, and stops at the first try that leaves nothing. If the folder is still there
+after that, `down` exits non-zero and lists what is left.
 
 ## The end-to-end test
 
@@ -145,12 +161,20 @@ push to a `stack/` branch ([#732](../../../issues/732)), and by
 hand (`gh workflow run linux.yml --ref <branch>`). Its check, `gate`, is required before a merge to
 `main`.
 
-The job gives the end-to-end test a time limit of 205 minutes (`E2E_MINUTES` in the workflow file): the
-slowest green run on record 1.4 times over, for a slow runner, with room for the suite to grow. The
-measurements it rests on are in a comment beside it ([#689](../../../issues/689), [#787](../../../issues/787)).
+The job runs the end-to-end test in lanes ([A run in lanes](#a-run-in-lanes), [#936](../../../issues/936)):
+`E2E_JOBS` in the workflow file says how many. It is one run, under one run lock, with one `RESULT` line
+that names its lanes, and it is the whole suite: the whole run a merge gate cites. In one shell the run
+had grown past the job's time limit's margin; with 2 lanes it took 90 minutes on #936's pull request, where 3
+took 96.
+
+The job gives the end-to-end test a time limit of 205 minutes (`E2E_MINUTES` in the workflow file): set
+for the run in one shell, the slowest green run on record 1.4 times over, for a slow runner, with room
+for the suite to grow, and now a backstop. The measurements it rests on are in a comment beside it
+([#689](../../../issues/689), [#787](../../../issues/787), [#936](../../../issues/936)).
 A run that reaches the limit fails the check, but
 it is not a failing case. The job then shows an error, `e2e stopped before its RESULT line`, among the
-check's annotations and in its summary. The error names the limit, the area the run was in, and how many
+check's annotations and in its summary. The error names the limit, the area the run was in (in a laned
+run, the area each stopped lane was in, as the run prints them once its lanes have stopped), and how many
 `FAIL` lines it had printed until then. The same error, with the exit status in place of the limit, shows
 a run that ended some other way before its `RESULT` line. A check that failed with a `RESULT` line and no
 such error failed on its cases: look for its `FAIL` lines. The job as a whole has a limit too, 215 minutes
@@ -182,12 +206,15 @@ attached at `/Volumes/fab-e2e`. With Homebrew it installs tmux, and GNU `timeout
 puts `/usr/bin` and `/bin` first on `PATH`, so the launcher runs on the system ruby. The time limit is
 this job's own: 240 minutes for the end-to-end test (`E2E_MINUTES`), found the same way as the Linux
 job's, with the measurements it rests on in a comment beside it, and 250 for the job as a whole
-(`timeout-minutes`). It works as the Linux job's does
-and shows the same error ([On Linux](#on-linux)).
+(`timeout-minutes`). It runs in lanes as the Linux job does ([#936](../../../issues/936)), works as the
+Linux job's does and shows the same error ([On Linux](#on-linux)).
 The job also shows three notices among the check's annotations: the result line with the minutes the run
-took, the second each area started at, and how long the job waited for a runner.
+took, the second each area started at (lane by lane, each from its lane's start), and how long the job
+waited for a runner.
 
-A whole run there takes about two hours. GitHub runs 5 macOS jobs at once for an account on its Free, Pro
+In one shell a whole run there had grown to about three and a half hours by late December 2026, close
+to the time limit; with 3 lanes it took 112 minutes on #936's pull request, where 2 took 146
+([#936](../../../issues/936)). GitHub runs 5 macOS jobs at once for an account on its Free, Pro
 and Team plans, so a sixth waits until one ends. A newer head of a pull request cancels the run for its
 older head. A push to a `stack/` branch cancels only an older run on the same branch, so two stacks
 pushed at once both run.
@@ -260,12 +287,10 @@ On Linux:
   free, and the runs behind it wait with it. A waiting run names who holds each place. The e2e's own lock step and `fabrikito run-exclusive` follow the same
   number; a run started inside one that holds a place (a gate calling it again) takes no second place,
   and `E2E_NO_LOCK=1` still runs without the lock.
-- In 0.4.0 only one place also takes the old-name lock of a checkout from before the rename
-  ([#273](../../../issues/273)): a run of such a checkout fills that place, so the total stays within the
-  number. A run of 0.3.0 reads no number: its runs still go one at a time among themselves. Such a run
-  started inside a run of this version that holds the second place or above (a gate of an older
-  checkout, say) does not see that it is nested: it waits for the old-name lock while its parent keeps
-  that place. The same holds for a branch of 0.4.0 from before this setting.
+- A 0.4.0 run takes the same places as a run of this version, and in place 1 it also takes the old-name
+  lock of a checkout from before the rename ([#273](../../../issues/273)). This version takes no old-name
+  lock ([#911](../../../issues/911)), so a run of a checkout from before 0.4.0 does not count against the
+  number. A run of 0.3.0 reads no number: its runs still go one at a time among themselves.
 - A number lowered while runs hold the places above it does not end them: they finish, and no run that
   starts afterwards takes those places. A run already waiting when it was lowered keeps the number it
   read when it started, and may still take one of them.
@@ -324,7 +349,9 @@ scratch folder by hand removes `$T_TOP`, since `$T` is the link.
 
 A `TMPDIR` can be at most 65 characters, in the spelling you give and as its real path, with a user id of
 three digits: tmux refuses a socket path over 103 characters, and the run adds 38. The teams the run starts
-on a server of their own (`sessions.tmux_server: own`, [#320](../../../issues/320)) have their socket at
+on a server of their own (`sessions.tmux_server: own`, [#320](../../../issues/320), the default since 0.5.0:
+the run's other team files set `sessions.tmux_server: default`, the server the run's scratch folder holds,
+[#323](../../../issues/323)) have their socket at
 `<state>/tmux/server` under the scratch folder, at most 36 characters past `TMPDIR`, so the same limit covers
 them; a team of yours with that key has its own limit, which `check` shows. A longer `TMPDIR` is refused
 at once, with the limit for your user id, and makes nothing. Folders outside `TMPDIR` are `TEST_VOLUME`'s
@@ -429,6 +456,60 @@ in both runs means the area has what it needs, on that platform. An area that ne
 line usually stops with `unbound variable` or `command not found`, or fails a case that passes in a whole
 run.
 
+### A run in lanes
+
+`E2E_JOBS=<n>` runs the suite, or the areas `E2E_AREAS` names, in n lanes at once
+([#146](../../../issues/146)). Unset, empty or 1 is the run as above: one shell, every area in order. The
+default stays that, and so does the gate's command in CLAUDE.md.
+
+```
+E2E_JOBS=4 env -u TMUX TEST_VOLUME=/Volumes/YourDrive test/e2e.sh
+```
+
+- **The lanes:** the run takes the host's run lock once, as one heavy run, then splits the areas into n lanes.
+  Each lane is `test/e2e.sh` again, with `E2E_AREAS` set to the areas it owns, so it adds what they need
+  (`E2E_NEEDS`) as any narrowed run does. Each has its own scratch folder, throwaway repository, tmux server,
+  state folder and volume folder. The run says which areas each lane owns and which it runs only as needed.
+- **How the areas are split:** heaviest first, each into the lane where it, with what it needs, makes the least
+  time. The weights are seconds measured on one whole run, in `test/e2e.sh`. They only balance the lanes: an area
+  with no weight, or a stale one, is still given to a lane. A lane the split leaves with no area is not started
+  (an empty `E2E_AREAS` would make it a whole run), so a run can have fewer lanes than `E2E_JOBS`.
+- **What is counted:**
+  - each area's lines in the lane that owns it only, never in a lane that ran it as needed;
+  - the setup checks before the first area and the closing checks after the last (`=== end of areas`), which every
+    lane makes, from the first lane, and a FAIL among them from any lane;
+  - the two text scans a narrowed run adds, from the first lane, when the laned run is narrowed by `E2E_AREAS`, as
+    a run in one shell would make them. A laned run of the whole suite does not count them from its lanes: its
+    `live` and `exclusive` areas make them.
+- **What fails the run:** no failure a lane reports is dropped. A FAIL the driver does not count (in an area a lane
+  ran as needed, or in the scans of a laned run of the whole suite) is shown, marked, and the lane whose RESULT
+  line counts it is one failure more. So is a lane that ends without a RESULT line (a crash, an abort, a kill),
+  with its last lines shown, a lane that exits non-zero with none of its failures counted, and a name two lanes
+  print.
+- **The output:** each lane's lines, lane by lane once all are done, so lines never mix, then the time the run
+  took and one result line that sums the lanes and names them:
+
+  ```
+  RESULT pass=<n> fail=0 skip=<n> (E2E_JOBS=4: 4 lanes)
+  ```
+
+  A laned run of the whole suite prints the same sorted set of PASS lines as a run in one shell of the same commit.
+- **Load:** n lanes run n runs' worth of seats, tmux servers and git work at once. Under heavy load a case can
+  fail for time alone ([#101](../../../issues/101), [The one failure to rerun](#the-one-failure-to-rerun)).
+  A laned run's FAIL counts as a FAIL in a run in one shell does: both CI jobs run in lanes, and their run is
+  the whole run a merge gate cites ([#936](../../../issues/936)).
+- **Stopped:** a laned run stopped from outside (TERM, as a CI job's time limit sends, INT or HUP) sends TERM to
+  each lane still running, then still prints each lane's lines, with `stopped in area <area>` in the header of a
+  lane it stopped, and ends with `ABORTED: the laned run was stopped ...` and no `RESULT` line. A TERM to the driver
+  alone stops each lane's shell, whose exit trap removes what it made, as a TERM to a run in one shell does; what a
+  case started in the background gets the TERM when it goes to the run's whole process group, as CI's `timeout`
+  sends it. If the lanes take longer to stop than `timeout` waits before its KILL (two minutes in the CI jobs),
+  nothing of the lanes is printed, and the job's error names no area.
+
+`test/e2e-lanes.sh` checks the split, the counting, each way a lane fails the run, and the run lock taken once,
+with stub areas and the stand-ins of `test/e2e-exit-trap.sh`, so it starts no tmux server; the `live` area
+runs it as one case.
+
 ### What it covers
 
 Each area file says what it covers in the comment at its top, under the line that says it is sourced
@@ -513,6 +594,11 @@ to be guarded and cannot be: `up` stops there, before it starts a seat, and says
 - **The seat's program.** The launch script unsets `BASH_ENV` and `ENV` and exports the guard first on
   `PATH` again, with the guard's variables, `TEAM_TMUX_GUARD` (the guard's folder) and `TMUX_GUARD_DIR`
   (the same folder: an `up` run from inside the seat is then a guarded run too).
+- **The memory watcher's session** ([#900](../../../issues/900)). `up` starts it as it starts a seat's
+  pane: its command as separate arguments, the bash `up` runs under with `--noprofile --norc -c`, which execs
+  the watcher's ruby, so no startup file is read; the guard first on `PATH`, on that call's own `PATH` too;
+  the guard's variables; `BASH_ENV`, `ENV` and `PROMPT_COMMAND` empty. A tmux that the watcher, or a `say` it
+  runs for a notice, finds is then the guard.
 - **The seat's tool calls.** Claude Code runs the file `CLAUDE_ENV_FILE` names before each command of its
   Bash tool, whose shell may have built `PATH` again. The session start hook (`lib/session_start.sh`)
   appends one line to that file, which puts the guard first. This depends on Claude Code running that

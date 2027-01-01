@@ -27,10 +27,11 @@ in your own terminal. `up` prints the same line and starts the seats anyway. See
 
 The team file is outside `teams/`, so the launcher takes it for a throwaway copy, and a copy would
 reach the real team's seats. `down`, `say`, `flush`, `attach`, `view` and `titles` refuse it the same way. Run
-a test team on a private server with `test/live-env.sh`, as the message shows. If the team is meant to
-run on the default server, pass `--default-socket`. See [Throwaway teams](commands.md#throwaway-teams).
+a test team on a private server with `test/live-env.sh`, as the message shows. If the team file is the
+real team's, pass `--real-team` (before 0.5.0, `--default-socket`, which still works with a notice). See
+[Throwaway teams](commands.md#throwaway-teams).
 
-With `sessions.tmux_server: own` the message says instead that the team "would run on the server in its
+On the team's own server, the default since 0.5.0, the message says instead that the team "would run on the server in its
 state folder", and why the state folder is not one of its own (`TEAM_STATE_DIR` is not set, names the
 folder the team file names itself or the one a team file in `teams/` names, or this shell is a seat of
 that team). It also says so when the state folder "belongs to the team file ...": the folder's record
@@ -39,19 +40,19 @@ that team). It also says so when the state folder "belongs to the team file ..."
 file stops with "session ... was started with the team file ..., not with this throwaway team's file":
 the state folder is a real team's that this checkout's `teams/` does not hold
 ([#633](../../../issues/633)). The fix is the same: run it with `test/live-env.sh`, which gives it a
-state folder of its own. `--default-socket` runs the file on the server in its state folder, where
+state folder of its own. `--real-team` runs the file on the server in its state folder, where
 the real team with that file runs, so pass it only for a team meant to run there.
 
 "is not empty and has no record of the team file that started it", or "is not one up wrote": the
 state folder holds files but no usable `team-file` record, so the run cannot tell that the folder is
 its own. A throwaway team started by a release before the record was kept ([#646](../../../issues/646))
 is in that state, and so is a test folder you filled by hand. For a team that is still up from the
-older release, stop it with `test/live-env.sh down "$d"`, or with `down --default-socket` under the same
+older release, stop it with `test/live-env.sh down "$d"`, or with `down --real-team` under the same
 `TEAM_STATE_DIR`, then start again in a new folder from `test/live-env.sh new`. For a folder you
 prepared by hand, start from an empty one and let the first `up` write the record, or run that first
-`up` with `--default-socket` once you have checked the folder is yours.
+`up` with `--real-team` once you have checked the folder is yours.
 
-A `say` or `flush` as `live-test` with `--default-socket` and no `TEAM_STATE_DIR` prints the same
+A `say` or `flush` as `live-test` with `--real-team` and no `TEAM_STATE_DIR` prints the same
 reasons about "the state folder this team file names itself". The label is refused there whatever the
 record says (run the test with `test/live-env.sh run`); the reason only tells why the refusal was not
 written to that folder's message log, which may be another team's.
@@ -77,6 +78,21 @@ Give the team a shorter state folder (`state:` in the team file, or `TEAM_STATE_
 folder, if there, is a folder of yours with mode 700, or run the team on the default server
 (`sessions.tmux_server: default`). `up` makes the folder itself, with mode 700, when it is not there.
 Switch a running team only after `down` ([The team file](team-file.md#its-parts)).
+
+### After the upgrade to 0.5.0, `status` shows a running team's seats down
+
+The team was started by 0.4.0 or older, on the default tmux server, and its team file has no
+`sessions.tmux_server`. Since 0.5.0 that means the team's own server ([#323](../../../issues/323)), so
+every command looks there and finds none of the running seats. `up` starts no seat at all when a seat it
+would start has a worktree that a running seat works in ("no seat was started"); only when every seat it
+would start works in a project folder does it start them, each a second session beside the running one,
+and with no watcher of its server until `up` runs again after the old team stops ([Release notes:
+0.5.0](release-0.5.0.md)). There is no carry-over: stop the team
+with the old version (`down --yes` from a checkout of 0.4.0, with the same team file), then `up` with
+0.5.0. To keep the team on the default server instead, set `sessions.tmux_server: default` in the team
+file; the running seats are then found again. The seats of a team on its own server are not in a plain
+`tmux ls`: reach them with `tmux -S <the socket check prints> ls`
+([Release notes: 0.5.0](release-0.5.0.md)).
 
 ### `up` stops: "'<role>' already has a worktree elsewhere"
 
@@ -131,8 +147,8 @@ The system ruby (2.6) does not accept an unquoted URL inside a YAML flow mapping
 ### `up` prints "ATTENTION <role> is not at its input box (a startup dialog?)"
 
 A seat started in a folder Claude Code has not seen stops at a trust dialog until a human answers it
-once (and the first run in bypass mode shows a warning). Run `./fabrikito attach <role>`, answer the
-dialog, and detach with ctrl-b d. See [Safety](safety.md).
+once (and the first run in bypass mode shows a warning). Run the `attach` command the line gives (it names
+the team file with `-c`), answer the dialog, and detach with ctrl-b d. See [Safety](safety.md).
 
 ### The iTerm view does not open: "osascript timed out after 30s"
 
@@ -166,7 +182,10 @@ not inside tmux: `tmux -S '<socket>' attach -t '=<session>:'`.
 ### `status` or `up` says "NOTICE the team's tmux server stopped unexpectedly"
 
 The team's tmux server ended without `down`, and every seat ended with it. The notice gives the time the
-watcher saw the stop and the path of its record. Read the record to see how long the server ran. `up` starts
+watcher saw the stop and the path of its record. Read the record to see how long the server ran, and its
+snapshot of the processes running a moment after the stop: a script still running there, and its working
+folder, can name the seat that stopped the server. Every seat but the role with id `em` is denied `Read` on
+the record, so a seat looking into a stop asks the EM for its lines. `up` starts
 the team again, and the notice then goes away. If the notice says no stop was recorded, either the machine
 restarted or the watcher was not running. A team that `down` stopped gets no notice: on the default server,
 `status` says that `down` stopped the seats and, once that server has ended too, that it has since ended. See
@@ -185,6 +204,45 @@ read, means a change could not be seen for that seat (an earlier release started
 `<state>/started/` was removed or replaced): a restart of the seat writes a new record. See
 [Commands](commands.md).
 
+### `status` says "claude process ... works in its worktree", or `down` says it does not stop it
+
+A claude process is at work in that seat's worktree, and it is not the one on the seat's pane
+([#928](../../../issues/928)). "A Claude Code background session" means the seat, or someone, used agent
+view (`/bg`, the detach key on an empty prompt, or `claude --bg`), and the session moved to Claude Code's
+supervisor, which runs it apart from the pane. `status` calls a process that when it has no terminal, when
+its name has a `bg-` word, or when it runs under Claude Code's `bg-pty-host`, which gives each background
+session a terminal of its own (seen on Claude Code 2.1.316: a seat moved with `/bg` ran as `claude
+bg-spare` under one). It keeps working after its pane and the team's tmux server are gone. A line that
+says "another claude session" names a terminal: a claude session started from a terminal in that folder.
+
+- What it means for the team: `status`'s table, `say` and `down` look at the seat's pane only, so they
+  do not see it. A message from `say` goes to the pane, not to it, and `down` leaves it running. Two
+  agents may now share one worktree.
+- What carries over to a session moved with `/bg` or the detach key: Claude Code's docs list the flags
+  that do. They are `--settings` (so the seat's permission rules), `--setting-sources`, `--mcp-config`,
+  `--strict-mcp-config`, `--add-dir`, `--plugin-dir`, `--fallback-model` and
+  `--allow-dangerously-skip-permissions`, plus the permission mode. `--append-system-prompt`, which carries
+  the team instructions, is not in that list. The docs do not say it is dropped, and the live check for
+  #928 did not test it. Until that is known, take it that a background session may work without the team's
+  hard rules in its context. A session started with `claude --bg` starts as a new session in that folder
+  would, with none of the seat's flags. Claude Code's docs say such a session moves into a folder under
+  `.claude/worktrees/` before it edits. That folder is inside the seat's worktree, so `status` still
+  names the session.
+- How to end one: `claude agents` lists the background sessions. `claude agents --json` lists them with
+  each one's id, pid and working folder, and also lists interactive sessions with a running process, the
+  seats' own among them (its `kind` field tells them apart). `claude stop <id>` ends one. Match the pid in
+  the notice to find its id. Each config folder has its own supervisor, so if `up` ran with
+  `CLAUDE_CONFIG_DIR` set (the seats get the same one), run `claude agents` and `claude stop` with that
+  `CLAUDE_CONFIG_DIR` too: without it they do not see the seats' sessions. fabrikito ends none itself,
+  since the owner keeps background sessions allowed. To keep a team from using agent view, set
+  `disableAgentView: true` in settings that apply to its seats, or set the environment variable
+  `CLAUDE_CODE_DISABLE_AGENT_VIEW` to `1` for them.
+
+`status` looks only in the worktrees of the seats whose workdir is a worktree, and names only this user's
+processes that Claude Code runs as `claude`. A note that it "could not look" means `lsof` (macOS) or
+`/proc` (Linux) gave no answer, or the worktree's path cannot be matched in its list. See
+[Safety](safety.md).
+
 ### `up` warns "no watcher of the team's tmux server is running"
 
 The watcher of the team's last run was still running when `up` started, and had not ended after `up` waited
@@ -197,6 +255,14 @@ the seats. Run `up` again once `status` shows `watcher: not running`: it starts 
 It may be waiting at a permission prompt: an ask rule still prompts in every mode, bypass
 included, and a seat at a prompt waits for a human. `say` will not deliver to it there. Attach to the
 seat and answer the prompt. See [Safety](safety.md).
+
+### `status` lists a seat under "Seats not at their input box (may be waiting on you)"
+
+That seat's screen does not end with its input box: it is at a permission prompt, a dialog or a menu,
+someone is scrolling its pane (copy mode), or its pane could not be read. A seat there waits for a human
+and cannot say so, not even in its note. Run the `attach` command its line gives, answer or leave what
+is on the screen (q leaves copy mode), and detach with ctrl-b d. The heading is gone from the next
+`status` once no seat is listed under it.
 
 ### A prompt names a rule, but its reason is about parsing
 
@@ -217,6 +283,18 @@ the volume. A worktree seat should stop and tell the EM rather than work elsewhe
 macOS only. A seat that worked in its worktree earlier now gets "Operation not permitted" (EPERM) from
 `ls`, git or its Read tool there, while the volume is still mounted. The cause is not known in every case
 ([#213](../../../issues/213)).
+- **Seen by `status` and `check`.** Each seat's access check lists its working folder, and its temp folder
+  when it has one, at each session start and each turn's end, from the seat's own process tree
+  ([The hooks](how-it-works.md#the-hooks)). When it could not, `status` and `check` print
+  `NOTICE <role>: at <time> (<age> ago) the seat could not read its working folder (...)`, which points here.
+  The age says how fresh that is: a seat idle since then has not checked again.
+- **A folder the seat cannot even enter.** Then no hook of the seat starts (Claude Code starts each in
+  the seat's folder), so it records nothing, and the notice above never comes. `status` and `check` try
+  to enter each running seat's folders themselves and print `NOTICE <role>: this shell cannot enter the
+  seat's working folder (...)`, which points here too. While that lasts, a hook that cannot start logs
+  nothing: the seat's turn state stops and its `SendMessage` sends are not logged. Its pane shows
+  `Stop hook error` with `EACCES` and `posix_spawn`. Look at the folder's mode (`ls -ld`) and that it is
+  still there, then restart the seat as below.
 - **Confirm it.** Ask the seat to run `ls` in its worktree (with `say`, or attach to it). Check that
   `mount` lists the volume, so this is not the "(missing)" case above. Listing the folder from your own
   terminal proves nothing: your terminal has privacy grants the seat does not. Then run `status`: `REPLACED`

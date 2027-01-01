@@ -490,13 +490,15 @@ sec2	all:sec	[body not logged: sec2]" ] && ! grep -qF SENTINEL-227-say-all $SECL
 n=$(wc -l < $SECLOG)
 TEAM_STATE_DIR=$T/secstate TEAM_ROLE=em $S -c $T/team-sec.yaml say w2 "plain SENTINEL-227-w2" >/dev/null 2>&1
 [ "$(tail -n +$((n + 1)) $SECLOG | cut -f2,3,4,5)" = "em	w2	NOT-DELIVERED	plain SENTINEL-227-w2" ] && ok "say log: a say between two other seats is logged in full, status as before (w2 holds no triage folder: the control for #492)" || { bad "say log: say between other seats"; tail -n +$((n + 1)) $SECLOG; }
-# The settings that tune the repeat window and the notice count (#273): FABRIKITO_SAY_*, and the old FACTORY_SAY_*
-# still read in 0.4.0 (the release after 0.4.0 is to remove them); the new name wins when both are set.
+# The settings that tune the repeat window and the notice count (#273): FABRIKITO_SAY_*. The old FACTORY_SAY_* names
+# were read in 0.4.0 only, and 0.5.0 no longer reads them (#911): set alone or beside the new name, they change nothing.
 say_set() { env -u FABRIKITO_SAY_RESEND_WINDOW -u FACTORY_SAY_RESEND_WINDOW -u FABRIKITO_SAY_NOTICE_COUNT -u FACTORY_SAY_NOTICE_COUNT "$@" bash -c "$(grep -E '^SAY_(RESEND_WINDOW|NOTICE_COUNT)=' $S)
 echo \$SAY_RESEND_WINDOW \$SAY_NOTICE_COUNT"; }
 [ "$(say_set)" = "300 3" ] && [ "$(say_set FABRIKITO_SAY_RESEND_WINDOW=11 FABRIKITO_SAY_NOTICE_COUNT=5)" = "11 5" ] \
-  && [ "$(say_set FACTORY_SAY_RESEND_WINDOW=12 FACTORY_SAY_NOTICE_COUNT=6)" = "12 6" ] && [ "$(say_set FABRIKITO_SAY_RESEND_WINDOW=13 FACTORY_SAY_RESEND_WINDOW=14 FABRIKITO_SAY_NOTICE_COUNT=7 FACTORY_SAY_NOTICE_COUNT=8)" = "13 7" ] \
-  && ok "say: FABRIKITO_SAY_RESEND_WINDOW and _NOTICE_COUNT set the window and the count, the old FACTORY_SAY_ names still do, and the new ones win" || { bad "say: the names of the window and count settings"; say_set; say_set FACTORY_SAY_RESEND_WINDOW=12; }
+  && [ "$(say_set FABRIKITO_SAY_RESEND_WINDOW=13 FACTORY_SAY_RESEND_WINDOW=14 FABRIKITO_SAY_NOTICE_COUNT=7 FACTORY_SAY_NOTICE_COUNT=8)" = "13 7" ] \
+  && ok "say: FABRIKITO_SAY_RESEND_WINDOW and _NOTICE_COUNT set the window and the count" || { bad "say: the names of the window and count settings"; say_set; say_set FABRIKITO_SAY_RESEND_WINDOW=11; }
+[ "$(say_set FACTORY_SAY_RESEND_WINDOW=12 FACTORY_SAY_NOTICE_COUNT=6)" = "300 3" ] && ! grep -qF 'FACTORY_SAY_' $S \
+  && ok "say: the old FACTORY_SAY_RESEND_WINDOW and FACTORY_SAY_NOTICE_COUNT change nothing, and fabrikito names neither (#911)" || { bad "say: the old FACTORY_SAY_ names still have an effect (#911)"; say_set FACTORY_SAY_RESEND_WINDOW=12 FACTORY_SAY_NOTICE_COUNT=6; }
 say_hand $T/state
 # A line of the message that starts with a [from ...] label (#514) would read in the seat's pane as a separate
 # message from that sender, so say refuses the message: no key reaches any seat, and the one log line is
@@ -552,7 +554,7 @@ team: tk
 repo: { path: $T/repo, github: local/origin.git }
 project: { name: B, url: "https://github.com/users/x/projects/9" }
 storage: { volume: $VOL, root: $ROOT }
-sessions: { prefix: tk }
+sessions: { tmux_server: default, prefix: tk }
 roles:
   em: { title: M, workdir: { type: project, path: $T/proj }, prompt_text: "p", kickoff: $(lf_yaml "$1") }
 Y

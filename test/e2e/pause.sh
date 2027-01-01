@@ -41,7 +41,7 @@ pzr $S -c "$T/pz space/pz.yaml" pause
   && ok "pause's dry run names the down it would run with the team file quoted for a shell" || { bad "pause dry run with a team file path holding a space"; pz_show; }
 # The launcher in that command is quoted too (#723): a copy of it in a folder whose name holds a space and a ',
 # with the same team file. The command is read as a shell reads it and not run: it would stop this team.
-pzq="$T/pz it's"; mkdir -p "$pzq" && cp $SRC/fabrikito "$pzq/fabrikito" && cp $SRC/factory.sh "$pzq/factory.sh"
+pzq="$T/pz it's"; mkdir -p "$pzq" && cp $SRC/fabrikito "$pzq/fabrikito"
 for pzp in lib roles plugin test; do ln -s $SRC/$pzp "$pzq/$pzp"; done
 pzr "$pzq/fabrikito" -c "$T/pz space/pz.yaml" pause
 pzc=$(echo "$out" | sed -n 's/^would stop the team (\(.* down --yes\)) and write a resume record.*/\1/p')
@@ -216,6 +216,13 @@ pzra=$(cat $PZS/resume/pa 2>/dev/null); pzrb=$(cat $PZS/resume/pb 2>/dev/null)
   && ok "pause writes a resume record per worktree seat (role, branch, head, base, remote, forced, host, paused), an empty branch for one detached in the base, none for a project seat" \
   || { bad "pause's resume records"; pz_show; echo "$pzra"; echo "$pzrb"; ls $PZS/resume; }
 [ "$(fs_mode $PZS/resume)" = 700 ] && [ "$(fs_mode $PZS/resume/pa)" = 600 ] && ok "the resume folder and its records are the owner's only" || { bad "resume folder modes $(fs_mode $PZS/resume) $(fs_mode $PZS/resume/pa)"; }
+# pause takes the override by its old name too, and hands down the new one (#323, tl on #895): down's own parse
+# of --default-socket would print the notice a second time, and a down that did not take the name would fail.
+pzr $S -c $T/pz.yaml pause --yes --default-socket
+pzra=$(cat $PZS/resume/pa 2>/dev/null)
+[ $rc = 0 ] && [ "$(echo "$out" | grep -c -F 'notice: --default-socket is now --real-team')" = 1 ] && echo "$pzra" | grep -qx "head: $PZH" \
+  && ok "pause --yes --default-socket runs, prints the old name's notice once and hands down --real-team (#323)" \
+  || { bad "pause --yes --default-socket and its notice (#323)"; pz_show; }
 
 # A refusal --force does not skip (no head to record, or no place for a record), found with the seats running:
 # pause refuses before down, stops no seat and changes no record (tl on #717).

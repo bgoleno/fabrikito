@@ -243,7 +243,7 @@ team: tm7
 repo: { path: $T/repo, github: local/origin.git }
 project: { name: B, url: "https://github.com/users/x/projects/9" }
 storage: { volume: $VOL, root: $ROOT }
-sessions: { prefix: tm7 }
+sessions: { tmux_server: default, prefix: tm7 }
 prompts: { common: $SRC/roles/common.md }
 roles:
   at: { title: At, workdir: { type: project, path: $T/repo }, prompt_text: "p" }
@@ -660,6 +660,28 @@ n=$(ruby $SRC/lib/team_config.rb $T/kn/teams/k.yaml render em 2>/dev/null | wc -
 [ "${n:-0}" -gt 0 ] && [ "$n" -le 190 ] || kn_missing="$kn_missing em($n lines, limit 190, #677)"
 [ -z "$kn_missing" ] && ok "with review.knowledge set, every seat's prompt marks the knowledge page reviewers' rows, em within 190 lines (#677); without it, none does (#507)" \
   || bad "the knowledge page reviewers in the prompts (#507):$kn_missing"
+echo "--- a brief says what the work needs on the base, and a seat whose needs are not in waits (#314)"
+# A brief's Needs: field and its rule (each thing that must be on the base first, or none; what the work needs from
+# each dependency, never only "after #A merges") in the shared prompt's brief list, which every seat renders, and the
+# progress note's waiting line for a seat whose needs are not on the base yet. em's own brief line defers to that
+# list (#918), so it names no field. As #342's cases do, each reads only the bullet that carries its rule, so a cut
+# that drops it fails. assign step 5 holds the line for the EM to write (skills area). em stays within its line cap
+# (above).
+for r in $(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml ids); do
+  p=$(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml render "$r" 2>&1)
+  if miss=$(m342 "$(b342 "$p" 'An assignment is a brief')" 'definition of done, branch, needs (each thing that must be on the base before the work can start, or "none": what it needs from each dependency, never only "after #A merges"), tools or sources'); then
+    ok "seat $r's shared rules list needs among a brief's parts: what must be on the base first, from each dependency, never only after #A merges (#314)"
+  else bad "seat $r's shared rules lack the brief's needs: ${miss:-no bullet holds 'An assignment is a brief'}${miss:+ is missing} (#314)"; fi
+  if miss=$(m342 "$(b342 "$p" 'Keep a progress note')" 'Work whose brief'"'"'s needs are not all on the base yet is `Status: waiting:` with the needs still open.'); then
+    ok "seat $r's progress note rule has a seat whose needs are not on the base write Status: waiting: with the needs still open (#314)"
+  else bad "seat $r's progress note rule lacks the waiting line for open needs: ${miss:-no bullet holds 'Keep a progress note'}${miss:+ is missing} (#314)"; fi
+done
+p=$(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml render em 2>&1); role=${p#*'# Role: Engineering Manager'}
+emb=$(b342 "$role" 'complete brief')
+if miss=$(m342 "$emb" 'one labelled line per field that "An assignment is a brief"'); then
+  case "$emb" in *'`Branch:`'*|*'`Needs:`'*) bad "em's brief line defers to the shared list and also lists fields of its own, which can drift from it (#314)" ;;
+    *) ok "em's role prompt writes a brief with one line per field of the shared list, so Needs: reaches it, and lists no fields of its own (#314)" ;; esac
+else bad "em's brief line does not defer to the shared list: ${miss:-no bullet holds 'complete brief'}${miss:+ is missing} (#314)"; fi
 # The message check's rule (#334): with message_check not off, every seat's prompt holds its one line, and the example
 # team stays within both budgets (sec on #334): under 200 lines for every seat, the writer seat the example has
 # commented out among them, and at most 190 for em (#677). With it off, every prompt is byte for byte the one with
@@ -852,4 +874,25 @@ printf '%s\n' "$p906" | grep -qxF -- "$p12w" || f906="$f906 [the agent-teams lin
 [ "$(printf '%s\n' "$p906" | grep -c 'Agent teams')" = 1 ] || f906="$f906 [not exactly one Agent teams line]"
 [ -z "$f906" ] && ok "with agent_teams and message_check both on, the message check's rule covers a peer's message that arrives as a cross-session message and never says teammate, and the agent-teams line is unchanged (#906)" \
   || bad "the message check's rule beside the agent-teams line (#906):$f906"
+echo "--- every seat's prompt names ListAgents' states and says none of them shows claude exited (#927)"
+# roles/common.md, so every seat of the example team renders it. The paragraph that introduces ListAgents names the
+# states the live check on #927 saw (Claude Code 2.1.316): shell is a command still running in the background, not a
+# pane at a shell prompt. It says none of them, shell included, shows that a seat's claude exited, since such a seat
+# is not listed. The check with status before a seat is reported down is team-status's (the skills area holds it):
+# #927 lets it go wherever it takes fewer lines, and the shared paragraph has room for one line more than it had, the
+# example writer seat with a 15-line project prompt being at 199 lines with it (config area, #347). Each part is read
+# from that one paragraph (its source lines joined by a space), so a part moved elsewhere or cut fails.
+f927=""
+for r in $(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml ids); do
+  p=$(ruby $SRC/lib/team_config.rb $SRC/teams/example.yaml render "$r" 2>&1)
+  para=$(printf '%s\n' "$p" | awk '/^Message a seat with the `SendMessage` tool/ { on = 1 } on && /^$/ { exit } on { printf "%s ", $0 }')
+  [ -n "$para" ] || { f927="$f927 $r[no paragraph starts 'Message a seat with the \`SendMessage\` tool']"; continue; }
+  for s in '`ListAgents` shows each session `busy`, `idle`, `waiting` (at a prompt), `offline` (Remote Control) or `shell` (a background command running).' \
+    'None shows a seat whose claude exited: it is not listed.'; do
+    case "$para" in *"$s"*) ;; *) f927="$f927 $r[$s]" ;; esac
+  done
+  case "$para" in *'whether each is busy or idle'*) f927="$f927 $r[still says only busy or idle]" ;; esac
+done
+[ -z "$f927" ] && ok "every example seat's prompt names ListAgents' five states, shell as a command running in the background, and says none of them shows a seat whose claude exited, which is not listed (#927)" \
+  || bad "the ListAgents states in the shared prompt (#927):$f927"
 e2e_end=prompts # the last line: test/e2e.sh checks that the file ran to here

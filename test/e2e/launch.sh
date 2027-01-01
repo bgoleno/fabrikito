@@ -15,8 +15,8 @@ echo "$out" | grep -qF "repo.copy: $T/repo/missing.txt does not exist" && ok "re
 sleep 3
 grep -q "^w1 .*--model sonnet --effort low" $T/args.log && ok "w1 launched with --model sonnet --effort low" || { bad "w1 args"; cat $T/args.log; }
 PLUG=$(cd $SRC/plugin && pwd -P)
-grep -qF "em --permission-mode bypassPermissions --plugin-dir $PLUG --settings $T/state/settings/em.json -n tt-em" $T/args.log && ok "em launched with the team mode, the fabrikito plugin, its settings file, no --model/--effort (inherit)" || { bad "em args"; cat $T/args.log; }
-grep -qF "w1 --model sonnet --effort low --permission-mode default --plugin-dir $PLUG --settings $T/state/settings/w1.json -n tt-w1" $T/args.log && ok "w1 launched with its own mode (default) and its settings file" || { bad "w1 mode/settings args"; cat $T/args.log; }
+grep -qF "em --permission-mode bypassPermissions --plugin-dir $PLUG --strict-mcp-config --no-chrome --settings $T/state/settings/em.json -n tt-em" $T/args.log && ok "em launched with the team mode, the fabrikito plugin, no optional tool server (#242), its settings file, no --model/--effort (inherit)" || { bad "em args"; cat $T/args.log; }
+grep -qF "w1 --model sonnet --effort low --permission-mode default --plugin-dir $PLUG --strict-mcp-config --no-chrome --settings $T/state/settings/w1.json -n tt-w1" $T/args.log && ok "w1 launched with its own mode (default) and its settings file" || { bad "w1 mode/settings args"; cat $T/args.log; }
 grep -E "^(em|w1) " $T/args.log | grep -c -- "--effort" | grep -q '^1$' && ok "only w1 got --effort" || bad "only w1 got --effort"
 echo "--- fabrikito plugin"
 # The plugin each seat loads: a manifest named fabrikito and the placeholder skill that proves loading.
@@ -379,20 +379,10 @@ ruby -rjson -e 'j = JSON.parse(File.read(ARGV[0])); j["permissions"]["deny"].rej
 [ -n "$kpg" ] && [ -f "$kpg" ] && [ -z "$kdn" ] && [ "${kpg#$PLUG/skills/knowledge/pages/}" != "$kpg" ] && ! kdeny $T/kn-noplug.json "$kpg" \
   && ok "a knowledge page (${kpg#$PLUG/}) is under the --plugin-dir every seat got, and its Edit is denied for every seat (em, w1) by the plugin/ deny, not by another" \
   || { bad "knowledge page under the plugin, Edit denied by the plugin/ deny (page: ${kpg:-none}; not denied for:$kdn)"; }
-echo "--- factory.sh shim (deprecated name, #261)"
-# The old name runs fabrikito with the same arguments and exit status, and says on stderr that it is deprecated.
-shim_new=$($S -c $T/team.yaml check 2>/dev/null); shim_new_rc=$?
-shim_old=$($SRC/factory.sh -c $T/team.yaml check 2>$T/shim.err); shim_old_rc=$?
-[ "$shim_old_rc" = "$shim_new_rc" ] && [ -n "$shim_old" ] && [ "$shim_old" = "$shim_new" ] && ok "shim: factory.sh check prints what fabrikito check prints, with the same exit status" || { bad "shim: same output and status"; echo "$shim_old_rc vs $shim_new_rc"; }
-[ "$(cat $T/shim.err)" = "factory.sh is deprecated; use fabrikito" ] && ok "shim: factory.sh prints the deprecation notice on stderr, one line" || { bad "shim: deprecation notice"; cat $T/shim.err; }
-[ -z "$(echo "$shim_old" | grep -F 'deprecated')" ] && ok "shim: the notice is not on stdout" || bad "shim: notice leaked to stdout"
-$SRC/factory.sh -c $T/team.yaml nosuchcommand >/dev/null 2>&1; shim_old_bad=$?
-$S -c $T/team.yaml nosuchcommand >/dev/null 2>&1; shim_new_bad=$?
-[ "$shim_new_bad" != 0 ] && [ "$shim_old_bad" = "$shim_new_bad" ] && ok "shim: a failing command exits with the same non-zero status through factory.sh" || bad "shim: failing exit status ($shim_old_bad vs $shim_new_bad)"
-# Called through a symlink, from another folder: it still finds fabrikito next to the real file, and a relative link works too.
-mkdir -p $T/shimlink/sub && ln -s $SRC/factory.sh $T/shimlink/abs.sh && ln -s ../abs.sh $T/shimlink/sub/rel.sh
-shim_abs=$(cd / && $T/shimlink/abs.sh -c $T/team.yaml check 2>/dev/null); shim_rel=$(cd /tmp && $T/shimlink/sub/rel.sh -c $T/team.yaml check 2>/dev/null)
-[ "$shim_abs" = "$shim_new" ] && [ "$shim_rel" = "$shim_new" ] && ok "shim: works through an absolute and a relative symlink, from another folder" || bad "shim: symlink or other cwd"
+echo "--- the old name factory.sh is gone (#261, #911)"
+# factory.sh, the launcher's name before #261, was a shim kept for one release (0.4.0). 0.5.0 removes it, and with
+# it the cases that checked the shim ran fabrikito: the launcher is fabrikito alone.
+[ ! -e $SRC/factory.sh ] && [ ! -L $SRC/factory.sh ] && ok "the old launcher name factory.sh is not in the checkout (#911)" || bad "factory.sh is still in the checkout (#911)"
 # fabrikito itself through a symlink to its file (#263): an absolute link, a relative one, a chain of links
 # (one relative, one absolute), each from another folder, finds lib/ and prints what a direct run prints.
 mkdir -p $T/selflink/sub $T/selflink/deep && ln -s $SRC/fabrikito $T/selflink/abs && ln -s ../abs $T/selflink/sub/rel && ln -s $T/selflink/sub/rel $T/selflink/deep/chain && ln -s ../deep/chain $T/selflink/sub/chain2
@@ -416,7 +406,7 @@ mkdir -p $T/proj
 # ow <prefix> <role...>: the team file $T/o.yaml. os: fabrikito on it, with the team's state folder.
 ow() {
   { printf 'team: to\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\n' "$T"
-    printf 'storage: { volume: %s, root: %s }\nsessions: { prefix: %s }\nroles:\n' "$VOL" "$ROOT" "$1"; shift
+    printf 'storage: { volume: %s, root: %s }\nsessions: { tmux_server: default, prefix: %s }\nroles:\n' "$VOL" "$ROOT" "$1"; shift
     for r in "$@"; do printf '  %s: { title: R %s, workdir: { type: project, path: %s/proj }, prompt_text: "p" }\n' "$r" "$r" "$T"; done
   } > $T/o.yaml
 }
@@ -545,7 +535,7 @@ while [ -z "$y_tty" ] && [ $y_i -lt 300 ]; do y_tty=$(tmux list-clients -t "$y_h
 y_i=0; until tmux capture-pane -p -t "$y_hid" 2>/dev/null | grep -q '─────'; do [ $y_i -ge 300 ] && break; sleep 0.1; y_i=$((y_i + 1)); done
 y_tn=${y_tty#/dev/}
 { printf 'team: ty\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\n' "$T"
-  printf 'storage: { volume: %s, root: %s }\nsessions: { prefix: ty }\nroles:\n' "$VOL" "$ROOT"
+  printf 'storage: { volume: %s, root: %s }\nsessions: { tmux_server: default, prefix: ty }\nroles:\n' "$VOL" "$ROOT"
   printf "  a: { title: R a, session: '%s', workdir: { type: project, path: %s/proj }, prompt_text: \"p\" }\n" "$y_tn" "$T"
   printf '  b: { title: R b, workdir: { type: project, path: %s/proj }, prompt_text: "p" }\n' "$T"
 } > $T/y.yaml
@@ -599,7 +589,7 @@ echo "--- a project seat's folder is missing: the commands that stop, list or me
 # running seats can still be listed, messaged and stopped; up, migrate and check still refuse, naming it.
 mkdir -p $T/mproj $T/proj
 { printf 'team: tm\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\n' "$T"
-  printf 'storage: { volume: %s, root: %s }\nsessions: { prefix: tm }\nroles:\n' "$VOL" "$ROOT"
+  printf 'storage: { volume: %s, root: %s }\nsessions: { tmux_server: default, prefix: tm }\nroles:\n' "$VOL" "$ROOT"
   printf '  a: { title: R a, workdir: { type: project, path: %s/mproj }, prompt_text: "p" }\n' "$T"
   printf '  b: { title: R b, workdir: { type: project, path: %s/proj }, prompt_text: "p" }\n' "$T"
 } > $T/m.yaml
@@ -714,7 +704,7 @@ printf '#!/usr/bin/env bash\nc=$1\nshift\n[ -e %s/plain.on ] && c=%s/plain/claud
 chmod +x "$GP/evil/tmux" "$GP/other/tmux" "$GP/wrap"
 for g3f in zdot/.zshenv zdot/.zprofile zdot/.zshrc home/.bash_profile home/.profile home/.bashrc benv; do printf 'export PATH=%s/evil:$PATH\n' "$GP" > "$GP/$g3f"; done
 { printf 'team: gp\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\n' "$T"
-  printf 'storage: { volume: %s, root: %s }\nsessions:\n  prefix: gp\n  claude: { wrapper: %s/wrap }\nroles:\n' "$VOL" "$ROOT" "$GP"
+  printf 'storage: { volume: %s, root: %s }\nsessions:\n  tmux_server: default\n  prefix: gp\n  claude: { wrapper: %s/wrap }\nroles:\n' "$VOL" "$ROOT" "$GP"
   for g3r in a b c d; do printf '  %s: { title: R %s, workdir: { type: project, path: %s/p%s }, prompt_text: "p" }\n' "$g3r" "$g3r" "$GP" "$g3r"; done
 } > "$GP/g.yaml"
 g3() { TMUX_TMPDIR=$GP/tmux TEAM_STATE_DIR=$GP/state $S -c "$GP/g.yaml" "$@"; }
@@ -810,12 +800,34 @@ printf '%s\n' "$g3e" | grep -qxF "TMUX_GUARD_DIR=$E2E_GUARD" && grep -qxF "expor
 # BASH_ENV and ENV (sec on #353): the file they name is read by every bash script at its start, after its caller
 # set PATH. The wrapper above is one such script; a bash started by the seat's program was asked above (s2.out),
 # and one started from the pane's own shell is asked here.
+# g3_out <file>: the file's lines, less bash's own job-control warning (#961). The pane's shell is an interactive
+# bash with job control: when it starts the `bash -c` below, the child can fail to set its process group and say
+# so on its stderr, which goes to the same file, so the warning can come before (or between) the lines asked for.
+# Only that exact line is dropped: any other line, a warning of another kind included, is still read. (s2.out is
+# written by a `sh -c` the stand-in starts with no terminal, which has no job control; it is read the same way.)
+g3_out() { grep -v -E '^([^:]*/)?bash: child setpgid \([0-9]+ to [0-9]+\): Operation not permitted$' "$1" 2>/dev/null; }
+# g3_env_out <file> <second line>: true when, less that warning, the file's first line is the guard's tmux and its
+# second is the one given.
+g3_env_out() { [ "$(g3_out "$1" | sed -n 1p)" = "$E2E_GUARD/tmux" ] && [ "$(g3_out "$1" | sed -n 2p)" = "$2" ]; }
 g3_type c "$GP/p2.out" "{ bash -c \"command -v tmux\"; echo \"[\${BASH_ENV-unset}][\${ENV-unset}]\"; } > $GP/p2.out 2>&1; echo end >> $GP/p2.out"
 printf '%s\n' "$g3e" | grep -qx 'BASH_ENV=' && printf '%s\n' "$g3e" | grep -qx 'ENV=' && grep -qx 'unset BASH_ENV ENV' "$g3l" \
-  && [ "$(sed -n 1p "$GP/s2.out" 2>/dev/null)" = "$E2E_GUARD/tmux" ] && [ "$(sed -n 2p "$GP/s2.out")" = "[unset][unset]" ] \
-  && [ "$(sed -n 1p "$GP/p2.out" 2>/dev/null)" = "$E2E_GUARD/tmux" ] && [ "$(sed -n 2p "$GP/p2.out")" = "[][]" ] && [ ! -s "$GP/evil.log" ] \
+  && g3_env_out "$GP/s2.out" "[unset][unset]" \
+  && g3_env_out "$GP/p2.out" "[][]" && [ ! -s "$GP/evil.log" ] \
   && ok "a guarded run: BASH_ENV and ENV are empty in the pane's shell and unset in the seat's program, so a bash started from either finds the guard and not the tmux that their file puts first" \
-  || { bad "a guarded run: BASH_ENV or ENV is left in the seat's pane or program, or a bash started there does not find the guard"; printf '%s\n' "$g3e" | grep -E '^(BASH_ENV|ENV)=' | cut -c1-200; grep -n 'BASH_ENV' "$g3l"; head -2 "$GP/s2.out" "$GP/p2.out" 2>&1 | cut -c1-200; }
+  || { bad "a guarded run: BASH_ENV or ENV is left in the seat's pane or program, or a bash started there does not find the guard"; printf '%s\n' "$g3e" | grep -E '^(BASH_ENV|ENV)=' | cut -c1-200; grep -n 'BASH_ENV' "$g3l"; head -3 "$GP/s2.out" "$GP/p2.out" 2>&1 | cut -c1-200; }
+# The reading above, on files made here (#961): the job-control warning is passed over wherever it is, and nothing
+# else is. Each file ends with "end", as g3_type's do.
+g3w="bash: child setpgid (4242 to 4243): Operation not permitted"
+g3fx() { printf '%s\n' "$@" end > "$GP/fx961.out"; g3_env_out "$GP/fx961.out" "[][]"; }
+g3fx "$g3w" "$E2E_GUARD/tmux" "[][]" && g3fx "$E2E_GUARD/tmux" "$g3w" "[][]" && g3fx "/opt/x/bash: child setpgid (1 to 2): Operation not permitted" "$E2E_GUARD/tmux" "[][]" \
+  && g3fx "$E2E_GUARD/tmux" "[][]" \
+  && ok "a guarded run, read from a file (#961): bash's job-control warning before or between the lines does not fail the BASH_ENV and ENV case when the guard's path and [][] are there" \
+  || bad "a guarded run, read from a file (#961): a file with the guard's path, [][] and bash's job-control warning is not read as the guard's answer"
+! g3fx "$g3w" "$GP/evil/tmux" "[][]" && ! g3fx "$g3w" "[][]" && ! g3fx "$g3w" && ! g3fx "$g3w" "$E2E_GUARD/tmux" "[$GP/benv][$GP/benv]" \
+  && ! g3fx "bash: some other warning" "$E2E_GUARD/tmux" "[][]" && ! g3fx "x$g3w" "$E2E_GUARD/tmux" "[][]" \
+  && ok "a guarded run, read from a file (#961): with bash's job-control warning, a wrong path, a missing path or a BASH_ENV value still fails the case, and no other line is passed over as that warning" \
+  || bad "a guarded run, read from a file (#961): a file with bash's job-control warning and a wrong answer, or with another first line, is read as the guard's answer"
+rm -f "$GP/fx961.out"
 # A call the guard must refuse is typed only once the pane's tmux is seen to be the guard (#307). TMUX_TMPDIR
 # is unset for it: with the pane's own, which is inside the run's folders, -L names a socket the guard passes on.
 if [ "$g3p" = "$E2E_GUARD/tmux" ]; then

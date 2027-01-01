@@ -37,6 +37,8 @@ require 'digest'
 
 module Platform
   UNAME = { 'Darwin' => :macos, 'Linux' => :linux }.freeze
+  # The memory watcher's sampler cannot run on this ruby (libproc_fn).
+  class SamplerUnavailable < StandardError; end
 
   module_function
 
@@ -223,12 +225,6 @@ module Platform
     else
       File.join(home, '.local', 'state', 'fabrikito')
     end
-  end
-
-  # The run lock's folder before the rename (#273), which lib/run_exclusive.rb also holds for one release,
-  # or nil: macOS only, since no Linux host ever had a lock there (#378).
-  def legacy_lock_dir(home, on = os)
-    on == :macos ? File.join(home, 'Library', 'Application Support', 'software-factory') : nil
   end
 
   # iTerm2's folder of Dynamic Profiles under a home folder (#427): each file in it is one or more profiles,
@@ -489,6 +485,221 @@ module Platform
     end
     s = out.to_s.strip.squeeze(' ')
     s.empty? ? nil : s
+  end
+
+  # The memory watcher's reads of the host's processes (#423, docs/design-resources.md sections 4 and 8), with no
+  # gem, no privilege and no ps: on macOS through libproc, which system Ruby 2.6 calls through Fiddle; on Linux
+  # from /proc. A process this user may not read (another user's, or one that has exited) is left out, or its
+  # value is nil, "not sampled": never 0.
+  #
+  # process_table: { pid => [ppid, pgid, uid, start] } of every process it can read. Not named processes: that is
+  # the ps listing for the record of a server stop (#903, #325), which this replaces nowhere. start is the process's start
+  # time as a string, compared only for equality: a reused pid has another one. macOS: proc_pidinfo's
+  # PROC_PIDTBSDINFO (struct proc_bsdinfo: pid, ppid and uid among its first twelve 32-bit fields, pgid at byte
+  # 100, the start time's seconds and microseconds at 120, 136 bytes in all). Linux: /proc/<pid>/stat (ppid,
+  # pgrp and starttime, in clock ticks since boot, after the command's name, which is in parentheses and may hold
+  # any character), and the owner of /proc/<pid>.
+  def process_table(on = os)
+    on == :macos ? mac_processes : linux_processes
+  end
+
+  # A process's physical footprint in bytes, or nil when it cannot be read. macOS: proc_pid_rusage's
+  # ri_phys_footprint (RAM, compressed memory and swap the process uses, at byte 72 of rusage_info_v0), what
+  # footprint(1) reports. Linux: Pss + SwapPss of /proc/<pid>/smaps_rollup (its share of RAM and of swap, so a
+  # page shared by a seat's processes is counted once in all); nil when the file cannot be read or lacks either
+  # field (tl on #423).
+  # A process whose main thread has ended while another thread runs (sec on #885): its leader has no memory of its
+  # own, so its smaps_rollup gives ESRCH while the other threads still hold the process's memory. The memory is
+  # read then through another thread's task/<tid>/smaps_rollup: the threads share it, so the first that reads is
+  # the process's.
+  def footprint(pid, on = os)
+    if on == :macos
+      fn = libproc_fn(:rusage) # first: it loads Fiddle
+      buf = libproc_buf(:rusage, 256)
+      return nil unless fn.call(pid, 0, buf).zero?
+
+      buf[72, 8].unpack1('Q')
+    else
+      pid = Integer(pid)
+      size = smaps_rollup("/proc/#{pid}/smaps_rollup")
+      return size if size
+
+      linux_tids(pid).each do |t|
+        next if t == pid
+
+        size = smaps_rollup("/proc/#{pid}/task/#{t}/smaps_rollup")
+        return size if size
+      end
+      nil
+    end
+  rescue SystemCallError, ArgumentError
+    nil
+  end
+
+  # The bytes of Pss + SwapPss in a smaps_rollup file, or nil when it cannot be read or lacks either field.
+  def smaps_rollup(path)
+    text = File.read(path)
+    pss = text[/^Pss:\s+(\d+) kB$/, 1]
+    swap = text[/^SwapPss:\s+(\d+) kB$/, 1]
+    pss && swap ? (pss.to_i + swap.to_i) * 1024 : nil
+  rescue SystemCallError
+    nil
+  end
+
+  # The thread ids of a Linux process (/proc/<pid>/task), or none when they cannot be read.
+  def linux_tids(pid)
+    Dir.children("/proc/#{Integer(pid)}/task").map { |t| Integer(t, 10) rescue nil }.compact
+  rescue SystemCallError
+    []
+  end
+
+  # Whether a process is ending or has ended but not been reaped yet (a zombie). Linux: every thread of it (its
+  # task/<tid>/stat) has state Z or X, or flags (the 9th field) holding PF_EXITING (0x4). Either way it has no memory
+  # left, so its smaps_rollup cannot be read (ESRCH) while kill -0 still finds it. The ending case lasts while the
+  # kernel unmaps the process's memory, before it is a zombie: for a process with a large heap that is long enough
+  # for a sample to fall in (CI's Linux gate, #885). PF_EXITING is set before the memory is dropped, so a read of
+  # the stat after a failed read of smaps_rollup sees it.
+  # Every thread, not the leader only: a leader whose main thread has ended reads as Z, with PF_EXITING, while its
+  # other threads run and hold its memory (sec on #885). footprint, read first, tries each thread; a thread it could
+  # not read has dropped the memory, so its flag is set, or it is gone, by the time this reads it. A process, or a
+  # thread, with no /proc entry left (ENOENT, or ESRCH while it is removed) was reaped after kill -0 found it, and is
+  # gone (tl on #885).
+  # macOS: false, since proc_pidinfo fails for a zombie, so process_table never lists one, and proc_pid_rusage
+  # reads it as 0.
+  PF_EXITING = 0x4
+  def exiting?(pid, on = os)
+    return false if on == :macos
+
+    pid = Integer(pid)
+    Dir.children("/proc/#{pid}/task").all? { |t| task_exiting?(pid, t) }
+  rescue Errno::ENOENT, Errno::ESRCH
+    true
+  rescue SystemCallError, ArgumentError, TypeError
+    false
+  end
+
+  # Whether one thread of a process is ending or gone (exiting?).
+  def task_exiting?(pid, tid)
+    stat_exiting?(File.binread("/proc/#{pid}/task/#{tid}/stat"))
+  rescue Errno::ENOENT, Errno::ESRCH
+    true
+  end
+
+  # The reading of exiting? for the text of a /proc/<pid>/stat: the name, in parentheses, may hold ')' and spaces,
+  # so the fields are those after its last ')'.
+  def stat_exiting?(stat)
+    f = stat[(stat.rindex(')') + 2)..-1].split(' ')
+    %w[Z X].include?(f[0]) || (Integer(f[6], 10) & PF_EXITING) != 0
+  rescue ArgumentError, TypeError, NoMethodError # NoMethodError: a stat with no ')' (tl on #885)
+    false
+  end
+
+  # A process's executable name as bytes (binary), or nil: macOS proc_name (the program file's name, up to 32
+  # bytes), Linux /proc/<pid>/comm (up to 15). It may hold any byte, a newline included: a caller escapes it.
+  def exe_name(pid, on = os)
+    if on == :macos
+      fn = libproc_fn(:name)
+      buf = libproc_buf(:name, 256)
+      n = fn.call(pid, buf, 256)
+      n.positive? ? buf[0, n].b : nil
+    else
+      s = File.binread("/proc/#{Integer(pid)}/comm")
+      s.end_with?("\n") ? s[0..-2] : s
+    end
+  rescue SystemCallError, ArgumentError
+    nil
+  end
+
+  # A process's executable path as bytes (binary), or nil: macOS proc_pidpath, Linux /proc/<pid>/exe.
+  def exe_path(pid, on = os)
+    if on == :macos
+      fn = libproc_fn(:path)
+      buf = libproc_buf(:path, 4096)
+      n = fn.call(pid, buf, 4096)
+      n.positive? ? buf[0, n].b : nil
+    else
+      File.readlink("/proc/#{Integer(pid)}/exe").b
+    end
+  rescue SystemCallError, ArgumentError
+    nil
+  end
+
+  def mac_processes
+    fn = libproc_fn(:listall)
+    n = fn.call(nil, 0)
+    return {} unless n.positive?
+
+    size = (n + 256) * 4
+    buf = libproc_buf(:listall, size)
+    got = fn.call(buf, size)
+    info = libproc_buf(:pidinfo, 136)
+    buf[0, [got, 0].max * 4].unpack('l*').each_with_object({}) do |pid, h|
+      next unless pid.positive? && libproc_fn(:pidinfo).call(pid, 3, 0, info, 136) == 136
+
+      s = info[0, 136]
+      w = s.unpack('L12')
+      next unless w[3] == pid
+
+      sec, usec = s[120, 16].unpack('Q2')
+      h[pid] = [w[4], s[100, 4].unpack1('L'), w[5], "#{sec}.#{format('%06d', usec)}"]
+    end
+  end
+
+  def linux_processes
+    Dir.children('/proc').each_with_object({}) do |d, h|
+      next unless d =~ /\A[1-9][0-9]*\z/
+
+      begin
+        stat = File.binread("/proc/#{d}/stat")
+        f = stat[(stat.rindex(')') + 2)..-1].split(' ')
+        h[d.to_i] = [f[1].to_i, f[2].to_i, File.stat("/proc/#{d}").uid, f[19]]
+      rescue SystemCallError, NoMethodError, TypeError
+        next
+      end
+    end
+  rescue SystemCallError
+    {}
+  end
+
+  # libproc's functions, made once (macOS only). A ruby that cannot load Fiddle raises SamplerUnavailable, a
+  # StandardError, so the watcher logs it and stays up as for any failed setup (lib/resources.rb, watch): the
+  # LoadError itself is a ScriptError, which its rescue does not catch, and the watcher ended with no line in its
+  # log, to be started again by each up and end again (tl on #885). The watcher runs with --disable-gems, and a
+  # ruby whose Fiddle is a gem (Homebrew's ruby 4.0) cannot load it then; macOS's own ruby can.
+  def libproc_fn(which)
+    @libproc ||= begin
+      begin
+        require 'fiddle'
+      rescue LoadError => e
+        require 'rbconfig' # not loaded with RubyGems off
+        raise SamplerUnavailable, "Fiddle, which the sampler reads macOS's processes through, could not be loaded by #{RbConfig.ruby} " \
+                                  "#{RUBY_VERSION} with RubyGems off (#{e.message}); macOS's own ruby, /usr/bin/ruby, loads it"
+      end
+      lib = Fiddle.dlopen('/usr/lib/libproc.dylib')
+      i = Fiddle::TYPE_INT
+      p = Fiddle::TYPE_VOIDP
+      { listall: Fiddle::Function.new(lib['proc_listallpids'], [p, i], i),
+        pidinfo: Fiddle::Function.new(lib['proc_pidinfo'], [i, i, Fiddle::TYPE_LONG_LONG, p, i], i),
+        rusage: Fiddle::Function.new(lib['proc_pid_rusage'], [i, i, p], i),
+        name: Fiddle::Function.new(lib['proc_name'], [i, p, i], i),
+        path: Fiddle::Function.new(lib['proc_pidpath'], [i, p, i], i) }
+    end
+    @libproc.fetch(which)
+  end
+
+  # A buffer of at least size bytes for one libproc function to write into, made once and reused (macOS only,
+  # after libproc_fn has loaded Fiddle). Fiddle never frees what Fiddle::Pointer.malloc makes without a free
+  # function, and one made per call grew the watcher by its size at each call, about 1 MB a sample for a team of
+  # 12 seats (tl on #885); with Fiddle::RUBY_FREE it is freed only when the GC runs. The watcher has one thread,
+  # so no buffer is in use twice at once, and each caller reads only what the call wrote. When a larger one is
+  # needed (the pid list, as processes are started), the old one is freed and one of twice its size or more made.
+  def libproc_buf(which, size)
+    @libproc_bufs ||= {}
+    b = @libproc_bufs[which]
+    return b if b && b.size >= size
+
+    Fiddle.free(b.to_i) if b
+    @libproc_bufs[which] = Fiddle::Pointer.malloc(b ? [size, b.size * 2].max : size)
   end
 
   # A command's output, read for at most secs seconds and max bytes: nil when it could not start (or, with

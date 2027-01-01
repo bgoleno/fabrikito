@@ -8,7 +8,7 @@ echo "--- status and check name a running seat whose team file changed since its
 drd=$T/dr331; drs=$T/dr331s/state
 mkdir -p $drd/pa $drd/pb $drs
 printf 'the common prompt\n' > $drd/common.md; printf 'the project part\n' > $drd/project.md; printf 'the prompt of da\n' > $drd/a.md
-printf 'team: dr\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { prefix: dr, claude: { wrapper: %s/bin/wrap } }\nprompts: { common: %s/common.md, project: %s/project.md }\nroles:\n  da: { title: A, workdir: { type: project, path: %s/pa }, prompt: %s/a.md }\n  db: { title: B, workdir: { type: project, path: %s/pb }, prompt_text: "the prompt of db" }\n' \
+printf 'team: dr\nrepo: { path: %s/repo, github: local/origin.git }\nproject: { name: B, url: "https://github.com/users/x/projects/9" }\nstorage: { volume: %s, root: %s }\nsessions: { tmux_server: default, prefix: dr, claude: { wrapper: %s/bin/wrap } }\nprompts: { common: %s/common.md, project: %s/project.md }\nroles:\n  da: { title: A, workdir: { type: project, path: %s/pa }, prompt: %s/a.md }\n  db: { title: B, workdir: { type: project, path: %s/pb }, prompt_text: "the prompt of db" }\n' \
   $T $VOL $ROOT $T $drd $drd $drd $drd $drd > $drd/dr.yaml
 # The files as the seats were started with them: a case changes one and puts these bytes back.
 for dr_f in dr.yaml common.md project.md a.md; do cp $drd/$dr_f $drd/$dr_f.first; done

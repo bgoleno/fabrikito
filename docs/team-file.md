@@ -64,8 +64,9 @@ the reference for each key, and the file to copy.
   Every command refuses a value that is no mode (YAML reads a bare `on` or `yes` as `true`, which is
   refused; a bare `off` is `off`). `check` and `up` also refuse `enforce`, and a key folder or file that is
   a link or not the user's own with owner-only access; `down` and `status` still run with those. With the
-  mode not `off` they refuse a seat set to a permission mode the tag was not checked in (`acceptEdits`,
-  `plan`, `dontAsk`, `manual`), and a seat in `auto` with a `deny` or `ask` rule on `SendMessage`; `check`
+  mode not `off` they refuse a seat set to a permission mode the tag does not cover (`plan`, `manual`;
+  [Tagged messages](messaging.md#tagged-messages) lists those it covers), and a seat in `auto` with a
+  `deny` or `ask` rule on `SendMessage`; `check`
   names each seat in `auto`, whose messages to teammates skip auto mode's review. With
   seats of the team running and no key, `up` makes none and refuses: a seat started with `off` has no deny
   on a key, so run a full `down`, then `up`. With `off` and no key folder, nothing of the team's own
@@ -95,10 +96,10 @@ the reference for each key, and the file to copy.
   started before the hex copy was stored is compared by the path: on those tmux versions, with such a
   state folder, the team's commands stop at it as at another team's, until it restarts or is handed
   over with the command the refusal prints, which sets both.
-- `sessions.tmux_server` ([#320](../../../issues/320)): which tmux server the seats run on.
-  - `default` (also when the key is absent): the server a plain `tmux` reaches from the shell that
-    runs fabrikito, as before.
-  - `own`: a server of the team's own, at the socket `<state>/tmux/server`. Every command finds it from
+- `sessions.tmux_server` ([#320](../../../issues/320), [#323](../../../issues/323)): which tmux server
+  the seats run on.
+  - `own` (also when the key is absent, since 0.5.0): a server of the team's own, at the socket
+    `<state>/tmux/server`. Every command finds it from
     its state folder alone (the team file's, or the one `TEAM_STATE_DIR` names), whatever `TMUX` or
     `TMUX_TMPDIR` say, so `down` finds the seats only in the state folder `up` used. A
     `tmux kill-server` run against another server, the default one or another team's, ends none of the
@@ -108,15 +109,22 @@ the reference for each key, and the file to copy.
     is a link, not a folder, not yours, open to others, or holds a link named `server`
     ([Troubleshooting](troubleshooting.md#check-or-up-stops-refusing-to--with-sessionstmux_server-own)).
     A team file outside `teams/` runs in this mode only with a state folder of its own, or with
-    `--default-socket`, which runs it on the server in its state folder: for a copy of a real team's
+    `--real-team`, which runs it on the server in its state folder: for a copy of a real team's
     file, the real team's server ([Throwaway teams](commands.md#throwaway-teams)).
+    Reach the server yourself with `tmux -S <the socket check prints>`, for example
+    `tmux -S <socket> ls`.
+  - `default`: the server a plain `tmux` reaches from the shell that runs fabrikito, as before 0.5.0,
+    when it was also the value with no key. A team file that leaves the key out moved to its own server
+    in 0.5.0: stop such a team with the old version before you upgrade
+    ([Release notes: 0.5.0](release-0.5.0.md)).
 
   Keep `sessions.prefix` unique on the machine in either mode: Claude Code's `SendMessage` addresses a
   seat by its session name across every server. To switch a running team from one server to the other,
   run `down` first, then change the key and run `up`. Each command looks on the server the key names,
-  so with the key changed under running seats it does not find them. `up` then stops at the running
-  seats' worktrees and starts no seat; only a seat that works in a project folder would get a second
-  session beside the running one ([The commands](commands.md#the-commands)). Two team files in `teams/` with one state folder (the same `team:` and no `state:`, or
+  so with the key changed under running seats it does not find them. `up` then starts no seat at all
+  when a seat it would start has a worktree that a running seat works in; only when every seat it would
+  start works in a project folder does it start them, each a second session beside the running one
+  ([The commands](commands.md#the-commands)). Two team files in `teams/` with one state folder (the same `team:` and no `state:`, or
   one `state:`) share one team's records and, in this mode, one server: `check` names the other file.
 - **Removing or renaming a role, or changing `sessions.prefix` or a role's `session`,** changes the
   session names the file gives, while the seats started from the old file keep running under their old
@@ -135,6 +143,18 @@ the reference for each key, and the file to copy.
   instead of waiting at a prompt. Each `*` matches any text, so the rule also denies any command with
   `/fabrikito` in it and ` down` after that, such as a `say` whose message holds the word, or a `grep` for
   `/fabrikito down`: write those another way.
+- `mcp_servers` (optional) and `roles.<id>.mcp`: the optional tool servers (MCP) a seat gets
+  ([#242](../../../issues/242)). A seat gets none unless its role's `mcp:` names one. `mcp_servers` maps a
+  name (letters, digits, `-` and `_`, no double underscore, no underscore at either end) to a definition in
+  the shape of an entry of a `.mcp.json` file, with a `command` or a `url`; write `${VAR}` for a secret,
+  never its value. A role's `mcp:`
+  is a list of those names, with `browser` for the browser tools and the names of Claude Code's account tools
+  (`Artifact`, `ArtifactData`, `ArtifactComments`, `RemoteTrigger`, `SendToProject`, `SendToProjectContext`, `DesignSync`,
+  denied to a seat unless named, [#897](../../../issues/897)), or the word `inherit` for everything your own
+  Claude Code configuration loads. `roles.<id>.mcp_no_ask: [browser]` takes away the ask that comes with
+  the `browser` grant. A team file without these keys keeps working, with no server in any seat. `check`
+  lists each seat's grant, and a seat picks up a change at its next `up`: see
+  [Safety](safety.md#tool-servers-a-seat-is-granted).
 - `other_teams`: other teams' state folders that aren't beside this team's own, each with the
   `observers` allowed to read its log and notes. That log does not hold the body of a message to or from
   `sec` (#227), but it can still carry private security reports sent to the EM, so an observer treats it
@@ -190,7 +210,7 @@ the reference for each key, and the file to copy.
   shorten it. Without it, prompts are unchanged.
 - `roles`: ordered; each has `title`, `workdir` (`project` folder or `worktree`), a prompt, and
   optional `model`, `effort`, `session`, `kickoff`, `summary`, `skills`, `tmpdir`
-  (see [Temp files](#temp-files)) and `triage`.
+  (see [Temp files](#temp-files)), `triage`, and `mcp` with `mcp_no_ask` (above).
 - `workdir.name` (a `worktree` role): the worktree's folder name under the storage root, `team-<role id>`
   by default. It must be unique in the file: `check` refuses two roles that resolve to one working
   folder when either is a worktree seat (a copied role block that kept its `name:`, a `name:` equal to
@@ -223,6 +243,11 @@ the reference for each key, and the file to copy.
   marker or that review goes ([#616](../../../issues/616)). With no holder at all, the rules still name
   `sec`, and `check` warns, since no seat can then write a triage record.
   `check` names the holders and each seat's access. See [Second security seat](safety.md#second-security-seat).
+- `idle_on_stop` (per role): `true` or `false`, off by default; `teams/example.yaml` sets it on `em`. When that
+  seat ends a turn and the list of seats without work holds an entry it has not been shown, its stop is sent
+  back once with the list ([#317](../../../issues/317)). `display.idle_recheck` (default `60m`, at least one
+  minute) is how long after it showed a blocked seat it shows that seat again. See
+  [The reminder on the manager's stop](workflow.md#the-reminder-on-the-managers-stop).
   A role added while the team runs is started by the next `up`, but the seats already running do not
   know it until they are restarted: see [What `up` does](how-it-works.md#what-up-does), step 4.
 - `review` (optional): `review.knowledge` lists the role ids that review a pull request that changes a
@@ -248,7 +273,11 @@ the reference for each key, and the file to copy.
 - `skills` (per role): skills to name in that seat's prompt, each a name (`plugin:name` for a plugin's
   skill) with an optional note on when to use it. They are listed after the role's prompt with a note
   that a skill may not be installed; naming one installs nothing. The example team lists commonly
-  useful ones from the superpowers plugin and Claude Code's bundled skills.
+  useful ones from the superpowers plugin and Claude Code's bundled skills. `check`, and `up` for each seat
+  it starts, warn about a `fabrikito:<name>` entry that the fabrikito plugin the team runs has no skill
+  folder for (`plugin/skills/<name>/SKILL.md`), as when a team on an older release names a newer skill,
+  and about every `fabrikito:` entry when `sessions.claude.plugin` is off. A warning does not stop a start.
+  Other names are not checked ([#294](../../../issues/294)).
 - `testing` (optional): the pace the team tests at, and overrides of its single keys. See [Testing](#testing).
 - `notify` (optional, [#830](../../../issues/830)): the owner's notifier, the command `fabrikito notify` runs to
   tell the owner that a PR needs them or was merged ([Commands](commands.md), `notify`). Part A of the merge
@@ -453,6 +482,12 @@ no folder at all, such as a plain file. The refusal names that name. A link ther
 folder wherever it leads, another team's included, while `check` shows the path as written
 ([#251](../../../issues/251)). Links at or above the volume itself are not checked. A path with a space or
 a glob character (`*`, `?`, `[`) is accepted as written.
+
+A folder on that path that the shell running `check` cannot enter (by its mode, or on macOS for want of a
+privacy grant) is not a refusal in `check`: it prints a `NOTICE` for that seat, naming the folder and the
+reason (`denied`, `missing`, `not a folder` or `error`), says that it did not see where the temp folder
+leads, and goes on with its other checks. `up` proves the path again before it makes anything, and refuses,
+saying that it cannot enter the folder, if it cannot either ([#940](../../../issues/940)).
 
 Loading also refuses a `tmpdir` that is, holds or sits inside another role's `tmpdir` (two roles naming
 one folder included), the team's state folder, the repository or any seat's working directory, or that is

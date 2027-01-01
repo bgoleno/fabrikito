@@ -123,7 +123,7 @@ jobs:
           rm /Volumes/fab-e2e/.written
 
       - name: Syntax gate (bash -n)
-        run: bash -c 'rc=0; for f in "$@"; do bash -n "$f" || rc=1; done; exit $rc' gate fabrikito factory.sh lib/*.sh test/*.sh test/e2e/*.sh test/guard/tmux
+        run: bash -c 'rc=0; for f in "$@"; do bash -n "$f" || rc=1; done; exit $rc' gate fabrikito lib/*.sh test/*.sh test/e2e/*.sh test/guard/tmux
 
       - name: Syntax gate (ruby -c)
         run: bash -c 'rc=0; for f in "$@"; do ruby -c "$f" || rc=1; done; exit $rc' gate lib/*.rb
@@ -136,19 +136,27 @@ jobs:
         # home folder (RUNNER_TEMP is under it here too), after a failed lint too, and under timeout(1)
         # so a run that reaches the limit is told apart from a failing case.
         #
-        # The time limit (#702, raised by #787). In the last 53 green runs (2026-12-16 to 12-21) the e2e step
-        # took 134.5 minutes at the median and 156.6 at the slowest (run 50665302760, at e7d9931). The old
-        # 200 minutes was under that slowest run 1.4 times over (about 219), the factor linux.yml allows for
-        # a slow runner, though no run here had reached it. 240 minutes for the e2e is that 219 with about
-        # 20 minutes left for the suite to grow. The first limit, 200, rested on #702's first two whole runs,
-        # 115 and 129 minutes. A run that reaches it with no failing case is a reason to measure again, not
-        # to read the change as broken.
+        # In lanes (#936): E2E_JOBS runs the whole suite as that many runs at once, under the one run lock,
+        # and prints one RESULT line for all of them that names the lanes, the whole run a merge gate cites
+        # (docs/testing.md, A run in lanes). In one shell the step had grown to 208 minutes at the median of
+        # the 48 runs from 2026-12-26 to 12-27, and two were cut off at the limit with no failing case.
+        # On #936's pull request the step took 112 minutes with 3 lanes (at bf76fd1) and 146 with 2 (at
+        # cfeeab9), 47% and 61% of the limit, with no failing case of their own and no #101 flake. Three, the
+        # faster, leave the most room for the suite to grow, and the 7 GB runner held them.
+        #
+        # The time limit (#702, raised by #787) stays a backstop. In the last 53 green runs (2026-12-16 to
+        # 12-21) the e2e step took 134.5 minutes at the median and 156.6 at the slowest (run 50665302760, at
+        # e7d9931), in one shell. 240 minutes for the e2e was that slowest run 1.4 times over (about 219), the
+        # factor linux.yml allows for a slow runner, with about 20 minutes left for the suite to grow. A run
+        # that reaches it with no failing case is a reason to measure again, not to read the change as broken.
         #
         # What the job shows with the PR's checks: the RESULT line and the minutes it took, the time each
-        # area started at, and the first FAIL lines if there are any. The whole log is in the step.
+        # area started at (lane by lane in a laned run, each from its lane's start), and the first FAIL lines
+        # if there are any. The whole log is in the step.
         if: ${{ !cancelled() }}
         env:
           E2E_MINUTES: 240
+          E2E_JOBS: 3
         run: |
           export TMPDIR=/tmp/fab-e2e-tmp
           mkdir -p "$TMPDIR"
@@ -162,14 +170,16 @@ jobs:
           # would end the step, unreported.
           result=$(grep '^RESULT ' "$log" | tail -n 1 || true)
           fails=$(grep -c '^FAIL' "$log" || true)
-          areas=$(grep '^=== area ' "$log" | sed -e 's/^=== area //' -e 's/ (at /@/' -e 's/)$//' | tr '\n' ' ' || true)
+          # A laned run prints each lane's lines after a header, "=== lane <n> of <m> (owns: ...)".
+          areas=$(awk '/^=== lane [0-9]+ of [0-9]+ /{ printf "[lane %s] ", $3 } /^=== area /{ t = $5; sub(/\)$/, "", t); printf "%s@%s ", $3, t }' "$log" || true)
           if [ -n "$result" ]; then
             msg="$result, in $mins of the $E2E_MINUTES minutes allowed."
             echo "::notice title=e2e on macOS::$msg"
             echo "$msg" >> "$GITHUB_STEP_SUMMARY"
           else
-            area=$(grep '^=== area ' "$log" | tail -n 1 || true)
-            area=${area#=== }
+            # A laned run that was stopped says, lane by lane, which area each stopped lane was in.
+            area=$(grep -E '^=== lane [0-9]+ of [0-9]+ \(.*; stopped in area [^)]*\)$' "$log" | sed -E 's/^=== (lane [0-9]+) of [0-9]+ \(.*; stopped in area ([^)]*)\)$/\1 in area \2/' | paste -s -d ';' - || true)
+            if [ -z "$area" ]; then area=$(grep '^=== area ' "$log" | tail -n 1 || true); area=${area#=== }; fi
             case $rc in
               124|137) why="reached its ${E2E_MINUTES}-minute time limit" ;;
               *) why="ended (exit $rc)" ;;
