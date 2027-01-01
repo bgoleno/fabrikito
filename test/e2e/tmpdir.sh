@@ -211,6 +211,17 @@ uout=$(PATH=$T/td951:$PATH TEAM_STATE_DIR=$T/state-ta $S -c $T/td-ta.yaml up --n
 [ $urc -eq 1 ] && td951_one "$uout" "error: w1: df failed on the path of the seat's temp folder $TL, so up cannot prove which volume it is on, and starts no seat" && ! td940_sh "$uout" \
   && [ -z "$(ls -A "$TL")" ] && ! tmux has-session -t '=ta-w1' 2>/dev/null && ! tmux has-session -t '=ta-w2' 2>/dev/null \
   && ok "$n951d" || { bad "up with a df that fails on the temp folder (rc=$urc)"; echo "$uout" | tail -3; }
+# check with the same stand-in (#960): it ended at df's own line too, with none of its own. It still stops there,
+# with the same exit status, and its one line names the seat and the folder in up's words. With the real df the
+# same check goes on to valid, so the stop is the stand-in's failure and nothing else in this team file.
+n960="check stops in one line naming the seat and the folder, with no df error, when df fails on a seat's temp folder (#960)"
+out=$($S -c $T/td-ta.yaml check 2>&1); rc=$?
+cout=$(PATH=$T/td951:$PATH $S -c $T/td-ta.yaml check 2>&1); crc=$?
+[ $rc -eq 0 ] && echo "$out" | grep -qxF "  w1    $TL" && ! echo "$out" | grep -q '^error: ' && ! td940_sh "$out" && [ "$(echo "$out" | tail -1)" = "valid." ] \
+  && ok "check with a df that works on that temp folder goes on to valid, with no error line (#960)" || { bad "check with the real df on the temp folder of the df cases (rc=$rc)"; echo "$out" | tail -3; }
+[ $crc -eq 1 ] && td951_one "$cout" "error: w1: df failed on the path of the seat's temp folder $TL, so check cannot prove which volume it is on" && ! td940_sh "$cout" \
+  && echo "$cout" | grep -qxF "  w1    $TL" && ! echo "$cout" | grep -qxF "valid." && [ -z "$(ls -A "$TL")" ] \
+  && ok "$n960" || { bad "check with a df that fails on the temp folder (rc=$crc)"; echo "$cout" | tail -3; }
 rm -rf "$TD"; ! tmux has-session -t '=ta-w1' 2>/dev/null || tmux kill-session -t '=ta-w1'; ! tmux has-session -t '=ta-w2' 2>/dev/null || tmux kill-session -t '=ta-w2'
 # A link in any folder above the temp folder, below the volume (#251): mkdir -p and chmod follow it as they
 # follow one at the folder, so the seat's folder would be wherever it leads, another team's included, while

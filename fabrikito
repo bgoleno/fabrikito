@@ -1250,9 +1250,12 @@ require_volume() {
 # because up proves the folder again before it makes anything. up stops here, with one line of its own that names
 # the seat and the folder in the notice's words (#951): cd's own line, which named the folder but no seat, no
 # longer reaches its output, and its reason is the word in the brackets. The same for a df that fails on a folder
-# the shell did enter: under set -e up ended at df's line, with none of its own. check's read of df is as it was.
-# Only the word "check" as $3 gets the notice. Any other word, or none, refuses as up does, so a caller that
-# leaves the word out cannot go on without the proof (sec on #951's pull request).
+# the shell did enter: under set -e up ended at df's line, with none of its own. check ended there the same way,
+# and stops there still, with a line of its own in up's words and die's status, 1, which was df's (#960): unlike
+# the folder it cannot enter, a df that fails is no state check can name and go on from.
+# Only the word "check" as $3 gets the notice, and check's words for a df that fails. Any other word, or none,
+# refuses as up does, so a caller that leaves the word out cannot go on without the proof (sec on #951's pull
+# request).
 tmpdir_on_volume() {
   local t=$1 role=$2 by=${3:-up} d on rest part real
   # team_config.rb refused a folder outside the volume; this walk counts on it, so it says so if not.
@@ -1276,10 +1279,9 @@ tmpdir_on_volume() {
     tmpdir_noenter_words "$t"
     die "$role: this shell cannot enter $NOENTER_WHAT, so up cannot see where that temp folder leads (the volume it is on, and $NOENTER_UNSEEN), and starts no seat"
   fi
-  if [ "$by" = check ]; then
-    on=$(mount_of "$real")
-  else
-    on=$(mount_of "$real" 2>/dev/null) || die "$role: df failed on the path of the seat's temp folder $(log_field "$t"), so up cannot prove which volume it is on, and starts no seat"
+  if ! on=$(mount_of "$real" 2>/dev/null); then
+    [ "$by" != check ] || die "$role: df failed on the path of the seat's temp folder $(log_field "$t"), so check cannot prove which volume it is on"
+    die "$role: df failed on the path of the seat's temp folder $(log_field "$t"), so up cannot prove which volume it is on, and starts no seat"
   fi
   [ "$on" = "$VOLUME" ] || die "temp folder $t is on '$on', not on the storage volume $VOLUME"
 }
