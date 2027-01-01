@@ -305,7 +305,7 @@ hook is installed into your own settings.
 - **`turn_state.sh`** records the seat's turn state in `.state/<team>/turns/<role>`: working, idle or
   waiting on a person at a permission prompt ([#863](../../../issues/863)), since when, and when the
   main conversation last fired an event. `status` shows it in its TURN column
-  ([`status`](commands.md#status)). It prints nothing, always exits 0, and ignores the events of
+  ([`status`](commands.md#the-commands)). It prints nothing, always exits 0, and ignores the events of
   subagents ([#315](../../../issues/315)).
 - **`access_check.sh`** lists the seat's working folder, and its temp folder when it has one, as the
   seat's own process tree sees it (macOS privacy grants belong to that tree, so `status` cannot test

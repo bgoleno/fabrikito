@@ -407,8 +407,8 @@ Options:
   - What it cannot see. The note is the seat's own account: a line it did not rewrite is stale, and it
     cannot name work the seat was never told about. A seat that says `free` while a pull request waits on
     its verdict is listed as available (`team-status` marks it `idle but owes`). It sees what the TURN column
-    sees, and misses what that misses (above). A seat waiting at a dialog nobody answers reads `working`, then
-    `no event`.
+    sees, and misses what that misses (above). A seat waiting at a dialog other than a permission prompt or a
+    question, which nobody answers, reads `working`, then `no event`.
 - `up` starts no seat in an existing worktree where a process is already at work: a seat of the same
   team on another tmux server looks down from here, and a second session would start in its worktree.
   It asks `lsof` once, with a time limit (on Linux it reads `/proc` instead: see [Linux](#linux)),
