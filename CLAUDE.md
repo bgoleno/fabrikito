@@ -19,6 +19,8 @@ together in one iTerm tab. Read `README.md` for the overview, `docs/` for use, a
 - `lib/resources.rb`: the memory watcher (#423), which `up` runs in the team's `<prefix>-watch` session; its
   record is `<state>/resources.log`. Not the watcher of the server above.
 - `lib/screen_bounds.js`: usable area of the screen a point is on, for sizing the iTerm window.
+- `lib/iterm_profile.rb`: the one writer of a team's iTerm2 profile, which bounds the scrollback of the
+  view's panes (#427). The folder is an argument, so a test writes a throwaway one, never the user's.
 - `lib/message_tag.sh`, `lib/message_tag.rb`: the message check's tag (#333): the hooks a seat has when `message_check` is
   not off, which tag a message to a teammate with the team key (and, in a seat the team file sets to auto mode, allow
   that send) and keep each seat's messaging address.

@@ -401,8 +401,9 @@ Each pane of the view runs `tmux attach` for one seat [read: `attach_cmd`]. tmux
 history itself, so the iTerm2 pane needs little of its own: what it adds is a second copy of whatever
 tmux draws, kept forever when the profile has unlimited scrollback.
 
-- The view opens its panes with a fabrikito profile: an iTerm2 Dynamic Profile that `up` writes (one
-  JSON file in iTerm2's `DynamicProfiles` folder, named for fabrikito, removed by its exact path) with
+- The view opens its panes with a fabrikito profile: an iTerm2 Dynamic Profile that `view` writes (one
+  JSON file in iTerm2's `DynamicProfiles` folder, named for fabrikito and the team, removed by its exact
+  path; as built in [#427](../../../issues/427), `up` writes it only through the view it opens) with
   scrollback bounded to `display.scrollback` lines (default 1000). It changes no profile of the
   owner's. `display.scrollback: inherit` keeps today's behaviour.
 - `up` sets `history-limit` on each seat's session (default 10000 lines), so tmux's own history is
@@ -671,8 +672,9 @@ Acceptance criteria:
 
 ### G. Scrollback in the view
 
-Acceptance criteria:
-- With the default `display.scrollback`, `up` writes the fabrikito Dynamic Profile and the view's panes
+Acceptance criteria (the issue's own, [#427](../../../issues/427), replaced these with a longer list: the
+profile is written by `view`, one for each team):
+- With the default `display.scrollback`, `view` writes the fabrikito Dynamic Profile and the view's panes
   use it; with `inherit`, the view behaves as today and no file is written.
 - `up` sets each seat's `history-limit` to the configured value.
 - `check` warns when the profile the view would use keeps unlimited scrollback.
