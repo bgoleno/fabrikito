@@ -584,7 +584,9 @@ module Platform
   # One variable of another process's environment, as bytes (binary, whatever they are), or nil: the process lacks
   # it, is gone, or is another user's, or its environment cannot be read (#423, part 5: the memory watcher reads a
   # process's FABRIKITO_SEAT, and nothing else, and sec reviews this read). The rest of the environment is looked
-  # at only to find the name, and never returned, logged or kept. A name that is not a variable's gives nil.
+  # at only to find the name, never returned or logged, and not kept by the watcher beyond the call: the macOS
+  # read's buffer, which lives as long as the watcher, is zeroed after it is copied (tl on #971). Ruby's own copies
+  # stay until they are collected, and Ruby cannot wipe them reliably. A name that is not a variable's gives nil.
   # macOS: sysctl's KERN_PROCARGS2, the arguments and environment the process was started with, which macOS gives
   # the same user except for Apple's platform binaries (it leaves their environment out). Its layout: argc as a
   # 32-bit int, the executable's path, NULs to align, argc strings, then the environment's strings up to an empty
@@ -607,13 +609,16 @@ module Platform
   def mac_env_words(pid)
     fn = libproc_fn(:sysctl) # first: it loads Fiddle
     len = libproc_buf(:sysctl_len, 8) # sysctl writes the length it gave back here, a size_t
-    max = @argmax ||= begin
+    # KERN_ARGMAX is read once, and kept only when the read gave a size: a failed read kept as 0 would leave every
+    # later read nil for the watcher's life (tl on #971).
+    max = @argmax || begin
       out = libproc_buf(:argmax, 8)
       len[0, 8] = [4].pack('Q')
       fn.call([1, 8].pack('l2'), 2, out, len, nil, 0).zero? ? out[0, 4].unpack1('l') : 0 # CTL_KERN, KERN_ARGMAX
     end
     return nil unless max.positive?
 
+    @argmax = max
     buf = libproc_buf(:procargs, max)
     len[0, 8] = [max].pack('Q')
     return nil unless fn.call([1, 49, pid].pack('l3'), 3, buf, len, nil, 0).zero? # CTL_KERN, KERN_PROCARGS2
@@ -622,8 +627,11 @@ module Platform
     return nil if n < 4
 
     s = buf[0, n]
+    buf[0, n] = "\0".b * n # see env_var's comment: the buffer keeps no process's arguments or environment
     argc = s[0, 4].unpack1('l')
     i = s.index("\0", 4) or return nil
+    # The NULs that align. An empty argv[0] is one NUL here too, skipped with them, so the first environment string
+    # is then taken for an argument, and a variable that is first gives nil: that fails safe (sec and tl on #971).
     i += 1 while i < n && s.getbyte(i).zero?
     argc.times do
       j = s.index("\0", i) or return nil

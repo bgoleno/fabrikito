@@ -612,8 +612,8 @@ echo "--- the memory watcher stops a job past its limit (#423)"
 # Claude Code's MCP servers are), that waits for <prefix>-mcp, a script it then execs. The stand-in claude cannot
 # start a child in its own group (it starts each ! command in a session of its own, as the Bash tool does), so this
 # second child is a child of the process above claude, in claude's group: a job, as an MCP server is. Once
-# <prefix>-grow names a number of MB, rsgrow takes that much itself, so the seat's protected processes alone pass
-# its limit. It reaps that second child as Claude Code reaps an MCP server: a zombie still answers kill -0. Host memory is never pressed: no process here takes more than 300 MB.
+# <prefix>-grow names a number of MB, rsgrow takes that much itself, in all, and more each time the number there
+# grows (60, then 300), so the seat's protected processes take a part of its limit, then alone pass it. It reaps that second child as Claude Code reaps an MCP server: a zombie still answers kill -0. Host memory is never pressed: no process here takes more than 300 MB.
 cat > $T/rsgrow.c <<'RSGW'
 #include <signal.h>
 #include <stdint.h>
@@ -633,13 +633,12 @@ int main(int c, char **v) {
   if (a == 0) { execv(v[2], v + 2); _exit(127); }
   pid_t b = fork();
   if (b == 0) { for (;;) { if (access(m, R_OK) == 0) { execl("/bin/sh", "sh", m, (char *)0); _exit(127); } usleep(250000); } }
-  int grown = 0, st;
+  long grown = 0; int st;
   for (;;) {
-    if (!grown && access(g, R_OK) == 0) {
+    if (access(g, R_OK) == 0) {
       FILE *f = fopen(g, "r"); long mb = 0;
       if (f) { if (fscanf(f, "%ld", &mb) != 1) mb = 0; fclose(f); }
-      if (mb > 0) fill((size_t)mb);
-      grown = 1;
+      if (mb > grown) { fill((size_t)(mb - grown)); grown = mb; }
     }
     if (b > 0 && waitpid(b, &st, WNOHANG) == b) b = 0;
     if (waitpid(a, &st, WNOHANG) == a) { if (b > 0) kill(b, SIGTERM); return 0; }
@@ -879,6 +878,33 @@ rs_waitl rs_psn; sleep 2
        ps -o pid=,ppid=,args= -p "${rs_psp:-1}" | cut -c1-160; }
 tmux -S "$rs_ps" kill-server 2>/dev/null; rs_waitl sh -c "! kill -0 '${rs_p:-1}' 2>/dev/null"
 
+# Protected processes and a private server together past the seat's limit (tl on #971): that is memory no stop can
+# free, so no job is stopped, and ob and the EM are told once, naming both. ob's claude chain takes 60 MB more
+# (rsgrow); ob starts a private server with a 220 MB job under it, which alone puts ob past its 256M limit (the
+# case above); then a job of ob's takes 230 MB. Without the server ob is past its limit now, so the server's own
+# branch no longer holds, and only the floor, the protected processes with the server (about 290 MB), keeps the job:
+# stopping it could not bring ob under.
+echo 60 > $T/rs-cl-ob-grow
+rs_waitl sh -c "[ \"\$(ps -o rss= -p '${rs_cb:-1}' | tr -d ' ')\" -ge 60000 ]"
+rs_qs=$T/rsqs.sock
+tmux -S "$RSS" send-keys -t '=rs-ob:' -l "!exec tmux -S $rs_qs -f /dev/null new-session -d -s rsq 'exec $T/rsjob w220 rs-q-423.$rs_id'"; tmux -S "$RSS" send-keys -t '=rs-ob:' Enter
+rs_wait rs_tag rs-q-423.$rs_id >/dev/null; rs_q=$(rs_tag rs-q-423.$rs_id)
+rs_qsp=$(ps -o ppid= -p "${rs_q:-1}" 2>/dev/null | tr -d ' ')
+rs_waitl sh -c "[ \"\$(ps -o rss= -p '${rs_q:-1}' | tr -d ' ')\" -ge 220000 ]"
+rs_job ob w230 rs-qj-423.$rs_id
+rs_wait rs_tag rs-qj-423.$rs_id >/dev/null; rs_qj=$(rs_tag rs-qj-423.$rs_id)
+rs_qn() { grep -F "fabrikito" $T/rs/messages.log | grep -F "	em	" | grep -F "seat ob" | grep -F "tmux server pid $rs_qsp" | grep -F "together past the limit"; }
+rs_waitl sh -c "[ \"\$(ps -o rss= -p '${rs_qj:-1}' | tr -d ' ')\" -ge 230000 ]"; rs_waitl rs_qn >/dev/null; sleep 4
+[ -n "$rs_q" ] && [ -n "$rs_qsp" ] && [ -n "$rs_qj" ] && kill -0 "$rs_qj" 2>/dev/null && kill -0 "$rs_q" 2>/dev/null && kill -0 "$rs_qsp" 2>/dev/null \
+  && ! grep -F "	ob	$rs_qj	" $T/rs/resources.log | grep -qF "stopped" \
+  && [ "$(grep -F "	ob	$rs_qsp	" $T/rs/resources.log | grep -cF "notice: its private tmux server and its claude with the processes that start it together put it past its limit (256 MB): no job stopped")" = 1 ] \
+  && [ "$(rs_qn | wc -l | tr -d ' ')" = 1 ] \
+  && grep -F "fabrikito" $T/rs/messages.log | grep -F "	ob	" | grep -F "tmux server pid $rs_qsp" | grep -F "in its claude with the processes that start it" | grep -qF "no job is stopped" \
+  && ok "a seat that its protected processes and its private tmux server together put past its limit has no job stopped: the seat and the EM are told once, of both" \
+  || { bad "protected processes and a private server past a seat's limit (server '$rs_qsp', its job '$rs_q', ob's job '$rs_qj')"; grep -F "	ob	" $T/rs/resources.log | tail -5; grep -F fabrikito $T/rs/messages.log | tail -3; }
+[ -S "$rs_qs" ] && tmux -S "$rs_qs" kill-server 2>/dev/null; kill "${rs_qj:-}" 2>/dev/null
+rs_waitl sh -c "! kill -0 '${rs_q:-1}' 2>/dev/null && ! kill -0 '${rs_qj:-1}' 2>/dev/null"
+
 # Protected processes: ob's claude past its seat's limit is never signalled; the seat and the EM are told to hand
 # off and restart the seat.
 echo 300 > $T/rs-cl-ob-grow
@@ -920,6 +946,52 @@ rs_waitl sh -c "grep -F fabrikito $T/rs/messages.log | grep -F '	em	' | grep -qF
   && ok "a team whose seats' own processes alone pass its limit has no job stopped, and the EM is told once" \
   || { bad "the team past its limit through protected processes (job '$rs_th')"; grep -F -e team -e "	oa	" $T/rs/resources.log | tail -5; grep -F 'the team uses' $T/rs/messages.log; }
 kill "${rs_th:-}" 2>/dev/null
+# A team that a seat's private tmux server puts past its limit (tl on #971): memory no stop can free, so no job is
+# stopped, and the EM is told once, naming the seat, its server's pid and the size. The team's limit becomes 300 MB
+# above its seats' protected processes, as the case above logged them (ob's claude still holds 300 MB), and the
+# watcher is started again to take it. em runs a 100 MB job, under that limit with the rest; then oa starts a
+# private server with a 250 MB job under it. The team is past its limit only by the server, and its protected
+# processes with the server stay under it, so only the server's branch keeps em's job, the team's largest.
+rs_tp=$(grep -F "notice: the team's own processes alone are past its limit (280 MB)" $T/rs/resources.log | tail -1 | cut -f5 | sed -n 's/^\([0-9][0-9]*\) MB$/\1/p')
+rs_tl=$((${rs_tp:-0} + 300))
+sed -e "s#^  team: { memory: 280M }\$#  team: { memory: ${rs_tl}M }#" $T/rs.yaml > $T/rs5.yaml && cp $T/rs5.yaml $T/rs.yaml
+rs_w7=$(rs_wpid); kill "${rs_w7:-}" 2>/dev/null; rs_waitl sh -c "! kill -0 '${rs_w7:-1}' 2>/dev/null"
+owr $T/rs $S -c $T/rs.yaml up --no-view
+rs_waitl grep -qF "limits: team $rs_tl MB" $T/rs/resources.log || { bad "the watcher did not start again with the team limit ${rs_tl}M"; grep -F limits $T/rs/resources.log | tail -3; }
+rs_job em 100 rs-tj-423.$rs_id
+rs_wait rs_tag rs-tj-423.$rs_id >/dev/null; rs_tj=$(rs_tag rs-tj-423.$rs_id)
+rs_us=$T/rsus.sock
+tmux -S "$RSS" send-keys -t '=rs-oa:' -l "!exec tmux -S $rs_us -f /dev/null new-session -d -s rsu 'exec $T/rsjob w250 rs-u-423.$rs_id'"; tmux -S "$RSS" send-keys -t '=rs-oa:' Enter
+rs_wait rs_tag rs-u-423.$rs_id >/dev/null; rs_u=$(rs_tag rs-u-423.$rs_id)
+rs_usp=$(ps -o ppid= -p "${rs_u:-1}" 2>/dev/null | tr -d ' ')
+rs_un() { grep -F "fabrikito" $T/rs/messages.log | grep -F "	em	" | grep -F "private tmux servers that its seats started" | grep -F "seat oa's tmux server pid $rs_usp"; }
+rs_waitl rs_un >/dev/null; sleep 4
+[ -n "$rs_tp" ] && [ -n "$rs_tj" ] && [ -n "$rs_u" ] && [ -n "$rs_usp" ] && kill -0 "$rs_tj" 2>/dev/null && kill -0 "$rs_u" 2>/dev/null \
+  && ! grep -F "	em	$rs_tj	" $T/rs/resources.log | grep -qF stopped \
+  && [ "$(rs_un | wc -l | tr -d ' ')" = 1 ] && rs_un | grep -qF "No job is stopped for the team's limit" \
+  && [ "$(grep -cF "notice: private tmux servers put the team past its limit ($rs_tl MB): no job stopped, the EM told" $T/rs/resources.log)" = 1 ] \
+  && ok "a team that a seat's private tmux server puts past its limit has no job stopped, and the EM is told once, of the seat and its server" \
+  || { bad "the team past its limit through a private server (limit '${rs_tl}M', em's job '$rs_tj', server '$rs_usp')"; grep -F -e team -e "	em	" $T/rs/resources.log | tail -5; grep -F 'tmux server' $T/rs/messages.log | tail -2; }
+# The team's floor counts the servers too (tl on #971): with oa's server and em's job still running, the team's
+# limit becomes 50 MB above its seats' protected processes, and the watcher is started again to take it. The team
+# is now past its limit by more than the server (em's 100 MB job as well), so the branch above does not keep em's
+# job; its protected processes with the server are past the limit, so stopping jobs cannot bring it under, and
+# only the floor's server line keeps em's job, the team's largest.
+rs_tf=$((${rs_tp:-0} + 50))
+sed -e "s#^  team: { memory: ${rs_tl}M }\$#  team: { memory: ${rs_tf}M }#" $T/rs.yaml > $T/rs6.yaml && cp $T/rs6.yaml $T/rs.yaml
+rs_w8=$(rs_wpid); kill "${rs_w8:-}" 2>/dev/null; rs_waitl sh -c "! kill -0 '${rs_w8:-1}' 2>/dev/null"
+owr $T/rs $S -c $T/rs.yaml up --no-view
+rs_waitl grep -qF "limits: team $rs_tf MB" $T/rs/resources.log || { bad "the watcher did not start again with the team limit ${rs_tf}M"; grep -F limits $T/rs/resources.log | tail -3; }
+rs_uf() { grep -F "fabrikito" $T/rs/messages.log | grep -F "	em	" | grep -F "seat oa's tmux server pid $rs_usp" | grep -F "and with those servers they are past the limit"; }
+rs_waitl rs_uf >/dev/null; sleep 4
+[ -n "$rs_tp" ] && [ -n "$rs_tj" ] && [ -n "$rs_u" ] && kill -0 "$rs_tj" 2>/dev/null && kill -0 "$rs_u" 2>/dev/null \
+  && ! grep -F "	em	$rs_tj	" $T/rs/resources.log | grep -qF stopped \
+  && [ "$(rs_uf | wc -l | tr -d ' ')" = 1 ] && rs_uf | grep -qF "No job is stopped for the team's limit" \
+  && [ "$(grep -cF "notice: private tmux servers and the seats' own processes together put the team past its limit ($rs_tf MB): no job stopped, the EM told" $T/rs/resources.log)" = 1 ] \
+  && ok "a team that its seats' protected processes and a private tmux server together put past its limit has no job stopped, and the EM is told once, of both" \
+  || { bad "the team's floor with a private server (limit '${rs_tf}M', em's job '$rs_tj', server '$rs_usp')"; grep -F -e team -e "	em	" $T/rs/resources.log | tail -5; grep -F 'tmux server' $T/rs/messages.log | tail -2; }
+[ -S "$rs_us" ] && tmux -S "$rs_us" kill-server 2>/dev/null; kill "${rs_tj:-}" 2>/dev/null
+rs_waitl sh -c "! kill -0 '${rs_u:-1}' 2>/dev/null"
 
 # The one signalling function, called as the watcher calls it, set up by the watcher's own constructor from the
 # environment of a guarded run: TMUX names the team's server, TMUX_GUARD_DIR turns the guard on, and TMUX_GUARD_LOG
@@ -1025,7 +1097,10 @@ puts ARGV[1..-1].each_slice(2).map { |pid, name| Platform.env_var(Integer(pid), 
 RSENV
 FABRIKITO_SEAT="$RSR:oa" $T/rsjob 1 rs-e1-423.$rs_id & rs_e1=$!
 FABRIKITO_SEAT="$(printf 'st\377\376ate:oa')" $T/rsjob 1 rs-e2-423.$rs_id & rs_e2=$!
-rs_ex=$(ruby -e 'p = fork { exit!(0) }; Process.wait(p); print p'); sleep 0.5
+# Each is read once it has exec'd the stand-in (tl on #971): until then its pid is a fork of this shell, whose
+# environment has no test value, and, in an e2e run from a seat, the seat's own FABRIKITO_SEAT.
+rs_wait rs_tag rs-e1-423.$rs_id >/dev/null; rs_wait rs_tag rs-e2-423.$rs_id >/dev/null
+rs_ex=$(ruby -e 'p = fork { exit!(0) }; Process.wait(p); print p')
 rs_er=$(ruby --disable-gems $T/rsenv.rb "$SRC/lib/platform.rb" "$rs_e1" FABRIKITO_SEAT "$rs_e1" RS_NOT_SET_423 "$rs_e2" FABRIKITO_SEAT "$rs_ex" FABRIKITO_SEAT 1 PATH "$rs_e1" 'A=B' 2>&1)
 rs_ee=$(printf '"%s:oa" nil "st\\xFF\\xFEate:oa" nil nil nil' "$RSR")
 [ "$rs_er" = "$rs_ee" ] \

@@ -273,7 +273,10 @@ What the watcher cannot see:
 - a job that detached between two samples and whose environment cannot be read: one run by a platform
   binary, one started with a scrubbed environment (`env -i`), or one that rewrites its own process title,
   as some package managers do (the title overwrites what `ps -E` reads);
-- per-user daemons a seat's command started that were already running before.
+- per-user daemons a seat's command started that were already running before;
+- on Linux, a detached process taken by a subreaper other than init or the user's `systemd` (a container
+  runtime's, a CI runner's): the marker is read only under those two, so a seat's private tmux server under
+  another subreaper is not counted.
 Such a process belongs to no seat, and no limit or `max_age` applies to it. Its memory still counts in
 the host's pressure, so the hold (below) still acts.
 
@@ -294,7 +297,12 @@ signalled either. A seat may start a private tmux server for a test (this
 repository's e2e and live tests do), or run another team's `up`. The watcher still counts what runs under
 a seat's own private server toward that seat: it finds the server as rule 2 or 3 above would (seen in the
 seat's tree before it detached, or detached with the seat's marker), then counts its whole subtree. When that puts the seat over its limit it tells the
-seat and the EM to stop that server with its own `down` or helper.
+seat and the EM to stop that server with its own `down` or helper. That memory counts toward the team too,
+and no stop of a job can free it, as with the protected processes: a seat whose protected processes and
+private servers together pass its limit has no job stopped, and a team that seats' private servers put past
+its limit, or whose protected processes and those servers together pass it, has no job stopped for it. The
+seat and the EM, or at the team the EM, are told once, naming both the `claude` chain and the servers where
+both count.
 
 **How a job is signalled.** A job's processes can share a process group with protected ones, as the MCP
 servers do. So the watcher signals a whole process group only when every member of that group is in the

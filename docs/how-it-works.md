@@ -235,9 +235,13 @@ above: its name, its session and its files are its own.
   the same name at its root and for its largest process, run after the one stopped before has ended) stopped
   within ten minutes gets no new notice, and the log counts it. Two jobs of one program at the same time are
   two jobs: each one's stop is told. A seat's private tmux server (one it started, found by the marker below)
-  counts toward the seat with everything under it, and is never signalled: when it puts the seat past its
-  limit, the seat and the EM are told, once, to stop it with its own `down` or helper. Not yet: a job that
-  has detached from its seat is not found.
+  counts toward the seat, and the team, with everything under it, and is never signalled: when it puts the
+  seat past its limit, the seat and the EM are told, once, to stop it with its own `down` or helper. It is
+  memory no stop can free, as the seat's own processes are: a seat whose own processes and private servers
+  together pass its limit has no job stopped, and the seat and the EM are told once, of both. At the team,
+  when seats' private servers are what put it past its limit, or the seats' own processes and those servers
+  together pass it, no job is stopped for it, and the EM is told once, of each such seat and its servers.
+  Not yet: a job that has detached from its seat is not found.
 - **How it signals.** Through one function, which checks each process id just before it signals it: it
   still has the start time it was sampled with (one that exited, or whose id was reused, is logged and
   left), it still belongs to the seat, it is not one of the seat's own processes, neither it nor anything
@@ -285,7 +289,11 @@ above: its name, its session and its files are its own.
   process's environment to the same user, but not for its own platform binaries, so a marker on one of those is
   not seen. `up` drops an inherited `FABRIKITO_SEAT` before it starts a server or a seat: it leaves it out of
   the environment of a server it starts, and removes it from the global environment of one that already
-  runs. A team started from a seat's shell then carries its own seats' markers, not the starting seat's.
+  runs. A team started from a seat's shell then carries its own seats' markers, not the starting seat's. A
+  server that already ran keeps, in its process environment, the marker of the seat that started it: the
+  global environment `up` changes is not that. So if a seat of one team started another team's server by
+  hand, the first team's watcher counts that whole server toward the seat, which after the floors above gives
+  notices only.
 
 ## What a seat is made of
 
