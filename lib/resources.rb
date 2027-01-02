@@ -12,8 +12,12 @@
 # limit, or the team past its own, loses its largest job, one a sample. A seat whose protected processes alone pass
 # its limit is told, with the EM, to hand off and restart, and nothing of it is signalled; a team whose seats'
 # protected processes alone pass its limit has no job stopped for it, and the EM is told. The seat and the EM (role em) are told of each stop,
-# once in ten minutes for a job that comes back. Not yet (a later part of #423): a detached job found by its marker
-# (rule 3 of section 4), and a seat's private tmux server counted and named.
+# once in ten minutes for a job that comes back. A seat's private tmux server (one it started, found by its marker)
+# counts toward it, and the team, with everything under it, and is never signalled: when it puts the seat past its
+# limit, the seat and the EM are told to stop it. It is memory no stop can free, so it counts in both floors: the
+# protected processes with the private servers past the seat's limit, or the team's, stop no job, nor do the
+# servers being what puts the team past its limit; the EM is told. Not here (memory D): a detached job counted as its seat's by its marker or
+# by the watcher's record of it (rules 2 and 3 of section 4), and max_age.
 #
 # Every signal goes through one function, signal, which checks each pid before it signals it: the pid still has
 # the start time it was sampled with (one that exited or was reused is recorded and left), the kill guard under
@@ -21,11 +25,17 @@
 # and it is this user's; then its start time again, just before kill. Under test (a guarded run: TMUX_GUARD_DIR is
 # in its environment) that function is the kill guard of section 9: a pid counts as in the run only when it is
 # under the run's root, the tmux server the watcher runs on, or the watcher saw it under that root in this run with
-# the same start time. It refuses any other, records the refusal in resources.log and in TMUX_GUARD_LOG, the file
+# the same start time, or its parent is the system's first process (it detached) and its marker names this run's
+# state folder. It refuses any other, records the refusal in resources.log and in TMUX_GUARD_LOG, the file
 # test/e2e.sh fails the run on, and signals nothing then. A root it cannot read refuses every signal.
 #
+# The marker, FABRIKITO_SEAT=<team state>:<role>, is the one variable the watcher reads of another process's
+# environment (Platform.env_var), and only of a process the system's first process took: for the guard's rule 3,
+# and to find a seat's private tmux servers. It logs and keeps nothing else of an environment.
+#
 # Which processes are a seat's (section 4, rule 1): those under the seat's pane process, the walk stopping at a
-# tmux server (a seat's private server, and what runs under it, are not walked into). The seat's protected
+# tmux server (a seat's private server, and what runs under it, are not walked into: the server is found by its
+# marker instead, and its subtree counted toward the seat, never as a job). The seat's protected
 # processes are the chain from the pane's shell down to its claude: the launch script and the wrapper between
 # them. Each other child of one of them roots a job, its whole subtree. A seat where no claude is found has no
 # job: everything under its pane counts toward the seat, and nothing is named as a job.
@@ -74,6 +84,9 @@ module Resources
   STOP_NOTICE_EVERY = 600
   # The role the watcher tells of every stop and hand-off (TeamConfig's LOG_READER, the EM).
   EM = 'em'
+  # The seat marker the launch script exports (section 4, rule 3): the one variable the watcher reads of another
+  # process's environment.
+  MARKER = 'FABRIKITO_SEAT'
 
   module_function
 
@@ -152,7 +165,7 @@ module Resources
     bin = spid.to_s =~ /\A[1-9][0-9]*\z/ ? Platform.exe_path(spid.to_i) : nil
     bin = nil unless bin && File.basename(bin) == 'tmux'
     team = ENV['TEAM_WATCH_TEAM'].to_s =~ /\A[1-9][0-9]*\z/ ? ENV['TEAM_WATCH_TEAM'].to_i : nil
-    cfg = { state: state, limits: lim, team: team, sock: sock.to_s, tmux: bin, real: ENV['TEAM_STATE_REAL'].to_s, hex: ENV['TEAM_STATE_HEX'].to_s,
+    cfg = { state: state, limits: lim, team: team, sock: sock.to_s, spid: spid.to_i, tmux: bin, real: ENV['TEAM_STATE_REAL'].to_s, hex: ENV['TEAM_STATE_HEX'].to_s,
             github: ENV['TEAM_GITHUB'].to_s, script: ENV['TEAM_SCRIPT'].to_s, conf: ENV['TEAM_CONFIG'].to_s }
     missing = []
     missing << 'TEAM_WATCH_LIMITS' if lim.empty?
@@ -209,6 +222,46 @@ module Resources
 
   def claude?(pid)
     File.basename(Platform.exe_path(pid).to_s) == 'claude'
+  end
+
+  # A process's seat marker, FABRIKITO_SEAT=<team state>:<role>, which the launch script exports (section 4, rule
+  # 3), as [state, role] (bytes), or nil. Platform.env_var reads that variable and nothing else of the environment.
+  def marker(pid)
+    v = Platform.env_var(pid, MARKER) or return nil
+    state, _, role = v.rpartition(':')
+    state.empty? || role.empty? ? nil : [state, role]
+  end
+
+  # Whether a process whose parent is the system's first process (it detached) carries a marker naming this team's
+  # state folder, by the real path up gives the watcher (TEAM_STATE_REAL). The role in it is returned, else nil.
+  def our_marker(cfg, pid)
+    return nil if cfg[:real].empty?
+
+    m = marker(pid)
+    m && m[0] == cfg[:real].b ? m[1] : nil
+  end
+
+  # { role => [pids] } of the seats' private tmux servers (section 4): a tmux server of this user's that the system's
+  # first process took (a tmux server detaches at its start) and whose marker names this team's state folder and
+  # one of its seats. The team's own server, the pid in TMUX, is never one. markers keeps each pid and start time's
+  # answer, so a server's environment is read once; an entry whose process is gone is dropped.
+  def private_servers(cfg, procs, markers)
+    out = Hash.new { |h, k| h[k] = [] }
+    first = Hash.new { |h, q| h[q] = Platform.first_process?(q) }
+    live = {}
+    procs.each do |p, v|
+      next if p == cfg[:spid] || v[2] != Process.uid || !first[v[0]]
+
+      k = "#{p}:#{v[3]}"
+      live[k] = true
+      unless markers.key?(k)
+        role = tmux_server?(p) ? our_marker(cfg, p) : nil
+        markers[k] = role && cfg[:limits].key?(role) ? role : nil
+      end
+      out[markers[k]] << p if markers[k]
+    end
+    markers.select! { |k, _| live.key?(k) }
+    out
   end
 
   # The seat's processes under its pane pids, breadth first, the walk stopping at a tmux server (rule 1).
@@ -363,8 +416,12 @@ module Resources
       p = row[0]
     end
     return nil if g[:seen][pid] == start
+    # Rule 3 (tl's ruling 1 on #423, part 5): a detached process, its parent the system's first process, whose
+    # marker names this run's state folder. The marker counts for no other process: a live parent decides.
+    row = now[pid]
+    return nil if row && Platform.first_process?(row[0]) && our_marker(cfg, pid)
 
-    "outside the run: not under its root, the tmux server pid #{g[:root]}, and not seen under it in this run"
+    "outside the run: not under its root, the tmux server pid #{g[:root]}, not seen under it in this run, and not detached with this run's marker"
   end
 
   # A refusal of the guard: a line in TMUX_GUARD_LOG, the file the run fails on, then one in resources.log. Each write
@@ -622,10 +679,13 @@ module Resources
     kids = children_of(procs)
     guard_see(cfg, procs, kids)
     kill_pending(cfg, procs)
+    servers = private_servers(cfg, procs, cfg[:markers] ||= {})
     pending = cfg[:pending].values.map { |j| [j[:role], j[:target][:root]] }
     team_total = 0
     prot_total = 0
     all_jobs = []
+    team_srv = [] # [role, server pids, size] of each seat with private servers, for the team's floor
+    srv_total = 0
     seats.each do |role, roots|
       if roots == :twice
         k = "twice:#{role}"
@@ -664,9 +724,18 @@ module Resources
         notify(cfg, noted, "job:#{root}:#{procs[root][3]}", role, root, name, size, "job past #{(NOTICE_AT * 100).round}% of its limit (#{fmt_size(lim[:job])})",
                "memory: your job pid #{root} (#{name_field(name)}) uses #{fmt_size(size)} of its #{fmt_size(lim[:job])} limit. Stop it if you no longer need it.")
       end
+      # The seat's private tmux servers, each with its whole subtree, count toward it; none of it is a job, and
+      # nothing under a tmux server is ever signalled (check).
+      srv = servers.fetch(role, [])
+      srv_size, = total(srv.flat_map { |s| subtree(procs, kids, s) }.uniq)
       size, = total(mine)
+      size += srv_size
       team_total += size
       prot_total += total(prot)[0]
+      if srv_size.positive?
+        srv_total += srv_size
+        team_srv << [role, srv.sort, srv_size]
+      end
       if size > lim[:seat] * NOTICE_AT
         notify(cfg, noted, "seat:#{role}", role, '-', '-', size, "seat past #{(NOTICE_AT * 100).round}% of its limit (#{fmt_size(lim[:seat])})",
                "memory: your seat uses #{fmt_size(size)} of its #{fmt_size(lim[:seat])} limit, with #{jobs.size} job#{jobs.size == 1 ? '' : 's'}. Stop any job you no longer need.")
@@ -674,18 +743,20 @@ module Resources
         noted.delete("seat:#{role}")
       end
       all_jobs.concat(live.map { |j| [role, j] })
-      over_seat(cfg, noted, role, lim, size, prot, live) if size > lim[:seat]
-      noted.delete("handoff:#{role}") if size <= lim[:seat]
+      over_seat(cfg, noted, role, lim, size, prot, live, srv, srv_size) if size > lim[:seat]
+      %w[handoff server server-floor].each { |w| noted.delete("#{w}:#{role}") } if size <= lim[:seat]
     end
-    over_team(cfg, noted, team_total, prot_total, all_jobs) if cfg[:team] && team_total > cfg[:team]
-    noted.delete("team-handoff") if cfg[:team] && team_total <= cfg[:team]
+    over_team(cfg, noted, team_total, prot_total, all_jobs, srv_total, team_srv) if cfg[:team] && team_total > cfg[:team]
+    %w[team-handoff team-server team-server-floor].each { |k| noted.delete(k) } if cfg[:team] && team_total <= cfg[:team]
   end
 
   # A seat past its limit. Its protected processes alone past it: nothing of the seat is signalled, and the seat and
-  # the EM are told, once, to hand off and restart it (stopping its jobs would not bring it under). Otherwise its
-  # largest job is stopped, unless one of its jobs is still waiting for its KILL: the next sample sees what that
-  # stop freed.
-  def over_seat(cfg, noted, role, lim, size, prot, live)
+  # the EM are told, once, to hand off and restart it (stopping its jobs would not bring it under). Its private tmux
+  # servers putting it past (under its limit without them), or its protected processes and its servers together
+  # past it (memory no stop can free, as the floor above: tl on #971): nothing is signalled, and the seat and the
+  # EM are told, once, to stop them with their own down or helper (private_server_notice). Otherwise its largest
+  # job is stopped, unless one of its jobs is still waiting for its KILL: the next sample sees what that stop freed.
+  def over_seat(cfg, noted, role, lim, size, prot, live, srv = [], srv_size = 0)
     psize, = total(prot)
     if psize > lim[:seat]
       key = "handoff:#{role}"
@@ -702,11 +773,52 @@ module Resources
       end
       return
     end
+    if srv_size.positive?
+      return private_server_notice(cfg, noted, role, lim, size, srv, srv_size) if size - srv_size <= lim[:seat]
+      return private_server_notice(cfg, noted, role, lim, size, srv, srv_size, psize) if psize + srv_size > lim[:seat]
+    end
     return if cfg[:pending].values.any? { |j| j[:role] == role }
 
     job = live.max_by { |j| j[:size] } or return
     why = "the largest job of seat #{role}, past its limit (#{fmt_size(lim[:seat])})"
     stop_job(cfg, role, job, why, "the largest job of your seat, which uses #{fmt_size(size)} of its #{fmt_size(lim[:seat])} limit", why)
+  end
+
+  # A seat that its private tmux servers put past its limit (section 4): the seat and the EM are told, once until the
+  # seat is under its limit again, which servers and how much. The watcher never signals a tmux server or what runs
+  # under it; the seat stops its own with that server's own down or helper. psize, when given, is its protected
+  # processes' size: they and the servers together are past the limit, so no stop of a job could bring the seat
+  # under, and the notice names both, so that nobody reads it as a hand-off of the claude alone. That is a notice
+  # of its own, once too: it comes when the seat's jobs grow past what the servers alone left.
+  def private_server_notice(cfg, noted, role, lim, size, srv, srv_size, psize = nil)
+    key = psize ? "server-floor:#{role}" : "server:#{role}"
+    return if noted[key]
+
+    noted[key] = true
+    pids = srv.sort
+    what = pids.size == 1 ? "the tmux server pid #{pids[0]}" : "the tmux servers pids #{pids.join(', ')}"
+    lims = fmt_size(lim[:seat])
+    text, em_text, why =
+      if psize
+        ["memory: your seat uses #{fmt_size(size)} of its #{lims} limit: #{fmt_size(srv_size)} in #{what} that your seat started, with what runs under it, " \
+         "and #{fmt_size(psize)} in its claude with the processes that start it. Those two together are past the limit, so no job is stopped. " \
+         'The watcher never stops a tmux server: stop it with its own down or helper.',
+         "memory: seat #{role} uses #{fmt_size(size)} of its #{lims} limit: #{fmt_size(srv_size)} in #{what} that it started, and #{fmt_size(psize)} in its " \
+         'claude with the processes that start it, together past the limit, so no job is stopped: it should stop that server with its own down or helper.',
+         "notice: its private tmux server and its claude with the processes that start it together put it past its limit (#{lims}): no job stopped"]
+      else
+        ["memory: your seat uses #{fmt_size(size)} of its #{lims} limit, #{fmt_size(srv_size)} of it in #{what} that your seat started, " \
+         'with what runs under it. The watcher never stops a tmux server: stop it with its own down or helper.',
+         "memory: seat #{role} uses #{fmt_size(size)} of its #{lims} limit, #{fmt_size(srv_size)} of it in #{what} that it started: it should stop that with its own down or helper.",
+         "notice: its private tmux server puts it past its limit (#{lims})"]
+      end
+    name = Platform.exe_name(pids[0]) || 'tmux'
+    ok, said = tell(cfg, role, text)
+    log(cfg[:state], role, pids[0], name, fmt_size(srv_size), ok ? why : "private tmux server notice not delivered: #{said}")
+    return unless role != EM && cfg[:limits].key?(EM)
+
+    ok, said = tell(cfg, EM, em_text)
+    log(cfg[:state], role, pids[0], name, fmt_size(srv_size), ok ? 'notice of the private tmux server to em' : "notice of the private tmux server to em not delivered: #{said}")
   end
 
   # The team past its limit: its largest job is stopped, from whichever seat, unless a stop still waits for its KILL.
@@ -718,7 +830,10 @@ module Resources
   # When its seats' protected processes alone pass the limit, stopping jobs cannot bring it under, and stopped
   # every job of the team in turn (tl on #959): nothing is stopped then, and the EM is told once, until the team is
   # under its limit again (as over_seat's hand-off is).
-  def over_team(cfg, noted, total, prot_total, all_jobs)
+  # Seats' private tmux servers are memory no stop can free too (tl on #971): when they are what puts the team past
+  # its limit, or the protected processes and they together pass it, nothing is stopped either, and the EM is told
+  # once, until the team is under again, which seats' servers and how much (team_server_notice).
+  def over_team(cfg, noted, total, prot_total, all_jobs, srv_total = 0, team_srv = [])
     if prot_total > cfg[:team]
       return if noted['team-handoff']
 
@@ -732,6 +847,10 @@ module Resources
           ok ? "notice: the team's own processes alone are past its limit (#{lim}): no job stopped, the EM told" : "notice: the team's own processes alone are past its limit (#{lim}): no job stopped; the EM's notice not delivered: #{said}")
       return
     end
+    if srv_total.positive?
+      return team_server_notice(cfg, noted, total, team_srv, srv_total) if total - srv_total <= cfg[:team]
+      return team_server_notice(cfg, noted, total, team_srv, srv_total, prot_total) if prot_total + srv_total > cfg[:team]
+    end
     return unless cfg[:pending].empty?
 
     role, job = all_jobs.max_by { |_, j| j[:size] }
@@ -739,6 +858,24 @@ module Resources
 
     why = "the largest job of the team, past its limit (#{fmt_size(cfg[:team])})"
     stop_job(cfg, role, job, why, "the largest job of the team, which uses #{fmt_size(total)} of its #{fmt_size(cfg[:team])} limit", why)
+  end
+
+  # The team past its limit through its seats' private tmux servers (over_team): the EM is told, once until the team
+  # is under its limit again, each seat with its servers' pids and their size. prot_total, when given, is the seats'
+  # protected processes' size, which with the servers passes the limit: the notice names both, and is one of its own.
+  def team_server_notice(cfg, noted, total, team_srv, srv_total, prot_total = nil)
+    key = prot_total ? 'team-server-floor' : 'team-server'
+    return if noted[key]
+
+    noted[key] = true
+    lim = fmt_size(cfg[:team])
+    seats = team_srv.map { |role, pids, sz| "seat #{role}'s tmux server#{pids.size == 1 ? '' : 's'} pid#{pids.size == 1 ? '' : 's'} #{pids.join(', ')} (#{fmt_size(sz)})" }.join('; ')
+    text = "memory: the team is at #{fmt_size(total)} of its #{lim} limit, #{fmt_size(srv_total)} of it in private tmux servers that its seats started: #{seats}. " +
+           (prot_total ? "Its seats' claudes with the processes that start them use #{fmt_size(prot_total)}, and with those servers they are past the limit. " : '') +
+           "No job is stopped for the team's limit: each of those seats should stop its server with its own down or helper."
+    what = prot_total ? "private tmux servers and the seats' own processes together put the team past its limit (#{lim})" : "private tmux servers put the team past its limit (#{lim})"
+    ok, said = cfg[:limits].key?(EM) ? tell(cfg, EM, text) : [false, 'the team has no em seat']
+    log(cfg[:state], '-', '-', '-', fmt_size(srv_total), ok ? "notice: #{what}: no job stopped, the EM told" : "notice: #{what}: no job stopped; the EM's notice not delivered: #{said}")
   end
 
   def watch

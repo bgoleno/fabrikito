@@ -2574,8 +2574,8 @@ cmd_up() {
         echo '# No guarded run (#353): the seat must not take the mark of one from the tmux server it starts on.'
         echo 'unset TEAM_TMUX_GUARD'
       fi
-      echo "# The seat's marker (#423, docs/design-resources.md section 4, rule 3): <state folder>:<role>. It is for the"
-      echo "# memory watcher, which will count a process whose parent is launchd as this seat's when its environment holds it."
+      echo "# The seat's marker (#423, docs/design-resources.md section 4, rule 3): <state folder>:<role>. The memory watcher"
+      echo "# reads it of a process whose parent is launchd: a tmux server that holds it is this seat's private server."
       printf 'export FABRIKITO_SEAT=%q\n' "$sreal:$r"
       printf 'claude_bin=%q\n' "$CLAUDE_COPY"
       echo 'if [ -n "$wrapper" ] && [ -x "$wrapper" ]; then run=("$wrapper" "$claude_bin"); else run=("$claude_bin"); fi'
