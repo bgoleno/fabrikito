@@ -1066,7 +1066,7 @@ and without a watcher of the new server, as above.
   team's worktrees ([#213](../../../issues/213)).
 - `status` and `check` give a `NOTICE` for a running seat that could not read its working or temp folder,
   from a hook in each seat at each session start and turn's end, and for one whose folder they cannot
-  enter, in which no hook of the seat can start ([`status`](commands.md#status),
+  enter, in which no hook of the seat can start ([`status`](commands.md#the-commands),
   [#213](../../../issues/213)).
 
 **A host file sets this host's values** ([#768](../../../issues/768), [#782](../../../issues/782))

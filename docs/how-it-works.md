@@ -339,7 +339,7 @@ hook is installed into your own settings.
   seat's own process tree sees it (macOS privacy grants belong to that tree, so `status` cannot test
   this from its own shell), and records the result in `.state/<team>/access/<role>`. `status` and
   `check` print a `NOTICE` for a running seat that could not read one
-  ([`status`](commands.md#status), [#213](../../../issues/213)). At a session start it also prints one
+  ([`status`](commands.md#the-commands), [#213](../../../issues/213)). At a session start it also prints one
   line into the seat's context when a folder cannot be read; at a stop it prints nothing. It always
   exits 0.
 
@@ -348,7 +348,7 @@ or the folder removed), no hook starts, and a hook that cannot start logs nothin
 turn state or access record, and its `SendMessage` sends are not logged (seen on Claude Code 2.1.316;
 the pane shows `Stop hook error` with `EACCES` and `posix_spawn`). `status` and `check` therefore also try
 to enter each running seat's working and temp folders themselves, and give a notice for one they cannot
-([`status`](commands.md#status)).
+([`status`](commands.md#the-commands)).
 
 A user setting of `disableAllHooks: true` switches hooks off, with an exception for gated seats:
 see [Progress notes](workflow.md#progress-notes) and [The gate](gate.md). A settings file in a
