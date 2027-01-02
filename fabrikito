@@ -1286,9 +1286,12 @@ require_volume() {
 # because up proves the folder again before it makes anything. up stops here, with one line of its own that names
 # the seat and the folder in the notice's words (#951): cd's own line, which named the folder but no seat, no
 # longer reaches its output, and its reason is the word in the brackets. The same for a df that fails on a folder
-# the shell did enter: under set -e up ended at df's line, with none of its own. check's read of df is as it was.
-# Only the word "check" as $3 gets the notice. Any other word, or none, refuses as up does, so a caller that
-# leaves the word out cannot go on without the proof (sec on #951's pull request).
+# the shell did enter: under set -e up ended at df's line, with none of its own. check ended there the same way,
+# and stops there still, with a line of its own in up's words and die's status, 1, which was df's (#960): unlike
+# the folder it cannot enter, a df that fails is no state check can name and go on from.
+# Only the word "check" as $3 gets the notice, and check's words for a df that fails. Any other word, or none,
+# refuses as up does, so a caller that leaves the word out cannot go on without the proof (sec on #951's pull
+# request).
 tmpdir_on_volume() {
   local t=$1 role=$2 by=${3:-up} d on rest part real
   # team_config.rb refused a folder outside the volume; this walk counts on it, so it says so if not.
@@ -1307,30 +1310,26 @@ tmpdir_on_volume() {
     [ -e "$d" ] || break
   done
   if ! real=$(deepest_real_dir "$t" 2>/dev/null); then
-    [ "$by" != check ] || { tmpdir_noenter_notice "$role" "$t"; return 0; }
+    # check keeps the role in TMPDIR_NOENTER_ROLES, so its access notices leave out this temp folder (#213).
+    [ "$by" != check ] || { tmpdir_noenter_notice "$role" "$t"; TMPDIR_NOENTER_ROLES="${TMPDIR_NOENTER_ROLES:-} $role"; return 0; }
     tmpdir_noenter_words "$t"
     die "$role: this shell cannot enter $NOENTER_WHAT, so up cannot see where that temp folder leads (the volume it is on, and $NOENTER_UNSEEN), and starts no seat"
   fi
-  if [ "$by" = check ]; then
-    on=$(mount_of "$real")
-  else
-    on=$(mount_of "$real" 2>/dev/null) || die "$role: df failed on the path of the seat's temp folder $(log_field "$t"), so up cannot prove which volume it is on, and starts no seat"
+  if ! on=$(mount_of "$real" 2>/dev/null); then
+    [ "$by" != check ] || die "$role: df failed on the path of the seat's temp folder $(log_field "$t"), so check cannot prove which volume it is on"
+    die "$role: df failed on the path of the seat's temp folder $(log_field "$t"), so up cannot prove which volume it is on, and starts no seat"
   fi
   [ "$on" = "$VOLUME" ] || die "temp folder $t is on '$on', not on the storage volume $VOLUME"
 }
 
-# The words for a temp folder $1 that the mount proof could not enter, set as NOENTER_WHAT and NOENTER_UNSEEN for
-# check's notice (#940) and up's refusal (#951), so both name the same folder and reason. They name the folder
-# that stopped the proof, which is the temp folder or one above it (the same walk up as deepest_real_dir), and
-# why, in the words of the other access notices: denied (EPERM or EACCES: macOS privacy gives EPERM, a folder's
-# mode EACCES), missing, not a folder, or error for anything else, a folder that can be entered by now included.
-# The reason is read by entering once more, in ruby, which names the errno: bash's cd gives only its text.
-# What the caller did not see differs: with the temp folder itself closed, the link walk still saw a link at that
-# folder (that needs only its parent) and missed one at its claude/; below a closed folder above it, it saw no
-# link at the temp folder either, nor in a folder between (sec on #954).
-tmpdir_noenter_words() {
-  local t=$1 d=$1 why
-  while [ ! -d "$d" ]; do d=$(dirname "$d"); done
+# Why this shell cannot enter folder $1, as one word, in the words of the other access notices: denied (EPERM or
+# EACCES: macOS privacy gives EPERM, a folder's mode EACCES), missing, "not a folder", or error for anything
+# else. Read by entering in ruby, which names the errno: bash's cd gives only its text. For a folder a cd just
+# failed on: one that can be entered by now (it was opened in between) reads error, and so does a ruby that
+# fails or prints nothing, so a caller that refuses on any word still refuses. One reading for the temp
+# folder's refusal and notice (#951, #940) and the working folder's refusal (#964).
+enter_why() {
+  local why
   why=$(ruby --disable-gems -e '
     begin
       Dir.chdir(ARGV[0])
@@ -1343,7 +1342,22 @@ tmpdir_noenter_words() {
       print "not a folder"
     rescue SystemCallError
       print "error"
-    end' -- "$d" 2>/dev/null) || why=error
+    end' -- "$1" 2>/dev/null) || why=error
+  printf '%s' "${why:-error}"
+}
+
+# The words for a temp folder $1 that the mount proof could not enter, set as NOENTER_WHAT and NOENTER_UNSEEN for
+# check's notice (#940) and up's refusal (#951), so both name the same folder and reason. They name the folder
+# that stopped the proof, which is the temp folder or one above it (the same walk up as deepest_real_dir), and
+# why, as enter_why reads it by entering once more: denied, missing, not a folder, or error for anything else,
+# a folder that can be entered by now included.
+# What the caller did not see differs: with the temp folder itself closed, the link walk still saw a link at that
+# folder (that needs only its parent) and missed one at its claude/; below a closed folder above it, it saw no
+# link at the temp folder either, nor in a folder between (sec on #954).
+tmpdir_noenter_words() {
+  local t=$1 d=$1 why
+  while [ ! -d "$d" ]; do d=$(dirname "$d"); done
+  why=$(enter_why "$d")
   if [ "$d" = "$t" ]; then
     NOENTER_WHAT="the seat's temp folder $(log_field "$t") (${why:-error})" NOENTER_UNSEEN="a link at its claude/"
   else
@@ -1356,6 +1370,24 @@ tmpdir_noenter_words() {
 tmpdir_noenter_notice() {
   tmpdir_noenter_words "$2"
   echo "NOTICE $1: this shell cannot enter $NOENTER_WHAT, so check did not see where that temp folder leads (the volume it is on, and $NOENTER_UNSEEN). up checks both again before it makes anything."
+}
+
+# up's check of the working folder of seat $1, which is about to start (#964): a folder that is there and that
+# this shell cannot enter is refused here, with the seat and the folder named, before up makes or starts
+# anything. up saw only that the folder was there.
+# - A folder that is not there passes: a worktree seat's is made later (ensure_worktree), and a project seat's
+#   keeps its own message in the loop that starts the seats.
+# - A link at a worktree seat's path is not entered: ensure_worktree refuses it as a link, whatever it leads
+#   to (#710). A project seat's folder is entered as it is, link or not, as the seat enters it.
+# - ruby runs only once the cd has failed, so an up of folders that can be entered starts none for this.
+workdir_enter_check() {
+  local role=$1 dir why
+  dir=$(workdir "$role")
+  if [ "$(wtype "$role")" = worktree ] && [ -L "$dir" ]; then return 0; fi
+  if (CDPATH='' cd -- "$dir") 2>/dev/null; then return 0; fi
+  why=$(enter_why "$dir")
+  case $why in missing | "not a folder") return 0 ;; esac
+  die "$role: this shell cannot enter the seat's working folder $(log_field "$dir") (${why:-error}), so up starts no seat"
 }
 
 # Make temp folder $1 for a seat about to start, after the proofs: `mkdir -p` under an unmounted
@@ -2201,6 +2233,9 @@ EOF
   echo "(MEMORY off = Claude Code's auto memory is off in that seat; (inherit) = auto_memory: true, Claude Code's own settings decide)"
   echo
   echo "temp files (TMPDIR; Claude's scratchpads and task output go under <folder>/claude):"
+  # The loop below fills this list for access_notices (#213); a value from check's environment must not leave a
+  # temp folder out of them, so it starts empty.
+  TMPDIR_NOENTER_ROLES=""
   for r in $ROLES; do
     t=$(cfg role "$r" tmpdir)
     if [ -n "$t" ]; then printf '  %-5s %s\n' "$r" "$(log_field "$t")"; else printf '  %-5s %s\n' "$r" "(inherit)"; fi
@@ -2225,6 +2260,9 @@ EOF
     [ -n "$(foreign_session "$r")" ] || own="$own $r"
   done
   drift_notices $own
+  # A temp folder the loop above already gave a notice for (#940) is not named again by the access notices (#213):
+  # that notice names the folder and why. A temp folder that is missing gets no notice there, so it keeps this one.
+  access_notices --no-tmp "${TMPDIR_NOENTER_ROLES:-}" $own
   echo "valid."
 }
 
@@ -2287,6 +2325,13 @@ cmd_up() {
   for r in $ROLES; do
     t=$(foreign_session "$r"); [ -z "$t" ] || die "refusing to start seats: $t"
   done
+  # Each seat's working folder (#964), before anything is made or started, so a refusal leaves no part of the
+  # team running. Before the check of busy worktrees too, which has to enter a worktree's folder and says, of
+  # one it cannot read, only that it cannot tell who works there.
+  for r in $roles; do
+    if alive "$r"; then continue; fi
+    workdir_enter_check "$r"
+  done
   # shellcheck disable=SC2086 # the role list is split on purpose
   refuse_busy_worktrees $roles
   # Before anything is made or started, so a refusal leaves no part of the team running.
@@ -2320,14 +2365,18 @@ cmd_up() {
     dirname "$CLAUDE_COPY"
     for a in $hdirs; do echo "$STATE/$a"; done
     printf '%s\n' "$ndir" "$tdir")
-  # The turn record of each seat this up starts (#315), which it removes just before that seat starts: here,
-  # before any seat starts, anything at it that rm -f cannot take away (a folder) is refused, so the refusal does
-  # not come between two seats. A link or a file is removed there, by name.
+  # The turn record (#315) and the access record (#213) of each seat this up starts, which it removes just before
+  # that seat starts: here, before any seat starts, anything at one that rm -f cannot take away (a folder) is
+  # refused, so the refusal does not come between two seats. A link or a file is removed there, by name.
   for r in $roles; do
     if alive "$r"; then continue; fi
     t="$STATE/turns/$r"
     if [ -e "$t" ] && [ ! -L "$t" ] && [ ! -f "$t" ]; then
       die "$t is not a file (a folder, or something else): up removes a seat's turn record when it starts the seat. Remove it, then run up again"
+    fi
+    t="$STATE/access/$r"
+    if [ -e "$t" ] && [ ! -L "$t" ] && [ ! -f "$t" ]; then
+      die "$t is not a file (a folder, or something else): up removes a seat's access record when it starts the seat. Remove it, then run up again"
     fi
   done
   # State files are for the owner only, whatever umask up runs under: the state folder holds every seat's
@@ -2390,6 +2439,8 @@ cmd_up() {
   # Project settings that set where requests go, a credential or a command (#591): the main checkout once, before
   # any seat starts, then each seat below once its folder is there (a worktree is made just before). A warning only.
   cfg project_settings
+  # The lines of history each seat's pane keeps (display.history, #427): read once, set for each session below.
+  SEAT_HISTORY=$(cfg get display.history) || SEAT_HISTORY=""
   # The seat marker (#423): a FABRIKITO_SEAT in the global environment of a server that already runs (one started
   # from a seat's shell, or set there by hand) would reach every pane started from now on, so it goes before any
   # seat starts. Each seat's launch script then exports its own. A server up starts itself has none
@@ -2421,6 +2472,8 @@ cmd_up() {
     # The seat's turn state (#315) from before this start goes: the new session writes its own. By its exact path,
     # in a folder checked above to be a real one; rm -f removes a link itself, never what it points at.
     rm -f "$STATE/turns/$r" 2>/dev/null || die "could not remove the old turn record $STATE/turns/$r"
+    # Its access record (#213) goes too, the same way: a notice from before this start must not outlive the fix.
+    rm -f "$STATE/access/$r" 2>/dev/null || die "could not remove the old access record $STATE/access/$r"
     cfg project_settings "$r"
     # A fabrikito: skill the seat lists and cannot load (#294), as check names it. A warning only.
     cfg skill_warnings "$r"
@@ -2465,7 +2518,12 @@ cmd_up() {
     { exec 5>"$launch"; } 2>/dev/null || die "could not write the launch script $launch"
     {
       echo '#!/usr/bin/env bash'
-      printf 'cd %q\n' "$dir"
+      # The script stops when its change into the working folder fails (#964): up checked the folder before it
+      # started anything, and this is the check at the seat's own start. The line is built here, the folder as
+      # log_field shows it (#561) and the whole through %q, so nothing in it is read when the script runs. cd's
+      # own line, which would show the path as it is, is dropped.
+      printf 'cd -- %q 2>/dev/null || { printf "%%s\\n" %q >&2; exit 1; }\n' "$dir" \
+        "error: $r: cannot change into the seat's working folder $(log_field "$dir"), so this script stops and the seat's program is not started"
       echo '# The wrapper (sessions.claude.wrapper) is a program that runs claude, passing on to its child'
       echo '# what it holds (on macOS, the privacy grants a seat started from tmux lacks). If it is'
       echo '# configured but missing, claude runs directly.'
@@ -2586,6 +2644,8 @@ cmd_up() {
       [ -z "$pidw" ] || die "$pidw"
       continue
     fi
+    # Before the launch line is typed: where the limit needs a new pane, that pane is the one the seat runs in.
+    seat_history "$r" "$tg" "$dir" "$guard"
     apply_title "$r"
     tmux_call send-keys -t "$tg" "bash -c 'exec \"\$TEAM_LAUNCH\"'" Enter
     echo "start  $r: $(title "$r") -> tmux session $sess ($(log_field "$dir"))"
@@ -2631,6 +2691,47 @@ cmd_up() {
   fi
 }
 
+# seat_history <role> <target> <folder> <guard>: the lines of history the seat's pane keeps (display.history, #427).
+# tmux keeps a pane's history in memory, and a seat prints for days, so each seat's session has a limit of its
+# own. It is set on the session, never with -g: a global option would change every other session of a server
+# the team may not own (the user's default one). A pane takes its limit when it is made, and tmux differs on
+# whether the option reaches the pane a session was made with (3.8 gives it to that pane, 3.4 does not), so
+# the pane's own #{history_limit} is read back; where it is not the limit, the session gets a new pane, made
+# now that the option is set, in the same folder and with the session's environment, and the first pane, a
+# shell nothing has been typed into yet, is closed. A failure warns and never stops the seat: a seat with
+# tmux's default history is better than no seat.
+# In a guarded run (#353; <guard> is the folder of the tests' tmux guard, empty in any other run) the new pane
+# is started as up starts the session's first: by the bash up runs under, reading no startup file, with the
+# guard first on PATH. Without that it would start in the login shell, which builds PATH again, and the seat
+# would run in a pane that lost the guard. PATH is set for the call as it is there, since tmux gives a pane
+# made for a client that is not attached that client's PATH; the guard's other values are in the session's
+# environment already (the -e of new-session), which every later pane of the session gets.
+seat_history() {
+  local r=$1 tg=$2 dir=$3 guard=${4:-} have first
+  [ -n "$SEAT_HISTORY" ] || return 0
+  if tmux_call set-option -t "$tg" history-limit "$SEAT_HISTORY" 2>/dev/null; then
+    have=$(tmux_call display-message -p -t "$tg" '#{history_limit}' 2>/dev/null) || have=""
+    [ "$have" != "$SEAT_HISTORY" ] || return 0
+    if first=$(tmux_call display-message -p -t "$tg" '#{pane_id}' 2>/dev/null) && [ -n "$first" ] \
+      && seat_history_pane "$tg" "$dir" "$guard" 2>/dev/null; then
+      tmux_call kill-pane -t "$first" 2>/dev/null || true
+      have=$(tmux_call display-message -p -t "$tg" '#{history_limit}' 2>/dev/null) || have=""
+      [ "$have" != "$SEAT_HISTORY" ] || return 0
+    fi
+  fi
+  echo "warning: $r: could not set the pane's history to $SEAT_HISTORY lines (display.history); it keeps tmux's own limit${have:+ ($have lines)}" >&2
+}
+
+# seat_history_pane <target> <folder> <guard>: the pane seat_history makes once the limit is set. The command
+# goes to tmux as separate arguments, as the first pane's does in cmd_up, so that no shell reads it.
+seat_history_pane() {
+  if [ -n "$3" ]; then
+    PATH="$3:$PATH" tmux_call split-window -d -t "$1" -c "$2" "$BASH" --noprofile --norc -i
+  else
+    tmux_call split-window -d -t "$1" -c "$2"
+  fi
+}
+
 # Make tmux set the terminal title for this seat while a client is attached, so a pane header (iTerm
 # shows it) says which seat it is: "<role> | <title> | <session>". A session option, so it holds
 # wherever the seat is attached. '#' starts a tmux format, hence the doubling.
@@ -2668,31 +2769,43 @@ cmd_titles() {
 #          row is one pane across the full width
 # Splits are created first and the attach commands typed afterwards, so a pane is not resized
 # while its tmux client is starting. iTerm keeps same-direction splits at equal sizes.
+# Every pane is opened with the team's own iTerm2 profile when cmd_view names one (VIEW_PROFILE, #427), and
+# with the user's default profile otherwise. The name is the profile writer's (lib/iterm_profile.rb): fabrikito-
+# and the team's id, which holds lower-case letters, digits and - only, so it is a whole AppleScript string.
+# The first command, which opens the window or the tab, is the only one in a try: its handler raises the error
+# again with VIEW_NOTHING before it, the mark of a run that opened nothing. A split names the profile too, and
+# a failure of one comes after something was opened, so it stays outside and its error has no mark (tl on #843).
+VIEW_NOTHING='fabrikito: the view opened nothing'
 view_script() {
-  local first=$1 n r rows i a b
+  local first=$1 n r rows i a b p='default profile'
+  [ -z "${VIEW_PROFILE:-}" ] || p="profile \"$VIEW_PROFILE\""
   shift
   n=$#
   rows=$(((n + 1) / 2))
   echo 'tell application "iTerm2"'
-  echo '  if (count of windows) = 0 then'
-  echo '    set w to (create window with default profile)'
-  echo '  else'
-  echo '    set w to current window'
-  echo '    tell w to create tab with default profile'
-  echo '  end if'
+  echo '  try'
+  echo '    if (count of windows) = 0 then'
+  echo "      set w to (create window with $p)"
+  echo '    else'
+  echo '      set w to current window'
+  echo "      tell w to create tab with $p"
+  echo '    end if'
+  echo '  on error m number n'
+  echo "    error \"$VIEW_NOTHING: \" & m number n"
+  echo '  end try'
   echo '  tell w'
   echo '    set s0 to current session of current tab'
   if [ "$n" -gt 0 ]; then
-    echo '    tell s0 to set r1 to (split vertically with default profile)'
+    echo "    tell s0 to set r1 to (split vertically with $p)"
     r=2
     while [ "$r" -le "$rows" ]; do
-      echo "    tell r$((r - 1)) to set r$r to (split horizontally with default profile)"
+      echo "    tell r$((r - 1)) to set r$r to (split horizontally with $p)"
       r=$((r + 1))
     done
     r=1
     i=1
     while [ "$i" -le "$n" ]; do
-      [ $((i + 1)) -le "$n" ] && echo "    tell r$r to set c$r to (split vertically with default profile)"
+      [ $((i + 1)) -le "$n" ] && echo "    tell r$r to set c$r to (split vertically with $p)"
       i=$((i + 2))
       r=$((r + 1))
     done
@@ -2731,6 +2844,91 @@ attach_cmd() {
   c="tmux -S '${s//\'/$q}' attach -t '=$(session "$1"):'"
   c=${c//\\/\\\\}
   printf '%s' "${c//\"/\\\"}"
+}
+
+# The team's iTerm2 profile (#427): one file in iTerm2's DynamicProfiles folder, with bounded scrollback, which
+# the view's panes use so that a pane does not keep every line its seat prints for as long as it is open.
+# lib/iterm_profile.rb is its one writer, and says what the file holds and how it is written.
+iterm_profile_rb() { ruby "$HERE/lib/iterm_profile.rb" "$@"; }
+# What view recorded writing: the profile's path, in the state folder. A full down removes that file (below).
+VIEW_PROFILE_REC=$STATE/iterm-profile
+# view_profile <print>: sets VIEW_PROFILE to the profile the view's panes name, or leaves it empty for the
+# user's default profile. There is a profile only on macOS, with display.iterm true and display.scrollback a
+# number of lines (not inherit), and where iTerm2 has made its DynamicProfiles folder: where one of those does
+# not hold, nothing is written and nothing is said. With <print> 1 (view --print) it prints the file's path and
+# content as comment lines and writes nothing. Otherwise it writes the file, whole: only view does, never up
+# without a view and never check. The folder is the user's live iTerm2 configuration, so the writer refuses one
+# it cannot vouch for (a link, another user's); view then says so and opens the panes with the default profile,
+# as it does when the file cannot be written: a view with long scrollback is better than none.
+view_profile() {
+  local print=$1 lines dir shown="" rc=0 name path out was=""
+  VIEW_PROFILE=""
+  [ "$FAB_OS" = macos ] && [ "$VIEW_ITERM" = true ] || return 0
+  lines=$(cfg get display.scrollback) || return 0
+  [ "$lines" != inherit ] || return 0
+  dir=$(cfg get display.profile_dir) || return 0
+  [ -n "$dir" ] || return 0
+  # show checks the folder and the file as write does, and writes nothing. Exit 3: no folder, so no iTerm2
+  # that would read a profile.
+  shown=$(iterm_profile_rb show "$dir" "$TEAM" "$lines" 2>&1) || rc=$?
+  [ "$rc" != 3 ] || return 0
+  if [ "$rc" != 0 ]; then
+    echo "warning: the team's iTerm2 profile is not used, so the view's panes keep the scrollback of your default profile: $(log_field "$shown") (the folder is $(log_field "$dir"))" >&2
+    return 0
+  fi
+  name=$(printf '%s\n' "$shown" | sed -n 1p)
+  path=$(printf '%s\n' "$shown" | sed -n 2p)
+  if [ "$print" = 1 ]; then
+    # Comment lines of AppleScript, so the output is still a script. The path is one of the user's own, shown
+    # as it is: this is what view would write, to read or to compare.
+    echo "-- the panes use the iTerm2 profile $name (display.scrollback: $lines lines), which view writes before it runs this script:"
+    echo "-- file: $path"
+    echo "-- content: $(printf '%s\n' "$shown" | sed -n 3p)"
+    VIEW_PROFILE=$name
+    return 0
+  fi
+  # The record first: a view that ends between the two leaves a record of a file that is not there, which
+  # down removes without harm, and never a profile that nothing records. The record is read only where it is a
+  # regular file, as view_profile_remove reads it: a FIFO there would hold view at the read (sec on #843, the
+  # class of #209). Anything else at that path is replaced by the write, which is a rename.
+  if [ -f "$VIEW_PROFILE_REC" ] && [ ! -L "$VIEW_PROFILE_REC" ]; then was=$(cat "$VIEW_PROFILE_REC" 2>/dev/null) || was=""; fi
+  if [ "$was" != "$path" ] && ! write_whole "$VIEW_PROFILE_REC" "$path"; then
+    echo "warning: the team's iTerm2 profile is not written, so the view's panes keep the scrollback of your default profile: could not record its path in $(log_field "$VIEW_PROFILE_REC"), and down removes only a profile that is recorded there" >&2
+    return 0
+  fi
+  out=$(iterm_profile_rb write "$dir" "$TEAM" "$lines" 2>&1) || rc=$?
+  if [ "$rc" != 0 ]; then
+    echo "warning: the team's iTerm2 profile was not written, so the view's panes keep the scrollback of your default profile: $(log_field "$out") (the file is $(log_field "$path"))" >&2
+    return 0
+  fi
+  VIEW_PROFILE=$name
+}
+# view_profile_remove <yes>: at a down of the whole team, the team's iTerm2 profile, by its exact path. Only a
+# file view recorded writing, and only while the record is this team's profile path as this command works it
+# out: the record is a file in the state folder, and a path in it that is anything else (the home folder
+# changed since the view, or something else wrote the record) is not a path to remove a file at. Then nothing
+# is removed and down says so. The writer removes the file, with the checks a write has (never through a link).
+view_profile_remove() {
+  local yes=$1 was want out rc=0
+  [ -f "$VIEW_PROFILE_REC" ] && [ ! -L "$VIEW_PROFILE_REC" ] || return 0
+  was=$(cat "$VIEW_PROFILE_REC" 2>/dev/null) || return 0
+  want=$(cfg get display.profile_path 2>/dev/null) || want=""
+  if [ -z "$want" ] || [ "$was" != "$want" ]; then
+    echo "warning: the iTerm2 profile recorded in $(log_field "$VIEW_PROFILE_REC") is $(log_field "$was"), which is not this team's profile path${want:+ ($(log_field "$want"))}: not removed. If it is this team's, remove that one file by hand." >&2
+    return 0
+  fi
+  if [ "$yes" != 1 ]; then
+    echo "would remove the team's iTerm2 profile $(log_field "$want"); rerun with --yes"
+    return 0
+  fi
+  # The folder is the path's: the profile's file name holds no /.
+  out=$(iterm_profile_rb remove "${want%/*}" "$TEAM" 2>&1) || rc=$?
+  case $rc in
+    0) rm -f "$VIEW_PROFILE_REC"; echo "removed the team's iTerm2 profile $(log_field "$want")" ;;
+    # No folder any more: no file either, so the record goes.
+    3) rm -f "$VIEW_PROFILE_REC" ;;
+    *) echo "warning: the team's iTerm2 profile $(log_field "$want") was not removed: $(log_field "$out")" >&2 ;;
+  esac
 }
 
 # What up and view say on Linux, where there is no iTerm view (docs/design-linux.md, section 4).
@@ -2778,7 +2976,7 @@ EOF2
 }
 
 cmd_view() {
-  local print=0 default_ok=0 list="" ordered r wid a
+  local print=0 default_ok=0 list="" ordered r wid a tries
   for a in "$@"; do
     case $a in
       --print) print=1 ;;
@@ -2822,11 +3020,36 @@ cmd_view() {
   # The server every attach command names: the one this command's own tmux calls reach (attach_cmd).
   VIEW_SOCK=$(tmux_socket)
   if [ $print -eq 1 ]; then
+    view_profile 1
     view_script "$@"
     return 0
   fi
   command -v osascript >/dev/null || die "osascript not found (the iTerm view is macOS only)" # portable-ok: the view is macOS only, and this is its own check
-  wid=$(run_osa -e "$(view_script "$@")") || { echo "$wid" >&2; return 1; }
+  # The team's profile is written here and nowhere else (#427): by a view that is about to open its panes.
+  view_profile 0
+  # iTerm2 loads a new file of its DynamicProfiles folder a moment after it appears, not at the rename, and the
+  # script's first command (create window, or create tab) fails on a profile name iTerm2 does not know yet,
+  # before anything is opened: so the first view after the profile was written could fail outright (tl on #843).
+  # A run that failed at that first command (its error has the script's own mark, VIEW_NOTHING) and named the
+  # team's profile in what it said is run again, a second apart, five times at most. Then view says so and opens
+  # the panes with the default profile, as it does wherever the profile cannot be used. Any other failure ends
+  # view as before, with no second run: only a run known to have opened nothing is repeated. The profile's name
+  # alone does not say that: a split names it too, and fails after the window or the tab is there.
+  tries=0
+  while ! wid=$(run_osa -e "$(view_script "$@")"); do
+    if [ -z "$VIEW_PROFILE" ]; then echo "$wid" >&2; return 1; fi
+    case $wid in
+      *"$VIEW_NOTHING"*"$VIEW_PROFILE"*) ;;
+      *) echo "$wid" >&2; return 1 ;;
+    esac
+    tries=$((tries + 1))
+    if [ "$tries" -gt 5 ]; then
+      echo "warning: iTerm2 does not know the team's profile ($VIEW_PROFILE) after $tries tries, so the view's panes keep the scrollback of your default profile. The profile's file is written: a later view uses it once iTerm2 has loaded it." >&2
+      VIEW_PROFILE=""
+    else
+      sleep 1
+    fi
+  done
   echo "opened an iTerm tab with $# seat(s): $ordered"
   if [ "$VIEW_WINDOW" = full ]; then
     size_window "$wid" || echo "warning: could not resize the iTerm window" >&2
@@ -2939,6 +3162,7 @@ cmd_status() {
   # This team's running seats whose team file or prompt files changed since their start (#331). No tmux call
   # more: the loop above already asked which sessions are this team's.
   drift_notices $own
+  access_notices $own
   # A claude process at work in a seat's worktree off its pane (#928): a background session, which status's table,
   # say and down do not see. A notice only: nothing is stopped or changed.
   local bgl bgrc=0
@@ -3020,6 +3244,24 @@ trace_notice() {
   n=$(wc -l < "$t" 2>/dev/null | tr -d ' ') && [ -n "$n" ] || return 0
   last=$(tail -n 1 "$t" 2>/dev/null | cut -f1)
   echo "NOTICE message log: $n line(s) in the trace of the SendMessage hook, each a call it did not log and why, the last at $(log_field "$last"): see $(log_field "$t") (docs/messaging.md, The message log)"
+}
+
+# access_notices <role>...: one notice for each of these seats whose access check (#213, lib/access_check.rb) last
+# found a folder it could not read, with when and how long ago, and one for a seat whose record cannot be read. Before
+# it, one for a seat whose working or temp folder this shell cannot enter: a seat that cannot enter its working folder
+# starts none of its hooks, so it writes no record at all (qa on #881). The caller names the running seats of this
+# team: a seat that is down is not checking, and its record is removed when up starts it again. No tmux call and
+# nothing typed into a pane: the folders come from the team file (one cfg call for every seat), each is entered in a
+# child process that is given up on after 3 seconds, and only computed values are printed. A child blocked on a hung
+# volume may not die even of a KILL, so while a volume hangs each status or check can leave one such child per folder
+# that hangs, until the volume comes back (sec on #881); each holds only /dev/null. A notice does not change the
+# status of the command. With --no-tmp "<roles>" first, the temp folders of those roles are not entered or named:
+# check passes the ones its temp-folder loop already gave a notice for (#940).
+access_notices() {
+  local no_tmp=""
+  if [ "${1:-}" = --no-tmp ]; then no_tmp=${2:-}; shift 2; fi
+  [ $# -gt 0 ] || return 0
+  cfg access_folders "$@" 2>/dev/null | ruby --disable-gems "$HERE/lib/access_check.rb" notices "$STATE" --enter --no-tmp "$no_tmp" "$@" 2>/dev/null || true
 }
 
 # drift_notices <role>...: one notice for each of these seats whose files changed since up started it (#331).
@@ -4894,6 +5136,12 @@ cmd_down() {
     trap 'exit 141' PIPE
     trap 'exit 143' TERM
   fi
+  # The team's iTerm2 profile (#427), at a down of the whole team only: a down that names roles leaves a team
+  # whose view may be open. Before the kills, the memory watcher's included, not after them: a down that one of
+  # the team's own seats runs gets a HUP when its own session is killed and ends there (tl on #843), so nothing
+  # after the kills is sure to run. The removal depends on no seat. It never stops down: the seats are still to
+  # be stopped.
+  [ -n "$named" ] || view_profile_remove "$yes" || true
   # The memory watcher (#423) goes first in a down --yes that will leave no seat of the team running (rest=0,
   # read above before any kill), so that a seat stays the last kill: the seat that runs down may be the last one
   # killed, and its down then gets a hangup and exits at once (tl on #632, the traps above). A watcher left for

@@ -17,6 +17,7 @@ This page shows how the parts fit together. Each section links to the page with 
 | `lib/run_exclusive.rb` | `fabrikito run-exclusive`: runs one heavy command at a time on the host, or as many at once as `run-exclusive.slots` allows. See [One heavy run at a time](gate.md#one-heavy-run-at-a-time). |
 | `lib/team_config.rb` | Reads and validates the team file, and generates what each seat is started with: its prompt, kickoff, settings (permission rules and hooks) and claude flags. `fabrikito` calls it for every value. |
 | `lib/from_label.rb` | Reads a `[from ...]` label as a reader sees it (look-alike letters, invisible and blank characters). The team file's check of a kickoff and `prompts.project` and `say`'s check of a message line share it. See [Messaging](messaging.md). |
+| `lib/iterm_profile.rb` | The one writer of a team's iTerm2 profile, which bounds the scrollback of the view's panes ([#427](../../../issues/427)): it shows, writes and removes one file in the folder it is given. `view` and `down` run it, and `lib/team_config.rb` takes the file's name from it. See [Scrollback](commands.md#scrollback). |
 | `lib/notify.rb` | The owner's notifier ([#830](../../../issues/830)): the team file's `notify` key, the record `up` keeps of it, and what `fabrikito notify` checks, sends and logs. Mixed into the team file's reader. |
 | `lib/platform.sh` | The platform layer: sets `FAB_OS` (`macos` or `linux`) and `FAB_ARCH` (the machine, from `uname -m`) and holds a function for each operation whose form differs between macOS and Linux (`stat`, `date`, the SHA-256 tool, in-place `sed`, copies, a process's executable and working folder). `fabrikito` loads it first and refuses any other platform. |
 | `lib/platform.rb` | The platform layer's Ruby half: the platform, the mount table, whether a path is mounted, the removable-volume roots, path folding, the run lock's folder and the host's id. |
@@ -25,6 +26,7 @@ This page shows how the parts fit together. Each section links to the page with 
 | `lib/log_message.sh` | A `PostToolUse` and `PostToolUseFailure` hook on `SendMessage`: writes each message a seat sends to the message log. |
 | `lib/stop_gate.sh` | A `Stop` hook: runs the repository's gate when a seat ends a turn with uncommitted work. |
 | `lib/turn_state.sh`, `lib/turn_state.rb` | The turn-state recorder, a hook on the events of a turn: records whether a seat is in a turn, idle or waiting at a permission prompt, and since when, for `status`'s TURN column ([#315](../../../issues/315), [#863](../../../issues/863)). |
+| `lib/access_check.sh`, `lib/access_check.rb` | The access check, a hook at each session start and each turn's end: records whether the seat could list its working and temp folders, for a notice in `status` and `check` ([#213](../../../issues/213)). |
 | `lib/screen_bounds.js` | Finds the usable area of the screen, for sizing the iTerm window. |
 | `roles/` | Generic prompts: `common.md`, shared by every seat, and one for each standard role (`em`, `tl`, `fs`, `qa`, `sec`). A project can use its own prompts instead. |
 | `plugin/` | The fabrikito plugin: skills that every seat loads. |
@@ -328,6 +330,7 @@ hook is installed into your own settings.
 | `PostToolUse` and `PostToolUseFailure`, matcher `SendMessage` | `lib/log_message.sh` | After each `SendMessage` the seat sends, whether it succeeded or failed. | Every seat. |
 | `Stop` | `lib/stop_gate.sh` | Each time the seat ends a turn. | Only roles with `gate_on_stop: true`. |
 | `SessionStart`, `UserPromptSubmit`, `PostToolUse` and `PostToolUseFailure` (no matcher), `Stop` and `StopFailure`, `Notification` (no matcher), each a group of its own | `lib/turn_state.sh` | At each of those events of the seat's main conversation: a tool call, failed or not, the end of a turn, on an API error too, and a notification, of which only a permission prompt counts. | Every seat. |
+| `SessionStart` (no matcher) and `Stop`, each a group of its own | `lib/access_check.sh` | At each session start and each time the seat ends a turn. | Every seat. |
 | `PreToolUse`, matcher `SendMessage`; `SessionStart` (no matcher) and `SessionEnd` | `lib/message_tag.sh` | Before each `SendMessage`, it adds the tag line to a message to a teammate, when it can make one, and in a seat the team file sets to auto mode it also allows that send, which auto mode then does not review: the one hook here that approves a call. At each session start it records the seat's messaging address, and at the session's end it removes that record if it is this session's. | Every seat, when `message_check` is not `off` ([Tagged messages](messaging.md#tagged-messages)). |
 
 - **`session_start.sh`** prints the seat's progress note, its branch, its uncommitted files and its
@@ -347,6 +350,20 @@ hook is installed into your own settings.
   main conversation last fired an event. `status` shows it in its TURN column
   ([`status`](commands.md#the-commands)). It prints nothing, always exits 0, and ignores the events of
   subagents ([#315](../../../issues/315)).
+- **`access_check.sh`** lists the seat's working folder, and its temp folder when it has one, as the
+  seat's own process tree sees it (macOS privacy grants belong to that tree, so `status` cannot test
+  this from its own shell), and records the result in `.state/<team>/access/<role>`. `status` and
+  `check` print a `NOTICE` for a running seat that could not read one
+  ([`status`](commands.md#status), [#213](../../../issues/213)). At a session start it also prints one
+  line into the seat's context when a folder cannot be read; at a stop it prints nothing. It always
+  exits 0.
+
+Claude Code starts every hook in the seat's folder. When the seat cannot enter that folder (its mode,
+or the folder removed), no hook starts, and a hook that cannot start logs nothing: the seat writes no
+turn state or access record, and its `SendMessage` sends are not logged (seen on Claude Code 2.1.316;
+the pane shows `Stop hook error` with `EACCES` and `posix_spawn`). `status` and `check` therefore also try
+to enter each running seat's working and temp folders themselves, and give a notice for one they cannot
+([`status`](commands.md#status)).
 
 A user setting of `disableAllHooks: true` switches hooks off, with an exception for gated seats:
 see [Progress notes](workflow.md#progress-notes) and [The gate](gate.md). A settings file in a
@@ -417,6 +434,12 @@ host's id is a digest of the machine's own id (macOS's hardware UUID, Linux's `/
 the id itself. A host whose id cannot be read writes records with none, and reads every record as its
 own, as before 0.5.0. The machine in a copy's folder name is what `uname -m` says, so a Mac with Apple
 silicon that runs fabrikito under Rosetta says `x86_64` and keeps a second copy beside its `arm64` one.
+
+On macOS the folder can also hold `iterm-profile` ([#427](../../../issues/427)): the path of the iTerm2
+profile `view` wrote for the team, which a `down` of the whole team removes
+([Scrollback](commands.md#scrollback)). It is this host's only, and names a path in this host's home
+folder: leave it out of a copy. A `down` that finds a path there that is not this team's profile path
+on its own host removes nothing and says so.
 
 ## Moving a team to another host
 

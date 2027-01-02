@@ -8,7 +8,7 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
 
 - an `Edit` deny on the files that would change a seat's next start or its live rules: the generated
   settings, launchers, prompts and tool-server files (`mcp/`, [#242](../../../issues/242)), the record of the files each seat was started with
-  ([#331](../../../issues/331)), the message log and its trace (`messages-trace.log`, [#303](../../../issues/303)), the gate's state and each seat's turn-state record (`turns/`, [#315](../../../issues/315)), the team file, its
+  ([#331](../../../issues/331)), the message log and its trace (`messages-trace.log`, [#303](../../../issues/303)), the gate's state, each seat's turn-state record (`turns/`, [#315](../../../issues/315)), the EM reminder's record of the seats it has shown (`idle/`, [#317](../../../issues/317)) and each seat's access record (`access/`, [#213](../../../issues/213)), the team file, its
   host file (`<team>.host.yaml`, [#768](../../../issues/768), whether or not there is one yet) and its prompts, the launcher (`fabrikito`, `lib/`, `roles/`, `plugin/`), any plugin given with `--plugin-dir`
   in `args`, and the claude `wrapper` (its whole `.app` bundle, if it is in one), the owner's notifier (`notify.command`'s program, and the
   record of it under `<state>/notify/`, [#830](../../../issues/830)), the main checkout's `.mcp.json`, `.claude/settings.json`,
@@ -57,6 +57,14 @@ role's (team first; a role can add or tighten a rule, never loosen one), plus wh
   same as for the base: a ruleset on that repository's default branch that requires a PR. The merge
   denies and asks name no repository, so they cover a `gh pr merge` in a docs repository clone as
   they do anywhere;
+- on macOS, an `Edit` deny on iTerm2's `DynamicProfiles` folder and everything in it
+  ([#427](../../../issues/427)), as written and by its real path, whether or not the folder is there
+  yet. It is the folder `view` writes the team's iTerm2 profile in. iTerm2 loads every file of that
+  folder, a profile can carry a command to run and text to send when a pane opens, and the view names
+  its profile by its name, whichever file holds it: so the deny covers the folder, not the team's file
+  alone. No seat has a reason to edit it. It is an accident guard as the other `Edit` denies are ("What
+  the rules cannot do" below). [Scrollback](commands.md#scrollback) says what `view` writes there, and
+  that it replaces the file whole each time;
 - a `Bash` deny on a typed `tmux kill-server` or `tmux kill-session` ([#308](../../../issues/308)), and
   on a typed `pkill tmux` or `killall tmux` ([#358](../../../issues/358)), for every seat: each can end
   other seats, or every team on the machine, since teams on the default tmux server share it (a team

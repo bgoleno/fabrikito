@@ -30,14 +30,14 @@ require 'json'
 require 'pathname'
 require 'digest'
 require 'securerandom'
-# platform.rb, from_label.rb and notify.rb are required by a path relative to this file's folder, made the working folder for that
+# platform.rb, from_label.rb, notify.rb and iterm_profile.rb are required by a path relative to this file's folder, made the working folder for that
 # require only (#465). On macOS, Ruby 2.6's File.expand_path drops U+200C (and the other characters #442
 # names) from an absolute path, and require_relative, require and load all expand the path they get: an
 # install folder whose name holds one failed to load here. A relative path is expanded against the working
 # folder as getcwd returns it, which keeps every character. Dir.chdir changes the process's folder for the
 # block (it warns when nested and is not thread-safe): this file is run only as a script, never required
 # from inside another chdir block, and no thread is started before this line.
-Dir.chdir(__dir__) { require './platform'; require './from_label'; require './notify' }
+Dir.chdir(__dir__) { require './platform'; require './from_label'; require './notify'; require './iterm_profile' }
 
 # A message can hold a value from the team file, the environment or a file fabrikito does not own (a path, a
 # key, a YAML error quoting a line), so it is shown as log_field shows a field (#561): a control, line or bidi
@@ -179,7 +179,13 @@ TESTING_DEFAULT_PACE = 'balanced'
 # would be another key here, with its folder in REVIEW_FOLDERS.
 REVIEW_KEYS = %w[knowledge].freeze
 REVIEW_FOLDERS = { 'knowledge' => 'plugin/skills/knowledge/' }.freeze
-DISPLAY_KEYS = %w[iterm primary window idle_after idle_recheck].freeze
+DISPLAY_KEYS = %w[iterm primary window scrollback history idle_after idle_recheck].freeze
+# display.scrollback and display.history (#427): the lines each pane of the view keeps in iTerm2, and the lines
+# each seat's tmux pane keeps. Both are memory for as long as the team runs, so both are bounded by default.
+# The top value is the largest the profile's writer takes (lib/iterm_profile.rb).
+SCROLLBACK_DEFAULT = 1000
+HISTORY_DEFAULT = 10_000
+LINES_MAX = 999_999_999
 PROJECT_KEYS = %w[name url].freeze
 EFFORTS = %w[low medium high xhigh max].freeze
 REPO_KEYS = %w[path github base gate gate_timeout gate_max_blocks bootstrap copy docs_repos].freeze
@@ -364,9 +370,10 @@ MCP_BROWSER_RULE = "mcp__#{BROWSER_SERVER}__*"
 # Folders under the state folder that hooks write, and seats must not: the gate's failure counter
 # lives in gate/, so a seat that could edit it could switch its own gate off; turns/ holds each seat's
 # turn state (#315, lib/turn_state.rb), which status shows; idle/ holds what the EM's reminder has shown (#317,
-# lib/idle_stop.rb), so a seat that could edit it could keep the reminder quiet. Protected like GENERATED_DIRS, but
-# not regenerated per start.
-HOOK_DIRS = %w[gate turns idle].freeze
+# lib/idle_stop.rb), so a seat that could edit it could keep the reminder quiet; access/ holds whether each seat
+# could read its folders (#213, lib/access_check.rb), which status and check show. Protected like GENERATED_DIRS,
+# but not regenerated per start.
+HOOK_DIRS = %w[gate turns idle access].freeze
 
 # The one role that may read messages.log. The log holds every native message in full, private
 # reports to the EM among them, so every other seat gets a Read deny on it (the owner's decision on
@@ -873,6 +880,46 @@ class TeamConfig
 
   def view_window
     (display['window'] || 'full').to_s
+  end
+
+  # display.scrollback (#427): the lines of scrollback each pane of the view keeps, through the team's own
+  # iTerm2 profile, or 'inherit': the panes use the user's default profile and no profile is written.
+  def view_scrollback
+    display.key?('scrollback') ? display['scrollback'] : SCROLLBACK_DEFAULT
+  end
+
+  # display.history (#427): the lines of history each seat's tmux pane keeps (tmux's history-limit, which up
+  # sets on the seat's session and never on the server).
+  def view_history
+    display.key?('history') ? display['history'] : HISTORY_DEFAULT
+  end
+
+  def lines?(v)
+    v.is_a?(Integer) && v >= 0 && v <= LINES_MAX
+  end
+
+  # iTerm2's DynamicProfiles folder of this user and the team's profile in it (#427), or nil on Linux. They
+  # follow the home folder only, not display.iterm or display.scrollback: the folder is denied to every seat
+  # whether or not this team file has the view write there today, and `down` finds the file after the key changed.
+  def iterm_profile_dir
+    Platform.iterm_profiles_dir(home_utf8)
+  end
+
+  def iterm_profile_path
+    d = iterm_profile_dir
+    d && File.join(d, ItermProfile.file_name(@c['team'].to_s))
+  end
+
+  # What check warns about the view (#427): with display.scrollback: inherit the panes use the user's default
+  # iTerm2 profile, and where that keeps unlimited scrollback each pane grows for as long as it is open.
+  # iTerm2's preferences are read only in that case, and never written.
+  def view_warnings
+    return [] unless Platform.os == :macos && view_iterm == true && view_scrollback == 'inherit'
+    return [] unless Platform.iterm_default_unlimited(Platform.iterm_prefs(home_utf8))
+
+    ["warning: display.scrollback is 'inherit' and iTerm2's default profile keeps unlimited scrollback: each pane of the view " \
+     'keeps every line its seat prints, in memory, for as long as it is open. Set display.scrollback to a number of lines ' \
+     "(the default is #{SCROLLBACK_DEFAULT}), or turn unlimited scrollback off in that profile"]
   end
 
   # display.idle_after (#316): how long a seat whose progress note says working may be idle before status lists it
@@ -3526,6 +3573,11 @@ class TeamConfig
       # and any plugin the team loads itself with --plugin-dir in args
       *args_plugin_paths(id),
       *wrapper_path,
+      # iTerm2's DynamicProfiles folder and everything in it (#427), where `view` writes the team's profile. A
+      # profile can carry a command to run and text to send when a pane opens, iTerm2 loads every file of the
+      # folder, and the view names its profile by name, whichever file holds it: so the folder, not the team's
+      # file alone (sec on #843). Denied whether or not the folder is there. None on Linux.
+      *(iterm_profile_dir && File.join(iterm_profile_dir, '**')),
       # the program that runs as the owner's notifier (#830): a seat that could change it would change what runs
       *notify_protected_paths,
       # settings a worktree session reads from the main checkout's root, and the skills, agents and
@@ -3914,6 +3966,16 @@ class TeamConfig
       'args' => [state_dir, id, event], 'timeout' => 5 }
   end
 
+  # The access check every seat gets (#213): lib/access_check.sh on SessionStart and Stop, with the event's own name,
+  # the seat's working folder and its temp folder when it has one, as the team file gives them, so the script takes
+  # neither the event nor a path from the input. It lists each folder as the seat's own process tree sees it (macOS
+  # privacy grants are that tree's, not status's) and records the result for status and check. It exits 0 whatever
+  # happens; 5s is a backstop (one ruby start and at most 3 seconds of listing). A group of its own on each event.
+  def access_hook(id, event)
+    { 'type' => 'command', 'command' => File.join(INSTALL, 'lib', 'access_check.sh'),
+      'args' => [state_dir, id, event, workdir(id), *tmpdir(id)], 'timeout' => 5 }
+  end
+
   # The tag hook (#333), PreToolUse on SendMessage, with message_check not off: a message to a teammate goes out with
   # its tag (lib/message_tag.sh). Its arguments are what the tag is made of and how a teammate is told: the mode, the
   # key's file (its path only: the hook reads the key at each call), the address records, the team, this seat's role
@@ -3971,11 +4033,12 @@ class TeamConfig
     who = off.empty? ? 'no seat gets' : "#{off.join(', ')} #{off.size == 1 ? 'gets' : 'get'}"
     # With message_check not off the tag hook and the check on arrival go too (#333, #334): such a seat's messages go
     # out untagged, and no hook line names an arriving message, so under the prompt's rule neither counts (tl on #894).
-    # The turn-state recorder goes in either case, so status shows no turn state for the seat (#315).
+    # The turn-state recorder (#315) and the access check (#213) go in either case, so status shows no turn state and
+    # no access result for the seat.
     lost = if key_on?
-             'no session-start note, no SendMessage logging, no turn state in status, no message tag and no check on arrival'
+             'no session-start note, no SendMessage logging, no turn state in status, no access check, no message tag and no check on arrival'
            else
-             'no session-start note, no SendMessage logging and no turn state in status'
+             'no session-start note, no SendMessage logging, no turn state in status and no access check'
            end
     note = "disableAllHooks is true in #{path}, so #{who} #{lost} " \
            'from the next up (a gated seat turns hooks back on for its gate)'
@@ -4040,6 +4103,10 @@ class TeamConfig
       'Stop' => 'stop', 'StopFailure' => 'stop', 'Notification' => 'wait' }.each do |e, ev|
       (out['hooks'][e] ||= []) << { 'hooks' => [turn_state_hook(id, ev)] }
     end
+    # The access check (#213), last on SessionStart (every source: a seat back from a restart or a compaction learns at
+    # once that it cannot read its folder) and on Stop (each turn's end, so the record's age says how fresh it is). A
+    # group of its own, so a gated seat's stop gate is unchanged and each works without the other.
+    { 'SessionStart' => 'start', 'Stop' => 'stop' }.each { |e, ev| out['hooks'][e] << { 'hooks' => [access_hook(id, ev)] } }
     # --settings outranks project and local settings, so a disableAllHooks: true in a settings file
     # of the seat's folder (one the seat wrote, or one a branch tracks) cannot switch off the hooks
     # above: the note, the message log, the gate. For a gated seat this also turns on the user's
@@ -4599,7 +4666,7 @@ class TeamConfig
   def warnings
     held_message_warnings + merge_warnings + triage_warnings + skill_warnings + state_warnings + note_deny_warnings + release_warnings + memory_warnings + limit_warnings +
       git_dir_warnings +
-      project_settings_warnings + workdir_warnings + project_folder_warnings
+      project_settings_warnings + workdir_warnings + project_folder_warnings + view_warnings
   end
 
   # Two project roles on one folder (#411): allowed, as a project folder is not made or set up by up, but
@@ -5267,6 +5334,8 @@ class TeamConfig
     die "sessions.tmux_server must be 'own' or 'default'" unless TMUX_SERVERS.include?(tmux_server)
     die 'display.iterm must be true or false' unless [true, false].include?(view_iterm)
     die "display.window must be 'full' or 'keep'" unless %w[full keep].include?(view_window)
+    die "display.scrollback must be a whole number of lines (0 to #{LINES_MAX}) or 'inherit'" unless view_scrollback == 'inherit' || lines?(view_scrollback)
+    die "display.history must be a whole number of lines (0 to #{LINES_MAX})" unless lines?(view_history)
     die "display.primary '#{view_primary}' is not a role id (roles: #{roles.keys.join(' ')})" unless roles.key?(view_primary)
     idle_after
     idle_recheck
@@ -5527,6 +5596,11 @@ when 'get'
   when 'display.iterm' then puts cfg.view_iterm
   when 'display.primary' then puts cfg.view_primary
   when 'display.window' then puts cfg.view_window
+  when 'display.scrollback' then puts cfg.view_scrollback
+  when 'display.history' then puts cfg.view_history
+  # The team's iTerm2 profile (#427): its folder and its file, each an empty line on Linux.
+  when 'display.profile_dir' then puts cfg.iterm_profile_dir.to_s
+  when 'display.profile_path' then puts cfg.iterm_profile_path.to_s
   when 'sessions.plugin' then puts(cfg.plugin? ? real_path(PLUGIN_DIR) : '')
   when 'sessions.wrapper' then puts(cfg.claude['wrapper'] ? cfg.expand(cfg.claude['wrapper']) : '')
   when 'state.dir' then puts cfg.state_dir
@@ -5588,6 +5662,15 @@ when 'key'
   else die 'key needs make, remove or status'
   end
 when 'workdir' then puts cfg.workdir(args.fetch(0) { die 'workdir needs a role id' })
+# The folders status and check try to enter for the access check (#213, lib/access_check.rb notices --enter): for
+# each role given, its id, its working folder and its temp folder (empty when it has none), each ended by a NUL, so a
+# path may hold any character. One ruby start for every seat, instead of two cfg calls a seat.
+when 'access_folders'
+  args.each do |id|
+    next unless cfg.roles.key?(id)
+
+    $stdout.write([id, cfg.workdir(id), cfg.tmpdir(id).to_s].map { |s| "#{s}\0" }.join)
+  end
 when 'claude_args' then puts cfg.claude_args(args.fetch(0) { die 'claude_args needs a role id' })
 # up (#242): the MCP config file of a seat that is granted a server, and nothing for a seat that gets no file.
 when 'mcp_config'

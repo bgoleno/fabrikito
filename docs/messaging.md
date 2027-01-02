@@ -304,6 +304,11 @@ authenticated (#29): it keeps the kickoff from looking like owner input, nothing
 `.state/<team>/messages.log` records every `say` with its delivery outcome, and every `SendMessage` a seat
 sends (#39), through a hook in each seat's generated settings.
 
+A hook that cannot start logs nothing. Claude Code starts a seat's hooks in the seat's folder, so while the
+seat cannot enter that folder, its `SendMessage` sends are not logged, and nothing in the log says so;
+`status` and `check` name such a seat (`this shell cannot enter the seat's working folder`,
+[`status`](commands.md#status), [#213](../../../issues/213)).
+
 Each `say` to one seat appends exactly one line of five tab-separated fields (an `INTERRUPTED` line has a
 sixth, below): the local time
 (`2026-10-30T14:05:09`), the sender (`TEAM_ROLE`, which is a role id, `live-test` or `fabrikito`; the seat `say` ran inside; `owner`; or `?` when `TEAM_ROLE` is unset and

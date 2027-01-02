@@ -729,7 +729,7 @@ printf '%s\n' "$o" | grep -qF "one line of context says whether its tag verified
 mkdir -p $mt/cfgoff && echo '{"disableAllHooks": true}' > $mt/cfgoff/settings.json
 mk "" "message_check: warn"; o=$(CLAUDE_CONFIG_DIR=$mt/cfgoff TEAM_STATE_DIR=$mts $S -c $T/v.yaml check 2>&1 | grep "^hooks ")
 n333hn="with message_check: warn and every hook switched off in the user's settings, check's hooks line says the seat gets no message tag, no check on arrival, and what that does to its messages (#333, #334)"
-[ "$o" = "hooks     : disableAllHooks is true in $mt/cfgoff/settings.json, so em gets no session-start note, no SendMessage logging, no turn state in status, no message tag and no check on arrival from the next up (a gated seat turns hooks back on for its gate). Under the message check's rule, such a seat then counts no teammate's message, and its own go out untagged, so no teammate counts them" ] \
+[ "$o" = "hooks     : disableAllHooks is true in $mt/cfgoff/settings.json, so em gets no session-start note, no SendMessage logging, no turn state in status, no access check, no message tag and no check on arrival from the next up (a gated seat turns hooks back on for its gate). Under the message check's rule, such a seat then counts no teammate's message, and its own go out untagged, so no teammate counts them" ] \
   && ok "$n333hn" || { bad "$n333hn"; echo "$o"; }
 for m in plan manual; do
   reject "message_check: warn for a seat in permission mode $m, where the tag hook tags nothing (#333)" "message_check: warn is not available for em, which runs in permission mode $m" "permission_mode: $m" "message_check: warn"
