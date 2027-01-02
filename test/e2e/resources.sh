@@ -891,10 +891,15 @@ tmux -S "$RSS" send-keys -t '=rs-ob:' -l "!exec tmux -S $rs_qs -f /dev/null new-
 rs_wait rs_tag rs-q-423.$rs_id >/dev/null; rs_q=$(rs_tag rs-q-423.$rs_id)
 rs_qsp=$(ps -o ppid= -p "${rs_q:-1}" 2>/dev/null | tr -d ' ')
 rs_waitl sh -c "[ \"\$(ps -o rss= -p '${rs_q:-1}' | tr -d ' ')\" -ge 220000 ]"
+# The watcher tells one seat at a time, in its loop, and on CI's macOS each notice took about 10 seconds. So ob's
+# job starts only once the server's own notice has reached the EM: the floor's two notices then come after it, not
+# behind it, and the floor's wait gets two of rs_waitl's 30 seconds.
+rs_qo() { grep -F "fabrikito" $T/rs/messages.log | grep -F "	em	" | grep -F "seat ob" | grep -F "tmux server pid $rs_qsp that it started"; }
+rs_waitl rs_qo >/dev/null || rs_waitl rs_qo >/dev/null
 rs_job ob w230 rs-qj-423.$rs_id
 rs_wait rs_tag rs-qj-423.$rs_id >/dev/null; rs_qj=$(rs_tag rs-qj-423.$rs_id)
 rs_qn() { grep -F "fabrikito" $T/rs/messages.log | grep -F "	em	" | grep -F "seat ob" | grep -F "tmux server pid $rs_qsp" | grep -F "together past the limit"; }
-rs_waitl sh -c "[ \"\$(ps -o rss= -p '${rs_qj:-1}' | tr -d ' ')\" -ge 230000 ]"; rs_waitl rs_qn >/dev/null; sleep 4
+rs_waitl sh -c "[ \"\$(ps -o rss= -p '${rs_qj:-1}' | tr -d ' ')\" -ge 230000 ]"; rs_waitl rs_qn >/dev/null || rs_waitl rs_qn >/dev/null; sleep 4
 [ -n "$rs_q" ] && [ -n "$rs_qsp" ] && [ -n "$rs_qj" ] && kill -0 "$rs_qj" 2>/dev/null && kill -0 "$rs_q" 2>/dev/null && kill -0 "$rs_qsp" 2>/dev/null \
   && ! grep -F "	ob	$rs_qj	" $T/rs/resources.log | grep -qF "stopped" \
   && [ "$(grep -F "	ob	$rs_qsp	" $T/rs/resources.log | grep -cF "notice: its private tmux server and its claude with the processes that start it together put it past its limit (256 MB): no job stopped")" = 1 ] \
