@@ -94,7 +94,7 @@ file; the running seats are then found again. The seats of a team on its own ser
 `tmux ls`: reach them with `tmux -S <the socket check prints> ls`
 ([Release notes: 0.5.0](release-0.5.0.md)).
 
-### `up` stops: "'<role>' already has a worktree elsewhere"
+### `up` stops: "'\<role>' already has a worktree elsewhere"
 
 The repository has a worktree with this seat's folder name at another path, from an older layout for
 example. Stop the seat, then run `./fabrikito migrate <role>`, which removes that worktree so that
@@ -144,7 +144,7 @@ The system ruby (2.6) does not accept an unquoted URL inside a YAML flow mapping
 `project: { name: Board, url: https://... }`. Quote the URL, or write the mapping in block style, as
 `teams/example.yaml` does.
 
-### `up` prints "ATTENTION <role> is not at its input box (a startup dialog?)"
+### `up` prints "ATTENTION \<role> is not at its input box (a startup dialog?)"
 
 A seat started in a folder Claude Code has not seen stops at a trust dialog until a human answers it
 once (and the first run in bypass mode shows a warning). Run the `attach` command the line gives (it names
@@ -310,7 +310,7 @@ macOS only. A seat that worked in its worktree earlier now gets "Operation not p
   guard a worktree's agent settings do not cover a clone's. A seat in this state should stop and tell
   the EM.
 
-### "roles.<id>.workdir.path is not a directory"
+### "roles.\<id>.workdir.path is not a directory"
 
 A `project` seat's folder is not there, for example because its volume is not mounted. `up`, `migrate`
 and `check` stop with this line: starting a seat there, or making its folder, could land on the wrong
