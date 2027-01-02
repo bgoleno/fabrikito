@@ -786,31 +786,54 @@ memw_sid() { local id; id=$(name_sid "$MEMW_SESS") && memw_ours "$id" && printf 
 # gone (it ended, and no remain-on-exit kept it), a window the owner opened there keeps the session, and its pane
 # would stand for the watcher's, for status, for up (which would never start the watcher again) and for say's
 # check of the label fabrikito (sec and tl on #885). Read over every window of the session (-s).
-# Status 1 when the session is not running or not this team's watcher's (memw_sid), 2 when its environment or its
-# panes could not be read, 3 when none of its panes is the watcher's: the recorded pane is gone, or the session
-# has no record (a session started before the record, or one whose record up could not write and so ended). A live
-# pane has a pid; a dead one may have none: tmux 3.8 gives a dead pane an empty pane_pid.
+# A live pane is the watcher's only while its process runs the watcher's own command, as memw_ensure starts it
+# (the pane's shell and bash exec into ruby, so the pane's process is the ruby): a pane respawned in place, or a
+# record pointed at another pane, names a process that is not the watcher (sec and tl on #948). A session with no
+# record (one started before the record) takes the one pane whose process runs that command, so a live watcher
+# alone there is not ended by up (tl on #948). Two TEAM_WATCH_PANE lines, or two of the command's, name no pane:
+# tmux prints the environment as it is, so another variable's value can hold a newline and a line that looks like
+# one of them (sec on #948).
+# Status 1 when the session is not running or not this team's watcher's (memw_sid), 2 when its environment, its
+# panes or the process of the pane could not be read, 3 when none of its panes is the watcher's: the recorded pane
+# is gone or runs another command, the record is doubled, or there is no record and no pane runs the watcher. A
+# live pane has a pid; a dead one may have none: tmux 3.8 gives a dead pane an empty pane_pid. A dead pane's
+# process is not checked: it has ended, which status and up read as stopped.
 memw_pane() {
-  local id env wp="" line out pid
+  local id env wp="" n=0 nr=0 nb=0 wr="" wb="" want line out pid args hit="" nhit=0
   id=$(memw_sid) || return 1
   env=$(tmux_call -u show-environment -t "$id" 2>/dev/null) || return 2
   while IFS= read -r line; do
-    case $line in TEAM_WATCH_PANE=*) wp=${line#*=} ;; esac
+    case $line in
+      TEAM_WATCH_PANE=*) wp=${line#*=}; n=$((n + 1)) ;;
+      TEAM_WATCH_RUBY=*) wr=${line#*=}; nr=$((nr + 1)) ;;
+      TEAM_WATCH_RB=*) wb=${line#*=}; nb=$((nb + 1)) ;;
+    esac
   done <<<"$env"
-  case $wp in '%' | %*[!0123456789]*) return 3 ;; %*) ;; *) return 3 ;; esac
+  [ $n -le 1 ] && [ $nr = 1 ] && [ $nb = 1 ] && [ -n "$wr" ] && [ -n "$wb" ] || return 3
+  want="$wr --disable-gems --disable=rubyopt $wb watch"
+  if [ $n = 1 ]; then case $wp in '%' | %*[!0123456789]*) return 3 ;; %*) ;; *) return 3 ;; esac; fi
   out=$(tmux_call list-panes -s -t "$id:" -F '#{pane_id} #{pane_dead} #{pane_pid} #{pane_tty}' 2>/dev/null) || return 2
   while IFS= read -r line; do
-    [ "${line%% *}" = "$wp" ] || continue
+    [ $n = 0 ] || [ "${line%% *}" = "$wp" ] || continue
     line=${line#* }
     pid=${line#? }; pid=${pid%% *}
     case $line in
       '0 '*) case $pid in '' | 0* | *[!0123456789]*) return 2 ;; esac ;;
-      '1 '*) case $pid in *[!0123456789]*) return 2 ;; esac ;;
+      '1 '*) case $pid in *[!0123456789]*) return 2 ;; esac
+        [ $n = 1 ] || continue
+        printf '%s\n' "$line"; return 0 ;;
       *) return 2 ;;
     esac
-    printf '%s\n' "$line"
-    return 0
+    args=$(ps -ww -o args= -p "$pid" 2>/dev/null) || { [ $n = 0 ] && continue; return 2; }
+    args=${args%"${args##*[! ]}"}
+    if [ "$args" != "$want" ]; then
+      [ $n = 0 ] && continue
+      return 3
+    fi
+    [ $n = 1 ] && { printf '%s\n' "$line"; return 0; }
+    hit=$line; nhit=$((nhit + 1))
   done <<<"$out"
+  [ $nhit = 1 ] && { printf '%s\n' "$hit"; return 0; }
   return 3
 }
 # memw_pid: the pid of the memory watcher's process, its pane's own: its command execs into ruby (memw_ensure).
@@ -846,7 +869,7 @@ memw_pid() {
 # The limits are the team file's (limits.watch.interval and each seat's, #422), read here once: they do not change
 # under a running team (docs/design-resources.md section 3).
 memw_ensure() {
-  local guard=${1:-} r any=0 ruby iv lim sreal shex fhex mid mrc
+  local guard=${1:-} r any=0 ruby iv lim tlim sreal shex fhex mid mrc
   local -a senv
   for r in $ROLES; do alive "$r" && { any=1; break; }; done
   [ "$any" = 1 ] || return 0
@@ -859,13 +882,18 @@ memw_ensure() {
     # in a new one.
     tmux_call kill-session -t "$mid" 2>/dev/null || { echo "warning: the memory watcher's session $MEMW_SESS holds no live watcher pane, and up could not end it; $SELF_Q -c $CONFIG_Q up tries again" >&2; return 0; }
   fi
-  ruby=$(command -v ruby) && iv=$(cfg watch_interval) && lim=$(cfg watch_limits) || { echo "warning: could not start the memory watcher (ruby, or the team file's limits, could not be read); $SELF_Q -c $CONFIG_Q up starts it again" >&2; return 0; }
+  # The real interpreter, not the first ruby on PATH: that may be a shim (rbenv's, asdf's) that execs it, and the
+  # watcher's pane then runs the real one, which memw_pane, comparing the pane's process with this path, would read
+  # as another command: status would say stopped, up would start another, and say would refuse every notice (tl on
+  # #959). With no RUBYOPT, as the watcher itself runs.
+  ruby=$(ruby --disable-gems --disable=rubyopt -e 'require "rbconfig"; print RbConfig.ruby' 2>/dev/null) && [ -x "$ruby" ] \
+    && iv=$(cfg watch_interval) && lim=$(cfg watch_limits) && tlim=$(cfg watch_team) || { echo "warning: could not start the memory watcher (ruby, or the team file's limits, could not be read); $SELF_Q -c $CONFIG_Q up starts it again" >&2; return 0; }
   sreal=$(real_path "$STATE") || sreal=$STATE
   shex=$(hex_of "$sreal") || shex=""
   fhex=$(hex_of "$CONFIG") || fhex=""
   senv=(-e TEAM_MEMORY_WATCH=1 -e BASH_ENV= -e ENV= -e "TEAM_CONFIG=$CONFIG" -e "TEAM_CONFIG_HEX=$fhex" -e "TEAM_SCRIPT=$SELF" ${TEAM_STATE_DIR+-e "TEAM_STATE_DIR=$STATE"}
     -e "TEAM_STATE_REAL=$sreal" -e "TEAM_STATE_HEX=$shex" -e "TEAM_GITHUB=$GITHUB"
-    -e "TEAM_WATCH_RUBY=$ruby" -e "TEAM_WATCH_RB=$HERE/lib/resources.rb" -e "TEAM_WATCH_STATE=$STATE" -e "TEAM_WATCH_INTERVAL=$iv" -e "TEAM_WATCH_LIMITS=$lim")
+    -e "TEAM_WATCH_RUBY=$ruby" -e "TEAM_WATCH_RB=$HERE/lib/resources.rb" -e "TEAM_WATCH_STATE=$STATE" -e "TEAM_WATCH_INTERVAL=$iv" -e "TEAM_WATCH_LIMITS=$lim" -e "TEAM_WATCH_TEAM=$tlim")
   local cmd='exec "$TEAM_WATCH_RUBY" --disable-gems --disable=rubyopt "$TEAM_WATCH_RB" watch' st=0 ids nsid npane
   if [ -n "$guard" ]; then
     ids=$(PATH="$guard:$PATH" tmux_call new-session -d -P -F '#{session_id} #{pane_id}' -s "$MEMW_SESS" -c "$STATE" -x 200 -y 20 "${senv[@]}" \
@@ -877,10 +905,18 @@ memw_ensure() {
   fi
   # The watcher's pane id goes into its session's environment (memw_pane reads it there), as soon as tmux gives it.
   # A session where it could not be written would never read as the watcher's: up ends it and says so.
+  # Only the first line of what new-session prints is the ids (tl on #948): anything after it would spoil the pane id.
   if [ $st = 0 ]; then
+    ids=${ids%%$'\n'*}
     nsid=${ids%% *}; npane=${ids#* }
     case $npane in '%' | %*[!0123456789]*) npane="" ;; %*) ;; *) npane="" ;; esac
     if ! session_id_ok "$nsid" || [ -z "$npane" ] || ! tmux_call set-environment -t "$nsid" TEAM_WATCH_PANE "$npane" 2>/dev/null; then
+      # A session that has ended already (its watcher exited at once, or another up ended it before the record)
+      # is said to have ended, not to have been ended by this up (tl on #948).
+      if session_id_ok "$nsid" && ! tmux_call has-session -t "$nsid" 2>/dev/null; then
+        echo "warning: the memory watcher's session $MEMW_SESS ended before up could record its pane (its watcher exited at once, or another up ended it); $SELF_Q -c $CONFIG_Q status shows whether it runs" >&2
+        return 0
+      fi
       session_id_ok "$nsid" || nsid=$(memw_sid) || nsid=""
       [ -z "$nsid" ] || tmux_call kill-session -t "$nsid" 2>/dev/null
       echo "warning: up could not record the memory watcher's pane in its session $MEMW_SESS, and ended that session; $SELF_Q -c $CONFIG_Q up starts it again" >&2
@@ -3157,7 +3193,7 @@ cmd_status() {
   elif [ $mrc = 2 ]; then
     echo "memory watcher: unknown: the panes of its session $MEMW_SESS could not be read"
   elif [ $mrc = 3 ]; then
-    echo "memory watcher: stopped: no pane of its session $MEMW_SESS is the watcher's (its pane is gone, and another window keeps the session); $SELF_Q -c $CONFIG_Q up ends that session and starts it again"
+    echo "memory watcher: stopped: no pane of its session $MEMW_SESS is the watcher's (the pane its record names is gone or runs another command, or there is no single record and no pane runs the watcher); $SELF_Q -c $CONFIG_Q up ends that session and starts it again"
   elif memw_sid >/dev/null; then
     echo "memory watcher: stopped: its session $MEMW_SESS holds a dead pane (remain-on-exit kept it); $SELF_Q -c $CONFIG_Q up starts it again"
   else

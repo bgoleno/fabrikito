@@ -202,7 +202,7 @@ whether `down` did it ([#324](../../../issues/324)).
 
 ## The memory watcher
 
-The memory watcher is being built in steps ([#423](../../../issues/423); the design is
+The memory watcher is built in steps ([#423](../../../issues/423); the design is
 [design-resources.md](design-resources.md), sections 4 and 5). It is not the watcher of the tmux server
 above: its name, its session and its files are its own.
 
@@ -216,16 +216,43 @@ above: its name, its session and its files are its own.
   starts it again. When a `remain-on-exit` kept its session after the watcher ended, or another window opened
   there keeps the session after the watcher's own pane is gone, `status` says it stopped, and the next `up` ends
   that session (with any other window in it) and starts it again. `up` records the watcher's pane id in its
-  session's environment (`TEAM_WATCH_PANE`), and that pane alone is the watcher's. `down` stops it with the
-  team's last seat; a `down` of some seats leaves it running.
+  session's environment (`TEAM_WATCH_PANE`), and that pane is the watcher's only while its process runs the
+  watcher's own command: a pane respawned in place, or a record pointed at another pane, reads as stopped too, and
+  so does a session whose environment holds the record twice. A session with no record (one started before the
+  record) takes the one pane that runs the watcher's command. `down` stops it with the team's last seat; a
+  `down` of some seats leaves it running.
 - **Its record.** `<state>/resources.log`, outside `<state>/watch`. Each line holds the time, the seat, a
   process id, an executable's name, a size and the action, tab-separated, each field escaped as the message
   log's fields are. Seats' settings deny `Edit` on it, as on the message log.
-- **What it does so far.** It logs its start, each seat's limits in force (worked out when `up` starts it,
-  so they do not change under a running team) and its stop. Every `limits.watch.interval` it samples each
-  seat's processes, and tells a seat once when one of its jobs passes 80% of the job limit, or the seat
-  passes 80% of its own limit. It stops nothing and signals no process yet: the limits `check` prints are
-  not enforced yet.
+- **What it does.** It logs its start, each seat's limits in force and the team's (worked out when `up`
+  starts it, so they do not change under a running team) and its stop. Every `limits.watch.interval` it
+  samples each seat's processes, and tells a seat once when one of its jobs passes 80% of the job limit, or
+  the seat passes 80% of its own limit. A job past the job limit is stopped: `TERM`, then `KILL` at the first
+  sample at least ten seconds later if it is still there. A seat past its limit, or the team past
+  `limits.team.memory`, loses its largest job, one in each sample. A seat whose own processes (its `claude`
+  and the chain that starts it) alone pass its limit has nothing stopped: the seat and the EM are told to
+  hand off and restart it. In the same way, a team whose seats' own processes alone pass the team's limit
+  has no job stopped for it, and the EM is told once. The seat and the EM (the role `em`, when the team has
+  it) are told of each stop, with the job's process id, name and size; the same job back again (the same seat,
+  the same name at its root and for its largest process, run after the one stopped before has ended) stopped
+  within ten minutes gets no new notice, and the log counts it. Two jobs of one program at the same time are
+  two jobs: each one's stop is told. Not yet: a job that has detached from its seat (the marker below) is not found, and a
+  seat's private tmux server is not counted.
+- **How it signals.** Through one function, which checks each process id just before it signals it: it
+  still has the start time it was sampled with (one that exited, or whose id was reused, is logged and
+  left), it still belongs to the seat, it is not one of the seat's own processes, neither it nor anything
+  under it is a tmux server, and it is this user's; then its start time once more. That last read narrows
+  the time in which a process id could be reused and does not close it: a signal takes a process id, and
+  macOS has no handle to signal a process through. A job whose process group holds only its own processes is
+  signalled as a group, each member checked and the group listed again just before; a job any of whose
+  processes a check refuses is not signalled at all; any other is signalled process by process, from the
+  leaves up. It signals process ids only, never a tmux session or pane: `down` stays the only way to stop a
+  seat.
+- **The kill guard, under test.** In a guarded run (`TMUX_GUARD_DIR` in its environment, as `test/e2e.sh`
+  and `test/live-env.sh run` set it) the same function refuses any process outside the run: one that is
+  neither under the tmux server the watcher runs on nor seen under it, with the same start time, earlier in
+  the run. A refusal is logged and written to `TMUX_GUARD_LOG`, which fails the e2e run; a server it cannot
+  read refuses every signal. The watcher logs at its start whether the guard is on, and its root.
 - **Which processes are a seat's.** Those under the seat's pane, the walk stopping at a tmux server (a
   private server a seat starts, and what runs under it, are not counted). The chain from the pane's shell
   down to the seat's `claude` (the launch script and the wrapper between them) is the seat's own; each

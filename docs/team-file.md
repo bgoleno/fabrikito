@@ -172,8 +172,9 @@ the reference for each key, and the file to copy.
   nothing changes.
 - `limits` (optional): memory limits for the host's reserve, the team, each seat and each job, the age
   at which a detached job is to be stopped, variables for each job, and the watch interval
-  ([design, section 3](design-resources.md#3-the-limits-and-the-team-file)). Nothing is enforced yet:
-  `check` reads them, refuses a value it cannot use (naming the key), and prints the host's RAM (from
+  ([design, section 3](design-resources.md#3-the-limits-and-the-team-file)). The memory watcher
+  ([How it works](how-it-works.md#the-memory-watcher)) enforces the team's, each seat's and each job's memory
+  limits; the reserve, `max_age` and `env` are not enforced yet. `check` reads them, refuses a value it cannot use (naming the key), and prints the host's RAM (from
   `sysctl` on macOS, `/proc/meminfo` on Linux), the reserve, the team's limit and each seat's memory and
   job limits. Sizes take `M`, `G` or a percentage of RAM. The defaults: a reserve of 25%; an `auto` team
   limit of RAM minus the reserve, divided by the teams `check` adds up (this one, `other_teams` and the
