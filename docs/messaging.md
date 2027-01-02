@@ -307,7 +307,7 @@ sends (#39), through a hook in each seat's generated settings.
 A hook that cannot start logs nothing. Claude Code starts a seat's hooks in the seat's folder, so while the
 seat cannot enter that folder, its `SendMessage` sends are not logged, and nothing in the log says so;
 `status` and `check` name such a seat (`this shell cannot enter the seat's working folder`,
-[`status`](commands.md#status), [#213](../../../issues/213)).
+[`status`](commands.md#the-commands), [#213](../../../issues/213)).
 
 Each `say` to one seat appends exactly one line of five tab-separated fields (an `INTERRUPTED` line has a
 sixth, below): the local time
