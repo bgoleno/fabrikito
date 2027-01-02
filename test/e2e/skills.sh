@@ -1340,6 +1340,129 @@ tr '\n' ' ' 2>/dev/null < $SRC/docs/knowledge.md | tr -s ' ' | grep -q -F "$kd_t
 [ -z "$kd_miss" ] \
   && ok "docs/knowledge.md is there, README.md and docs/README.md link to it, and it states the test sentence for where a fact belongs" \
   || bad "docs/knowledge.md, its links or its test sentence:$kd_miss"
+echo "--- docs: a link to a section of a page names a section that page defines (#975)"
+# A link in docs/, README.md or CLAUDE.md to a section (page.md#section, or #section on its own page) must name an
+# anchor the page has, or it opens the page at its top: the same broken link to commands.md#status landed twice
+# (#955, #972). A page's anchors are GitHub's for its headings, and its explicit <a id> and <a name>:
+# - A heading's anchor is its text as GitHub shows it, in lower case, with every character but a letter, a digit,
+#   a space, - and _ dropped, then each space made a -. A second heading with the same anchor gets -1, a third -2.
+# - GitHub shows a code span's text as it is, a link's text without its target, and drops a raw HTML tag, so a
+#   <role> outside backticks gives nothing (#976).
+# - ATX headings (# to ######) and setext headings (a line over === or ---) both count; a heading in a fenced
+#   block does not.
+# Not checked: a link with a scheme (https:, mailto:) or //host, a link to a page that is not there or is not a
+# .md file, and a link in a code span or a fenced block. Every file is read as UTF-8, whatever the locale.
+# With its anchors held against GitHub's own for every heading of docs/*.md, README.md and CLAUDE.md at main
+# 11ce2ce (441), this reading gave the same set (qa on #975).
+da_check() { ruby -e '
+  root = ARGV[0]
+  code = /(`+)((?:(?!\1).)+?)\1/
+  # The lines of a file that are not in a fenced block, with their numbers.
+  lines = lambda do |path|
+    out = []; fence = nil
+    File.read(path, encoding: "UTF-8").split("\n", -1).each_with_index do |l, i|
+      if fence
+        fence = nil if l =~ /\A {0,3}#{Regexp.escape(fence[0])}{#{fence.size},}\s*\z/
+        next
+      end
+      if l =~ /\A {0,3}(`{3,}|~{3,})/ then fence = $1; next end
+      out << [i + 1, l]
+    end
+    out
+  end
+  slug = lambda do |text|
+    t = text.split(code).each_slice(3).map { |plain, _, c| plain.gsub(/!?\[([^\]]*)\]\([^)]*\)/) { $1 }.gsub(/<[^>]*>/, "") + c.to_s }.join
+    t.downcase.gsub(/[^\p{L}\p{M}\p{N}\- _]/u, "").tr(" ", "-")
+  end
+  memo = {}
+  anchors = lambda do |path|
+    memo[path] ||= begin
+      seen = Hash.new(0); set = {}; ls = lines.(path)
+      ls.each_with_index do |(n, l), k|
+        l.scan(/<a\s[^>]*\b(?:id|name)\s*=\s*["\x27]([^"\x27]+)["\x27]/i) { set[$1] = true }
+        h = nil
+        if l =~ /\A {0,3}\#{1,6}(?:\s+(.*?))?(?:\s+#+)?\s*\z/ then h = $1.to_s
+        elsif (nx = ls[k + 1]) && nx[0] == n + 1 && nx[1] =~ /\A {0,3}(=+|-+)\s*\z/ && l.strip != "" &&
+              l !~ /\A {0,3}([-*+]|\d+[.)])\s/ && l !~ /\A\s*([-*_]\s*){3,}\z/ && l !~ /\A {0,3}>/
+          h = l.strip
+        end
+        next unless h
+        s = slug.(h); set[seen[s] == 0 ? s : "#{s}-#{seen[s]}"] = true; seen[s] += 1
+      end
+      set
+    end
+  end
+  files = Dir.glob(File.join(root, "docs", "**", "*.md")).sort + %w[README.md CLAUDE.md].map { |f| File.join(root, f) }.select { |f| File.file?(f) }
+  bad = []
+  files.each do |f|
+    rel = f.sub(root + "/", "")
+    lines.(f).each do |n, l|
+      c = l.gsub(code, "")
+      ts = c.scan(/\]\(\s*<?([^()\s<>]+)>?(?:\s+"[^"]*")?\s*\)/).flatten + c.scan(/\A {0,3}\[[^\]]+\]:\s*<?([^\s<>]+)>?/).flatten
+      ts.each do |t|
+        next if t =~ /\A[a-z][a-z0-9+.-]*:/i || t.start_with?("//")
+        path, frag = t.split("#", 2)
+        next if frag.nil? || frag.empty?
+        page = path.empty? ? f : File.expand_path(path, File.dirname(f))
+        next unless page.end_with?(".md") && File.file?(page)
+        frag = frag.gsub(/%([0-9A-Fa-f]{2})/) { $1.hex.chr }.force_encoding("UTF-8")
+        bad << "#{rel}:#{n}: #{t}: #{page.sub(root + "/", "")} has no section #{frag}" unless anchors.(page)[frag]
+      end
+    end
+  end
+  puts bad
+  exit(bad.empty? ? 0 : 1)
+' "$1"; }
+# Planted pages: each good link passes and each broken one is named, with its file, line and section.
+da=$T/da975; mkdir -p "$da/docs/sub"
+cat > "$da/docs/b.md" <<'DA'
+# Page B
+## The `status` command: what it prints
+## Dup
+## Dup
+Setext head
+-----------
+### `roles.<id>.x` and "'<role>' here"
+## Ünïcode, [a link](a.md) and <b>bold</b> ##
+<a id="custom-id"></a> <a name='named'></a>
+```
+## Fenced head
+```
+DA
+cat > "$da/docs/a.md" <<'DA'
+## Own
+[1](b.md#page-b) [2](b.md#the-status-command-what-it-prints) [3](b.md#dup) [4](b.md#dup-1) [5](b.md#setext-head)
+[6](b.md#rolesidx-and--here) [7](b.md#ünïcode-a-link-and-bold) [8](b.md#custom-id) [9](./b.md#named "title") [10](#own)
+[11](b.md) [12](https://example.org/b.md#nope) [13](mailto:x@example.org#nope) [14](gone.md#nope) [15](<b.md#dup>)
+A code span `[c](b.md#in-code)` and ``[cc](b.md#in-code-2)`` is not read.
+~~~
+[f](b.md#in-fence)
+~~~
+[bad1](b.md#status) and [bad2](b.md#dup-2)
+[bad3](#not-own) [bad4](b.md#fenced-head) [bad5](b.md#%C3%BCn%C3%AFcode-a-link-and-bold-x)
+[r]: b.md#ref-gone
+DA
+printf '[x](../b.md#page-b) [bad6](../b.md#gone-from-sub)\n' > "$da/docs/sub/c.md"
+printf '# Readme\n[ok](docs/b.md#dup) [bad7](docs/b.md#readme-gone)\n' > "$da/README.md"
+printf '[bad8](docs/b.md#claude-gone) [ok](README.md#readme)\n' > "$da/CLAUDE.md"
+da_want="docs/a.md:9: b.md#status: docs/b.md has no section status
+docs/a.md:9: b.md#dup-2: docs/b.md has no section dup-2
+docs/a.md:10: #not-own: docs/a.md has no section not-own
+docs/a.md:10: b.md#fenced-head: docs/b.md has no section fenced-head
+docs/a.md:10: b.md#%C3%BCn%C3%AFcode-a-link-and-bold-x: docs/b.md has no section ünïcode-a-link-and-bold-x
+docs/a.md:11: b.md#ref-gone: docs/b.md has no section ref-gone
+docs/sub/c.md:1: ../b.md#gone-from-sub: docs/b.md has no section gone-from-sub
+README.md:2: docs/b.md#readme-gone: docs/b.md has no section readme-gone
+CLAUDE.md:1: docs/b.md#claude-gone: docs/b.md has no section claude-gone"
+da_got=$(da_check "$da"); da_rc=$?
+da_c=$(LC_ALL=C LANG=C da_check "$da")
+[ "$da_rc" = 1 ] && [ "$da_got" = "$da_want" ] && [ "$da_c" = "$da_want" ] \
+  && ok "the docs section-link check names each planted broken link by file, line and section, passes each good one, and reads the same under LC_ALL=C (#975)" \
+  || { bad "the docs section-link check on planted pages (rc=$da_rc) (#975)"; diff <(printf '%s\n' "$da_want") <(printf '%s\n' "$da_got") | head -20; }
+da_got=$(da_check "$SRC"); da_rc=$?
+[ "$da_rc" = 0 ] && [ -z "$da_got" ] \
+  && ok "every link in docs/, README.md and CLAUDE.md to a section of a page names a section that page defines (#975)" \
+  || { bad "a link in docs/, README.md or CLAUDE.md names a section its page does not define (#975):"; printf '%s\n' "$da_got" | head -20; }
 echo "--- review sized to the risk: one tech lead by default, qa or sec for named cases, a live check for a named risk (#254)"
 # The owner's decision on #254 (2026-11-03, restated 2026-12-21): one tech lead reviews by default; qa or sec joins
 # only for permissions, hooks or merge steps, a file on merge-train's security-sensitive list, or a reviewer's
