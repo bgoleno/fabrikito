@@ -1147,7 +1147,13 @@ snap() { (cd "$1" && find . -exec perl -e 'for (@ARGV) { my @s = lstat; printf "
 tmux kill-session -t '=ts-sec' 2>/dev/null
 cpd=$(cd $T/secstate && ls -d bin/claude-*/ 2>/dev/null | head -1); cpd=${cpd%/}
 [ -n "$cpd" ] || bad "no claude copy folder under $T/secstate/bin to test"
-for sd in triage notes settings launch prompts bin setup mcp started gate turns access $cpd; do
+# The folders (#958): the launcher's own lists, state.generated_dirs and state.hook_dirs, which up's refusal
+# reads, so a folder added to them later has its case with no edit here; and every folder named below, so a
+# name dropped from those lists keeps its case, which then fails (a test that read the lists alone would lose
+# the case, and pass). Each folder once, in that order, the claude copy's folder last.
+sdl=$(for k in generated_dirs hook_dirs; do TEAM_STATE_DIR=$T/secstate ruby $SRC/lib/team_config.rb $T/sec2.yaml get state.$k; done)
+[ -n "$sdl" ] || bad "no state folders from the launcher's state.generated_dirs and state.hook_dirs to test"
+for sd in $(printf '%s\n' triage notes $sdl settings launch prompts bin setup started notify mcp gate turns idle access $cpd | awk 'NF && !s[$0]++'); do
   sn=$T/sentinel-${sd//\//-}; mkdir -p $sn && echo keep > $sn/kept.md && chmod 755 $sn; before=$(snap $sn)
   had=; if [ -e $T/secstate/$sd ]; then had=1; mv $T/secstate/$sd $T/secstate/$sd.real; fi
   ln -s $sn $T/secstate/$sd
