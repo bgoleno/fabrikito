@@ -7,8 +7,11 @@ Each seat starts with a generated settings file, `.state/<team>/settings/<role>.
 role's (team first; a role can add or tighten a rule, never loosen one), plus what fabrikito adds:
 
 - an `Edit` deny on the files that would change a seat's next start or its live rules: the generated
-  settings, launchers, prompts and tool-server files (`mcp/`, [#242](../../../issues/242)), the record of the files each seat was started with
-  ([#331](../../../issues/331)), the message log and its trace (`messages-trace.log`, [#303](../../../issues/303)), the gate's state, each seat's turn-state record (`turns/`, [#315](../../../issues/315)), the EM reminder's record of the seats it has shown (`idle/`, [#317](../../../issues/317)) and each seat's access record (`access/`, [#213](../../../issues/213)), the team file, its
+  settings, launchers, prompts and tool-server files (`mcp/`, [#242](../../../issues/242)), the copies of
+  claude the seats run (`bin/`, [#50](../../../issues/50)), the mark `up` writes once a new worktree's
+  `repo.copy` and `repo.bootstrap` have finished (`setup/`, [#10](../../../issues/10)), the record of the files each seat was started with
+  ([#331](../../../issues/331)), the message log and its trace (`messages-trace.log`, [#303](../../../issues/303)), the memory
+  watcher's log (`resources.log`, [#423](../../../issues/423)), the gate's state, each seat's turn-state record (`turns/`, [#315](../../../issues/315)), the EM reminder's record of the seats it has shown (`idle/`, [#317](../../../issues/317)) and each seat's access record (`access/`, [#213](../../../issues/213)), the team file, its
   host file (`<team>.host.yaml`, [#768](../../../issues/768), whether or not there is one yet) and its prompts, the launcher (`fabrikito`, `lib/`, `roles/`, `plugin/`), any plugin given with `--plugin-dir`
   in `args`, and the claude `wrapper` (its whole `.app` bundle, if it is in one), the owner's notifier (`notify.command`'s program, and the
   record of it under `<state>/notify/`, [#830](../../../issues/830)), the main checkout's `.mcp.json`, `.claude/settings.json`,
